@@ -885,12 +885,7 @@ impl WolfCore {
     /// A front-end loads it for a full load and swaps later bodies into it. Reaches no Neovim.
     #[must_use]
     pub fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String {
-        match self.preview_body(source_bufnr) {
-            Some(body) => {
-                crate::markdown::preview_page(PreviewTheme::Default, &body.body, root_style)
-            }
-            None => String::new(),
-        }
+        preview_page_of(self.preview_body(source_bufnr).as_ref(), root_style)
     }
 
     /// The image `uri`, a [`PREVIEW_SCHEME`](crate::preview::PREVIEW_SCHEME) URI a preview page
@@ -1485,11 +1480,7 @@ impl WolfCore {
     /// before the filter. Each entry is stat'ed on the calling thread.
     #[must_use]
     pub fn recent_dirs(&self) -> Vec<PathBuf> {
-        self.recent_dirs
-            .recent()
-            .into_iter()
-            .filter(|p| p.is_dir())
-            .collect()
+        recent_dirs_in(&self.recent_dirs)
     }
 
     /// Records `dir` at the top of the global recent directories, canonicalized
@@ -1502,8 +1493,7 @@ impl WolfCore {
     /// call an opened folder would never reach the list. Fire-and-forget, as
     /// [`RecentDirs::record`] is.
     pub fn record_recent_dir(&self, dir: &Path) {
-        let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        self.recent_dirs.record(&canonical);
+        record_recent_dir_in(&self.recent_dirs, dir);
     }
 
     /// Returns a clone of the global command-palette MRU handle
@@ -2364,6 +2354,14 @@ pub(crate) fn preview_source(snap: &Snapshot, win: i64) -> Option<PathBuf> {
     snap.previews.get(&win).map(|p| p.source_path.clone())
 }
 
+/// [`WolfCore::preview_page`] around `body`, or the empty string for none.
+pub(crate) fn preview_page_of(body: Option<&PreviewBody>, root_style: &str) -> String {
+    match body {
+        Some(body) => crate::markdown::preview_page(PreviewTheme::Default, &body.body, root_style),
+        None => String::new(),
+    }
+}
+
 /// [`WolfCore::preview_asset`]'s image `uri` for a preview of `source`, read on the caller's
 /// thread.
 pub(crate) fn preview_asset_of(source: &Path, uri: &str) -> Option<PreviewAsset> {
@@ -2422,6 +2420,17 @@ pub(crate) fn terminal_pane_status(shell: Option<String>) -> PaneStatus {
 /// The status of a pane showing `buf`, relative to `cwd` and the user's home directory.
 pub(crate) fn file_pane_status(buf: &str, cwd: Option<&Path>) -> PaneStatus {
     crate::pane_status::pane_status(buf, cwd, canonical_home())
+}
+
+/// [`WolfCore::recent_dirs`] of `dirs`: its entries that are directories at read time.
+pub(crate) fn recent_dirs_in(dirs: &RecentDirs) -> Vec<PathBuf> {
+    dirs.recent().into_iter().filter(|p| p.is_dir()).collect()
+}
+
+/// [`WolfCore::record_recent_dir`] into `dirs`: `dir` canonicalized, else as given.
+pub(crate) fn record_recent_dir_in(dirs: &RecentDirs, dir: &Path) {
+    let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    dirs.record(&canonical);
 }
 
 /// Implements each listed [`CoreApi`] method by calling the inherent method of its name.

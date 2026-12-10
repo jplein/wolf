@@ -4,7 +4,7 @@ A session is everything a tab holds: one Neovim, its terminals, its pane layout 
 
 "Session" also names a terminal session and the snapshot-and-wake pattern elsewhere in this repository. Here it names the tab-level unit alone, and a core terminal is a terminal.
 
-The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session.rs): the protocol, an in-process server endpoint, `SessionServer`, and the client, `SessionClient`. Both `WolfCore` and `SessionClient` satisfy `CoreApi`, so a front-end drives a session the way it drives an in-process core.
+The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol, an in-process server endpoint, `SessionServer`, and the client, `SessionClient`. Both `WolfCore` and `SessionClient` satisfy `CoreApi`, so a front-end drives a session the way it drives an in-process core.
 
 ## Why the editor goes through the server
 

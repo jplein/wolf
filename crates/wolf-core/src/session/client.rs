@@ -20,9 +20,10 @@ use rmpv::Value;
 use serde::de::DeserializeOwned;
 
 use crate::api::{
-    canonical_home, file_pane_status, open_stores, pane_buffer, preview_asset_of, preview_source,
-    start_file_search_in, start_search_in, terminal_pane_status, window_cursor_in, CloseTabAnswer,
-    CoreConfig, CoreError, SnapshotReadGuard, UnsavedAnswer, WindowCursor,
+    canonical_home, file_pane_status, open_stores, pane_buffer, preview_asset_of, preview_page_of,
+    preview_source, recent_dirs_in, record_recent_dir_in, start_file_search_in, start_search_in,
+    terminal_pane_status, window_cursor_in, CloseTabAnswer, CoreConfig, CoreError,
+    SnapshotReadGuard, UnsavedAnswer, WindowCursor,
 };
 use crate::app_state::{Sidebar, Tab, TabContent};
 use crate::app_state_store::AppStateStore;
@@ -35,7 +36,6 @@ use crate::ids::TabId;
 use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::Liveness;
-use crate::markdown::PreviewTheme;
 use crate::mru::{FileEntry, MruStore};
 use crate::nav_history::{MenuRow, MAX_MENU_ROWS};
 use crate::open_channel::OpenWait;
@@ -635,12 +635,7 @@ impl CoreApi for SessionClient {
     }
 
     fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String {
-        match self.preview_body(source_bufnr) {
-            Some(body) => {
-                crate::markdown::preview_page(PreviewTheme::Default, &body.body, root_style)
-            }
-            None => String::new(),
-        }
+        preview_page_of(self.preview_body(source_bufnr).as_ref(), root_style)
     }
 
     fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset> {
@@ -818,16 +813,11 @@ impl CoreApi for SessionClient {
     }
 
     fn recent_dirs(&self) -> Vec<PathBuf> {
-        self.recent_dirs
-            .recent()
-            .into_iter()
-            .filter(|p| p.is_dir())
-            .collect()
+        recent_dirs_in(&self.recent_dirs)
     }
 
     fn record_recent_dir(&self, dir: &Path) {
-        let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        self.recent_dirs.record(&canonical);
+        record_recent_dir_in(&self.recent_dirs, dir);
     }
 
     fn command_mru(&self) -> CommandMru {
