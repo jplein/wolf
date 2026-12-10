@@ -110,13 +110,13 @@ fn gnome_beside() -> Option<std::path::PathBuf> {
 /// Starts the `wolf-gnome` beside this executable and leaves it running; an `Err` when it
 /// cannot be started.
 ///
-/// It starts in `/`, so its restore adds no window for the command's directory and a cold
-/// launch restores the session alone; the request carries its own absolute path. Hence a
-/// non-empty `WOLF_STATE_DIR` is made absolute against the command's working directory. It
-/// belongs to no session, so it gets no `WOLF_SESSION_ID`. Its stdout and stderr are nulled when they
-/// are a terminal or a pipe, and inherited otherwise, for the journal or a log ([`hands_over`]).
-/// It inherits `XDG_ACTIVATION_TOKEN`, which GDK takes for its first window. Its own process
-/// group keeps a hangup from reaching it.
+/// It starts in `/`, so its restore adds no window for the command's directory and a cold launch
+/// restores the session alone; the request carries its own absolute path. Hence a non-empty
+/// `WOLF_STATE_DIR` is made absolute against the command's working directory. It belongs to no
+/// session, so it gets no `WOLF_SESSION_ID`. Its stdout and stderr are nulled when they are a
+/// terminal or a pipe, and inherited otherwise, for the journal or a log ([`hands_over`]). It
+/// inherits `XDG_ACTIVATION_TOKEN`, which GDK takes for its first window. Its own process group
+/// keeps a hangup from reaching it.
 #[cfg(target_os = "linux")]
 fn launch_gnome() -> io::Result<()> {
     use std::os::unix::process::CommandExt;

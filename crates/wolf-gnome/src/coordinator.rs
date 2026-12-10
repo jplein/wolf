@@ -745,10 +745,10 @@ impl Coordinator {
         }
     }
 
-    /// Routes `taken`'s request through [`open_request::route`] over the live windows, the
-    /// session each tab's terminals carry and the stacking order, and acts on the route. A wait travels with its file to
-    /// the tab that opens it, and is dropped, ending with `1`, when none does. Each raise passes
-    /// on the request's activation token.
+    /// Routes `taken`'s request through [`open_request::route`] over the live windows, the session
+    /// each tab's terminals carry and the stacking order, and acts on the route. A wait travels
+    /// with its file to the tab that opens it, and is dropped, ending with `1`, when none does.
+    /// Each raise passes on the request's activation token.
     fn handle_open_request(&self, app: &gtk::Application, taken: TakenRequest) {
         let TakenRequest {
             request,

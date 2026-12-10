@@ -106,9 +106,8 @@ fn first_showing(
 }
 
 /// The frontmost window's active tab, §4's current tab when no live tab shows the request's
-/// session: the first
-/// window of `stacking`'s order, its selected tab, else its most recently selected one. `None`
-/// with no window, or a frontmost window with no tab.
+/// session: the first window of `stacking`'s order, its selected tab, else its most recently
+/// selected one. `None` with no window, or a frontmost window with no tab.
 #[must_use]
 pub fn current_tab(windows: &[LiveWindow], stacking: &StackingOrder) -> Option<TabRef> {
     let ids: Vec<WindowId> = windows.iter().map(|w| w.id).collect();

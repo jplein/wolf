@@ -81,7 +81,7 @@ Without `--session` or `--dir`, `new-window` and `new-tab` open an empty tab, as
 
 **Saved sessions.** `list-sessions` also lists a session whose server is gone and whose saved state remains, with `running` false. Attaching to one cold-starts it under the same ID, and `delete-session` on one removes the saved state.
 
-**Describing a session.** `get-session` reports a session's directory and whether its server runs. Of a running session it also reports the programs its terminals run ([sessions.md](sessions.md#the-frozen-messages)), each attached client by its tab and its machine, with whether that machine is another than the one that runs the command, and whether its Neovim holds an unsaved buffer, which is unknown while Neovim gives no answer, as while it waits on the user.
+**Describing a session.** `get-session` reports a session's directory and whether its server runs. Of a running session it also reports the programs its terminals run ([sessions.md](sessions.md#the-frozen-messages)), each attached client by its tab and its machine, with whether that machine is another than the one that runs the command, and whether its Neovim holds an unsaved buffer, which is unknown while Neovim gives no answer, as while it waits on the user, or when the session's server speaks another protocol version than the command.
 
 **Frontmost and focused.** A window is frontmost when it is first in Wolf's own [stacking order](application-state.md#3-stacking-order-and-tab-recency), which makes it the active window, whatever application is in front. A window is focused when it holds the keyboard, so none is while another application is in front: on macOS while Wolf is the active application and one of the window's tabs is its main window, so a picker panel changes nothing, and on GNOME while its `GtkWindow` is active.
 
@@ -108,7 +108,9 @@ Without `--session` or `--dir`, `new-window` and `new-tab` open an empty tab, as
 | Help                                                 | `help`, the help's text                                                                                                                                                    |
 | A failure                                            | `error`, an object of `code` and `message`, to which a refused `delete-session` adds `tabs`, rows of `id`, `remote` and `machine`, and `unsaved`, `waiting` and `programs` |
 
-`window` and `tab` name the local application's tab on the session, and are `null` when there is none. Wolf answers `open-file` and the first form once it has the request, before it places the path, so their `window` and `tab` are `null`, and so is `session` unless a session's server took the request, when it names that session. In `get-session`, `unsaved` is `null` while Neovim gives no answer, and a tab row's `id` is `null` for a client that shows the session in no tab. In a refused `delete-session`, `unsaved` and `waiting` are `null` when an attached tab refused it, since the server was not asked.
+`window` and `tab` name the local application's tab on the session, and are `null` when there is none. Wolf answers `open-file` and the first form once it has the request, before it places the path, so their `window` and `tab` are `null`, and so is `session` unless a session's server took the request, when it names that session.
+
+In `get-session`, `unsaved` is `null` while Neovim gives no answer or when the session's server speaks another protocol version than the command, and a tab row's `id` is `null` for a client that shows the session in no tab. In a refused `delete-session`, `unsaved` and `waiting` are `null` when an attached tab refused it, since the server was not asked.
 
 ## 5. Exit statuses and error codes
 
