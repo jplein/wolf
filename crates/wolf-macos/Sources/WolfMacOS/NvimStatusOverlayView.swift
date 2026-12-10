@@ -18,8 +18,9 @@ enum NvimStatusMode {
 }
 
 /// A full-bleed opaque overlay on the editor pane with a centered status label
-/// and a "Restart Neovim" or "Start Again" button, which `.reconnecting` hides. Fills its superview (the `PaneContainerView`)
-/// and toggles via `isHidden`. Deliberately never first responder.
+/// and a "Restart Neovim" or "Start Again" button, which `.reconnecting` hides. Fills its
+/// superview (the `PaneContainerView`) and toggles via `isHidden`. Deliberately never first
+/// responder.
 final class NvimStatusOverlayView: NSView {
   /// The restart button's title.
   private static let buttonTitle = "Restart Neovim"

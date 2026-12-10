@@ -2520,8 +2520,9 @@ impl HandleCore {
 /// reads as shut down.
 pub struct WolfCoreHandle {
     core: RefCell<Option<HandleCore>>,
-    /// The per-core wake-routing identity token minted at [`wolf_ffi_start`],
-    /// captured by the core's [`WakeFn`] and carried to the front-end callback.
+    /// The per-core wake-routing identity token minted by the function that made the handle,
+    /// [`wolf_ffi_start`], [`wolf_ffi_start_served`] or [`wolf_ffi_attach`], captured by the
+    /// core's [`WakeFn`] and carried to the front-end callback.
     wake_token: u64,
     /// The session attached to by [`wolf_ffi_attach`], `None` for any other handle.
     session: Option<SessionId>,

@@ -19,8 +19,9 @@
 //! The store keeps each tab's session: the one its reference was read with, else one it mints the
 //! first time it joins the tab. A tab a session server serves ([`AppStateStore::serve_tab`])
 //! names that server's session, whose row and whose directory's project state the server writes,
-//! so the store writes neither (`specs/application-state.md#4-saving`). A version-1 `window_state`, which holds each tab whole, migrates
-//! in place to references and rows when the store opens.
+//! so the store writes neither (`specs/application-state.md#4-saving`). A version-1
+//! `window_state`, which holds each tab whole, migrates in place to references and rows when the
+//! store opens.
 //!
 //! The tables are state tables (see the `db` module): one written by a newer build is neither
 //! read nor written by this store for the rest of the process. Two of its effects reach another
