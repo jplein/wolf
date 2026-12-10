@@ -29,7 +29,7 @@ use crate::terminal::{
 };
 
 /// The protocol version this build speaks, which a hello carries.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,9 +163,6 @@ pub enum Call {
         rows: u16,
     },
     NewTerminal,
-    SetTabId {
-        id: TabId,
-    },
     TerminalKey {
         id: TerminalId,
         key: KeyEvent,
@@ -304,6 +301,17 @@ pub enum ClientMessage {
     End(End),
     /// `drive`, which makes the client the session's driver.
     Drive,
+    /// `describe`, on a connection that attached nothing: asks whether the session has unsaved
+    /// changes, which `described` answers.
+    Describe,
+    /// `open`, on a connection that attached nothing: opens `path` in the session's panes,
+    /// which `opened` answers, then, when `wait`, the wait's `wait_ended` of id `0`.
+    Open {
+        /// The file, absolute.
+        path: PathBuf,
+        /// Whether the client waits for the file's buffer to close.
+        wait: bool,
+    },
     /// `op`: an ordered call with no reply.
     Op(Call),
     /// `request`: a call answered by the `reply` of the same `id`.
@@ -313,6 +321,13 @@ pub enum ClientMessage {
         /// The call.
         call: Call,
     },
+}
+
+/// The body of `open`.
+#[derive(Serialize, Deserialize)]
+struct OpenBody {
+    path: PathBuf,
+    wait: bool,
 }
 
 /// The body of a `request`, as it is sent.
@@ -340,6 +355,14 @@ impl ClientMessage {
             Self::Hello(hello) => ("hello", to_value(hello)?),
             Self::End(end) => ("end", to_value(end)?),
             Self::Drive => ("drive", Value::Nil),
+            Self::Describe => ("describe", Value::Nil),
+            Self::Open { path, wait } => (
+                "open",
+                to_value(&OpenBody {
+                    path: path.clone(),
+                    wait: *wait,
+                })?,
+            ),
             Self::Op(call) => ("op", to_value(call)?),
             Self::Request { id, call } => ("request", to_value(&RequestOut { id: *id, call })?),
         };
@@ -358,6 +381,11 @@ impl ClientMessage {
             "hello" => Self::Hello(from_value(body)?),
             "end" => Self::End(from_value(body)?),
             "drive" => Self::Drive,
+            "describe" => Self::Describe,
+            "open" => {
+                let OpenBody { path, wait } = from_value(body)?;
+                Self::Open { path, wait }
+            }
             "op" => Self::Op(from_value(body)?),
             "request" => {
                 let RequestIn { id, call } = from_value(body)?;
@@ -531,6 +559,14 @@ pub enum ServerMessage {
         /// The method's return value.
         value: Value,
     },
+    /// `described`, the answer to `describe`: whether the session has unsaved changes, `None`
+    /// when Neovim gave no answer.
+    Described {
+        /// Whether a buffer is modified.
+        unsaved: Option<bool>,
+    },
+    /// `opened`, the answer to `open` once the file is placed.
+    Opened,
     /// `wait_ended`: the client's wait `id` ended with `status`.
     WaitEnded {
         /// The client's wait id.
@@ -538,6 +574,12 @@ pub enum ServerMessage {
         /// The status.
         status: i32,
     },
+}
+
+/// The body of `described`.
+#[derive(Serialize, Deserialize)]
+struct DescribedBody {
+    unsaved: Option<bool>,
 }
 
 /// The body of `wait_ended`.
@@ -573,6 +615,10 @@ impl ServerMessage {
                     (Value::from("value"), value.clone()),
                 ]),
             ),
+            Self::Described { unsaved } => {
+                ("described", to_value(&DescribedBody { unsaved: *unsaved })?)
+            }
+            Self::Opened => ("opened", Value::Nil),
             Self::WaitEnded { id, status } => (
                 "wait_ended",
                 to_value(&WaitEndedBody {
@@ -612,6 +658,11 @@ impl ServerMessage {
                 let value = take(&mut entries, "value").unwrap_or(Value::Nil);
                 Self::Reply { id, value }
             }
+            "described" => {
+                let DescribedBody { unsaved } = from_value(body)?;
+                Self::Described { unsaved }
+            }
+            "opened" => Self::Opened,
             "wait_ended" => {
                 let WaitEndedBody { id, status } = from_value(body)?;
                 Self::WaitEnded { id, status }

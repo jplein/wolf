@@ -57,7 +57,7 @@ Core opens the pty pair through `libc` with each end close-on-exec from the call
 
 - The program is `$SHELL`, else the shell in the user's passwd entry, else `/bin/sh`. The API takes an explicit command as well, so tests run `/bin/sh`.
 - macOS starts a login shell (`-l`), as its terminals do; Linux starts an interactive non-login shell, as GNOME's do.
-- The environment is the one the app was launched with, plus `COLORTERM=truecolor`, `TERM_PROGRAM=Wolf`, a terminal type, and `WOLF_TAB_ID` naming the session's tab ([cli-and-file-open.md](cli-and-file-open.md#3-tab-ids) §3). `WOLF_TAB_ID` is removed when the session's core has no tab ID, so a value the app inherited never reaches a shell.
+- The environment is the one the app was launched with, plus `COLORTERM=truecolor`, `TERM_PROGRAM=Wolf`, a terminal type, and `WOLF_SESSION_ID` naming the session the terminal runs in ([cli-and-file-open.md §3](cli-and-file-open.md#wolf_session_id)). `WOLF_SESSION_ID` is removed when the terminal's core has no session ID, so a value the app inherited never reaches a shell.
 
   What Wolf's launcher adds to the app's environment never reaches a shell. The launcher names each variable it sets or changes in `WOLF_LAUNCH_ENV`, separated by `:`, and keeps the value each held before, when it was set, in `WOLF_LAUNCH_PRIOR_<name>`. A session gives each named variable that value, or removes it when there is none, and removes the record. The launcher is the Linux package's wrapper, which records before it sets anything, on macOS the app, which records each bundle default it sets, and on both a session server, which records each default it takes from beside its binary ([Finding the runtime](sessions.md#finding-the-runtime)).
 

@@ -1243,7 +1243,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     if !closeCommands.isEmpty {
       // A snapshot mid-quit would write a tree that shrinks one view at a time.
       if coordinator?.isTerminating != true { coordinator?.snapshotNow() }
-      for command in closeCommands { command.item.answer(command.window, tabCore.wolfTabId) }
+      for command in closeCommands { command.item.answer(command.window, tabCore.wolfTabId, "") }
       closeCommands = []
     }
 

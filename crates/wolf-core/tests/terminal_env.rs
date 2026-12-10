@@ -6,14 +6,14 @@
 //! it sees.
 //!
 //! The binary is its own because it sets the launch record in the process environment, once,
-//! before any core starts, as `terminal_tab_id.rs` sets its decoy. The variable names are the
+//! before any core starts, as `terminal_session_id.rs` sets its decoy. The variable names are the
 //! spec's literals, not crate constants, so a rename goes red.
 //!
 //! ## Premises about the components
 //!
 //! - A session's shell inherits the app's environment, so a variable set before any core starts
-//!   reaches it unless core sets or removes it, as `terminal_tab_id.rs` measures for
-//!   `WOLF_TAB_ID`.
+//!   reaches it unless core sets or removes it, as `terminal_session_id.rs` measures for
+//!   `WOLF_SESSION_ID`.
 //! - The harness has published `WOLF_NVIM_BIN` in the process environment by the time the core
 //!   starts; the test asserts it, since `nvim=[unset]` would otherwise prove nothing.
 //! - `printf` and `read` are `/bin/sh` builtins, so the script prints and waits even with an

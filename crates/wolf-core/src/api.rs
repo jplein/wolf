@@ -31,7 +31,7 @@ use crate::core_api::CoreApi;
 use crate::db::Table;
 use crate::files::{self, FileSearch, FileSearchState};
 use crate::highlight_cache::HighlightCache;
-use crate::ids::TabId;
+use crate::ids::{SessionId, TabId};
 use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::{self, Liveness};
@@ -1790,12 +1790,20 @@ impl WolfCore {
         self.terminals.running_programs()
     }
 
-    /// Gives this core's tab ID to the terminal sessions it starts after the call, panes and
-    /// drawer alike, as `WOLF_TAB_ID`; a session already running keeps the environment it
-    /// started with. The ID survives [`restart_nvim`](Self::restart_nvim), which keeps the
-    /// sessions' registry. Until the first call, sessions start with `WOLF_TAB_ID` removed.
-    pub fn set_tab_id(&self, id: TabId) {
-        self.terminals.set_tab_id(id);
+    /// Gives the ID of the session this core runs in to the terminal sessions it starts after
+    /// the call, panes and drawer alike, as `WOLF_SESSION_ID`; a session already running keeps
+    /// the environment it started with. The ID survives [`restart_nvim`](Self::restart_nvim),
+    /// which keeps the sessions' registry. Until the first call, sessions start with
+    /// `WOLF_SESSION_ID` removed.
+    pub fn set_session_id(&self, id: SessionId) {
+        self.terminals.set_session_id(id);
+    }
+
+    /// The ID this core's terminals carry as `WOLF_SESSION_ID`: the last
+    /// [`set_session_id`](Self::set_session_id), `None` before the first.
+    #[must_use]
+    pub fn session_id(&self) -> Option<SessionId> {
+        self.terminals.session_id()
     }
 
     /// The directory session `id`'s shell is in, which a front-end persists as a terminal
@@ -2564,7 +2572,8 @@ impl CoreApi for WolfCore {
         fn show_terminal(&self, id: TerminalId) -> bool;
         fn new_terminal(&self);
         fn terminal_list(&self) -> Vec<TerminalInfo>;
-        fn set_tab_id(&self, id: TabId);
+        fn set_session_id(&self, id: SessionId);
+        fn session_id(&self) -> Option<SessionId>;
         fn terminal_cwd(&self, id: TerminalId) -> Option<PathBuf>;
         fn terminal_frame(&self, id: TerminalId) -> Option<Arc<TerminalFrame>>;
         fn terminal_key(&self, id: TerminalId, key: KeyEvent);

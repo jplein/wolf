@@ -4,7 +4,7 @@ A session is everything a tab holds: one Neovim, its terminals, its pane layout 
 
 "Session" also names a terminal session and the snapshot-and-wake pattern elsewhere in this repository. Here it names the tab-level unit alone, and a core terminal is a terminal.
 
-The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; and the client, `SessionClient`. Both `WolfCore` and `SessionClient` satisfy `CoreApi`, so a front-end drives a session the way it drives an in-process core.
+The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; `Unattached`, a connection that attaches nothing, for the `wolf` command; and the client, `SessionClient`. Both `WolfCore` and `SessionClient` satisfy `CoreApi`, so a front-end drives a session the way it drives an in-process core.
 
 ## Why the editor goes through the server
 
@@ -36,7 +36,7 @@ These messages keep their names and bodies across every protocol version, so any
 | End                    | `end`   | `force` (boolean)                                                                                                                                       |
 | Server's answer to end | `ended` | `ended`, `programs`, `unsaved`, `waiting`                                                                                                               |
 
-A client's first message is its hello, and the server answers it with its own version, `PROTOCOL_VERSION`. When the versions match, the server goes on to attach the client. When they differ, it answers only `end`, as [the server endpoint](#the-server-endpoint) says, and closes the connection on any other message. No server speaks version 0, so a hello of version 0 is answered and attaches nothing.
+A client's first message is its hello, and the server answers it with its own version, `PROTOCOL_VERSION`. When the versions match, the server goes on to attach the client. When they differ, it attaches nothing, answers `end` as [the server endpoint](#the-server-endpoint) says and the messages of [an unattached connection](#unattached-connections), and closes the connection on any other message. No server speaks version 0, so a hello of version 0 is answered and attaches nothing.
 
 The answer's `dir` is the session's configured working directory, canonical, `clients` the clients attached when it answered, and `programs` the program each terminal runs in its foreground other than its shell. A program is named by the basename of the path its terminal's foreground process group leader was executed by, which Linux cuts to 15 bytes, else by the terminal's own program when that cannot be read. `session::identify` sends a hello of version 0 and returns the answer; `session::end_session` sends a hello and `end`, reads past every other message, and returns `ended`.
 
@@ -105,13 +105,22 @@ The file and content searches, the recent files, folders and commands, and the p
 
 The client holds each wait it is handed under an id of its own and sends the id; the server holds a wait that ends by sending `wait_ended`, and that counts as connected while the client is attached. `save_tab_to` makes the server's core carry the given tab ID, and the client posts the session state's tab to its own store whenever it changes, under that ID, which it sets as the tab's `id`, since the server's core carries the ID of the client that set it last. It forgets the tab there on `shutdown`, `kill` and `detach`.
 
+`set_session_id` does nothing, and `session_id` answers the hello's `session`, since the client's terminals are its server's, which carry their session's ID.
+
 `SessionClient::end` sends `end` on the client's own connection and returns the server's `ended`, and `detach` closes the connection, which leaves the session running. `ended` reads whether the server sent `ended` with `ended` true, and `connected` whether the connection stands. `is_driver` reads the last `driver` the server sent, and `take_driver` sends `drive`.
 
 When the connection ends, the client's liveness is `Dead`, every pending request answers its fallback at once, every held wait answers `1`, and the front-end wakes. A read guard held across a request holds the replica's publish, and so the reply behind it, until the request times out.
 
+## Unattached connections
+
+A connection whose hello attached nothing carries the `wolf` command's questions to a server ([wolf-command.md §3](wolf-command.md#3-commands)), and `session::Unattached` opens one with a hello of version `0`. Besides `end`, the server answers two messages on it. They are not frozen, so a client sends them only to a server whose answer to its hello names the client's own version.
+
+- `describe`, whose body is nil, is answered `described`, whose `unsaved` says whether the session's Neovim answers that it holds a modified buffer, as `end` asks it, and is nil when Neovim gives no answer, as while it waits on the user.
+- `open`, whose body holds `path`, an absolute path, and `wait`, is answered at once by `opened`, whose body is nil. The server then places the path in its pane model as [cli-and-file-open.md §5.2](cli-and-file-open.md#52-choosing-the-pane) places a file, and with `wait` holds the wait as a core holds a front-end's, sending `wait_ended` with `id` `0` and the wait's status on the connection when it ends.
+
 ## The server endpoint
 
-`SessionServer::start` starts a `WolfCore` on a thread of its own and returns once the core has started; `connect` makes a socket pair, hands one end to the server and returns the other. Each connection has a reader thread, which posts what it decodes to the server's thread, and, once attached, a writer thread, which sends what is queued for the client and the terminal frames. On its core's wake the server's thread advances the pane model with `sync_panes`, sends the driver the commands its core queued and every client the session state when it changed, and has every writer look for newer terminal frames.
+`SessionServer::start` starts a `WolfCore` on a thread of its own, gives it `ServerOptions::session` as the ID its terminals carry in `WOLF_SESSION_ID` ([cli-and-file-open.md §3](cli-and-file-open.md#wolf_session_id)) before it restores anything, and returns once the core has started; `connect` makes a socket pair, hands one end to the server and returns the other. Each connection has a reader thread, which posts what it decodes to the server's thread, and, once attached, a writer thread, which sends what is queued for the client and the terminal frames. On its core's wake the server's thread advances the pane model with `sync_panes`, sends the driver the commands its core queued and every client the session state when it changed, and has every writer look for newer terminal frames.
 
 `end` without `force` refuses while Neovim waits on the user (`waiting`), while a buffer is unsaved (`unsaved`) or while a terminal runs a program (`programs`). A Neovim that is not `Alive` is not asked, and it and one that gives no answer are killed, keeping their swap files, and the session ends; otherwise `WolfCore::shutdown` ends it, as it does for a forced `end`.
 

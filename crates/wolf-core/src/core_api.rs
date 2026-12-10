@@ -17,7 +17,7 @@ use crate::buffer_picker::BufInfo;
 use crate::command::Command;
 use crate::command_mru::CommandMru;
 use crate::files::FileSearch;
-use crate::ids::TabId;
+use crate::ids::{SessionId, TabId};
 use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::Liveness;
@@ -349,9 +349,14 @@ pub trait CoreApi {
     #[must_use]
     fn terminal_list(&self) -> Vec<TerminalInfo>;
 
-    /// Gives later terminals this tab's ID. Through a client: an operation. See
-    /// [`WolfCore::set_tab_id`].
-    fn set_tab_id(&self, id: TabId);
+    /// Gives later terminals the ID of the session this core runs in. Through a client: nothing,
+    /// since its terminals are its server's. See [`WolfCore::set_session_id`].
+    fn set_session_id(&self, id: SessionId);
+
+    /// The ID this core's terminals carry. Through a client: its server's session. See
+    /// [`WolfCore::session_id`].
+    #[must_use]
+    fn session_id(&self) -> Option<SessionId>;
 
     /// Terminal `id`'s directory. Through a client: a request. See
     /// [`WolfCore::terminal_cwd`].

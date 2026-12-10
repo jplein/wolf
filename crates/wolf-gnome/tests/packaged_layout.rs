@@ -584,7 +584,7 @@ fn the_packaged_output_carries_the_wolf_command() {
 
     let run = std::process::Command::new(&wolf)
         .arg("--bogus")
-        .env_remove("WOLF_TAB_ID")
+        .env_remove("WOLF_SESSION_ID")
         .output()
         .unwrap_or_else(|e| panic!("{TEST}: failed to run {} --bogus: {e}", wolf.display()));
     let stderr = String::from_utf8_lossy(&run.stderr);

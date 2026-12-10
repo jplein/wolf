@@ -23,8 +23,8 @@ use wolf_core::WolfCore;
 use wolf_core::{
     CloseTabAnswer, CommandMru, InputEvent, Key, KeyEvent, Liveness, MouseAction, MouseButton,
     MouseEvent, OpenTarget, OtherSide, PaneOp, ScrollDirection, ScrollEvent, SearchOptions,
-    SplitOrientation, TabId, TerminalCommand, TerminalId, TerminalMouseEvent, TerminalMouseKind,
-    TerminalScrollEvent, TerminalTarget, UnsavedAnswer,
+    SessionId, SplitOrientation, TabId, TerminalCommand, TerminalId, TerminalMouseEvent,
+    TerminalMouseKind, TerminalScrollEvent, TerminalTarget, UnsavedAnswer,
 };
 
 impl WolfCoreHandle {
@@ -1608,13 +1608,15 @@ impl WolfCoreHandle {
     }
 
     /// Gives the core the [`TabId`] `saved` names when that parses, else a fresh one, for its
-    /// sessions' `WOLF_TAB_ID` and its saved tab, and returns it lowercase. `""` once shut down.
+    /// saved tab, and returns it lowercase. `""` once shut down.
     ///
-    /// The ID goes to the core through [`WolfCore::set_tab_id`], so the terminal sessions it
-    /// starts from now on carry it, and the core posts its tab under that ID to the shared
-    /// app-state store, when a state dir resolved, through [`WolfCore::save_tab_to`]. A handle
-    /// attached to a session server first makes the tab name the server's session there, whose
-    /// row and project state the server writes ([`wolf_core::AppStateStore::serve_tab`]).
+    /// The core posts its tab under that ID to the shared app-state store, when a state dir
+    /// resolved, through [`WolfCore::save_tab_to`]. A handle attached to a session server first
+    /// makes the tab name the server's session there, whose row and project state the server
+    /// writes ([`wolf_core::AppStateStore::serve_tab`]). A core in process gets the session its
+    /// tab is saved under, [`wolf_core::AppStateStore::session_of`], else a fresh one, as the ID
+    /// its terminals carry in `WOLF_SESSION_ID` ([`WolfCore::set_session_id`]); an attached
+    /// core's terminals carry its server's.
     #[must_use]
     pub fn assign_tab_id(&self, saved: String) -> String {
         guarded(Some(self), String::new(), || {
@@ -1623,14 +1625,35 @@ impl WolfCoreHandle {
                 return String::new();
             };
             let id = TabId::parse(&saved).unwrap_or_else(TabId::random);
-            core.set_tab_id(id);
-            if let Some(store) = crate::shared_app_state() {
+            let store = crate::shared_app_state();
+            if let Some(store) = &store {
                 if let Some(session) = self.session.filter(|_| core.detaches()) {
                     store.serve_tab(id, session);
                 }
+            }
+            let session = store
+                .as_ref()
+                .map_or_else(SessionId::random, |store| store.session_of(id));
+            core.set_session_id(session);
+            if let Some(store) = store {
                 core.save_tab_to(store, id);
             }
             id.to_string()
+        })
+    }
+
+    /// The ID this handle's terminals carry in `WOLF_SESSION_ID`, lowercase: an attached
+    /// handle's session, or the one [`assign_tab_id`](Self::assign_tab_id) gave a core in
+    /// process. `""` before that and once shut down.
+    #[must_use]
+    pub fn terminal_session_id(&self) -> String {
+        guarded(Some(self), String::new(), || {
+            self.core
+                .borrow()
+                .as_ref()
+                .and_then(|core| core.session_id())
+                .map(|id| id.to_string())
+                .unwrap_or_default()
         })
     }
 

@@ -30,7 +30,7 @@ pub enum Route {
         directory: PathBuf,
         current: Option<TabRef>,
     },
-    /// §5.1 rule 1: open `file` in `tab`, which the request's live `WOLF_TAB_ID` names.
+    /// §5.1 rule 1: open `file` in `tab`, a live tab that shows the request's session.
     OpenFile { file: PathBuf, tab: TabRef },
     /// Open Folder on `file`'s project from `current`, then open `file` in the tab that lands.
     OpenFileInProject {
@@ -40,28 +40,29 @@ pub enum Route {
     },
 }
 
-/// The route for a request whose path names `target`, carrying `tab_id`.
+/// The route for a request whose path names `target`, carrying `session`, its
+/// `WOLF_SESSION_ID`.
 ///
-/// `tab_ids` maps each tab's `WOLF_TAB_ID` to its tab. An ID is live only when that window
-/// holds that tab in `windows`, so a tab that has closed or moved since `tab_ids` was read
-/// names nothing, and a request with no live ID is handled as if it had none (§3). A file's
-/// project is [`wolf_core::project_directory`] over every live tab's non-empty directory.
+/// `sessions` maps each tab to the session its terminals carry. §5.1's first rule takes the
+/// frontmost window's active tab when it shows `session`, else the first tab that does by the
+/// stacking order of windows and each window's tab-bar order. Only a tab `windows` holds counts,
+/// so a tab that has closed or moved since `sessions` was read shows nothing, and a request
+/// whose session no live tab shows is handled as if it had none (§3). A file's project is
+/// [`wolf_core::project_directory`] over every live tab's non-empty directory.
 #[must_use]
 pub fn route(
     target: &OpenTarget,
-    tab_id: Option<wolf_core::TabId>,
+    session: Option<wolf_core::SessionId>,
     windows: &[LiveWindow],
-    tab_ids: &HashMap<wolf_core::TabId, TabRef>,
+    sessions: &HashMap<TabRef, wolf_core::SessionId>,
     stacking: &StackingOrder,
 ) -> Route {
-    let live = tab_id
-        .and_then(|id| tab_ids.get(&id).copied())
-        .filter(|(window, tab)| {
-            windows
-                .iter()
-                .any(|w| w.id == *window && w.tabs.iter().any(|(t, _)| t == tab))
-        });
-    let current = live.or_else(|| current_tab(windows, stacking));
+    let shows = |tab: &TabRef| session.is_some() && sessions.get(tab) == session.as_ref();
+    let front = current_tab(windows, stacking);
+    let live = front
+        .filter(shows)
+        .or_else(|| first_showing(windows, stacking, &shows));
+    let current = live.or(front);
     match target {
         OpenTarget::Activate => Route::Activate { current },
         OpenTarget::Directory(directory) => Route::OpenFolder {
@@ -90,7 +91,22 @@ pub fn route(
     }
 }
 
-/// The frontmost window's active tab, §4's current tab when no live ID names one: the first
+/// The first tab `shows` holds of, by the stacking order of `windows` and each window's tab-bar
+/// order.
+fn first_showing(
+    windows: &[LiveWindow],
+    stacking: &StackingOrder,
+    shows: &impl Fn(&TabRef) -> bool,
+) -> Option<TabRef> {
+    let ids: Vec<WindowId> = windows.iter().map(|w| w.id).collect();
+    stacking.order(&ids).into_iter().find_map(|id| {
+        let window = windows.iter().find(|w| w.id == id)?;
+        window.tabs.iter().map(|(tab, _)| (id, *tab)).find(shows)
+    })
+}
+
+/// The frontmost window's active tab, §4's current tab when no live tab shows the request's
+/// session: the first
 /// window of `stacking`'s order, its selected tab, else its most recently selected one. `None`
 /// with no window, or a frontmost window with no tab.
 #[must_use]

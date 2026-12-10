@@ -1,7 +1,8 @@
 //! Sessions: the session protocol, an in-process server endpoint, [`SessionServer`], the
 //! [`registry`] of the session servers' sockets, [`SessionDaemon`], which serves a session on its
 //! socket, the saved-state store, [`SessionStore`], the listing of running and saved sessions,
-//! [`list_sessions`], and the client, [`SessionClient`], with its [`Replica`].
+//! [`list_sessions`] and [`find_session`], the client, [`SessionClient`], with its [`Replica`], and
+//! [`Unattached`], a connection that attaches nothing, for the `wolf` command.
 //! `specs/sessions.md` is the contract.
 //!
 //! A server owns a [`WolfCore`](crate::WolfCore) on a thread of its own and serves it to any
@@ -22,6 +23,7 @@ mod daemon;
 mod replica;
 mod server;
 pub(crate) mod store;
+mod unattached;
 
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -34,6 +36,7 @@ pub use replica::Replica;
 pub use server::SessionServer;
 pub(crate) use server::Tap;
 pub use store::{SavedSession, SessionStore};
+pub use unattached::Unattached;
 
 use crate::ids::{SessionId, TabId};
 use protocol::{ClientMessage, End, EndReply, Hello, HelloReply, ServerMessage, PROTOCOL_VERSION};
@@ -162,6 +165,29 @@ pub fn list_sessions(state_dir: &Path) -> Vec<SessionListing> {
         .collect();
     listed.extend(saved);
     listed
+}
+
+/// Session `id` of `state_dir`: running when its server answers [`Unattached::connect`], with the
+/// directory the server's hello names, else saved when a `session_state` row holds it, with the
+/// row's directory, else `None`.
+#[must_use]
+pub fn find_session(state_dir: &Path, id: SessionId) -> Option<SessionListing> {
+    if let Ok(Some(found)) = Unattached::connect(state_dir, id) {
+        return Some(SessionListing {
+            id,
+            dir: found.hello().dir.clone(),
+            running: true,
+        });
+    }
+    SessionStore::open(state_dir)
+        .sessions()
+        .into_iter()
+        .find(|(saved, _)| *saved == id)
+        .map(|(id, dir)| SessionListing {
+            id,
+            dir,
+            running: false,
+        })
 }
 
 /// The protocol version of [`identify`]'s hello, which no server speaks, so the server answers

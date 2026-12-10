@@ -140,7 +140,7 @@ pub use config::{
 pub use core_api::CoreApi;
 pub use file_open::{choose_pane, project_directory, OpenTarget, PaneChoice, PanePlacement};
 pub use files::{FileEntry, FileSearch, FileSearchReadGuard};
-pub use ids::{SessionId, TabId, WindowId, WOLF_SESSION_ID_ENV, WOLF_TAB_ID_ENV};
+pub use ids::{SessionId, TabId, WindowId, WOLF_SESSION_ID_ENV};
 pub use input::{
     key_to_notation, InputEvent, Key, KeyEvent, MouseAction, MouseButton, MouseEvent,
     ScrollDirection, ScrollEvent,

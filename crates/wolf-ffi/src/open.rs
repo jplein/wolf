@@ -6,7 +6,8 @@ use std::cell::RefCell;
 use crate::discriminants::{open_kind, window_command};
 use crate::{guarded, FfiOpenItem};
 use wolf_core::{
-    ErrorCode, OpenRequest, OpenTarget, OpenWait, TabId, TakenCommand, WindowCommand, WindowId,
+    ErrorCode, OpenRequest, OpenTarget, OpenWait, SessionId, TabId, TakenCommand, WindowCommand,
+    WindowId,
 };
 
 impl FfiOpenItem {
@@ -14,7 +15,7 @@ impl FfiOpenItem {
     pub(crate) fn activate() -> Self {
         Self {
             target: OpenTarget::Activate,
-            tab_id: None,
+            session_id: None,
             wait: RefCell::new(None),
             command: None,
             reply: RefCell::new(None),
@@ -24,7 +25,7 @@ impl FfiOpenItem {
     pub(crate) fn of(request: &OpenRequest, wait: Option<OpenWait>) -> FfiOpenItem {
         FfiOpenItem {
             target: request.target(),
-            tab_id: request.tab_id,
+            session_id: request.session_id,
             wait: RefCell::new(wait),
             command: None,
             reply: RefCell::new(None),
@@ -34,7 +35,7 @@ impl FfiOpenItem {
     /// The item of a taken window command, which answers it.
     pub(crate) fn of_command(taken: TakenCommand) -> FfiOpenItem {
         FfiOpenItem {
-            command: Some(taken.command),
+            command: Some(taken.command.clone()),
             reply: RefCell::new(Some(taken)),
             ..FfiOpenItem::activate()
         }
@@ -68,20 +69,20 @@ impl FfiOpenItem {
         })
     }
 
-    /// The request's tab ID in its lowercase form, `""` when it carried none.
+    /// The request's `WOLF_SESSION_ID` in its lowercase form, `""` when it carried none.
     #[must_use]
-    pub fn tab_id(&self) -> String {
+    pub fn session_id(&self) -> String {
         guarded(None, String::new(), || {
-            self.tab_id.map(|id| id.to_string()).unwrap_or_default()
+            self.session_id.map(|id| id.to_string()).unwrap_or_default()
         })
     }
 
     /// The `window_command` discriminant: `OPEN` for an open request, else the command's.
     #[must_use]
     pub fn command(&self) -> u8 {
-        guarded(None, window_command::OPEN, || match self.command {
+        guarded(None, window_command::OPEN, || match &self.command {
             None => window_command::OPEN,
-            Some(WindowCommand::NewWindow) => window_command::NEW_WINDOW,
+            Some(WindowCommand::NewWindow { .. }) => window_command::NEW_WINDOW,
             Some(WindowCommand::NewTab { .. }) => window_command::NEW_TAB,
             Some(WindowCommand::CloseWindow { .. }) => window_command::CLOSE_WINDOW,
             Some(WindowCommand::CloseTab { .. }) => window_command::CLOSE_TAB,
@@ -93,9 +94,11 @@ impl FfiOpenItem {
     /// The command's window ID, lowercase; `""` when it names none.
     #[must_use]
     pub fn command_window(&self) -> String {
-        guarded(None, String::new(), || match self.command {
+        guarded(None, String::new(), || match &self.command {
             Some(
-                WindowCommand::NewTab { window: Some(id) }
+                WindowCommand::NewTab {
+                    window: Some(id), ..
+                }
                 | WindowCommand::CloseWindow { window: id }
                 | WindowCommand::FocusWindow { window: id },
             ) => id.to_string(),
@@ -106,7 +109,7 @@ impl FfiOpenItem {
     /// The command's tab ID, lowercase; `""` when it names none.
     #[must_use]
     pub fn command_tab(&self) -> String {
-        guarded(None, String::new(), || match self.command {
+        guarded(None, String::new(), || match &self.command {
             Some(WindowCommand::CloseTab { tab } | WindowCommand::FocusTab { tab, .. }) => {
                 tab.to_string()
             }
@@ -117,18 +120,49 @@ impl FfiOpenItem {
     /// Whether `focus-tab` focuses its window too; `true` for every other item.
     #[must_use]
     pub fn focus_window(&self) -> bool {
-        guarded(None, true, || match self.command {
-            Some(WindowCommand::FocusTab { focus_window, .. }) => focus_window,
+        guarded(None, true, || match &self.command {
+            Some(WindowCommand::FocusTab { focus_window, .. }) => *focus_window,
             _ => true,
         })
     }
 
-    /// Answers the command with the window and tab it acted on, each `""` (or an ID that does
-    /// not parse) for none. A no-op on an open request or an answered item.
-    pub fn answer(&self, window: String, tab: String) {
+    /// The session a `new-window` or `new-tab` attaches its tab to, lowercase; `""` when it names
+    /// none.
+    #[must_use]
+    pub fn command_session(&self) -> String {
+        guarded(None, String::new(), || {
+            self.command
+                .as_ref()
+                .and_then(WindowCommand::session)
+                .map(|id| id.to_string())
+                .unwrap_or_default()
+        })
+    }
+
+    /// The directory, absolute, a `new-window` or `new-tab` opens its tab on; `""` when it names
+    /// none.
+    #[must_use]
+    pub fn command_dir(&self) -> String {
+        guarded(None, String::new(), || {
+            self.command
+                .as_ref()
+                .and_then(WindowCommand::dir)
+                .map(|dir| dir.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Answers the command with the window and tab it acted on and the session the tab attached,
+    /// each `""` (or an ID that does not parse) for none. A no-op on an open request or an
+    /// answered item.
+    pub fn answer(&self, window: String, tab: String, session: String) {
         guarded(None, (), || {
             if let Some(taken) = self.reply.borrow_mut().take() {
-                taken.done(WindowId::parse(&window), TabId::parse(&tab));
+                taken.done(
+                    SessionId::parse(&session),
+                    WindowId::parse(&window),
+                    TabId::parse(&tab),
+                );
             }
         });
     }

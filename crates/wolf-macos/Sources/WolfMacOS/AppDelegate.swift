@@ -752,7 +752,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   // MARK: - Opening from outside Wolf (`specs/cli-and-file-open.md`)
 
   /// Finder's "Open With" and a drop on the Dock icon: each file URL is handled as a request
-  /// with no `WOLF_TAB_ID` (§7), through the same queue as the socket's requests.
+  /// with no `WOLF_SESSION_ID` (§7), through the same queue as the socket's requests.
   func application(_ application: NSApplication, open urls: [URL]) {
     for url in urls where url.isFileURL {
       openQueue.append(.open(FileOpenSeam.Request(wolf_ffi_open_item(url.path))))
@@ -784,8 +784,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
   }
 
-  /// Routes `request` through `FileOpenSeam` over the live tabs, their tab IDs and the stacking
-  /// order, and acts on the route: raise, Open Folder, or a file into its tab.
+  /// Routes `request` through `FileOpenSeam` over the live tabs, the session each one's
+  /// terminals carry and the stacking order, and acts on the route: raise, Open Folder, or a
+  /// file into its tab.
   private func performOpenRequest(_ request: FileOpenSeam.Request) {
     let live = controllers.filter { !$0.isTornDown }
     let windows = liveGroups().map { group in
@@ -795,14 +796,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         },
         selected: group.selected?.tabId)
     }
-    var tabIds: [String: Int] = [:]
-    for controller in live where !controller.tabCore.wolfTabId.isEmpty {
-      tabIds[controller.tabCore.wolfTabId] = controller.tabId
+    var sessions: [Int: String] = [:]
+    for controller in live where !controller.tabCore.terminalSessionId.isEmpty {
+      sessions[controller.tabId] = controller.tabCore.terminalSessionId
     }
     func controller(_ tab: Int?) -> WolfWindowController? {
       tab.flatMap { id in live.first { $0.tabId == id } }
     }
-    switch FileOpenSeam.route(request, windows: windows, tabIds: tabIds, stacking: stacking) {
+    switch FileOpenSeam.route(request, windows: windows, sessions: sessions, stacking: stacking) {
     case .activate(let current):
       if let view = controller(current) {
         view.raise()
@@ -849,12 +850,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         openCommandWindow(item)
         return
       }
-      guard let controller = makeNewTab(from: from) else {
-        item.answer_refused(RefusalSeam.newTabNotOpened)
+      let opened: WolfWindowController
+      switch commandLanding(item) {
+      case nil:
+        guard let controller = makeNewTab(from: from) else {
+          item.answer_refused(RefusalSeam.newTabNotOpened)
+          return
+        }
+        opened = controller
+      case .success(let landing)?:
+        opened = addCommandTab(landing, to: from)
+      case .failure(let failure)?:
+        item.answer_refused(failure.message)
         return
       }
-      controller.raise()
-      answerCommand(item, controller: controller, tab: true)
+      opened.raise()
+      answerCommand(item, controller: opened, tab: true)
     case .closeWindow:
       guard let group = commandGroup(windowId, in: liveGroups()) else {
         item.answer_not_found("no window has ID \(windowId)")
@@ -862,7 +873,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       }
       if closeGroup(Self.group(of: group.selectedWindow)) {
         snapshotNow()
-        item.answer(windowId, "")
+        item.answer(windowId, "", "")
       } else {
         item.answer_refused(refusal)
       }
@@ -875,7 +886,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       switch controller.closeTabForCommand() {
       case .closed:
         snapshotNow()
-        item.answer(id, tabId)
+        item.answer(id, tabId, "")
       case .closing:
         controller.answerOnClose(item, window: id)
       case .kept:
@@ -888,7 +899,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       }
       (group.selected ?? group.members.first)?.raise()
       snapshotNow()
-      item.answer(windowId, "")
+      item.answer(windowId, "", "")
     case .focusTab:
       guard let controller = commandTab(tabId), let window = controller.nsWindow else {
         item.answer_not_found("no tab has ID \(tabId)")
@@ -903,21 +914,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
   }
 
-  /// `new-window`'s New Window, raised, or its refusal.
+  /// `new-window`'s window, raised, holding New Window's empty tab or the tab its `--session` or
+  /// `--dir` attaches, or its refusal.
   private func openCommandWindow(_ item: FfiOpenItem) {
-    guard let controller = makeNewWindow(originatingCwd: "") else {
-      item.answer_refused(RefusalSeam.newWindowNotOpened)
+    let opened: WolfWindowController
+    switch commandLanding(item) {
+    case nil:
+      guard let controller = makeNewWindow(originatingCwd: "") else {
+        item.answer_refused(RefusalSeam.newWindowNotOpened)
+        return
+      }
+      opened = controller
+    case .success(let landing)?:
+      guard let controller = openWindow(landing) else {
+        item.answer_refused(RefusalSeam.newWindowNotOpened)
+        return
+      }
+      refreshTabFocus()
+      rebuildWindowMenu()
+      scheduleStateSnapshot()
+      opened = controller
+    case .failure(let failure)?:
+      item.answer_refused(failure.message)
       return
     }
-    controller.raise()
-    answerCommand(item, controller: controller, tab: true)
+    opened.raise()
+    answerCommand(item, controller: opened, tab: true)
   }
 
-  /// Answers `item` after a snapshot with `controller`'s window ID and, when `tab`, its tab ID.
+  /// The tab a `new-window` or `new-tab` attaches (`specs/wolf-command.md` §3): `nil` for an
+  /// empty tab; else the session `--session` names, which `wolf` started when it was saved, or
+  /// the directory `--dir` names, as Open Folder's steps 2 and 3 land it; or why it did not open.
+  /// Neither focuses a tab already on the session.
+  private func commandLanding(_ item: FfiOpenItem) -> Result<FolderTab, FolderFailure>? {
+    let session = item.command_session().toString()
+    if !session.isEmpty {
+      guard let tabCore = attachTabCore(session: session, tabId: "") else {
+        return .failure(
+          FolderFailure(message: RefusalSeam.sessionNotOpened(session, error: "")))
+      }
+      return .success(
+        FolderTab(tabCore: tabCore, restoredTab: Self.sessionTab(tabCore), frame: nil))
+    }
+    let directory = item.command_dir().toString()
+    guard !directory.isEmpty else { return nil }
+    return folderTab(at: OpenFolderSeam.canonicalDirectory(directory))
+  }
+
+  /// A new tab holding `landing`'s tab, `addTabbedWindow`-ed into `key`'s window group and
+  /// selected, as `makeNewTab` adds an empty one.
+  private func addCommandTab(_ landing: FolderTab, to key: WolfWindowController)
+    -> WolfWindowController
+  {
+    let controller = makeController(
+      tabId: mintTabId(), tabCore: landing.tabCore, restoredTab: landing.restoredTab,
+      placement: .system, hasFolder: true)
+    controller.build()
+    if let keyWindow = key.nsWindow, let newWindow = controller.nsWindow {
+      keyWindow.addTabbedWindow(newWindow, ordered: .above)
+      newWindow.makeKeyAndOrderFront(nil)
+    }
+    controllers.append(controller)
+    refreshTabFocus()
+    rebuildWindowMenu()
+    scheduleStateSnapshot()
+    return controller
+  }
+
+  /// Answers `item` after a snapshot with `controller`'s window ID, its tab ID when `tab`, and
+  /// the session its tab attached, `""` for a tab in process.
   private func answerCommand(_ item: FfiOpenItem, controller: WolfWindowController, tab: Bool) {
     snapshotNow()
     let window = controller.nsWindow.map { tabGroupIds.id(of: $0) } ?? ""
-    item.answer(window, tab ? controller.tabCore.wolfTabId : "")
+    item.answer(window, tab ? controller.tabCore.wolfTabId : "", controller.tabCore.sessionId)
   }
 
   /// The live group among `groups` whose window ID is `id`.

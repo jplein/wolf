@@ -175,15 +175,15 @@ exit 0
 "#;
 
 /// One `wolf` run's evidence: its exit status and the JSON object it printed.
-struct Run {
-    leg: &'static str,
-    rc: i32,
-    json: Value,
+pub(super) struct Run {
+    pub(super) leg: &'static str,
+    pub(super) rc: i32,
+    pub(super) json: Value,
 }
 
 /// The run the scenario saved as `<leg>.rc` and `<leg>.json` under `dir`, or `None` when it did
 /// not reach the leg.
-fn read_run(smoke: &str, dir: &Path, leg: &'static str) -> Option<Run> {
+pub(super) fn read_run(smoke: &str, dir: &Path, leg: &'static str) -> Option<Run> {
     let rc_path = dir.join(format!("{leg}.rc"));
     if !rc_path.exists() {
         return None;

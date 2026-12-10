@@ -1498,7 +1498,11 @@ fn open_window(id: WindowId, frontmost: bool, focused: bool, tabs: Vec<OpenTab>)
 }
 
 fn open_tab(id: TabId, active: bool) -> OpenTab {
-    OpenTab { id, active }
+    OpenTab {
+        id,
+        active,
+        session: None,
+    }
 }
 
 /// S1: `open_windows` lists the windows last submitted, in their order, the first frontmost, each
@@ -2046,5 +2050,23 @@ fn tab_session_answers_a_read_references_session() {
         (None, Some(session)),
         "tab_session of the saved tab must answer nothing before the window state is read and \
          the session {session} its reference names after, as (before, after)"
+    );
+}
+
+/// SX16d. `session_of` mints a tab's session once and answers it again, and `tab_session` reads
+/// the session it minted.
+#[test]
+fn session_of_mints_once_and_tab_session_reads_it() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let tab = TabId::random();
+    let first = store.session_of(tab);
+    let second = store.session_of(tab);
+    assert_eq!(
+        (second, store.tab_session(tab)),
+        (first, Some(first)),
+        "session_of must mint tab {tab}'s session once, {first}, and answer it again, and \
+         tab_session must read it, as (second session_of, tab_session); another session means \
+         each call minted its own"
     );
 }

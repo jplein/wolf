@@ -1,6 +1,7 @@
 //! Headless tests of the session protocol's encoding (`specs/sessions.md`): every message a client
 //! or a server sends survives `encode`, `wire::write_frame`, `wire::read_frame` and `decode`
-//! unchanged; the frozen messages are the bytes the contract spells out; a frame's length is
+//! unchanged; an unattached connection's messages carry their contract names; the frozen messages
+//! are the bytes the contract spells out; a frame's length is
 //! checked before its body is read; and a message of an unknown name is an error.
 //!
 //! No Neovim and no server run: each case builds its messages and reads them back from bytes in
@@ -225,9 +226,6 @@ fn every_call() -> Vec<Call> {
             rows: 24,
         },
         Call::NewTerminal,
-        Call::SetTabId {
-            id: TabId::random(),
-        },
         Call::TerminalKey {
             id,
             key: press(Key::F(12)),
@@ -398,7 +396,6 @@ fn call_name(call: &Call) -> &'static str {
         Call::Resize { .. } => "Resize",
         Call::ResizeGrid { .. } => "ResizeGrid",
         Call::NewTerminal => "NewTerminal",
-        Call::SetTabId { .. } => "SetTabId",
         Call::TerminalKey { .. } => "TerminalKey",
         Call::TerminalText { .. } => "TerminalText",
         Call::TerminalPaste { .. } => "TerminalPaste",
@@ -470,7 +467,6 @@ const CALL_NAMES: &[&str] = &[
     "Resize",
     "ResizeGrid",
     "NewTerminal",
-    "SetTabId",
     "TerminalKey",
     "TerminalText",
     "TerminalPaste",
@@ -932,6 +928,81 @@ fn every_server_message_round_trips() {
     }
 }
 
+/// SX3. The messages of an unattached connection are named as `specs/sessions.md`, "Unattached
+/// connections", names them, `describe` and `open` from a client and `described` and `opened`
+/// from a server, and survive a round trip.
+#[test]
+fn unattached_messages_round_trip_by_name() {
+    let name_of = |value: &Value| match value {
+        Value::Array(parts) => parts.first().and_then(Value::as_str).map(str::to_owned),
+        _ => None,
+    };
+    let client = [
+        ("describe", ClientMessage::Describe),
+        (
+            "open",
+            ClientMessage::Open {
+                path: odd_path(),
+                wait: true,
+            },
+        ),
+        (
+            "open",
+            ClientMessage::Open {
+                path: PathBuf::from("/w/f.md"),
+                wait: false,
+            },
+        ),
+    ];
+    for (name, message) in &client {
+        let value = message
+            .encode()
+            .unwrap_or_else(|e| panic!("{message:?} did not encode: {e:?}"));
+        assert_eq!(
+            name_of(&value).as_deref(),
+            Some(*name),
+            "{message:?} must encode as [{name:?}, body]; it encoded as {value:?}"
+        );
+        assert_eq!(
+            &client_round_trip(message),
+            message,
+            "{message:?} must come back from encode, a frame and decode as it was sent"
+        );
+    }
+    let server = [
+        (
+            "described",
+            ServerMessage::Described {
+                unsaved: Some(true),
+            },
+        ),
+        (
+            "described",
+            ServerMessage::Described {
+                unsaved: Some(false),
+            },
+        ),
+        ("described", ServerMessage::Described { unsaved: None }),
+        ("opened", ServerMessage::Opened),
+    ];
+    for (name, message) in &server {
+        let value = message
+            .encode()
+            .unwrap_or_else(|e| panic!("{message:?} did not encode: {e:?}"));
+        assert_eq!(
+            name_of(&value).as_deref(),
+            Some(*name),
+            "{message:?} must encode as [{name:?}, body]; it encoded as {value:?}"
+        );
+        assert_eq!(
+            &server_round_trip(message),
+            message,
+            "{message:?} must come back from encode, a frame and decode as it was sent; \
+             Described {{ unsaved: None }} coming back as Some means nil is read as a boolean"
+        );
+    }
+}
+
 /// The frozen messages are the bytes the contract spells out: a client's hello, `end`, `ended`
 /// and a server's hello.
 #[test]
@@ -1031,7 +1102,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 2,
+        PROTOCOL_VERSION, 3,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

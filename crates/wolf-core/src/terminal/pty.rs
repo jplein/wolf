@@ -15,7 +15,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::ptr;
 
 use super::TerminalCommand;
-use crate::ids::{TabId, WOLF_TAB_ID_ENV};
+use crate::ids::{SessionId, WOLF_SESSION_ID_ENV};
 
 /// The terminal type of Wolf's own terminfo entry, compiled from the pinned libghostty-vt.
 const GHOSTTY_TERM: &str = "xterm-ghostty";
@@ -48,15 +48,15 @@ pub(crate) struct Spawned {
 pub(crate) struct ShellEnv<'a> {
     /// Wolf's terminfo directory, which may lack the entry.
     pub(crate) terminfo: Option<&'a Path>,
-    /// The tab the session belongs to.
-    pub(crate) tab_id: Option<TabId>,
+    /// The session the terminal runs in.
+    pub(crate) session: Option<SessionId>,
 }
 
 /// Starts `command` in `cwd` on a fresh pty of `cols` by `rows` cells, each `cell_px` pixels,
 /// as the leader of a new session whose controlling terminal is the pty. The shell is
 /// `xterm-ghostty` with `TERMINFO` set to `env.terminfo` when that directory holds the entry,
-/// else `xterm-256color` with the inherited `TERMINFO`. `WOLF_TAB_ID` is `env.tab_id`, and is
-/// removed when there is none. Each variable the launcher recorded in [`LAUNCH_ENV`] takes back
+/// else `xterm-256color` with the inherited `TERMINFO`. `WOLF_SESSION_ID` is `env.session`, and
+/// is removed when there is none. Each variable the launcher recorded in [`LAUNCH_ENV`] takes back
 /// the value it had before the launcher, or is removed, and the record itself is removed.
 pub(crate) fn spawn(
     command: &TerminalCommand,
@@ -82,10 +82,10 @@ pub(crate) fn spawn(
         Some(dir) => cmd.env("TERM", GHOSTTY_TERM).env("TERMINFO", dir),
         None => cmd.env("TERM", FALLBACK_TERM),
     };
-    // Removing it keeps a value the app inherited out of a shell of a tab with no ID.
-    match env.tab_id {
-        Some(id) => cmd.env(WOLF_TAB_ID_ENV, id.to_string()),
-        None => cmd.env_remove(WOLF_TAB_ID_ENV),
+    // Removing it keeps a value the app inherited out of a shell of a core with no session ID.
+    match env.session {
+        Some(id) => cmd.env(WOLF_SESSION_ID_ENV, id.to_string()),
+        None => cmd.env_remove(WOLF_SESSION_ID_ENV),
     };
     cmd.env("COLORTERM", "truecolor")
         .env("TERM_PROGRAM", "Wolf")

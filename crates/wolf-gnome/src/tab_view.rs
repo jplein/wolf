@@ -196,8 +196,8 @@ pub struct TabParts {
     pub new_tab_sidebar: Option<bool>,
     /// The session a folder tab attaches to ([`crate::session_ui::core_start`]).
     pub session: TabSession,
-    /// The tab's `WOLF_TAB_ID` when it replaces a tab on the same session, which keeps that
-    /// tab's; `None` takes the saved tab's, else a fresh one.
+    /// The tab's ID when it replaces a tab on the same session, which keeps that tab's; `None`
+    /// takes the saved tab's, else a fresh one.
     pub tab_id: Option<wolf_core::TabId>,
 }
 
@@ -219,8 +219,8 @@ pub struct TabRestart {
 struct TabInner {
     /// This tab's identity, unique in the process.
     id: TabId,
-    /// This tab's `WOLF_TAB_ID` (`specs/cli-and-file-open.md` §3), which its core gives every
-    /// terminal session it starts: the saved tab's ID, else a fresh one. Kept across a crash
+    /// This tab's ID (`specs/cli-and-file-open.md` §3), by which the window state and the window
+    /// and tab commands name it: the saved tab's ID, else a fresh one. Kept across a crash
     /// restart.
     wolf_tab_id: wolf_core::TabId,
     /// The view that holds this page or last held it, so a tab can answer whether it is
@@ -296,8 +296,8 @@ impl TabHandle {
         self.inner.id
     }
 
-    /// This tab's `WOLF_TAB_ID`, which a request from one of its terminals carries: the
-    /// identity a terminal carries out of the process, where [`TabHandle::id`] means nothing.
+    /// This tab's ID, by which the window state and the `wolf` command's window and tab commands
+    /// name it outside the process, where [`TabHandle::id`] means nothing.
     #[must_use]
     pub fn wolf_tab_id(&self) -> wolf_core::TabId {
         self.inner.wolf_tab_id
@@ -341,6 +341,17 @@ impl TabHandle {
     #[must_use]
     pub fn session(&self) -> Option<SessionId> {
         self.inner.core.borrow().as_ref().and_then(TabCore::session)
+    }
+
+    /// The session ID this tab's terminals carry in `WOLF_SESSION_ID`: its server's when it is
+    /// attached, else the one it was given at its start. `None` once the core has been taken out.
+    #[must_use]
+    pub fn terminal_session_id(&self) -> Option<SessionId> {
+        self.inner
+            .core
+            .borrow()
+            .as_ref()
+            .and_then(|core| core.session_id())
     }
 
     /// Whether closing this tab detaches from a session that goes on, so it asks nothing;
@@ -913,7 +924,13 @@ impl TabsInner {
         };
         let core = started.core;
         // Before anything else touches the core, so no terminal session starts without it.
-        core.set_tab_id(wolf_tab_id);
+        let session = self
+            .store
+            .as_ref()
+            .map_or_else(wolf_core::SessionId::random, |store| {
+                store.session_of(wolf_tab_id)
+            });
+        core.set_session_id(session);
         if let Some(store) = &self.store {
             if let Some(session) = core.session() {
                 store.serve_tab(wolf_tab_id, session);

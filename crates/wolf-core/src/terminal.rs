@@ -17,7 +17,7 @@ use std::time::Duration;
 use parking_lot::{Mutex, RwLock};
 
 use crate::files::SearchRegistry;
-use crate::ids::TabId;
+use crate::ids::SessionId;
 use crate::input::{Key, KeyEvent, MouseButton, Nvim, ScrollDirection};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::nvim::NvimError;
@@ -305,8 +305,8 @@ pub(crate) struct TerminalRegistry {
     tracked_cwd: TrackedCwd,
     fallback_cwd: PathBuf,
     terminfo_dir: Option<PathBuf>,
-    /// The tab every session started from here belongs to; it outlives a Neovim restart.
-    tab_id: Mutex<Option<TabId>>,
+    /// The session every terminal started from here runs in; it outlives a Neovim restart.
+    session: Mutex<Option<SessionId>>,
     /// The pump's current Neovim handle, which a restart swaps; set once after spawn.
     rpc: OnceLock<Arc<RwLock<PumpTarget>>>,
 }
@@ -340,7 +340,7 @@ impl TerminalRegistry {
             tracked_cwd: parts.tracked_cwd,
             fallback_cwd: parts.fallback_cwd,
             terminfo_dir: parts.terminfo_dir,
-            tab_id: Mutex::new(None),
+            session: Mutex::new(None),
             rpc: OnceLock::new(),
         })
     }
@@ -363,13 +363,19 @@ impl TerminalRegistry {
             .unwrap_or_else(|| self.fallback_cwd.clone())
     }
 
-    /// Gives every session started after the call `WOLF_TAB_ID` set to `id`.
-    pub(crate) fn set_tab_id(&self, id: TabId) {
-        *self.tab_id.lock() = Some(id);
+    /// Gives every session started after the call `WOLF_SESSION_ID` set to `id`.
+    pub(crate) fn set_session_id(&self, id: SessionId) {
+        *self.session.lock() = Some(id);
+    }
+
+    /// The ID the sessions started from here carry, `None` before the first
+    /// [`set_session_id`](Self::set_session_id).
+    pub(crate) fn session_id(&self) -> Option<SessionId> {
+        *self.session.lock()
     }
 
     /// Spawns `command` (the user's shell for `None`) in `cwd` and registers the session,
-    /// its first frame published, with the terminfo directory and tab ID the registry holds.
+    /// its first frame published, with the terminfo directory and session ID the registry holds.
     /// Fails when the pty or the program cannot be started.
     pub(crate) fn spawn(
         &self,
@@ -385,7 +391,7 @@ impl TerminalRegistry {
             cwd,
             pty::ShellEnv {
                 terminfo: self.terminfo_dir.as_deref(),
-                tab_id: *self.tab_id.lock(),
+                session: *self.session.lock(),
             },
             &colours,
             self.wake.clone(),

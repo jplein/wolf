@@ -32,7 +32,7 @@ use crate::command::Command;
 use crate::command_mru::CommandMru;
 use crate::core_api::CoreApi;
 use crate::files::{FileSearch, SearchRegistry};
-use crate::ids::TabId;
+use crate::ids::{SessionId, TabId};
 use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::Liveness;
@@ -556,7 +556,9 @@ impl ClientShared {
                 self.driver.store(driver, Ordering::SeqCst);
                 true
             }
-            ServerMessage::Hello(_) => false,
+            ServerMessage::Hello(_) | ServerMessage::Described { .. } | ServerMessage::Opened => {
+                false
+            }
         };
         if wake {
             (self.wake)();
@@ -996,8 +998,10 @@ impl CoreApi for SessionClient {
         self.request("terminal_list", Call::TerminalList, Vec::new())
     }
 
-    fn set_tab_id(&self, id: TabId) {
-        self.op(Call::SetTabId { id });
+    fn set_session_id(&self, _id: SessionId) {}
+
+    fn session_id(&self) -> Option<SessionId> {
+        Some(self.hello().session)
     }
 
     fn terminal_cwd(&self, id: TerminalId) -> Option<PathBuf> {

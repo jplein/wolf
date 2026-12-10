@@ -164,7 +164,7 @@ impl Case {
         cmd.args(["--wait", file])
             .current_dir(&self.work)
             .env("WOLF_STATE_DIR", STATE_FROM_CASE)
-            .env_remove("WOLF_TAB_ID");
+            .env_remove("WOLF_SESSION_ID");
         Proc::spawn(cmd, format!("wolf --wait {file}"))
     }
 
@@ -255,7 +255,7 @@ impl Case {
         cmd.args(["commit", "-q", "--allow-empty"])
             .env("GIT_EDITOR", editor)
             .env("WOLF_STATE_DIR", STATE_FROM_CASE)
-            .env_remove("WOLF_TAB_ID");
+            .env_remove("WOLF_SESSION_ID");
         Proc::spawn(cmd, "git commit with GIT_EDITOR=\"wolf --wait\"".to_owned())
     }
 }

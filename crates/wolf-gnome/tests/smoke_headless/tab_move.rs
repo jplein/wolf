@@ -1,8 +1,8 @@
 //! The tab-move smoke (`specs/application-state.md` §7, "Moving a tab between windows"): a tab
 //! moved into a new window, back onto its first window's bar and onto a third window's bar
-//! keeps its Neovim, its unsaved buffer, its drawer's shell, its preview's paint and its
-//! `WOLF_TAB_ID`, and an emptied window closes without asking. The saved windows and tabs keep
-//! their planted IDs, the moved tab included.
+//! keeps its Neovim, its unsaved buffer, its drawer's shell, its preview's paint and the
+//! `WOLF_SESSION_ID` its terminals carry, and an emptied window closes without asking. The saved
+//! windows and tabs keep their planted IDs, the moved tab included.
 //!
 //! No move is a pointer drag. Under `cage` a refused Wayland drop is reported as an error, so
 //! libadwaita returns the tab to its own bar rather than emitting `create-window`, and cage
@@ -34,7 +34,7 @@
 //! | `249` | a readback after a move never appeared, or the write after leg 3 left F0 modified |
 //! | `250` | the Neovim count was not three after a move or after `wolf` |
 //! | `251` | `:WolfNewTab` in the new window gave no fourth Neovim, or its close kept it |
-//! | `252` | `wolf` with F0's `WOLF_TAB_ID` exited non-zero |
+//! | `252` | `wolf` with F0's `WOLF_SESSION_ID` exited non-zero |
 //! | `253` | F0's `BufEnter` autocommand never wrote the landed file |
 //! | `254` | the app left no `wolf.sqlite` |
 //! | `255` | `gdbus` is not on `PATH` |
@@ -89,8 +89,8 @@ const TM_F1_FILE: &str = "tmbeechleaf.md";
 /// K0's file.
 const TM_K0_FILE: &str = "tmcedarleaf.md";
 
-/// The file in K0's project that `wolf` opens with F0's `WOLF_TAB_ID`. Its project is K0's,
-/// so a request that loses the ID lands in K0, whose Neovim has no autocommand.
+/// The file in K0's project that `wolf` opens with F0's `WOLF_SESSION_ID`. Its project is
+/// K0's, so a request that loses the ID lands in K0, whose Neovim has no autocommand.
 const TM_LANDING_FILE: &str = "tmlanding.md";
 
 /// The unsaved line typed above F0's first line. The document never holds it, so a buffer
@@ -133,8 +133,8 @@ const TM_CODES: &str = "Exit 240: the app's windows on its bus never reached the
      hold the tab, or the `:w` after leg 3 left F0 modified. Exit 250: the Neovim count was not \
      three after a move or a `wolf`, so a move started or shut down a Neovim. Exit 251: \
      :WolfNewTab gave no fourth Neovim, or :WolfCloseTab did not shut it down. Exit 252: `wolf` \
-     with F0's WOLF_TAB_ID exited non-zero. Exit 253: F0's BufEnter autocommand never wrote the \
-     landed file, so the request did not reach F0's Neovim. Exit 254: the app left no \
+     with F0's WOLF_SESSION_ID exited non-zero. Exit 253: F0's BufEnter autocommand never \
+     wrote the landed file, so the request did not reach F0's Neovim. Exit 254: the app left no \
      wolf.sqlite. Exit 255: gdbus is not on PATH; it comes from the dev shell's pkgs.glib. Exit \
      40: the app never wrote its ready file. Exit 241 or 242: the quit failed.";
 
@@ -240,8 +240,8 @@ tm_windows() {
 ///
 /// 0. The launch, three Neovims, two windows, and `org.gtk.Actions.List` naming the action.
 /// 1. In F0: readback R0; the `BufEnter` autocommand on [`TM_LANDING_FILE`]; the drawer, whose
-///    shell writes its `WOLF_TAB_ID` and pid; `<C-w>k`, the unsaved line, readback R1 and the
-///    baseline capture.
+///    shell writes its `WOLF_SESSION_ID` and pid; `<C-w>k`, the unsaved line, readback R1 and
+///    the baseline capture.
 /// 2. Move to a new window N: three windows, readback M1, three Neovims, the M2 captures, the drawer's shell
 ///    again (M3), then `:WolfNewTab`, readback M4a, `:WolfCloseTab` and readback M4b.
 /// 3. Move to the next window, F: two windows, readback M5, three Neovims, `:w` and its readback.
@@ -276,7 +276,7 @@ wait_file "$TM_READ_R0" || exit 245
 nvim_ex "autocmd BufEnter */$TM_LANDING_NAME call writefile(['landed'], '$TM_LANDED')"
 wtype -M ctrl -k grave -m ctrl
 sleep "$DRAWER_SETTLE"
-tm_shell "printf '%s\n%s\n' \"\${WOLF_TAB_ID-unset}\" \"\$\$\" > '$TM_SHELL_0'"
+tm_shell "printf '%s\n%s\n' \"\${WOLF_SESSION_ID-unset}\" \"\$\$\" > '$TM_SHELL_0'"
 wait_file "$TM_SHELL_0" || exit 246
 chord_w k
 wtype -- "ggO$TM_WORD"
@@ -300,7 +300,7 @@ while [ "$_tm_i" -le "$TM_SHOTS" ]; do
     _tm_i=$((_tm_i + 1))
 done
 chord_w j
-tm_shell "printf '%s\n%s\n' \"\${WOLF_TAB_ID-unset}\" \"\$\$\" > '$TM_SHELL_M3'"
+tm_shell "printf '%s\n%s\n' \"\${WOLF_SESSION_ID-unset}\" \"\$\$\" > '$TM_SHELL_M3'"
 wait_file "$TM_SHELL_M3" || exit 246
 chord_w k
 nvim_ex "WolfNewTab"
@@ -325,17 +325,17 @@ nvim_ex "w"
 nvim_ex "call writefile([printf('%d', &modified)], '$TM_READ_W')"
 expect_read "$TM_READ_W" "0" 249
 
-# --- Leg 4: F0 onto K's bar, then wolf with its tab ID ------------------------
+# --- Leg 4: F0 onto K's bar, then wolf with its session ID --------------------
 tm_move "$TM_TO_NEXT"
 tm_id0=$(sed -n 1p "$TM_SHELL_0")
 _tm_rc=0
-WOLF_TAB_ID="$tm_id0" "$WOLF_CMD" "$TM_LANDING" || _tm_rc=$?
+WOLF_SESSION_ID="$tm_id0" "$WOLF_CMD" "$TM_LANDING" || _tm_rc=$?
 if [ "$_tm_rc" -ne 0 ]; then
-    echo "wolf-gnome tab-move smoke: WOLF_TAB_ID=$tm_id0 wolf $TM_LANDING exited $_tm_rc, not 0." >&2
+    echo "wolf-gnome tab-move smoke: WOLF_SESSION_ID=$tm_id0 wolf $TM_LANDING exited $_tm_rc, not 0." >&2
     exit 252
 fi
 wait_file "$TM_LANDED" || exit 253
-wait_nvim_count 3 250 "after wolf with F0's tab ID"
+wait_nvim_count 3 250 "after wolf with F0's session ID"
 
 quit_app "wolf-gnome tab-move smoke"
 if ! freeze_state "$TM_STATE_SRC" "$TM_STATE_COPY"; then
@@ -425,7 +425,7 @@ fn tm_ink(png: &Path, rect: SampleRect, label: &str) -> usize {
         .sum()
 }
 
-/// The two lines a drawer's shell wrote: its `WOLF_TAB_ID`, then its pid.
+/// The two lines a drawer's shell wrote: its `WOLF_SESSION_ID`, then its pid.
 fn tm_shell_read(path: &Path) -> (String, String) {
     let raw = read_readback(path, SMOKE);
     let mut lines = raw.lines().map(|line| line.trim().to_owned());
@@ -445,15 +445,15 @@ fn tm_window_dirs(state: &WindowState) -> Vec<Vec<String>> {
 }
 
 /// **A tab moved between windows keeps its Neovim, its buffers, its terminals, its preview and
-/// its tab ID, and the window it empties closes.**
+/// its session ID, and the window it empties closes.**
 ///
 /// Planted: window F, front, holds F0 on [`TM_F0_DIR`], selected, as `Vertical[edit doc,
 /// preview doc]` focused on the edit pane, and F1 on [`TM_F1_DIR`]; window K holds K0 on
 /// [`TM_K0_DIR`]. Each tab is on a file of its own directory.
 ///
 /// In F0, the setup records its Neovim's pid P0, adds a `BufEnter` autocommand on
-/// [`TM_LANDING_FILE`], opens the drawer, whose shell records its `WOLF_TAB_ID` ID0 and pid S0,
-/// types [`TM_WORD`] unsaved above line 1, and captures the preview's band. Leg 2 moves F0 into
+/// [`TM_LANDING_FILE`], opens the drawer, whose shell records its `WOLF_SESSION_ID` ID0 and pid
+/// S0, types [`TM_WORD`] unsaved above line 1, and captures the preview's band. Leg 2 moves F0 into
 /// a new window N, which cage maps on top. Leg 3 moves it onto the bar of F, the window after N
 /// in the stacking order, which empties N. Leg 4 moves it onto K's bar, F then being front, and
 /// runs `wolf` with ID0 on a file of K0's project.
@@ -471,7 +471,7 @@ fn tm_window_dirs(state: &WindowState) -> Vec<Vec<String>> {
 /// | ID | assertion |
 /// | --- | --- |
 /// | — | premise: two windows at launch; R0 and R1 come from F0's edit pane, R1 modified with [`TM_WORD`]; the baseline band holds [`TM_BASELINE_INK_MIN`] ink |
-/// | I1 | ID0 parses to the planted F0's ID: a restored tab keeps its ID, and its terminals carry it |
+/// | I1 | ID0 parses to the session the planted state saves F0 under: a restored tab's terminals carry its saved session |
 /// | M1 | three windows; in N: pid P0, the document, modified, line 1 [`TM_WORD`]; three Neovims |
 /// | M2 | a capture in N holds [`TM_PREVIEW_INK_FRACTION`] of the baseline's band ink |
 /// | M3 | in N the drawer's shell is S0 with ID0 |
@@ -558,6 +558,14 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
         ],
     };
     plant_window_state(SMOKE, &cwd, &planted);
+    let f0_session = {
+        let store = AppStateStore::open(&smoke_state_dir(&cwd));
+        let _ = store.window_state();
+        let f0 = planted.windows[0].tabs[0].id;
+        store.tab_session(f0).unwrap_or_else(|| {
+            panic!("{SMOKE}: premise: the planted state must save F0 {f0} under a session")
+        })
+    };
 
     let rt: &Path = &runtime_dir;
     let read_r0 = rt.join("tm_read_r0.txt");
@@ -665,13 +673,13 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
          the preview; an unmodified buffer means the typed line went to the drawer's shell"
     );
     let (id0, s0) = tm_shell_read(&shell_0);
-    let planted_f0 = planted.windows[0].tabs[0].id;
     assert_eq!(
-        wolf_core::TabId::parse(&id0),
-        Some(planted_f0),
-        "{SMOKE}: I1: F0's drawer shell read WOLF_TAB_ID as {id0:?}; want the planted F0's ID \
-         {planted_f0}. Another tab ID means the restored tab took a fresh ID; None, as for \
-         `unset`, means the tab's terminals carry none, so M3 and M7 could not compare one"
+        wolf_core::SessionId::parse(&id0),
+        Some(f0_session),
+        "{SMOKE}: I1: F0's drawer shell read WOLF_SESSION_ID as {id0:?}; want the session \
+         {f0_session} the planted state saves F0 under. Another ID means the restored tab's core \
+         was given a session of its own; None, as for `unset`, means the tab's terminals carry \
+         none, so M3 and M7 could not compare one"
     );
     let band = tm_preview_band();
     let baseline = tm_ink(&base_png, band, "the baseline");
@@ -720,7 +728,7 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
     assert_eq!(
         tm_shell_read(&shell_m3),
         (id0.clone(), s0.clone()),
-        "{SMOKE}: M3: in the new window the drawer's shell must be F0's, (WOLF_TAB_ID, pid) = \
+        "{SMOKE}: M3: in the new window the drawer's shell must be F0's, (WOLF_SESSION_ID, pid) = \
          ({id0}, {s0}). Another pid means the terminal was restarted; another ID means the tab \
          was given a new identity"
     );

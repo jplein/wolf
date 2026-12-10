@@ -22,7 +22,7 @@ wolf open-file --file PATH [--wait]
 
 `wolf open-file --file PATH` does what `wolf PATH` does, with `--wait` as well, and a command line that starts with another command is [wolf-command.md](wolf-command.md#3-commands)'s. A relative `PATH` resolves against the command's working directory. A path that exists as a directory is a directory; any other path is a file, including one that does not exist yet. A command that cannot reach Wolf exits `2`.
 
-One `wolf` binary, written in Rust, serves both platforms. Wolf terminals set `WOLF_TAB_ID` (§3) and nothing else for it: setting `EDITOR` or `GIT_EDITOR` to `wolf --wait` is left to the user's shell configuration, which would override anything Wolf set.
+One `wolf` binary, written in Rust, serves both platforms. Wolf terminals set `WOLF_SESSION_ID` ([§3](#wolf_session_id)) and nothing else for it: setting `EDITOR` or `GIT_EDITOR` to `wolf --wait` is left to the user's shell configuration, which would override anything Wolf set.
 
 ### Installing it
 
@@ -31,9 +31,9 @@ One `wolf` binary, written in Rust, serves both platforms. Wolf terminals set `W
 
 ## 2. The channel
 
-The running app listens on a Unix-domain socket in `wolf_core::state_dir()`. The command connects, sends one request, and reads the replies; the app answers on both platforms through the same `wolf-core` code. One channel on both platforms, rather than GApplication's command-line forwarding on Linux and Apple Events on macOS, keeps `WOLF_TAB_ID`, the working directory, `--wait` and the exit status identical everywhere, and testable without a display. Apple Events carry neither the environment nor a wait.
+The running app listens on a Unix-domain socket in `wolf_core::state_dir()`. The command connects, sends one request, and reads the replies; the app answers on both platforms through the same `wolf-core` code. One channel on both platforms, rather than GApplication's command-line forwarding on Linux and Apple Events on macOS, keeps `WOLF_SESSION_ID`, the working directory, `--wait` and the exit status identical everywhere, and testable without a display. Apple Events carry neither the environment nor a wait.
 
-A request is one JSON object on one line. It names its command under `command` and carries that command's fields beside it, and either side ignores a key it does not know. An `open-file` request, which `wolf [--wait] [PATH]` sends too, carries `path`, the absolute path or `null`, `wait`, whether to wait, and `tab_id`, the command's `WOLF_TAB_ID` when that holds a tab ID. A window or tab command carries the IDs its flags give as `window` and `tab`, and `focus-tab` carries `focus_window`, `false` under `--no-focus-window`.
+A request is one JSON object on one line. It names its command under `command` and carries that command's fields beside it, and either side ignores a key it does not know. An `open-file` request, which `wolf [--wait] [PATH]` sends too, carries `path`, the absolute path or `null`, `wait`, whether to wait, and `session_id`, the command's `WOLF_SESSION_ID` when that holds a session ID. A window or tab command carries the IDs its flags give as `window`, `tab` and `session`, `new-window` and `new-tab` carry `--dir` as the absolute `dir`, and `focus-tab` carries `focus_window`, `false` under `--no-focus-window`.
 
 A request also carries `activation_token`, the `XDG_ACTIVATION_TOKEN` the command was started with, when that is set and not empty. On Wayland a launcher hands a program the right to take focus this way, and on GNOME Wolf hands the token to the compositor with each raise the request makes.
 
@@ -43,7 +43,7 @@ Each reply is one JSON object on one line, tagged by `reply`:
 - `wait_ended`, with a `status` that is `0` when the buffer closed: the wait ended (§6). A wait is answered `taken` first, and a connection that closes before `wait_ended` ends the wait as an abnormal close.
 - `windows`, `window`, `tabs` and `tab`: the answer to `list-windows`, `get-window`, `list-tabs` and `get-tab`, with the keys of that command's JSON output ([wolf-command.md §4](wolf-command.md#4-output)).
 - `done`, with `session`, `window` and `tab`: the front-end carried out the command it took. A command is answered `taken` first, and a connection that closes before `done` or `error` is a failure.
-- `error`, with a `code` and a `message`: the request failed, and the command exits with the status [wolf-command.md §5](wolf-command.md#5-exit-statuses-and-error-codes) gives the code. The app answers `bad-request` to a request that does not arrive whole in time, is malformed, names no command, carries a relative path or waits for anything but a file, and `not-implemented` to one whose command it does not carry out. It answers `not-found` to an ID that names no window or tab, `refused` to a refused close or to a new window or tab that could not open, and `unreachable` to a command it took and ended before carrying out.
+- `error`, with a `code` and a `message`: the request failed, and the command exits with the status [wolf-command.md §5](wolf-command.md#5-exit-statuses-and-error-codes) gives the code. The app answers `bad-request` to a request that does not arrive whole in time, is malformed, names no command, carries a relative path, waits for anything but a file or carries both `session` and `dir`, and `not-implemented` to one whose command it does not carry out. It answers `not-found` to an ID that names no window or tab, `refused` to a refused close or to a new window or tab that could not open, as when its session could not be attached, and `unreachable` to a command it took and ended before carrying out.
 
 A socket path is limited to 104 bytes on macOS, the terminating null byte included, so on both platforms a socket path over 103 bytes is an error the command and the app both report, rather than a silent fallback elsewhere.
 
@@ -53,21 +53,27 @@ The command launches it, on macOS through Launch Services by bundle identifier a
 
 ## 3. Tab IDs
 
-Every tab has an ID, a random version-4 `uuid`, which the window state saves with the tab ([application-state.md §2](application-state.md#2-the-state-model)). A tab restored at launch keeps its ID, and so does a tab moved to another window; any other tab takes a fresh one when it opens. Every terminal session started in a tab, its terminal panes and its drawer alike, carries the tab's ID in `WOLF_TAB_ID`. A crash restart of the tab's Neovim keeps the ID, because the tab is the same tab.
+Every tab has an ID, a random version-4 `uuid`, which the window state saves with the tab ([application-state.md §2](application-state.md#2-the-state-model)). A tab restored at launch keeps its ID, and so does a tab moved to another window; any other tab takes a fresh one when it opens. The window and tab commands name a tab by its ID ([wolf-command.md §3](wolf-command.md#3-commands)), so a script names a restored tab as it named it before the quit.
 
-A request whose `WOLF_TAB_ID` names no live tab is handled as if the variable were unset. That covers a closed tab, and a process that inherited the variable and outlived its terminal, such as a tmux server, while its tab is not open. The ID is saved because a restored tab is the tab its shells were started in: a process that outlived a quit, such as one in a tmux server, names its tab again once a launch restores it, and its requests go there.
+### `WOLF_SESSION_ID`
+
+Every terminal carries in `WOLF_SESSION_ID` the ID of the session it runs in, its tab's terminal panes and drawer alike, since a shell outlives the tab that started it and a session can show in several tabs or none. A session's server gives its session's ID, and a core that runs in the application gives the ID of the session its tab is saved under ([application-state.md §2](application-state.md#2-the-state-model)), which a crash restart of its Neovim keeps. The variable is removed for a core given none, so a value the app inherited never reaches a shell.
+
+A tab shows the session its terminals carry the ID of. The application handles a request whose `WOLF_SESSION_ID` names no session a live tab shows as if the variable were unset. That covers an ended session, one whose tabs have closed, and a process that inherited the variable and outlived its terminal, such as a tmux server.
 
 ## 4. Opening a directory
 
-`wolf DIR` and a folder opened from Finder or GNOME Files are Open Folder ([application-state.md](application-state.md) §6) for `DIR`. "The current tab" there is the tab `WOLF_TAB_ID` names when it is live, and otherwise the frontmost window's active tab.
+`wolf DIR` and a folder opened from Finder or GNOME Files are Open Folder ([application-state.md](application-state.md) §6) for `DIR`. "The current tab" there is the tab §5.1's first rule takes when the request's `WOLF_SESSION_ID` names a session a live tab shows, and otherwise the frontmost window's active tab.
 
 ## 5. Opening a file
 
-Opening a file `F` chooses a tab (§5.1), places `F` in a pane of it (§5.2), and activates the tab's window, the tab and that pane. A file opened from Finder or GNOME Files follows the same rules, with no `WOLF_TAB_ID`. A file that does not exist opens as a new, unsaved buffer for that path.
+Opening a file `F` chooses a tab (§5.1), places `F` in a pane of it (§5.2), and activates the tab's window, the tab and that pane. A file opened from Finder or GNOME Files follows the same rules, with no `WOLF_SESSION_ID`. A file that does not exist opens as a new, unsaved buffer for that path.
+
+When the command's `WOLF_SESSION_ID` names a session whose server answers on this machine in the command's protocol version, `F` goes to that server rather than to the application, as [an unattached connection's `open`](sessions.md#unattached-connections). The server places it by §5.2 in the session's panes, which every tab on the session shows, raises no window, and holds a wait (§6). `wolf DIR` and a bare `wolf` go to the application, the first rule of §5.1 choosing their current tab (§4).
 
 ### 5.1 Choosing the tab
 
-1. **`WOLF_TAB_ID` names a live tab:** that tab, whatever project `F` belongs to.
+1. **`WOLF_SESSION_ID` names a session a live tab shows:** that tab, whatever project `F` belongs to. Of several, it is the frontmost window's active tab when that is one of them, else the first of them by the [stacking order](application-state.md#3-stacking-order-and-tab-recency) of windows and each window's tab-bar order.
 2. **Otherwise, find the project directory `P`.** Walk up from `F`'s directory, or from its nearest existing ancestor when it does not exist, to the first directory holding a `.git`, which can be a directory or, in a linked worktree or a submodule, a file. Call it the repository root `R`. Then `P` is the first of:
    1. the nearest directory that is open in a tab, contains `F`, and lies inside `R`, `R` included;
    2. the nearest directory above `R` that is open in a tab, unless `R` is a linked worktree of that directory's repository, meaning `git -C R rev-parse --git-common-dir` resolves to that repository's git directory; a submodule therefore resolves to its open superproject, and a worktree never does;
@@ -96,11 +102,11 @@ A leftmost pane is one whose left edge is the pane area's left edge; among sever
 
 The buffer counts as closed when its last window closes, as with `:q`, `:wq`, `ZZ` or `:close`, or when it is deleted or wiped, as with `:bd` or `:bw`. Showing another buffer in its window, as with `:e` or `:b`, only hides it, and the wait goes on; Wolf then shows a toast saying that `wolf --wait` is still waiting for that file.
 
-| Outcome                                                                                                          | Exit status |
-| ---------------------------------------------------------------------------------------------------------------- | ----------- |
-| The buffer closed, including by a close that also closes its tab or window, such as `:wq` on the tab's last pane | `0`         |
-| `:cq` in a window showing the waited buffer                                                                      | `1`         |
-| The tab, window or app closed by any other route, or the tab's Neovim crashed                                    | `1`         |
+| Outcome                                                                                                                 | Exit status |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------- |
+| The buffer closed, including by a close that also closes its tab or window, such as `:wq` on the tab's last pane        | `0`         |
+| `:cq` in a window showing the waited buffer                                                                             | `1`         |
+| The tab, window or app closed by any other route while the app holds the wait, the session ended, or its Neovim crashed | `1`         |
 
 `:cq` in a window showing a waited buffer closes that buffer and does not quit Neovim, because a captive Neovim that quits is a crash Wolf restarts. Anywhere else, `:cq` keeps its ordinary meaning.
 
@@ -108,5 +114,5 @@ The buffer counts as closed when its last window closes, as with `:q`, `:wq`, `Z
 
 Wolf offers to open Markdown files and folders, without claiming to be the default for either.
 
-- **macOS:** `Info.plist` declares Markdown (`net.daringfireball.markdown`, imported as conforming to `public.plain-text`, extensions `md` and `markdown`) and folders (`public.folder`) as document types Wolf opens, with `LSHandlerRank` `Alternate`. The Markdown type names no icon, so Finder draws its generic document icon. `application(_:open:)` hands each URL to the same `wolf-core` handling as a request with no `WOLF_TAB_ID`.
+- **macOS:** `Info.plist` declares Markdown (`net.daringfireball.markdown`, imported as conforming to `public.plain-text`, extensions `md` and `markdown`) and folders (`public.folder`) as document types Wolf opens, with `LSHandlerRank` `Alternate`. The Markdown type names no icon, so Finder draws its generic document icon. `application(_:open:)` hands each URL to the same `wolf-core` handling as a request with no `WOLF_SESSION_ID`.
 - **Linux:** the desktop file lists `text/markdown` and `inode/directory` in `MimeType`, and its `Exec` runs `wolf %f`, so GNOME Files goes through the command and its channel. A file's icon comes from the icon theme.

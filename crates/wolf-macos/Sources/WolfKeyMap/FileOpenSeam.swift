@@ -19,31 +19,31 @@ public enum FileOpenSeam {
   /// One request from the socket or from Finder.
   public struct Request {
     public let target: Target
-    /// The request's `WOLF_TAB_ID`, lowercase; `""` when it has none.
-    public let tabId: String
+    /// The request's `WOLF_SESSION_ID`, lowercase; `""` when it has none.
+    public let sessionId: String
     /// The drained item to hand to `WolfCoreHandle.place_file_waiting` with the file; `nil` when
     /// the request does not wait. Dropping it unhanded ends the command's wait with `1`.
     public let wait: FfiOpenItem?
 
-    init(target: Target, tabId: String) {
+    init(target: Target, sessionId: String) {
       self.target = target
-      self.tabId = tabId
+      self.sessionId = sessionId
       wait = nil
     }
 
     /// Decodes a drained or Finder item. An unknown kind is an activate.
     public init(_ item: FfiOpenItemRef) {
-      (target, tabId) = Self.decode(item)
+      (target, sessionId) = Self.decode(item)
       wait = nil
     }
 
     /// Decodes a drained item, taken from its vec with `pop()`, and keeps it when it waits.
     public init(owning item: FfiOpenItem) {
-      (target, tabId) = Self.decode(item)
+      (target, sessionId) = Self.decode(item)
       wait = item.waits() ? item : nil
     }
 
-    /// An item's target, an unknown kind decoding as an activate, and its tab ID.
+    /// An item's target, an unknown kind decoding as an activate, and its session ID.
     private static func decode(_ item: FfiOpenItemRef) -> (Target, String) {
       let path = item.path().toString()
       let target: Target
@@ -52,7 +52,7 @@ public enum FileOpenSeam {
       case .file: target = .file(path)
       case .activate: target = .activate
       }
-      return (target, item.tab_id().toString())
+      return (target, item.session_id().toString())
     }
   }
 
@@ -98,25 +98,27 @@ public enum FileOpenSeam {
     case activate(current: Int?)
     /// Open Folder on `directory` from `current`.
     case openFolder(directory: String, current: Int?)
-    /// §5.1 rule 1: open `file` in the live tab `tab` named by the request.
+    /// §5.1 rule 1: open `file` in the live tab `tab` that shows the request's session.
     case openFile(file: String, tab: Int)
     /// Open Folder on `file`'s project, `project`, from `current`, then open `file` in the tab
     /// that lands.
     case openFileInProject(file: String, project: String, current: Int?)
   }
 
-  /// The route for `request`. `tabIds` maps each live tab's `WOLF_TAB_ID` to its tab id; an ID
-  /// is live only when its tab is in `windows`, and a request with no live ID is handled as if
-  /// it had none (§3).
+  /// The route for `request`. `sessions` maps each live tab's id to the session its terminals
+  /// carry in `WOLF_SESSION_ID`; only a tab in `windows` counts, and a request whose session no
+  /// such tab shows is handled as if it had none (§3).
   public static func route(
-    _ request: Request, windows: [OpenFolderSeam.LiveWindow], tabIds: [String: Int],
+    _ request: Request, windows: [OpenFolderSeam.LiveWindow], sessions: [Int: String],
     stacking: StackingOrder
   ) -> Route {
-    let named = request.tabId.isEmpty ? nil : tabIds[request.tabId]
-    let live = named.flatMap { id in
-      windows.contains { $0.tabs.contains { $0.id == id } } ? id : nil
-    }
-    let current = live ?? currentTab(windows: windows, stacking: stacking)
+    let front = currentTab(windows: windows, stacking: stacking)
+    let live =
+      request.sessionId.isEmpty
+      ? nil
+      : showing(
+        request.sessionId, front: front, windows: windows, sessions: sessions, stacking: stacking)
+    let current = live ?? front
     switch request.target {
     case .activate:
       return .activate(current: current)
@@ -136,6 +138,21 @@ public enum FileOpenSeam {
         file: file, project: WindowStateCodec.projectDirectory(file, windows: open),
         current: current)
     }
+  }
+
+  /// §5.1 rule 1's tab for `session`: `front`, the frontmost window's active tab, when it shows
+  /// the session, else the first tab that does by the stacking order of `windows` and each
+  /// window's tab-bar order; `nil` when no tab does.
+  static func showing(
+    _ session: String, front: Int?, windows: [OpenFolderSeam.LiveWindow],
+    sessions: [Int: String], stacking: StackingOrder
+  ) -> Int? {
+    if let front, sessions[front] == session { return front }
+    let ids = windows.map { $0.tabs.map(\.id) }
+    for index in stacking.order(ids) {
+      if let tab = ids[index].first(where: { sessions[$0] == session }) { return tab }
+    }
+    return nil
   }
 
   /// The frontmost window's active tab: its selected tab, else its most recent one, as

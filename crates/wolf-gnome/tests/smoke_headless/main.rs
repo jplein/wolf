@@ -193,6 +193,7 @@ mod refusals;
 mod restore;
 mod scrub_lists;
 mod search_toggles;
+mod session_commands;
 mod sessions;
 mod sidebar;
 mod sidebar_toggles;
@@ -2184,6 +2185,9 @@ exit_bands! {
     /// The exit codes of `sessions::SS_SCENARIO` from its `:qa!` on, since the codes after
     /// [`SS_EXITS`] are taken.
     SS_LATE_EXITS = 57..=59;
+    /// The exit code of `session_commands::SC_SCENARIO`'s wait for the new window's Neovim,
+    /// past its 11 and 40 and `quit_app`'s 241 and 242.
+    SC_EXITS = 60..=60;
 }
 
 /// No two scenario exit bands share a code, so an exit code names one scenario's leg.
@@ -2712,9 +2716,9 @@ fn smoke_gtk_config_dirs(runtime: &Path) -> PathBuf {
 ///   a session server a launch started would keep its cage from exiting, holding its state
 ///   directory and a Neovim. A smoke whose subject is session servers removes it, and ends every
 ///   server it started.
-/// * `WOLF_TAB_ID` is REMOVED: a suite run from a Wolf terminal inherits that tab's ID,
-///   and a `wolf` command a scenario runs would then name a tab of the developer's app,
-///   which the app under `cage` treats as stale only by luck of never holding it.
+/// * `WOLF_SESSION_ID` is REMOVED: a suite run from a Wolf terminal inherits that terminal's
+///   session ID, and a `wolf` command a scenario runs would then name a session of the
+///   developer's, which the app under `cage` treats as shown by no tab only by luck.
 /// * `XDG_ACTIVATION_TOKEN` is REMOVED: a suite run from a desktop terminal may inherit
 ///   one, which the app would hand the cage with its first window and every `wolf`
 ///   command would send, so a scenario sets one only where it means to.
@@ -2868,8 +2872,8 @@ fn cage_command(scenario: &str, cwd: &Path, runtime: &CageRuntime<'_>) -> Comman
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("WAYLAND_SOCKET")
         .env_remove("DISPLAY")
-        // A suite run from a Wolf terminal would hand every `wolf` in a scenario its tab.
-        .env_remove("WOLF_TAB_ID")
+        // A suite run from a Wolf terminal would hand every `wolf` in a scenario its session.
+        .env_remove("WOLF_SESSION_ID")
         // A desktop terminal's token, which the app and every `wolf` in a scenario would pass on.
         .env_remove("XDG_ACTIVATION_TOKEN")
         .stdout(log)

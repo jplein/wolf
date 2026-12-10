@@ -462,8 +462,7 @@ impl WindowHandle {
         }
     }
 
-    /// Each tab's `WOLF_TAB_ID` with the tab it names, for routing a request from outside
-    /// Wolf ([`crate::open_request::route`]).
+    /// Each tab's ID with the tab it names.
     #[must_use]
     pub fn wolf_tab_ids(&self) -> Vec<(wolf_core::TabId, TabId)> {
         self.inner
@@ -471,6 +470,18 @@ impl WindowHandle {
             .entries()
             .iter()
             .map(|tab| (tab.wolf_tab_id(), tab.id()))
+            .collect()
+    }
+
+    /// Each tab whose core answers the session its terminals carry in `WOLF_SESSION_ID`, with
+    /// that session, for routing a request from outside Wolf ([`crate::open_request::route`]).
+    #[must_use]
+    pub fn tab_sessions(&self) -> Vec<(TabId, wolf_core::SessionId)> {
+        self.inner
+            .tabs
+            .entries()
+            .iter()
+            .filter_map(|tab| Some((tab.id(), tab.terminal_session_id()?)))
             .collect()
     }
 
@@ -563,6 +574,13 @@ impl WindowHandle {
     /// open.
     pub fn new_tab(&self) -> Option<TabHandle> {
         self.inner.shell.new_tab()
+    }
+
+    /// Opens the tab `plan` plans as a new tab of this window, selected
+    /// ([`TabsHandle::open_tab`]). `None` when its core fails to start, which has already been
+    /// refused.
+    pub fn open_tab(&self, plan: &TabPlan) -> Option<TabHandle> {
+        self.inner.tabs.open_tab(tab_parts(plan))
     }
 
     /// This window's tab whose ID is `id`, or `None` when it holds none.

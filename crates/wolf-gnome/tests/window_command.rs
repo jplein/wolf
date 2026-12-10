@@ -7,8 +7,21 @@
 //! right. Whether the coordinator feeds the seam its live windows and carries the target out is
 //! `smoke_headless/window_commands.rs`'s question.
 
-use wolf_core::{CloseTabAnswer, TabId, WindowCommand, WindowId};
-use wolf_gnome::window_command::{close_tab_reply, target, CloseTabReply, CommandWindow, Target};
+use std::path::PathBuf;
+
+use wolf_core::{CloseTabAnswer, SessionId, TabId, WindowCommand, WindowId};
+use wolf_gnome::window_command::{
+    attach, close_tab_reply, target, Attach, CloseTabReply, CommandWindow, Target,
+};
+
+/// A `new-tab` in `window`, with neither `--session` nor `--dir`.
+fn new_tab(window: Option<WindowId>) -> WindowCommand {
+    WindowCommand::NewTab {
+        window,
+        session: None,
+        dir: None,
+    }
+}
 
 /// One case of [`target_picks_what_each_command_acts_on`]: its row label, the command, the live
 /// windows, the frontmost one, and the target it must give.
@@ -47,35 +60,38 @@ fn target_picks_what_each_command_acts_on() {
     let rows: [TargetRow<'_>; 13] = [
         (
             "1, new-window",
-            WindowCommand::NewWindow,
+            WindowCommand::NewWindow {
+                session: None,
+                dir: None,
+            },
             &windows,
             Some(wa),
-            Target::NewWindow,
+            Target::NewWindow(Attach::Empty),
         ),
         (
             "2, new-tab with no window, which goes to the frontmost wa, passed second",
-            WindowCommand::NewTab { window: None },
+            new_tab(None),
             &windows,
             Some(wa),
-            Target::NewTab(wa),
+            Target::NewTab(wa, Attach::Empty),
         ),
         (
             "3, new-tab with no window and no live window",
-            WindowCommand::NewTab { window: None },
+            new_tab(None),
             &[],
             None,
-            Target::NewWindow,
+            Target::NewWindow(Attach::Empty),
         ),
         (
             "4, new-tab naming wb, which is not frontmost",
-            WindowCommand::NewTab { window: Some(wb) },
+            new_tab(Some(wb)),
             &windows,
             Some(wa),
-            Target::NewTab(wb),
+            Target::NewTab(wb, Attach::Empty),
         ),
         (
             "5, new-tab naming u, which no window has",
-            WindowCommand::NewTab { window: Some(u) },
+            new_tab(Some(u)),
             &windows,
             Some(wa),
             no_window.clone(),
@@ -153,7 +169,7 @@ fn target_picks_what_each_command_acts_on() {
     ];
     for (row, command, live, frontmost, expected) in rows {
         assert_eq!(
-            target(command, live, frontmost),
+            target(&command, live, frontmost),
             expected,
             "GC1 row {row}: over the windows {live:?} with frontmost {frontmost:?}, where wa is \
              {wa}, wb {wb}, u {u} and v {v}, the command acts on the left value, and must act on \
@@ -182,6 +198,66 @@ fn close_tab_reply_follows_the_tab_and_its_neovim_answer() {
             expected,
             "GC2: a close-tab whose tab is open {open} after Close Tab, its Neovim having \
              answered {answer:?}, replies the left value and must reply the right."
+        );
+    }
+}
+
+/// SX19: `attach` reads a `new-` command's `--session` or `--dir`, and `target` carries it into
+/// the window or tab it opens.
+#[test]
+fn new_window_and_new_tab_carry_their_attach() {
+    let (wa, s) = (WindowId::random(), SessionId::random());
+    let dir = PathBuf::from("/wolf-window-command-test/project");
+    let windows = [CommandWindow {
+        id: wa,
+        tabs: vec![TabId::random()],
+    }];
+    let rows = [
+        (
+            "new-window --dir",
+            WindowCommand::NewWindow {
+                session: None,
+                dir: Some(dir.clone()),
+            },
+            Attach::Dir(dir.clone()),
+            Target::NewWindow(Attach::Dir(dir.clone())),
+        ),
+        (
+            "new-tab --dir",
+            WindowCommand::NewTab {
+                window: None,
+                session: None,
+                dir: Some(dir.clone()),
+            },
+            Attach::Dir(dir.clone()),
+            Target::NewTab(wa, Attach::Dir(dir.clone())),
+        ),
+        (
+            "new-window --session",
+            WindowCommand::NewWindow {
+                session: Some(s),
+                dir: None,
+            },
+            Attach::Session(s),
+            Target::NewWindow(Attach::Session(s)),
+        ),
+        (
+            "new-tab --window --session",
+            WindowCommand::NewTab {
+                window: Some(wa),
+                session: Some(s),
+                dir: None,
+            },
+            Attach::Session(s),
+            Target::NewTab(wa, Attach::Session(s)),
+        ),
+    ];
+    for (row, command, attached, expected) in rows {
+        assert_eq!(
+            (attach(&command), target(&command, &windows, Some(wa))),
+            (attached, expected),
+            "SX19 row {row}: the command's (attach, target) is the left value and must be the \
+             right; Attach::Empty means the flag is dropped, so the tab opens empty."
         );
     }
 }

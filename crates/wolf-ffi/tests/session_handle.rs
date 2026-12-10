@@ -2,11 +2,13 @@
 //! `specs/application-state.md` §9 and `specs/sessions.md`, "The client": the handle's `shutdown`,
 //! its `kill` and a caught panic in one of its calls detach it and leave the session running;
 //! `end_session` refuses an unsaved buffer unless forced, and a forced one ends the session; a
-//! server that stops reads as a lost connection, not an ended session; and an attached tab is
-//! written as a reference to its server's session.
+//! server that stops reads as a lost connection, not an ended session; an attached tab is written
+//! as a reference to its server's session; and the session ID a handle's terminals carry is its
+//! server's when attached, and in process the one the shared store saves its tab under.
 //!
-//! Each case serves a session from a `SessionDaemon` in process, on a socket under the state dir
-//! [`STATE`], relative to a short base the binary enters once ([`session_env`]), for the reason
+//! Each case of an attached handle serves a session from a `SessionDaemon` in process, on a socket
+//! under the state dir [`STATE`], relative to a short base the binary enters once
+//! ([`session_env`]), for the reason
 //! `notes/crates-wolf-core-tests-decisions.md#relative-socket-paths` gives. A [`Daemon`] serves
 //! on a thread of its own, as `wolf internal-server` does, so its socket goes once its session
 //! ends, and its drop force-ends a session still running, a panic's included.
@@ -28,8 +30,8 @@ use std::sync::OnceLock;
 use std::thread::JoinHandle;
 
 use common::{
-    char_key, esc_key, frame_text, init_lua_path, poll, poll_until, type_str, wait_for_attach,
-    DEFAULT_COLS, DEFAULT_ROWS,
+    char_key, esc_key, frame_text, init_lua_path, poll, poll_until, start_core, type_str,
+    wait_for_attach, DEFAULT_COLS, DEFAULT_ROWS,
 };
 use wolf_core::session::protocol::ClientInfo;
 use wolf_core::session::{end_session, identify, registry, SessionDaemon};
@@ -37,7 +39,8 @@ use wolf_core::{AppStateStore, CoreConfig, ServerOptions, SessionId, TabId};
 use wolf_ffi::{
     guarded, wolf_ffi_app_state_add_core_tab, wolf_ffi_app_state_add_window,
     wolf_ffi_app_state_begin, wolf_ffi_app_state_commit, wolf_ffi_app_state_flush,
-    wolf_ffi_app_state_push_recency, wolf_ffi_attach, wolf_ffi_session_running, WolfCoreHandle,
+    wolf_ffi_app_state_push_recency, wolf_ffi_app_state_tab_session, wolf_ffi_attach,
+    wolf_ffi_session_running, WolfCoreHandle,
 };
 
 /// The state dir, relative to the base [`session_env`] enters.
@@ -375,6 +378,50 @@ fn an_attached_tab_is_written_as_its_sessions_reference() {
          would stand beside the server's"
     );
 
+    handle.shutdown();
+    daemon.end();
+}
+
+/// SX17e. An in-process handle's terminals carry the session its tab is saved under in the
+/// shared store, which `assign_tab_id` mints.
+#[test]
+fn an_in_process_handles_terminal_session_id_is_its_tabs_session() {
+    let Some(init_lua) = session_env() else {
+        return;
+    };
+    let cwd = tempfile::tempdir().expect("failed to create the core's cwd");
+    let handle = start_core(&init_lua, cwd.path());
+    wait_for_attach(&handle);
+    let tab = TabId::random().to_string();
+    let id = handle.assign_tab_id(tab.clone());
+    let carried = handle.terminal_session_id();
+    let saved = wolf_ffi_app_state_tab_session(id.clone());
+    assert!(
+        !carried.is_empty() && carried == saved,
+        "after assign_tab_id({id}), an in-process handle's terminals must carry the session the \
+         shared store saves tab {id} under; they carry {carried:?} and the store names {saved:?} \
+         (\"\" is none). A store with none means the core's ID was not taken from the store"
+    );
+    handle.shutdown();
+}
+
+/// SX17f. An attached handle's terminals carry its server's session.
+#[test]
+fn an_attached_handles_terminal_session_id_is_its_sessions() {
+    let Some(init_lua) = session_env() else {
+        return;
+    };
+    let cwd = tempfile::tempdir().expect("failed to create the session's cwd");
+    let daemon = Daemon::serve(&init_lua, cwd.path());
+    let session = daemon.session;
+    let handle = attach_handle(session, &TabId::random().to_string());
+    let carried = handle.terminal_session_id();
+    assert_eq!(
+        carried,
+        session.to_string(),
+        "an attached handle's terminals must carry its server's session {session}; \"\" means \
+         the handle reads no session from its core"
+    );
     handle.shutdown();
     daemon.end();
 }

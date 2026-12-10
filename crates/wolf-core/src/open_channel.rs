@@ -113,8 +113,8 @@ pub struct OpenRequest {
     pub path: Option<PathBuf>,
     /// Whether the command waits for the opened buffer to close.
     pub wait: bool,
-    /// The command's `WOLF_TAB_ID`, when set and well-formed.
-    pub tab_id: Option<TabId>,
+    /// The command's `WOLF_SESSION_ID`, when set and well-formed.
+    pub session_id: Option<SessionId>,
 }
 
 impl OpenRequest {
@@ -133,17 +133,18 @@ impl OpenRequest {
 pub enum ErrorCode {
     /// The command line breaks the grammar, or gives `--host`. The command's own.
     Usage,
-    /// The command, or the request's `command`, is not carried out.
+    /// The request's `command` is not carried out.
     NotImplemented,
-    /// Wolf cannot be reached, or does not answer as the channel specifies. The command's own.
+    /// Wolf cannot be reached, or does not answer as the channel specifies, or a session's server
+    /// cannot be started or does not answer as its protocol specifies. The command's own.
     Unreachable,
     /// The request breaks the channel's rules. The listener's.
     BadRequest,
     /// A wait ended any way but its buffer closing. The command's own.
     WaitFailed,
-    /// An `ID` names no window or tab.
+    /// An `ID` names no window, tab or session.
     NotFound,
-    /// A close was refused.
+    /// A close or a `delete-session` was refused, or a new window or tab could not open.
     Refused,
 }
 
@@ -187,16 +188,30 @@ impl WindowQuery {
 
 /// A `new-`, `close-` or `focus-` command, which a front-end carries out. Serialized, it is the
 /// request line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "kebab-case")]
 pub enum WindowCommand {
-    /// `new-window`: a window with one empty tab.
-    NewWindow,
-    /// `new-tab`: an empty tab.
+    /// `new-window`: a window with one tab, empty unless `session` or `dir` names what it
+    /// attaches.
+    NewWindow {
+        /// The session to attach the tab to.
+        #[serde(default)]
+        session: Option<SessionId>,
+        /// The directory, absolute, to open the tab on as Open Folder does.
+        #[serde(default)]
+        dir: Option<PathBuf>,
+    },
+    /// `new-tab`: a tab, empty unless `session` or `dir` names what it attaches.
     NewTab {
         /// The window to open it in, or `None` for the most recently active one.
         #[serde(default)]
         window: Option<WindowId>,
+        /// The session to attach the tab to.
+        #[serde(default)]
+        session: Option<SessionId>,
+        /// The directory, absolute, to open the tab on as Open Folder does.
+        #[serde(default)]
+        dir: Option<PathBuf>,
     },
     /// `close-window`.
     CloseWindow {
@@ -231,14 +246,52 @@ fn focus_window_default() -> bool {
 impl WindowCommand {
     /// The command's name.
     #[must_use]
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
-            WindowCommand::NewWindow => "new-window",
+            WindowCommand::NewWindow { .. } => "new-window",
             WindowCommand::NewTab { .. } => "new-tab",
             WindowCommand::CloseWindow { .. } => "close-window",
             WindowCommand::CloseTab { .. } => "close-tab",
             WindowCommand::FocusWindow { .. } => "focus-window",
             WindowCommand::FocusTab { .. } => "focus-tab",
+        }
+    }
+
+    /// The session a `new-window` or `new-tab` attaches its tab to; `None` for any other command.
+    #[must_use]
+    pub fn session(&self) -> Option<SessionId> {
+        match self {
+            WindowCommand::NewWindow { session, .. } | WindowCommand::NewTab { session, .. } => {
+                *session
+            }
+            _ => None,
+        }
+    }
+
+    /// The directory a `new-window` or `new-tab` opens its tab on; `None` for any other command.
+    #[must_use]
+    pub fn dir(&self) -> Option<&Path> {
+        match self {
+            WindowCommand::NewWindow { dir, .. } | WindowCommand::NewTab { dir, .. } => {
+                dir.as_deref()
+            }
+            _ => None,
+        }
+    }
+
+    /// Checks what the listener checks of a command before it queues it.
+    ///
+    /// # Errors
+    ///
+    /// Why the command breaks the channel's rules, for its `bad-request` answer: it carries both
+    /// `session` and `dir`, or a `dir` that is not absolute.
+    pub fn check(&self) -> Result<(), String> {
+        match (self.session(), self.dir()) {
+            (Some(_), Some(_)) => Err(format!("{} carries both a session and a dir", self.name())),
+            (None, Some(dir)) if !dir.is_absolute() => {
+                Err(format!("{}'s dir is not absolute", self.name()))
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -364,7 +417,7 @@ pub fn answer_query(windows: &[OpenWindow], query: WindowQuery) -> OpenReply {
                 let row = open.tabs.iter().find(|row| row.id == tab)?;
                 Some(OpenReply::Tab {
                     id: tab,
-                    session: None,
+                    session: row.session,
                     window: open.id,
                     active: row.active,
                 })
@@ -557,36 +610,11 @@ impl OpenWait {
     /// Whether the command still holds its end of the connection. It never blocks.
     #[must_use]
     pub fn is_connected(&self) -> bool {
-        let stream = match &self.end {
-            Some(WaitEnd::Stream(stream)) => stream,
-            Some(WaitEnd::Relayed { connected, .. }) => return connected(),
-            None => return false,
-        };
-        let mut fd = libc::pollfd {
-            fd: stream.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: `fd` is one valid entry whose descriptor outlives the call.
-        let rc = unsafe { libc::poll(&mut fd, 1, 0) };
-        // Nothing to read, or a failed poll: no sign of a hang-up.
-        if rc <= 0 {
-            return true;
+        match &self.end {
+            Some(WaitEnd::Stream(stream)) => peer_connected(stream),
+            Some(WaitEnd::Relayed { connected, .. }) => connected(),
+            None => false,
         }
-        if fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
-            return false;
-        }
-        let mut byte = 0u8;
-        // SAFETY: `byte` is valid for the one byte asked for; the peek consumes nothing.
-        let read = unsafe {
-            libc::recv(
-                stream.as_raw_fd(),
-                std::ptr::addr_of_mut!(byte).cast(),
-                1,
-                libc::MSG_PEEK | libc::MSG_DONTWAIT,
-            )
-        };
-        read != 0
     }
 
     fn finish(&mut self, status: i32) {
@@ -598,6 +626,36 @@ impl OpenWait {
             None => {}
         }
     }
+}
+
+/// Whether the peer of `stream` still holds its end of the connection, from a poll and a peek
+/// that consumes nothing. It never blocks.
+pub(crate) fn peer_connected(stream: &UnixStream) -> bool {
+    let mut fd = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `fd` is one valid entry whose descriptor outlives the call.
+    let rc = unsafe { libc::poll(&mut fd, 1, 0) };
+    // Nothing to read, or a failed poll: no sign of a hang-up.
+    if rc <= 0 {
+        return true;
+    }
+    if fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+        return false;
+    }
+    let mut byte = 0u8;
+    // SAFETY: `byte` is valid for the one byte asked for; the peek consumes nothing.
+    let read = unsafe {
+        libc::recv(
+            stream.as_raw_fd(),
+            std::ptr::addr_of_mut!(byte).cast(),
+            1,
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    read != 0
 }
 
 impl Drop for OpenWait {
@@ -641,10 +699,16 @@ pub struct TakenCommand {
 }
 
 impl TakenCommand {
-    /// Answers the command with what it acted on, as [`OpenReply::Done`].
-    pub fn done(mut self, window: Option<WindowId>, tab: Option<TabId>) {
+    /// Answers the command with what it acted on, as [`OpenReply::Done`]: the session a new tab
+    /// attached, `None` for a tab in process or a close or focus, and the window and tab.
+    pub fn done(
+        mut self,
+        session: Option<SessionId>,
+        window: Option<WindowId>,
+        tab: Option<TabId>,
+    ) {
         self.answer(&OpenReply::Done {
-            session: None,
+            session,
             window,
             tab,
         });
@@ -1013,9 +1077,7 @@ fn read_request(stream: &UnixStream) -> Result<(Read, Option<String>), OpenReply
                 .map_err(|e| bad(format!("malformed request: {e}")));
         }
         Some(name) if COMMAND_NAMES.contains(&name) => {
-            return serde_json::from_value(object)
-                .map(|command| (Read::Command(command), token))
-                .map_err(|e| bad(format!("malformed request: {e}")));
+            return read_command(object).map(|command| (Read::Command(command), token));
         }
         Some(command) => return Err(not_implemented(command)),
         None => return Err(bad("the request names no command".to_owned())),
@@ -1033,4 +1095,17 @@ fn read_request(stream: &UnixStream) -> Result<(Read, Option<String>), OpenReply
         return Err(bad("--wait needs a file".to_owned()));
     }
     Ok((Read::Open(request), token))
+}
+
+/// The window or tab command a request line's `object` holds, checked by
+/// [`WindowCommand::check`].
+fn read_command(object: serde_json::Value) -> Result<WindowCommand, OpenReply> {
+    let bad = |message: String| OpenReply::Error {
+        code: ErrorCode::BadRequest,
+        message,
+    };
+    let command: WindowCommand =
+        serde_json::from_value(object).map_err(|e| bad(format!("malformed request: {e}")))?;
+    command.check().map_err(bad)?;
+    Ok(command)
 }

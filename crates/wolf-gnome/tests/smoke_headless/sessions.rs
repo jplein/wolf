@@ -166,7 +166,7 @@ exit 0
 /// through [`wait_for_cage`], and again when dropped, red or green. A server holds `cage`'s
 /// primary-client pipe open, so `cage` exits only once every server has
 /// (`notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#launching`).
-struct EndServersOnDrop(PathBuf);
+pub(super) struct EndServersOnDrop(pub(super) PathBuf);
 
 impl Drop for EndServersOnDrop {
     fn drop(&mut self) {
@@ -196,7 +196,7 @@ impl EndServersOnDrop {
 /// Waits for `cage` and returns its status. Once the scenario has created `done`, it ends the
 /// servers left through `servers`, and it kills `cage` and panics when `cage` outlives that by
 /// [`CAGE_EXIT_TIMEOUT`].
-fn wait_for_cage(
+pub(super) fn wait_for_cage(
     smoke: &str,
     cage: &mut Child,
     done: &Path,

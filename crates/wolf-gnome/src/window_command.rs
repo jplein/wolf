@@ -1,12 +1,14 @@
 //! The pure, GTK-free decisions of the `wolf` command's `new-`, `close-` and `focus-` commands
-//! (`specs/wolf-command.md` §3): what a drained [`WindowCommand`] acts on ([`target`]), and what
-//! a `close-tab` command answers once Close Tab has run on its tab ([`close_tab_reply`]). These
-//! are its pure seams.
+//! (`specs/wolf-command.md` §3): what a drained [`WindowCommand`] acts on ([`target`]), what its
+//! new tab attaches ([`attach`]), and what a `close-tab` command answers once Close Tab has run on
+//! its tab ([`close_tab_reply`]). These are its pure seams.
 //!
 //! The coordinator gathers the live windows, carries the answer out and answers the command;
 //! nothing here touches a widget, a Neovim or the store.
 
-use wolf_core::{CloseTabAnswer, TabId, WindowCommand, WindowId};
+use std::path::PathBuf;
+
+use wolf_core::{CloseTabAnswer, SessionId, TabId, WindowCommand, WindowId};
 
 /// The message of a `new-window` whose window did not open.
 pub const NEW_WINDOW_NOT_OPENED: &str = "New window not opened: its Neovim did not start";
@@ -26,13 +28,35 @@ pub struct CommandWindow {
     pub tabs: Vec<TabId>,
 }
 
+/// What the tab of a `new-window` or `new-tab` attaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attach {
+    /// Nothing: an empty tab.
+    Empty,
+    /// The session `--session` names, which `wolf` started when it was saved.
+    Session(SessionId),
+    /// The directory `--dir` names, absolute, opened as Open Folder's steps 2 and 3 open it.
+    Dir(PathBuf),
+}
+
+/// What the tab `command` opens attaches: [`Attach::Empty`] for a command that names neither a
+/// session nor a directory, and for a command that opens no tab.
+#[must_use]
+pub fn attach(command: &WindowCommand) -> Attach {
+    match (command.session(), command.dir()) {
+        (Some(session), _) => Attach::Session(session),
+        (None, Some(dir)) => Attach::Dir(dir.to_path_buf()),
+        (None, None) => Attach::Empty,
+    }
+}
+
 /// What a drained command acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// Open a window with one empty tab.
-    NewWindow,
-    /// Open an empty tab in this window.
-    NewTab(WindowId),
+    /// Open a window with one tab, which attaches this.
+    NewWindow(Attach),
+    /// Open a tab in this window, which attaches this.
+    NewTab(WindowId, Attach),
     /// Close this window.
     CloseWindow(WindowId),
     /// Raise this window.
@@ -60,7 +84,7 @@ pub enum Target {
 /// whose message names it as core's `answer_query` does.
 #[must_use]
 pub fn target(
-    command: WindowCommand,
+    command: &WindowCommand,
     windows: &[CommandWindow],
     frontmost: Option<WindowId>,
 ) -> Target {
@@ -73,15 +97,20 @@ pub fn target(
     };
     let no_window = |id: WindowId| Target::NotFound(format!("no window has ID {id}"));
     let no_tab = |tab: TabId| Target::NotFound(format!("no tab has ID {tab}"));
-    match command {
-        WindowCommand::NewWindow => Target::NewWindow,
-        WindowCommand::NewTab { window: None } => {
-            frontmost.map_or(Target::NewWindow, Target::NewTab)
-        }
-        WindowCommand::NewTab { window: Some(id) } if live(id) => Target::NewTab(id),
+    match *command {
+        WindowCommand::NewWindow { .. } => Target::NewWindow(attach(command)),
+        WindowCommand::NewTab { window: None, .. } => match frontmost {
+            Some(id) => Target::NewTab(id, attach(command)),
+            None => Target::NewWindow(attach(command)),
+        },
+        WindowCommand::NewTab {
+            window: Some(id), ..
+        } if live(id) => Target::NewTab(id, attach(command)),
         WindowCommand::CloseWindow { window } if live(window) => Target::CloseWindow(window),
         WindowCommand::FocusWindow { window } if live(window) => Target::FocusWindow(window),
-        WindowCommand::NewTab { window: Some(id) }
+        WindowCommand::NewTab {
+            window: Some(id), ..
+        }
         | WindowCommand::CloseWindow { window: id }
         | WindowCommand::FocusWindow { window: id } => no_window(id),
         WindowCommand::CloseTab { tab } => {

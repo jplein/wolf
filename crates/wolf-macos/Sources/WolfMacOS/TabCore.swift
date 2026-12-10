@@ -77,11 +77,16 @@ final class TabCore {
   /// The directory the core was started in, where a restart respawns it.
   let launchCwd: String
 
-  /// The tab's ID (`specs/cli-and-file-open.md` §3), which every terminal session the core
-  /// starts sees as `WOLF_TAB_ID`: a restored tab's saved ID, else a fresh one. Assigned once
-  /// at `start`, before any view can start a session, and kept by a crash restart, since the
-  /// tab is the same tab.
+  /// The tab's ID (`specs/cli-and-file-open.md` §3), by which the window state and the window
+  /// and tab commands name it: a restored tab's saved ID, else a fresh one. Assigned once at
+  /// `start`, and kept by a crash restart, since the tab is the same tab.
   let wolfTabId: String
+
+  /// The session ID every terminal the core starts carries in `WOLF_SESSION_ID`
+  /// (`specs/cli-and-file-open.md#wolf_session_id`), by which a request from one of them is
+  /// routed to this tab: an attached core's session, else the session its tab is saved under.
+  /// Read once, after the tab ID is assigned and before any view can start a terminal.
+  let terminalSessionId: String
 
   /// Whether the core is a session server's client whose teardown detaches, leaving the session
   /// running: the tab closes unasked (`CloseTabSeam`).
@@ -118,6 +123,7 @@ final class TabCore {
     self.coordinator = coordinator
     self.detaches = handle.detaches()
     self.sessionId = handle.session_id().toString()
+    self.terminalSessionId = handle.terminal_session_id().toString()
   }
 
   /// Whether folder tabs attach to session servers rather than run their core in the app:

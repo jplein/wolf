@@ -1,6 +1,6 @@
 //! The `wolf` command's smokes (`specs/cli-and-file-open.md`): `wolf DIR` and `wolf FILE` sent
 //! to the app under `cage` over its open channel, from the scenario shell, which carries no
-//! `WOLF_TAB_ID`, or typed into a terminal pane, whose shell carries its tab's.
+//! `WOLF_SESSION_ID`, or typed into a terminal pane, whose shell carries its tab's session's.
 //!
 //! Each plants a state as `open_folder.rs` does and runs the `wolf` beside the app binary
 //! ([`wolf_command_bin`]). `wolf` exits 0 once the app has taken a request, before it is
@@ -46,7 +46,7 @@ const FO_WINDOW_SIZE: (f64, f64) = (900.0, 640.0);
 /// The settings, teardown and helpers every file-open scenario starts with.
 ///
 /// `fo_wolf <label> <path>` runs `wolf` from this shell; `fo_wolf_as <id> <label> <path>`
-/// runs it with `WOLF_TAB_ID` set to `<id>`. `fo_probe <readback> <cwd> <path> <label>` types
+/// runs it with `WOLF_SESSION_ID` set to `<id>`. `fo_probe <readback> <cwd> <path> <label>` types
 /// the readback until it names `<cwd>` and `<path>`, `*` matching any path, or `READ_TRIES`
 /// run out, keeping the last. `fo_shell <line>` types a line into a terminal's shell.
 const FO_PRELUDE: &str = r#"
@@ -83,9 +83,9 @@ fo_wolf() {
 
 fo_wolf_as() {
     _fo_rc=0
-    WOLF_TAB_ID="$1" "$WOLF_CMD" "$3" || _fo_rc=$?
+    WOLF_SESSION_ID="$1" "$WOLF_CMD" "$3" || _fo_rc=$?
     if [ "$_fo_rc" -ne 0 ]; then
-        echo "wolf-gnome file-open smoke: $2: WOLF_TAB_ID=$1 wolf $3 exited $_fo_rc, not 0." >&2
+        echo "wolf-gnome file-open smoke: $2: WOLF_SESSION_ID=$1 wolf $3 exited $_fo_rc, not 0." >&2
         exit 31
     fi
 }
@@ -218,9 +218,10 @@ done
 "#;
 
 /// S3's body: `wolf list-tabs`, until it names both planted tabs, and `wolf get-window` read the
-/// window state; tab 1's terminal writes its tab ID and runs `wolf` on a file of tab 2's
-/// project; then `wolf` with a stale ID from this shell; then tab 2's drawer writes its tab ID.
-const FO_TAB_ID_BODY: &str = r#"
+/// window state; tab 1's terminal writes its session ID and runs `wolf` on a file of tab 2's
+/// project; then `wolf` with a session ID no tab shows from this shell; then tab 2's drawer
+/// writes its session ID.
+const FO_SESSION_ID_BODY: &str = r#"
 wait_nvim_count 2 21 "after the launch restored two tabs"
 sleep "$SETTLE"
 _fo_n=0
@@ -237,16 +238,16 @@ while :; do
     sleep "$SETTLE"
 done
 "$WOLF_CMD" get-window --window "$FO_WINDOW_ID" -o json > "$FO_GET_WINDOW" || true
-fo_shell "printf 'id=%s\n' \"\${WOLF_TAB_ID-unset}\" > '$FO_ID1'"
+fo_shell "printf 'id=%s\n' \"\${WOLF_SESSION_ID-unset}\" > '$FO_ID1'"
 wait_file_contains "$FO_ID1" "id=" "tab 1's terminal" || exit 32
 fo_shell "'$WOLF_CMD' '$FO_TAB_FILE'; echo \"rc=\$?\" > '$FO_RC1'"
 wait_file_contains "$FO_RC1" "rc=" "wolf typed into tab 1's terminal" || exit 32
 fo_probe "$FO_READ1" "$FO_A" "$FO_TAB_FILE" "tab 1 after wolf from its terminal"
-fo_wolf_as "$FO_STALE_ID" "wolf with a stale tab ID" "$FO_STALE_FILE"
-fo_probe "$FO_READ2" "$FO_B" "$FO_STALE_FILE" "after wolf with a stale tab ID"
+fo_wolf_as "$FO_STALE_ID" "wolf with a session ID no tab shows" "$FO_STALE_FILE"
+fo_probe "$FO_READ2" "$FO_B" "$FO_STALE_FILE" "after wolf with a session ID no tab shows"
 wtype -M ctrl -k grave -m ctrl
 sleep "$DRAWER_SETTLE"
-fo_shell "printf 'id=%s\n' \"\${WOLF_TAB_ID-unset}\" > '$FO_ID2'"
+fo_shell "printf 'id=%s\n' \"\${WOLF_SESSION_ID-unset}\" > '$FO_ID2'"
 wait_file_contains "$FO_ID2" "id=" "tab 2's drawer" || exit 32
 "#;
 
@@ -862,15 +863,16 @@ fn wolf_file_lands_by_each_pane_rule_under_cage() {
 /// S3's tab 2 directory, a sibling of the launch cwd.
 const FO_TAB_B_NAME: &str = "fobravo";
 
-/// **`WOLF_TAB_ID` reaches each tab's terminal sessions and names its tab, and a stale one is
-/// as if unset.** §3 and §5.1 rule 1. The window state `wolf` reads matches the planted window.
+/// **`WOLF_SESSION_ID` reaches each tab's terminals and names its tab, and one no tab shows is
+/// as if unset.** §3 and §5.1 rule 1. Each tab's core runs in the app, which gives it the
+/// session its tab is saved under. The window state `wolf` reads matches the planted window.
 ///
 /// First the scenario shell runs `wolf list-tabs` until it names both planted tabs, then
 /// `wolf get-window` on the planted window. Tab 1 is on the launch cwd `A`,
 /// `Horizontal[terminal, terminal]` focused on pane 1; tab 2 is on `B`, one edit pane; tab 1 is
-/// selected. Typed into tab 1's terminal: a line writing `$WOLF_TAB_ID`, then `wolf B/f.md`. From
-/// the scenario shell: `wolf B/g.md` with a fresh, well-formed `WOLF_TAB_ID` no tab holds. Then
-/// tab 2's drawer writes its `$WOLF_TAB_ID`.
+/// selected. Typed into tab 1's terminal: a line writing `$WOLF_SESSION_ID`, then `wolf B/f.md`.
+/// From the scenario shell: `wolf B/g.md` with a fresh, well-formed `WOLF_SESSION_ID` no tab
+/// shows. Then tab 2's drawer writes its `$WOLF_SESSION_ID`.
 ///
 /// ## Observables
 ///
@@ -882,8 +884,8 @@ const FO_TAB_B_NAME: &str = "fobravo";
 /// `get-window` reports the planted window by its ID, frontmost, tab 1 alone active. Whether it
 /// is focused under `cage` is unmeasured (spike 7), so it is quoted, not asserted.
 #[test]
-fn wolf_tab_id_names_its_tab_under_cage() {
-    const SMOKE: &str = "wolf_tab_id_names_its_tab_under_cage";
+fn wolf_session_id_names_its_tab_under_cage() {
+    const SMOKE: &str = "wolf_session_id_names_its_tab_under_cage";
 
     let runtime_dir = require_smoke_env();
     let cwd = make_temp_cwd();
@@ -892,7 +894,7 @@ fn wolf_tab_id_names_its_tab_under_cage() {
     let b_shown = write_file(SMOKE, &b, "bravoshown.md", "# bravo shown");
     let tab_file = path_in(&b, "bravofromterm.md");
     let stale_file = path_in(&b, "bravostale.md");
-    let stale_id = wolf_core::TabId::random().to_string();
+    let stale_id = wolf_core::SessionId::random().to_string();
 
     let tabs = vec![
         fo_tab(
@@ -935,7 +937,7 @@ fn wolf_tab_id_names_its_tab_under_cage() {
         cwd: &cwd,
         home: None,
         launch: true,
-        body: FO_TAB_ID_BODY,
+        body: FO_SESSION_ID_BODY,
         env: vec![
             (var("FO_A"), a.clone()),
             (var("FO_B"), b.clone()),
@@ -996,13 +998,14 @@ fn wolf_tab_id_names_its_tab_under_cage() {
         let raw = read_trimmed(path, SMOKE);
         let value = raw.strip_prefix("id=").unwrap_or(&raw).to_owned();
         let bytes = value.as_bytes();
-        let version4 = wolf_core::TabId::parse(&value).is_some()
+        let version4 = wolf_core::SessionId::parse(&value).is_some()
             && bytes.get(14) == Some(&b'4')
             && bytes.get(19).is_some_and(|v| b"89ab".contains(v));
         assert!(
             version4,
-            "{SMOKE}: {what} read WOLF_TAB_ID as {value:?}; want a lowercase version-4 UUID. \
-             `unset` means the tab's core was given no tab ID, so its sessions carry none"
+            "{SMOKE}: {what} read WOLF_SESSION_ID as {value:?}; want a lowercase version-4 \
+             UUID. `unset` means the tab's core was given no session ID, so its terminals carry \
+             none"
         );
         value
     };
@@ -1018,7 +1021,7 @@ fn wolf_tab_id_names_its_tab_under_cage() {
         (read.cwd.as_str(), read.path.as_str()),
         (a.as_str(), tab_file.as_str()),
         "{SMOKE}: wolf on a file of B's project, typed into tab 1's terminal, must open it in \
-         tab 1, whose Neovim is in A (§5.1 rule 1). A readback in B means the tab ID was \
+         tab 1, whose Neovim is in A (§5.1 rule 1). A readback in B means the session was \
          ignored and the file went to its project. Readback: {read:?}"
     );
     let row_head = format!("['row', [['leaf', {}], ", read.winid);
@@ -1035,18 +1038,18 @@ fn wolf_tab_id_names_its_tab_under_cage() {
     assert_eq!(
         (read.cwd.as_str(), read.path.as_str()),
         (b.as_str(), stale_file.as_str()),
-        "{SMOKE}: wolf with a tab ID no tab holds must go to the file's project, B, open in tab \
-         2. A readback in A means the stale ID fell back to the current tab. Readback: {read:?}"
+        "{SMOKE}: wolf with a session ID no tab shows must go to the file's project, B, open in \
+         tab 2. A readback in A means the ID fell back to the current tab. Readback: {read:?}"
     );
 
     let second = parse_id(&id2, "tab 2's drawer");
     assert_ne!(
         first, second,
-        "{SMOKE}: tabs 1 and 2 report the same WOLF_TAB_ID, so the ID is not per tab"
+        "{SMOKE}: tabs 1 and 2 report the same WOLF_SESSION_ID, so the ID is not per tab"
     );
     assert!(
         first != stale_id && second != stale_id,
-        "{SMOKE}: premise: the stale ID {stale_id} must be one no tab holds"
+        "{SMOKE}: premise: the ID {stale_id} must be one no tab shows"
     );
 
     let saved = frozen_window_state(&frozen, SMOKE, "the save at the quit");

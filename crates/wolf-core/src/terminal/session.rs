@@ -123,7 +123,7 @@ struct TermState {
 }
 
 impl Session {
-    /// Spawns `command` in `cwd`, its terminal type and `WOLF_TAB_ID` taken from `env`,
+    /// Spawns `command` in `cwd`, its terminal type and `WOLF_SESSION_ID` taken from `env`,
     /// publishes the first frame and starts the reader and writer.
     pub(super) fn start(
         id: TerminalId,

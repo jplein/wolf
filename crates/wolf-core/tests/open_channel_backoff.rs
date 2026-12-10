@@ -35,7 +35,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use wolf_core::{OpenClient, OpenListener, OpenReply, OpenRequest, TabId, WakeFn, ACCEPT_BACKOFF};
+use wolf_core::{
+    OpenClient, OpenListener, OpenReply, OpenRequest, SessionId, WakeFn, ACCEPT_BACKOFF,
+};
 
 /// How long the test holds the table full while a connection waits.
 const EXHAUSTED_FOR: Duration = Duration::from_secs(1);
@@ -239,7 +241,7 @@ fn a_full_descriptor_table_does_not_spin_the_open_listener() {
     let request = OpenRequest {
         path: None,
         wait: false,
-        tab_id: Some(TabId::random()),
+        session_id: Some(SessionId::random()),
     };
     let mut open_client = OpenClient::connect(Path::new(STATE_DIR)).unwrap_or_else(|e| {
         panic!(

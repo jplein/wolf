@@ -358,7 +358,7 @@ fn a_wait_handed_to_the_client_ends_when_its_buffer_closes() {
         .send(&OpenRequest {
             path: Some(file.clone()),
             wait: true,
-            tab_id: None,
+            session_id: None,
         })
         .expect("sending the waiting request failed");
     let taken = command.read_reply();

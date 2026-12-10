@@ -76,8 +76,8 @@ fn a_core_tab_commits_through_the_bridge() {
         id,
         SAVED_TAB_ID.to_lowercase(),
         "assign_tab_id on a live handle must give the tab the saved ID it was handed, lowercase. \
-         A fresh ID means the saved one is ignored, so a restored tab's WOLF_TAB_ID would not \
-         name it; \"\" means the handle took itself for shut down"
+         A fresh ID means the saved one is ignored, so a restored tab would not keep its \
+         ID; \"\" means the handle took itself for shut down"
     );
 
     wolf_ffi_app_state_begin();

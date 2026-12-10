@@ -1,4 +1,4 @@
-// Each tab's WOLF_TAB_ID: given by TabCore.start, seen by its sessions, kept across a restart.
+// Each tab's ID and WOLF_SESSION_ID: given by TabCore.start, kept across a restart.
 
 import AppKit
 import WolfKeyMap
@@ -24,30 +24,33 @@ private final class RestartCountingView: TabCoreView {
   func showVeil(_ shown: Bool) {}
 }
 
-/// The tab IDs of `specs/cli-and-file-open.md` §3 over real cores from `TabCore.start`, as
-/// `TabCoreTests` starts them: a tab started with no saved ID has a fresh version-4 UUID as its
-/// `wolfTabId`, a restored tab keeps its saved one, a terminal session the tab starts prints it
-/// from `WOLF_TAB_ID`, and a crash restart of the tab's Neovim keeps it.
+/// The tab IDs and `WOLF_SESSION_ID` of `specs/cli-and-file-open.md` §3 over real cores from
+/// `TabCore.start`, as `TabCoreTests` starts them: a tab started with no saved ID has a fresh
+/// version-4 UUID as its `wolfTabId`, a restored tab keeps its saved one, a terminal the tab
+/// starts prints its `terminalSessionId` from `WOLF_SESSION_ID`, one per tab, and a crash
+/// restart of the tab's Neovim keeps both.
 ///
-/// A session is a `/bin/sh -c` that prints `WOLFTAB<…>` around the variable and then sleeps,
+/// A terminal is a `/bin/sh -c` that prints `WOLFSID<…>` around the variable and then sleeps,
 /// so its frame holds the value until the core shuts down, and an unset variable prints
-/// `WOLFTAB<>`. No wake callback is installed, so the restart test drives `onWake()` itself.
+/// `WOLFSID<>`. No wake callback is installed, so the restart test drives `onWake()` itself.
 @MainActor
 final class TabIdTests: XCTestCase {
   /// How long a core gets to attach, print or restart.
   private static let timeout: TimeInterval = 30
 
-  /// The session command: the tab ID between markers, then a sleep that outlives the test.
-  private static let printTabId = "printf 'WOLFTAB<%s>\\n' \"$WOLF_TAB_ID\"; exec sleep 600"
+  /// The terminal's command: the session ID between markers, then a sleep that outlives the
+  /// test.
+  private static let printSessionId =
+    "printf 'WOLFSID<%s>\\n' \"$WOLF_SESSION_ID\"; exec sleep 600"
 
   /// `FfiKeyEvent.kind` of a printable character.
   private static let kindChar: UInt8 = 0
   /// `FfiKeyEvent.kind` of the Return key.
   private static let kindEnter: UInt8 = 1
 
-  // MARK: - T1: two tabs, two IDs, each seen by its own sessions
+  // MARK: - T1 and SX25a: two tabs, two IDs, each tab's terminals carrying its own session
 
-  func testEachTabHasItsOwnIdWhichItsSessionsSee() {
+  func testEachTabHasItsOwnIdAndItsTerminalsCarryItsSession() {
     guard let dir = LiveCore.scratchDirectory() else { return }
     var cores: [TabCore] = []
     defer { shutDown(cores) }
@@ -66,20 +69,30 @@ final class TabIdTests: XCTestCase {
       "two tabs must have distinct IDs; one ID means assign_tab_id reuses a process-wide ID,"
         + " so a file sent from one tab's terminal could land in the other")
 
+    for (name, core) in [("a", a), ("b", b)] {
+      XCTAssertTrue(
+        isVersion4(core.terminalSessionId),
+        "tab \(name)'s terminalSessionId must be a lowercase version-4 UUID; it is"
+          + " \"\(core.terminalSessionId)\". Empty means its core reports no session ID")
+    }
+    XCTAssertNotEqual(
+      a.terminalSessionId, b.terminalSessionId,
+      "two tabs in process must carry distinct session IDs; one ID means the cores share it")
+
     for (name, core, other) in [("a", a, b), ("b", b, a)] {
-      guard let printed = printedTabId(core) else { continue }
+      guard let printed = printedSessionId(core) else { continue }
       XCTAssertEqual(
-        printed, core.wolfTabId,
-        "a session in tab \(name) must see its own tab's ID in WOLF_TAB_ID."
-          + (printed == other.wolfTabId
-            ? " It sees the other tab's, so the ID is shared across cores."
-            : printed.isEmpty ? " It sees none, so the core was never given the ID." : ""))
+        printed, core.terminalSessionId,
+        "a terminal in tab \(name) must see its tab's terminalSessionId in WOLF_SESSION_ID."
+          + (printed == other.terminalSessionId
+            ? " It sees the other tab's."
+            : printed.isEmpty ? " It sees none." : ""))
     }
   }
 
-  // MARK: - T2: a crash restart keeps the ID
+  // MARK: - T2: a crash restart keeps the IDs
 
-  func testACrashRestartKeepsTheTabsId() {
+  func testACrashRestartKeepsTheTabsIdAndSession() {
     guard let dir = LiveCore.scratchDirectory() else { return }
     var cores: [TabCore] = []
     defer { shutDown(cores) }
@@ -87,9 +100,12 @@ final class TabIdTests: XCTestCase {
     let view = RestartCountingView()
     core.view = view
     let before = core.wolfTabId
-    guard let first = printedTabId(core) else { return }
-    XCTAssertEqual(
-      first, before, "premise: a session before the crash must see the tab's ID \(before)")
+    let session = core.terminalSessionId
+    guard let first = printedSessionId(core) else { return }
+    XCTAssertTrue(
+      isVersion4(first) && first == session,
+      "premise: a terminal before the crash must see the tab's session \(session), a version-4"
+        + " UUID; it sees \"\(first)\"")
 
     typeEx("lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)", into: core)
     let restarted = LiveCore.spin(timeout: Self.timeout) {
@@ -129,17 +145,16 @@ final class TabIdTests: XCTestCase {
       "premise: an open queued after the restart must show \(barrier); the active window shows"
         + " \"\(shown)\", so the restart's queued restore never drained")
     guard drained else { return }
-    guard let after = printedTabId(core) else { return }
+    guard let after = printedSessionId(core) else { return }
     XCTAssertEqual(
-      after, before,
-      "a session started after the restart must see the tab's ID \(before); \(after) means the"
-        + " restart gave core a fresh ID, so a terminal opened before the crash and one opened"
-        + " after name different tabs")
+      after, first,
+      "a terminal started after the restart must see the session \(first) one started before it"
+        + " saw; it sees \"\(after)\"")
   }
 
   // MARK: - T3: a restored tab keeps its saved ID
 
-  func testARestoredTabKeepsItsSavedIdWhichItsSessionsSee() {
+  func testARestoredTabKeepsItsSavedIdAndItsTerminalsCarryItsSession() {
     guard let dir = LiveCore.scratchDirectory() else { return }
     var cores: [TabCore] = []
     defer { shutDown(cores) }
@@ -150,10 +165,11 @@ final class TabIdTests: XCTestCase {
       core.wolfTabId, saved,
       "a tab started with its saved ID \(saved) must keep it as its wolfTabId; another UUID means"
         + " TabCore.start ignored the saved ID, so a restored tab's terminals name a new tab")
-    guard let printed = printedTabId(core) else { return }
-    XCTAssertEqual(
-      printed, saved,
-      "a session in the restored tab must see its saved ID \(saved) in WOLF_TAB_ID; it sees"
+    guard let printed = printedSessionId(core) else { return }
+    XCTAssertTrue(
+      isVersion4(printed) && printed == core.terminalSessionId,
+      "a terminal in the restored tab must see its terminalSessionId"
+        + " \(core.terminalSessionId), a version-4 UUID, in WOLF_SESSION_ID; it sees"
         + " \"\(printed)\"")
   }
 
@@ -204,12 +220,12 @@ final class TabIdTests: XCTestCase {
     }
   }
 
-  /// Starts a session in `core`'s current window that prints its `WOLF_TAB_ID`, and returns
-  /// what it printed; `nil`, with the test failed, when no session starts or prints.
-  private func printedTabId(
+  /// Starts a terminal in `core`'s current window that prints its `WOLF_SESSION_ID`, and
+  /// returns what it printed; `nil`, with the test failed, when no terminal starts or prints.
+  private func printedSessionId(
     _ core: TabCore, file: StaticString = #filePath, line: UInt = #line
   ) -> String? {
-    let session = core.handle.open_terminal(0, 0, Self.printTabId)
+    let session = core.handle.open_terminal(0, 0, Self.printSessionId)
     guard session != 0 else {
       XCTFail("premise: open_terminal must start a session", file: file, line: line)
       return nil
@@ -218,12 +234,12 @@ final class TabIdTests: XCTestCase {
     var printed: String?
     let landed = LiveCore.spin(timeout: Self.timeout) {
       text = frameText(core, session)
-      printed = between("WOLFTAB<", ">", in: text)
+      printed = between("WOLFSID<", ">", in: text)
       return printed != nil
     }
     guard landed, let printed else {
       XCTFail(
-        "premise: session \(session) must print WOLFTAB<…>; its frame reads \(text)",
+        "premise: terminal \(session) must print WOLFSID<…>; its frame reads \(text)",
         file: file, line: line)
       return nil
     }

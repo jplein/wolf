@@ -1178,6 +1178,10 @@ extension WolfCoreHandleRef {
         RustString(ptr: __swift_bridge__$WolfCoreHandle$assign_tab_id(ptr, { let rustString = saved.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
 
+    public func terminal_session_id() -> RustString {
+        RustString(ptr: __swift_bridge__$WolfCoreHandle$terminal_session_id(ptr))
+    }
+
     public func previews() -> RustVec<FfiPreview> {
         RustVec(ptr: __swift_bridge__$WolfCoreHandle$previews(ptr))
     }
@@ -3402,8 +3406,8 @@ extension FfiOpenItemRef {
         RustString(ptr: __swift_bridge__$FfiOpenItem$path(ptr))
     }
 
-    public func tab_id() -> RustString {
-        RustString(ptr: __swift_bridge__$FfiOpenItem$tab_id(ptr))
+    public func session_id() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiOpenItem$session_id(ptr))
     }
 
     public func waits() -> Bool {
@@ -3422,12 +3426,20 @@ extension FfiOpenItemRef {
         RustString(ptr: __swift_bridge__$FfiOpenItem$command_tab(ptr))
     }
 
+    public func command_session() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiOpenItem$command_session(ptr))
+    }
+
+    public func command_dir() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiOpenItem$command_dir(ptr))
+    }
+
     public func focus_window() -> Bool {
         __swift_bridge__$FfiOpenItem$focus_window(ptr)
     }
 
-    public func answer<GenericIntoRustString: IntoRustString>(_ window: GenericIntoRustString, _ tab: GenericIntoRustString) {
-        __swift_bridge__$FfiOpenItem$answer(ptr, { let rustString = window.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = tab.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+    public func answer<GenericIntoRustString: IntoRustString>(_ window: GenericIntoRustString, _ tab: GenericIntoRustString, _ session: GenericIntoRustString) {
+        __swift_bridge__$FfiOpenItem$answer(ptr, { let rustString = window.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = tab.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
     }
 
     public func answer_not_found<GenericIntoRustString: IntoRustString>(_ message: GenericIntoRustString) {

@@ -538,9 +538,11 @@ mod ffi {
         // Edits the active preview's source in `target_win` if usable, else splits (source lands
         // left), and focuses that pane. Blocks briefly; returns the bound bufnr, 0 on failure.
         fn edit_in_other(&self, target_win: i64) -> i64;
-        // Gives the core the tab ID `saved` names, else a fresh one, for its sessions and saved tab;
-        // returns it lowercase, "" once the core is gone.
+        // Gives the core the tab ID `saved` names, else a fresh one, for its saved tab, and a core
+        // in process its tab's session for its terminals; returns it lowercase, "" once gone.
         fn assign_tab_id(&self, saved: String) -> String;
+        // The session ID the core's terminals carry in WOLF_SESSION_ID, lowercase; "" for none.
+        fn terminal_session_id(&self) -> String;
         // One `FfiPreview` per window showing a preview scratch, joined to its source's live
         // changedtick and pushed body. Empty when the core is gone.
         fn previews(&self) -> Vec<FfiPreview>;
@@ -1077,8 +1079,8 @@ mod ffi {
         fn kind(&self) -> u8;
         // The resolved path; "" for an activate request.
         fn path(&self) -> String;
-        // The request's tab ID, lowercase; "" when it carried none.
-        fn tab_id(&self) -> String;
+        // The request's WOLF_SESSION_ID, lowercase; "" when it carried none.
+        fn session_id(&self) -> String;
         // Whether the item still holds a `wolf --wait`, for `WolfCoreHandle::wait_on`.
         fn waits(&self) -> bool;
         // A `window_command` discriminant; OPEN for an open request.
@@ -1087,10 +1089,15 @@ mod ffi {
         fn command_window(&self) -> String;
         // The command's tab ID, lowercase; "" when it names none.
         fn command_tab(&self) -> String;
+        // The session a new-window or new-tab attaches, lowercase; "" when it names none.
+        fn command_session(&self) -> String;
+        // The directory a new-window or new-tab opens, absolute; "" when it names none.
+        fn command_dir(&self) -> String;
         // Whether focus-tab focuses its window; true for every other item.
         fn focus_window(&self) -> bool;
-        // Answers the command `done` with the window and tab it acted on, "" for none.
-        fn answer(&self, window: String, tab: String);
+        // Answers the command `done` with the window, tab and attached session it acted on, ""
+        // for none.
+        fn answer(&self, window: String, tab: String, session: String);
         // Answers the command `not-found`.
         fn answer_not_found(&self, message: String);
         // Answers the command `refused`.
@@ -1106,7 +1113,7 @@ mod ffi {
         // The requests taken since the last drain, in arrival order; empty with no listener.
         // Take the items with `pop()`: iterating borrows them, and the vec's drop ends each wait.
         fn wolf_ffi_open_drain() -> Vec<FfiOpenItem>;
-        // `path` resolved as a request with no tab ID, which is Finder's route; "" activates.
+        // `path` resolved as a request with no session ID, which is Finder's route; "" activates.
         fn wolf_ffi_open_item(path: String) -> FfiOpenItem;
         // Has the bound listener answer list- and get- from the shared app-state store. A no-op
         // with no listener or no store.
@@ -1782,7 +1789,7 @@ pub fn wolf_ffi_open_answer_windows() {
     })
 }
 
-/// `path` resolved as a request with no tab ID would be, which is how
+/// `path` resolved as a request with no session ID would be, which is how
 /// `specs/cli-and-file-open.md` §7 has Finder's opens handled; `""` is an activate.
 #[must_use]
 pub fn wolf_ffi_open_item(path: String) -> FfiOpenItem {
@@ -1790,7 +1797,7 @@ pub fn wolf_ffi_open_item(path: String) -> FfiOpenItem {
         let request = OpenRequest {
             path: (!path.is_empty()).then(|| PathBuf::from(path)),
             wait: false,
-            tab_id: None,
+            session_id: None,
         };
         FfiOpenItem::of(&request, None)
     })
@@ -1800,7 +1807,7 @@ pub fn wolf_ffi_open_item(path: String) -> FfiOpenItem {
 /// [`FfiOpenItem::command`] tells apart.
 pub struct FfiOpenItem {
     target: OpenTarget,
-    tab_id: Option<TabId>,
+    session_id: Option<SessionId>,
     /// Taken by [`WolfCoreHandle::wait_on`]; ends with `1` when the item drops holding it.
     wait: RefCell<Option<OpenWait>>,
     /// The window command, `None` for an open request, whose target is then its own.

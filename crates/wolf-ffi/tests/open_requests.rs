@@ -21,7 +21,7 @@
 //!
 //! - The listener queues a plain request before it replies `Taken`, and a wait just after it, so
 //!   every drain here polls until the requests it expects arrive.
-//! - `wolf_core::TabId` parses either case and displays lowercase, so a request sent with an
+//! - `wolf_core::SessionId` parses either case and displays lowercase, so a request sent with an
 //!   uppercase ID drains lowercase only if the bridge formats the parsed ID.
 
 use std::io::{BufRead, BufReader, Write};
@@ -32,8 +32,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use wolf_core::{
-    open_socket_path, ErrorCode, OpenChannelError, OpenClient, OpenReply, OpenRequest, TabId,
-    WindowCommand, WindowId,
+    open_socket_path, ErrorCode, OpenChannelError, OpenClient, OpenReply, OpenRequest, SessionId,
+    TabId, WindowCommand, WindowId,
 };
 use wolf_ffi::{
     wolf_ffi_open_drain, wolf_ffi_open_item, wolf_ffi_open_listen, wolf_ffi_open_stop,
@@ -161,7 +161,7 @@ fn send_raw(state: &Path, line: &str) {
 struct Drained {
     kind: u8,
     path: String,
-    tab_id: String,
+    session_id: String,
 }
 
 /// Drains until `count` items have arrived or [`WAIT`] passes, and returns the items themselves.
@@ -186,7 +186,7 @@ fn drain(count: usize) -> Vec<Drained> {
             items.push(Drained {
                 kind: item.kind(),
                 path: item.path(),
-                tab_id: item.tab_id(),
+                session_id: item.session_id(),
             });
         }
         if items.len() >= count || Instant::now() >= deadline {
@@ -196,11 +196,11 @@ fn drain(count: usize) -> Vec<Drained> {
     }
 }
 
-fn request(path: Option<PathBuf>, tab_id: Option<TabId>) -> OpenRequest {
+fn request(path: Option<PathBuf>, session_id: Option<SessionId>) -> OpenRequest {
     OpenRequest {
         path,
         wait: false,
-        tab_id,
+        session_id,
     }
 }
 
@@ -224,16 +224,16 @@ fn a_file_request_drains_resolved() {
             Drained {
                 kind: FILE,
                 path: dir.join("notes.md").display().to_string(),
-                tab_id: String::new(),
+                session_id: String::new(),
             },
             Drained {
                 kind: FILE,
                 path: dir.join("sub").join("later.md").display().to_string(),
-                tab_id: String::new(),
+                session_id: String::new(),
             },
         ],
         "{} and the missing {} must drain in order as FILE items on their resolved paths, with \
-         no tab ID. A path with `..` in it means the drain answers the request's raw path, not \
+         no session ID. A path with `..` in it means the drain answers the request's raw path, not \
          OpenRequest::target()'s; DIRECTORY means the kind is mis-mapped; one item or none means \
          a request was lost.",
         through_dotdot.display(),
@@ -261,12 +261,12 @@ fn a_directory_and_an_activate_request_drain_by_kind() {
             Drained {
                 kind: DIRECTORY,
                 path: dir.display().to_string(),
-                tab_id: String::new(),
+                session_id: String::new(),
             },
             Drained {
                 kind: ACTIVATE,
                 path: String::new(),
-                tab_id: String::new(),
+                session_id: String::new(),
             },
         ],
         "{} must drain as DIRECTORY on its canonical path {}, then the request with no path as \
@@ -277,21 +277,21 @@ fn a_directory_and_an_activate_request_drain_by_kind() {
     );
 }
 
-/// R3: a request's tab ID drains with it, lowercase, and a request with none drains `""`.
+/// SX17d: a request's session ID drains with it, lowercase, and a request with none drains `""`.
 #[test]
-fn a_tab_id_drains_lowercase() {
+fn an_open_items_session_id_is_its_requests() {
     let _serial = serial();
     let state = listen();
     let dir = project();
     let file = dir.join("notes.md");
-    let sent = TabId::random();
+    let sent = SessionId::random();
     let upper = "0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3";
 
     send(&state, &request(Some(file.clone()), Some(sent)));
     send_raw(
         &state,
         &format!(
-            "{{\"command\":\"open-file\",\"path\":\"{}\",\"tab_id\":\"{upper}\"}}",
+            "{{\"command\":\"open-file\",\"path\":\"{}\",\"session_id\":\"{upper}\"}}",
             file.display()
         ),
     );
@@ -299,14 +299,14 @@ fn a_tab_id_drains_lowercase() {
     let items = drain(3);
     wolf_ffi_open_stop();
 
-    let ids: Vec<&str> = items.iter().map(|item| item.tab_id.as_str()).collect();
+    let ids: Vec<&str> = items.iter().map(|item| item.session_id.as_str()).collect();
     assert_eq!(
         ids,
         [sent.to_string().as_str(), upper.to_lowercase().as_str(), ""],
-        "the three requests must drain with the tab IDs they carried, in order: {sent}, the \
+        "the three requests must drain with the session IDs they carried, in order: {sent}, the \
          uppercase {upper} as lowercase, and \"\" for none. \"\" for the first two means \
-         FfiOpenItem::tab_id drops the ID, so WOLF_TAB_ID never reaches the tab; the uppercase \
-         form means the bridge passes the raw text rather than the parsed ID."
+         FfiOpenItem::session_id drops the ID, so WOLF_SESSION_ID never routes the file; the \
+         uppercase form means the bridge passes the raw text rather than the parsed ID."
     );
 }
 
@@ -401,10 +401,10 @@ fn an_over_long_socket_path_answers_an_error() {
     );
 }
 
-/// R7: `wolf_ffi_open_item` resolves a path as a request with no tab ID does, and `""` is
+/// R7: `wolf_ffi_open_item` resolves a path as a request with no session ID does, and `""` is
 /// `ACTIVATE`.
 #[test]
-fn an_open_item_resolves_as_a_request_without_a_tab_id() {
+fn an_open_item_resolves_as_a_request_without_a_session_id() {
     let _serial = serial();
     let dir = project();
     let cases = [
@@ -426,15 +426,15 @@ fn an_open_item_resolves_as_a_request_without_a_tab_id() {
             Drained {
                 kind: item.kind(),
                 path: item.path(),
-                tab_id: item.tab_id(),
+                session_id: item.session_id(),
             },
             Drained {
                 kind,
                 path: path.clone(),
-                tab_id: String::new(),
+                session_id: String::new(),
             },
-            "wolf_ffi_open_item({:?}) must be kind {kind} on {path:?} with no tab ID, as a \
-             request with no WOLF_TAB_ID resolves. The given path back means Finder's route \
+            "wolf_ffi_open_item({:?}) must be kind {kind} on {path:?} with no session ID, as a \
+             request with no WOLF_SESSION_ID resolves. The given path back means Finder's route \
              skips the resolution; a wrong kind means it decides directory and file apart from \
              OpenRequest::target().",
             given.display()
@@ -458,7 +458,7 @@ fn a_wait_drains_holding_its_wait() {
         .send(&OpenRequest {
             path: Some(file.clone()),
             wait: true,
-            tab_id: None,
+            session_id: None,
         })
         .expect("send failed");
     assert_eq!(
@@ -527,6 +527,8 @@ fn a_window_command_drains_with_its_ids_and_is_answered() {
         &state,
         &WindowCommand::NewTab {
             window: Some(window),
+            session: None,
+            dir: None,
         },
     );
 
@@ -548,7 +550,7 @@ fn a_window_command_drains_with_its_ids_and_is_answered() {
         "new-tab with window {window} must drain as command NEW_TAB {NEW_TAB} naming that \
          window, with no tab and the ACTIVATE kind, as (command, window, tab, kind)"
     );
-    item.answer(window.to_string(), tab.to_string());
+    item.answer(window.to_string(), tab.to_string(), String::new());
     let done = answer_of(&mut client);
     wolf_ffi_open_stop();
     assert_eq!(
@@ -558,8 +560,8 @@ fn a_window_command_drains_with_its_ids_and_is_answered() {
             window: Some(window),
             tab: Some(tab),
         }),
-        "answer({window}, {tab}) must reach the command as Done with no session, that window and \
-         that tab"
+        "answer({window}, {tab}, \"\") must reach the command as Done with no session, that window \
+         and that tab"
     );
 }
 
@@ -663,5 +665,83 @@ fn a_command_item_answers_refused_and_not_found() {
             message: "n".to_owned(),
         }),
         "answer_not_found(\"n\") must reach the command as Error with code NotFound and message n"
+    );
+}
+
+/// SX17a: a `new-tab` naming a session drains as an item whose `command_session` is that
+/// session, lowercase, and whose `command_dir` is `""`; one naming a directory the reverse.
+#[test]
+fn a_window_command_item_exposes_its_session_and_dir() {
+    let _serial = serial();
+    let state = listen();
+    let upper = "0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3";
+    send_raw(
+        &state,
+        &format!("{{\"command\":\"new-tab\",\"session\":\"{upper}\"}}"),
+    );
+    let by_session = drain_items(1);
+    let dir = project();
+    let by_dir_client = send_command(
+        &state,
+        &WindowCommand::NewTab {
+            window: None,
+            session: None,
+            dir: Some(dir.clone()),
+        },
+    );
+    let by_dir = drain_items(1);
+    wolf_ffi_open_stop();
+    assert_eq!(
+        (by_session.len(), by_dir.len()),
+        (1, 1),
+        "premise: each new-tab command must drain as one item"
+    );
+    let read = |item: &FfiOpenItem| (item.command(), item.command_session(), item.command_dir());
+    assert_eq!(
+        (read(&by_session[0]), read(&by_dir[0])),
+        (
+            (NEW_TAB, upper.to_lowercase(), String::new()),
+            (NEW_TAB, String::new(), dir.display().to_string()),
+        ),
+        "a new-tab naming session {upper} must drain with that session lowercase and no dir, and \
+         one naming {} with that dir and no session, each as (command, command_session, \
+         command_dir); \"\" where a value is due means the item drops it, so the front-end opens \
+         an empty tab",
+        dir.display()
+    );
+    drop(by_dir_client);
+}
+
+/// SX17c: a command item's `answer` reaches the command as `Done` naming the session it is given.
+#[test]
+fn answer_carries_the_session() {
+    let _serial = serial();
+    let state = listen();
+    let (session, window, tab) = (SessionId::random(), WindowId::random(), TabId::random());
+    let mut client = send_command(
+        &state,
+        &WindowCommand::NewWindow {
+            session: Some(session),
+            dir: None,
+        },
+    );
+    let items = drain_items(1);
+    assert_eq!(
+        items.len(),
+        1,
+        "premise: the new-window command must drain as one item"
+    );
+    items[0].answer(window.to_string(), tab.to_string(), session.to_string());
+    let done = answer_of(&mut client);
+    wolf_ffi_open_stop();
+    assert_eq!(
+        done,
+        Some(OpenReply::Done {
+            session: Some(session),
+            window: Some(window),
+            tab: Some(tab),
+        }),
+        "answer({window}, {tab}, {session}) must reach the command as Done naming that session, \
+         window and tab; session None means the answer drops the session"
     );
 }

@@ -604,6 +604,15 @@ wolf_nvim_test(
     env = {"WOLF_TEST_WOLF_BIN": "$(rootpath :wolf)"},
 )
 
+# Unsandboxed also for the real `wolf` commands, the servers they start and the shells in ptys.
+wolf_nvim_test(
+    name = "session_commands",
+    # Medium: each case starts servers of its own, and some start shells.
+    size = "medium",
+    data = [":wolf"],
+    env = {"WOLF_TEST_WOLF_BIN": "$(rootpath :wolf)"},
+)
+
 # Own binary: it sets the process-global `WOLF_START_TIMEOUT_MS`.
 wolf_nvim_test(name = "start_failure")
 
@@ -866,7 +875,7 @@ wolf_nvim_test(
 
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
-    name = "terminal_tab_id",
+    name = "terminal_session_id",
     # Medium: one case restarts Neovim.
     size = "medium",
 )

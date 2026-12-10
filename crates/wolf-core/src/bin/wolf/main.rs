@@ -6,7 +6,9 @@
 //! nothing listening, an open, `new-window` and `new-tab` start Wolf through the platform's
 //! [`launcher`], when there is one, and retry; a `list-` or `get-` command never launches it, and
 //! answers as core's [`answer_query`] does over no window, and a `close-` or `focus-` command
-//! fails. A command not carried out checks its command line and answers before it connects.
+//! fails. The session commands are `wolf`'s own, answered from the sessions' servers and saved
+//! state with no application, and a file opened with a `WOLF_SESSION_ID` whose server answers
+//! goes to that server ([`sessions`]).
 //! Each request carries the `XDG_ACTIVATION_TOKEN` the command was started with
 //! (`specs/cli-and-file-open.md#2-the-channel`).
 //!
@@ -22,12 +24,13 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 mod runtime;
 mod server;
+mod sessions;
 #[cfg(target_os = "macos")]
 mod versions;
 
@@ -35,7 +38,6 @@ use serde::Serialize;
 use wolf_core::{
     answer_query, state_dir, ErrorCode, OpenChannelError, OpenClient, OpenReply, OpenRequest,
     OpenTarget, SessionId, TabId, WindowCommand, WindowId, WindowQuery, WOLF_SESSION_ID_ENV,
-    WOLF_TAB_ID_ENV,
 };
 
 /// How long the command waits for Wolf to take the request.
@@ -111,7 +113,7 @@ fn gnome_beside() -> Option<std::path::PathBuf> {
 /// It starts in `/`, so its restore adds no window for the command's directory and a cold
 /// launch restores the session alone; the request carries its own absolute path. Hence a
 /// non-empty `WOLF_STATE_DIR` is made absolute against the command's working directory. It
-/// belongs to no tab, so it gets no `WOLF_TAB_ID`. Its stdout and stderr are nulled when they
+/// belongs to no session, so it gets no `WOLF_SESSION_ID`. Its stdout and stderr are nulled when they
 /// are a terminal or a pipe, and inherited otherwise, for the journal or a log ([`hands_over`]).
 /// It inherits `XDG_ACTIVATION_TOKEN`, which GDK takes for its first window. Its own process
 /// group keeps a hangup from reaching it.
@@ -125,7 +127,7 @@ fn launch_gnome() -> io::Result<()> {
     let mut command = Command::new(&gnome);
     command
         .current_dir("/")
-        .env_remove(WOLF_TAB_ID_ENV)
+        .env_remove(WOLF_SESSION_ID_ENV)
         .stdin(Stdio::null())
         .process_group(0);
     if let Some(dir) = std::env::var_os(STATE_DIR_ENV).filter(|dir| !dir.is_empty()) {
@@ -342,8 +344,8 @@ const fn required(flag: &'static Flag) -> Use {
 /// What a command does once its command line is checked.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
-    /// Answers `not-implemented`.
-    NotImplemented,
+    /// A session command: answered by `wolf` itself, with no application.
+    Session,
     /// Opens `--file` as the first form opens its path.
     Open,
     /// A `list-` or `get-` command: answered by Wolf's listener, never launching it.
@@ -380,28 +382,28 @@ const COMMANDS: &[Command] = &[
         summary: "List the machine's sessions, running or saved",
         uses: &[],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Session,
     },
     Command {
         name: "new-session",
         summary: "Start a session with no window or tab",
         uses: &[required(&DIR)],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Session,
     },
     Command {
         name: "get-session",
         summary: "Describe a session",
         uses: &[SESSION_OR_ENV],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Session,
     },
     Command {
         name: "delete-session",
         summary: "End a session",
         uses: &[SESSION_OR_ENV, optional(&FORCE)],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Session,
     },
     Command {
         name: "list-windows",
@@ -677,15 +679,58 @@ fn check_value(parsed: &mut Parsed, flag: &Flag, value: &OsString) -> Result<(),
 /// What a run that succeeds prints.
 enum Answer {
     Help(String),
-    Opened,
+    /// An open taken, by the session's server it names or else by the application.
+    Opened(Option<SessionId>),
     /// A `list-` or `get-` command's reply.
     Queried(OpenReply),
     /// What the named `new-`, `close-` or `focus-` command acted on.
     Done {
         name: &'static str,
+        session: Option<SessionId>,
         window: Option<WindowId>,
         tab: Option<TabId>,
     },
+    /// `list-sessions` or `get-session`: its JSON object and its text lines.
+    Session {
+        json: serde_json::Value,
+        lines: Vec<String>,
+    },
+    /// The session `new-session` started.
+    NewSession(SessionId),
+    /// The session `delete-session` ended or deleted.
+    Deleted(SessionId),
+}
+
+/// A failed run: its code and message, and the keys a refused `delete-session` adds to its JSON
+/// `error`.
+struct Failure {
+    code: ErrorCode,
+    message: String,
+    extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Failure {
+    fn new(code: ErrorCode, message: String) -> Failure {
+        Failure {
+            code,
+            message,
+            extra: serde_json::Map::new(),
+        }
+    }
+}
+
+impl From<(ErrorCode, String)> for Failure {
+    fn from((code, message): (ErrorCode, String)) -> Self {
+        Failure::new(code, message)
+    }
+}
+
+/// A session command, as its flags give it.
+enum SessionRequest {
+    List,
+    New(PathBuf),
+    Get(SessionId),
+    Delete { session: SessionId, force: bool },
 }
 
 /// What a checked command line asks of Wolf.
@@ -694,12 +739,8 @@ enum Request {
     Query(WindowQuery),
     /// A command, with its action.
     Command(Action, WindowCommand),
-}
-
-/// A command line that breaks no rule: one not carried out, with its message, or one to send.
-enum Checked {
-    NotImplemented(String),
-    Send(Request),
+    /// A session command, which `wolf` answers itself.
+    Session(SessionRequest),
 }
 
 /// The JSON object of a success of `open-file` or the first form.
@@ -710,63 +751,75 @@ struct Opened {
     tab: Option<TabId>,
 }
 
-/// Answers `parsed`: help, a usage error, a command not carried out, or the request's outcome.
-fn answer(parsed: &Parsed) -> Result<Answer, (ErrorCode, String)> {
+/// Answers `parsed`: help, a usage error, or the request's outcome.
+fn answer(parsed: &Parsed) -> Result<Answer, Failure> {
     if parsed.help {
         return Ok(Answer::Help(match parsed.command {
             Some(command) => command_help(command),
             None => general_help(),
         }));
     }
-    let usage = |message: String| (ErrorCode::Usage, message);
+    let usage = |message: String| Failure::new(ErrorCode::Usage, message);
     if let Some(message) = &parsed.error {
         return Err(usage(message.clone()));
     }
-    let checked = check(parsed).map_err(usage)?;
+    let request = check(parsed).map_err(usage)?;
     if parsed.has(&HOST) {
         return Err(usage(
             "--host is not implemented: commands reach this machine's Wolf only".to_owned(),
         ));
     }
-    let request = match checked {
-        Checked::NotImplemented(message) => return Err((ErrorCode::NotImplemented, message)),
-        Checked::Send(request) => request,
-    };
     let Some(state) = state_dir() else {
-        return Err((
+        return Err(Failure::new(
             ErrorCode::Unreachable,
             "cannot find Wolf's state directory".to_owned(),
         ));
     };
     match request {
         Request::Open(request) => {
+            if let Some(opened) = sessions::open(&state, &request)? {
+                return Ok(opened);
+            }
             let mut client = connect(&state, Action::Open)
                 .map_err(|e| (ErrorCode::Unreachable, e.to_string()))?;
             converse(&mut client, &request)?;
-            Ok(Answer::Opened)
+            Ok(Answer::Opened(None))
         }
-        Request::Query(query) => ask(&state, query).map(Answer::Queried),
+        Request::Query(query) => ask(&state, query)
+            .map(Answer::Queried)
+            .map_err(Failure::from),
         Request::Command(action, command) => {
-            let (window, tab) = carry_out(&state, action, command)?;
+            if let Some(session) = command.session() {
+                sessions::resolve_attach(&state, session)?;
+            }
+            let name = command.name();
+            let (session, window, tab) = carry_out(&state, action, &command)?;
             Ok(Answer::Done {
-                name: command.name(),
+                name,
+                session,
                 window,
                 tab,
             })
+        }
+        Request::Session(SessionRequest::List) => Ok(sessions::list(&state)),
+        Request::Session(SessionRequest::New(dir)) => sessions::new_session(&dir),
+        Request::Session(SessionRequest::Get(session)) => sessions::get(&state, session),
+        Request::Session(SessionRequest::Delete { session, force }) => {
+            sessions::delete(&state, session, force)
         }
     }
 }
 
 /// Checks the rules of a command or the first form beyond the grammar, and returns what it
 /// sends.
-fn check(parsed: &Parsed) -> Result<Checked, String> {
+fn check(parsed: &Parsed) -> Result<Request, String> {
     let wait = parsed.has(&WAIT);
     let Some(command) = parsed.command else {
         if wait && parsed.path.is_none() {
             return Err("--wait needs a file".to_owned());
         }
         let path = parsed.path.clone();
-        return build_request(Invocation { wait, path }).map(|r| Checked::Send(Request::Open(r)));
+        return build_request(Invocation { wait, path }).map(Request::Open);
     };
     for used in command.uses {
         let given = parsed.has(used.flag);
@@ -801,27 +854,65 @@ fn check(parsed: &Parsed) -> Result<Checked, String> {
             exclusive.join(" and ")
         ));
     }
-    if command.action == Action::Create && (parsed.has(&SESSION) || parsed.has(&DIR)) {
-        let flag = if parsed.has(&SESSION) { &SESSION } else { &DIR };
-        return Ok(Checked::NotImplemented(format!(
-            "{0} --{1} is not implemented: {0} opens an empty tab only",
-            command.name, flag.long
-        )));
-    }
-    let request = match command.action {
-        Action::NotImplemented => {
-            return Ok(Checked::NotImplemented(format!(
-                "{} is not implemented",
-                command.name
-            )))
-        }
+    match command.action {
+        Action::Session => session_request(command, parsed).map(Request::Session),
         Action::Open => {
             let path = parsed.values.get(FILE.long).cloned();
-            Request::Open(build_request(Invocation { wait, path })?)
+            build_request(Invocation { wait, path }).map(Request::Open)
         }
-        Action::Query | Action::Create | Action::Change => window_request(command, parsed)?,
+        Action::Query | Action::Create | Action::Change => window_request(command, parsed),
+    }
+}
+
+/// The session command `command` asks for, built from its flags.
+fn session_request(command: &Command, parsed: &Parsed) -> Result<SessionRequest, String> {
+    Ok(match command.name {
+        "list-sessions" => SessionRequest::List,
+        "new-session" => match dir_flag(parsed)? {
+            Some(dir) => SessionRequest::New(dir),
+            None => return Err(format!("{} needs --{}", command.name, DIR.long)),
+        },
+        "get-session" => SessionRequest::Get(required_session(command, parsed)?),
+        "delete-session" => SessionRequest::Delete {
+            session: required_session(command, parsed)?,
+            force: parsed.has(&FORCE),
+        },
+        other => return Err(format!("{other} is not a session command")),
+    })
+}
+
+/// The session `--session` names, else `WOLF_SESSION_ID`'s, for a command that requires one.
+fn required_session(command: &Command, parsed: &Parsed) -> Result<SessionId, String> {
+    parsed
+        .values
+        .get(SESSION.long)
+        .and_then(|value| value.to_str())
+        .map(str::to_owned)
+        .or_else(|| std::env::var(WOLF_SESSION_ID_ENV).ok())
+        .and_then(|text| SessionId::parse(&text))
+        .ok_or_else(|| {
+            format!(
+                "{} needs --{}, or {WOLF_SESSION_ID_ENV} set to a valid one",
+                command.name, SESSION.long
+            )
+        })
+}
+
+/// `--dir`, when given, made absolute against the working directory. It must name a directory
+/// and be UTF-8.
+fn dir_flag(parsed: &Parsed) -> Result<Option<PathBuf>, String> {
+    let Some(value) = parsed.values.get(DIR.long) else {
+        return Ok(None);
     };
-    Ok(Checked::Send(request))
+    let dir = std::path::absolute(Path::new(value))
+        .map_err(|e| format!("cannot resolve {}: {e}", value.to_string_lossy()))?;
+    if !dir.is_dir() {
+        return Err(format!("{} is not a directory", dir.display()));
+    }
+    if dir.to_str().is_none() {
+        return Err(format!("{} is not a UTF-8 path", dir.display()));
+    }
+    Ok(Some(dir))
 }
 
 /// The query or command a window or tab command sends, built from its flags.
@@ -844,8 +935,21 @@ fn window_request(command: &Command, parsed: &Parsed) -> Result<Request, String>
         }),
         "list-tabs" => Request::Query(WindowQuery::ListTabs { window }),
         "get-tab" => Request::Query(WindowQuery::GetTab { tab: tab_needed()? }),
-        "new-window" => Request::Command(command.action, WindowCommand::NewWindow),
-        "new-tab" => Request::Command(command.action, WindowCommand::NewTab { window }),
+        "new-window" => Request::Command(
+            command.action,
+            WindowCommand::NewWindow {
+                session: id(&SESSION).and_then(SessionId::parse),
+                dir: dir_flag(parsed)?,
+            },
+        ),
+        "new-tab" => Request::Command(
+            command.action,
+            WindowCommand::NewTab {
+                window,
+                session: id(&SESSION).and_then(SessionId::parse),
+                dir: dir_flag(parsed)?,
+            },
+        ),
         "close-window" => Request::Command(
             command.action,
             WindowCommand::CloseWindow {
@@ -900,13 +1004,13 @@ fn build_request(invocation: Invocation) -> Result<OpenRequest, String> {
             ));
         }
     }
-    let tab_id = std::env::var(WOLF_TAB_ID_ENV)
+    let session_id = std::env::var(WOLF_SESSION_ID_ENV)
         .ok()
-        .and_then(|value| TabId::parse(&value));
+        .and_then(|value| SessionId::parse(&value));
     Ok(OpenRequest {
         path,
         wait: invocation.wait,
-        tab_id,
+        session_id,
     })
 }
 
@@ -968,19 +1072,22 @@ fn ask(state: &Path, query: WindowQuery) -> Result<OpenReply, (ErrorCode, String
     }
 }
 
-/// Sends `command`, whose action is `action`, and returns the window and tab Wolf's front-end
-/// reports it acted on.
+/// What a front-end reports a command acted on: the session it attached, its window and its tab.
+type Acted = (Option<SessionId>, Option<WindowId>, Option<TabId>);
+
+/// Sends `command`, whose action is `action`, and returns what Wolf's front-end reports it acted
+/// on.
 fn carry_out(
     state: &Path,
     action: Action,
-    command: WindowCommand,
-) -> Result<(Option<WindowId>, Option<TabId>), (ErrorCode, String)> {
+    command: &WindowCommand,
+) -> Result<Acted, (ErrorCode, String)> {
     let unreachable = |message: String| (ErrorCode::Unreachable, message);
     let name = command.name();
     let mut client = connect(state, action).map_err(|e| unreachable(e.to_string()))?;
     let taken = client
         .set_read_timeout(Some(REPLY_TIMEOUT))
-        .and_then(|()| client.send_command(&command))
+        .and_then(|()| client.send_command(command))
         .and_then(|()| client.read_reply());
     match taken {
         Ok(Some(OpenReply::Taken)) => {}
@@ -1000,7 +1107,11 @@ fn carry_out(
     // macOS fails this with EINVAL once Wolf has closed, and the buffered replies still read.
     let _ = client.set_read_timeout(Some(COMMAND_TIMEOUT));
     match client.read_reply() {
-        Ok(Some(OpenReply::Done { window, tab, .. })) => Ok((window, tab)),
+        Ok(Some(OpenReply::Done {
+            session,
+            window,
+            tab,
+        })) => Ok((session, window, tab)),
         Ok(Some(OpenReply::Error { code, message })) => Err((code, message)),
         Ok(Some(reply)) => Err(unreachable(format!("Wolf replied {reply:?} to {name}"))),
         Ok(None) => Err(unreachable(format!(
@@ -1105,11 +1216,7 @@ fn general_help() -> String {
     );
     let width = COMMANDS.iter().map(|c| c.name.len()).max().unwrap_or(0);
     for command in COMMANDS {
-        let note = match command.action {
-            Action::NotImplemented => " (not implemented)",
-            Action::Open | Action::Query | Action::Create | Action::Change => "",
-        };
-        let _ = writeln!(help, "  {:width$}  {}{note}", command.name, command.summary);
+        let _ = writeln!(help, "  {:width$}  {}", command.name, command.summary);
     }
     help.push_str("\nFlags:\n");
     let flags: Vec<_> = global_flags()
@@ -1137,12 +1244,8 @@ fn command_usage(command: &Command) -> String {
 
 /// A command's help: its usage line, what it does, and its flags and the global ones.
 fn command_help(command: &Command) -> String {
-    let status = match command.action {
-        Action::NotImplemented => " Not implemented.",
-        Action::Open | Action::Query | Action::Create | Action::Change => "",
-    };
     let mut help = format!(
-        "{}\n\n{}.{status}\n\nFlags:\n",
+        "{}\n\n{}.\n\nFlags:\n",
         command_usage(command),
         command.summary
     );
@@ -1190,11 +1293,11 @@ fn query_json(reply: &OpenReply) -> serde_json::Value {
 
 /// The JSON object a `new-`, `close-` or `focus-` command prints, with the keys
 /// `specs/wolf-command.md#4-output` gives its command.
-fn done_json(name: &str, window: Option<WindowId>, tab: Option<TabId>) -> serde_json::Value {
+fn done_json(name: &str, (session, window, tab): Acted) -> serde_json::Value {
     match name {
         "close-window" | "focus-window" => serde_json::json!({ "window": window }),
         "close-tab" | "focus-tab" => serde_json::json!({ "window": window, "tab": tab }),
-        _ => serde_json::json!({ "session": null, "window": window, "tab": tab }),
+        _ => serde_json::json!({ "session": session, "window": window, "tab": tab }),
     }
 }
 
@@ -1258,7 +1361,7 @@ fn query_lines(reply: &OpenReply) -> Vec<String> {
 }
 
 /// Prints `outcome` in the output `parsed` asks for, and returns the exit status.
-fn print(parsed: &Parsed, outcome: Result<Answer, (ErrorCode, String)>) -> u8 {
+fn print(parsed: &Parsed, outcome: Result<Answer, Failure>) -> u8 {
     match outcome {
         Ok(Answer::Help(help)) => {
             if parsed.json {
@@ -1268,10 +1371,10 @@ fn print(parsed: &Parsed, outcome: Result<Answer, (ErrorCode, String)>) -> u8 {
             }
             0
         }
-        Ok(Answer::Opened) => {
+        Ok(Answer::Opened(session)) => {
             if parsed.json {
                 print_json(&Opened {
-                    session: None,
+                    session,
                     window: None,
                     tab: None,
                 });
@@ -1289,17 +1392,53 @@ fn print(parsed: &Parsed, outcome: Result<Answer, (ErrorCode, String)>) -> u8 {
             }
             0
         }
-        Ok(Answer::Done { name, window, tab }) => {
+        Ok(Answer::Done {
+            name,
+            session,
+            window,
+            tab,
+        }) => {
             if parsed.json {
-                print_json(&done_json(name, window, tab));
+                print_json(&done_json(name, (session, window, tab)));
             } else if let Some(text) = done_text(name, window, tab) {
                 let _ = writeln!(io::stdout(), "{text}");
             }
             0
         }
-        Err((code, message)) => {
+        Ok(Answer::Session { json, lines }) => {
             if parsed.json {
-                print_json(&serde_json::json!({ "error": { "code": code, "message": message } }));
+                print_json(&json);
+            } else {
+                let mut out = io::stdout().lock();
+                for line in lines {
+                    let _ = writeln!(out, "{line}");
+                }
+            }
+            0
+        }
+        Ok(Answer::NewSession(session)) => {
+            if parsed.json {
+                print_json(&serde_json::json!({ "session": session }));
+            } else {
+                let _ = writeln!(io::stdout(), "{session}");
+            }
+            0
+        }
+        Ok(Answer::Deleted(session)) => {
+            if parsed.json {
+                print_json(&serde_json::json!({ "session": session }));
+            }
+            0
+        }
+        Err(Failure {
+            code,
+            message,
+            mut extra,
+        }) => {
+            if parsed.json {
+                extra.insert("code".to_owned(), serde_json::json!(code));
+                extra.insert("message".to_owned(), serde_json::json!(message));
+                print_json(&serde_json::json!({ "error": extra }));
             } else if code == ErrorCode::Usage {
                 let (usage, help) = match parsed.command {
                     Some(command) => (

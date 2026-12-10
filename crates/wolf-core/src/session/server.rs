@@ -14,6 +14,10 @@
 //! The core's commands go to the driver alone, the attached client that attached or sent `drive`
 //! last (`specs/sessions.md#the-driver`). When the session ends, every attached client is sent
 //! `ended`, and a refused `end` answers its sender alone.
+//!
+//! A connection whose hello names another protocol version attaches nothing, and is answered
+//! `end`, `describe` and `open`, which the `wolf` command sends through
+//! [`Unattached`](crate::session::Unattached) (`specs/sessions.md#unattached-connections`).
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Write as _;
@@ -31,7 +35,7 @@ use rmpv::Value;
 
 use crate::api::{CoreConfig, CoreError, UnsavedAnswer, WolfCore};
 use crate::ids::SessionId;
-use crate::open_channel::OpenWait;
+use crate::open_channel::{self, OpenWait};
 use crate::redraw::{catch_up, RedrawFold};
 use crate::render::{SharedSnapshot, Snapshot};
 use crate::session::protocol::{
@@ -535,6 +539,7 @@ fn serve(
             return;
         }
     };
+    core.set_session_id(opts.session);
     let saver = opts
         .state
         .as_deref()
@@ -956,6 +961,14 @@ impl Server {
                 }
                 !ended
             }
+            (ClientMessage::Describe, Stage::Mismatched) => {
+                self.describe(id);
+                true
+            }
+            (ClientMessage::Open { path, wait }, Stage::Mismatched) => {
+                self.open(id, path, wait);
+                true
+            }
             (ClientMessage::Op(call), Stage::Attached) => {
                 if matches!(call, Call::Kill) {
                     return self.kill();
@@ -1169,6 +1182,58 @@ impl Server {
         }
     }
 
+    /// Answers `describe` on connection `id`, which attached nothing, with whether a buffer is
+    /// modified: `None` when Neovim gives no answer or the session has ended.
+    fn describe(&mut self, id: u64) {
+        let Some(core) = &self.core else {
+            return self.write_direct(id, &ServerMessage::Described { unsaved: None });
+        };
+        let unsaved = match core.request_unsaved() {
+            UnsavedAnswer::Clean => Some(false),
+            UnsavedAnswer::Unsaved => Some(true),
+            UnsavedAnswer::Waiting | UnsavedAnswer::NoAnswer => None,
+        };
+        self.write_direct(id, &ServerMessage::Described { unsaved });
+    }
+
+    /// Answers `open` on connection `id`, which attached nothing: writes `opened`, then places
+    /// `path` in the core's panes as a file opened from outside Wolf. A `wait` ends by writing
+    /// `wait_ended` of id `0` to the connection.
+    fn open(&mut self, id: u64, path: PathBuf, wait: bool) {
+        if self.core.is_none() {
+            return;
+        }
+        self.write_direct(id, &ServerMessage::Opened);
+        let wait = if wait { self.unattached_wait(id) } else { None };
+        if let Some(core) = &self.core {
+            core.place_file(path, None, wait);
+        }
+    }
+
+    /// A wait the core holds for connection `id`, which attached nothing: it ends by writing
+    /// `wait_ended` of id `0` on the connection, and counts as connected while the client holds
+    /// its end. `None` when the connection is gone or cannot be written.
+    fn unattached_wait(&self, id: u64) -> Option<OpenWait> {
+        let stream = self.conns.get(&id)?.stream.try_clone();
+        let (writer, peer) = match stream.and_then(|s| Ok((s.try_clone()?, s))) {
+            Ok(streams) => streams,
+            Err(e) => {
+                tracing::warn!("a session connection could not be written: {e}");
+                return None;
+            }
+        };
+        Some(OpenWait::relayed(
+            move |status| {
+                let written = encode(&ServerMessage::WaitEnded { id: 0, status })
+                    .and_then(|bytes| Ok((&writer).write_all(&bytes)?));
+                if let Err(e) = written {
+                    tracing::warn!("a wait's end could not be written: {e}");
+                }
+            },
+            move || open_channel::peer_connected(&peer),
+        ))
+    }
+
     /// Kills the core, keeping its swap files, which ends the session, and sends every attached
     /// client `ended`.
     fn kill(&mut self) -> bool {
@@ -1281,7 +1346,6 @@ impl Server {
             Call::Resize { cols, rows } => core.resize(cols, rows),
             Call::ResizeGrid { grid, cols, rows } => core.resize_grid(grid, cols, rows),
             Call::NewTerminal => core.new_terminal(),
-            Call::SetTabId { id } => core.set_tab_id(id),
             Call::TerminalKey { id, key } => core.terminal_key(id, key),
             Call::TerminalText { id, text } => core.terminal_text(id, &text),
             Call::TerminalPaste { id, text } => core.terminal_paste(id, &text),

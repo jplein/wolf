@@ -343,6 +343,11 @@ pub struct OpenTab {
     pub id: TabId,
     /// Whether the tab is its window's selected tab.
     pub active: bool,
+    /// The session of a folder tab, which `get-tab` reports; `None` for an empty tab. Only
+    /// [`AppStateStore::open_windows`](crate::AppStateStore::open_windows) fills it, and
+    /// `get-window`'s rows leave it out.
+    #[serde(skip)]
+    pub session: Option<SessionId>,
 }
 
 /// The open windows `windows` names, in its order. A window's [`TabEntry::Core`] entries are its
@@ -361,6 +366,7 @@ pub fn open_windows(windows: &[WindowEntry], focused: Option<WindowId>) -> Vec<O
                 TabEntry::Core(id) => Some(OpenTab {
                     id: *id,
                     active: index == window.active_tab,
+                    session: None,
                 }),
                 TabEntry::Saved(_) => None,
             })
@@ -415,7 +421,7 @@ pub struct Frame {
 /// [`TabReference`] names.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tab {
-    /// The tab's ID, which its terminal sessions carry and a restore keeps.
+    /// The tab's ID, which a restore keeps.
     #[serde(default = "TabId::random", deserialize_with = "tab_id_or_fresh")]
     pub id: TabId,
     /// The absolute canonical path of the tab's Neovim's working directory, or

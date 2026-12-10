@@ -59,20 +59,20 @@ private final class OpenChannel {
     FileManager.default.changeCurrentDirectoryPath(previous)
   }
 
-  /// Runs `wolf args` in the base, with `WOLF_TAB_ID` set to `tabId` only when given, and
+  /// Runs `wolf args` in the base, with `WOLF_SESSION_ID` set to `sessionId` only when given, and
   /// returns the requests the listener took; `nil`, with the test failed, when the command
   /// does not exit 0 or nothing drains.
   func send(
-    _ args: [String], tabId: String?, file: StaticString = #filePath, line: UInt = #line
+    _ args: [String], sessionId: String?, file: StaticString = #filePath, line: UInt = #line
   ) -> [FileOpenSeam.Request]? {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: wolf)
     process.arguments = args
     process.currentDirectoryURL = URL(fileURLWithPath: base)
     var env = ProcessInfo.processInfo.environment
-    env.removeValue(forKey: "WOLF_TAB_ID")
+    env.removeValue(forKey: "WOLF_SESSION_ID")
     env["WOLF_STATE_DIR"] = Self.stateDir
-    if let tabId { env["WOLF_TAB_ID"] = tabId }
+    if let sessionId { env["WOLF_SESSION_ID"] = sessionId }
     process.environment = env
     let stderr = Pipe()
     process.standardError = stderr
@@ -107,10 +107,10 @@ private final class OpenChannel {
     return requests
   }
 
-  /// Starts `wolf args` in the base with `WOLF_TAB_ID` set to `tabId` and leaves it running, as
+  /// Starts `wolf args` in the base with `WOLF_SESSION_ID` set to `sessionId` and leaves it running, as
   /// `wolf --wait` stays until its wait ends; `nil`, with the test failed, when it cannot run.
   func start(
-    _ args: [String], tabId: String, file: StaticString = #filePath, line: UInt = #line
+    _ args: [String], sessionId: String, file: StaticString = #filePath, line: UInt = #line
   ) -> Process? {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: wolf)
@@ -118,7 +118,7 @@ private final class OpenChannel {
     process.currentDirectoryURL = URL(fileURLWithPath: base)
     var env = ProcessInfo.processInfo.environment
     env["WOLF_STATE_DIR"] = Self.stateDir
-    env["WOLF_TAB_ID"] = tabId
+    env["WOLF_SESSION_ID"] = sessionId
     process.environment = env
     process.standardError = Pipe()
     do {
@@ -160,8 +160,8 @@ private struct RoutedTab {
   static let decoyId = 9
 
   let fixture: TerminalViewFixture
-  /// Tab 7's `WOLF_TAB_ID`, minted by its core.
-  let tabId: String
+  /// The session tab 7's terminals carry in `WOLF_SESSION_ID`, as its core reports it.
+  let sessionId: String
   let directory: String
   let decoyDirectory: String
 
@@ -173,8 +173,8 @@ private struct RoutedTab {
     ]
   }
 
-  /// Both tabs' IDs; the decoy's is random, since it has no core.
-  let tabIds: [String: Int]
+  /// Both tabs' sessions; the decoy's is random, since it has no core.
+  let sessions: [Int: String]
 
   var stacking: StackingOrder {
     var stacking = StackingOrder()
@@ -185,14 +185,15 @@ private struct RoutedTab {
 
   init(fixture: TerminalViewFixture, directory: String, decoyDirectory: String) {
     self.fixture = fixture
-    tabId = fixture.handle.assign_tab_id("").toString()
+    _ = fixture.handle.assign_tab_id("")
+    sessionId = fixture.handle.terminal_session_id().toString()
     self.directory = directory
     self.decoyDirectory = decoyDirectory
-    tabIds = [tabId: Self.id, UUID().uuidString.lowercased(): Self.decoyId]
+    sessions = [Self.id: sessionId, Self.decoyId: UUID().uuidString.lowercased()]
   }
 
   func route(_ request: FileOpenSeam.Request) -> FileOpenSeam.Route {
-    FileOpenSeam.route(request, windows: windows, tabIds: tabIds, stacking: stacking)
+    FileOpenSeam.route(request, windows: windows, sessions: sessions, stacking: stacking)
   }
 }
 
@@ -218,15 +219,16 @@ final class OpenRequestFlowTests: XCTestCase {
 
   // MARK: - E1 to E3: routing what arrives
 
-  /// E1: `wolf DIR` from tab 7's terminal arrives as a directory with tab 7's ID and is Open
-  /// Folder with tab 7 current, though the decoy is frontmost.
+  /// E1 and SX24: `wolf DIR` from tab 7's terminal arrives as a directory with the session
+  /// tab 7's terminals carry and is Open Folder with tab 7 current, though the decoy is
+  /// frontmost.
   func testADirectoryFromATabsTerminalIsOpenFolderFromThatTab() {
     guard let channel = OpenChannel() else { return }
     defer { channel.finish() }
     guard let tab = routedTab() else { return }
     defer { tab.fixture.shutdown() }
     guard let target = LiveCore.scratchDirectory(),
-      let requests = channel.send([target], tabId: tab.tabId)
+      let requests = channel.send([target], sessionId: tab.sessionId)
     else { return }
 
     XCTAssertEqual(requests.count, 1, "one command sends one request: \(requests.count)")
@@ -236,16 +238,17 @@ final class OpenRequestFlowTests: XCTestCase {
       "an existing directory must arrive as a directory; file(…) means the drained kind decodes"
         + " wrong, so Open Folder never runs")
     XCTAssertEqual(
-      request.tabId, tab.tabId, "the command's WOLF_TAB_ID must arrive with the request")
+      request.sessionId, tab.sessionId,
+      "the command's WOLF_SESSION_ID must arrive with the request")
     XCTAssertEqual(
       describe(tab.route(request)), "openFolder(\(target), \(RoutedTab.id))",
       "a directory sent from tab 7's terminal is Open Folder with tab 7 as the current tab;"
-        + " current \(RoutedTab.decoyId) means the tab ID was ignored for the frontmost tab")
+        + " current \(RoutedTab.decoyId) means the session was ignored for the frontmost tab")
   }
 
-  /// E2: `wolf F` with no tab ID, `F` in tab 7's directory inside a repository, goes to that
-  /// directory, which Open Folder's step then finds open in tab 7.
-  func testAFileWithNoTabIdGoesToItsOpenProject() {
+  /// E2: `wolf F` with no session ID, `F` in tab 7's directory inside a repository, goes to
+  /// that directory, which Open Folder's step then finds open in tab 7.
+  func testAFileWithNoSessionIdGoesToItsOpenProject() {
     guard let channel = OpenChannel() else { return }
     defer { channel.finish() }
     guard let root = LiveCore.scratchDirectory(), let decoy = LiveCore.scratchDirectory()
@@ -256,12 +259,12 @@ final class OpenRequestFlowTests: XCTestCase {
       let tab = routedTab(directory: sub, decoy: decoy)
     else { return }
     defer { tab.fixture.shutdown() }
-    guard let request = channel.send([file], tabId: nil)?.first else { return }
+    guard let request = channel.send([file], sessionId: nil)?.first else { return }
 
     let route = tab.route(request)
     XCTAssertEqual(
       describe(route), "openFileInProject(\(file), \(sub), \(RoutedTab.decoyId))",
-      "a file with no WOLF_TAB_ID goes to its project, \(sub), the open directory nearest it"
+      "a file with no WOLF_SESSION_ID goes to its project, \(sub), the open directory nearest it"
         + " inside the repository \(root), with the frontmost tab current. The root means the"
         + " project lookup was given no open directories")
     guard case .openFileInProject(_, let project, _) = route else { return }
@@ -273,24 +276,24 @@ final class OpenRequestFlowTests: XCTestCase {
       "Open Folder on the project must focus tab 7, open on it, so the file opens there")
   }
 
-  /// E3: `wolf F` with a well-formed `WOLF_TAB_ID` naming no live tab is resolved as if the
-  /// variable were unset.
-  func testAFileWithAStaleTabIdFallsBackToResolution() {
+  /// E3 and SX24: `wolf F` with a well-formed `WOLF_SESSION_ID` no live tab shows is resolved as
+  /// if the variable were unset.
+  func testAFileWithASessionNoTabShowsFallsBackToResolution() {
     guard let channel = OpenChannel() else { return }
     defer { channel.finish() }
     guard let tab = routedTab(), let file = write("stale.md", in: tab.directory) else { return }
     defer { tab.fixture.shutdown() }
     let stale = UUID().uuidString
-    guard let request = channel.send([file], tabId: stale)?.first else { return }
+    guard let request = channel.send([file], sessionId: stale)?.first else { return }
 
     XCTAssertEqual(
-      request.tabId, stale.lowercased(),
+      request.sessionId, stale.lowercased(),
       "premise: the stale ID must arrive, lowercase, so the fallback is the router's doing")
     let route = tab.route(request)
     XCTAssertTrue(
       describe(route).hasPrefix("openFileInProject("),
-      "a tab ID naming no live tab is handled as unset (§3), so the file goes to its project:"
-        + " \(describe(route)). openFile(…) means a stale ID fell back to the current tab")
+      "a session no live tab shows is handled as unset (§3), so the file goes to its project:"
+        + " \(describe(route)). openFile(…) means the session fell back to the current tab")
   }
 
   // MARK: - E4 to E10: the pane a file lands in
@@ -710,7 +713,7 @@ final class OpenRequestFlowTests: XCTestCase {
     let container = fixture.container
     guard open(x, in: fixture), let wB = splitVertical(fixture) else { return }
 
-    guard let wolf = channel.start(["--wait", f], tabId: tab.tabId) else { return }
+    guard let wolf = channel.start(["--wait", f], sessionId: tab.sessionId) else { return }
     defer { if wolf.isRunning { wolf.terminate() } }
     guard let request = channel.drainOwning() else { return }
     guard case .openFile(let opened, let target) = tab.route(request), target == RoutedTab.id,
@@ -768,7 +771,8 @@ final class OpenRequestFlowTests: XCTestCase {
     _ path: String, to tab: RoutedTab, via channel: OpenChannel, file: StaticString = #filePath,
     line: UInt = #line
   ) -> Bool {
-    guard let requests = channel.send([path], tabId: tab.tabId, file: file, line: line) else {
+    guard let requests = channel.send([path], sessionId: tab.sessionId, file: file, line: line)
+    else {
       return false
     }
     let route: FileOpenSeam.Route? = requests.count == 1 ? tab.route(requests[0]) : nil

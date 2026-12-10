@@ -1,7 +1,8 @@
 //! Table-driven tests for `wolf_gnome::open_request`, the seam that routes a request from
-//! outside Wolf (`specs/cli-and-file-open.md` §3, §4 and §5.1): a live `WOLF_TAB_ID` names the
-//! current tab, or the tab a file opens in, and otherwise the current tab is the frontmost
-//! window's active tab and a file goes to its project.
+//! outside Wolf (`specs/cli-and-file-open.md` §3, §4 and §5.1): a `WOLF_SESSION_ID` a live tab
+//! shows names the current tab, or the tab a file opens in, the frontmost window's active tab
+//! when it is one of several and else the first by stacking and tab-bar order, and otherwise the
+//! current tab is the frontmost window's active tab and a file goes to its project.
 //!
 //! The R cases are those of `crates/wolf-macos/Tests/WolfKeyMapTests/FileOpenSeamTests.swift`
 //! that a pure seam can hold. Pure: no display and no Neovim. Window and tab ids equal no
@@ -13,10 +14,10 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use wolf_core::{OpenTarget, TabId as WolfTabId};
+use wolf_core::{OpenTarget, SessionId};
 use wolf_gnome::coordinator::WindowId;
 use wolf_gnome::open_folder::LiveWindow;
-use wolf_gnome::open_request::{current_tab, route, Route};
+use wolf_gnome::open_request::{current_tab, route, Route, TabRef};
 use wolf_gnome::stacking::{StackingOrder, TabRecency};
 use wolf_gnome::tabs_ui::TabId;
 
@@ -64,33 +65,34 @@ fn stacking(windows: &[WindowId]) -> StackingOrder {
     order
 }
 
-/// The tabs and tab IDs most cases route over: the back window holds tab 11 on A, in the
+/// The tabs and sessions most cases route over: the back window holds tab 11 on A, in the
 /// background, and tab 12 on E, selected; the front window holds tab 21 on C and tab 22 on B,
 /// 22 selected. The list puts the back window first.
 struct Fixture {
     windows: Vec<LiveWindow>,
     stacking: StackingOrder,
-    ids: HashMap<WolfTabId, (WindowId, TabId)>,
-    /// Tab 11's ID.
-    id_11: WolfTabId,
-    /// An ID the map does not hold: a closed tab, or a relaunched Wolf.
-    unmapped: WolfTabId,
-    /// An ID mapped to tab 99 of the back window, which that window does not hold.
-    missing_tab: WolfTabId,
-    /// An ID mapped to tab 11 of a window that is not live, though tab 11 lives in another.
-    missing_window: WolfTabId,
+    sessions: HashMap<TabRef, SessionId>,
+    /// The session tab 11 shows.
+    of_11: SessionId,
+    /// A session no tab shows: an ended session, or one whose tabs have closed.
+    unshown: SessionId,
+    /// A session the map gives tab 99 of the back window, which that window does not hold.
+    missing_tab: SessionId,
+    /// A session the map gives tab 11 of a window that is not live, though tab 11 lives in
+    /// another.
+    missing_window: SessionId,
 }
 
 fn fixture() -> Fixture {
-    let id_11 = WolfTabId::random();
-    let id_22 = WolfTabId::random();
-    let missing_tab = WolfTabId::random();
-    let missing_window = WolfTabId::random();
-    let ids = HashMap::from([
-        (id_11, (BACK, TabId(11))),
-        (id_22, (FRONT, TabId(22))),
-        (missing_tab, (BACK, TabId(99))),
-        (missing_window, (GONE, TabId(11))),
+    let of_11 = SessionId::random();
+    let of_22 = SessionId::random();
+    let missing_tab = SessionId::random();
+    let missing_window = SessionId::random();
+    let sessions = HashMap::from([
+        ((BACK, TabId(11)), of_11),
+        ((FRONT, TabId(22)), of_22),
+        ((BACK, TabId(99)), missing_tab),
+        ((GONE, TabId(11)), missing_window),
     ]);
     Fixture {
         windows: vec![
@@ -98,21 +100,27 @@ fn fixture() -> Fixture {
             live(FRONT, &[(21, C), (22, B)], Some(22), &[21, 22]),
         ],
         stacking: stacking(&[BACK, FRONT]),
-        ids,
-        id_11,
-        unmapped: WolfTabId::random(),
+        sessions,
+        of_11,
+        unshown: SessionId::random(),
         missing_tab,
         missing_window,
     }
 }
 
 impl Fixture {
-    fn route(&self, target: &OpenTarget, tab_id: Option<WolfTabId>) -> Route {
-        route(target, tab_id, &self.windows, &self.ids, &self.stacking)
+    fn route(&self, target: &OpenTarget, session: Option<SessionId>) -> Route {
+        route(
+            target,
+            session,
+            &self.windows,
+            &self.sessions,
+            &self.stacking,
+        )
     }
 }
 
-/// The front window's selected tab, the current tab whenever no live ID names one.
+/// The front window's selected tab, the current tab whenever no live tab shows the session.
 const FRONT_ACTIVE: (WindowId, TabId) = (FRONT, TabId(22));
 
 /// R1.
@@ -167,33 +175,33 @@ fn a_window_with_no_selected_tab_takes_its_most_recent_tab() {
 
 /// R3.
 #[test]
-fn a_directory_with_a_live_tab_id_takes_that_tab_as_current() {
+fn a_directory_with_a_shown_session_takes_its_tab_as_current() {
     let f = fixture();
     assert_eq!(
-        f.route(&OpenTarget::Directory(PathBuf::from(C)), Some(f.id_11)),
+        f.route(&OpenTarget::Directory(PathBuf::from(C)), Some(f.of_11)),
         Route::OpenFolder {
             directory: PathBuf::from(C),
             current: Some((BACK, TabId(11))),
         },
         "a directory sent from tab 11's terminal is Open Folder with tab 11, a background tab of \
          the back window, as the current tab. Tab 22 of window 8 means directories ignore the \
-         tab ID; tab 12 means the ID's window was taken but not its tab"
+         session; tab 12 means the session's window was taken but not its tab"
     );
 }
 
 /// R4.
 #[test]
-fn a_stale_tab_id_is_handled_as_unset() {
+fn a_session_no_live_tab_shows_is_handled_as_unset() {
     let f = fixture();
     let file = PathBuf::from(format!("{B}/notes.md"));
     let stale = [
-        ("an ID the map does not hold", f.unmapped),
+        ("a session no tab shows", f.unshown),
         (
-            "an ID mapped to a tab its window does not hold",
+            "a session the map gives a tab its window does not hold",
             f.missing_tab,
         ),
         (
-            "an ID mapped to a window that is not live",
+            "a session the map gives a window that is not live",
             f.missing_window,
         ),
     ];
@@ -213,7 +221,7 @@ fn a_stale_tab_id_is_handled_as_unset() {
                 directory: PathBuf::from(C),
                 current: Some(FRONT_ACTIVE),
             },
-            "a directory with {what} is handled as if no ID were set, so the current tab is \
+            "a directory with {what} is handled as if none were set, so the current tab is \
              22 of window 8. Tab 99, or window 9, means the map was trusted without checking \
              the live windows"
         );
@@ -224,32 +232,32 @@ fn a_stale_tab_id_is_handled_as_unset() {
                 project: PathBuf::from(B),
                 current: Some(FRONT_ACTIVE),
             },
-            "a file with {what} goes to its project, B, as if no ID were set. OpenFile means a \
-             stale ID was taken as live, or fell back to the current tab rather than to the \
+            "a file with {what} goes to its project, B, as if none were set. OpenFile means \
+             the session was taken as shown, or fell back to the current tab rather than to the \
              project"
         );
     }
 }
 
-/// R5.
+/// R5 and SX18a: a file whose session a background tab shows opens in that tab.
 #[test]
-fn a_file_with_a_live_tab_id_opens_in_that_tab_whatever_its_project() {
+fn a_session_routes_a_file_to_the_tab_showing_it() {
     let f = fixture();
     let file = PathBuf::from(format!("{B}/notes.md"));
     assert_eq!(
-        f.route(&OpenTarget::File(file.clone()), Some(f.id_11)),
+        f.route(&OpenTarget::File(file.clone()), Some(f.of_11)),
         Route::OpenFile {
             file,
             tab: (BACK, TabId(11)),
         },
         "§5.1 rule 1: a file sent from tab 11 opens in tab 11, though it lies in B, open in tab \
-         22. OpenFileInProject means the project was resolved ahead of the tab ID"
+         22. OpenFileInProject means the project was resolved ahead of the session"
     );
 }
 
 /// R6.
 #[test]
-fn a_file_without_a_live_tab_id_goes_to_its_project() {
+fn a_file_without_a_shown_session_goes_to_its_project() {
     let outer = "/wolf-open-request-test/outer";
     let sub = "/wolf-open-request-test/outer/sub";
     let back = live(BACK, &[(31, sub), (32, "")], Some(32), &[31, 32]);
@@ -272,5 +280,76 @@ fn a_file_without_a_live_tab_id_goes_to_its_project() {
          {sub}, so it is the project, and the current tab is the front window's selected 42. A \
          project of / means route gave project_directory no open directories, so it fell back \
          to the file's nearest existing ancestor; {outer} means the farthest open directory won"
+    );
+}
+
+/// SX18b: of two tabs of the frontmost window showing one session, the selected one, second in
+/// page order, is the tab a file opens in.
+#[test]
+fn of_several_tabs_on_a_session_the_frontmost_active_one_wins() {
+    let mut f = fixture();
+    let shared = SessionId::random();
+    f.sessions.insert((FRONT, TabId(21)), shared);
+    f.sessions.insert((FRONT, TabId(22)), shared);
+    let file = PathBuf::from(format!("{A}/notes.md"));
+    assert_eq!(
+        f.route(&OpenTarget::File(file.clone()), Some(shared)),
+        Route::OpenFile {
+            file,
+            tab: FRONT_ACTIVE,
+        },
+        "tabs 21 and 22 of the front window show one session, and 22 is selected, so a file sent \
+         with that session opens in 22. Tab 21 means the first in page order won over the \
+         frontmost window's active tab"
+    );
+}
+
+/// SX18d: a session the front window's active tab does not show goes to the first tab showing
+/// it by the stacking order of windows, not by the list's order.
+#[test]
+fn a_session_no_front_tab_shows_goes_to_the_first_by_stacking() {
+    const MIDDLE: WindowId = 10;
+    let session = SessionId::random();
+    let windows = vec![
+        live(BACK, &[(11, A), (12, E)], Some(12), &[11, 12]),
+        live(MIDDLE, &[(31, C), (32, E)], Some(31), &[32, 31]),
+        live(FRONT, &[(21, C), (22, B)], Some(22), &[21, 22]),
+    ];
+    let sessions = HashMap::from([((BACK, TabId(11)), session), ((MIDDLE, TabId(32)), session)]);
+    let file = PathBuf::from(format!("{B}/notes.md"));
+    assert_eq!(
+        route(
+            &OpenTarget::File(file.clone()),
+            Some(session),
+            &windows,
+            &sessions,
+            &stacking(&[BACK, MIDDLE, FRONT]),
+        ),
+        Route::OpenFile {
+            file,
+            tab: (MIDDLE, TabId(32)),
+        },
+        "the session is shown by tab 11 of window 7, first in the list and last in stacking \
+         order, and by tab 32 of window 10, second in stacking order after the front window 8, \
+         which does not show it; the file opens in 32. Tab 11 means the list's order decided; \
+         OpenFileInProject means only the front window's tabs were looked at"
+    );
+}
+
+/// SX18c: a session no live tab shows is as if unset, so a file goes to its project with the
+/// frontmost window's active tab as current.
+#[test]
+fn a_session_no_tab_shows_is_as_if_unset() {
+    let f = fixture();
+    let file = PathBuf::from(format!("{B}/notes.md"));
+    assert_eq!(
+        f.route(&OpenTarget::File(file.clone()), Some(f.unshown)),
+        Route::OpenFileInProject {
+            file,
+            project: PathBuf::from(B),
+            current: Some(FRONT_ACTIVE),
+        },
+        "a file sent with a session no tab shows goes to its project B with tab 22 of window 8 \
+         current. OpenFile means a tab was taken as showing a session it does not show"
     );
 }

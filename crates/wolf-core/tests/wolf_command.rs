@@ -13,17 +13,17 @@
 //! `WOLF_TEST_WOLF_BIN`. Each test works in its own case directory under one kept, canonical
 //! base the binary changes into once ([`env`]): socket paths are named relative to it, because
 //! no absolute one under Bazel's `TMPDIR` fits 103 bytes. Each `wolf` runs in its case's `work`
-//! directory with `WOLF_STATE_DIR=../s`, relative too, and with no `WOLF_TAB_ID`,
-//! `WOLF_SESSION_ID` or `XDG_ACTIVATION_TOKEN` unless a test sets one.
+//! directory with `WOLF_STATE_DIR=../s`, relative too, and with no `WOLF_SESSION_ID` or
+//! `XDG_ACTIVATION_TOKEN` unless a test sets one.
 //!
 //! Every test runs a copy of the binary at `bin/wolf` in the base, never the build's own: on
 //! Linux the command starts the `wolf-gnome` beside it when nothing listens, and Cargo builds
 //! the real app beside `CARGO_BIN_EXE_wolf`. The launcher's test puts a fake one beside a copy
 //! of its own.
 //!
-//! A usage error, and a command `wolf` does not carry out, must exit 2 before connecting. Exit 2
-//! alone cannot show that, since a `wolf` that connects and gets no answer also exits 2, so the
-//! raw listener checks that nobody connected ([`run_unconnected`]).
+//! A usage error must exit 2 before connecting. Exit 2 alone cannot show that, since a `wolf` that
+//! connects and gets no answer also exits 2, so the raw listener checks that nobody connected
+//! ([`run_unconnected`]).
 //!
 //! The spec's verbs, nouns, commands and flag letters are copied here ([`VERBS`], [`NOUNS`],
 //! [`COMMANDS`]) rather than read from the binary, so a grammar that drifts from the spec fails.
@@ -44,10 +44,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
-use wolf_core::app_state::{Frame, TabEntry, WindowEntry};
+use wolf_core::app_state::{Frame, Tab, TabContent, TabEntry, WindowEntry};
 use wolf_core::{
-    AppStateStore, ErrorCode, OpenListener, OpenReply, OpenRequest, OpenTarget, Queued, TabId,
-    TakenRequest, WakeFn, WindowCommand, WindowId,
+    AppStateStore, ErrorCode, OpenListener, OpenReply, OpenRequest, OpenTarget, Queued, SessionId,
+    TabId, TakenRequest, WakeFn, WindowCommand, WindowId,
 };
 use wolf_test_support::{resolve_test_runfile, write_executable};
 
@@ -151,14 +151,13 @@ impl Case {
             .expect("failed to bind the raw listener")
     }
 
-    /// `wolf args` in `work` with the case's state dir, and no `WOLF_TAB_ID`, `WOLF_SESSION_ID`
-    /// or `XDG_ACTIVATION_TOKEN`.
+    /// `wolf args` in `work` with the case's state dir, and no `WOLF_SESSION_ID` or
+    /// `XDG_ACTIVATION_TOKEN`.
     fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(&env().bin);
         cmd.args(args)
             .current_dir(&self.work)
             .env("WOLF_STATE_DIR", STATE_FROM_WORK)
-            .env_remove("WOLF_TAB_ID")
             .env_remove(SESSION_ENV)
             .env_remove(ACTIVATION_TOKEN_ENV);
         cmd
@@ -169,12 +168,12 @@ impl Case {
         spawn_piped(self.command(args), &format!("wolf {args:?}"))
     }
 
-    /// Runs `wolf args` as [`Case::command`] makes it, with `WOLF_TAB_ID` set to `tab_id` if
+    /// Runs `wolf args` as [`Case::command`] makes it, with `WOLF_SESSION_ID` set to `session` if
     /// given.
-    fn run(&self, args: &[&str], tab_id: Option<&str>) -> Output {
+    fn run(&self, args: &[&str], session: Option<&str>) -> Output {
         let mut cmd = self.command(args);
-        if let Some(value) = tab_id {
-            cmd.env("WOLF_TAB_ID", value);
+        if let Some(value) = session {
+            cmd.env(SESSION_ENV, value);
         }
         run_to_end(cmd, &format!("wolf {args:?}"))
     }
@@ -333,11 +332,11 @@ fn served<T>(handle: JoinHandle<Option<T>>, what: &str) -> T {
     }
 }
 
-fn plain(path: Option<PathBuf>, tab_id: Option<TabId>) -> OpenRequest {
+fn plain(path: Option<PathBuf>, session_id: Option<SessionId>) -> OpenRequest {
     OpenRequest {
         path,
         wait: false,
-        tab_id,
+        session_id,
     }
 }
 
@@ -389,35 +388,43 @@ fn a_relative_path_resolves_against_the_working_directory() {
     );
 }
 
+/// SX6. With no session server under the state dir, `wolf f.md` sends the application its
+/// `WOLF_SESSION_ID`, as the lowercase `session_id` of the request line when the variable holds an
+/// ID, and `null` otherwise.
 #[test]
-fn wolf_tab_id_is_sent_when_well_formed() {
-    let case = new_case();
-    let listener = case.listen();
-    let id = TabId::random();
-    let path = Some(case.work.join("f.md"));
-
-    let rows: [(&str, Option<String>, Option<TabId>); 4] = [
-        ("a well-formed WOLF_TAB_ID", Some(id.to_string()), Some(id)),
+fn wolf_session_id_is_sent_when_no_server_answers() {
+    let id = SessionId::random();
+    let lower = Value::from(id.to_string());
+    let rows: [(&str, Option<String>, Value); 4] = [
         (
-            "an uppercase WOLF_TAB_ID",
+            "a well-formed WOLF_SESSION_ID",
+            Some(id.to_string()),
+            lower.clone(),
+        ),
+        (
+            "an uppercase WOLF_SESSION_ID",
             Some(id.to_string().to_uppercase()),
-            Some(id),
+            lower,
         ),
         (
-            "a malformed WOLF_TAB_ID",
-            Some("not-a-tab-id".to_owned()),
-            None,
+            "a malformed WOLF_SESSION_ID",
+            Some("not-a-session-id".to_owned()),
+            Value::Null,
         ),
-        ("no WOLF_TAB_ID", None, None),
+        ("no WOLF_SESSION_ID", None, Value::Null),
     ];
     for (what, value, expected) in rows {
+        let what = format!("wolf f.md with {what} and no session server");
+        let case = new_case();
+        let server = serve_object_once(case.raw(), vec![OpenReply::Taken]);
         let out = case.run(&["f.md"], value.as_deref());
-        assert_taken_exit(&out, &format!("wolf f.md with {what}"));
+        let object = served(server, &what);
+        assert_taken_exit(&out, &what);
         assert_eq!(
-            listener.drain_requests(),
-            vec![plain(path.clone(), expected)],
-            "wolf f.md with {what} must send tab_id {expected:?}: a well-formed value is sent \
-             parsed, a malformed one is dropped as if unset."
+            object.get("session_id"),
+            Some(&expected),
+            "{what} must send session_id {expected}: a well-formed value lowercase, a malformed \
+             one as null, as if unset. None means no session_id key; it sent {object}"
         );
     }
 }
@@ -499,7 +506,7 @@ const LAUNCH_LOG_ENV: &str = "WOLF_TEST_LAUNCH_LOG";
 /// A stand-in for the app: one record of four lines per launch, written by one `printf`.
 #[cfg(target_os = "linux")]
 const FAKE_GNOME: &str = r#"#!/bin/sh
-printf '%s\n%s\n%s\n%s\n' "$(pwd -P)" "${WOLF_STATE_DIR-}" "${WOLF_TAB_ID-unset}" "$#" \
+printf '%s\n%s\n%s\n%s\n' "$(pwd -P)" "${WOLF_STATE_DIR-}" "${WOLF_SESSION_ID-unset}" "$#" \
   >> "$WOLF_TEST_LAUNCH_LOG"
 "#;
 
@@ -528,14 +535,14 @@ fn a_missing_listener_starts_the_wolf_gnome_beside_it() {
     let gnome = wolf.with_file_name("wolf-gnome");
     write_executable(&gnome, FAKE_GNOME.as_bytes());
     let log = case_dir.join("launch.log");
-    let id = TabId::random();
+    let id = SessionId::random();
 
     let what = "wolf f.md with nothing listening and a wolf-gnome beside it";
     let mut cmd = Command::new(&wolf);
     cmd.arg("f.md")
         .current_dir(&case.work)
         .env("WOLF_STATE_DIR", STATE_FROM_WORK)
-        .env("WOLF_TAB_ID", id.to_string())
+        .env(SESSION_ENV, id.to_string())
         .env_remove(ACTIVATION_TOKEN_ENV)
         .env(LAUNCH_LOG_ENV, &log);
     let mut child = spawn_piped(cmd, what);
@@ -564,7 +571,7 @@ fn a_missing_listener_starts_the_wolf_gnome_beside_it() {
     assert_eq!(
         listener.drain_requests(),
         vec![plain(Some(case.work.join("f.md")), Some(id))],
-        "{what} must send its request, with its own tab ID, to the listener bound after the \
+        "{what} must send its request, with its own session ID, to the listener bound after the \
          launch; an empty queue means it gave up before retrying."
     );
 
@@ -601,8 +608,8 @@ fn a_missing_listener_starts_the_wolf_gnome_beside_it() {
     );
     assert_eq!(
         lines[2], "unset",
-        "the app belongs to no tab, so WOLF_TAB_ID must be removed from its environment; it got \
-         {:?}, the command's {id} if they match.",
+        "the app belongs to no session, so WOLF_SESSION_ID must be removed from its \
+         environment; it got {:?}, the command's {id} if they match.",
         lines[2]
     );
     assert_eq!(
@@ -628,7 +635,7 @@ fn an_over_long_socket_path_exits_2_naming_the_limit() {
         cmd.args(args)
             .current_dir(base)
             .env("WOLF_STATE_DIR", state)
-            .env_remove("WOLF_TAB_ID");
+            .env_remove(SESSION_ENV);
         run_to_end(cmd, &format!("wolf {args:?} with WOLF_STATE_DIR={state}"))
     };
 
@@ -694,7 +701,7 @@ fn wait_outcomes_set_the_exit_status() {
             OpenRequest {
                 path: Some(case.work.join("f.md")),
                 wait: true,
-                tab_id: None,
+                session_id: None,
             },
             "wolf --wait f.md must send its absolute path with wait set."
         );
@@ -795,7 +802,7 @@ fn assert_waits_end(case: &Case, listener: &OpenListener, args: &[&str]) {
             OpenRequest {
                 path: Some(case.work.join("f.md")),
                 wait: true,
-                tab_id: None,
+                session_id: None,
             },
             "{what} must send its absolute path with wait set."
         );
@@ -1100,8 +1107,7 @@ fn help_lists_every_command_and_the_global_flags() {
         for (command, _) in COMMANDS {
             assert!(
                 has_word(&help, command),
-                "{what} must list every command, carried out or not; {command} is missing \
-                 from:\n{help}"
+                "{what} must list every command; {command} is missing from:\n{help}"
             );
         }
         for flag in GLOBAL_FLAGS.iter().chain(&["-w, --wait"]) {
@@ -1217,53 +1223,6 @@ fn usage_errors_answer_usage_before_connecting() {
         &out,
         &format!("{what}, whose usage error is reported as text,"),
     );
-}
-
-#[test]
-fn commands_not_carried_out_answer_not_implemented_before_connecting() {
-    let u = TabId::random().to_string();
-    let u = u.as_str();
-    // The two new- rows are carried out without --session and --dir, which they are not.
-    let rows: [(&[&str], Option<&str>); 8] = [
-        (&["list-sessions"], None),
-        (&["new-session", "--dir", "proj"], None),
-        (&["get-session", "--session", u], None),
-        (&["delete-session", "-s", u, "-F"], None),
-        (&["new-window", "--session", u], None),
-        (&["new-tab", "--window", u, "--dir", "proj"], None),
-        (&["get-session"], Some(u)),
-        (&["delete-session"], Some(u)),
-    ];
-    for (args, session) in rows {
-        let command = args[0];
-        let with = session
-            .map(|id| format!(" with {SESSION_ENV}={id}"))
-            .unwrap_or_default();
-
-        let what = format!("wolf {args:?}{with}");
-        let out = run_unconnected(args, session, &what);
-        assert_exit(
-            &out,
-            2,
-            &format!("{what}, a command not carried out (1 is a refusal's status),"),
-        );
-        assert!(
-            out.stdout.is_empty(),
-            "{what} must print nothing on stdout in text output; it printed {:?}.",
-            stdout(&out)
-        );
-        let text = stderr(&out);
-        assert!(
-            text.contains(command) && text.contains("not implemented"),
-            "{what} must say on stderr that {command} is not implemented; stderr reads:\n{text}"
-        );
-
-        let mut json = vec![command, "-o", "json"];
-        json.extend_from_slice(&args[1..]);
-        let what = format!("wolf {json:?}{with}");
-        let out = run_unconnected(&json, session, &what);
-        assert_json_failure(&out, "not-implemented", &what);
-    }
 }
 
 #[test]
@@ -1428,7 +1387,7 @@ fn failures_carry_the_code_their_exit_status_follows() {
             OpenRequest {
                 path: Some(case.work.join("f.md")),
                 wait: args.contains(&"--wait"),
-                tab_id: None,
+                session_id: None,
             },
             "{what} must send its absolute path, with wait set only for --wait."
         );
@@ -1458,8 +1417,8 @@ fn open_file_sends_what_wolf_path_sends() {
     let case = new_case();
     let listener = case.listen();
     std::fs::create_dir(case.work.join("proj")).expect("failed to create proj");
-    let id = TabId::random();
-    let tab = id.to_string();
+    let id = SessionId::random();
+    let session = id.to_string();
 
     for (path, rows) in [
         (
@@ -1473,23 +1432,23 @@ fn open_file_sends_what_wolf_path_sends() {
         ),
         ("proj", [&["open-file", "--file", "proj"][..]].as_slice()),
     ] {
-        let out = case.run(&[path], Some(tab.as_str()));
+        let out = case.run(&[path], Some(session.as_str()));
         assert_taken_exit(&out, &format!("wolf {path}"));
         let expected = listener.drain_requests();
         assert_eq!(
             expected,
             vec![plain(Some(case.work.join(path)), Some(id))],
-            "the control: wolf {path} must send its absolute path with no wait and its tab ID."
+            "the control: wolf {path} must send its absolute path with no wait and its session ID."
         );
         for args in rows {
-            let what = format!("wolf {args:?} with WOLF_TAB_ID set");
-            let out = case.run(args, Some(tab.as_str()));
+            let what = format!("wolf {args:?} with WOLF_SESSION_ID set");
+            let out = case.run(args, Some(session.as_str()));
             assert_taken_exit(&out, &what);
             assert_eq!(
                 listener.drain_requests(),
                 expected,
-                "{what} must send what wolf {path} sends: the absolute path, no wait and the tab \
-                 ID."
+                "{what} must send what wolf {path} sends: the absolute path, no wait and the \
+                 session ID."
             );
         }
     }
@@ -1586,8 +1545,10 @@ fn assert_lines(out: &Output, lines: &[String], what: &str) {
 /// What the stand-in front-end does with the command it drains.
 #[derive(Clone, Copy)]
 enum Carry {
-    /// Answers `done` with this window and tab.
+    /// Answers `done` with no session and this window and tab.
     Done(Option<WindowId>, Option<TabId>),
+    /// Answers `done` with this session, window and tab.
+    Attached(SessionId, Option<WindowId>, Option<TabId>),
     /// Answers `fail` with this code.
     Fail(ErrorCode),
     /// Drops the command unanswered.
@@ -1657,12 +1618,13 @@ fn carry_out_with(
         thread::sleep(Duration::from_millis(20));
     };
     let carried = Carried {
-        command: taken.command,
+        command: taken.command.clone(),
         activation_token: taken.activation_token.clone(),
     };
-    let command = taken.command;
+    let command = taken.command.clone();
     match carry {
-        Carry::Done(window, tab) => taken.done(window, tab),
+        Carry::Done(window, tab) => taken.done(None, window, tab),
+        Carry::Attached(session, window, tab) => taken.done(Some(session), window, tab),
         Carry::Fail(code) => taken.fail(code, format!("the stand-in refuses {command:?}")),
         Carry::Drop => drop(taken),
     }
@@ -1825,7 +1787,7 @@ fn run_without_launch(case: &Case, wolf: &Path, log: &Path, args: &[&str]) -> Ou
     cmd.args(args)
         .current_dir(&case.work)
         .env("WOLF_STATE_DIR", STATE_FROM_WORK)
-        .env_remove("WOLF_TAB_ID")
+        .env_remove(SESSION_ENV)
         .env_remove(ACTIVATION_TOKEN_ENV)
         .env(LAUNCH_LOG_ENV, log);
     let mut child = spawn_piped(cmd, &what);
@@ -1879,7 +1841,7 @@ fn only_new_commands_start_the_wolf_gnome_beside_it() {
     cmd.arg("new-window")
         .current_dir(&case.work)
         .env("WOLF_STATE_DIR", STATE_FROM_WORK)
-        .env_remove("WOLF_TAB_ID")
+        .env_remove(SESSION_ENV)
         .env_remove(ACTIVATION_TOKEN_ENV)
         .env(LAUNCH_LOG_ENV, &log);
     let mut child = spawn_piped(cmd, what);
@@ -1926,10 +1888,13 @@ fn only_new_commands_start_the_wolf_gnome_beside_it() {
     };
     assert_eq!(
         taken.command,
-        WindowCommand::NewWindow,
+        WindowCommand::NewWindow {
+            session: None,
+            dir: None
+        },
         "{what} must send new-window to the listener bound after the launch."
     );
-    taken.done(Some(w), Some(t));
+    taken.done(None, Some(w), Some(t));
     let out = wait_to_end(child, what);
     assert_lines(&out, &[w.to_string()], what);
     assert_eq!(
@@ -1952,7 +1917,14 @@ fn new_close_and_focus_reach_the_front_end() {
 
     let args = ["new-window", "-o", "json"];
     let (command, out) = carry_out(&case, &listener, &args, Carry::Done(Some(w), Some(t)));
-    assert_eq!(command, WindowCommand::NewWindow, "wolf {args:?}'s command");
+    assert_eq!(
+        command,
+        WindowCommand::NewWindow {
+            session: None,
+            dir: None
+        },
+        "wolf {args:?}'s command"
+    );
     assert_json_success(
         &out,
         &json!({ "session": null, "window": ws, "tab": ts }),
@@ -1971,7 +1943,11 @@ fn new_close_and_focus_reach_the_front_end() {
     let (command, out) = carry_out(&case, &listener, &args, Carry::Done(Some(w), Some(t)));
     assert_eq!(
         command,
-        WindowCommand::NewTab { window: Some(w) },
+        WindowCommand::NewTab {
+            window: Some(w),
+            session: None,
+            dir: None
+        },
         "wolf {args:?} must send new-tab naming its --window."
     );
     assert_lines(
@@ -2151,7 +2127,7 @@ fn launched_streams(case: &Case, stdout: Stdio, stderr: Stdio, what: &str) -> (S
     cmd.arg("f.md")
         .current_dir(&case.work)
         .env("WOLF_STATE_DIR", STATE_FROM_WORK)
-        .env_remove("WOLF_TAB_ID")
+        .env_remove(SESSION_ENV)
         .env_remove(ACTIVATION_TOKEN_ENV)
         .env(LAUNCH_LOG_ENV, &log)
         .stdin(Stdio::null())
@@ -2268,4 +2244,170 @@ fn json_output_holds_after_a_usage_error_and_for_a_command_help() {
          printed {help:?}."
     );
     assert_no_stderr(&out, &what);
+}
+
+/// SX8b. `new-session --dir` naming a file is a usage error, before `wolf` starts anything.
+#[test]
+fn new_session_refuses_a_dir_that_is_no_directory() {
+    let file = env().bin.to_string_lossy().into_owned();
+    let args = ["new-session", "--dir", file.as_str(), "-o", "json"];
+    let what = format!("wolf {args:?}, whose --dir names a file,");
+    let out = run_unconnected(&args, None, &what);
+    assert_json_failure(&out, "usage", &what);
+}
+
+/// SX14b. `new-window --session` naming no session, running or saved, is `not-found` before
+/// `wolf` connects to the application.
+#[test]
+fn new_window_with_no_such_session_is_not_found_before_connecting() {
+    let id = SessionId::random().to_string();
+    let args = ["new-window", "--session", id.as_str(), "-o", "json"];
+    let what = format!("wolf {args:?}, a session no server runs and no row saves,");
+    let out = run_unconnected(&args, None, &what);
+    assert_json_failure(&out, "not-found", &what);
+}
+
+/// SX14c. `new-tab --dir` sends its directory made absolute against the working directory, and no
+/// session.
+#[test]
+fn new_tab_carries_its_dir_as_an_absolute_path() {
+    let case = new_case();
+    let listener = case.listen();
+    listener.take_window_commands();
+    std::fs::create_dir(case.work.join("sub")).expect("failed to create sub");
+    let args = ["new-tab", "--dir", "sub"];
+    let (command, out) = carry_out(
+        &case,
+        &listener,
+        &args,
+        Carry::Done(Some(WindowId::random()), Some(TabId::random())),
+    );
+    assert_exit(&out, 0, &format!("wolf {args:?}"));
+    assert_eq!(
+        command,
+        WindowCommand::NewTab {
+            window: None,
+            session: None,
+            dir: Some(case.work.join("sub")),
+        },
+        "wolf {args:?} run in {} must send new-tab with dir {}, absolute, and no session; a \
+         relative dir means it was sent unresolved",
+        case.work.display(),
+        case.work.join("sub").display()
+    );
+}
+
+/// SX14d. `new-tab --dir` naming a file is a usage error, before `wolf` connects.
+#[test]
+fn new_tab_refuses_a_dir_that_is_no_directory() {
+    let file = env().bin.to_string_lossy().into_owned();
+    let args = ["new-tab", "--dir", file.as_str(), "-o", "json"];
+    let what = format!("wolf {args:?}, whose --dir names a file,");
+    let out = run_unconnected(&args, None, &what);
+    assert_json_failure(&out, "usage", &what);
+}
+
+/// SX26. `new-tab` prints the session the front-end answers it attached, beside the window and
+/// tab.
+#[test]
+fn new_and_done_print_the_attached_session() {
+    let case = new_case();
+    let listener = case.listen();
+    listener.take_window_commands();
+    let (s, w, t) = (SessionId::random(), WindowId::random(), TabId::random());
+    let args = ["new-tab", "-o", "json"];
+    let (_, out) = carry_out(
+        &case,
+        &listener,
+        &args,
+        Carry::Attached(s, Some(w), Some(t)),
+    );
+    assert_json_success(
+        &out,
+        &json!({ "session": s.to_string(), "window": w.to_string(), "tab": t.to_string() }),
+        &format!("wolf {args:?} answered done with session {s}"),
+    );
+}
+
+impl Case {
+    /// A real listener whose store holds one window with one core tab, which posted a tab of
+    /// `directory`. The tab is served under `served` when given, and has the store mint it a
+    /// session otherwise. Keep the temp dir alive while the listener answers.
+    fn listen_one_tab(
+        &self,
+        directory: &str,
+        served: Option<SessionId>,
+    ) -> (OpenListener, WindowId, TabId, SessionId, tempfile::TempDir) {
+        let dir = tempfile::tempdir().expect("failed to create the store's temp dir");
+        let store = AppStateStore::open(dir.path());
+        let (window, tab) = (WindowId::random(), TabId::random());
+        store.submit(
+            vec![WindowEntry {
+                id: window,
+                frame: Frame {
+                    x: None,
+                    y: None,
+                    width: 800.0,
+                    height: 600.0,
+                },
+                active_tab: 0,
+                minimized: false,
+                tabs: vec![TabEntry::Core(tab)],
+            }],
+            vec![vec![0]],
+        );
+        store.set_tab(
+            tab,
+            Tab {
+                id: tab,
+                directory: directory.to_owned(),
+                content: TabContent::default(),
+            },
+        );
+        let session = match served {
+            Some(session) => {
+                store.serve_tab(tab, session);
+                session
+            }
+            None => store.session_of(tab),
+        };
+        let listener = self.listen();
+        listener.answer_windows_from(store);
+        (listener, window, tab, session, dir)
+    }
+}
+
+/// SX16a and SX16c. `get-tab` of a folder tab served under a session reports that session.
+#[test]
+fn get_tab_reports_a_folder_tabs_session() {
+    let case = new_case();
+    let folder = case.work.to_string_lossy().into_owned();
+    let served = SessionId::random();
+    let (_listener, w, t, _, _dir) = case.listen_one_tab(&folder, Some(served));
+    let ts = t.to_string();
+    let out = case.run(&["get-tab", "-t", &ts, "-o", "json"], None);
+    assert_json_success(
+        &out,
+        &json!({
+            "id": ts,
+            "session": served.to_string(),
+            "window": w.to_string(),
+            "active": true,
+        }),
+        &format!("wolf get-tab of a tab of {folder} served under {served}"),
+    );
+}
+
+/// SX16b. `get-tab` of an empty tab reports no session, though the store minted it one.
+#[test]
+fn get_tab_reports_no_session_for_an_empty_tab() {
+    let case = new_case();
+    let (_listener, w, t, minted, _dir) = case.listen_one_tab("", None);
+    let ts = t.to_string();
+    let out = case.run(&["get-tab", "-t", &ts, "-o", "json"], None);
+    assert_json_success(
+        &out,
+        &json!({ "id": ts, "session": null, "window": w.to_string(), "active": true }),
+        &format!("wolf get-tab of an empty tab, for which the store minted session {minted}"),
+    );
 }

@@ -114,6 +114,15 @@ impl Cell {
             .any(|entry| *entry == TabEntry::Core(id))
     }
 
+    /// The session of tab `id` when its core posted a tab on a directory, a folder tab; `None`
+    /// for an empty tab.
+    fn folder_session(&self, id: TabId) -> Option<SessionId> {
+        self.tabs
+            .get(&id)
+            .filter(|posted| !posted.tab.directory.is_empty())
+            .and_then(|_| self.sessions.get(&id).copied())
+    }
+
     /// Joins the submitted windows with the posted tabs, and makes the joined tree the one to
     /// write when it differs from the last. Returns whether the writer has a new tree. A join
     /// with no window left changes nothing.
@@ -319,11 +328,16 @@ impl AppStateStore {
     }
 
     /// The windows last submitted, as [`app_state::open_windows`] reads them, with the window
-    /// last set focused by [`set_focused`](Self::set_focused).
+    /// last set focused by [`set_focused`](Self::set_focused). A tab whose core posted a tab on a
+    /// directory names the session the store holds for it.
     #[must_use]
     pub fn open_windows(&self) -> Vec<OpenWindow> {
         let cell = self.inner.cell.lock();
-        app_state::open_windows(&cell.windows, cell.focused)
+        let mut windows = app_state::open_windows(&cell.windows, cell.focused);
+        for tab in windows.iter_mut().flat_map(|window| &mut window.tabs) {
+            tab.session = cell.folder_session(tab.id);
+        }
+        windows
     }
 
     /// Records `tab` as the tab the core with ID `id` posts, and joins it with the windows
@@ -360,6 +374,20 @@ impl AppStateStore {
     #[must_use]
     pub fn tab_session(&self, id: TabId) -> Option<SessionId> {
         self.inner.cell.lock().sessions.get(&id).copied()
+    }
+
+    /// The session tab `id` names, as [`tab_session`](Self::tab_session) reads it, minting and
+    /// recording one when it has none: the ID a core in process gives its terminals
+    /// (`specs/cli-and-file-open.md#wolf_session_id`).
+    #[must_use]
+    pub fn session_of(&self, id: TabId) -> SessionId {
+        *self
+            .inner
+            .cell
+            .lock()
+            .sessions
+            .entry(id)
+            .or_insert_with(SessionId::random)
     }
 
     /// Forgets the tab of the core with ID `id`, whose core has gone: at once when the windows

@@ -42,8 +42,8 @@ use std::time::{Duration, Instant};
 use wolf_core::app_state::{Frame, OpenTab, OpenWindow, TabEntry, WindowEntry};
 use wolf_core::{
     open_socket_path, AppStateStore, ErrorCode, OpenChannelError, OpenClient, OpenListener,
-    OpenReply, OpenRequest, Queued, TabId, TabRow, TakenRequest, WakeFn, WindowCommand, WindowId,
-    WindowQuery, WindowRow, OPEN_SOCKET_NAME,
+    OpenReply, OpenRequest, Queued, SessionId, TabId, TabRow, TakenRequest, WakeFn, WindowCommand,
+    WindowId, WindowQuery, WindowRow, OPEN_SOCKET_NAME,
 };
 
 /// How long a test waits for a reply before failing rather than hanging.
@@ -117,7 +117,7 @@ fn request(path: &str) -> OpenRequest {
     OpenRequest {
         path: Some(PathBuf::from(path)),
         wait: false,
-        tab_id: Some(TabId::random()),
+        session_id: Some(SessionId::random()),
     }
 }
 
@@ -427,7 +427,7 @@ fn a_wait_without_a_file_is_refused_and_not_queued() {
             OpenRequest {
                 path: Some(directory.clone()),
                 wait: true,
-                tab_id: None,
+                session_id: None,
             },
         ),
         (
@@ -435,7 +435,7 @@ fn a_wait_without_a_file_is_refused_and_not_queued() {
             OpenRequest {
                 path: None,
                 wait: true,
-                tab_id: None,
+                session_id: None,
             },
         ),
     ];
@@ -506,9 +506,9 @@ fn a_malformed_request_is_refused() {
         vec![OpenRequest {
             path: Some(PathBuf::from("/abs/raw.md")),
             wait: false,
-            tab_id: None,
+            session_id: None,
         }],
-        "a raw line with only a path must queue that path with no wait and no tab ID."
+        "a raw line with only a path must queue that path with no wait and no session ID."
     );
 
     let rows = [
@@ -549,10 +549,10 @@ fn a_request_names_its_command() {
         vec![OpenRequest {
             path: Some(PathBuf::from("/abs/a.md")),
             wait: false,
-            tab_id: None,
+            session_id: None,
         }],
-        "an open-file request with only a path must queue that path with no wait and no tab ID; \
-         empty means the listener took it without queueing it."
+        "an open-file request with only a path must queue that path with no wait and no session \
+         ID; empty means the listener took it without queueing it."
     );
 
     let rows = [
@@ -1250,6 +1250,7 @@ fn list_and_get_answer_from_the_submitted_windows() {
             tabs: vec![OpenTab {
                 id: t3,
                 active: true,
+                session: None,
             }],
         }),
         "get-window W2 {w2} must answer W2 itself, not frontmost, focused, its one tab T3 {t3} \
@@ -1357,7 +1358,13 @@ fn window_commands_are_not_implemented_unless_taken() {
     let state = fresh_state();
     let (listener, ids, _dir) = window_listener(&state);
     for (command, name) in [
-        (WindowCommand::NewWindow, "new-window"),
+        (
+            WindowCommand::NewWindow {
+                session: None,
+                dir: None,
+            },
+            "new-window",
+        ),
         (WindowCommand::CloseTab { tab: ids.t1 }, "close-tab"),
     ] {
         let (_client, reply) = send_command(&state, &command);
@@ -1386,7 +1393,11 @@ fn a_taken_command_joins_the_open_requests_in_order() {
     let (w1, t9) = (WindowId::random(), TabId::random());
     let open = request("/abs/before-the-command.md");
     assert_taken(&round_trip(&state, &open), "an open-file request");
-    let command = WindowCommand::NewTab { window: Some(w1) };
+    let command = WindowCommand::NewTab {
+        window: Some(w1),
+        session: None,
+        dir: None,
+    };
     let (mut client, reply) = send_command(&state, &command);
     assert_taken(
         &reply,
@@ -1407,7 +1418,7 @@ fn a_taken_command_joins_the_open_requests_in_order() {
              in arrival order; it holds {other:?}."
         ),
     };
-    taken.done(Some(w1), Some(t9));
+    taken.done(None, Some(w1), Some(t9));
     assert_eq!(
         next_reply(&mut client, "the command's answer"),
         Some(OpenReply::Done {
@@ -1488,7 +1499,13 @@ fn drain_taken_answers_a_command_it_drops() {
     listener.take_window_commands();
     let open = request("/abs/beside-the-command.md");
     assert_taken(&round_trip(&state, &open), "an open-file request");
-    let (mut client, reply) = send_command(&state, &WindowCommand::NewWindow);
+    let (mut client, reply) = send_command(
+        &state,
+        &WindowCommand::NewWindow {
+            session: None,
+            dir: None,
+        },
+    );
     assert_taken(&reply, "a new-window command");
     client
         .set_read_timeout(Some(POLL))
@@ -1603,6 +1620,157 @@ fn the_listener_hands_on_the_activation_token() {
             "{line} must be queued with the activation token {expected:?}; it was queued with \
              {handed:?}. None for a line with a token means the listener drops it, so the \
              front-end raises without it."
+        );
+    }
+}
+
+/// SX15a. A listener that takes commands answers `bad-request` to a `new-tab` that carries both
+/// `session` and `dir`, and queues it not.
+#[test]
+fn a_new_tab_with_both_session_and_dir_is_a_bad_request() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    listener.take_window_commands();
+    let session = SessionId::random();
+    let line = format!("{{\"command\":\"new-tab\",\"session\":\"{session}\",\"dir\":\"/abs\"}}\n");
+    assert_error(
+        &raw_round_trip(listener.socket_path(), &line),
+        ErrorCode::BadRequest,
+        &[],
+        "a new-tab with both session and dir",
+    );
+    thread::sleep(ABSENCE_SETTLE);
+    let queued = listener.drain_queued();
+    assert!(
+        queued.is_empty(),
+        "a command answered bad-request must not be queued; the drain holds {queued:?}."
+    );
+}
+
+/// SX15b. A `new-window` whose `dir` is relative is a bad request.
+#[test]
+fn a_new_window_with_a_relative_dir_is_a_bad_request() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    listener.take_window_commands();
+    let reply = raw_round_trip(
+        listener.socket_path(),
+        "{\"command\":\"new-window\",\"dir\":\"rel\"}\n",
+    );
+    assert_error(
+        &reply,
+        ErrorCode::BadRequest,
+        &[],
+        "a new-window whose dir is relative",
+    );
+    let queued = listener.drain_queued();
+    assert!(
+        queued.is_empty(),
+        "a command answered bad-request must not be queued; the drain holds {queued:?}."
+    );
+}
+
+/// SX15c. `done` with a session reaches the command's client as `Done` naming that session.
+#[test]
+fn done_carries_the_attached_session() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    listener.take_window_commands();
+    let command = WindowCommand::NewTab {
+        window: None,
+        session: None,
+        dir: Some(PathBuf::from("/abs/project")),
+    };
+    let (mut client, reply) = send_command(&state, &command);
+    assert_taken(&reply, "a new-tab --dir command");
+    let taken = match drain_queued(&listener, 1, "the new-tab").pop() {
+        Some(Queued::Command(taken)) => taken,
+        other => panic!("the queue must hold the new-tab command; it holds {other:?}."),
+    };
+    let (s, w, t) = (SessionId::random(), WindowId::random(), TabId::random());
+    taken.done(Some(s), Some(w), Some(t));
+    assert_eq!(
+        next_reply(&mut client, "the command's answer"),
+        Some(OpenReply::Done {
+            session: Some(s),
+            window: Some(w),
+            tab: Some(t),
+        }),
+        "done(S {s}, W {w}, T {t}) must reach the command's client as Done naming S, W and T; \
+         session None means done dropped the session it was given."
+    );
+}
+
+/// SX15d. A `new-` command's `session` and `dir` read back through `session()` and `dir()`, and
+/// every shape survives its request line.
+#[test]
+fn window_commands_carry_session_and_dir() {
+    let (s, w) = (SessionId::random(), WindowId::random());
+    let dir = PathBuf::from("/abs/project");
+    let rows = [
+        (
+            WindowCommand::NewWindow {
+                session: None,
+                dir: None,
+            },
+            None,
+            None,
+        ),
+        (
+            WindowCommand::NewWindow {
+                session: Some(s),
+                dir: None,
+            },
+            Some(s),
+            None,
+        ),
+        (
+            WindowCommand::NewWindow {
+                session: None,
+                dir: Some(dir.clone()),
+            },
+            None,
+            Some(dir.as_path()),
+        ),
+        (
+            WindowCommand::NewTab {
+                window: Some(w),
+                session: Some(s),
+                dir: None,
+            },
+            Some(s),
+            None,
+        ),
+        (
+            WindowCommand::NewTab {
+                window: None,
+                session: None,
+                dir: Some(dir.clone()),
+            },
+            None,
+            Some(dir.as_path()),
+        ),
+        (
+            WindowCommand::CloseTab {
+                tab: TabId::random(),
+            },
+            None,
+            None,
+        ),
+    ];
+    for (command, session, path) in &rows {
+        assert_eq!(
+            (command.session(), command.dir()),
+            (*session, *path),
+            "{command:?} must read back its session and dir, as (session(), dir())"
+        );
+        let line = serde_json::to_string(command).expect("a WindowCommand serializes");
+        let back: WindowCommand = serde_json::from_str(&line).unwrap_or_else(|e| {
+            panic!("the request line {line} of {command:?} does not parse: {e}")
+        });
+        assert_eq!(
+            &back, command,
+            "{command:?} must come back from its request line {line} as it was"
         );
     }
 }

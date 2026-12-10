@@ -95,7 +95,7 @@ use crate::tab_view::{CoreCell, SharedTabs, TabHandle, TabParts};
 use crate::tabs_ui;
 use crate::window::{self, WindowContent, WindowHandle, WindowParts};
 use crate::window_command::{
-    self, CloseTabReply, CommandWindow, Target, CLOSE_REFUSED, NEW_TAB_NOT_OPENED,
+    self, Attach, CloseTabReply, CommandWindow, Target, CLOSE_REFUSED, NEW_TAB_NOT_OPENED,
     NEW_WINDOW_NOT_OPENED,
 };
 use crate::workspace;
@@ -275,6 +275,17 @@ pub fn next_free_id(next: WindowId, live: &[WindowId]) -> WindowId {
         id = id.wrapping_add(1);
     }
     id
+}
+
+/// The refusal of a `new-window` or `new-tab` whose tab attaching `attach` did not open:
+/// `empty` for an empty tab, else [`session_ui::session_not_opened`] of the session's ID or the
+/// directory.
+fn not_opened(attach: &Attach, empty: &str) -> String {
+    match attach {
+        Attach::Empty => empty.to_owned(),
+        Attach::Session(id) => session_ui::session_not_opened(&id.to_string(), ""),
+        Attach::Dir(dir) => session_ui::session_not_opened(&dir.to_string_lossy(), ""),
+    }
 }
 
 /// Writes this process's pid to `path` through `<path>.tmp` and a rename, so a
@@ -734,8 +745,8 @@ impl Coordinator {
         }
     }
 
-    /// Routes `taken`'s request through [`open_request::route`] over the live windows, their
-    /// tabs' IDs and the stacking order, and acts on the route. A wait travels with its file to
+    /// Routes `taken`'s request through [`open_request::route`] over the live windows, the
+    /// session each tab's terminals carry and the stacking order, and acts on the route. A wait travels with its file to
     /// the tab that opens it, and is dropped, ending with `1`, when none does. Each raise passes
     /// on the request's activation token.
     fn handle_open_request(&self, app: &gtk::Application, taken: TakenRequest) {
@@ -748,19 +759,19 @@ impl Coordinator {
         let target = request.target();
         let handles = self.handles();
         let windows: Vec<_> = handles.iter().map(WindowHandle::live_window).collect();
-        let tab_ids: HashMap<wolf_core::TabId, TabRef> = handles
+        let sessions: HashMap<TabRef, wolf_core::SessionId> = handles
             .iter()
             .flat_map(|handle| {
                 let window = handle.id();
                 handle
-                    .wolf_tab_ids()
+                    .tab_sessions()
                     .into_iter()
-                    .map(move |(id, tab)| (id, (window, tab)))
+                    .map(move |(tab, session)| ((window, tab), session))
             })
             .collect();
         let route = {
             let stacking = self.inner.stacking.borrow();
-            open_request::route(&target, request.tab_id, &windows, &tab_ids, &stacking)
+            open_request::route(&target, request.session_id, &windows, &sessions, &stacking)
         };
         match route {
             Route::Activate { current } => {
@@ -814,7 +825,9 @@ impl Coordinator {
     /// Carries out a `new-`, `close-` or `focus-` command of the `wolf` command
     /// (`specs/wolf-command.md` §3) on what [`window_command::target`] picks, as New Window, New
     /// Tab, Close Window, Close Tab and a tab's selection do, and answers it once the windows it
-    /// changed are submitted. Each raise passes on the command's activation token.
+    /// changed are submitted. A new tab with `--session` attaches as the session picker does,
+    /// and one with `--dir` opens as Open Folder's steps 2 and 3 do; neither focuses a tab
+    /// already on the session. Each raise passes on the command's activation token.
     fn carry_out(&self, app: &gtk::Application, taken: TakenCommand) {
         let token = taken.activation_token.clone();
         let token = token.as_deref();
@@ -824,28 +837,54 @@ impl Coordinator {
             .map(WindowHandle::command_window)
             .collect();
         let frontmost = self.stacked().first().map(WindowHandle::wolf_window_id);
-        match window_command::target(taken.command, &windows, frontmost) {
+        match window_command::target(&taken.command, &windows, frontmost) {
             Target::NotFound(message) => taken.fail(ErrorCode::NotFound, message),
-            Target::NewWindow => match self.open_new_window(app) {
-                Some(handle) => {
-                    handle.raise(token);
-                    self.commit_tree();
-                    let tab = handle.selected_tab().map(|tab| tab.wolf_tab_id());
-                    taken.done(Some(handle.wolf_window_id()), tab);
+            Target::NewWindow(attach) => {
+                let plan = match self.attach_plan(&attach) {
+                    Ok(plan) => plan,
+                    Err(message) => return taken.fail(ErrorCode::NotFound, message),
+                };
+                let opened = match plan {
+                    None => self.open_new_window(app),
+                    Some(mut plan) => {
+                        plan.window_size =
+                            state_seam::new_window_size(plan.window_size, self.active_size());
+                        self.open_window(app, WindowContent::Planned(&plan), true)
+                    }
+                };
+                let landed = opened.and_then(|handle| Some((handle.selected_tab()?, handle)));
+                match landed {
+                    Some((tab, handle)) => {
+                        handle.raise(token);
+                        self.answer_new(taken, handle.wolf_window_id(), &tab);
+                    }
+                    None => {
+                        let message = not_opened(&attach, NEW_WINDOW_NOT_OPENED);
+                        taken.fail(ErrorCode::Refused, message);
+                    }
                 }
-                None => taken.fail(ErrorCode::Refused, NEW_WINDOW_NOT_OPENED.to_owned()),
-            },
-            Target::NewTab(window) => {
+            }
+            Target::NewTab(window, attach) => {
+                let plan = match self.attach_plan(&attach) {
+                    Ok(plan) => plan,
+                    Err(message) => return taken.fail(ErrorCode::NotFound, message),
+                };
                 let handle = self.wolf_handle(window);
-                match handle.as_ref().and_then(WindowHandle::new_tab) {
+                let opened = handle.as_ref().and_then(|handle| match &plan {
+                    None => handle.new_tab(),
+                    Some(plan) => plan.tabs.first().and_then(|tab| handle.open_tab(tab)),
+                });
+                match opened {
                     Some(tab) => {
                         if let Some(handle) = &handle {
                             handle.raise(token);
                         }
-                        self.commit_tree();
-                        taken.done(Some(window), Some(tab.wolf_tab_id()));
+                        self.answer_new(taken, window, &tab);
                     }
-                    None => taken.fail(ErrorCode::Refused, NEW_TAB_NOT_OPENED.to_owned()),
+                    None => {
+                        let message = not_opened(&attach, NEW_TAB_NOT_OPENED);
+                        taken.fail(ErrorCode::Refused, message);
+                    }
                 }
             }
             Target::CloseWindow(window) => self.close_window_command(taken, window, token),
@@ -854,7 +893,7 @@ impl Coordinator {
                     handle.raise(token);
                 }
                 self.commit_tree();
-                taken.done(Some(window), None);
+                taken.done(None, Some(window), None);
             }
             Target::CloseTab(window, tab) => self.close_tab_command(taken, window, tab, token),
             Target::FocusTab {
@@ -870,9 +909,47 @@ impl Coordinator {
                     }
                 }
                 self.commit_tree();
-                taken.done(Some(window), Some(tab));
+                taken.done(None, Some(window), Some(tab));
             }
         }
+    }
+
+    /// The plan of the window a `new-window` or `new-tab` opens for `attach`, `None` for an empty
+    /// tab: a tab attached to the session `attach` names, started when it is saved, as the
+    /// session picker plans it, or Open Folder's plan of the directory it names, never its
+    /// focus step. An `Err` holds the `not-found` message of a session that is neither running
+    /// nor saved.
+    fn attach_plan(&self, attach: &Attach) -> Result<Option<RestorePlan>, String> {
+        let tab = match attach {
+            Attach::Empty => return Ok(None),
+            Attach::Dir(dir) => {
+                let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+                let project = self.project_state(&dir);
+                return Ok(Some(open_folder::plan(&dir, project.as_ref(), None)));
+            }
+            Attach::Session(id) => {
+                let listing = wolf_core::state_dir()
+                    .and_then(|state| wolf_core::session::find_session(&state, *id))
+                    .ok_or_else(|| format!("no session has ID {id}"))?;
+                let mut tab = state_seam::fresh_tab_plan(PathBuf::from(&listing.dir), false);
+                tab.session = session_ui::picker_session(&listing);
+                tab
+            }
+        };
+        Ok(Some(RestorePlan {
+            saved_id: None,
+            window_size: None,
+            active_tab: 0,
+            minimized: false,
+            tabs: vec![tab],
+        }))
+    }
+
+    /// Answers a `new-window` or `new-tab` whose tab `tab` opened in `window`, once the windows
+    /// are submitted, with the session the tab attached, `None` for a tab in process.
+    fn answer_new(&self, taken: TakenCommand, window: wolf_core::WindowId, tab: &TabHandle) {
+        self.commit_tree();
+        taken.done(tab.session(), Some(window), Some(tab.wolf_tab_id()));
     }
 
     /// `close-window`: Close Window on `window`. GTK runs the `close-request` handler inside
@@ -895,7 +972,7 @@ impl Coordinator {
             taken.fail(ErrorCode::Refused, CLOSE_REFUSED.to_owned());
         } else {
             self.commit_tree();
-            taken.done(Some(window), None);
+            taken.done(None, Some(window), None);
         }
     }
 
@@ -962,7 +1039,7 @@ impl Coordinator {
             settled
         };
         for held in settled {
-            held.command.done(Some(held.window), Some(held.tab));
+            held.command.done(None, Some(held.window), Some(held.tab));
         }
     }
 
@@ -1023,7 +1100,7 @@ impl Coordinator {
     }
 
     /// Replaces `tab` in its window with a tab on the same session under the same
-    /// `WOLF_TAB_ID`: attached to the running server, or, when `cold_start`, to one started
+    /// tab ID: attached to the running server, or, when `cold_start`, to one started
     /// under the session's ID. A tab with no session takes a fresh empty tab. Answers whether a
     /// tab replaced it. The searches and pickers that ran on the old client start again.
     pub fn reattach(&self, tab: &TabHandle, cold_start: bool) -> bool {
