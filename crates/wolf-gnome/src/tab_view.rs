@@ -243,6 +243,9 @@ struct TabInner {
     /// Set by [`TabHandle::set_close_unchecked`]: this tab's next shutdown kills its Neovim,
     /// so its swap files survive.
     close_unchecked: Cell<bool>,
+    /// What this tab's Neovim last answered Close Tab's ask, until
+    /// [`TabHandle::take_close_answer`] takes it.
+    close_answer: Cell<Option<CloseTabAnswer>>,
     /// The snapshot `generation` this tab's last full pass read; `None` before the first.
     painted_generation: Cell<Option<u64>>,
     /// Set by [`TabHandle::wake`]: the next wake runs the full pass.
@@ -349,7 +352,8 @@ impl TabHandle {
 
     /// Asks this tab's Neovim for Close Tab's check through
     /// [`WolfCore::request_close_tab`], blocking up to core's RPC timeout.
-    /// [`CloseTabAnswer::NoAnswer`] when the core is gone.
+    /// [`CloseTabAnswer::NoAnswer`] when the core is gone. The answer is also kept for
+    /// [`TabHandle::take_close_answer`].
     ///
     /// The core is borrowed in its own statement, so no borrow outlives the ask.
     #[must_use]
@@ -360,7 +364,15 @@ impl TabHandle {
             .borrow()
             .as_ref()
             .map(WolfCore::request_close_tab);
-        answer.unwrap_or(CloseTabAnswer::NoAnswer)
+        let answer = answer.unwrap_or(CloseTabAnswer::NoAnswer);
+        self.inner.close_answer.set(Some(answer));
+        answer
+    }
+
+    /// What this tab's Neovim last answered [`TabHandle::request_close_tab`], cleared as it is
+    /// read; `None` when it has not been asked since the last read.
+    pub fn take_close_answer(&self) -> Option<CloseTabAnswer> {
+        self.inner.close_answer.take()
     }
 
     /// Asks this tab's Neovim, silently, whether it holds a modified buffer, through
@@ -864,6 +876,7 @@ impl TabsInner {
                 new_tab_sidebar: parts.new_tab_sidebar,
                 close_confirmed: Cell::new(false),
                 close_unchecked: Cell::new(false),
+                close_answer: Cell::new(None),
                 painted_generation: Cell::new(None),
                 wake_requested: Cell::new(false),
             }),

@@ -1,0 +1,187 @@
+//! Table-driven tests for `wolf_gnome::window_command`, the seam that decides what a `wolf`
+//! command's `new-`, `close-` or `focus-` acts on, and what a `close-tab` command answers once
+//! Close Tab has run on its tab (`specs/wolf-command.md` §3).
+//!
+//! Pure: no display and no Neovim. The IDs are random, and the windows are passed out of
+//! stacking order, `wb` before the frontmost `wa`, so only `frontmost` can put `new-tab`'s window
+//! right. Whether the coordinator feeds the seam its live windows and carries the target out is
+//! `smoke_headless/window_commands.rs`'s question.
+
+use wolf_core::{CloseTabAnswer, TabId, WindowCommand, WindowId};
+use wolf_gnome::window_command::{close_tab_reply, target, CloseTabReply, CommandWindow, Target};
+
+/// One case of [`target_picks_what_each_command_acts_on`]: its row label, the command, the live
+/// windows, the frontmost one, and the target it must give.
+type TargetRow<'a> = (
+    &'a str,
+    WindowCommand,
+    &'a [CommandWindow],
+    Option<WindowId>,
+    Target,
+);
+
+/// GC1: `target` picks the window or tab each command acts on, `new-tab` without a window the
+/// frontmost one, or a new window when none is live, and an ID no live window or tab holds is
+/// `NotFound`, naming the ID.
+#[test]
+fn target_picks_what_each_command_acts_on() {
+    let (wa, wb, u) = (WindowId::random(), WindowId::random(), WindowId::random());
+    let (ta1, ta2, tb1, v) = (
+        TabId::random(),
+        TabId::random(),
+        TabId::random(),
+        TabId::random(),
+    );
+    let windows = [
+        CommandWindow {
+            id: wb,
+            tabs: vec![tb1],
+        },
+        CommandWindow {
+            id: wa,
+            tabs: vec![ta1, ta2],
+        },
+    ];
+    let no_window = Target::NotFound(format!("no window has ID {u}"));
+    let no_tab = Target::NotFound(format!("no tab has ID {v}"));
+    let rows: [TargetRow<'_>; 13] = [
+        (
+            "1, new-window",
+            WindowCommand::NewWindow,
+            &windows,
+            Some(wa),
+            Target::NewWindow,
+        ),
+        (
+            "2, new-tab with no window, which goes to the frontmost wa, passed second",
+            WindowCommand::NewTab { window: None },
+            &windows,
+            Some(wa),
+            Target::NewTab(wa),
+        ),
+        (
+            "3, new-tab with no window and no live window",
+            WindowCommand::NewTab { window: None },
+            &[],
+            None,
+            Target::NewWindow,
+        ),
+        (
+            "4, new-tab naming wb, which is not frontmost",
+            WindowCommand::NewTab { window: Some(wb) },
+            &windows,
+            Some(wa),
+            Target::NewTab(wb),
+        ),
+        (
+            "5, new-tab naming u, which no window has",
+            WindowCommand::NewTab { window: Some(u) },
+            &windows,
+            Some(wa),
+            no_window.clone(),
+        ),
+        (
+            "6, close-window naming wb",
+            WindowCommand::CloseWindow { window: wb },
+            &windows,
+            Some(wa),
+            Target::CloseWindow(wb),
+        ),
+        (
+            "7, close-window naming u",
+            WindowCommand::CloseWindow { window: u },
+            &windows,
+            Some(wa),
+            no_window.clone(),
+        ),
+        (
+            "8, focus-window naming wa",
+            WindowCommand::FocusWindow { window: wa },
+            &windows,
+            Some(wa),
+            Target::FocusWindow(wa),
+        ),
+        (
+            "9, focus-window naming u",
+            WindowCommand::FocusWindow { window: u },
+            &windows,
+            Some(wa),
+            no_window,
+        ),
+        (
+            "10, close-tab naming ta2, wa's second tab",
+            WindowCommand::CloseTab { tab: ta2 },
+            &windows,
+            Some(wa),
+            Target::CloseTab(wa, ta2),
+        ),
+        (
+            "11, close-tab naming v, which no tab has",
+            WindowCommand::CloseTab { tab: v },
+            &windows,
+            Some(wa),
+            no_tab,
+        ),
+        (
+            "12, focus-tab naming tb1 under --no-focus-window",
+            WindowCommand::FocusTab {
+                tab: tb1,
+                focus_window: false,
+            },
+            &windows,
+            Some(wa),
+            Target::FocusTab {
+                window: wb,
+                tab: tb1,
+                focus_window: false,
+            },
+        ),
+        (
+            "13, focus-tab naming ta1",
+            WindowCommand::FocusTab {
+                tab: ta1,
+                focus_window: true,
+            },
+            &windows,
+            Some(wa),
+            Target::FocusTab {
+                window: wa,
+                tab: ta1,
+                focus_window: true,
+            },
+        ),
+    ];
+    for (row, command, live, frontmost, expected) in rows {
+        assert_eq!(
+            target(command, live, frontmost),
+            expected,
+            "GC1 row {row}: over the windows {live:?} with frontmost {frontmost:?}, where wa is \
+             {wa}, wb {wb}, u {u} and v {v}, the command acts on the left value, and must act on \
+             the right."
+        );
+    }
+}
+
+/// GC2: `close_tab_reply` answers `Closed` once the tab is gone, waits on a live tab only when its
+/// Neovim answered `Closing`, and refuses on any other answer or none.
+#[test]
+fn close_tab_reply_follows_the_tab_and_its_neovim_answer() {
+    let rows: [(bool, Option<CloseTabAnswer>, CloseTabReply); 8] = [
+        (false, None, CloseTabReply::Closed),
+        (false, Some(CloseTabAnswer::Closing), CloseTabReply::Closed),
+        (false, Some(CloseTabAnswer::NoAnswer), CloseTabReply::Closed),
+        (true, Some(CloseTabAnswer::Closing), CloseTabReply::Closing),
+        (true, Some(CloseTabAnswer::Refused), CloseTabReply::Refused),
+        (true, Some(CloseTabAnswer::Waiting), CloseTabReply::Refused),
+        (true, Some(CloseTabAnswer::NoAnswer), CloseTabReply::Refused),
+        (true, None, CloseTabReply::Refused),
+    ];
+    for (open, answer, expected) in rows {
+        assert_eq!(
+            close_tab_reply(open, answer),
+            expected,
+            "GC2: a close-tab whose tab is open {open} after Close Tab, its Neovim having \
+             answered {answer:?}, replies the left value and must reply the right."
+        );
+    }
+}

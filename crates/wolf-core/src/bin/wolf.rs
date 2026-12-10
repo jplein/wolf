@@ -7,6 +7,8 @@
 //! [`launcher`], when there is one, and retry; a `list-` or `get-` command never launches it, and
 //! answers as core's [`answer_query`] does over no window, and a `close-` or `focus-` command
 //! fails. A command not carried out checks its command line and answers before it connects.
+//! Each request carries the `XDG_ACTIVATION_TOKEN` the command was started with
+//! (`specs/cli-and-file-open.md#2-the-channel`).
 //!
 //! JSON output is one object on stdout and nothing on stderr. Text output prints help on stdout
 //! and every message on stderr.
@@ -45,6 +47,10 @@ const USAGE: &str = "usage: wolf [--wait] [PATH]";
 /// The variable that moves the state directory, and with it the socket.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 const STATE_DIR_ENV: &str = "WOLF_STATE_DIR";
+
+/// The variable a launcher hands a program its activation token in, which every request passes
+/// on (`specs/cli-and-file-open.md#2-the-channel`).
+const ACTIVATION_TOKEN_ENV: &str = "XDG_ACTIVATION_TOKEN";
 
 /// The app the Linux launcher starts, a sibling of this executable in the package's `bin/`.
 #[cfg(target_os = "linux")]
@@ -98,12 +104,12 @@ fn gnome_beside() -> Option<std::path::PathBuf> {
 /// It starts in `/`, so its restore adds no window for the command's directory and a cold
 /// launch restores the session alone; the request carries its own absolute path. Hence a
 /// non-empty `WOLF_STATE_DIR` is made absolute against the command's working directory. It
-/// belongs to no tab, so it gets no `WOLF_TAB_ID`. A stream that is a terminal is nulled,
-/// since writing to a closed terminal would fail every later `eprintln!`, and any other is
-/// inherited for the journal or a log. Its own process group keeps a hangup from reaching it.
+/// belongs to no tab, so it gets no `WOLF_TAB_ID`. Its stdout and stderr are nulled when they
+/// are a terminal or a pipe, and inherited otherwise, for the journal or a log ([`hands_over`]).
+/// It inherits `XDG_ACTIVATION_TOKEN`, which GDK takes for its first window. Its own process
+/// group keeps a hangup from reaching it.
 #[cfg(target_os = "linux")]
 fn launch_gnome() -> io::Result<()> {
-    use std::io::IsTerminal;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
@@ -118,13 +124,29 @@ fn launch_gnome() -> io::Result<()> {
     if let Some(dir) = std::env::var_os(STATE_DIR_ENV).filter(|dir| !dir.is_empty()) {
         command.env(STATE_DIR_ENV, std::path::absolute(dir)?);
     }
-    if io::stdout().is_terminal() {
+    if !hands_over(&io::stdout()) {
         command.stdout(Stdio::null());
     }
-    if io::stderr().is_terminal() {
+    if !hands_over(&io::stderr()) {
         command.stderr(Stdio::null());
     }
     command.spawn().map(drop)
+}
+
+/// Whether the app [`launch_gnome`] starts is handed `stream`: not when it is a terminal, which
+/// can close under the app, or a pipe, whose reader waits until every writer has closed it, nor
+/// when its kind cannot be read.
+#[cfg(target_os = "linux")]
+fn hands_over(stream: &impl std::os::fd::AsFd) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+
+    let Ok(fd) = stream.as_fd().try_clone_to_owned() else {
+        return false;
+    };
+    std::fs::File::from(fd).metadata().is_ok_and(|meta| {
+        let kind = meta.file_type();
+        !kind.is_char_device() && !kind.is_fifo()
+    })
 }
 
 /// Runs `open -b` on Wolf's bundle identifier; an `Err` when `open` fails or exits non-zero.
@@ -888,10 +910,13 @@ fn launches(action: Action) -> bool {
 
 /// Connects to Wolf, launching it through [`launcher`] only for a command that launches it.
 fn connect(state: &Path, action: Action) -> Result<OpenClient, OpenChannelError> {
-    match launcher().filter(|_| launches(action)) {
+    let mut client = match launcher().filter(|_| launches(action)) {
         Some(launch) => OpenClient::connect_or_launch(state, launch, LAUNCH_TIMEOUT),
         None => OpenClient::connect(state),
-    }
+    }?;
+    let token = std::env::var(ACTIVATION_TOKEN_ENV).ok();
+    client.set_activation_token(token.filter(|token| !token.is_empty()));
+    Ok(client)
 }
 
 /// The reply Wolf gives `query`, or with nothing listening the one core gives over no window.

@@ -1,8 +1,8 @@
 //! Headless tests of the open channel of `specs/cli-and-file-open.md` §2 over real Unix-domain
 //! sockets: `open_socket_path` and its 103-byte limit, `OpenListener` answering a request by its
 //! command, taking, refusing and queueing requests and waking the front-end, a wait's `OpenWait`
-//! and the replies it ends with, its socket's lifecycle, the line `OpenClient` sends, and its
-//! connect and connect-or-launch.
+//! and the replies it ends with, the activation token a request carries, its socket's lifecycle,
+//! the line `OpenClient` sends, and its connect and connect-or-launch.
 //!
 //! The window queries are answered from an attached `AppStateStore` to which the tests submit
 //! windows of core tabs and post no tab, so only the submitted windows can answer. The window
@@ -1560,6 +1560,49 @@ fn focus_tab_focuses_its_window_unless_told_not_to() {
             matches!(queued.as_slice(), [Queued::Command(taken)] if taken.command == expected),
             "{line} must queue {expected:?}: focus_window is true when absent and false when the \
              request says so. The queue holds {queued:?}."
+        );
+    }
+}
+
+/// TK3: the listener hands a request line's `activation_token` on with the command or open
+/// request it queues, and `None` when the line carries none.
+#[test]
+fn the_listener_hands_on_the_activation_token() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    listener.take_window_commands();
+    let socket = listener.socket_path().to_owned();
+    let window = WindowId::random();
+    let command = format!("{{\"command\":\"focus-window\",\"window\":\"{window}\"");
+    let open = "{\"command\":\"open-file\",\"path\":\"/abs/t.md\"".to_owned();
+    let token = ",\"activation_token\":\"t\"";
+    let rows = [
+        (format!("{command}{token}}}"), true, Some("t")),
+        (format!("{open}{token}}}"), false, Some("t")),
+        (format!("{command}}}"), true, None),
+        (format!("{open}}}"), false, None),
+    ];
+    for (line, is_command, expected) in rows {
+        assert_taken(&raw_round_trip(&socket, &format!("{line}\n")), &line);
+        let queued = drain_queued(&listener, 1, &line);
+        let handed = match queued.as_slice() {
+            [Queued::Command(taken)] if is_command => taken.activation_token.clone(),
+            [Queued::Open(taken)] if !is_command => taken.activation_token.clone(),
+            _ => panic!(
+                "{line} must queue one {}; the queue holds {queued:?}.",
+                if is_command {
+                    "command"
+                } else {
+                    "open request"
+                }
+            ),
+        };
+        assert_eq!(
+            handed.as_deref(),
+            expected,
+            "{line} must be queued with the activation token {expected:?}; it was queued with \
+             {handed:?}. None for a line with a token means the listener drops it, so the \
+             front-end raises without it."
         );
     }
 }

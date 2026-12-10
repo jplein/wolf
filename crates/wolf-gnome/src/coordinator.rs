@@ -32,7 +32,9 @@
 //!   because its condition spans every window the launch restores.
 //! - **The open channel's [`OpenListener`]** ([`Coordinator::listen`]). There is one socket
 //!   per state directory and a second bind is refused as in use, and a request spans
-//!   windows: its tab ID names a tab of any window, and a file goes to its project's tab.
+//!   windows: its tab ID names a tab of any window, and a file goes to its project's tab. A
+//!   `close-tab` command whose tab closes later is held here until it has, in whichever
+//!   window that happens.
 //! - **The tab ids and the tabs in transit** ([`SharedTabs`]). A moved tab keeps its id in
 //!   the window it joins, so ids minted per window could collide there; and a tab between
 //!   two windows mid-drag belongs to neither, so the process holds it.
@@ -73,7 +75,8 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use wolf_core::app_state::{ProjectState, WindowEntry};
 use wolf_core::{
-    AppStateStore, OpenListener, OpenWait, PaletteWindow, TakenRequest, WakeFn, WolfConfig,
+    AppStateStore, ErrorCode, OpenListener, OpenWait, PaletteWindow, Queued, TakenCommand,
+    TakenRequest, WakeFn, WolfConfig,
 };
 
 use crate::actions;
@@ -88,6 +91,10 @@ use crate::state_seam::{self, CloseCommit};
 use crate::tab_view::{CoreCell, SharedTabs, TabHandle};
 use crate::tabs_ui;
 use crate::window::{self, WindowContent, WindowHandle, WindowParts};
+use crate::window_command::{
+    self, CloseTabReply, CommandWindow, Target, CLOSE_REFUSED, NEW_TAB_NOT_OPENED,
+    NEW_WINDOW_NOT_OPENED,
+};
 use crate::workspace;
 use crate::CellMetrics;
 
@@ -167,6 +174,19 @@ pub struct CoordinatorInner {
     listener: RefCell<Option<OpenListener>>,
     /// The tab ids and the tabs between two windows, shared by every window's tab layer.
     shared_tabs: Rc<SharedTabs>,
+    /// The `close-tab` commands whose tab's Neovim closes it later, in the order they came.
+    held_closes: RefCell<Vec<HeldClose>>,
+}
+
+/// A `close-tab` command whose tab's Neovim answered Close Tab's ask with `Closing`, held until
+/// no live window holds the tab ([`Coordinator::carry_out`]).
+struct HeldClose {
+    /// The window the tab was in when the command came.
+    window: wolf_core::WindowId,
+    /// The tab.
+    tab: wolf_core::TabId,
+    /// The command, answered `done` once the tab has closed.
+    command: TakenCommand,
 }
 
 /// The test-only readiness probe's state; see [`Coordinator::check_ready`].
@@ -220,6 +240,7 @@ pub fn build() -> Coordinator {
             })),
             listener: RefCell::new(None),
             shared_tabs: Rc::new(SharedTabs::default()),
+            held_closes: RefCell::new(Vec::new()),
         }),
     }
 }
@@ -328,7 +349,9 @@ impl Coordinator {
     /// for the same reason that one's `Deferred` arm is.
     fn perform(&self, action: UiAction, app: &adw::Application) {
         match action {
-            UiAction::NewWindow => self.open_new_window(app),
+            UiAction::NewWindow => {
+                self.open_new_window(app);
+            }
             UiAction::QuitApplication => self.quit(app.upcast_ref()),
             other => {
                 stderr_line!(
@@ -473,7 +496,9 @@ impl Coordinator {
     /// Takes any [`gtk::Application`] — `adw::Application` from the `app.`-action
     /// closure and `activate`, the plain one `GtkWindowExt::application()` answers
     /// from [`crate::shell::AppShell`] — so no caller has to downcast to reach it.
-    pub fn open_new_window(&self, app: &impl IsA<gtk::Application>) {
+    ///
+    /// Answers the new window, or `None` when none opened.
+    pub fn open_new_window(&self, app: &impl IsA<gtk::Application>) -> Option<WindowHandle> {
         let home = workspace::home_dir();
         let plans = state_seam::restore_plans(None, None, home.as_deref(), Path::is_dir);
         // `restore_plans` never returns an empty vec, so an empty one is a broken invariant, not a
@@ -482,18 +507,17 @@ impl Coordinator {
             stderr_line!(
                 "wolf-gnome: restore_plans returned no plan for a new window; none opened"
             );
-            return;
+            return None;
         };
         plan.window_size = state_seam::new_window_size(plan.window_size, self.active_size());
-        if self
-            .open_window(app.upcast_ref(), WindowContent::Planned(&plan), true)
-            .is_none()
-        {
+        let opened = self.open_window(app.upcast_ref(), WindowContent::Planned(&plan), true);
+        if opened.is_none() {
             refusal::refuse(
                 self.frontmost_core().as_ref(),
                 "the new window's tab failed to start its core; no window was opened",
             );
         }
+        opened
     }
 
     /// Open Folder from the `current` tab, for every entry point: applies
@@ -510,11 +534,15 @@ impl Coordinator {
     /// used, only by the last two. Then the core of the tab that ends on `directory` records
     /// it in the recent directories, since that tab's Neovim starts there and core records
     /// no launch directory.
+    ///
+    /// `token` is a request's activation token, which each raise passes on
+    /// ([`WindowHandle::raise`]); a new window is raised again only to pass one on.
     pub fn open_folder(
         &self,
         app: &gtk::Application,
         current: Option<TabRef>,
         directory: PathBuf,
+        token: Option<&str>,
     ) -> Option<TabRef> {
         let handles = self.handles();
         let windows: Vec<_> = handles.iter().map(WindowHandle::live_window).collect();
@@ -538,14 +566,14 @@ impl Coordinator {
             Step::Focus { window, tab } => handles
                 .iter()
                 .find(|handle| handle.id() == window)
-                .and_then(|handle| handle.focus_tab(tab).map(|tab| (window, tab))),
+                .and_then(|handle| handle.focus_tab(tab, token).map(|tab| (window, tab))),
             Step::FillCurrent => {
                 let captured = invoking.and_then(|(handle, tab)| handle.new_tab_sidebar(tab));
                 let project = self.project_state(&directory);
                 let plan = open_folder::plan(&directory, project.as_ref(), captured);
                 invoking.and_then(|(handle, tab)| {
                     let filled = handle.fill_tab(tab, &plan)?;
-                    handle.raise();
+                    handle.raise(token);
                     Some((handle.id(), filled))
                 })
             }
@@ -556,6 +584,9 @@ impl Coordinator {
                     state_seam::new_window_size(plan.window_size, self.active_size());
                 self.open_window(app, WindowContent::Planned(&plan), true)
                     .and_then(|handle| {
+                        if token.is_some() {
+                            handle.raise(token);
+                        }
                         handle
                             .selected_tab()
                             .map(|selected| (handle.id(), selected))
@@ -621,6 +652,7 @@ impl Coordinator {
                 if let Some(store) = &self.inner.store {
                     listener.answer_windows_from(store.clone());
                 }
+                listener.take_window_commands();
                 *self.inner.listener.borrow_mut() = Some(listener);
             }
             Err(err) => {
@@ -641,26 +673,37 @@ impl Coordinator {
         });
     }
 
-    /// Handles every request the listener has taken, in arrival order. Requests drained
-    /// while the application quits are dropped, which ends their waits with `1`.
+    /// Handles every request and command the listener has taken, in arrival order: an open
+    /// request through [`Coordinator::handle_open_request`], a command through
+    /// [`Coordinator::carry_out`]. What is drained while the application quits is dropped,
+    /// which ends a wait with `1` and answers a command `unreachable`.
     fn handle_open_requests(&self, app: &gtk::Application) {
-        let requests = match self.inner.listener.borrow().as_ref() {
-            Some(listener) => listener.drain_taken(),
+        let queued = match self.inner.listener.borrow().as_ref() {
+            Some(listener) => listener.drain_queued(),
             None => return,
         };
         if self.inner.shutting_down.get() {
             return;
         }
-        for taken in requests {
-            self.handle_open_request(app, taken);
+        for item in queued {
+            match item {
+                Queued::Open(taken) => self.handle_open_request(app, taken),
+                Queued::Command(taken) => self.carry_out(app, taken),
+            }
         }
     }
 
     /// Routes `taken`'s request through [`open_request::route`] over the live windows, their
     /// tabs' IDs and the stacking order, and acts on the route. A wait travels with its file to
-    /// the tab that opens it, and is dropped, ending with `1`, when none does.
+    /// the tab that opens it, and is dropped, ending with `1`, when none does. Each raise passes
+    /// on the request's activation token.
     fn handle_open_request(&self, app: &gtk::Application, taken: TakenRequest) {
-        let TakenRequest { request, wait } = taken;
+        let TakenRequest {
+            request,
+            wait,
+            activation_token,
+        } = taken;
+        let token = activation_token.as_deref();
         let target = request.target();
         let handles = self.handles();
         let windows: Vec<_> = handles.iter().map(WindowHandle::live_window).collect();
@@ -681,37 +724,44 @@ impl Coordinator {
         match route {
             Route::Activate { current } => {
                 if let Some(current) = current {
-                    self.activate_tab(current);
+                    self.activate_tab(current, token);
                 }
             }
             Route::OpenFolder { directory, current } => {
-                self.open_folder(app, current, directory);
+                self.open_folder(app, current, directory, token);
             }
-            Route::OpenFile { file, tab } => self.open_file(tab, file, wait),
+            Route::OpenFile { file, tab } => self.open_file(tab, file, wait, token),
             Route::OpenFileInProject {
                 file,
                 project,
                 current,
             } => {
-                if let Some(landed) = self.open_folder(app, current, project) {
-                    self.open_file(landed, file, wait);
+                if let Some(landed) = self.open_folder(app, current, project, token) {
+                    self.open_file(landed, file, wait, token);
                 }
             }
         }
     }
 
-    /// Selects `tab` and raises its window ([`WindowHandle::focus_tab`]).
-    fn activate_tab(&self, (window, tab): TabRef) {
+    /// Selects `tab` and raises its window with `token` ([`WindowHandle::focus_tab`]).
+    fn activate_tab(&self, (window, tab): TabRef, token: Option<&str>) {
         if let Some(handle) = self.handle(window) {
-            handle.focus_tab(tab);
+            handle.focus_tab(tab, token);
         }
     }
 
-    /// Opens `file` in `tab` with its `wolf --wait`, if any ([`WindowHandle::open_file`]).
-    fn open_file(&self, (window, tab): TabRef, file: PathBuf, wait: Option<OpenWait>) {
+    /// Opens `file` in `tab` with its `wolf --wait`, if any, and raises its window with `token`
+    /// ([`WindowHandle::open_file`]).
+    fn open_file(
+        &self,
+        (window, tab): TabRef,
+        file: PathBuf,
+        wait: Option<OpenWait>,
+        token: Option<&str>,
+    ) {
         let opened = self
             .handle(window)
-            .is_some_and(|handle| handle.open_file(tab, file.clone(), wait));
+            .is_some_and(|handle| handle.open_file(tab, file.clone(), wait, token));
         if !opened {
             stderr_line!(
                 "wolf-gnome: {} not opened: its tab has closed",
@@ -720,9 +770,180 @@ impl Coordinator {
         }
     }
 
+    /// Carries out a `new-`, `close-` or `focus-` command of the `wolf` command
+    /// (`specs/wolf-command.md` §3) on what [`window_command::target`] picks, as New Window, New
+    /// Tab, Close Window, Close Tab and a tab's selection do, and answers it once the windows it
+    /// changed are submitted. Each raise passes on the command's activation token.
+    fn carry_out(&self, app: &gtk::Application, taken: TakenCommand) {
+        let token = taken.activation_token.clone();
+        let token = token.as_deref();
+        let windows: Vec<CommandWindow> = self
+            .handles()
+            .iter()
+            .map(WindowHandle::command_window)
+            .collect();
+        let frontmost = self.stacked().first().map(WindowHandle::wolf_window_id);
+        match window_command::target(taken.command, &windows, frontmost) {
+            Target::NotFound(message) => taken.fail(ErrorCode::NotFound, message),
+            Target::NewWindow => match self.open_new_window(app) {
+                Some(handle) => {
+                    handle.raise(token);
+                    self.commit_tree();
+                    let tab = handle.selected_tab().map(|tab| tab.wolf_tab_id());
+                    taken.done(Some(handle.wolf_window_id()), tab);
+                }
+                None => taken.fail(ErrorCode::Refused, NEW_WINDOW_NOT_OPENED.to_owned()),
+            },
+            Target::NewTab(window) => {
+                let handle = self.wolf_handle(window);
+                match handle.as_ref().and_then(WindowHandle::new_tab) {
+                    Some(tab) => {
+                        if let Some(handle) = &handle {
+                            handle.raise(token);
+                        }
+                        self.commit_tree();
+                        taken.done(Some(window), Some(tab.wolf_tab_id()));
+                    }
+                    None => taken.fail(ErrorCode::Refused, NEW_TAB_NOT_OPENED.to_owned()),
+                }
+            }
+            Target::CloseWindow(window) => self.close_window_command(taken, window, token),
+            Target::FocusWindow(window) => {
+                if let Some(handle) = self.wolf_handle(window) {
+                    handle.raise(token);
+                }
+                self.commit_tree();
+                taken.done(Some(window), None);
+            }
+            Target::CloseTab(window, tab) => self.close_tab_command(taken, window, tab, token),
+            Target::FocusTab {
+                window,
+                tab,
+                focus_window,
+            } => {
+                if let Some((handle, entry)) = self.wolf_tab(tab) {
+                    if focus_window {
+                        handle.focus_tab(entry.id(), token);
+                    } else {
+                        handle.select_tab(entry.id());
+                    }
+                }
+                self.commit_tree();
+                taken.done(Some(window), Some(tab));
+            }
+        }
+    }
+
+    /// `close-window`: Close Window on `window`. GTK runs the `close-request` handler inside
+    /// `close()`, and it deregisters the window unless the close is refused, so a window still
+    /// registered afterwards was refused, and is raised with `token`.
+    fn close_window_command(
+        &self,
+        taken: TakenCommand,
+        window: wolf_core::WindowId,
+        token: Option<&str>,
+    ) {
+        if let Some(handle) = self.wolf_handle(window) {
+            handle.close();
+        }
+        let refused = self.wolf_handle(window).is_some();
+        if refused {
+            if let Some(handle) = self.wolf_handle(window) {
+                handle.raise(token);
+            }
+            taken.fail(ErrorCode::Refused, CLOSE_REFUSED.to_owned());
+        } else {
+            self.commit_tree();
+            taken.done(Some(window), None);
+        }
+    }
+
+    /// `close-tab`: Close Tab on `tab` of `window`, answered by [`window_command::close_tab_reply`].
+    /// The command is held before the close, since a tab whose Neovim answers `Closing` closes
+    /// later through a drained `close_tab`, and [`Coordinator::settle_closes`] answers it then.
+    fn close_tab_command(
+        &self,
+        taken: TakenCommand,
+        window: wolf_core::WindowId,
+        tab: wolf_core::TabId,
+        token: Option<&str>,
+    ) {
+        let Some((handle, entry)) = self.wolf_tab(tab) else {
+            taken.fail(ErrorCode::NotFound, format!("no tab has ID {tab}"));
+            return;
+        };
+        let held = HeldClose {
+            window,
+            tab,
+            command: taken,
+        };
+        self.inner.held_closes.borrow_mut().push(held);
+        let _ = entry.take_close_answer();
+        handle.close_tab(&entry);
+        let open = self.wolf_tab(tab).is_some();
+        match window_command::close_tab_reply(open, entry.take_close_answer()) {
+            CloseTabReply::Closed => self.commit_tree(),
+            CloseTabReply::Closing => {}
+            CloseTabReply::Refused => {
+                if let Some(held) = self.take_held(tab) {
+                    handle.raise(token);
+                    held.command
+                        .fail(ErrorCode::Refused, CLOSE_REFUSED.to_owned());
+                }
+            }
+        }
+    }
+
+    /// The last held close of `tab`, taken out of the held closes.
+    fn take_held(&self, tab: wolf_core::TabId) -> Option<HeldClose> {
+        let mut held = self.inner.held_closes.borrow_mut();
+        let at = held.iter().rposition(|held| held.tab == tab)?;
+        Some(held.remove(at))
+    }
+
+    /// Answers `done` to every held close whose tab no live window holds. While a tab moves
+    /// between windows it answers none: the moving tab is in no window, but has not closed.
+    fn settle_closes(&self) {
+        if self.inner.shared_tabs.is_moving() {
+            return;
+        }
+        let live: Vec<wolf_core::TabId> = self
+            .handles()
+            .iter()
+            .flat_map(WindowHandle::wolf_tab_ids)
+            .map(|(id, _)| id)
+            .collect();
+        let gone = |held: &HeldClose| !live.contains(&held.tab);
+        let settled: Vec<HeldClose> = {
+            let mut held = self.inner.held_closes.borrow_mut();
+            let (settled, kept) = held.drain(..).partition(gone);
+            *held = kept;
+            settled
+        };
+        for held in settled {
+            held.command.done(Some(held.window), Some(held.tab));
+        }
+    }
+
     /// The live window `id`, or `None` when none holds it.
     fn handle(&self, id: WindowId) -> Option<WindowHandle> {
         self.handles().into_iter().find(|handle| handle.id() == id)
+    }
+
+    /// The live window whose ID is `id`, or `None` when none has it.
+    fn wolf_handle(&self, id: wolf_core::WindowId) -> Option<WindowHandle> {
+        self.handles()
+            .into_iter()
+            .find(|handle| handle.wolf_window_id() == id)
+    }
+
+    /// The live window holding the tab whose ID is `id`, with that tab, or `None` when none
+    /// holds it.
+    fn wolf_tab(&self, id: wolf_core::TabId) -> Option<(WindowHandle, TabHandle)> {
+        self.handles().into_iter().find_map(|handle| {
+            let tab = handle.wolf_tab(id)?;
+            Some((handle, tab))
+        })
     }
 
     /// `directory`'s project state, which the store marks used; `None` without a store.
@@ -1166,6 +1387,14 @@ impl Coordinator {
     /// The selected tab's core of the first window, in the stacking order
     /// [`Self::unsaved_tab`] asks windows in, that has one: where a refusal no tab owns shows.
     fn frontmost_core(&self) -> Option<CoreCell> {
+        self.stacked()
+            .iter()
+            .find_map(WindowHandle::selected_tab)
+            .map(|tab| tab.core().clone())
+    }
+
+    /// Every live window's handle in the stacking order, frontmost first.
+    fn stacked(&self) -> Vec<WindowHandle> {
         let handles = self.handles();
         let ids: Vec<WindowId> = handles.iter().map(WindowHandle::id).collect();
         // Bound in its own statement, so no borrow is held across the reads.
@@ -1173,8 +1402,8 @@ impl Coordinator {
         order
             .iter()
             .filter_map(|id| handles.iter().find(|h| h.id() == *id))
-            .find_map(WindowHandle::selected_tab)
-            .map(|tab| tab.core().clone())
+            .cloned()
+            .collect()
     }
 
     /// Every live window's handle, cloned out so no `RefCell` borrow is held
@@ -1206,18 +1435,19 @@ impl Coordinator {
 
     /// Submits the assembled windows to the store, or submits nothing at all, as while a
     /// tab is between two windows: it is in neither, so the windows submitted before the
-    /// move stand until it lands, joined with the tab's newer posts.
+    /// move stand until it lands, joined with the tab's newer posts. Then answers each held
+    /// `close-tab` whose tab has closed ([`Coordinator::settle_closes`]), with or without a
+    /// store.
     fn commit_tree(&self) {
-        let Some(store) = &self.inner.store else {
-            return;
-        };
         if self.inner.shared_tabs.is_moving() {
             return;
         }
-        let Some((windows, recency)) = self.assemble() else {
-            return;
-        };
-        store.submit(windows, recency);
+        if let Some(store) = &self.inner.store {
+            if let Some((windows, recency)) = self.assemble() {
+                store.submit(windows, recency);
+            }
+        }
+        self.settle_closes();
     }
 
     /// Blocks until the writer thread has landed everything submitted so far.
@@ -1233,9 +1463,9 @@ impl Coordinator {
         }
     }
 
-    /// Drops a window from the registry. Idempotent: `on_window_closing`'s
-    /// `DropSubtree` arm deregisters before assembling, and the tail
-    /// deregisters again.
+    /// Drops a window from the registry, then answers each held `close-tab` whose tab went
+    /// with it. Idempotent: `on_window_closing`'s `DropSubtree` arm deregisters before
+    /// assembling, and the tail deregisters again.
     fn deregister(&self, id: WindowId) {
         self.inner
             .windows
@@ -1243,6 +1473,7 @@ impl Coordinator {
             .retain(|handle| handle.id() != id);
         self.inner.stacking.borrow_mut().remove(id);
         self.report_focus();
+        self.settle_closes();
     }
 }
 

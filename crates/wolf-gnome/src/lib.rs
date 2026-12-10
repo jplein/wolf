@@ -45,6 +45,8 @@
 //!   and `Normal`, and an empty tab's view's, from `Normal`.
 //! - [`mod@open_folder`]: Open Folder's step for a directory, and the plan of the tab it opens.
 //! - [`mod@open_request`]: where a path opened from outside Wolf goes: its tab.
+//! - [`mod@window_command`]: what a `wolf` command's `new-`, `close-` or `focus-` acts on, and
+//!   what a `close-tab` answers.
 //! - [`restore_plans`]: one launch plan per saved window, and the windows a commit names
 //!   ([`state_seam`]).
 //! - [`mod@liveness_ui`]: the crash and stall recovery rules.
@@ -202,6 +204,7 @@ pub mod tree_gate;
 pub mod tree_view;
 pub mod wake_pass;
 pub mod window;
+pub mod window_command;
 pub mod workspace;
 
 pub use command_action::{ui_action_for, UiAction};

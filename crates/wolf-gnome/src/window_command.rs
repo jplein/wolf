@@ -1,0 +1,124 @@
+//! The pure, GTK-free decisions of the `wolf` command's `new-`, `close-` and `focus-` commands
+//! (`specs/wolf-command.md` §3): what a drained [`WindowCommand`] acts on ([`target`]), and what
+//! a `close-tab` command answers once Close Tab has run on its tab ([`close_tab_reply`]). These
+//! are its pure seams.
+//!
+//! The coordinator gathers the live windows, carries the answer out and answers the command;
+//! nothing here touches a widget, a Neovim or the store.
+
+use wolf_core::{CloseTabAnswer, TabId, WindowCommand, WindowId};
+
+/// The message of a `new-window` whose window did not open.
+pub const NEW_WINDOW_NOT_OPENED: &str = "New window not opened: its Neovim did not start";
+
+/// The message of a `new-tab` whose tab did not open.
+pub const NEW_TAB_NOT_OPENED: &str = "New tab not opened: its Neovim did not start";
+
+/// The message of a refused `close-window` or `close-tab`.
+pub const CLOSE_REFUSED: &str = "a tab has unsaved changes or its Neovim waits on you";
+
+/// A live window as a command reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandWindow {
+    /// The window's ID.
+    pub id: WindowId,
+    /// Its tabs' IDs.
+    pub tabs: Vec<TabId>,
+}
+
+/// What a drained command acts on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// Open a window with one empty tab.
+    NewWindow,
+    /// Open an empty tab in this window.
+    NewTab(WindowId),
+    /// Close this window.
+    CloseWindow(WindowId),
+    /// Raise this window.
+    FocusWindow(WindowId),
+    /// Close this tab of this window.
+    CloseTab(WindowId, TabId),
+    /// Select this tab of this window, and raise the window when `focus_window` holds.
+    FocusTab {
+        /// The tab's window.
+        window: WindowId,
+        /// The tab.
+        tab: TabId,
+        /// Whether the window is raised too; `false` under `--no-focus-window`.
+        focus_window: bool,
+    },
+    /// An ID names no live window or tab: the command fails `not-found` with this message.
+    NotFound(String),
+}
+
+/// What `command` acts on, over the live `windows` and the `frontmost` one, the first of the
+/// stacking order.
+///
+/// `new-tab` without a window opens in the frontmost window, and with no live window opens a
+/// window, as `new-window` does. An ID no live window or tab holds is [`Target::NotFound`],
+/// whose message names it as core's `answer_query` does.
+#[must_use]
+pub fn target(
+    command: WindowCommand,
+    windows: &[CommandWindow],
+    frontmost: Option<WindowId>,
+) -> Target {
+    let live = |id: WindowId| windows.iter().any(|window| window.id == id);
+    let holding = |tab: TabId| {
+        windows
+            .iter()
+            .find(|window| window.tabs.contains(&tab))
+            .map(|window| window.id)
+    };
+    let no_window = |id: WindowId| Target::NotFound(format!("no window has ID {id}"));
+    let no_tab = |tab: TabId| Target::NotFound(format!("no tab has ID {tab}"));
+    match command {
+        WindowCommand::NewWindow => Target::NewWindow,
+        WindowCommand::NewTab { window: None } => {
+            frontmost.map_or(Target::NewWindow, Target::NewTab)
+        }
+        WindowCommand::NewTab { window: Some(id) } if live(id) => Target::NewTab(id),
+        WindowCommand::CloseWindow { window } if live(window) => Target::CloseWindow(window),
+        WindowCommand::FocusWindow { window } if live(window) => Target::FocusWindow(window),
+        WindowCommand::NewTab { window: Some(id) }
+        | WindowCommand::CloseWindow { window: id }
+        | WindowCommand::FocusWindow { window: id } => no_window(id),
+        WindowCommand::CloseTab { tab } => {
+            holding(tab).map_or_else(|| no_tab(tab), |window| Target::CloseTab(window, tab))
+        }
+        WindowCommand::FocusTab { tab, focus_window } => holding(tab).map_or_else(
+            || no_tab(tab),
+            |window| Target::FocusTab {
+                window,
+                tab,
+                focus_window,
+            },
+        ),
+    }
+}
+
+/// What a `close-tab` command answers once Close Tab has run on its tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseTabReply {
+    /// The tab closed: answer `done`.
+    Closed,
+    /// The tab's Neovim closes it through a drained `close_tab`: answer `done` once it has.
+    Closing,
+    /// The tab stays open: answer `refused`.
+    Refused,
+}
+
+/// What a `close-tab` command answers, given whether its tab is still `open` once Close Tab has
+/// run, and what the tab's Neovim answered Close Tab's ask, `None` when it was not asked.
+///
+/// A tab still open closes later only on [`CloseTabAnswer::Closing`]; on any other answer, or
+/// none, it stays open, as when its Neovim refused or waits on the user.
+#[must_use]
+pub fn close_tab_reply(open: bool, answer: Option<CloseTabAnswer>) -> CloseTabReply {
+    match (open, answer) {
+        (false, _) => CloseTabReply::Closed,
+        (true, Some(CloseTabAnswer::Closing)) => CloseTabReply::Closing,
+        (true, _) => CloseTabReply::Refused,
+    }
+}

@@ -107,6 +107,7 @@ use crate::terminal_picker::{self, TerminalPickersHandle};
 use crate::title::WINDOW_TITLE_FALLBACK;
 use crate::titlebar_background::TitlebarStyle;
 use crate::tree_view::{self, TreeHandle};
+use crate::window_command::CommandWindow;
 use crate::workspace;
 use crate::CellMetrics;
 
@@ -246,11 +247,20 @@ impl WindowHandle {
     /// Presents this window once it has painted its first frame, never earlier, so a raise
     /// that arrives while the restore's present chain runs cannot map a window out of the
     /// saved order ([`WindowHandle::show_after`]). As best-effort as [`WindowHandle::present`].
-    pub fn raise(&self) {
+    ///
+    /// With a `token`, the activation token of a request from the `wolf` command, it is set as
+    /// the window's startup ID just before the present, which hands the compositor the right
+    /// to focus the window that its launcher gave `wolf`
+    /// (`specs/cli-and-file-open.md#2-the-channel`).
+    pub fn raise(&self, token: Option<&str>) {
         let weak = Rc::downgrade(&self.inner);
+        let token = token.map(str::to_owned);
         self.when_painted(Box::new(move || {
             // Unmapped: the window is closing, which also runs what waits for a paint.
             if let Some(inner) = weak.upgrade().filter(|inner| inner.window.is_mapped()) {
+                if let Some(token) = &token {
+                    inner.window.set_startup_id(token);
+                }
                 inner.window.present();
             }
         }));
@@ -515,13 +525,65 @@ impl WindowHandle {
         self.present();
     }
 
-    /// Open Folder's focus, and a request's activation: selects `tab` and raises this window
-    /// ([`WindowHandle::raise`]). Answers the tab, `None` when no tab of this window is `tab`.
-    pub fn focus_tab(&self, tab: TabId) -> Option<TabHandle> {
+    /// Selects `tab` without raising this window. Answers the tab, `None` when no tab of this
+    /// window is `tab`.
+    pub fn select_tab(&self, tab: TabId) -> Option<TabHandle> {
         let entry = self.tab(tab)?;
         self.inner.tabs.select(&entry);
-        self.raise();
         Some(entry)
+    }
+
+    /// Open Folder's focus, a request's activation and `focus-tab`: selects `tab` and raises
+    /// this window with `token` ([`WindowHandle::raise`]). Answers the tab, `None` when no tab
+    /// of this window is `tab`.
+    pub fn focus_tab(&self, tab: TabId, token: Option<&str>) -> Option<TabHandle> {
+        let entry = self.select_tab(tab)?;
+        self.raise(token);
+        Some(entry)
+    }
+
+    /// Closes this window as Close Window does. GTK runs its `close-request` handler before
+    /// this returns, so the window is deregistered by then unless the close was refused. A
+    /// window not yet realized ignores it.
+    pub fn close(&self) {
+        self.inner.window.close();
+    }
+
+    /// Closes `tab` as Close Tab does ([`TabsHandle::close`]). No core borrow may be held
+    /// across this call.
+    pub fn close_tab(&self, tab: &TabHandle) {
+        self.inner.tabs.close(tab);
+    }
+
+    /// Opens an empty tab as New Tab does, selected. Answers it, or `None` when it did not
+    /// open.
+    pub fn new_tab(&self) -> Option<TabHandle> {
+        self.inner.shell.new_tab()
+    }
+
+    /// This window's tab whose ID is `id`, or `None` when it holds none.
+    #[must_use]
+    pub fn wolf_tab(&self, id: wolf_core::TabId) -> Option<TabHandle> {
+        self.inner
+            .tabs
+            .entries()
+            .into_iter()
+            .find(|entry| entry.wolf_tab_id() == id)
+    }
+
+    /// This window as a `wolf` command reads it: its ID and its tabs' IDs.
+    #[must_use]
+    pub fn command_window(&self) -> CommandWindow {
+        CommandWindow {
+            id: self.inner.wolf_window_id,
+            tabs: self
+                .inner
+                .tabs
+                .entries()
+                .iter()
+                .map(TabHandle::wolf_tab_id)
+                .collect(),
+        }
     }
 
     /// Open Folder's fill: replaces tab `tab` with the one tab `plan` plans, at its page
@@ -545,19 +607,24 @@ impl WindowHandle {
     /// tab `tab`: selects it, hides an empty tab's empty-state page while leaving the tab
     /// empty for the save, queues the file with its pane view
     /// ([`crate::pane_view::PaneHandle::open_file`]) with its `wolf --wait`, if any, wakes it,
-    /// and raises this window. `false` when this window holds no such tab, which drops `wait`
-    /// and so ends it with `1`.
-    pub fn open_file(&self, tab: TabId, file: PathBuf, wait: Option<OpenWait>) -> bool {
-        let Some(entry) = self.tab(tab) else {
+    /// and raises this window with `token`. `false` when this window holds no such tab, which
+    /// drops `wait` and so ends it with `1`.
+    pub fn open_file(
+        &self,
+        tab: TabId,
+        file: PathBuf,
+        wait: Option<OpenWait>,
+        token: Option<&str>,
+    ) -> bool {
+        let Some(entry) = self.select_tab(tab) else {
             return false;
         };
-        self.inner.tabs.select(&entry);
         if entry.is_empty() {
             entry.hide_empty_state();
         }
         entry.panes().open_file(file, wait);
         entry.wake();
-        self.raise();
+        self.raise(token);
         true
     }
 

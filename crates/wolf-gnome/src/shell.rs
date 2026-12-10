@@ -1951,7 +1951,9 @@ impl AppShell {
             UiAction::SaveBuffer => self.save_buffer(),
             UiAction::SaveBufferAs => self.save_buffer_as(),
             UiAction::NewUntitledBuffer => self.send_input(InputEvent::NewBuffer),
-            UiAction::NewTab => self.new_tab(),
+            UiAction::NewTab => {
+                self.new_tab();
+            }
             UiAction::NewWindow => self.new_window(),
             UiAction::ClosePane => self.pane_op(PaneOp::Close),
             UiAction::SplitHorizontal => self.pane_op(PaneOp::Split(SplitOrientation::Horizontal)),
@@ -2073,23 +2075,23 @@ impl AppShell {
     /// No liveness gate and no blocking call: it starts a new process and asks the
     /// selected Neovim nothing, so a wedged or dead selected tab does not stop the user
     /// opening another.
-    fn new_tab(&self) {
-        let Some(selected) = self.inner.tabs.selected() else {
-            return;
-        };
+    ///
+    /// Answers the new tab, or `None` when none opened.
+    pub(crate) fn new_tab(&self) -> Option<TabHandle> {
+        let selected = self.inner.tabs.selected()?;
         let shown = state_seam::sidebar_is_shown(selected.sidebar_shown(), selected.is_empty());
         let home = workspace::home_dir();
         let plans = state_seam::restore_plans(None, None, home.as_deref(), std::path::Path::is_dir);
         let Some(tab) = plans.first().and_then(|plan| plan.tabs.first()) else {
             stderr_line!("wolf-gnome: restore_plans returned no tab for a new tab; none opened");
-            return;
+            return None;
         };
         let parts = TabParts {
             new_tab_sidebar: Some(shown),
             ..window::tab_parts(tab)
         };
         // A refusal has already logged and toasted why; the window keeps its tabs as they were.
-        let _ = self.inner.tabs.open_tab(parts);
+        self.inner.tabs.open_tab(parts)
     }
 
     /// Reacts to a tab switch. It first records the window's sidebar page and search
@@ -2304,7 +2306,7 @@ impl AppShell {
             .tabs
             .selected()
             .map(|tab| (self.inner.window_id, tab.id()));
-        coordinator.open_folder(&app, current, path);
+        coordinator.open_folder(&app, current, path, None);
     }
 
     /// Shows the selected tab's recorded search fields in the window's panel, running

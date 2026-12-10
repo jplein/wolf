@@ -53,17 +53,17 @@ An `ID` is written in full, in the `8-4-4-4-12` form with hex digits in either c
 | `delete-session` | `--session`, `--force`             | no          | End the session                                                   |
 | `list-windows`   |                                    | yes         | Every window, frontmost first                                     |
 | `get-window`     | `--window`                         | yes         | Frontmost, focused, and its tabs with the active one marked       |
-| `new-window`     | `--session` or `--dir`             | macOS       | A window with one tab, empty or attached                          |
-| `close-window`   | `--window`                         | macOS       | Close Window                                                      |
-| `focus-window`   | `--window`                         | macOS       | Raise the window and make it active                               |
+| `new-window`     | `--session` or `--dir`             | yes         | A window with one tab, empty or attached                          |
+| `close-window`   | `--window`                         | yes         | Close Window                                                      |
+| `focus-window`   | `--window`                         | yes         | Raise the window and make it active                               |
 | `list-tabs`      | `--window`                         | yes         | Every tab, or one window's                                        |
 | `get-tab`        | `--tab`                            | yes         | Its session if it has one, its window, and whether it is active   |
-| `new-tab`        | `--window`, `--session` or `--dir` | macOS       | A tab in the named window, or else the most recently active one   |
-| `close-tab`      | `--tab`                            | macOS       | Close Tab                                                         |
-| `focus-tab`      | `--tab`, `--no-focus-window`       | macOS       | Select the tab and focus its window, unless told not to           |
+| `new-tab`        | `--window`, `--session` or `--dir` | yes         | A tab in the named window, or else the most recently active one   |
+| `close-tab`      | `--tab`                            | yes         | Close Tab                                                         |
+| `focus-tab`      | `--tab`, `--no-focus-window`       | yes         | Select the tab and focus its window, unless told not to           |
 | `open-file`      | `--file`, `--wait`                 | yes         | What `wolf [--wait] PATH` does                                    |
 
-A command that is not carried out checks its command line against §1, §2 and the rules below, then answers `not-implemented` (§5) without looking for Wolf, so it never launches it. So do `--session` and `--dir` on `new-window` and `new-tab`, which open an empty tab without either, as New Window and New Tab do. On Linux, Wolf answers `not-implemented` to a command carried out on macOS alone. The rest of this section is each command's contract.
+A command that is not carried out checks its command line against §1, §2 and the rules below, then answers `not-implemented` (§5) without looking for Wolf, so it never launches it. So do `--session` and `--dir` on `new-window` and `new-tab`, which open an empty tab without either, as New Window and New Tab do. The rest of this section is each command's contract.
 
 **Required flags.** `open-file` takes `--file`, and `new-session` `--dir`. `get-session` and `delete-session` take `--session`, which defaults to `WOLF_SESSION_ID` when that holds an `ID`. A command that acts on an existing window or tab names it, since nothing says which one is meant outside a Wolf terminal: `--window` is required on `get-window`, `close-window` and `focus-window`, and `--tab` on `get-tab`, `close-tab` and `focus-tab`. Nothing defaults to the frontmost window or tab, and `new-window` and `new-tab` take at most one of `--session` and `--dir`.
 
@@ -71,7 +71,7 @@ A command that is not carried out checks its command line against §1, §2 and t
 
 **Windows and tabs.** `list-windows` lists every window in Wolf's stacking order, frontmost first, and `list-tabs` every tab in that order of windows, each window's tabs in tab-bar order. A tab is active when it is its window's selected tab. A `--window` or `--tab` that names no window or tab of the running Wolf is `not-found` (§5), and so is every one `list-tabs` or a `get-` command is given while Wolf is not running.
 
-**What Wolf reports.** Wolf answers `list-` and `get-` from the windows and tabs it last recorded, which follow each change of a window, a tab or the stacking order within a moment. A `new-` or `close-` command answers once its window or tab has opened or closed, so a `list-` or `get-` command run after it reports the change. A `focus-` command answers once it has asked for focus, and `frontmost` and `focused` report it once it arrives.
+**What Wolf reports.** Wolf answers `list-` and `get-` from the windows and tabs it last recorded, which follow each change of a window, a tab or the stacking order within a moment. A `new-` or `close-` command answers once its window or tab has opened or closed, so a `list-` or `get-` command run after it reports the change, and a `new-` command whose tab cannot start fails with `refused` (§5). A `focus-` command answers once it has asked for focus, and `frontmost` and `focused` report it once it arrives.
 
 **Closing.** `close-window` and `close-tab` are Close Window and Close Tab, which [refuse](application-state.md#9-closing-a-window-and-quitting) while a tab they would close holds unsaved changes or its Neovim waits on the user. The command then fails with `refused` (§5), and the refusing tab is selected and its window raised, as when the user closes it.
 
@@ -81,7 +81,9 @@ A command that is not carried out checks its command line against §1, §2 and t
 
 **Saved sessions.** `list-sessions` also lists a session whose server is gone and whose saved state remains, with `running` false. Attaching to one cold-starts it under the same ID, and `delete-session` on one removes the saved state.
 
-**Frontmost and focused.** A window is frontmost when it is first in Wolf's own [stacking order](application-state.md#3-stacking-order-and-tab-recency), which makes it the active window, whatever application is in front. A window is focused when it holds the keyboard, so none is while another application is in front: on macOS while Wolf is the active application and one of the window's tabs is its main window, so a picker panel changes nothing, and on GNOME while its `GtkWindow` is active. `focus-window` and `focus-tab` ask for focus, which a Wayland compositor may decline: the command reports that it asked, and `focused` says whether focus arrived.
+**Frontmost and focused.** A window is frontmost when it is first in Wolf's own [stacking order](application-state.md#3-stacking-order-and-tab-recency), which makes it the active window, whatever application is in front. A window is focused when it holds the keyboard, so none is while another application is in front: on macOS while Wolf is the active application and one of the window's tabs is its main window, so a picker panel changes nothing, and on GNOME while its `GtkWindow` is active.
+
+**Asking for focus.** `focus-window` and `focus-tab` ask for focus, which a Wayland compositor may decline: the command reports that it asked, and `focused` says whether focus arrived. `wolf` passes on the `XDG_ACTIVATION_TOKEN` it was started with, which is how a launcher hands over the right to take focus, and on GNOME Wolf asks for focus with it ([cli-and-file-open.md §2](cli-and-file-open.md#2-the-channel)).
 
 ## 4. Output
 
@@ -116,7 +118,7 @@ A run exits `0` on success and after help. It exits `1` when a wait ends any way
 | `not-implemented` | `2`         | The command is not carried out (§3), or Wolf's listener does not carry out the request                                                         |
 | `unreachable`     | `2`         | Wolf cannot be reached: nothing listens and it cannot be launched, its socket path is too long, or it does not answer as the channel specifies |
 | `not-found`       | `1`         | An `ID` names no window or tab of Wolf's (§3)                                                                                                  |
-| `refused`         | `1`         | Close Window or Close Tab refused the close (§3)                                                                                               |
+| `refused`         | `1`         | Close Window or Close Tab refused the close, or a `new-` command's tab could not start (§3)                                                    |
 | `bad-request`     | `2`         | Wolf refused the request under the channel's rules                                                                                             |
 | `wait-failed`     | `1`         | A wait ended any way but its buffer closing ([§6](cli-and-file-open.md#6-waiting))                                                             |
 

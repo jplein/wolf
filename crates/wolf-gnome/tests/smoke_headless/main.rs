@@ -206,6 +206,7 @@ mod terminal_terminfo;
 mod titlebar;
 mod titlebar_tabs;
 mod tree_reveal;
+mod window_commands;
 mod zoom_pane;
 
 use scrub_lists::{PACKAGED_SCRUB_ALWAYS, PACKAGED_SCRUB_FONT_STACK, PACKAGED_SCRUB_GTK_RUNTIME};
@@ -2092,6 +2093,8 @@ macro_rules! exit_bands {
 exit_bands! {
     /// The exit codes `new_tab::NEW_TAB_BODY` adds to [`POINTER_PREAMBLE`]'s.
     NT_EXITS = 21..=28;
+    /// The exit codes of `window_commands::WC_SCENARIO`, past its 11 and 40.
+    WC_EXITS = 33..=39;
     /// The exit codes of `editor::OV_SCENARIO`, past its 11 and 40 and `quit_app`'s 241 and 242.
     OV_EXITS = 61..=63;
     /// The exit codes of `editor::SAVEPIN_SCENARIO`, past its 11 and 40.
@@ -2696,6 +2699,9 @@ fn smoke_gtk_config_dirs(runtime: &Path) -> PathBuf {
 /// * `WOLF_TAB_ID` is REMOVED: a suite run from a Wolf terminal inherits that tab's ID,
 ///   and a `wolf` command a scenario runs would then name a tab of the developer's app,
 ///   which the app under `cage` treats as stale only by luck of never holding it.
+/// * `XDG_ACTIVATION_TOKEN` is REMOVED: a suite run from a desktop terminal may inherit
+///   one, which the app would hand the cage with its first window and every `wolf`
+///   command would send, so a scenario sets one only where it means to.
 /// * `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` and `DISPLAY` are REMOVED: each names the
 ///   developer's own display. libwayland prefers `WAYLAND_SOCKET` over the
 ///   `WAYLAND_DISPLAY` cage sets for its child, wlroots picks a nested backend from
@@ -2846,6 +2852,8 @@ fn cage_command(scenario: &str, cwd: &Path, runtime: &CageRuntime<'_>) -> Comman
         .env_remove("DISPLAY")
         // A suite run from a Wolf terminal would hand every `wolf` in a scenario its tab.
         .env_remove("WOLF_TAB_ID")
+        // A desktop terminal's token, which the app and every `wolf` in a scenario would pass on.
+        .env_remove("XDG_ACTIVATION_TOKEN")
         .stdout(log)
         .stderr(log_err);
     cmd

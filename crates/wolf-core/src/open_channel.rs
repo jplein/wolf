@@ -49,6 +49,10 @@ pub const OPEN_REQUEST_MAX: u64 = 64 * 1024;
 /// The `command` of the request [`OpenClient::send`] writes and the listener carries out.
 const OPEN_FILE_COMMAND: &str = "open-file";
 
+/// The key of the activation token a request line carries
+/// (`specs/cli-and-file-open.md#2-the-channel`).
+pub const ACTIVATION_TOKEN_KEY: &str = "activation_token";
+
 /// How often [`OpenClient::connect_or_launch`] retries while a launched app starts.
 const LAUNCH_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -394,6 +398,7 @@ fn not_implemented(command: &str) -> OpenReply {
 /// The command's end of one connection.
 pub struct OpenClient {
     reader: BufReader<UnixStream>,
+    activation_token: Option<String>,
 }
 
 impl OpenClient {
@@ -404,6 +409,7 @@ impl OpenClient {
         match UnixStream::connect(&path) {
             Ok(stream) => Ok(OpenClient {
                 reader: BufReader::new(stream),
+                activation_token: None,
             }),
             Err(e)
                 if matches!(
@@ -445,16 +451,18 @@ impl OpenClient {
         }
     }
 
+    /// Has every request line sent from now on carry `token` as its activation token, or none
+    /// when `token` is `None` (`specs/cli-and-file-open.md#2-the-channel`).
+    pub fn set_activation_token(&mut self, token: Option<String>) {
+        self.activation_token = token;
+    }
+
     /// Sends `request` as one `open-file` request line.
     pub fn send(&mut self, request: &OpenRequest) -> Result<(), OpenChannelError> {
-        let line = OpenFileLine {
+        self.send_line(&OpenFileLine {
             command: OPEN_FILE_COMMAND,
             request,
-        };
-        let mut line = serde_json::to_vec(&line).map_err(io::Error::other)?;
-        line.push(b'\n');
-        self.reader.get_mut().write_all(&line)?;
-        Ok(())
+        })
     }
 
     /// Sends `query` as one request line.
@@ -468,7 +476,11 @@ impl OpenClient {
     }
 
     fn send_line(&mut self, value: &impl Serialize) -> Result<(), OpenChannelError> {
-        let mut line = serde_json::to_vec(value).map_err(io::Error::other)?;
+        let mut value = serde_json::to_value(value).map_err(io::Error::other)?;
+        if let (Some(token), Some(object)) = (&self.activation_token, value.as_object_mut()) {
+            object.insert(ACTIVATION_TOKEN_KEY.to_owned(), token.clone().into());
+        }
+        let mut line = serde_json::to_vec(&value).map_err(io::Error::other)?;
         line.push(b'\n');
         self.reader.get_mut().write_all(&line)?;
         Ok(())
@@ -577,6 +589,9 @@ pub struct TakenRequest {
     pub request: OpenRequest,
     /// The connection to answer when the wait ends; `None` for a request that does not wait.
     pub wait: Option<OpenWait>,
+    /// The activation token the request line carried, for the front-end to ask for focus with
+    /// (`specs/cli-and-file-open.md#2-the-channel`).
+    pub activation_token: Option<String>,
 }
 
 /// The app's end of a `new-`, `close-` or `focus-` command, which the front-end answers once
@@ -587,6 +602,9 @@ pub struct TakenRequest {
 pub struct TakenCommand {
     /// The command as `wolf` sent it.
     pub command: WindowCommand,
+    /// The activation token the request line carried, for the front-end to ask for focus with
+    /// (`specs/cli-and-file-open.md#2-the-channel`).
+    pub activation_token: Option<String>,
     reply: Option<UnixStream>,
 }
 
@@ -625,6 +643,7 @@ impl std::fmt::Debug for TakenCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TakenCommand")
             .field("command", &self.command)
+            .field("activation_token", &self.activation_token)
             .field("answered", &self.reply.is_none())
             .finish()
     }
@@ -929,7 +948,7 @@ fn serve(mut stream: UnixStream, shared: &Shared) {
         return;
     }
     match read_request(&stream) {
-        Ok(Read::Open(request)) if request.wait => {
+        Ok((Read::Open(request), activation_token)) if request.wait => {
             write_reply(&mut stream, &OpenReply::Taken);
             let wait = OpenWait {
                 stream: Some(stream),
@@ -939,20 +958,22 @@ fn serve(mut stream: UnixStream, shared: &Shared) {
                 Queued::Open(TakenRequest {
                     request,
                     wait: Some(wait),
+                    activation_token,
                 }),
             );
         }
-        Ok(Read::Open(request)) => {
+        Ok((Read::Open(request), activation_token)) => {
             push(
                 shared,
                 Queued::Open(TakenRequest {
                     request,
                     wait: None,
+                    activation_token,
                 }),
             );
             write_reply(&mut stream, &OpenReply::Taken);
         }
-        Ok(Read::Query(query)) => {
+        Ok((Read::Query(query), _)) => {
             let store = shared.windows.lock().clone();
             let reply = match store {
                 Some(store) => answer_query(&store.open_windows(), query),
@@ -960,11 +981,16 @@ fn serve(mut stream: UnixStream, shared: &Shared) {
             };
             write_reply(&mut stream, &reply);
         }
-        Ok(Read::Command(command)) => {
+        Ok((Read::Command(command), activation_token)) => {
             if shared.commands.load(Ordering::Acquire) {
                 write_reply(&mut stream, &OpenReply::Taken);
                 let reply = Some(stream);
-                push(shared, Queued::Command(TakenCommand { command, reply }));
+                let taken = TakenCommand {
+                    command,
+                    activation_token,
+                    reply,
+                };
+                push(shared, Queued::Command(taken));
             } else {
                 write_reply(&mut stream, &not_implemented(command.name()));
             }
@@ -994,8 +1020,9 @@ enum Read {
     Command(WindowCommand),
 }
 
-/// The request `stream` sends, or the error it is answered with.
-fn read_request(stream: &UnixStream) -> Result<Read, OpenReply> {
+/// The request `stream` sends, with the activation token it carries, or the error it is answered
+/// with.
+fn read_request(stream: &UnixStream) -> Result<(Read, Option<String>), OpenReply> {
     let bad = |message: String| OpenReply::Error {
         code: ErrorCode::BadRequest,
         message,
@@ -1018,16 +1045,20 @@ fn read_request(stream: &UnixStream) -> Result<Read, OpenReply> {
     let object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_slice(&line).map_err(|e| bad(format!("malformed request: {e}")))?;
     let object = serde_json::Value::Object(object);
+    let token = object
+        .get(ACTIVATION_TOKEN_KEY)
+        .and_then(serde_json::Value::as_str);
+    let token = token.map(str::to_owned);
     match object.get("command").and_then(serde_json::Value::as_str) {
         Some(OPEN_FILE_COMMAND) => {}
         Some(name) if QUERY_NAMES.contains(&name) => {
             return serde_json::from_value(object)
-                .map(Read::Query)
+                .map(|query| (Read::Query(query), token))
                 .map_err(|e| bad(format!("malformed request: {e}")));
         }
         Some(name) if COMMAND_NAMES.contains(&name) => {
             return serde_json::from_value(object)
-                .map(Read::Command)
+                .map(|command| (Read::Command(command), token))
                 .map_err(|e| bad(format!("malformed request: {e}")));
         }
         Some(command) => return Err(not_implemented(command)),
@@ -1045,5 +1076,5 @@ fn read_request(stream: &UnixStream) -> Result<Read, OpenReply> {
     if request.wait && !matches!(request.target(), OpenTarget::File(_)) {
         return Err(bad("--wait needs a file".to_owned()));
     }
-    Ok(Read::Open(request))
+    Ok((Read::Open(request), token))
 }

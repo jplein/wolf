@@ -13,8 +13,8 @@
 //! `WOLF_TEST_WOLF_BIN`. Each test works in its own case directory under one kept, canonical
 //! base the binary changes into once ([`env`]): socket paths are named relative to it, because
 //! no absolute one under Bazel's `TMPDIR` fits 103 bytes. Each `wolf` runs in its case's `work`
-//! directory with `WOLF_STATE_DIR=../s`, relative too, and with no `WOLF_TAB_ID` or
-//! `WOLF_SESSION_ID` unless a test sets one.
+//! directory with `WOLF_STATE_DIR=../s`, relative too, and with no `WOLF_TAB_ID`,
+//! `WOLF_SESSION_ID` or `XDG_ACTIVATION_TOKEN` unless a test sets one.
 //!
 //! Every test runs a copy of the binary at `bin/wolf` in the base, never the build's own: on
 //! Linux the command starts the `wolf-gnome` beside it when nothing listens, and Cargo builds
@@ -65,6 +65,9 @@ const STATE_FROM_WORK: &str = "../s";
 
 /// The variable `get-session` and `delete-session` take an absent `--session` from.
 const SESSION_ENV: &str = "WOLF_SESSION_ID";
+
+/// The variable a launcher hands `wolf` its activation token in.
+const ACTIVATION_TOKEN_ENV: &str = "XDG_ACTIVATION_TOKEN";
 
 /// The bytes a 103-byte socket path leaves for its state dir.
 const DIR_AT_LIMIT: usize = 103 - 1 - wolf_core::OPEN_SOCKET_NAME.len();
@@ -148,15 +151,16 @@ impl Case {
             .expect("failed to bind the raw listener")
     }
 
-    /// `wolf args` in `work` with the case's state dir, and no `WOLF_TAB_ID` or
-    /// `WOLF_SESSION_ID`.
+    /// `wolf args` in `work` with the case's state dir, and no `WOLF_TAB_ID`, `WOLF_SESSION_ID`
+    /// or `XDG_ACTIVATION_TOKEN`.
     fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(&env().bin);
         cmd.args(args)
             .current_dir(&self.work)
             .env("WOLF_STATE_DIR", STATE_FROM_WORK)
             .env_remove("WOLF_TAB_ID")
-            .env_remove(SESSION_ENV);
+            .env_remove(SESSION_ENV)
+            .env_remove(ACTIVATION_TOKEN_ENV);
         cmd
     }
 
@@ -258,50 +262,63 @@ fn assert_no_connection(listener: &UnixListener, what: &str) {
 /// closes. Returns the request, or `None` when nobody connected within [`SERVE_WAIT`].
 fn serve_once(listener: UnixListener, replies: Vec<OpenReply>) -> JoinHandle<Option<OpenRequest>> {
     thread::spawn(move || {
-        listener
-            .set_nonblocking(true)
-            .expect("set_nonblocking failed");
-        let deadline = Instant::now() + SERVE_WAIT;
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(_) => return None,
-            }
-        };
-        // An accepted socket inherits the listener's O_NONBLOCK on macOS.
-        stream
-            .set_nonblocking(false)
-            .expect("set_nonblocking failed");
-        stream
-            .set_read_timeout(Some(SERVE_WAIT))
-            .expect("set_read_timeout failed");
-        let mut line = String::new();
-        BufReader::new(&stream)
-            .read_line(&mut line)
-            .expect("reading the request line failed");
-        let value: Value = serde_json::from_str(&line)
-            .unwrap_or_else(|e| panic!("wolf sent {line:?}, which is not JSON: {e}"));
+        let value = serve_line(&listener, replies)?;
         assert_eq!(
             value.get("command").and_then(Value::as_str),
             Some("open-file"),
-            "wolf must send an open-file request naming its command; it sent {line:?}, which a \
+            "wolf must send an open-file request naming its command; it sent {value}, which a \
              listener answers bad-request."
         );
-        let request: OpenRequest = serde_json::from_value(value)
-            .unwrap_or_else(|e| panic!("wolf sent {line:?}, which is not an OpenRequest: {e}"));
-        for reply in replies {
-            let text = serde_json::to_string(&reply).expect("an OpenReply serializes");
-            // wolf may already have hung up after a final reply.
-            let _ = stream.write_all(format!("{text}\n").as_bytes());
-        }
+        let request: OpenRequest = serde_json::from_value(value.clone())
+            .unwrap_or_else(|e| panic!("wolf sent {value}, which is not an OpenRequest: {e}"));
         Some(request)
     })
 }
 
-fn served(handle: JoinHandle<Option<OpenRequest>>, what: &str) -> OpenRequest {
+/// Serves one connection on `listener` as [`serve_once`] does, returning the request line as
+/// the JSON object `wolf` sent, every key it holds included.
+fn serve_object_once(listener: UnixListener, replies: Vec<OpenReply>) -> JoinHandle<Option<Value>> {
+    thread::spawn(move || serve_line(&listener, replies))
+}
+
+/// Accepts one connection on `listener`, reads its request line as JSON, writes `replies` as
+/// JSON lines and closes. `None` when nobody connected within [`SERVE_WAIT`].
+fn serve_line(listener: &UnixListener, replies: Vec<OpenReply>) -> Option<Value> {
+    listener
+        .set_nonblocking(true)
+        .expect("set_nonblocking failed");
+    let deadline = Instant::now() + SERVE_WAIT;
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
+    };
+    // An accepted socket inherits the listener's O_NONBLOCK on macOS.
+    stream
+        .set_nonblocking(false)
+        .expect("set_nonblocking failed");
+    stream
+        .set_read_timeout(Some(SERVE_WAIT))
+        .expect("set_read_timeout failed");
+    let mut line = String::new();
+    BufReader::new(&stream)
+        .read_line(&mut line)
+        .expect("reading the request line failed");
+    let value: Value = serde_json::from_str(&line)
+        .unwrap_or_else(|e| panic!("wolf sent {line:?}, which is not JSON: {e}"));
+    for reply in replies {
+        let text = serde_json::to_string(&reply).expect("an OpenReply serializes");
+        // wolf may already have hung up after a final reply.
+        let _ = stream.write_all(format!("{text}\n").as_bytes());
+    }
+    Some(value)
+}
+
+fn served<T>(handle: JoinHandle<Option<T>>, what: &str) -> T {
     match handle.join() {
         Ok(Some(request)) => request,
         Ok(None) => panic!("{what} never connected to the app."),
@@ -519,6 +536,7 @@ fn a_missing_listener_starts_the_wolf_gnome_beside_it() {
         .current_dir(&case.work)
         .env("WOLF_STATE_DIR", STATE_FROM_WORK)
         .env("WOLF_TAB_ID", id.to_string())
+        .env_remove(ACTIVATION_TOKEN_ENV)
         .env(LAUNCH_LOG_ENV, &log);
     let mut child = spawn_piped(cmd, what);
     let deadline = Instant::now() + RUN_WAIT;
@@ -1572,7 +1590,25 @@ fn carry_out(
     carry: Carry,
 ) -> (WindowCommand, Output) {
     let what = format!("wolf {args:?}");
-    let mut child = case.spawn(args);
+    let (carried, out) = carry_out_with(listener, case.command(args), &what, carry);
+    (carried.command, out)
+}
+
+/// What [`carry_out_with`] drained: the command and the activation token it came with.
+struct Carried {
+    command: WindowCommand,
+    activation_token: Option<String>,
+}
+
+/// [`carry_out`] for the `wolf` run `cmd` builds, `what` naming it, returning the activation
+/// token its command carried as well.
+fn carry_out_with(
+    listener: &OpenListener,
+    cmd: Command,
+    what: &str,
+    carry: Carry,
+) -> (Carried, Output) {
+    let mut child = spawn_piped(cmd, what);
     let deadline = Instant::now() + RUN_WAIT;
     let taken = loop {
         let mut drained = listener.drain_queued();
@@ -1591,7 +1627,7 @@ fn carry_out(
             }
         }
         if let Some(status) = child.try_wait().expect("try_wait failed") {
-            let out = wait_to_end(child, &what);
+            let out = wait_to_end(child, what);
             panic!(
                 "{what} exited {status} before its command was queued; 2 means it was refused, by \
                  the command or the listener. stdout:\n{}\nstderr:\n{}",
@@ -1605,13 +1641,17 @@ fn carry_out(
         }
         thread::sleep(Duration::from_millis(20));
     };
+    let carried = Carried {
+        command: taken.command,
+        activation_token: taken.activation_token.clone(),
+    };
     let command = taken.command;
     match carry {
         Carry::Done(window, tab) => taken.done(window, tab),
         Carry::Fail(code) => taken.fail(code, format!("the stand-in refuses {command:?}")),
         Carry::Drop => drop(taken),
     }
-    (command, wait_to_end(child, &what))
+    (carried, wait_to_end(child, what))
 }
 
 /// W1: `list-` and `get-` print the window state the app answers as JSON, each with exactly the
@@ -1771,6 +1811,7 @@ fn run_without_launch(case: &Case, wolf: &Path, log: &Path, args: &[&str]) -> Ou
         .current_dir(&case.work)
         .env("WOLF_STATE_DIR", STATE_FROM_WORK)
         .env_remove("WOLF_TAB_ID")
+        .env_remove(ACTIVATION_TOKEN_ENV)
         .env(LAUNCH_LOG_ENV, log);
     let mut child = spawn_piped(cmd, &what);
     let deadline = Instant::now() + RUN_WAIT;
@@ -1824,6 +1865,7 @@ fn only_new_commands_start_the_wolf_gnome_beside_it() {
         .current_dir(&case.work)
         .env("WOLF_STATE_DIR", STATE_FROM_WORK)
         .env_remove("WOLF_TAB_ID")
+        .env_remove(ACTIVATION_TOKEN_ENV)
         .env(LAUNCH_LOG_ENV, &log);
     let mut child = spawn_piped(cmd, what);
     let deadline = Instant::now() + RUN_WAIT;
@@ -1968,6 +2010,223 @@ fn new_close_and_focus_reach_the_front_end() {
         &out,
         "unreachable",
         &format!("wolf {args:?}, whose command the app dropped unanswered,"),
+    );
+}
+
+/// TK1: `wolf` sends the `XDG_ACTIVATION_TOKEN` it was started with on a window command and on
+/// an open request, and sends none when the variable is unset.
+#[test]
+fn wolf_passes_on_its_activation_token() {
+    let case = new_case();
+    let listener = case.listen();
+    listener.take_window_commands();
+    let token = format!("wolf-test-token-{}", TabId::random());
+    let w = WindowId::random();
+    let ws = w.to_string();
+    let args = ["focus-window", "-W", ws.as_str()];
+
+    let what = format!("wolf {args:?} with {ACTIVATION_TOKEN_ENV}={token}");
+    let mut cmd = case.command(&args);
+    cmd.env(ACTIVATION_TOKEN_ENV, &token);
+    let (carried, out) = carry_out_with(&listener, cmd, &what, Carry::Done(Some(w), None));
+    assert_exit(&out, 0, &what);
+    assert_eq!(
+        carried.command,
+        WindowCommand::FocusWindow { window: w },
+        "{what} must send focus-window naming its --window."
+    );
+    assert_eq!(
+        carried.activation_token.as_deref(),
+        Some(token.as_str()),
+        "{what} must hand the listener the token it was started with, {token:?}; the listener \
+         drained {:?}. None means wolf sent no activation_token, so the app has no token to raise \
+         its window with.",
+        carried.activation_token
+    );
+
+    let what = format!("wolf f.md with {ACTIVATION_TOKEN_ENV}={token}");
+    let mut cmd = case.command(&["f.md"]);
+    cmd.env(ACTIVATION_TOKEN_ENV, &token);
+    let out = run_to_end(cmd, &what);
+    assert_taken_exit(&out, &what);
+    let taken = listener.drain_taken();
+    let tokens: Vec<Option<&str>> = taken
+        .iter()
+        .map(|taken| taken.activation_token.as_deref())
+        .collect();
+    assert_eq!(
+        tokens,
+        vec![Some(token.as_str())],
+        "{what} must queue one open request carrying the token it was started with, {token:?}; \
+         the drain holds requests with the tokens {tokens:?}. [None] means the open request \
+         carries no token though the command does; [] that nothing was queued."
+    );
+
+    let what = format!("wolf {args:?} with no {ACTIVATION_TOKEN_ENV}");
+    let (carried, out) = carry_out_with(
+        &listener,
+        case.command(&args),
+        &what,
+        Carry::Done(Some(w), None),
+    );
+    assert_exit(&out, 0, &what);
+    assert_eq!(
+        carried.activation_token, None,
+        "{what} must send no token; the listener drained {:?}, which the command was not given.",
+        carried.activation_token
+    );
+}
+
+/// TK2: an `XDG_ACTIVATION_TOKEN` set to the empty string is as if unset: the request line holds
+/// no `activation_token` key, where a non-empty one puts the key there.
+#[test]
+fn an_empty_activation_token_is_not_sent() {
+    let rows: [(&str, Option<&str>); 2] = [
+        ("a non-empty token", Some("wolf-test-token")),
+        ("an empty token", None),
+    ];
+    for (what, expected) in rows {
+        let value = expected.unwrap_or_default();
+        let what = format!("wolf f.md with {what}, {ACTIVATION_TOKEN_ENV}={value:?},");
+        let case = new_case();
+        let server = serve_object_once(case.raw(), vec![OpenReply::Taken]);
+        let mut cmd = case.command(&["f.md"]);
+        cmd.env(ACTIVATION_TOKEN_ENV, value);
+        let out = run_to_end(cmd, &what);
+        let object = served(server, &what);
+        assert_taken_exit(&out, &what);
+        let sent = object.get("activation_token");
+        assert_eq!(
+            sent.and_then(Value::as_str),
+            expected,
+            "{what} must send activation_token {expected:?}, None meaning no such key; it sent \
+             {sent:?}, in the request {object}. Some(\"\") means an empty variable is passed on \
+             as a token."
+        );
+        assert!(
+            expected.is_some() || sent.is_none(),
+            "{what} must send no activation_token key at all; it sent {sent:?} in {object}."
+        );
+    }
+}
+
+/// A stand-in for the app that records where its stdout and its stderr lead, one line each,
+/// read through its own pid, since `/proc/self` inside `$(…)` names that substitution's pipe.
+#[cfg(target_os = "linux")]
+const FAKE_GNOME_STREAMS: &str = r#"#!/bin/sh
+out=$(readlink "/proc/$$/fd/1")
+err=$(readlink "/proc/$$/fd/2")
+printf '%s\n%s\n' "$out" "$err" >> "$WOLF_TEST_LAUNCH_LOG"
+"#;
+
+/// Runs `wolf f.md` with nothing listening and [`FAKE_GNOME_STREAMS`] beside a copy of it, its
+/// stdout and stderr given as `stdout` and `stderr`, finishing as
+/// [`a_missing_listener_starts_the_wolf_gnome_beside_it`] does. Returns the targets the launched
+/// stand-in read for its stdout and its stderr.
+#[cfg(target_os = "linux")]
+fn launched_streams(case: &Case, stdout: Stdio, stderr: Stdio, what: &str) -> (String, String) {
+    let case_dir = case.work.parent().expect("a case's work dir has a parent");
+    let wolf = copy_wolf(&env().bin, &case_dir.join("bin"));
+    write_executable(
+        &wolf.with_file_name("wolf-gnome"),
+        FAKE_GNOME_STREAMS.as_bytes(),
+    );
+    let log = case_dir.join("launch.log");
+    let mut cmd = Command::new(&wolf);
+    cmd.arg("f.md")
+        .current_dir(&case.work)
+        .env("WOLF_STATE_DIR", STATE_FROM_WORK)
+        .env_remove("WOLF_TAB_ID")
+        .env_remove(ACTIVATION_TOKEN_ENV)
+        .env(LAUNCH_LOG_ENV, &log)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr);
+    let mut child = cmd
+        .spawn()
+        .unwrap_or_else(|e| panic!("failed to spawn {what}: {e}"));
+    let deadline = Instant::now() + RUN_WAIT;
+    while !log.exists() {
+        if child.try_wait().expect("try_wait failed").is_some() {
+            let out = wait_to_end(child, what);
+            panic!(
+                "{what} exited {:?} without starting the wolf-gnome beside it.",
+                out.status
+            );
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("{what} started no wolf-gnome within {RUN_WAIT:?}.");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    // The launched app listens where the command connects, as the real one would.
+    let listener = case.listen();
+    let out = wait_to_end(child, what);
+    assert_taken_exit(&out, what);
+    assert_eq!(
+        listener.drain_requests().len(),
+        1,
+        "{what} must send its request to the listener bound after the launch."
+    );
+
+    let lines = {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let text = std::fs::read_to_string(&log).unwrap_or_default();
+            let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            if (text.ends_with('\n') && !lines.is_empty()) || Instant::now() >= deadline {
+                break lines;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let [out, err] = <[String; 2]>::try_from(lines).unwrap_or_else(|lines| {
+        panic!(
+            "the stand-in must have been started once, writing its stdout's and its stderr's \
+             targets; it wrote {lines:?}. More means {what} started it again on a retry."
+        )
+    });
+    (out, err)
+}
+
+/// LS1: the app the Linux `wolf` starts holds none of the command's pipes, so `$(wolf …)` ends
+/// when the command does, and keeps a regular file the command writes to.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_launched_app_holds_no_pipe_or_terminal_of_the_command() {
+    let what = "wolf f.md with its stdout and stderr piped and nothing listening";
+    let case = new_case();
+    let (out, err) = launched_streams(&case, Stdio::piped(), Stdio::piped(), what);
+    assert_eq!(
+        (out.as_str(), err.as_str()),
+        ("/dev/null", "/dev/null"),
+        "the app {what} starts must have its stdout and stderr on /dev/null; they lead to \
+         ({out:?}, {err:?}), as (stdout, stderr). A pipe:[…] means the app holds the command's \
+         pipe, so a script reading the command's output waits until the app quits."
+    );
+
+    let what = "wolf f.md with its stdout and stderr on two files and nothing listening";
+    let case = new_case();
+    let case_dir = case.work.parent().expect("a case's work dir has a parent");
+    let create = |name: &str| {
+        let path = case_dir.join(name);
+        let file = std::fs::File::create(&path)
+            .unwrap_or_else(|e| panic!("failed to create {}: {e}", path.display()));
+        let canonical = std::fs::canonicalize(&path)
+            .unwrap_or_else(|e| panic!("{} does not resolve: {e}", path.display()));
+        (file, canonical.to_string_lossy().into_owned())
+    };
+    let (out_file, out_path) = create("stdout.txt");
+    let (err_file, err_path) = create("stderr.txt");
+    let (out, err) = launched_streams(&case, out_file.into(), err_file.into(), what);
+    assert_eq!(
+        (out.as_str(), err.as_str()),
+        (out_path.as_str(), err_path.as_str()),
+        "the app {what} starts must inherit both files, as (stdout, stderr); they lead to \
+         ({out:?}, {err:?}). /dev/null means a file is nulled too, so the app's output is lost \
+         where nothing waits on it."
     );
 }
 
