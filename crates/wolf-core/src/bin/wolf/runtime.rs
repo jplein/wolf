@@ -85,14 +85,14 @@ pub fn resolve(exe: &Path) -> Result<Runtime, String> {
     })
 }
 
-/// The message for `var`, unset, whose default beside the binary in `bin_dir` is missing.
+/// The message for `var`, unset or empty, whose default beside the binary in `bin_dir` is missing.
 fn missing(var: &str, bin_dir: &Path) -> String {
     let relative = BESIDE
         .iter()
         .find(|(name, _)| *name == var)
         .map_or("", |(_, relative)| relative);
     format!(
-        "{var} is unset, and {} does not exist",
+        "{var} is unset or empty, and {} does not exist",
         bin_dir.join(relative).display()
     )
 }
