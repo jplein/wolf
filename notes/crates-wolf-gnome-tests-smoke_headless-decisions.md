@@ -38,6 +38,8 @@ A command MRU carrying `preview_in_other_pane` would put Preview in Another Pane
 
 `registry::socket_path` refuses a session socket path over `OPEN_SOCKET_PATH_MAX`, and `smoke_state_dir` sits under a parent no assertion bounds: under the Linux gate's `TMPDIR` a session socket there measured over the limit. `CageRuntime::fresh` asserts the runtime directory's length against `RUNTIME_DIR_MAX_BYTES`, which bounds a socket inside it, so a smoke of session servers keeps its state directory there.
 
+A `new-` command answers once its window has opened ([§3](../specs/wolf-command.md#3-commands)), not once its Neovim takes keys, and a key typed before the new window has the keyboard reaches the window that had it. A single typed attempt could then pass on the wrong Neovim or be lost, and a fixed sleep is the budget the launch rules keep out. So the readback names its Neovim, as `sc_type_until`'s `getcwd()` reads back the `--dir` session's directory, and is retried until it lands.
+
 A one-window app's Quit commits the tree its last window's close would, so a relaunch smoke may end its first run with `quit_app`.
 
 A smoke resizes the window only through the output because `cage` maximizes every parentless toplevel to the output, and injects no pointer event after a resize because every pixel model here holds at the launch size only.

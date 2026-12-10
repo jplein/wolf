@@ -74,7 +74,7 @@ What a capture may write is [§4](../../specs/application-state.md#4-saving)'s r
 - The views a restore saved seed the restored leaves only when they number the saved root's leaves, and never for a failed restore: a leaf Neovim could not make leaves the tree, and the views would shift onto the wrong panes.
 - The sidebar is written as the front-end hands it: macOS hands an empty query and GNOME omits one, which keeps each platform's saved sidebar as it is.
 
-The tab a core posts carries the ID `save_tab_to` posts it under, whatever ID its seed holds, so the window state's tab and its terminals' `WOLF_TAB_ID` name one tab even when the seed came from a project state, which saves no tab ID.
+The tab a core posts carries the ID `save_tab_to` posts it under, whatever ID its seed holds, so the window state keeps the tab under the ID its front-end knows it by even when the seed came from a project state, which saves no tab ID.
 
 **The front-end hands core what only it holds**: the folder flag, the sidebar, each preview's scroll and, on GNOME, a hold on a restored view. An unchanged folder flag or sidebar saves nothing, so a front-end hands both at every commit. The folder flag is set before the tab's first wake, since a capture without it would write an empty tab's Neovim's home directory as a folder, with that directory's project state.
 

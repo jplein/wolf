@@ -59,6 +59,8 @@ Session-c task 4's `registry::start_server` undoes the starter's launch record i
 
 Session-c task 5 attaches GNOME's tabs only when the `wolf` beside the app would find a captive `init.lua`, so a development build runs in process ([Modes](crates-wolf-gnome-src-decisions-sessions.md#modes)), and it pins `WOLF_IN_PROCESS=1` in the GNOME smokes' `cage_command`. When c7 removes the in-process mode, a development build needs a server `init.lua` of its own. Each GNOME smoke then also ends the servers it starts before it waits for `cage`, and needs a state directory that leaves a session socket within the socket path limit, as `sessions.rs` does both: `smoke_state_dir` under the gates' `TMPDIR` does not ([Launching](crates-wolf-gnome-tests-smoke_headless-decisions.md#launching)).
 
+Session-c task 6 gives a core a front-end runs in process the session its tab is saved under, as the ID its terminals carry ([why](crates-wolf-core-src-session-decisions.md#the-session-id-a-cores-terminals-carry)). `get-session` reports `unsaved` as a boolean or `null`, not a list of files, and `wolf` itself starts a saved session a `--session` names. `delete-session` on a session run in process deletes its row only until the store's next write, until c7 removes that mode ([Opening files](wolf-core/opening-files.md#the-session-commands-and-the-in-session-open)).
+
 ### D. Remote
 
 | Id  | Delivery                                                                                                               | Size   |

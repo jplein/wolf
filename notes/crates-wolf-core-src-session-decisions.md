@@ -82,6 +82,18 @@ By then the refused server has restored its session's saved row and started its 
 
 An attach encodes the session's whole fold state and published snapshot, and marks the session used. A listing identifies every server, so `identify` sends a hello of version `0`, which no server speaks: the server answers it on its mismatched-version path, which attaches nothing. A listing then costs each server one small answer, and leaves each socket's modification time alone.
 
+## Unattached connections
+
+The `wolf` command asks a session questions and opens files in it, and neither may change the session. An attach would make `wolf` the driver, veiling the tab of the user who typed the command, touch the socket, changing which session Open Folder picks next, and encode the whole fold state and snapshot for a client that reads none of it. So `Unattached` sends the hello of version `0` that [identifying](#identifying-attaches-nothing) sends, and the server answers `describe` and `open` on its mismatched-version path, as it answers `end`.
+
+`describe` and `open` are not frozen, so a server of another build may not know them, and one that does not closes the connection. `wolf` sends them only when the hello's answer names its own `PROTOCOL_VERSION`: otherwise a file goes to the application and `get-session` reports `unsaved` as unknown.
+
+## The session ID a core's terminals carry
+
+A terminal carries its session's ID rather than its tab's, because a shell outlives the tab that started it and a session can show in several tabs or none ([Saved state](session-implementation-plan.md#saved-state)). A server gives its core its own session's ID before it restores, so a terminal the restore starts carries it too. A client's `set_session_id` does nothing, since its terminals are its server's.
+
+A core a front-end runs in process has no server, and is given the session its tab is saved under, `AppStateStore::session_of`, minted and recorded when the tab has none. The GNOME smokes run in process, and `file_open.rs` and `tab_move.rs` route by the ID a terminal carries: with none in process, they would need attach mode, which the smokes take on in c7, when the in-process mode goes ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+
 ## Recency is the socket's modification time
 
 A directory's session is the one a client attached to last. The socket is already one file per live session, removed when the session ends, so its modification time keeps that order with no store and nothing to clean up. `utimes` sets a bound socket file's modification time on both platforms, as a probe on each worker measured for session-c task 2.
@@ -100,7 +112,7 @@ The server's thread carries every client's traffic, and a commit to the `wolf.sq
 
 The write holds the row and its directory's project state in one transaction, so the project state Open Folder reads is the tab a session wrote last, whether a server or a front-end's store wrote it ([Saved state](session-implementation-plan.md#saved-state)). A frame is a client's, and a server knows no window, so it keeps the frame the project state holds, and writes none when the row held none. `ProjectState.frame` is optional for that, and `project_state` keeps its version: a build that requires a frame reads a frameless row as no project state and opens a fresh tab there, where a new version would freeze the whole table for that build.
 
-A tab a front-end runs in process, as a tab of either under `WOLF_IN_PROCESS` is, has a row its store writes and no server, so `list_sessions` lists its session as saved while the app runs. The in-process mode goes in the deliveries' c7 ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+A tab a front-end runs in process, as a tab of either under `WOLF_IN_PROCESS` is, has a row its store writes and no server, so `list_sessions` lists its session as saved while the app runs, and `delete-session` deletes that row only until the store's next write. The in-process mode goes in the deliveries' c7 ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
 
 ## No cap on saved sessions
 

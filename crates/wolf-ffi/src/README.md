@@ -59,7 +59,9 @@ Core pushes a preview's body, and `FfiPreview.body_version` moves with each push
 
 ## The open channel
 
-`wolf_ffi_open_listen` binds core's listener and has it take the `new-`, `close-` and `focus-` commands, which `wolf_ffi_open_drain` drains with the open requests, in arrival order. Each `FfiOpenItem` is an open request or a command, which `command()`'s `mod window_command` discriminant tells apart. A command's item answers it once, through `answer`, `answer_not_found` or `answer_refused`, and an item dropped unanswered answers it `unreachable`.
+`wolf_ffi_open_listen` binds core's listener and has it take the `new-`, `close-` and `focus-` commands, which `wolf_ffi_open_drain` drains with the open requests, in arrival order. Each `FfiOpenItem` is an open request or a command, which `command()`'s `mod window_command` discriminant tells apart.
+
+An open request's `session_id()` is the `WOLF_SESSION_ID` its `wolf` ran with, and a `new-` command's `command_session()` and `command_dir()` are its `--session` and `--dir`. A command's item answers it once, through `answer`, which takes the session of the tab it opened, `answer_not_found` or `answer_refused`, and an item dropped unanswered answers it `unreachable`.
 
 `wolf_ffi_open_answer_windows` has the bound listener answer `list-` and `get-` from the shared app-state store, and `wolf_ffi_app_state_set_focused` records the focused window there, saving nothing. Attaching the store is a call of its own, so binding the listener opens no store ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-open-channel)).
 
@@ -76,5 +78,7 @@ A `WolfCoreHandle` drives a `HandleCore`: a `WolfCore` in process, from `wolf_ff
 `session_ended()` reads that the server announced the session's end, and `connection_lost()` that the connection dropped otherwise, so a front-end closes the tab on the first and reconnects on the second. `end_session` is the client's `end`, and `is_driver` and `take_driver` are [the driver](../../../specs/sessions.md#the-driver)'s.
 
 `assign_tab_id` on a detaching handle makes its tab name the session in the shared store, through `AppStateStore::serve_tab`, so the store writes neither that session's row nor its directory's project state, which the server writes. `wolf_ffi_app_state_serve_tab` does the same for a saved tab whose attach failed, and `wolf_ffi_app_state_tab_session` reads the session a tab's reference names.
+
+On a core in process, `assign_tab_id` gives the session the store holds for the tab, `AppStateStore::session_of`, as the ID its terminals carry, and `terminal_session_id` reads the ID a handle's terminals carry, an attached handle's being its server's session ([`WOLF_SESSION_ID`](../../../specs/cli-and-file-open.md#wolf_session_id)).
 
 The registry's free functions, `wolf_ffi_session_open`, `wolf_ffi_session_ensure`, `wolf_ffi_session_running` and `wolf_ffi_list_sessions`, block on sockets and on a server's start and touch no handle, so they may run off the main thread, and `wolf_ffi_list_sessions` should, since it waits on a wedged server.
