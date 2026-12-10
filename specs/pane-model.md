@@ -21,7 +21,7 @@ Both front-ends read the layout, and neither keeps a pane tree of its own.
 - **Split** and **Close** act on the active pane: a focus of its window is queued first, so they act on it even while Neovim's current window lags it. Neovim decides: a split arrives as a split intent, and a close as the window going.
 - **Resize** moves one divider of the tree, named by the split's child indices from the root and the divider's index, as [Sizes](#sizes) says.
 - **Resize Drawer** sets the drawer's share of the pane area's height, as [Sizes](#sizes) says.
-- **Focus** makes a pane active at once and moves Neovim to its window, as [Focus](#focus) says.
+- **Focus** makes a pane active at once, unzooming when the zoom hides it, and moves Neovim to its window, as [Focus](#focus) and [Zoom](#zoom) say.
 - **Toggle Zoom** and **Toggle Drawer** are [Zoom Pane](#zoom) and [Toggle Terminal](#the-drawer).
 - **Set Area** records the pane area's size in cells, which a resize keeps the smallest pane in.
 
@@ -62,6 +62,8 @@ Zoom Pane is pane-model state: nothing of it crosses to Neovim as an intent, an 
 Each of these unzooms: Zoom Pane again; the zoomed pane closing by any path, such as Close Pane, `:close` or its shell exiting; a pane joining the layout, through the drawer opening or any split, from the split commands, `<C-w>s` or `<C-w>v`, `:split` or `:vsplit`, or an other-pane command, which unzooms first and then splits; a focus move to another pane; Toggle Terminal; and a placed file. A hidden pane closing keeps the zoom. While zoomed, the other-pane commands treat the zoomed pane as the only pane and take their split path.
 
 A focus move to another pane, by the focus chords, a terminal pane's chords, or any path that moves Neovim's current window, such as `<C-w>w` or `:wincmd`, unzooms and focuses that pane. Its target is resolved from the zoomed pane in the unzoomed layout, as if the move had been made unzoomed, and a move with no target there keeps the zoom and the focus. Toggle Terminal unzooms and then opens the drawer, focuses it, or closes it as it would unzoomed. When the drawer is the zoomed pane, Toggle Terminal closes it, and the close unzooms as any zoomed pane's does.
+
+Focus of a pane the zoom hides, such as a click routed to it or a front-end's focus request, unzooms in the same published layout that makes that pane active, before Neovim moves. Neovim's move to the pane's window follows, as under [Focus](#focus). Focus of the zoomed pane keeps the zoom.
 
 A saved tab records the unzoomed layout and its zoomed pane, as [application-state.md](application-state.md) §2 and §5 define, and its restore re-zooms that pane, as [Restoring a saved tab](#restoring-a-saved-tab) says. The tab restores unzoomed when that pane is not restored: its file or preview source is gone, its leaf could not be made, or the restored pane has nothing to hide.
 

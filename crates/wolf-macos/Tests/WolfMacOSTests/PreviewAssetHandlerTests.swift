@@ -115,7 +115,8 @@ final class PreviewAssetHandlerTests: XCTestCase {
 
   // MARK: - M2: a symlink out of the root is refused
 
-  /// M2.
+  /// M2. The project holds a `.git` directory, so it is the preview's root: the directories
+  /// above `TEST_TMPDIR`, Bazel's exec root among them, can hold a `.git` of their own.
   func testTheAssetHandlerRefusesASymlinkOutOfTheRoot() {
     guard let fixture = PreviewViewFixture() else { return }
     defer { fixture.shutdown() }
@@ -126,10 +127,12 @@ final class PreviewAssetHandlerTests: XCTestCase {
     let secret = (outside as NSString).appendingPathComponent("secret.png")
     let link = (cwd as NSString).appendingPathComponent("link.png")
     guard write(imageBytes, secret) else { return }
+    let git = (cwd as NSString).appendingPathComponent(".git")
     do {
+      try FileManager.default.createDirectory(atPath: git, withIntermediateDirectories: false)
       try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: secret)
     } catch {
-      XCTFail("premise: could not link \(link) to \(secret): \(error)")
+      XCTFail("premise: could not make \(git) and link \(link) to \(secret): \(error)")
       return
     }
     guard let url = siblingURL(fixture, "link.png") else { return }

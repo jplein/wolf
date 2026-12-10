@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::link::{percent_decode, scheme_of};
 use super::PREVIEW_SCHEME;
+use crate::file_open::repository_root;
 
 /// The largest image core serves to a preview, in bytes: a larger file is answered as not found.
 pub const PREVIEW_ASSET_MAX_BYTES: u64 = 32 * 1024 * 1024;
@@ -46,27 +47,18 @@ pub fn asset_path_for(uri: &str) -> Option<PathBuf> {
 
 /// The directory a preview of `source` is served images from, in `source`'s own spelling.
 ///
-/// It is the nearest ancestor of `source`'s directory whose canonical path is the canonical
-/// `tab_cwd`, so a document anywhere in the tab's project reaches the project's images; else
-/// `source`'s own directory. `None` for a `source` that is not absolute, which then has no root
-/// and is served nothing. The spelling is `source`'s because the request path, taken from the
-/// page's base, is spelt the same way.
+/// It is `source`'s repository root, the nearest directory at or above `source`'s directory
+/// that holds a `.git`, a directory or a file, so a document anywhere in a repository reaches
+/// the repository's images; else `source`'s own directory. `None` for a `source` that is not
+/// absolute, which then has no root and is served nothing. The spelling is `source`'s because
+/// the request path, taken from the page's base, is spelt the same way.
 #[must_use]
-pub fn asset_root(source: &Path, tab_cwd: Option<&Path>) -> Option<PathBuf> {
+pub fn asset_root(source: &Path) -> Option<PathBuf> {
     if !source.is_absolute() {
         return None;
     }
     let dir = source.parent()?;
-    let cwd = tab_cwd.and_then(|cwd| std::fs::canonicalize(cwd).ok());
-    if let Some(cwd) = cwd {
-        let project = dir
-            .ancestors()
-            .find(|ancestor| std::fs::canonicalize(ancestor).is_ok_and(|c| c == cwd));
-        if let Some(project) = project {
-            return Some(project.to_path_buf());
-        }
-    }
-    Some(dir.to_path_buf())
+    Some(repository_root(dir).unwrap_or(dir).to_path_buf())
 }
 
 /// The MIME type core serves `path` as, from its extension, compared case-insensitively, or

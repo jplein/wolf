@@ -213,7 +213,7 @@ pub enum PaneOp {
     },
     /// Set the drawer's share of the pane area's height.
     ResizeDrawer(f64),
-    /// Make this pane active and move Neovim to its window.
+    /// Make this pane active, unzooming when the zoom hides it, and move Neovim to its window.
     Focus(PaneId),
     /// Zoom the active pane, or unzoom.
     ToggleZoom,
@@ -675,8 +675,8 @@ impl PaneModel {
         }
     }
 
-    /// Makes `pane` active at once, with a watched `FocusWin` of its window and a pending request,
-    /// then queues `then`.
+    /// Makes `pane` active at once, unzooming when the zoom hides it, with a watched `FocusWin` of
+    /// its window and a pending request, then queues `then`.
     fn focus_pane(
         &mut self,
         pane: PaneId,
@@ -694,6 +694,7 @@ impl PaneModel {
         let previous = self.active;
         self.pending
             .request(pane, win, view.active_win, previous, 0);
+        self.apply_zoom(ZoomEvent::FocusMove { target: Some(pane) });
         self.set_active(pane);
     }
 

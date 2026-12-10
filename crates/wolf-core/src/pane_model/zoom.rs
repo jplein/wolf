@@ -18,8 +18,8 @@ pub enum ZoomEvent {
     OpenFile,
     /// The panes changed, as after a close.
     PanesChanged,
-    /// A focus move, by chord or by Neovim's own window change, to `target` in the unzoomed
-    /// layout, or to no pane.
+    /// A focus move, by chord, by a focus request or by Neovim's own window change, to `target`
+    /// in the unzoomed layout, or to no pane.
     FocusMove {
         /// The pane the move lands on.
         target: Option<PaneId>,

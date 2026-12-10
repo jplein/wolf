@@ -1,6 +1,6 @@
 //! Integration tests of Zoom Pane in core's pane model against a real, hermetic Neovim: zoom,
 //! and every unzoom path `specs/pane-model.md#zoom` lists, by an operation, a typed command, a
-//! terminal pane's chord, Neovim's own focus move and a placed file.
+//! terminal pane's chord, Neovim's own focus move, a focus request and a placed file.
 //!
 //! Neovim's focus move also unzooms after most paths, so a path another rule also unzooms has a
 //! case only its own rule decides: Neovim left on a window no pane holds or back on the zoomed
@@ -124,6 +124,21 @@ fn wait_unzoomed(z: &Zoomed, path: &str) -> std::sync::Arc<PaneLayout> {
     )
 }
 
+/// Polls until the zoom is gone and `survivor` is the only leaf, naming `path` and what a timeout
+/// means. The zoom can go while the closed pane is still bound, so the poll waits for both.
+fn wait_closed_unzoomed(z: &Zoomed, path: &str, survivor: PaneId) -> std::sync::Arc<PaneLayout> {
+    poll_layout(
+        &z.core,
+        &z.waiter,
+        &format!(
+            "{path} to close the zoomed pane and unzoom, leaving {survivor} alone; a timeout with \
+             zoomed Some(..) means the pane area stays zoomed on a pane that closed, and one with \
+             other leaves that the close did not take the zoomed pane alone"
+        ),
+        |l| l.zoomed.is_none() && l.leaves() == vec![survivor],
+    )
+}
+
 /// Types `<C-w>` then `c` into Neovim.
 fn chord(core: &WolfCore, c: char) {
     core.send_input(ctrl(Key::Char('w')));
@@ -170,32 +185,17 @@ fn zoom_pane_zooms_the_active_pane_and_toggles_back() {
 fn closing_the_zoomed_pane_unzooms() {
     let z = zoomed_pair();
     z.core.pane_op(PaneOp::Close);
-    let layout = wait_unzoomed(&z, "Close Pane on the zoomed pane");
-    assert_eq!(
-        layout.leaves(),
-        vec![z.b],
-        "Close Pane must close the zoomed pane A alone"
-    );
+    wait_closed_unzoomed(&z, "Close Pane on the zoomed pane A", z.b);
     z.core.shutdown().expect("shutdown should be Ok");
 
     let z = zoomed_pair();
     ex_command(&z.core, "close");
-    let layout = wait_unzoomed(&z, "a typed :close in the zoomed pane");
-    assert_eq!(
-        layout.leaves(),
-        vec![z.b],
-        "a typed :close must close the zoomed pane A alone"
-    );
+    wait_closed_unzoomed(&z, "a typed :close in the zoomed pane A", z.b);
     z.core.shutdown().expect("shutdown should be Ok");
 
     let (z, session) = zoomed_terminal_pair();
     run_line(&z.core, session, "exit");
-    let layout = wait_unzoomed(&z, "the zoomed terminal pane's shell exiting");
-    assert_eq!(
-        layout.leaves(),
-        vec![z.a],
-        "the shell's exit must close the zoomed terminal pane B alone"
-    );
+    wait_closed_unzoomed(&z, "the zoomed terminal pane B's shell exiting", z.a);
     z.core.shutdown().expect("shutdown should be Ok");
 
     let (core, waiter, _cwd, layout) = start_panes();
@@ -231,12 +231,7 @@ fn closing_the_zoomed_pane_unzooms() {
              vim.api.nvim_win_close({a_win}, false)"
         ),
     );
-    let layout = wait_unzoomed(&z, "closing A's window from a float");
-    assert_eq!(
-        layout.leaves(),
-        vec![z.b],
-        "closing A's window from the float must close the zoomed pane A alone"
-    );
+    let layout = wait_closed_unzoomed(&z, "closing the zoomed pane A's window from a float", z.b);
     let current = z.core.read_snapshot().active_win;
     assert!(
         current.is_some_and(|w| layout.pane_for_win(w).is_none()),
@@ -479,6 +474,72 @@ fn toggle_terminal_unzooms_and_a_zoomed_drawer_closing_unzooms() {
         layout.leaves(),
         vec![z.a, z.b],
         "the tree must be as it was: {layout:?}"
+    );
+    z.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Z8: Focus of a pane the zoom hides unzooms in the layout it publishes, the first after the
+/// zoomed one, with that pane active before Neovim moves; Neovim's move to its window follows,
+/// and every layout until then keeps it active and unzoomed.
+#[test]
+fn focus_of_a_hidden_pane_unzooms_at_once() {
+    let z = zoomed_pair();
+    let b_win = pane_window(&z.core.pane_layout(), z.b);
+    let before = z.core.pane_layout();
+    assert_eq!(
+        (before.zoomed, before.active),
+        (Some(z.a), Some(z.a)),
+        "premise: A must be zoomed and active, with B hidden: {before:?}"
+    );
+    z.core.pane_op(PaneOp::Focus(z.b));
+    let after = z.core.pane_layout();
+    assert_eq!(
+        (after.version, after.zoomed, after.active),
+        (before.version + 1, None, Some(z.b)),
+        "Focus of B, which the zoom on A hides, must publish one layout, unzoomed with B active, \
+         not {after:?}: a zoom of Some(A) means B was published active while hidden"
+    );
+    let mut seen = Vec::new();
+    poll_until(
+        &z.waiter,
+        &format!(
+            "Neovim to move to B's window {b_win} after Focus of B; a timeout means Focus queued \
+             no move"
+        ),
+        || {
+            z.core.sync_panes();
+            let layout = z.core.pane_layout();
+            seen.push((layout.version, layout.zoomed, layout.active));
+            z.core.read_snapshot().active_win
+        },
+        |w| *w == Some(b_win),
+    );
+    assert!(
+        seen.iter()
+            .all(|&(_, zoomed, active)| zoomed.is_none() && active == Some(z.b)),
+        "every layout until Neovim reached B's window must keep B active and unzoomed, as \
+         (version, zoomed, active): {seen:?}"
+    );
+    z.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Z9: Focus of the zoomed pane keeps the zoom, as a click on it sends.
+#[test]
+fn focus_of_the_zoomed_pane_keeps_the_zoom() {
+    let z = zoomed_pair();
+    z.core.pane_op(PaneOp::Focus(z.a));
+    let at_once = z.core.pane_layout();
+    assert_eq!(
+        (at_once.zoomed, at_once.active),
+        (Some(z.a), Some(z.a)),
+        "Focus of the zoomed pane A must keep A zoomed and active, not {at_once:?}: a zoom of \
+         None means every Focus unzooms, a click on the zoomed pane's own included"
+    );
+    let layout = sync_settle(&z.core, &z.waiter, NEGATIVE_SETTLE);
+    assert_eq!(
+        (layout.zoomed, layout.active),
+        (Some(z.a), Some(z.a)),
+        "A must stay zoomed and active through the syncs after Focus of A, not {layout:?}"
     );
     z.core.shutdown().expect("shutdown should be Ok");
 }

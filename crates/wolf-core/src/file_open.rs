@@ -54,7 +54,7 @@ fn resolve_file(file: &Path) -> (PathBuf, PathBuf) {
 }
 
 /// The first ancestor-or-self of `dir` holding a `.git`, a directory or a file.
-fn repository_root(dir: &Path) -> Option<&Path> {
+pub(crate) fn repository_root(dir: &Path) -> Option<&Path> {
     dir.ancestors()
         .find(|dir| dir.join(".git").symlink_metadata().is_ok())
 }

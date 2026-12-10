@@ -435,7 +435,8 @@ impl WolfCoreHandle {
         guarded(Some(self), (), || self.pane_op(PaneOp::ResizeDrawer(share)))
     }
 
-    /// Makes pane `pane` active at once and moves Neovim to its window.
+    /// Makes pane `pane` active at once, unzooming when the zoom hides it, and moves Neovim to
+    /// its window.
     pub fn pane_focus(&self, pane: u64) {
         guarded(Some(self), (), || self.pane_op(PaneOp::Focus(pane)))
     }

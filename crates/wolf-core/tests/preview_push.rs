@@ -2,13 +2,17 @@
 //! each edit and each colour change; that it serves a preview's images from the preview's root
 //! alone; and that a Save As of the source repoints its preview at the new name.
 //!
-//! Each case starts a core in a project directory holding `doc.md`, `img.png` and `link.png`, a
-//! symlink to `secret.png` in a directory beside the project, opens `doc.md` and previews it in
-//! another pane, which leaves the source's window focused. A pushed body is read with
+//! Most cases start a core in a project directory holding `doc.md`, `img.png` and `link.png`, a
+//! symlink to `secret.png` in a directory beside the project ([`pushed`]). A3 and A4 start one in
+//! a working directory holding `above.png`, with `doc.md` beside `beside.png` in a repository's
+//! `docs/` or in a directory in no repository ([`layered`]). Each opens `doc.md` and previews it
+//! in another pane, which leaves the source's window focused. A pushed body is read with
 //! `poll_until`, since core renders it on its own runtime after the notification that made it due.
 //!
 //! ## Premises
 //!
+//! - No directory at or above the temp dir holds a `.git`, which A4 asserts, so its source is in
+//!   no repository.
 //! - `preview_in_other(0)` splits a pane for the preview and keeps the source's window active, so
 //!   a typed edit or `:saveas` acts on the source.
 //! - `:doautocmd ColorScheme` makes core drop its cached code highlights, which
@@ -24,12 +28,14 @@
 //! | P3 | [`a_colour_change_re_pushes_at_the_same_tick`] |
 //! | A1 | [`a_previews_image_is_served_and_a_symlink_out_is_not`] |
 //! | A2 | [`no_asset_is_served_for_a_window_with_no_preview`] |
+//! | A3 | [`images_are_served_from_the_repository_root`] |
+//! | A4 | [`a_source_in_no_repository_is_served_its_own_directory`] |
 //! | N1 | [`save_as_repoints_the_preview_at_the_new_name`] |
 
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::{ex_command, poll_until, start_core_at, FlushWaiter, FLUSH_TIMEOUT};
 use wolf_core::markdown::{preview_page, PreviewTheme};
@@ -45,13 +51,22 @@ const IMG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\ninside the project";
 /// The bytes of `secret.png`, outside it.
 const SECRET_BYTES: &[u8] = b"\x89PNG\r\n\x1a\noutside the project";
 
+/// The bytes of [`layered`]'s `beside.png`, in the previewed source's directory.
+const BESIDE_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nbeside the source";
+
+/// The bytes of [`layered`]'s `top.png`, at the repository's root above the source's directory.
+const TOP_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nat the repository root";
+
+/// The bytes of [`layered`]'s `above.png`, in the tab's working directory above the source.
+const ABOVE_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nin the working directory";
+
 /// A core previewing `doc.md` of a project in another pane.
 struct Pushed {
     core: WolfCore,
     waiter: FlushWaiter,
     /// Holds the project and the directory beside it.
     _dir: tempfile::TempDir,
-    /// The project directory, the tab's working directory.
+    /// The tab's working directory.
     proj: PathBuf,
     /// The source's buffer number.
     src: i64,
@@ -75,17 +90,61 @@ fn pushed() -> Pushed {
     fs::write(outside.join("secret.png"), SECRET_BYTES).expect("failed to write secret.png");
     std::os::unix::fs::symlink(outside.join("secret.png"), proj.join("link.png"))
         .expect("failed to link link.png");
+    let doc = proj.join("doc.md");
+    previewed(dir, proj, &doc)
+}
 
-    let (core, waiter) = start_core_at(proj.clone());
+/// Builds a working directory `work` holding `above.png`, and below it `doc.md` beside
+/// `beside.png`: in `repo/docs/`, where `repo` holds a `.git` directory and `top.png`, when
+/// `repository`, else in `loose/`. Starts a core in `work` and previews `doc.md` in another pane.
+fn layered(repository: bool) -> Pushed {
+    let dir = tempfile::tempdir().expect("failed to create the temp dir");
+    let work = fs::canonicalize(dir.path())
+        .expect("failed to canonicalize the temp dir")
+        .join("work");
+    let docs = if repository {
+        let repo = work.join("repo");
+        fs::create_dir_all(repo.join(".git")).expect("failed to create repo/.git");
+        fs::write(repo.join("top.png"), TOP_BYTES).expect("failed to write top.png");
+        repo.join("docs")
+    } else {
+        assert_in_no_repository(dir.path());
+        work.join("loose")
+    };
+    fs::create_dir_all(&docs).expect("failed to create the source's directory");
+    fs::write(work.join("above.png"), ABOVE_BYTES).expect("failed to write above.png");
+    fs::write(docs.join("doc.md"), DOC).expect("failed to write doc.md");
+    fs::write(docs.join("beside.png"), BESIDE_BYTES).expect("failed to write beside.png");
+    let doc = docs.join("doc.md");
+    previewed(dir, work, &doc)
+}
+
+/// Panics unless no directory at or above `dir` holds a `.git`, a directory or a file.
+fn assert_in_no_repository(dir: &Path) {
+    let repo = dir
+        .ancestors()
+        .find(|a| a.join(".git").symlink_metadata().is_ok());
+    assert!(
+        repo.is_none(),
+        "premise: no directory at or above the temp dir {} holds a .git, but {repo:?} does, so a \
+         source under it is in a repository; run with TMPDIR outside any repository",
+        dir.display()
+    );
+}
+
+/// Starts a core in `cwd`, opens `doc` and previews it in another pane. `dir` holds both.
+fn previewed(dir: tempfile::TempDir, cwd: PathBuf, doc: &Path) -> Pushed {
+    let (core, waiter) = start_core_at(cwd.clone());
     assert!(
         !core.list_buffers().is_empty(),
         "the startup barrier request (getbufinfo) failed: list_buffers() answered with an empty \
          list, so the seq baseline would not fence off late startup frames"
     );
     let baseline = core.read_snapshot().seq;
-    let doc = proj.join("doc.md");
-    core.send_input(InputEvent::Open { path: doc.clone() });
-    waiter.wait_for_open(&core, &doc, baseline, true, FLUSH_TIMEOUT);
+    core.send_input(InputEvent::Open {
+        path: doc.to_path_buf(),
+    });
+    waiter.wait_for_open(&core, doc, baseline, true, FLUSH_TIMEOUT);
 
     let src = core.preview_in_other(0);
     assert!(
@@ -116,7 +175,7 @@ fn pushed() -> Pushed {
         core,
         waiter,
         _dir: dir,
-        proj,
+        proj: cwd,
         src,
         preview_win,
         source_win,
@@ -165,12 +224,58 @@ fn wait_for_current_body(p: &Pushed) -> (u64, u64, String) {
 /// The URI the preview's page asks for `name`, a file beside the source, resolved against the
 /// page's base as a web view resolves a relative `src`.
 fn sibling_uri(p: &Pushed, name: &str) -> String {
+    uri_above(p, 0, name)
+}
+
+/// The URI the preview's page asks for `name` in the directory `up` levels above the source's,
+/// resolved against the page's base as a web view resolves a relative `src` with `up` leading
+/// `../`.
+fn uri_above(p: &Pushed, up: usize, name: &str) -> String {
     let base = base_uri_for(&p.source_path)
         .unwrap_or_else(|| panic!("premise: the source path {:?} is absolute", p.source_path));
-    let (dir, _) = base
-        .rsplit_once('/')
-        .unwrap_or_else(|| panic!("premise: the base {base:?} holds a `/`"));
+    let mut dir = base.as_str();
+    for _ in 0..=up {
+        dir = dir
+            .rsplit_once('/')
+            .unwrap_or_else(|| panic!("premise: the base {base:?} has {up} directories above it"))
+            .0;
+    }
     format!("{dir}/{name}")
+}
+
+/// Asserts that `uri` is served for the preview's window as `bytes` with `image/png`, and fails
+/// with `what`.
+fn assert_served(p: &Pushed, uri: &str, bytes: &[u8], what: &str) {
+    let asset = p.core.preview_asset(p.preview_win, uri);
+    assert!(
+        asset
+            .as_ref()
+            .is_some_and(|a| a.bytes == bytes && a.mime == "image/png"),
+        "{what}: {uri} must be served for the preview's window {} as its {} bytes with image/png, \
+         but preview_asset answered {}",
+        p.preview_win,
+        bytes.len(),
+        asset.as_ref().map_or_else(
+            || "None".to_owned(),
+            |a| format!("{} bytes with {}", a.bytes.len(), a.mime)
+        )
+    );
+}
+
+/// Asserts that `uri`, a file holding `bytes`, is not served for the preview's window, and fails
+/// with `what`.
+fn assert_refused(p: &Pushed, uri: &str, bytes: &[u8], what: &str) {
+    let served = p.core.preview_asset(p.preview_win, uri);
+    assert!(
+        served.is_none(),
+        "{what}: {uri} must not be served, but preview_asset answered {} bytes{}",
+        served.as_ref().map_or(0, |a| a.bytes.len()),
+        if served.as_ref().is_some_and(|a| a.bytes == bytes) {
+            ", the file's own"
+        } else {
+            ""
+        }
+    );
 }
 
 /// P1.
@@ -316,6 +421,54 @@ fn no_asset_is_served_for_a_window_with_no_preview() {
          preview_asset answered {} bytes",
         p.source_win,
         served.as_ref().map_or(0, |a| a.bytes.len())
+    );
+    p.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A3.
+#[test]
+fn images_are_served_from_the_repository_root() {
+    let p = layered(true);
+    assert_served(
+        &p,
+        &sibling_uri(&p, "beside.png"),
+        BESIDE_BYTES,
+        "beside.png is beside the source, in the repository's docs/",
+    );
+    assert_served(
+        &p,
+        &uri_above(&p, 1, "top.png"),
+        TOP_BYTES,
+        "top.png is at the repository's root, above the source's directory, and refused means \
+         the root is the source's directory",
+    );
+    assert_refused(
+        &p,
+        &uri_above(&p, 2, "above.png"),
+        ABOVE_BYTES,
+        "above.png is in the tab's working directory, above the repository's root, and served \
+         means the root reaches past the repository",
+    );
+    p.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A4.
+#[test]
+fn a_source_in_no_repository_is_served_its_own_directory() {
+    let p = layered(false);
+    assert_served(
+        &p,
+        &sibling_uri(&p, "beside.png"),
+        BESIDE_BYTES,
+        "beside.png is beside a source in no repository, and refused means such a source has no \
+         root",
+    );
+    assert_refused(
+        &p,
+        &uri_above(&p, 1, "above.png"),
+        ABOVE_BYTES,
+        "above.png is in the tab's working directory, above the source's, and served means the \
+         root of a source in no repository reaches past its own directory",
     );
     p.core.shutdown().expect("shutdown should be Ok");
 }

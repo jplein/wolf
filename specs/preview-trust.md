@@ -50,7 +50,7 @@ A link refused for its scheme, its host or a missing gesture says why in the mes
 
 A preview page's base is `wolf-preview://` followed by the percent-encoded absolute path of its source, with an empty authority, as `wolf-preview:///home/u/proj/alpha.md`. A relative link or image in the page resolves against it, so a previewed document reaches no `file://` URL through its base and has no `file:` origin. A source with no absolute path has no base.
 
-Each front-end registers a handler for the `wolf-preview` scheme on its preview web views, and the handler asks core for each request, as [`WolfCore::preview_asset`](../crates/wolf-core/src/api.rs) for the requesting preview window. Core serves a file only from the preview's root: the nearest ancestor of the source's directory that is the tab's working directory, else the source's directory. A source with no absolute path has no root and gets nothing. Core refuses:
+Each front-end registers a handler for the `wolf-preview` scheme on its preview web views, and the handler asks core for each request, as [`WolfCore::preview_asset`](../crates/wolf-core/src/api.rs) for the requesting preview window. Core serves a file only from the preview's root, the source's repository root: the nearest directory at or above the source's directory holding a `.git`, a directory or, in a linked worktree or a submodule, a file. A source in no repository has its own directory as its root, and a source with no absolute path has no root and gets nothing. Core refuses:
 
 - a request that is not a `wolf-preview` URI with an empty authority, or whose path is outside the root;
 - an absolute request path, once made relative to the root, and any `..` component;

@@ -885,17 +885,16 @@ impl WolfCore {
     /// in window `win` asked for, or `None` when the guard refuses it.
     ///
     /// Served only for a window showing a preview, from the root [`asset_root`] names for its
-    /// source and the tab's working directory, under [`resolve_asset`]'s guard, an image type of
-    /// at most [`PREVIEW_ASSET_MAX_BYTES`] (`specs/preview-trust.md#5-the-image-url-scheme`). Reads the file on the caller's thread
-    /// and reaches no Neovim.
+    /// source, under [`resolve_asset`]'s guard, an image type of at most
+    /// [`PREVIEW_ASSET_MAX_BYTES`] (`specs/preview-trust.md#5-the-image-url-scheme`). Reads the
+    /// file on the caller's thread and reaches no Neovim.
     #[must_use]
     pub fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset> {
-        let (source, tab_cwd) = {
+        let source = {
             let snap = self.snapshot.read();
-            let info = snap.previews.get(&win)?;
-            (info.source_path.clone(), snap.tab_cwd.clone())
+            snap.previews.get(&win)?.source_path.clone()
         };
-        let root = asset_root(&source, tab_cwd.as_deref())?;
+        let root = asset_root(&source)?;
         let path = asset_path_for(uri)?;
         let request = path.strip_prefix(&root).ok()?;
         let file = resolve_asset(&root, request)?;

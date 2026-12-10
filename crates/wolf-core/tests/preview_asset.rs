@@ -12,7 +12,7 @@
 //! | G3 | [`a_symlink_out_of_the_root_is_refused`] |
 //! | G4 | [`an_image_inside_the_root_resolves`] |
 //! | G5 | [`asset_paths_come_from_the_preview_scheme_alone`] |
-//! | G6 | [`the_root_is_the_working_directory_holding_the_source`] |
+//! | G6 | [`the_root_is_the_repository_holding_the_source`] |
 //! | G7 | [`only_image_types_are_served`] |
 
 use std::fs;
@@ -153,47 +153,82 @@ fn asset_paths_come_from_the_preview_scheme_alone() {
 
 /// G6.
 #[test]
-fn the_root_is_the_working_directory_holding_the_source() {
+fn the_root_is_the_repository_holding_the_source() {
     let dir = tempfile::tempdir().expect("failed to create the temp dir");
-    let proj = dir.path().join("proj");
-    let other = dir.path().join("other");
-    fs::create_dir_all(proj.join("docs")).expect("failed to create proj/docs");
-    fs::create_dir_all(&other).expect("failed to create other");
-    let inside = proj.join("docs/a.md");
-    let outside = other.join("b.md");
-    fs::write(&inside, "# A\n").expect("failed to write a.md");
-    fs::write(&outside, "# B\n").expect("failed to write b.md");
-    let cwd = canonical(&proj);
+    let above = dir
+        .path()
+        .ancestors()
+        .find(|a| a.join(".git").symlink_metadata().is_ok());
+    assert!(
+        above.is_none(),
+        "premise: no directory at or above the temp dir {} holds a .git, but {above:?} does; run \
+         with TMPDIR outside any repository",
+        dir.path().display()
+    );
+    let repo = dir.path().join("repo");
+    let sub = repo.join("sub");
+    let wt = dir.path().join("wt");
+    let loose = dir.path().join("loose");
+    for d in [
+        repo.join(".git"),
+        repo.join("docs"),
+        sub.join("deep"),
+        wt.join("docs"),
+        loose.clone(),
+    ] {
+        fs::create_dir_all(&d).unwrap_or_else(|e| panic!("failed to create {}: {e}", d.display()));
+    }
+    fs::write(sub.join(".git"), "gitdir: ../.git/modules/sub\n").expect("failed to write sub/.git");
+    fs::write(wt.join(".git"), "gitdir: /elsewhere/.git/worktrees/wt\n")
+        .expect("failed to write wt/.git");
 
-    let got = asset_root(&inside, Some(&cwd));
-    assert_eq!(
-        got,
-        Some(proj.clone()),
-        "a source below the working directory {} must be served from that directory, spelt as \
-         the source spells it, but asset_root answered {got:?}; the source's own directory means \
-         no ancestor was tried",
-        cwd.display()
-    );
-    let got = asset_root(&outside, Some(&cwd));
-    assert_eq!(
-        got,
-        Some(other.clone()),
-        "a source outside the working directory must be served from its own directory, but \
-         asset_root answered {got:?}"
-    );
-    let got = asset_root(&inside, None);
-    assert_eq!(
-        got,
-        Some(proj.join("docs")),
-        "with no working directory a source is served from its own directory, but asset_root \
-         answered {got:?}"
-    );
-    let got = asset_root(Path::new("rel.md"), Some(&cwd));
-    assert_eq!(
-        got, None,
-        "a relative source must have no root, so nothing is served for it, but asset_root \
-         answered {got:?}"
-    );
+    let cases = [
+        (
+            repo.join("docs/a.md"),
+            Some(repo.clone()),
+            "a source below a repository's root is served from that root, spelt as the source \
+             spells it; its own directory means no ancestor was tried",
+        ),
+        (
+            wt.join("docs/e.md"),
+            Some(wt.clone()),
+            "a .git file marks a root, as in a linked worktree; its own directory means only a \
+             .git directory counts",
+        ),
+        (
+            sub.join("b.md"),
+            Some(sub.clone()),
+            "a source in a submodule's root directory is served from the submodule, the nearest \
+             root at or above its directory; the superproject means its own directory was skipped \
+             or the farthest root won",
+        ),
+        (
+            sub.join("deep/c.md"),
+            Some(sub.clone()),
+            "a source below a submodule's root is served from the submodule, the nearest root; \
+             the superproject means the farthest root won or the .git file was not counted",
+        ),
+        (
+            loose.join("d.md"),
+            Some(loose.clone()),
+            "a source in no repository is served from its own directory; None means it has no \
+             root",
+        ),
+        (
+            PathBuf::from("rel.md"),
+            None,
+            "a relative source must have no root, so nothing is served for it",
+        ),
+    ];
+    for (source, want, why) in cases {
+        let got = asset_root(&source);
+        assert_eq!(
+            got,
+            want,
+            "{why}: asset_root({}) answered {got:?}",
+            source.display()
+        );
+    }
 }
 
 /// G7.
