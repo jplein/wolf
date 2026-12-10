@@ -81,7 +81,7 @@ The front-end reads liveness on each wake to drive its crash and stall overlay.
 
 Each `WolfCore` method that would wait on Neovim through `block_on_queued` or `block_on_rpc` takes one of these forms. A method whose answer the snapshot carries reads it, as `full_width_for_win` does. One on a hot path rides the ordered input channel and answers nothing, as `resize_grid` and `set_background` do. Every other one stays a request, made once per user action.
 
-The session plan's first class reads a replica of Neovim's state; until one exists, the snapshot is that replica.
+The first class reads the snapshot, which a session client reads from its replica ([Sessions](../../specs/sessions.md#the-client)).
 
 **Reads the snapshot: `window_cursor`.** It is the read a saved tab's capture makes at every pane focus change, through `sync_panes`, `pane_op` and `place_file`, so a focus change waits on nothing. The snapshot's viewport keeps each window's `win_viewport` cursor line, byte column and top line.
 

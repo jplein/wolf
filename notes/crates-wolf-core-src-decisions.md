@@ -2,7 +2,7 @@
 
 Last verified at commit `3fb021a297ae7f460cdb7d8247f805737617fb21`.
 
-The rationale behind the decisions of [`crates/wolf-core/src/README.md`](../crates/wolf-core/src/README.md). The crate root's are in [wolf-core's decisions](crates-wolf-core-decisions.md).
+The rationale behind the decisions of [`crates/wolf-core/src/README.md`](../crates/wolf-core/src/README.md). The crate root's are in [wolf-core's decisions](crates-wolf-core-decisions.md), and those of `session/` in [its own](crates-wolf-core-src-session-decisions.md).
 
 The parts under `notes/wolf-core/` hold the rest:
 
@@ -70,11 +70,11 @@ Both search sessions resolve their root from the tracked live working directory 
 
 ## The redraw handler's decode, fold and effects
 
-The fold is a pure function of the decoded event and its own state because the session plan's client replica is to run it over the same events ([the session protocol](session-implementation-plan.md#the-session-protocol)). An RPC, a lock or a clock inside it would tie the replica to a Neovim and a core it does not have.
+The fold is a pure function of the decoded event and its own state because a session client's replica runs it over the same events ([the redraw handler's records](crates-wolf-core-src-session-decisions.md#the-redraw-handlers-records)). An RPC, a lock or a clock inside it would tie the replica to a Neovim and a core it does not have.
 
 The fold's state holds the out-of-band facets as well as the redraw fields, so a replica holds them too, and whether a facet publishes is decided against the fold's own state, never by reading the published snapshot ([across a restart](wolf-core/threading.md#threading-and-locking)).
 
-Decode does the filesystem work, canonicalizing each path, so it runs beside Neovim, on the filesystem Neovim reads; how events reach a replica is the session work's to decide.
+Decode does the filesystem work, canonicalizing each path, so it runs beside Neovim, on the filesystem Neovim reads, and a session server sends a client every notification but `redraw` as core decoded it ([Editor events](../specs/sessions.md#editor-events)).
 
 The effects run after the publish, so each session, drawer and navigation-history lock is taken with the snapshot lock dropped, and no other lock ever nests in it ([the drawer's case](wolf-core/terminal-sessions.md#terminal-sessions)). The wake comes last, once everything the outcome names is done.
 

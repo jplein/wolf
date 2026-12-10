@@ -45,7 +45,7 @@ nix build .#wolf-gnome
 env -u FONTCONFIG_FILE ./result/bin/wolf-gnome
 ```
 
-`nix build` resolves `.` from the repository root, where an active direnv has exported the devShell's pinned `FONTCONFIG_FILE`. The wrapper sets that variable only as a default, so left exported it draws the GTK chrome from the pinned DejaVu stack rather than the desktop's UI font; scrubbing it lets the wrapper's fragment apply, as in an installed run.
+`nix build` resolves `.` from the repository root, where an active direnv has exported the devShell's pinned `FONTCONFIG_FILE`, which the run scrubs ([why](notes/flake.nix.md#wrapper-environment)).
 
 ### Building and testing
 
@@ -54,10 +54,11 @@ cargo build                                   # the whole workspace
 cargo test                                    # every crate
 cargo test -p wolf-core                       # one crate
 cargo run -p wolf-core --example grid_dump    # headless dump of the rendered grid
+cargo run --release --locked -p wolf-core --example local_hop  # keystroke to flush, in process and through a server
 nix develop --command cargo run -p wolf-gnome # the GTK application, unoptimized
 ```
 
-On macOS the same example runs as `bazel run //crates/wolf-core:grid_dump`, staged with the pinned nvim and `init.lua` like the real-nvim tests.
+On macOS the same examples run as `bazel run //crates/wolf-core:grid_dump` and `bazel run -c opt //crates/wolf-core:local_hop`, staged with the pinned nvim and `init.lua` like the real-nvim tests.
 
 These select cargo's default profiles — `dev` for a build or a run, `test` for a test target — and write into `target/debug`; [the optimized build](#the-optimized-build) is a separate command and a separate output directory.
 
@@ -180,7 +181,7 @@ After changing a crate's Cargo dependencies, regenerate the `crate_universe` loc
 CARGO_BAZEL_REPIN=1 bazel build //crates/wolf-core:wolf_core
 ```
 
-Commit the updated `Cargo.Bazel.lock`, and `MODULE.bazel.lock` when the repin moves it. Repin after a feature change too, not only after adding a crate: enabling a feature moves the Bazel lockfile even when no node joins the graph. A `rules_rust` bump needs the repin too, because the lock's checksum covers crate_universe's own version and its host cargo and rustc, which follow the `rules_rust` release.
+Commit the updated `Cargo.Bazel.lock`, and `MODULE.bazel.lock` when the repin moves it. Repin after a feature change or a new `[[example]]` entry too, not only after adding a crate: each moves the Bazel lockfile even when no node joins the graph. A `rules_rust` bump needs the repin too, because the lock's checksum covers crate_universe's own version and its host cargo and rustc, which follow the `rules_rust` release.
 
 ## Building the macOS app
 
@@ -331,7 +332,7 @@ A real-Neovim target runs at most `NVIM_TEST_THREADS` of its tests at once ([tes
 
 Targets tagged `manual` are excluded from wildcard expansion: the optimized `//crates/wolf-macos:WolfRelease` build with `:InstallWolf`, which is built on it, and the `//tools/lint` fix targets. A plain `bazel test //...` therefore never pulls in an opt rebuild or rewrites a file, while it does run every `//tools/lint` check. Run the `manual` targets explicitly.
 
-Tests run in the default configuration, not `-c opt`, and that is deliberate rather than an oversight. `bazel test -c opt //crates/wolf-macos:WolfKeyMapTests` fails to build, because `@testable import` requires `-enable-testing`, which rules_swift passes only in non-opt compilation modes. Test in the default configuration and ship the optimized build. `//crates/wolf-macos:bundle_layout_test` runs against `:Wolf` for a related reason: bundle layout is configuration-independent, so a release variant would add a full opt build to every sweep for no added coverage.
+Tests run in the default configuration, not `-c opt`, deliberately. `bazel test -c opt //crates/wolf-macos:WolfKeyMapTests` fails to build, because `@testable import` requires `-enable-testing`, which rules_swift passes only in non-opt compilation modes. Test in the default configuration and ship the optimized build. `//crates/wolf-macos:bundle_layout_test` runs against `:Wolf` for a related reason: bundle layout is configuration-independent, so a release variant would add a full opt build to every sweep for no added coverage.
 
 Bazel does not discover test files, or any other file. A new `tests/*.rs` runs only once it is wired into a target in the owning `BUILD.bazel`, and until then it is a silent macOS-only gap that `cargo test` hides. A Swift test file runs from the directory whose `*.swift` its target's `srcs` globs. A non-Rust asset a module `include_str!`s likewise needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
 

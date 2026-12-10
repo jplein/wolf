@@ -31,13 +31,14 @@ Every dependency here was chosen partly because it is GUI-free:
 | Ptys and processes | `libc` | `posix_openpt`, `grantpt`, `unlockpt`, `TIOCGPTPEER`, `TIOCPTYGNAME`, `pipe2` (from `libc` on Linux, from core's own declaration on macOS), `setsid`, `TIOCSCTTY`, `TIOCSWINSZ`, `TIOCGWINSZ`, signals, `getpwuid_r` and `proc_pidinfo`, hand-rolled in place of a pty crate |
 | Random window and tab IDs | `libc` | `getentropy`, in place of the `uuid` crate, which would add a dependency for 16 bytes and two masks |
 | The `wolf` command's channel | none | std Unix-domain sockets and `serde_json` |
+| The session protocol | `rmpv`, `serde_json` | Length-prefixed msgpack frames over std Unix streams. A typed body goes through `serde_json`'s value tree, so the protocol adds no crate ([why](crates-wolf-core-src-session-decisions.md#serde-through-serde_jsons-tree)) |
 | Content search | none | Shells out to a pinned `rg` subprocess located via `WOLF_RG_BIN` |
 
 The `wolf` command's channel and content search are the pattern to follow when adding a capability: prefer a subprocess or a hand-rolled implementation over a crate that might drag a toolkit in.
 
 ## Re-exports at the crate root
 
-`lib.rs` re-exports every public item at the crate root, so a consumer writes `wolf_core::Snapshot` and never needs to know which module owns a type. `app_state` is the exception, reached as `wolf_core::app_state::…`, because its `Cursor`, a saved pane's cursor, would collide with the root's `render::Cursor`.
+`lib.rs` re-exports every public item at the crate root, so a consumer writes `wolf_core::Snapshot` and never needs to know which module owns a type. `app_state` is the exception, reached as `wolf_core::app_state::…`, because its `Cursor`, a saved pane's cursor, would collide with the root's `render::Cursor`. `session` is the other: its names, such as `Hello`, `Call` and `Attach`, mean something only inside the protocol, so only the client, the server, their options and `SessionError` are re-exported.
 
 ## The wolf command lives in this crate
 

@@ -133,7 +133,7 @@ The wire is length-prefixed msgpack, so a Neovim notification passes through as 
 3. **Ordering.** Core's ordering rules span Neovim and the terminals: a terminal bind queued behind earlier opens, the `wolf_barrier` request, and the pump holding typing behind a stalled call ([threading and locking](wolf-core/threading.md#threading-and-locking)). They hold because one process orders both sides. A client talking to Neovim and to a server separately would put a network between the two halves.
 4. **One supervisor.** Liveness, crash detection and restart stay where they are, and a restart serves every client.
 
-The cost is one local socket hop in each direction and a second fold of each redraw batch. That should add well under a millisecond to a keystroke on one machine, but it is not measured. Spike 1 measures it, and a benchmark in the gates holds it. A remote session pays nothing extra, because the same single stream crosses ssh either way.
+The cost is one local socket hop in each direction and a second fold of each redraw batch. Spike 1, the `local_hop` example, measured it at commit `fadb191c11952ffcadeb513ae1cf76a08eafd55c` plus session-c task 1, optimized, as the difference of the median keystroke-to-flush times in process and through a server: 282 µs on macOS (11,861 and 12,142 µs) and 576 µs on Linux (11,224 and 11,801 µs), under a millisecond on both. c7 makes `local_hop` a gate. A remote session pays nothing extra, because the same single stream crosses ssh either way.
 
 If the measurement fails, the fallback is for clients to attach to Neovim's own socket for redraw and input while the server keeps the rest. That gives up reasons 1 to 3, each of which then needs its own mechanism.
 

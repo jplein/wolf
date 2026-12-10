@@ -1,6 +1,6 @@
 # wolf-core/src
 
-The modules of [`wolf-core`](../README.md): the captive Neovim, the input sent to it and the render state folded from it; the sessions a front-end reads by snapshot and wake; each tab's pane model; the state under `state_dir()`; the Markdown preview; and the `wolf` command's channel and placement. They draw nothing.
+The modules of [`wolf-core`](../README.md): the captive Neovim, the input sent to it and the render state folded from it; the sessions a front-end reads by snapshot and wake; the session protocol, its server and client, in [`session/`](session/README.md); each tab's pane model; the state under `state_dir()`; the Markdown preview; and the `wolf` command's channel and placement. They draw nothing.
 
 The rationale for the decisions below, and the present limitations, are in [the decisions of wolf-core's `src/`](../../../notes/crates-wolf-core-src-decisions.md) and its parts.
 
@@ -11,7 +11,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 ## The front-end surface
 
-- `WolfCore` (`api.rs`) is the FFI-shaped surface both front-ends share: plain structs, handles and one wake callback.
+- `CoreApi` (`core_api.rs`) is the FFI-shaped surface both front-ends drive: plain structs, handles and one wake callback. `WolfCore` (`api.rs`) satisfies it in process, and a `SessionClient` through a session server.
 - `WolfCore::start` ignores `SIGPIPE` and raises the soft `RLIMIT_NOFILE` for the whole process ([why](../../../notes/wolf-core/threading.md#liveness-and-restart), [why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
 - `Command`, `PaletteRowKind` and `Liveness` cross the FFI by discriminant, so each is append-only, but for a retired `Command` ([discriminants](../../wolf-ffi/src/README.md#discriminants)).
 - The `redraw` module's decode and fold types, `redraw::publish`, `LuaHelper`, `LuaNotification` and `LuaRequest` are public for the tests alone.
@@ -20,7 +20,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 ## Threads and locks
 
 - Each core owns a tokio runtime of `RUNTIME_WORKER_THREADS` workers, and nothing holds one for long: blocking work runs on its blocking pool, and long-lived work on threads of its own ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
-- The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops. A notification that leaves an out-of-band facet unchanged takes no write lock, advances no `generation` and wakes nothing.
+- The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops.
 - The nav-history mutex is never held with the snapshot lock.
 - A front-end's read guard held across a queued query can cost the query its budget while a toast shows.
 
@@ -85,7 +85,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 ## Pure modules
 
 - `rank`, `buffer_picker`, `palette`, `tree`, `search_tree`, `pane_status`, `nav_history`, `pane_model` and `saved_tab` do no IO, so they are tested headlessly.
-- One matcher, `rank.rs`'s, ranks the file pickers, the buffer picker and the palette, each projecting its candidates into `FileEntry`s, and the file pickers take its bounded form, `rank_matches_top_n`.
+- One matcher, `rank.rs`'s, ranks the file pickers, the buffer picker and the palette, and the file pickers take its bounded form, `rank_matches_top_n`.
 - A tree view reads the published `FileSearchState::tree`, never the free `children_of`.
 
 ## Preview
@@ -93,7 +93,6 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - `markdown.rs` purely renders a preview's body, and its page under a head built once. Its position markers are one contract ([why](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract)), and its head carries `PREVIEW_CSP` ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)) and the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)).
 - `highlight_cache.rs` keeps the latest render's code-block highlights by language and text until a `wolf_theme` or new default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
 - `preview.rs` pushes each previewed body, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). `preview/link.rs` classifies a clicked link for both front-ends ([why](../../../notes/wolf-core/preview.md#link-classification)), and `preview/asset.rs` guards a page's images.
-- A licence text's `provenance` names its archive and pinned sha256, so a bumped text is re-derived, never edited.
 
 ## Opening files from outside Wolf
 

@@ -1,6 +1,6 @@
 # wolf-test-support
 
-The real-`WolfCore` test harness shared by the integration tests of [`wolf-core`](../wolf-core/tests/README.md), [`wolf-ffi`](../wolf-ffi/tests/README.md) and [`wolf-gnome`](../wolf-gnome/tests/README.md). It resolves the pinned Neovim, the captive `init.lua` and Bazel runfiles, gives each core a temp cwd and the test binary a throwaway `WOLF_STATE_DIR`, builds `CoreConfig`s, waits on the wake channel, and opens and reads terminal sessions. It also holds the state-isolation guards' re-exec harness and the Lighthouse colour oracle, which reads a test's expected colours from the pinned `lighthouse.lua`.
+The real-`WolfCore` test harness shared by the integration tests of [`wolf-core`](../wolf-core/tests/README.md), [`wolf-ffi`](../wolf-ffi/tests/README.md) and [`wolf-gnome`](../wolf-gnome/tests/README.md). It resolves the pinned Neovim, the captive `init.lua` and Bazel runfiles, gives each core a temp cwd and the test binary a throwaway `WOLF_STATE_DIR`, builds `CoreConfig`s, starts a core in process or a client through a session server, waits on the wake channel, and opens and reads terminal sessions, its helpers taking any `CoreApi`. It also holds the state-isolation guards' re-exec harness and the Lighthouse colour oracle, which reads a test's expected colours from the pinned `lighthouse.lua`.
 
 Each consumer's `tests/common/mod.rs` re-exports what its tests use and keeps that crate's own helpers, which its tests README describes. The rules a test follows in using the harness are in [`src/README.md`](src/README.md).
 
