@@ -1,7 +1,8 @@
 //! Sessions: the session protocol, an in-process server endpoint, [`SessionServer`], the
 //! [`registry`] of the session servers' sockets, [`SessionDaemon`], which serves a session on its
-//! socket, the saved-state store, [`SessionStore`], and the client, [`SessionClient`], with its
-//! [`Replica`]. `specs/sessions.md` is the contract.
+//! socket, the saved-state store, [`SessionStore`], the listing of running and saved sessions,
+//! [`list_sessions`], and the client, [`SessionClient`], with its [`Replica`].
+//! `specs/sessions.md` is the contract.
 //!
 //! A server owns a [`WolfCore`](crate::WolfCore) on a thread of its own and serves it to any
 //! number of clients, each over a Unix stream it is handed. A [`SessionDaemon`] binds the
@@ -20,11 +21,11 @@ mod client;
 mod daemon;
 mod replica;
 mod server;
-mod store;
+pub(crate) mod store;
 
 use std::io;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use client::SessionClient;
@@ -99,8 +100,9 @@ pub struct ServerOptions {
     /// The session's ID.
     pub session: SessionId,
     /// The state directory whose `wolf.sqlite` holds the session's saved state: the server
-    /// restores the row of its ID at start, writes the tab as it changes, and deletes the row
-    /// when the session ends. `None` keeps no saved state.
+    /// restores the row of its ID at start, writes the tab as it changes, with its directory's
+    /// project state beside the row, and deletes the row when the session ends. `None` keeps no
+    /// saved state.
     pub state: Option<PathBuf>,
     /// The socket whose modification time the server sets as each client attaches, by which the
     /// [`registry`] finds a directory's most recently used session.
@@ -122,6 +124,44 @@ impl Default for ServerOptions {
             panic_on: None,
         }
     }
+}
+
+/// One session [`list_sessions`] lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionListing {
+    /// The session's ID.
+    pub id: SessionId,
+    /// The session's directory.
+    pub dir: String,
+    /// Whether a server runs the session; `false` for a saved session.
+    pub running: bool,
+}
+
+/// Every session of `state_dir`: those a server runs, as [`registry::list`] finds them, then the
+/// saved ones, a `session_state` row no listed server runs, most recently saved first. The
+/// session of a tab a front-end runs in process lists as saved, since its store writes its row.
+#[must_use]
+pub fn list_sessions(state_dir: &Path) -> Vec<SessionListing> {
+    let mut listed: Vec<SessionListing> = registry::list(state_dir)
+        .into_iter()
+        .map(|found| SessionListing {
+            id: found.hello.session,
+            dir: found.hello.dir,
+            running: true,
+        })
+        .collect();
+    let saved: Vec<SessionListing> = SessionStore::open(state_dir)
+        .sessions()
+        .into_iter()
+        .filter(|(id, _)| !listed.iter().any(|running| running.id == *id))
+        .map(|(id, dir)| SessionListing {
+            id,
+            dir,
+            running: false,
+        })
+        .collect();
+    listed.extend(saved);
+    listed
 }
 
 /// The protocol version of [`identify`]'s hello, which no server speaks, so the server answers

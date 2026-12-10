@@ -108,10 +108,10 @@ pub fn step(
 /// whatever [`crate::workspace::launch_decision`] would say of it, since opening a
 /// folder is an explicit act.
 ///
-/// From `project`, its saved tab at `directory` and its stored size, so the stored
-/// sidebar setting wins. Without one, a fresh tab and no size, whose sidebar shows
-/// by `new_tab_sidebar`, the visibility New Tab captured when it made the tab being
-/// filled, and by default when that is `None`.
+/// From `project`, its saved tab at `directory` and, when the project state has a frame,
+/// its stored size, so the stored sidebar setting wins. Without one, a fresh tab and no
+/// size, whose sidebar shows by `new_tab_sidebar`, the visibility New Tab captured when it
+/// made the tab being filled, and by default when that is `None`.
 #[must_use]
 pub fn plan(
     directory: &Path,
@@ -128,7 +128,9 @@ pub fn plan(
             };
             (
                 state_seam::saved_tab_plan(&saved, cwd, false),
-                state_seam::restored_window_size(project.frame.width, project.frame.height),
+                project
+                    .frame
+                    .and_then(|frame| state_seam::restored_window_size(frame.width, frame.height)),
             )
         }
         None => {

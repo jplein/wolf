@@ -61,8 +61,8 @@
 //! - [`app_state`]: the application-state model, the rule that picks a
 //!   directory's project state, and the restore-side helpers, reached as
 //!   `wolf_core::app_state::…`.
-//! - [`app_state_store`]: the application-state store ([`AppStateStore`]), the
-//!   `window_state` and `project_state` tables of `state_dir()/wolf.sqlite`, and the focused
+//! - [`app_state_store`]: the application-state store ([`AppStateStore`]), the `window_state`,
+//!   `session_state` and `project_state` tables of `state_dir()/wolf.sqlite`, and the focused
 //!   window a front-end reports, which it keeps unsaved.
 //! - [`saved_tab`]: the pure rules by which each core captures its tab for the window state.
 //! - [`core_api`]: the one API both front-ends drive, [`CoreApi`], which [`WolfCore`] satisfies

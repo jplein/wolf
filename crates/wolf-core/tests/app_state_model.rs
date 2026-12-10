@@ -3,8 +3,9 @@
 //!
 //! They pin:
 //!
-//! - The spec's JSON example parses, means what the spec says, and serializes back to the same
-//!   document: the same keys, the same array lengths, and the same numbers.
+//! - The spec's two JSON examples, the window state of tab references and the saved tab a
+//!   reference's session holds, each parse, mean what the spec says, and serialize back to the
+//!   same document: the same keys, the same array lengths, and the same numbers.
 //! - The fields a front-end may not capture (`cursor`, `top_line`, `scroll`, `focused`, the
 //!   sidebar's `mode`, `query` and toggles, and `drawer`) read as `None` when absent and are not
 //!   written back as `null`.
@@ -14,7 +15,8 @@
 //! - Every window and tab writes its `id`, and one read with an `id` absent or malformed takes a
 //!   fresh one, so the row still parses.
 //! - A pane reference is a depth-first pane index or the string `"drawer"`.
-//! - A project state is `{"frame": …, "tab": …}`, and its tab carries no `directory`.
+//! - A project state is `{"frame": …, "tab": …}`, and its tab carries no `directory`. One with no
+//!   frame is `{"tab": …}` alone, and reads back with none.
 //!
 //! Numbers are compared by value through [`same_json`], because the spec writes `120` where the
 //! model holds an `f64`, and `serde_json` keeps `120` and `120.0` as different `Number`s.
@@ -23,10 +25,10 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 use wolf_core::app_state::{
-    Cursor, Drawer, Frame, Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, Sidebar,
-    SidebarMode, Tab, TabContent, Window, WindowState,
+    Cursor, Drawer, Frame, Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, SavedWindow,
+    SavedWindowState, Sidebar, SidebarMode, Tab, TabContent, TabReference, Window, WindowState,
 };
-use wolf_core::{TabId, WindowId};
+use wolf_core::{SessionId, TabId, WindowId};
 
 /// The window ID of the spec's example.
 const EXAMPLE_WINDOW_ID: &str = "6f1e2a7c-3b9d-4c0e-8a51-2d7f9b4e1c30";
@@ -34,8 +36,11 @@ const EXAMPLE_WINDOW_ID: &str = "6f1e2a7c-3b9d-4c0e-8a51-2d7f9b4e1c30";
 /// The tab ID of the spec's example.
 const EXAMPLE_TAB_ID: &str = "b52c9e14-7a3f-4d86-9e02-5c1a8f3d7b69";
 
-/// The JSON example of `specs/application-state.md` §2, copied verbatim.
-const EXAMPLE: &str = r#"{
+/// The session ID of the spec's example's tab reference.
+const EXAMPLE_SESSION_ID: &str = "3e9a51c4-0d27-4b8f-a6e3-71f2c8d04b95";
+
+/// The window state example of `specs/application-state.md` §2, copied verbatim.
+const WINDOW_EXAMPLE: &str = r#"{
   "windows": [
     {
       "id": "6f1e2a7c-3b9d-4c0e-8a51-2d7f9b4e1c30",
@@ -44,42 +49,52 @@ const EXAMPLE: &str = r#"{
       "tabs": [
         {
           "id": "b52c9e14-7a3f-4d86-9e02-5c1a8f3d7b69",
+          "machine": null,
+          "session": "3e9a51c4-0d27-4b8f-a6e3-71f2c8d04b95",
           "directory": "/home/user/dev/project",
-          "root": {
-            "type": "layout",
-            "orientation": "vertical",
-            "weights": [0.5, 0.5],
-            "children": [
-              {
-                "type": "pane",
-                "kind": "edit",
-                "path": "/home/user/dev/project/README.md",
-                "cursor": { "line": 12, "col": 4 },
-                "top_line": 1
-              },
-              {
-                "type": "pane",
-                "kind": "preview",
-                "path": "/home/user/dev/project/README.md",
-                "scroll": 0.25
-              }
-            ]
-          },
-          "focused": 0,
-          "zoomed": null,
-          "sidebar": {
-            "visible": true,
-            "mode": "search",
-            "query": "TODO",
-            "case_sensitive": false,
-            "use_regex": false,
-            "all_files": false
-          },
-          "drawer": { "open": true, "share": 0.33 }
+          "title": "~/dev/project"
         }
       ]
     }
   ]
+}"#;
+
+/// The saved tab example of `specs/application-state.md` §2, the one the window state example's
+/// reference names, copied verbatim.
+const TAB_EXAMPLE: &str = r#"{
+  "id": "b52c9e14-7a3f-4d86-9e02-5c1a8f3d7b69",
+  "directory": "/home/user/dev/project",
+  "root": {
+    "type": "layout",
+    "orientation": "vertical",
+    "weights": [0.5, 0.5],
+    "children": [
+      {
+        "type": "pane",
+        "kind": "edit",
+        "path": "/home/user/dev/project/README.md",
+        "cursor": { "line": 12, "col": 4 },
+        "top_line": 1
+      },
+      {
+        "type": "pane",
+        "kind": "preview",
+        "path": "/home/user/dev/project/README.md",
+        "scroll": 0.25
+      }
+    ]
+  },
+  "focused": 0,
+  "zoomed": null,
+  "sidebar": {
+    "visible": true,
+    "mode": "search",
+    "query": "TODO",
+    "case_sensitive": false,
+    "use_regex": false,
+    "all_files": false
+  },
+  "drawer": { "open": true, "share": 0.33 }
 }"#;
 
 /// A window state whose tab omits every field that is optional when read: an edit pane with no
@@ -165,36 +180,42 @@ fn object<'a>(value: &'a Value, what: &str) -> &'a serde_json::Map<String, Value
         .unwrap_or_else(|| panic!("{what} must serialize to a JSON object; it is {value}"))
 }
 
-/// The spec's example parses as a `WindowState` and serializes back to the same document.
-#[test]
-fn the_spec_example_round_trips() {
-    let parsed: WindowState = serde_json::from_str(EXAMPLE).unwrap_or_else(|err| {
-        panic!("the spec's §2 example must parse as a WindowState; serde says: {err}")
+/// Parses `example` as a `T`, serializes it back, and asserts the document is the spec's.
+fn assert_round_trips<T: serde::de::DeserializeOwned + serde::Serialize>(
+    example: &str,
+    what: &str,
+) {
+    let parsed: T = serde_json::from_str(example).unwrap_or_else(|err| {
+        panic!("the spec's §2 example of {what} must parse; serde says: {err}")
     });
-    let expected: Value = serde_json::from_str(EXAMPLE).expect("the spec's example is JSON");
-    let written = to_value(&parsed, "the parsed spec example");
+    let expected: Value = serde_json::from_str(example).expect("the spec's example is JSON");
+    let written = to_value(&parsed, what);
     if let Err(diff) = same_json(&written, &expected, "$") {
         panic!(
-            "the parsed spec example must serialize back to the spec's document. A key the spec \
-             lacks means a field is renamed or written though absent; a missing key means a \
-             field the spec writes, such as \"zoomed\": null, is skipped. {diff}\nWritten: \
-             {written:#}"
+            "the parsed spec example of {what} must serialize back to the spec's document. A key \
+             the spec lacks means a field is renamed or written though absent; a missing key \
+             means a field the spec writes, such as \"zoomed\": null or \"machine\": null, is \
+             skipped. {diff}\nWritten: {written:#}"
         );
     }
 }
 
-/// The spec's example parses to the values the spec gives it, field by field.
+/// The spec's window state example parses as a `SavedWindowState`, and its saved tab example as a
+/// `Tab`, and each serializes back to the same document.
+#[test]
+fn the_spec_example_round_trips() {
+    assert_round_trips::<SavedWindowState>(WINDOW_EXAMPLE, "a window state");
+    assert_round_trips::<Tab>(TAB_EXAMPLE, "a saved tab");
+}
+
+/// The spec's two examples parse to the values the spec gives them, field by field.
 #[test]
 fn the_spec_example_parses_to_its_meaning() {
-    let parsed: WindowState = serde_json::from_str(EXAMPLE).unwrap_or_else(|err| {
-        panic!(
-            "the spec's §2 example must parse as a WindowState; an unknown variant here means an \
-             enum such as the sidebar's mode is not spelled as the spec spells it: {err}"
-        )
+    let parsed: SavedWindowState = serde_json::from_str(WINDOW_EXAMPLE).unwrap_or_else(|err| {
+        panic!("the spec's §2 window state example must parse as a SavedWindowState: {err}")
     });
-    let readme = "/home/user/dev/project/README.md".to_owned();
-    let expected = WindowState {
-        windows: vec![Window {
+    let expected = SavedWindowState {
+        windows: vec![SavedWindow {
             id: WindowId::parse(EXAMPLE_WINDOW_ID).expect("the example's window ID is a UUID"),
             frame: Frame {
                 x: Some(120.0),
@@ -204,47 +225,72 @@ fn the_spec_example_parses_to_its_meaning() {
             },
             active_tab: 0,
             minimized: false,
-            tabs: vec![Tab {
+            tabs: vec![TabReference {
                 id: TabId::parse(EXAMPLE_TAB_ID).expect("the example's tab ID is a UUID"),
+                machine: None,
+                session: Some(
+                    SessionId::parse(EXAMPLE_SESSION_ID)
+                        .expect("the example's session ID is a UUID"),
+                ),
                 directory: "/home/user/dev/project".to_owned(),
-                content: TabContent {
-                    root: Some(Node::Layout(Layout {
-                        orientation: PaneOrientation::Vertical,
-                        weights: vec![0.5, 0.5],
-                        children: vec![
-                            Node::Pane(Pane::Edit {
-                                path: readme.clone(),
-                                cursor: Some(Cursor { line: 12, col: 4 }),
-                                top_line: Some(1),
-                            }),
-                            Node::Pane(Pane::Preview {
-                                path: readme,
-                                scroll: Some(0.25),
-                            }),
-                        ],
-                    })),
-                    focused: Some(PaneRef::Pane(0)),
-                    zoomed: None,
-                    sidebar: Sidebar {
-                        visible: true,
-                        mode: Some(SidebarMode::Search),
-                        query: Some("TODO".to_owned()),
-                        case_sensitive: Some(false),
-                        use_regex: Some(false),
-                        all_files: Some(false),
-                    },
-                    drawer: Some(Drawer {
-                        open: true,
-                        share: 0.33,
-                    }),
-                },
+                title: "~/dev/project".to_owned(),
+                sidebar: None,
             }],
         }],
     };
     assert_eq!(
         parsed, expected,
-        "the spec's example must parse to the window, layout, panes, references, sidebar and \
-         drawer it describes; the first differing field names the serde mapping that is wrong"
+        "the spec's window state example must parse to one window holding one reference: on this \
+         machine (machine None), to session {EXAMPLE_SESSION_ID}, its directory and title, and no \
+         sidebar; the first differing field names the serde mapping that is wrong"
+    );
+
+    let parsed: Tab = serde_json::from_str(TAB_EXAMPLE).unwrap_or_else(|err| {
+        panic!(
+            "the spec's §2 saved tab example must parse as a Tab; an unknown variant here means \
+             an enum such as the sidebar's mode is not spelled as the spec spells it: {err}"
+        )
+    });
+    let readme = "/home/user/dev/project/README.md".to_owned();
+    let expected = Tab {
+        id: TabId::parse(EXAMPLE_TAB_ID).expect("the example's tab ID is a UUID"),
+        directory: "/home/user/dev/project".to_owned(),
+        content: TabContent {
+            root: Some(Node::Layout(Layout {
+                orientation: PaneOrientation::Vertical,
+                weights: vec![0.5, 0.5],
+                children: vec![
+                    Node::Pane(Pane::Edit {
+                        path: readme.clone(),
+                        cursor: Some(Cursor { line: 12, col: 4 }),
+                        top_line: Some(1),
+                    }),
+                    Node::Pane(Pane::Preview {
+                        path: readme,
+                        scroll: Some(0.25),
+                    }),
+                ],
+            })),
+            focused: Some(PaneRef::Pane(0)),
+            zoomed: None,
+            sidebar: Sidebar {
+                visible: true,
+                mode: Some(SidebarMode::Search),
+                query: Some("TODO".to_owned()),
+                case_sensitive: Some(false),
+                use_regex: Some(false),
+                all_files: Some(false),
+            },
+            drawer: Some(Drawer {
+                open: true,
+                share: 0.33,
+            }),
+        },
+    };
+    assert_eq!(
+        parsed, expected,
+        "the spec's saved tab example must parse to the tab, layout, panes, references, sidebar \
+         and drawer it describes; the first differing field names the serde mapping that is wrong"
     );
 }
 
@@ -483,12 +529,12 @@ fn has_directory_key(value: &Value) -> bool {
 #[test]
 fn a_project_state_is_a_frame_and_a_tab_without_a_directory() {
     let state = ProjectState {
-        frame: Frame {
+        frame: Some(Frame {
             x: Some(40.0),
             y: None,
             width: 900.0,
             height: 700.0,
-        },
+        }),
         tab: TabContent {
             root: Some(Node::Pane(Pane::Edit {
                 path: "/srv/project/main.md".to_owned(),
@@ -524,6 +570,40 @@ fn a_project_state_is_a_frame_and_a_tab_without_a_directory() {
     assert_eq!(
         back, state,
         "a project state must parse back equal to itself"
+    );
+}
+
+/// X9: a project state with no frame, as a session server writes one for a directory whose row
+/// held none, is `{"tab": …}` alone, and that document reads back with no frame.
+#[test]
+fn a_project_state_without_a_frame_is_its_tab_alone() {
+    let state = ProjectState {
+        frame: None,
+        tab: TabContent {
+            root: Some(Node::Pane(Pane::Edit {
+                path: "/srv/frameless/main.md".to_owned(),
+                cursor: None,
+                top_line: None,
+            })),
+            ..TabContent::default()
+        },
+    };
+    let written = to_value(&state, "a frameless project state");
+    let keys: Vec<&String> = object(&written, "a project state").keys().collect();
+    assert_eq!(
+        keys,
+        ["tab"],
+        "a project state with no frame must write only \"tab\"; a \"frame\" key, null or not, \
+         means a frame of None is written. Written: {written}"
+    );
+
+    let tab_only = serde_json::json!({ "tab": written["tab"].clone() });
+    let back: ProjectState = serde_json::from_value(tab_only.clone()).unwrap_or_else(|err| {
+        panic!("{{\"tab\": …}} with no frame must parse as a project state: {err}\n{tab_only}")
+    });
+    assert_eq!(
+        back, state,
+        "{{\"tab\": …}} must read back with frame None and the same tab"
     );
 }
 

@@ -231,6 +231,35 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+rust_test(
+    name = "app_state_migration",
+    srcs = ["tests/app_state_migration.rs"],
+    crate_root = "tests/app_state_migration.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "session_store",
+    srcs = ["tests/session_store.rs"],
+    crate_root = "tests/session_store.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "state_processes",
+    srcs = ["tests/state_processes.rs"],
+    crate_root = "tests/state_processes.rs",
+    # Re-executes its own binary, which the macOS build sandbox does not allow.
+    tags = ["no-sandbox"],
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
 wolf_nvim_test(name = "app_state_rebuild")
 
 rust_test(

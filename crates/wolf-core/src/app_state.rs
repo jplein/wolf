@@ -11,7 +11,9 @@
 //! `top_line` and `scroll`, a tab's `focused` and `drawer`, and the sidebar's
 //! `mode`, `query` and three toggles. [`Window::minimized`] is written only when
 //! `true`, and an absent one reads `false`. A window's and a tab's `id` are always
-//! written, and one absent or malformed when read reads as a fresh random ID.
+//! written, and one absent or malformed when read reads as a fresh random ID. A
+//! [`TabReference`]'s `machine` and `session` are always written, and its `sidebar`
+//! only for an empty tab (`specs/application-state.md#tab-reference`).
 //!
 //! A [`PaneRef`] names a pane by its index among the root's panes in depth-first
 //! order, or the drawer. That is safe across a restore because [`restored_tab`]
@@ -34,7 +36,11 @@ use std::path::Path;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::ids::{TabId, WindowId};
+use crate::ids::{SessionId, TabId, WindowId};
+use crate::nav_history::abbreviate_home;
+
+/// The title of an empty tab, and of a tab reference to one.
+pub const EMPTY_TAB_TITLE: &str = "Wolf";
 
 /// The axis along which a [`Layout`] divides its area.
 ///
@@ -53,7 +59,8 @@ pub enum PaneOrientation {
 }
 
 /// Every open window, in stacking order, frontmost first, with minimized windows
-/// behind all others.
+/// behind all others, each tab whole: the window state as a front-end restores it and
+/// as the store joins it. Its saved form, a reference per tab, is [`SavedWindowState`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WindowState {
     /// The windows, frontmost first.
@@ -76,6 +83,151 @@ pub struct Window {
     /// Whether the window is minimized. Written only when `true`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub minimized: bool,
+}
+
+/// The window state as `window_state` saves it: every window, in stacking order, each tab a
+/// [`TabReference`] to the session whose `session_state` row holds the saved tab.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindowState {
+    /// The windows, frontmost first.
+    pub windows: Vec<SavedWindow>,
+}
+
+/// One window of a [`SavedWindowState`]: a [`Window`] whose tabs are references.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindow {
+    /// The window's ID, as [`Window::id`].
+    #[serde(default = "WindowId::random", deserialize_with = "window_id_or_fresh")]
+    pub id: WindowId,
+    /// The window's normal frame, as [`Window::frame`].
+    pub frame: Frame,
+    /// The index into `tabs` of the selected tab.
+    pub active_tab: usize,
+    /// The window's tab references, in tab-bar order.
+    pub tabs: Vec<TabReference>,
+    /// Whether the window is minimized. Written only when `true`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub minimized: bool,
+}
+
+/// One tab of a [`SavedWindow`]: a reference to the session the tab shows
+/// (`specs/application-state.md#tab-reference`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TabReference {
+    /// The tab's ID.
+    #[serde(default = "TabId::random", deserialize_with = "tab_id_or_fresh")]
+    pub id: TabId,
+    /// The machine the session runs on, `None` for the application's own.
+    pub machine: Option<String>,
+    /// The session whose `session_state` row holds the saved tab, `None` for an empty tab.
+    pub session: Option<SessionId>,
+    /// The saved tab's directory, or `""` for an empty tab.
+    pub directory: String,
+    /// The title the tab shows until its session is reached, as [`tab_title`] gives it.
+    #[serde(default)]
+    pub title: String,
+    /// An empty tab's sidebar, which no session holds; `None` for a tab with a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<Sidebar>,
+}
+
+/// The title of a tab in `directory`: [`EMPTY_TAB_TITLE`] for an empty tab, else the directory
+/// with `home` written `~`.
+#[must_use]
+pub fn tab_title(directory: &str, home: Option<&Path>) -> String {
+    if directory.is_empty() {
+        return EMPTY_TAB_TITLE.to_owned();
+    }
+    home.and_then(|home| abbreviate_home(directory, home))
+        .unwrap_or_else(|| directory.to_owned())
+}
+
+/// `state` as `window_state` saves it: each tab a reference on this machine to its session in
+/// `sessions`, titled by [`tab_title`] with `home`. An empty tab names no session and keeps its
+/// sidebar; a folder tab with no session in `sessions` names none.
+#[must_use]
+pub fn saved_windows(
+    state: &WindowState,
+    sessions: &HashMap<TabId, SessionId>,
+    home: Option<&Path>,
+) -> SavedWindowState {
+    let reference = |tab: &Tab| TabReference {
+        id: tab.id,
+        machine: None,
+        session: if tab.directory.is_empty() {
+            None
+        } else {
+            sessions.get(&tab.id).copied()
+        },
+        directory: tab.directory.clone(),
+        title: tab_title(&tab.directory, home),
+        sidebar: tab
+            .directory
+            .is_empty()
+            .then(|| tab.content.sidebar.clone()),
+    };
+    SavedWindowState {
+        windows: state
+            .windows
+            .iter()
+            .map(|window| SavedWindow {
+                id: window.id,
+                frame: window.frame,
+                active_tab: window.active_tab,
+                tabs: window.tabs.iter().map(reference).collect(),
+                minimized: window.minimized,
+            })
+            .collect(),
+    }
+}
+
+/// The tab `reference` names: its session's saved tab in `tabs`, with the reference's ID, or for
+/// a reference to no session an empty tab with its sidebar. `None` when its session has no tab
+/// in `tabs`, and for a reference to no session whose directory is not `""`.
+#[must_use]
+pub fn resolved_tab(reference: &TabReference, tabs: &HashMap<SessionId, Tab>) -> Option<Tab> {
+    let Some(session) = reference.session else {
+        return reference.directory.is_empty().then(|| Tab {
+            id: reference.id,
+            directory: String::new(),
+            content: TabContent {
+                sidebar: reference.sidebar.clone().unwrap_or_default(),
+                ..TabContent::default()
+            },
+        });
+    };
+    let mut tab = tabs.get(&session)?.clone();
+    tab.id = reference.id;
+    Some(tab)
+}
+
+/// `saved` with each reference replaced by [`resolved_tab`]'s tab from `tabs`. A reference that
+/// resolves to nothing is left out, and so is a window left with no tab; a window's
+/// `active_tab` moves as [`join_windows`] moves it.
+#[must_use]
+pub fn resolved_windows(saved: &SavedWindowState, tabs: &HashMap<SessionId, Tab>) -> WindowState {
+    let mut resolved = HashMap::new();
+    let entries: Vec<WindowEntry> = saved
+        .windows
+        .iter()
+        .map(|window| WindowEntry {
+            id: window.id,
+            frame: window.frame,
+            active_tab: window.active_tab,
+            minimized: window.minimized,
+            tabs: window
+                .tabs
+                .iter()
+                .map(|reference| {
+                    if let Some(tab) = resolved_tab(reference, tabs) {
+                        resolved.insert(reference.id, tab);
+                    }
+                    TabEntry::Core(reference.id)
+                })
+                .collect(),
+        })
+        .collect();
+    join_windows(&entries, &resolved, &[]).map_or_else(WindowState::default, |(state, _)| state)
 }
 
 /// One tab of a [`WindowEntry`]: the tab a core posts, or a saved tab no core holds.
@@ -258,8 +410,9 @@ pub struct Frame {
     pub height: f64,
 }
 
-/// One tab of a window: its ID and directory plus its [`TabContent`], flattened into one
-/// JSON object.
+/// A saved tab: its ID and directory plus its [`TabContent`], flattened into one JSON object.
+/// Its `id` is that of the tab it was saved from, which a restore gives the tab its
+/// [`TabReference`] names.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tab {
     /// The tab's ID, which its terminal sessions carry and a restore keeps.
@@ -500,13 +653,15 @@ pub struct Drawer {
 
 /// What Open Folder restores for one directory: one window holding one tab.
 ///
-/// Its JSON is `{"frame": …, "tab": …}`. The tab has no `directory`, because the
-/// directory is the row's key, and no `active_tab`, which a one-tab window does
-/// not need.
+/// Its JSON is `{"tab": …}`, with `"frame"` when the frame is known. The tab has no
+/// `directory`, because the directory is the row's key, and no `active_tab`, which a
+/// one-tab window does not need.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectState {
-    /// The frame of the window the tab came from.
-    pub frame: Frame,
+    /// The frame of the window the tab came from; `None` when a session server wrote the
+    /// project state and its row held none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Frame>,
     /// The tab.
     pub tab: TabContent,
 }
@@ -584,7 +739,7 @@ pub fn project_states(state: &WindowState, recency: &[Vec<usize>]) -> Vec<(Strin
             out.push((
                 directory.to_owned(),
                 ProjectState {
-                    frame: window.frame,
+                    frame: Some(window.frame),
                     tab: window.tabs[t].content.clone(),
                 },
             ));

@@ -790,7 +790,7 @@ fn candidate_at(path: &Path, k: usize) -> String {
 
 /// Abbreviates `home` to `~` in `label` when `label` is a full absolute path under
 /// it. `None` when it does not apply.
-fn abbreviate_home(label: &str, home: &Path) -> Option<String> {
+pub(crate) fn abbreviate_home(label: &str, home: &Path) -> Option<String> {
     let path = Path::new(label);
     if !path.is_absolute() {
         return None;

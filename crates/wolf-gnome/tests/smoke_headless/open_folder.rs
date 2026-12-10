@@ -653,7 +653,8 @@ fn open_recent_from_a_folder_tab_opens_a_restored_window_under_cage() {
     assert_planted_project(SMOKE, &state, &target, &split);
     let stored = AppStateStore::open(&state)
         .project_state(&target)
-        .map(|project| (project.frame.width, project.frame.height));
+        .and_then(|project| project.frame)
+        .map(|frame| (frame.width, frame.height));
     assert_eq!(
         stored,
         Some(OF_ACTIVE_SIZE),

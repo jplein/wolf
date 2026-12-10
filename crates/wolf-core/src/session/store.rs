@@ -1,9 +1,10 @@
 //! [`SessionStore`]: the `session_state` table of `wolf.sqlite`, where a session server keeps its
 //! session's saved tab (`specs/sessions.md#saved-state`), and the [`SaveWriter`] a server posts
-//! each changed tab to, so that no SQLite commit runs on the server's thread.
+//! each changed tab to, so that no SQLite commit runs on the server's thread. A write holds the
+//! row and the project state of its directory, which keeps the frame its row holds.
 //!
-//! The table is a state table (see the `db` module): one written by a newer build is neither read
-//! nor written by this store.
+//! Both tables are state tables (see the `db` module): one written by a newer build is neither
+//! read nor written by this store, and the other still is.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use parking_lot::{Condvar, Mutex};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::app_state::Tab;
+use crate::app_state_store::{prune_projects, upsert_project_tab, PROJECT_STATE};
 use crate::db::{Table, TablePolicy, TableSpec};
 use crate::ids::SessionId;
 
@@ -26,7 +28,7 @@ const SAVE_COALESCE_DELAY: Duration = Duration::from_millis(100);
 
 /// The per-session saved state table. `last_used` is a counter, not a clock, as
 /// `project_state`'s is.
-static SESSION_STATE: TableSpec = TableSpec {
+pub(crate) static SESSION_STATE: TableSpec = TableSpec {
     name: "session_state",
     version: 1,
     columns: "session TEXT PRIMARY KEY, directory TEXT NOT NULL, last_used INTEGER NOT NULL, \
@@ -55,13 +57,40 @@ pub struct SessionStore {
 }
 
 impl SessionStore {
-    /// Opens the table in `state_dir/wolf.sqlite`, creating the directory, the file and the table
-    /// as needed.
+    /// Opens `session_state` and `project_state` in `state_dir/wolf.sqlite`, creating the
+    /// directory, the file and the tables as needed.
     #[must_use]
     pub fn open(state_dir: &Path) -> Self {
         Self {
-            table: Table::open(state_dir, &SESSION_STATE),
+            table: Table::open_all(state_dir, &[&SESSION_STATE, &PROJECT_STATE]),
         }
+    }
+
+    /// Every row's session and directory, most recently used first. A row whose session ID does
+    /// not parse is left out, and the list is empty when the table was written by a newer build.
+    #[must_use]
+    pub fn sessions(&self) -> Vec<(SessionId, String)> {
+        let table = &self.table;
+        let rows = table
+            .with_conn(|conn| {
+                if table.is_newer(&SESSION_STATE) {
+                    return Ok(Vec::new());
+                }
+                let mut statement = conn.prepare(
+                    "SELECT session, directory FROM session_state \
+                     ORDER BY last_used DESC, session",
+                )?;
+                let rows = statement
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .unwrap_or_default();
+        rows.into_iter()
+            .filter_map(|(id, directory)| Some((SessionId::parse(&id)?, directory)))
+            .collect()
     }
 
     /// `session`'s saved row, or `None` when there is none, when its tab does not parse, or when
@@ -92,7 +121,9 @@ impl SessionStore {
         })
     }
 
-    /// Writes `tab` as `session`'s row in `directory`, the most recently used. Returns whether
+    /// Writes `tab` as `session`'s row in `directory`, the most recently used, and in the same
+    /// transaction `tab` as `directory`'s project state, keeping the frame that project state
+    /// holds and enforcing [`PROJECT_STATE_LIMIT`](crate::PROJECT_STATE_LIMIT). Returns whether
     /// the write committed.
     pub fn write(&self, session: SessionId, directory: &str, tab: &Tab) -> bool {
         let json = match serde_json::to_string(tab) {
@@ -102,25 +133,18 @@ impl SessionStore {
                 return false;
             }
         };
-        let id = session.to_string();
         let table = &self.table;
         let committed = table.with_conn(|conn| {
             if table.is_newer(&SESSION_STATE) {
                 return Ok(false);
             }
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            let next: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(last_used), 0) + 1 FROM session_state",
-                [],
-                |row| row.get(0),
-            )?;
-            tx.execute(
-                "INSERT INTO session_state (session, directory, last_used, state) \
-                 VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT(session) DO UPDATE SET directory = excluded.directory, \
-                 last_used = excluded.last_used, state = excluded.state",
-                rusqlite::params![id, directory, next, json],
-            )?;
+            let next = next_use(&tx)?;
+            upsert_session(&tx, session, directory, next, &json)?;
+            if !table.is_newer(&PROJECT_STATE) {
+                upsert_project_tab(&tx, directory, &tab.content)?;
+                prune_projects(&tx)?;
+            }
             tx.commit()?;
             Ok(true)
         });
@@ -140,6 +164,34 @@ impl SessionStore {
         });
         deleted == Some(true)
     }
+}
+
+/// The `last_used` of a `session_state` row written in `tx`: one past the table's highest.
+pub(crate) fn next_use(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
+    tx.query_row(
+        "SELECT COALESCE(MAX(last_used), 0) + 1 FROM session_state",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Inserts or replaces `session`'s row in `tx`: its `directory`, `last_used` and the JSON
+/// `state` of its saved tab.
+pub(crate) fn upsert_session(
+    tx: &Transaction<'_>,
+    session: SessionId,
+    directory: &str,
+    last_used: i64,
+    state: &str,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO session_state (session, directory, last_used, state) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(session) DO UPDATE SET directory = excluded.directory, \
+         last_used = excluded.last_used, state = excluded.state",
+        rusqlite::params![session.to_string(), directory, last_used, state],
+    )?;
+    Ok(())
 }
 
 /// What a [`SaveWriter`]'s thread is to do once nothing more is posted.

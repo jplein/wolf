@@ -2656,7 +2656,7 @@ fn two_windows_two_neovims_and_two_saved_sessions_under_cage() {
         let front = &saved.windows[0];
         let stored = frozen_project_state(&run1_state_dir, &project);
         let want = ProjectState {
-            frame: front.frame,
+            frame: Some(front.frame),
             tab: front.tabs[front.active_tab].content.clone(),
         };
         assert_eq!(

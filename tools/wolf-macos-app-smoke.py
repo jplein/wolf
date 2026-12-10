@@ -29,7 +29,8 @@ lone ``za.md`` edit pane.
 3. P1 (premise): ``:edit zb.md`` in the current (new) window; it shows ``zb.md``.
 4. C1: ``:WolfZoomPane``.
 5. Q: ``:WolfQuitApplication``.
-6. R1: run 1's window state, written to ``logs/run1-window-state.json`` before run 2 can rewrite
+6. R1: run 1's window state, its tab read through its reference's ``session_state`` row and
+   written in place of the reference to ``logs/run1-window-state.json`` before run 2 can rewrite
    it.
 
 Run 2 shares the state and config dirs and gets a new socket.
@@ -1227,6 +1228,49 @@ def _run_two_checks(app: App, nvim: Nvim, l1: Tuple[int, int]) -> None:
     app.drain_group()
 
 
+def window_with_saved_tab(conn: sqlite3.Connection, row: Optional[tuple], src: str) -> dict:
+    """R1: the window state of `row` with its first window's first tab reference replaced by
+    the saved tab its session's `session_state` row holds."""
+    if row is None:
+        raise SmokeFailure(
+            "R1",
+            f"run 1 left no window_state row in {src}: applicationWillTerminate's snapshotNow "
+            "or wolf_ffi_app_state_flush wrote nothing.",
+        )
+    try:
+        data = json.loads(row[0])
+    except ValueError as e:
+        raise SmokeFailure("R1", f"run 1's window_state row is not JSON ({e}).") from None
+    windows = data.get("windows") if isinstance(data, dict) else None
+    window = windows[0] if isinstance(windows, list) and windows else None
+    tabs = window.get("tabs") if isinstance(window, dict) else None
+    reference = tabs[0] if isinstance(tabs, list) and tabs else None
+    session = reference.get("session") if isinstance(reference, dict) else None
+    if not isinstance(session, str):
+        raise SmokeFailure(
+            "R1",
+            f"run 1's window state names no session in its first tab reference {reference!r}: "
+            "the seeded version-1 window state was not migrated, or the tab was saved empty.",
+        )
+    saved = conn.execute(
+        "SELECT state FROM session_state WHERE session = ?", (session,)
+    ).fetchone()
+    if saved is None:
+        raise SmokeFailure(
+            "R1",
+            f"run 1's window state references session {session}, which has no session_state "
+            f"row in {src}: the store wrote the reference without its row.",
+        )
+    try:
+        tab = json.loads(saved[0])
+    except ValueError as e:
+        raise SmokeFailure(
+            "R1", f"session {session}'s session_state row is not JSON ({e})."
+        ) from None
+    tabs[0] = tab
+    return data
+
+
 def scenario(run: RunDir, bundle: Bundle, apps: List[App]) -> None:
     l1 = run_one(run, bundle, apps)
 
@@ -1237,6 +1281,7 @@ def scenario(run: RunDir, bundle: Bundle, apps: List[App]) -> None:
         conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
         try:
             row = conn.execute("SELECT state FROM window_state WHERE id = 1").fetchone()
+            document = window_with_saved_tab(conn, row, src)
         finally:
             conn.close()
     except sqlite3.Error as e:
@@ -1245,14 +1290,8 @@ def scenario(run: RunDir, bundle: Bundle, apps: List[App]) -> None:
             f"could not read run 1's window state from {src} ({e}): applicationWillTerminate's "
             "snapshotNow or wolf_ffi_app_state_flush wrote nothing, or WOLF_STATE_DIR was ignored.",
         ) from None
-    if row is None:
-        raise SmokeFailure(
-            "R1",
-            f"run 1 left no window_state row in {src}: applicationWillTerminate's snapshotNow "
-            "or wolf_ffi_app_state_flush wrote nothing.",
-        )
     with open(copy, "w", encoding="utf-8") as f:
-        f.write(row[0])
+        json.dump(document, f)
     check_saved_zoom(copy, run.project)
     passed("R1", f"saved vertical[{LEFT_FILE}, {ZOOMED_FILE} zoomed] (copy at {copy})")
 

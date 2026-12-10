@@ -129,9 +129,9 @@ A server sets its socket's modification time as each client attaches, and identi
 
 ## Saved state
 
-A server started by `wolf internal-server` keeps its session's saved tab in the `session_state` table of its machine's `wolf.sqlite` ([application-state.md §1](application-state.md#1-storage)), keyed by session ID, with the session's directory. It writes the tab whenever its core's capture of it changes.
+A server started by `wolf internal-server` keeps its session's saved tab in the `session_state` table of its machine's `wolf.sqlite` ([application-state.md §1](application-state.md#1-storage)), keyed by session ID, with the session's directory. Whenever its core's capture of the tab changes, it writes the row and its directory's project state in one transaction, keeping the frame that project state holds ([§4](application-state.md#4-saving)). Several servers and an application write one `wolf.sqlite` at once, as [§1](application-state.md#versioning-and-recovery) says.
 
-A server started under an ID with a row restores that row's tab as a front-end restores a saved one. The row is deleted when the session ends, by `end` or `kill`, so a row outlives only a server that died.
+A server started under an ID with a row restores that row's tab as a front-end restores a saved one. The row is deleted when the session ends, by `end` or `kill`, so a row outlives only a server that died. A session with a row and no running server is a saved session, and so is the session of a tab a front-end runs in process, whose row its store writes. `session::list_sessions` lists every running session and every saved one, each with its directory and whether it runs.
 
 ## Finding the runtime
 

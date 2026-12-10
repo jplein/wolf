@@ -13,6 +13,9 @@
 //!   its leaves numbered depth-first through nested layouts, as a `PaneRef` counts them, a
 //!   non-finite weight rendered as `0.0`, so the split keeps its shape, and a path holding `"`,
 //!   `\` and a newline kept byte for byte, at the root and under a layout.
+//! - A tab reference's title, through `tab_title`: the spec's `Wolf` for an empty tab, else the
+//!   directory with the home directory written `~`, and the directory as it is when it is not
+//!   under the home directory or no home directory is known.
 //!
 //! The existence checks run against real files in a tempdir. Windows are built in code, with
 //! directories named after their role (`D` the one asked about, `X` and `Y` others).
@@ -21,9 +24,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use wolf_core::app_state::{
-    project_states, project_tab, restored_tab, tab_rebuild_spec, Cursor, Drawer, Frame, Layout,
-    Node, Pane, PaneOrientation, PaneRef, ProjectState, Sidebar, Tab, TabContent, Window,
-    WindowState,
+    project_states, project_tab, restored_tab, tab_rebuild_spec, tab_title, Cursor, Drawer, Frame,
+    Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, Sidebar, Tab, TabContent, Window,
+    WindowState, EMPTY_TAB_TITLE,
 };
 use wolf_core::{TabId, WindowId};
 
@@ -297,14 +300,14 @@ fn project_states_has_one_entry_per_open_directory_with_its_window_s_frame() {
         (
             d1.to_owned(),
             ProjectState {
-                frame: FRAME_0,
+                frame: Some(FRAME_0),
                 tab: w0.tabs[0].content.clone(),
             },
         ),
         (
             d2.to_owned(),
             ProjectState {
-                frame: FRAME_1,
+                frame: Some(FRAME_1),
                 tab: w1.tabs[0].content.clone(),
             },
         ),
@@ -318,6 +321,40 @@ fn project_states_has_one_entry_per_open_directory_with_its_window_s_frame() {
          means the frame is not taken from the chosen tab's window; an entry for \"\" means \
          empty tabs are not skipped"
     );
+}
+
+/// X10: an empty tab is titled the spec's `Wolf`, and a folder tab its directory with the home
+/// directory written `~`, or as it is when it lies outside the home directory or none is known.
+#[test]
+fn a_tab_is_titled_wolf_or_its_directory_with_home_as_a_tilde() {
+    let home = Path::new("/h/u");
+    assert_eq!(
+        EMPTY_TAB_TITLE, "Wolf",
+        "EMPTY_TAB_TITLE must be the title specs/application-state.md#tab-reference gives an \
+         empty tab"
+    );
+    for known in [Some(home), None] {
+        assert_eq!(
+            tab_title("", known),
+            "Wolf",
+            "an empty tab, directory \"\", must be titled Wolf with home {known:?}"
+        );
+    }
+    let cases = [
+        ("/h/u", Some(home), "~"),
+        ("/h/u/x/y", Some(home), "~/x/y"),
+        ("/h/ux", Some(home), "/h/ux"),
+        ("/h/u/x", None, "/h/u/x"),
+    ];
+    for (directory, known, expected) in cases {
+        assert_eq!(
+            tab_title(directory, known),
+            expected,
+            "directory {directory:?} with home {known:?} must be titled {expected:?}: the home \
+             directory itself is ~, a path under it ~/ and the rest, and a sibling sharing its \
+             prefix, or any path with no home known, keeps its directory"
+        );
+    }
 }
 
 #[test]

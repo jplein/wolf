@@ -479,7 +479,7 @@ impl FfiProjectState {
 
     /// The stored frame, if any.
     fn frame(&self) -> Option<app::Frame> {
-        self.state.as_ref().map(|s| s.frame)
+        self.state.as_ref().and_then(|s| s.frame)
     }
 
     /// Whether the stored frame carries a position.

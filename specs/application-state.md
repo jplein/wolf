@@ -6,17 +6,17 @@ What Wolf remembers between launches, where it keeps it, and how it decides what
 
 All persistent state lives in one SQLite database, `wolf.sqlite`, in `wolf_core::state_dir()`: `~/Library/Application Support/Wolf` on macOS and `~/.local/state/wolf` on Linux, with `WOLF_STATE_DIR` overriding both.
 
-| Table           | Holds                                                                                             | Class       |
-| --------------- | ------------------------------------------------------------------------------------------------- | ----------- |
-| `file_mru`      | Recently opened files, each tagged with its project directory                                     | cache       |
-| `folder_mru`    | Recently used directories, capped at `RECENT_DIRS_LIMIT`                                          | cache       |
-| `command_mru`   | Recently run palette commands                                                                     | cache       |
-| `window_state`  | One row: the window state, as JSON                                                                | state       |
-| `project_state` | One row per directory: the directory, `last_used`, and the project state as JSON                  | state       |
-| `session_state` | One row per session a server keeps: its ID, its directory, `last_used`, and its saved tab as JSON | state       |
-| `schema`        | One row per table: its name and schema version                                                    | bookkeeping |
+| Table           | Holds                                                                                    | Class       |
+| --------------- | ---------------------------------------------------------------------------------------- | ----------- |
+| `file_mru`      | Recently opened files, each tagged with its project directory                            | cache       |
+| `folder_mru`    | Recently used directories, capped at `RECENT_DIRS_LIMIT`                                 | cache       |
+| `command_mru`   | Recently run palette commands                                                            | cache       |
+| `window_state`  | One row: the window state, as JSON                                                       | state       |
+| `project_state` | One row per directory: the directory, `last_used`, and the project state as JSON         | state       |
+| `session_state` | One row per saved session: its ID, its directory, `last_used`, and its saved tab as JSON | state       |
+| `schema`        | One row per table: its name and schema version                                           | bookkeeping |
 
-The window state and each project state are JSON columns rather than normalized tables, because each tree is always read and written whole. Splitting tabs, layouts and panes into rows would add joins and buy nothing.
+The window state, each project state and each saved tab are JSON columns rather than normalized tables, because each tree is always read and written whole. Splitting tabs, layouts and panes into rows would add joins and buy nothing.
 
 Beside the database, core keeps the captive Neovims' own files in directories it creates before each launch: swap files in one directory per project, the spell dictionary and any spell files Neovim downloads, and the copy a save makes of a file before overwriting it. They are Neovim's files rather than tables of the database, and [the decisions of wolf-core's `src/`](../notes/crates-wolf-core-src-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users) name them.
 
@@ -30,9 +30,9 @@ Each table carries its own version in `schema`, so one table's schema change nev
 
 Only a database that is unusable as a file, `SQLITE_CORRUPT` or `SQLITE_NOTADB`, is deleted, together with its `-wal` and `-shm` sidecars, and recreated. A busy or locked database is never deleted: the read degrades to empty and the write is dropped, because deleting it would unlink the file from under every other live connection.
 
-Before each read or write, a connection checks that the path still names the file it opened, and reopens when it does not, as after another connection's heal deleted that file. So no connection goes on reading or writing a deleted file.
+Before each read or write, a connection checks that the path still names the file it opened, and reopens when it does not, as after a heal through another connection, in this process or another, deleted that file. So no connection goes on reading or writing a deleted file.
 
-The connection installs `busy_timeout` before setting `journal_mode=WAL`, for the reason the `db.rs` `connect` doc comment gives.
+The connection installs `busy_timeout` before setting `journal_mode=WAL`, for the reason the `db.rs` `connect` doc comment gives. Several processes write `wolf.sqlite` at once, an application and each session server among them, so every write waits out the busy timeout while another connection writes, and a write that reads first does so in an immediate transaction.
 
 ### Files Wolf removes
 
@@ -40,11 +40,15 @@ At launch Wolf deletes `state.json`, `state.json.tmp`, `file-mru.sqlite`, `folde
 
 ### Size limits and pruning
 
-`project_state` keeps at most `PROJECT_STATE_LIMIT` rows, 200. Each write sets the row's `last_used`, and so does Open Folder reading it; the write transaction then deletes the rows beyond the limit, least recently used first.
+`project_state` keeps at most `PROJECT_STATE_LIMIT` rows, 200. Each write sets the row's `last_used`, and so does Open Folder reading it; the write transaction then deletes the rows beyond the limit, least recently used first. `session_state` is never pruned: a row goes only when its session ends (§4).
 
 A project state is never pruned because its directory has vanished. A directory on an unmounted volume looks deleted, and the size limit already bounds the table. `folder_mru` hides a vanished directory when it is read, and `file_mru` deletes a vanished file's row when it is read.
 
 ## 2. The state model
+
+The window state is the application's: its windows, and in each a reference to the session each tab shows. What a tab holds beyond that is its session's saved tab, a row of `session_state`, which the session's server writes ([sessions.md](sessions.md#saved-state)), or the front-end's store for a tab it runs in process (§4).
+
+The window state:
 
 ```json
 {
@@ -56,42 +60,54 @@ A project state is never pruned because its directory has vanished. A directory 
       "tabs": [
         {
           "id": "b52c9e14-7a3f-4d86-9e02-5c1a8f3d7b69",
+          "machine": null,
+          "session": "3e9a51c4-0d27-4b8f-a6e3-71f2c8d04b95",
           "directory": "/home/user/dev/project",
-          "root": {
-            "type": "layout",
-            "orientation": "vertical",
-            "weights": [0.5, 0.5],
-            "children": [
-              {
-                "type": "pane",
-                "kind": "edit",
-                "path": "/home/user/dev/project/README.md",
-                "cursor": { "line": 12, "col": 4 },
-                "top_line": 1
-              },
-              {
-                "type": "pane",
-                "kind": "preview",
-                "path": "/home/user/dev/project/README.md",
-                "scroll": 0.25
-              }
-            ]
-          },
-          "focused": 0,
-          "zoomed": null,
-          "sidebar": {
-            "visible": true,
-            "mode": "search",
-            "query": "TODO",
-            "case_sensitive": false,
-            "use_regex": false,
-            "all_files": false
-          },
-          "drawer": { "open": true, "share": 0.33 }
+          "title": "~/dev/project"
         }
       ]
     }
   ]
+}
+```
+
+The saved tab the reference's session holds:
+
+```json
+{
+  "id": "b52c9e14-7a3f-4d86-9e02-5c1a8f3d7b69",
+  "directory": "/home/user/dev/project",
+  "root": {
+    "type": "layout",
+    "orientation": "vertical",
+    "weights": [0.5, 0.5],
+    "children": [
+      {
+        "type": "pane",
+        "kind": "edit",
+        "path": "/home/user/dev/project/README.md",
+        "cursor": { "line": 12, "col": 4 },
+        "top_line": 1
+      },
+      {
+        "type": "pane",
+        "kind": "preview",
+        "path": "/home/user/dev/project/README.md",
+        "scroll": 0.25
+      }
+    ]
+  },
+  "focused": 0,
+  "zoomed": null,
+  "sidebar": {
+    "visible": true,
+    "mode": "search",
+    "query": "TODO",
+    "case_sensitive": false,
+    "use_regex": false,
+    "all_files": false
+  },
+  "drawer": { "open": true, "share": 0.33 }
 }
 ```
 
@@ -109,13 +125,24 @@ A layout splits its area along `orientation`, which uses `PaneOrientation`'s nam
 
 ### Tab
 
-A tab holds one root node, a layout or a lone pane, plus:
+A saved tab holds one root node, a layout or a lone pane, plus:
 
-- `id` — the tab's ID ([cli-and-file-open.md §3](cli-and-file-open.md#3-tab-ids)). A tab inside a project state has none: a tab Open Folder opens from it is a new tab, with an ID of its own.
-- `directory` — the absolute canonical path of its Neovim's working directory. A tab with `directory` `""` is an empty tab, the front-end's "no folder" state, and its `root` is `null`. A tab inside a project state has no `directory`, because the project supplies it.
+- `id` — the ID of the tab it was saved from ([cli-and-file-open.md §3](cli-and-file-open.md#3-tab-ids)); a restore gives the tab its reference's. A tab inside a project state has none: a tab Open Folder opens from it is a new tab, with an ID of its own.
+- `directory` — the absolute canonical path of its Neovim's working directory. A tab inside a project state has no `directory`, because the project supplies it.
 - `focused` and `zoomed` — pane references. A reference is a pane's index among the root's panes in depth-first order, or `"drawer"`. A reference names a position rather than a path because the same file can be open in two panes. `zoomed` is `null` when nothing is zoomed.
 - `sidebar` — whether the sidebar is visible, which mode it shows (`tree` or `search`), and the search panel's query and its three toggles, which mirror `SearchOptions`. Expanded tree folders are not stored.
 - `drawer` — whether the terminal drawer is open, and `share`, the fraction of the pane area's height it takes.
+
+### Tab reference
+
+Each tab of a window is a reference to the session it shows:
+
+- `id` — the tab's ID ([cli-and-file-open.md §3](cli-and-file-open.md#3-tab-ids)).
+- `machine` — the machine the session runs on, `null` for the application's own.
+- `session` — the session's ID, whose `session_state` row holds the saved tab, or `null` for an empty tab.
+- `directory` — the saved tab's directory, or `""` for an empty tab, the front-end's "no folder" state.
+- `title` — the title the tab shows until its session is reached: the directory with the home directory written `~`, or `Wolf` for an empty tab.
+- `sidebar` — an empty tab's sidebar, as a saved tab holds it, since no session holds it. A tab with a session has none.
 
 ### Window
 
@@ -129,9 +156,11 @@ The window state holds every open window in stacking order, frontmost first, wit
 
 No two windows in it share an ID, and no two tabs. A window read with no `id`, with one that is not a `uuid`, or with one an earlier window holds is given a fresh ID, and so is such a tab. The next write saves the fresh IDs, so a window state written without IDs takes them in place.
 
+A window state at version 1 holds each tab's saved tab in place of its reference, and migrates in place: each saved tab with a directory becomes a `session_state` row under a new session ID, and its tab the reference to that session.
+
 ### Project state
 
-A project state is a directory plus one window holding exactly one tab. Its JSON holds that window's `frame` and its tab as `tab`, with no `active_tab`, which a one-tab window does not need; the directory is the row's key. There is at most one per directory. It is what Open Folder restores, and it is never read at launch.
+A project state is a directory plus one window holding exactly one tab. Its JSON holds that window's `frame` and its tab as `tab`, with no `active_tab`, which a one-tab window does not need; the directory is the row's key. One a session server writes keeps the `frame` its row held, and has none when the row held none (§4). There is at most one per directory. It is what Open Folder restores, and it is never read at launch.
 
 ## 3. Stacking order and tab recency
 
@@ -143,7 +172,9 @@ Each window also keeps its tabs in order of recency, most recently selected firs
 
 Core captures each tab: its directory, its pane tree with each pane's kind and path, the weights, the focus, the zoom, the drawer, and the tab's ID, its sidebar and whether it has a folder, which its front-end hands it. The front-end submits only its windows: each one's ID and frame, its tabs in tab-bar order, the selected one, whether it is minimized, and its tabs' selection recency. It submits after each change of a window, a tab or the stacking order, and reports the window holding the keyboard after each change of focus, which is not saved; the `wolf` command's `list-` and `get-` read both ([wolf-command.md §3](wolf-command.md#3-commands)).
 
-The window state is the two joined, written whenever it changes through a writer that throttles and coalesces, and an unchanged tree writes nothing. After a write fails, the next tree is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
+The front-end's store joins the two, and writes the join whenever it changes through a writer that throttles and coalesces: the window state, and each folder tab's saved tab as its session's `session_state` row. An unchanged join writes nothing. After a write fails, the next join is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
+
+A front-end runs each tab's core in process, so its store keeps each tab's session. A folder tab's session is the one its reference was read with at launch, else a new ID the first time the tab is written, and an empty tab has none. A write deletes the row of each session the store's last write held and this one does not, as when its tab closes, and never a row the store did not write. A session server writes its own row ([sessions.md](sessions.md#saved-state)), which outlives the server and goes when the session ends.
 
 A tab whose live state cannot be read yet, such as one whose Neovim is dead, whose panes are not bound or whose saved tab waits to be rebuilt, contributes its last known state rather than an empty one: the tab it last captured, else the saved tab it was restored from. Otherwise one launch that has not finished restoring would overwrite a saved layout with nothing. A tab whose restore failed goes on contributing the tab it was restored from, and so does one restored empty because its directory was missing (§5), until it opens a folder. A tab with no known state contributes nothing, and a window none of whose tabs contributes is left out.
 
@@ -157,7 +188,7 @@ At quit, once its check passes (§9), every tab is captured before any Neovim ex
 
 ### One transaction per write
 
-Every write is one transaction that replaces the window state, writes the project state of every directory that has a tab open, and enforces `PROJECT_STATE_LIMIT`. The window state and the project states therefore never disagree about a moment.
+Every write of the front-end's store is one transaction that replaces the window state, writes and deletes its sessions' rows, writes the project state of every directory that has a tab open, and enforces `PROJECT_STATE_LIMIT`. The window state, the saved tabs and the project states therefore never disagree about a moment. A session server's write is one transaction too, of its row and its directory's project state.
 
 ### Which tab becomes a directory's project state
 
@@ -168,13 +199,16 @@ For each directory `D` with at least one tab open, the stored tab is:
 
 The stored window is that tab alone, with the frame of the window it came from. A directory with no tab open keeps its stored row unchanged: absence never deletes a project state. An empty tab never produces one.
 
+A session server writes its directory's project state from its own tab at each of its writes, keeping the frame the row holds. A directory's project state is therefore the tab written there last, by a store or a server.
+
 A tab's directory is its Neovim's working directory, so `:cd` moves a tab to another project. The next write can then replace the destination's project state with panes from the directory the tab left, and that is accepted.
 
 ## 5. Restoring at launch
 
-Launch reads the window state and recreates every window in stacking order, the first one frontmost and focused, and minimized windows minimized. The project state plays no part.
+Launch reads the window state and each reference's saved tab, and recreates every window in stacking order, the first one frontmost and focused, and minimized windows minimized. The project state plays no part.
 
 - Each window and each tab keeps the ID it was saved with.
+- A reference whose session has no row, or a row that does not parse, restores no tab, and a window left with no tab is skipped. A reference to no session restores an empty tab with its sidebar.
 - A frame that intersects no screen is discarded on macOS, and the window is placed as a new one (§7). GNOME applies the size alone.
 - A tab whose directory is missing restores as an empty tab.
 - An `edit` pane whose file is missing, or a `preview` pane whose source is missing, restores as an empty pane in the same position.
@@ -182,17 +216,17 @@ Launch reads the window state and recreates every window in stacking order, the 
 - A cursor beyond the end of its file is clamped. A preview's `scroll` applies once the page has rendered.
 - `focused` and `zoomed` restore with their panes. A zoomed pane that restored empty, or whose zoom would hide nothing, restores unzoomed.
 - A window whose saved JSON does not parse is skipped, and the other windows restore.
-- On GNOME a launch restores at most `MAX_RESTORE_NEOVIMS` tabs in all and `MAX_RESTORE_TABS` in one window, frontmost window first and each window's first tabs. A tab past either cap is not restored, and the next save writes the window state without it ([`state_seam.rs`](../crates/wolf-gnome/src/state_seam.rs)).
+- On GNOME a launch restores at most `MAX_RESTORE_NEOVIMS` tabs in all and `MAX_RESTORE_TABS` in one window, frontmost window first and each window's first tabs. A tab past either cap is not restored, and the next save writes the window state without it and leaves its session saved ([`state_seam.rs`](../crates/wolf-gnome/src/state_seam.rs)).
 
 ## 6. Opening a folder
 
 Open Folder, Open Recent included, is the only reader of `project_state`. For a directory `D`:
 
 1. If any tab is open on `D`, Wolf focuses it rather than opening another. It chooses the tab by the rule in §4, raises its window and selects it.
-2. Otherwise, if the current tab is empty, Wolf fills it with `D`'s stored tab. When that tab is its window's only tab, the stored frame applies to the window as well.
-3. Otherwise Wolf opens a new window from `D`'s stored window and frame.
+2. Otherwise, if the current tab is empty, Wolf fills it with `D`'s stored tab. When that tab is its window's only tab and the project state has a frame, that frame applies to the window as well.
+3. Otherwise Wolf opens a new window from `D`'s stored tab, at its stored frame when it has one.
 
-When `D` has no project state, steps 2 and 3 use a fresh tab on `D`, and a new window is sized by §7. Opening a folder never replaces a tab that has a directory. `:cd` inside Neovim is not Open Folder and reads no project state.
+When `D` has no project state, steps 2 and 3 use a fresh tab on `D`. A new window with no stored frame is sized by §7. Opening a folder never replaces a tab that has a directory. `:cd` inside Neovim is not Open Folder and reads no project state.
 
 A stored tab keeps its own sidebar setting. A fresh tab shows the sidebar, unless it fills an empty tab New Tab made (§7). It then shows the sidebar exactly when the tab New Tab was invoked from showed it at that moment, whether or not that tab is still open or has changed since.
 
@@ -200,7 +234,7 @@ A stored tab keeps its own sidebar setting. A fresh tab shows the sidebar, unles
 
 New Window opens a window holding one empty tab (§2), and New Tab opens an empty tab in the window it is invoked from. The two empty tabs are alike: each shows the "no folder open" state with no sidebar, it and its window are titled "Wolf", and it runs its own Neovim (§8). Neither takes a directory, layout or sidebar from where it was invoked. New Tab only records whether the sidebar showed in the tab it was invoked from, for §6.
 
-A new window with no stored frame to apply, from New Window or from Open Folder without a project state, takes the active window's normal frame size: never its maximized or fullscreen size. It always opens as a normal window. With no active window it opens at the front-end's default size.
+A new window with no stored frame to apply, from New Window or from Open Folder without one, takes the active window's normal frame size: never its maximized or fullscreen size. It always opens as a normal window. With no active window it opens at the front-end's default size.
 
 Placement belongs to the platform. GNOME leaves it to the compositor. macOS has no window manager that places windows, so Wolf cascades the new window from the active window with `cascadeTopLeft(from:)`.
 

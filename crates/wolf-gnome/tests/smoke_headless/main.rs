@@ -5212,7 +5212,7 @@ fn frozen_window_state(frozen: &Path, smoke: &str, what: &str) -> WindowState {
              store's first open, so this means no write was ever committed: the coordinator \
              submitted nothing, every tab's gather gate stayed shut and no tab had a seed, or the \
              writer was not flushed before the quit. A row that does not parse as \
-             `wolf_core::app_state::WindowState` reads the same way.",
+             `wolf_core::app_state::SavedWindowState` reads the same way.",
             db.display()
         )
         })

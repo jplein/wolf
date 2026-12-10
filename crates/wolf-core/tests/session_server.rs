@@ -1,7 +1,8 @@
 //! Real-Neovim tests of `wolf internal-server` and the registry against `specs/sessions.md`, "The
 //! server process", "The registry", "Saved state" and "Finding the runtime": the socket and its
 //! directory, a listing and its stale sockets, find-or-create under its lock, a directory's most
-//! recent session, the end, the saved tab, where the runtime comes from, and a handler's panic.
+//! recent session, the end, the saved tab, the project state written beside it, the listing of
+//! running and saved sessions, where the runtime comes from, and a handler's panic.
 //!
 //! Each server is a `wolf internal-server --foreground` child of its case ([`ServerChild`]), under
 //! a state dir relative to the base the binary entered once ([`enter_server_base`]), and the case
@@ -37,11 +38,11 @@ use common::{
     write_marked_init_lua, write_nvim_script, write_wolf_copy, RawConnection, ServerChild,
     DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL, RUNTIME_VARS,
 };
-use wolf_core::app_state::Tab;
+use wolf_core::app_state::{ProjectState, Tab};
 use wolf_core::session::protocol::{ClientMessage, End, Hello, ServerMessage, PROTOCOL_VERSION};
-use wolf_core::session::{identify, registry, SessionStore};
+use wolf_core::session::{identify, list_sessions, registry, SessionStore};
 use wolf_core::{
-    CoreApi, Liveness, ServerOptions, SessionId, SplitOrientation, TerminalTarget,
+    AppStateStore, CoreApi, Liveness, ServerOptions, SessionId, SplitOrientation, TerminalTarget,
     OPEN_SOCKET_PATH_MAX,
 };
 
@@ -551,6 +552,129 @@ fn a_session_saves_its_tab_and_a_start_under_its_id_restores_it() {
         "the end of the session must delete its saved row; it reads {:?}",
         left.as_ref()
             .map(|saved| (pane_count(&saved.tab), &saved.directory))
+    );
+}
+
+/// The sessions `list_sessions` lists under `state`, as `(id, dir, running)`.
+fn listed(state: &Path) -> Vec<(SessionId, String, bool)> {
+    list_sessions(state)
+        .into_iter()
+        .map(|listing| (listing.id, listing.dir, listing.running))
+        .collect()
+}
+
+/// The entries of `listing` for `session`.
+fn entries_of(
+    listing: &[(SessionId, String, bool)],
+    session: SessionId,
+) -> Vec<(SessionId, String, bool)> {
+    listing
+        .iter()
+        .filter(|(id, _, _)| *id == session)
+        .cloned()
+        .collect()
+}
+
+/// J1. Two servers on one state dir each write their row and their directory's project state,
+/// with no frame, and `list_sessions` lists both running, then a killed server's session as saved
+/// and, once ended, not at all.
+#[test]
+fn two_servers_share_a_state_dir_and_a_killed_one_lists_as_saved() {
+    enter_server_base();
+    let state = server_state_dir();
+    let (dir_a, dir_b) = (server_cwd(), server_cwd());
+    let a = start_in(&state, &dir_a, None);
+    let b = start_in(&state, &dir_b, None);
+    let (session_a, session_b) = (a.session(), b.session());
+    let (client_a, waiter_a) = a.client();
+    wait_first_pane(&client_a, &waiter_a);
+    let (client_b, waiter_b) = b.client();
+    wait_first_pane(&client_b, &waiter_b);
+    let (text_a, text_b) = (
+        dir_a.to_string_lossy().into_owned(),
+        dir_b.to_string_lossy().into_owned(),
+    );
+    let servers = [
+        (session_a, &text_a, &waiter_a),
+        (session_b, &text_b, &waiter_b),
+    ];
+
+    let rows = SessionStore::open(&state);
+    for (session, dir, waiter) in servers {
+        poll_until(
+            waiter,
+            &format!("session {session}'s row to name its directory {dir}"),
+            || rows.read(session).map(|saved| saved.directory),
+            |read| read.as_deref() == Some(dir.as_str()),
+        );
+    }
+    let projects = AppStateStore::open(&state);
+    for (session, dir, waiter) in servers {
+        poll_until(
+            waiter,
+            &format!(
+                "{dir}'s project state to hold session {session}'s saved tab and no frame, as \
+                 (project state, the row's tab); a project state of None means the server writes \
+                 its row alone"
+            ),
+            || {
+                (
+                    projects.project_state(dir),
+                    rows.read(session).map(|saved| saved.tab.content),
+                )
+            },
+            |(project, row)| {
+                row.as_ref().is_some_and(|tab| {
+                    project.as_ref()
+                        == Some(&ProjectState {
+                            frame: None,
+                            tab: tab.clone(),
+                        })
+                })
+            },
+        );
+    }
+
+    let running = listed(&state);
+    assert_eq!(
+        (
+            entries_of(&running, session_a),
+            entries_of(&running, session_b)
+        ),
+        (
+            vec![(session_a, text_a.clone(), true)],
+            vec![(session_b, text_b.clone(), true)]
+        ),
+        "with both servers up, list_sessions must list A {session_a} and B {session_b} once each, \
+         running, with their directories; it lists {running:?}"
+    );
+
+    drop(client_a);
+    drop(waiter_a);
+    a.kill();
+    let after_kill = listed(&state);
+    assert_eq!(
+        (
+            entries_of(&after_kill, session_a),
+            entries_of(&after_kill, session_b)
+        ),
+        (
+            vec![(session_a, text_a.clone(), false)],
+            vec![(session_b, text_b.clone(), true)]
+        ),
+        "with A {session_a}'s server killed, its row must list A once as a saved session, not \
+         running, with its directory, and B {session_b} still running; it lists {after_kill:?}"
+    );
+
+    drop(client_b);
+    drop(waiter_b);
+    b.end();
+    let after_end = listed(&state);
+    assert_eq!(
+        after_end,
+        vec![(session_a, text_a, false)],
+        "with B {session_b} ended, its row is gone, so list_sessions must list A {session_a} \
+         alone, saved"
     );
 }
 

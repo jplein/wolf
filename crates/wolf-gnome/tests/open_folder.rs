@@ -169,12 +169,12 @@ fn two_panes() -> Node {
 /// toggles away from their initial values, an open drawer, and a [`STORED`] frame.
 fn project() -> ProjectState {
     ProjectState {
-        frame: Frame {
+        frame: Some(Frame {
             x: None,
             y: None,
             width: f64::from(STORED.0),
             height: f64::from(STORED.1),
-        },
+        }),
         tab: TabContent {
             root: Some(two_panes()),
             focused: Some(PaneRef::Pane(1)),

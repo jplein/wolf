@@ -5,8 +5,15 @@
 //! They pin `specs/application-state.md` §1 for the state class, §4 ("Saving") and §5
 //! ("Restoring at launch"):
 //!
-//! - The window state round-trips through `window_state` in `wolf.sqlite`, and both state
+//! - The window state round-trips through `window_state` in `wolf.sqlite`, and the three state
 //!   tables are registered in `schema`.
+//! - The window state saves a reference per tab, holding its ID, `machine` `null`, its session,
+//!   its directory and its title, and an empty tab's sidebar but no session. Each folder tab's
+//!   saved tab is its session's `session_state` row.
+//! - A write deletes the row of a session its store's last write held and this one does not,
+//!   and never a row the store did not write.
+//! - A reference whose session has no row restores no tab, and a window left with none is
+//!   skipped; a reopened store keeps the sessions its references name.
 //! - An unchanged tree writes nothing, recency included, and a burst of submits writes once.
 //!   `flush` returns only once the pending write was attempted.
 //! - Each write upserts the project state of every directory with an open tab, chosen by §4's
@@ -14,7 +21,8 @@
 //!   row.
 //! - `project_state` keeps at most `PROJECT_STATE_LIMIT` rows, evicting the least recently used,
 //!   and reading a project state for Open Folder marks it used.
-//! - A state table at a newer version is neither read nor written, and the other table still is.
+//! - A state table at a newer version is neither read nor written, and the other tables still
+//!   are. A newer `session_state` reads no window state.
 //! - The window state and the project states land in one transaction.
 //! - After a write fails, the next submit writes, even of an unchanged tree.
 //! - A number that is not finite is saved as unknown where the model allows it (a frame's `x` and
@@ -40,21 +48,23 @@
 //!
 //! The database is read, seeded and tampered with through raw `rusqlite::Connection`s. The file
 //! and table names are the spec's literals, and the column names (`id`, `state`, `directory`,
-//! `last_used`) are the plan's. The versions a test tampers with are read from `schema` after a
-//! normal open, never hard-coded.
+//! `last_used`, `session`) are the plan's. The versions a test tampers with are read from
+//! `schema` after a normal open, never hard-coded. [`stored_window_state`] reads the raw window
+//! state as the store reads it, each reference joined with its session's raw row.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
 use wolf_core::app_state::{
-    Cursor, Drawer, Frame, Layout, Node, OpenTab, OpenWindow, Pane, PaneOrientation, PaneRef,
-    ProjectState, Sidebar, SidebarMode, Tab, TabContent, TabEntry, Window, WindowEntry,
-    WindowState,
+    resolved_windows, tab_title, Cursor, Drawer, Frame, Layout, Node, OpenTab, OpenWindow, Pane,
+    PaneOrientation, PaneRef, ProjectState, SavedWindow, SavedWindowState, Sidebar, SidebarMode,
+    Tab, TabContent, TabEntry, TabReference, Window, WindowEntry, WindowState, EMPTY_TAB_TITLE,
 };
-use wolf_core::{AppStateStore, TabId, WindowId, PROJECT_STATE_LIMIT};
+use wolf_core::session::SessionStore;
+use wolf_core::{AppStateStore, SessionId, TabId, WindowId, PROJECT_STATE_LIMIT};
 
 /// The shared database's file name, from §1.
 const DB_NAME: &str = "wolf.sqlite";
@@ -331,12 +341,80 @@ fn directories(conn: &Connection) -> Vec<String> {
         .expect("failed to read a project_state row")
 }
 
-/// The window state the raw row holds, parsed, or `None` when there is no row.
-fn stored_window_state(conn: &Connection) -> Option<WindowState> {
+/// The references the raw row holds, parsed, or `None` when there is no row.
+fn stored_references(conn: &Connection) -> Option<SavedWindowState> {
     window_row(conn).map(|text| {
-        serde_json::from_str::<WindowState>(&text)
-            .unwrap_or_else(|err| panic!("the stored window state must parse: {err}\n{text}"))
+        serde_json::from_str::<SavedWindowState>(&text).unwrap_or_else(|err| {
+            panic!("the stored window state must parse as references: {err}\n{text}")
+        })
     })
+}
+
+/// Every raw `session_state` row, as `session -> (directory, state)`.
+fn session_rows(conn: &Connection) -> HashMap<String, (String, String)> {
+    let mut stmt = conn
+        .prepare("SELECT session, directory, state FROM session_state")
+        .expect("wolf.sqlite must have a session_state table");
+    stmt.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))
+        .expect("failed to query session_state")
+        .collect::<rusqlite::Result<_>>()
+        .expect("failed to read a session_state row")
+}
+
+/// Every raw `session_state` row, as `(session, directory, last_used, state)`, sorted by session.
+fn session_rows_whole(conn: &Connection) -> Vec<(String, String, i64, String)> {
+    let mut stmt = conn
+        .prepare("SELECT session, directory, last_used, state FROM session_state ORDER BY session")
+        .expect("wolf.sqlite must have a session_state table");
+    stmt.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })
+    .expect("failed to query session_state")
+    .collect::<rusqlite::Result<_>>()
+    .expect("failed to read a session_state row")
+}
+
+/// The saved tab of every raw `session_state` row, by session.
+fn session_tabs(conn: &Connection) -> HashMap<SessionId, Tab> {
+    session_rows(conn)
+        .into_iter()
+        .map(|(session, (_, state))| {
+            let id = SessionId::parse(&session).unwrap_or_else(|| {
+                panic!("a session_state row's session must be a UUID: {session}")
+            });
+            let tab = serde_json::from_str(&state)
+                .unwrap_or_else(|err| panic!("session {session}'s tab must parse: {err}\n{state}"));
+            (id, tab)
+        })
+        .collect()
+}
+
+/// The window state the raw rows hold, each reference joined with its session's raw row as
+/// `resolved_windows` joins them, or `None` when there is no window state row.
+fn stored_window_state(conn: &Connection) -> Option<WindowState> {
+    stored_references(conn).map(|saved| resolved_windows(&saved, &session_tabs(conn)))
+}
+
+/// The session each stored reference names, window by window, `None` for one that names none.
+fn stored_sessions(conn: &Connection) -> Vec<Vec<Option<SessionId>>> {
+    stored_references(conn)
+        .expect("premise: the store must have written the window state row")
+        .windows
+        .iter()
+        .map(|window| {
+            window
+                .tabs
+                .iter()
+                .map(|reference| reference.session)
+                .collect()
+        })
+        .collect()
+}
+
+/// The home directory a reference's title is abbreviated by: `$HOME` canonicalized, as
+/// `dirs::home_dir` reads it first.
+fn home() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| std::fs::canonicalize(&home).unwrap_or(home))
 }
 
 /// The `/lru/NNN` directory of seeded row `i`.
@@ -347,7 +425,7 @@ fn lru_dir(i: usize) -> String {
 /// The project state seeded for `directory`.
 fn seeded_project(directory: &str) -> ProjectState {
     ProjectState {
-        frame: frame(5.0, 640.0),
+        frame: Some(frame(5.0, 640.0)),
         tab: content(directory, "seeded"),
     }
 }
@@ -399,7 +477,7 @@ fn the_window_state_round_trips_through_the_store() {
          the writer never stored it, and a different state means a field is lost on the way"
     );
     let conn = raw(dir.path());
-    for table in ["window_state", "project_state"] {
+    for table in ["window_state", "project_state", "session_state"] {
         assert!(
             schema_version(&conn, table).is_some(),
             "schema must register {table}, so its version is tracked"
@@ -523,7 +601,7 @@ fn a_directory_whose_tabs_close_keeps_its_row_untouched() {
     assert_eq!(
         store.project_state(d2),
         Some(ProjectState {
-            frame: frame(0.0, 800.0),
+            frame: Some(frame(0.0, 800.0)),
             tab: content(d2, "b"),
         }),
         "Open Folder on D2 must read back the tab it had when it was last open"
@@ -637,7 +715,7 @@ fn the_chosen_tab_and_its_window_frame_become_the_project_state() {
     assert_eq!(
         store.project_state(d),
         Some(ProjectState {
-            frame: frame(10.0, 800.0),
+            frame: Some(frame(10.0, 800.0)),
             tab: content(d, "b"),
         }),
         "no active tab is in D, so the front window's most recent D tab, b, must be stored with \
@@ -681,7 +759,7 @@ fn a_newer_window_state_table_is_neither_read_nor_written() {
     assert_eq!(
         store.project_state(d),
         Some(ProjectState {
-            frame: frame(0.0, 900.0),
+            frame: Some(frame(0.0, 900.0)),
             tab: content(d, "second"),
         }),
         "project_state is at this build's version, so it must still be written; the first tab \
@@ -881,7 +959,7 @@ fn non_finite_numbers_are_saved_finite_and_read_back() {
     assert_eq!(
         store.project_state(NON_FINITE_DIR),
         Some(ProjectState {
-            frame: SANITIZED_FRAME,
+            frame: Some(SANITIZED_FRAME),
             tab: sanitized,
         }),
         "the project state of window 0's tab must be made from the cleaned tree; None means it \
@@ -922,15 +1000,18 @@ fn a_window_that_does_not_parse_is_skipped() {
     let dir = tempfile::tempdir().expect("failed to create the state tempdir");
     let store = AppStateStore::open(dir.path());
     let state = full_state();
-    let mut value = serde_json::to_value(&state).expect("failed to serialize the window state");
-    // What serde_json writes for a NaN weight, in window 0's front tab's root layout.
+    submit_and_flush(&store, &state, vec![vec![1, 0], vec![0, 1]]);
+    let text = window_row(&raw(dir.path())).expect("premise: the store must have written the row");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&text).expect("the stored window state must be JSON");
+    // What serde_json writes for a NaN width, in window 0's frame.
     *value
-        .pointer_mut("/windows/0/tabs/1/root/weights/0")
-        .expect("premise: window 0's tab 1 must have a layout root with a weight") =
-        serde_json::Value::Null;
+        .pointer_mut("/windows/0/frame/width")
+        .expect("premise: window 0 must have a frame with a width") = serde_json::Value::Null;
     assert!(
-        serde_json::from_value::<WindowState>(value.clone()).is_err(),
-        "premise: a null weight must not parse as a window state, or the fixture breaks nothing"
+        serde_json::from_value::<SavedWindowState>(value.clone()).is_err(),
+        "premise: a null width must not parse as a saved window state, or the fixture breaks \
+         nothing"
     );
     plant_window_row(dir.path(), &value);
 
@@ -1241,7 +1322,7 @@ fn ids_survive_a_write_and_a_reopened_store() {
 fn a_window_state_written_without_ids_takes_them_in_place() {
     let dir = tempfile::tempdir().expect("failed to create the state tempdir");
     let store = AppStateStore::open(dir.path());
-    let old = WindowState {
+    let submitted = WindowState {
         windows: vec![
             Window {
                 id: window_id("migrate front"),
@@ -1259,7 +1340,10 @@ fn a_window_state_written_without_ids_takes_them_in_place() {
             },
         ],
     };
-    let mut value = serde_json::to_value(&old).expect("failed to serialize the window state");
+    submit_and_flush(&store, &submitted, vec![vec![0, 1], vec![0]]);
+    let text = window_row(&raw(dir.path())).expect("premise: the store must have written the row");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&text).expect("the stored window state must be JSON");
     for window in value["windows"]
         .as_array_mut()
         .expect("premise: windows is an array")
@@ -1268,12 +1352,13 @@ fn a_window_state_written_without_ids_takes_them_in_place() {
             .as_object_mut()
             .expect("premise: a window is an object");
         window.remove("id");
-        for tab in window["tabs"]
+        for reference in window["tabs"]
             .as_array_mut()
             .expect("premise: tabs is an array")
         {
-            tab.as_object_mut()
-                .expect("premise: a tab is an object")
+            reference
+                .as_object_mut()
+                .expect("premise: a reference is an object")
                 .remove("id");
         }
     }
@@ -1316,30 +1401,49 @@ fn a_window_state_written_without_ids_takes_them_in_place() {
 }
 
 /// S3: an ID an earlier window or tab holds reads as a fresh one on the later window or tab.
+///
+/// A submit keys its rows by tab ID, so the three tabs' rows are written as a server writes its
+/// own, under three sessions, and the references repeating `w` and `t` are planted raw.
 #[test]
 fn a_repeated_id_reads_as_a_fresh_one() {
     let dir = tempfile::tempdir().expect("failed to create the state tempdir");
     let store = AppStateStore::open(dir.path());
     let (w, t) = (WindowId::random(), TabId::random());
-    let with_id = |directory: &str| Tab {
-        id: t,
-        ..tab(directory, "repeat")
+    let sessions = SessionStore::open(dir.path());
+    let reference = |directory: &str| {
+        let session = SessionId::random();
+        let written = Tab {
+            id: t,
+            ..tab(directory, "repeat")
+        };
+        assert!(
+            sessions.write(session, directory, &written),
+            "premise: the row of {directory}'s session must be written"
+        );
+        TabReference {
+            id: t,
+            machine: None,
+            session: Some(session),
+            directory: directory.to_owned(),
+            title: directory.to_owned(),
+            sidebar: None,
+        }
     };
-    let planted = WindowState {
+    let planted = SavedWindowState {
         windows: vec![
-            Window {
+            SavedWindow {
                 id: w,
                 frame: frame(0.0, 800.0),
                 active_tab: 0,
                 minimized: false,
-                tabs: vec![with_id("/repeat/a0"), with_id("/repeat/a1")],
+                tabs: vec![reference("/repeat/a0"), reference("/repeat/a1")],
             },
-            Window {
+            SavedWindow {
                 id: w,
                 frame: frame(40.0, 900.0),
                 active_tab: 0,
                 minimized: false,
-                tabs: vec![with_id("/repeat/b0")],
+                tabs: vec![reference("/repeat/b0")],
             },
         ],
     };
@@ -1519,5 +1623,322 @@ fn a_saved_tab_is_no_open_tab() {
         "W0 {w0}, holding only a saved entry, must be left out, so W1 {w1} is frontmost with its \
          core tab alone, not active since W1 selects its saved entry; W0 listed, or a saved tab \
          among W1's, means a saved entry was taken for an open tab"
+    );
+}
+
+/// A sidebar unlike [`Sidebar::default`] in every field, told apart by `query`.
+fn sidebar(query: &str) -> Sidebar {
+    Sidebar {
+        visible: true,
+        mode: Some(SidebarMode::Search),
+        query: Some(query.to_owned()),
+        case_sensitive: Some(true),
+        use_regex: Some(true),
+        all_files: Some(true),
+    }
+}
+
+/// The keys of `value`, a JSON object, sorted.
+fn keys_of(value: &serde_json::Value) -> Vec<String> {
+    let mut keys: Vec<String> = value
+        .as_object()
+        .unwrap_or_else(|| panic!("a reference must be a JSON object; it is {value}"))
+        .keys()
+        .cloned()
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// X2: a folder tab's reference holds its ID, `machine` `null`, its session, its directory and
+/// its title, and its saved tab is that session's row; an empty tab's reference names no session,
+/// is titled `Wolf` and keeps its sidebar, and has no row.
+#[test]
+fn a_tab_is_saved_as_a_reference_and_its_session_s_row() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let a = Tab {
+        content: TabContent {
+            sidebar: sidebar("folder"),
+            ..content("/refs/a", "a")
+        },
+        ..tab("/refs/a", "a")
+    };
+    let e_sidebar = sidebar("empty");
+    let e = Tab {
+        content: TabContent {
+            sidebar: e_sidebar.clone(),
+            ..TabContent::default()
+        },
+        ..empty_tab()
+    };
+    let state = one_window(800.0, vec![a.clone(), e.clone()]);
+    submit_and_flush(&store, &state, vec![vec![0, 1]]);
+
+    let conn = raw(dir.path());
+    let text = window_row(&conn).expect("the write must store the window state row");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("the row must be JSON");
+    let (a_ref, e_ref) = (
+        &value["windows"][0]["tabs"][0],
+        &value["windows"][0]["tabs"][1],
+    );
+    let reference_keys = ["directory", "id", "machine", "session", "title"];
+    assert_eq!(
+        keys_of(a_ref),
+        reference_keys,
+        "a folder tab's reference must hold exactly these keys; a \"root\" or \"sidebar\" means \
+         the tab is saved whole in the window state. Written: {a_ref}"
+    );
+    assert_eq!(
+        a_ref["machine"],
+        serde_json::Value::Null,
+        "a tab of this machine must write \"machine\": null; written: {a_ref}"
+    );
+    let a_session = a_ref["session"]
+        .as_str()
+        .and_then(SessionId::parse)
+        .unwrap_or_else(|| {
+            panic!("a folder tab must name its session as a UUID; written: {a_ref}")
+        });
+    assert_eq!(
+        (&a_ref["id"], &a_ref["directory"], &a_ref["title"]),
+        (
+            &serde_json::json!(a.id.to_string()),
+            &serde_json::json!("/refs/a"),
+            &serde_json::json!(tab_title("/refs/a", home().as_deref())),
+        ),
+        "a folder tab's reference must keep its tab ID, its directory and tab_title's title, as \
+         (id, directory, title)"
+    );
+
+    let mut empty_keys = reference_keys.to_vec();
+    empty_keys.push("sidebar");
+    empty_keys.sort_unstable();
+    assert_eq!(
+        keys_of(e_ref),
+        empty_keys,
+        "an empty tab's reference must hold the reference's keys and its sidebar; written: {e_ref}"
+    );
+    assert_eq!(
+        e_ref["session"],
+        serde_json::Value::Null,
+        "an empty tab has no session, so its reference must write \"session\": null; written: \
+         {e_ref}"
+    );
+    assert_eq!(
+        (&e_ref["directory"], &e_ref["title"]),
+        (&serde_json::json!(""), &serde_json::json!(EMPTY_TAB_TITLE)),
+        "an empty tab's reference must write directory \"\" and the title Wolf, as (directory, \
+         title)"
+    );
+    assert_eq!(
+        e_ref["sidebar"],
+        serde_json::to_value(&e_sidebar).expect("a sidebar serializes"),
+        "an empty tab's reference must keep its own sidebar, which no session holds; a default \
+         sidebar means the tab's sidebar is not the one written"
+    );
+
+    let rows = session_rows(&conn);
+    let keys: Vec<&String> = rows.keys().collect();
+    assert_eq!(
+        keys,
+        [&a_session.to_string()],
+        "session_state must hold exactly the folder tab's row, under its reference's session \
+         {a_session}; no row means the saved tab is not written, and two mean the empty tab has \
+         one too"
+    );
+    let (directory, state_json) = &rows[&a_session.to_string()];
+    let saved: Tab = serde_json::from_str(state_json)
+        .unwrap_or_else(|err| panic!("the row's state must parse as a tab: {err}\n{state_json}"));
+    assert_eq!(
+        (directory.as_str(), &saved),
+        ("/refs/a", &a),
+        "the row must hold the folder tab's directory and the tab itself, as (directory, tab)"
+    );
+
+    assert_eq!(
+        AppStateStore::open(dir.path()).window_state(),
+        Some(state),
+        "a reopened store must read back the submitted state, each reference joined with its row"
+    );
+}
+
+/// X11: with `session_state` at a newer version, no window state is read, since no reference can
+/// be joined with its row, and a write leaves every row as the newer build wrote it.
+#[test]
+fn a_newer_session_state_table_reads_no_window_state_and_is_not_written() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    {
+        let store = AppStateStore::open(dir.path());
+        submit_and_flush(
+            &store,
+            &one_window(800.0, vec![tab("/newer/a", "a")]),
+            vec![vec![0]],
+        );
+    }
+    bump_version(dir.path(), "session_state");
+    let conn = raw(dir.path());
+    let rows = session_rows_whole(&conn);
+    assert_eq!(rows.len(), 1, "premise: the first write must store A's row");
+
+    let store = AppStateStore::open(dir.path());
+    assert_eq!(
+        store.window_state(),
+        None,
+        "session_state is at a newer version, so launch must read no window state; A's tab means \
+         its row was read from a table this build cannot read"
+    );
+    submit_and_flush(
+        &store,
+        &one_window(800.0, vec![tab("/newer/b", "b")]),
+        vec![vec![0]],
+    );
+    assert_eq!(
+        session_rows_whole(&conn),
+        rows,
+        "the newer build's session_state rows must survive this build's write byte for byte, as \
+         (session, directory, last_used, state); another row means this build wrote B's"
+    );
+}
+
+/// X3: a write deletes the row of a tab its store's last write held and this one does not, and
+/// leaves a row the store never wrote, such as a server's.
+#[test]
+fn a_closed_tab_s_row_is_deleted_and_a_server_s_row_is_kept() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let server = SessionId::random();
+    let server_tab = tab("/srv", "server");
+    assert!(
+        SessionStore::open(dir.path()).write(server, "/srv", &server_tab),
+        "premise: the server's row must be written"
+    );
+
+    let store = AppStateStore::open(dir.path());
+    submit_and_flush(
+        &store,
+        &one_window(800.0, vec![tab("/close/a", "a"), tab("/close/b", "b")]),
+        vec![vec![0, 1]],
+    );
+    let conn = raw(dir.path());
+    let first = stored_sessions(&conn);
+    let (Some(a), Some(b)) = (first[0][0], first[0][1]) else {
+        panic!("premise: both folder tabs must name a session; the references name {first:?}");
+    };
+    submit_and_flush(
+        &store,
+        &one_window(800.0, vec![tab("/close/a", "a")]),
+        vec![vec![0]],
+    );
+
+    let rows = session_rows(&conn);
+    assert!(
+        rows.contains_key(&server.to_string()),
+        "the server's row {server}, which the store never wrote, must survive its writes; the \
+         rows left are {:?}",
+        rows.keys().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        (
+            rows.contains_key(&b.to_string()),
+            rows.contains_key(&a.to_string())
+        ),
+        (false, true),
+        "after B closes, its session {b}'s row must be deleted and A's {a} kept, as (B's row, \
+         A's row)"
+    );
+}
+
+/// X4: a reference whose session has no row restores no tab, the active tab moving onto the tabs
+/// left, and a window left with no tab is skipped.
+#[test]
+fn a_reference_with_no_row_restores_no_tab() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let front = Window {
+        id: window_id("gone front"),
+        frame: frame(0.0, 800.0),
+        active_tab: 1,
+        minimized: false,
+        tabs: vec![tab("/gone/a", "a"), tab("/gone/b", "b")],
+    };
+    let back = Window {
+        id: window_id("gone back"),
+        frame: frame(40.0, 900.0),
+        active_tab: 0,
+        minimized: false,
+        tabs: vec![tab("/gone/c", "c")],
+    };
+    {
+        let store = AppStateStore::open(dir.path());
+        submit_and_flush(
+            &store,
+            &WindowState {
+                windows: vec![front.clone(), back],
+            },
+            vec![vec![1, 0], vec![0]],
+        );
+    }
+    let conn = raw(dir.path());
+    let sessions = stored_sessions(&conn);
+    for gone in [sessions[0][1], sessions[1][0]] {
+        let gone = gone.expect("premise: every folder tab must name a session");
+        let deleted = conn
+            .execute(
+                "DELETE FROM session_state WHERE session = ?1",
+                [gone.to_string()],
+            )
+            .expect("failed to delete a session_state row");
+        assert_eq!(
+            deleted, 1,
+            "premise: session {gone} must have a row to delete"
+        );
+    }
+
+    assert_eq!(
+        AppStateStore::open(dir.path()).window_state(),
+        Some(WindowState {
+            windows: vec![Window {
+                active_tab: 0,
+                tabs: vec![front.tabs[0].clone()],
+                ..front
+            }],
+        }),
+        "B and C, whose rows are gone, must restore no tab: the front window with A alone, \
+         active, and no back window. A B or C tab means a reference with no row restores one; \
+         active_tab 1 means it was not moved onto the tabs left"
+    );
+}
+
+/// X5: a store reopened on a window state keeps the sessions its references name, so a relaunch
+/// writes each tab's row under the session it had.
+#[test]
+fn a_reopened_store_keeps_each_tab_s_session() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    {
+        let store = AppStateStore::open(dir.path());
+        submit_and_flush(
+            &store,
+            &one_window(800.0, vec![tab("/keep/a", "a"), tab("/keep/b", "b")]),
+            vec![vec![0, 1]],
+        );
+    }
+    let conn = raw(dir.path());
+    let before = stored_sessions(&conn);
+
+    let store = AppStateStore::open(dir.path());
+    let read = store
+        .window_state()
+        .expect("premise: the reopened store must read the window state");
+    submit_and_flush(&store, &read, vec![vec![0, 1]]);
+    let after = stored_sessions(&conn);
+    assert_eq!(
+        after, before,
+        "the reopened store's write must name the sessions the references it read named; other \
+         sessions mean each relaunch gives every tab a new session"
+    );
+    assert_eq!(
+        session_rows(&conn).len(),
+        2,
+        "session_state must hold the two tabs' rows alone; more means the write added rows under \
+         new sessions"
     );
 }
