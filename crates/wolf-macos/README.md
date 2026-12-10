@@ -1,6 +1,6 @@
 # wolf-macos
 
-The macOS front-end: a native AppKit application (Swift) that renders the embedded Neovim character grid and forwards keyboard input over the generated [swift-bridge](../wolf-ffi/README.md) surface. It is a thin native shell — native window chrome and a CoreText/CoreGraphics paint backend — over the unchanged, platform-agnostic [`wolf-core`](../wolf-core/README.md). `AppDelegate` is the coordinator over its tabs, each running its own captive Neovim, as [application-state §8](../../specs/application-state.md#8-one-neovim-per-tab) has it.
+The macOS front-end: a native AppKit application (Swift) that renders the embedded Neovim character grid and forwards keyboard input over the generated [swift-bridge](../wolf-ffi/README.md) surface. It is a thin native shell — native window chrome and a CoreText/CoreGraphics paint backend — over the unchanged, platform-agnostic [`wolf-core`](../wolf-core/README.md). `AppDelegate` is the coordinator over its tabs, each with its own captive Neovim, which runs in a session server for a folder tab, as [application-state §8](../../specs/application-state.md#8-one-neovim-per-tab) has it.
 
 The rationale for this directory's decisions is in [wolf-macos's decisions](../../notes/crates-wolf-macos-decisions.md). `Sources/WolfKeyMap/`, `Sources/WolfMacOS/` and `Tests/` have READMEs and decisions files of their own.
 
@@ -50,7 +50,7 @@ Every third-party tree below is downloaded hermetically and sha256-pinned by a `
 | `rg/` | [`//bazel/rg`](../../bazel/rg/README.md) | `wolf-core`'s content search, through the `WOLF_RG_BIN` that `TabCore.swift` defaults to it |
 | `terminfo/` | [`//bazel/ghostty-vt`](../../bazel/ghostty-vt/README.md) | `wolf-core`'s terminal sessions, through the `WOLF_TERMINFO_DIR` that `TabCore.swift` defaults to it |
 | `fonts/` | [`//bazel/jetbrains-mono`](../../bazel/jetbrains-mono/README.md), [`//bazel/ia-writer-mono`](../../bazel/ia-writer-mono/README.md), [`//bazel/nerd-fonts-symbols`](../../bazel/nerd-fonts-symbols/README.md) | Swift: `FontRegistration.swift` CoreText-registers every face at launch |
-| `bin/wolf` | [`//crates/wolf-core:wolf`](../wolf-core/README.md), through `:wolf_cli_tree` | The user, once Install `wolf` Command links it ([below](#the-wolf-command-and-finder)) |
+| `bin/wolf` | [`//crates/wolf-core:wolf`](../wolf-core/README.md), through `:wolf_cli_tree` | The user, once Install `wolf` Command links it ([below](#the-wolf-command-and-finder)), and the session servers `TabCore.swift` starts ([below](#sessions)) |
 | `Wolf.icon/` | `Wolf.icon.json` plus the masters in [`resources/icons/`](../../resources/icons/README.md) | macOS |
 
 The font trees land in one `fonts/` directory because each TreeArtifact uses an inner `fonts/` directory and their file sets are disjoint.
@@ -60,3 +60,7 @@ The font trees land in one `fonts/` directory because each TreeArtifact uses an 
 The app listens on the [`wolf` command](../../specs/cli-and-file-open.md)'s channel from launch. Wolf > Install `wolf` Command links `/usr/local/bin/wolf` to the bundled `bin/wolf`, asking for administrator rights when the directory is not writable or missing, and Uninstall `wolf` Command removes that link only. Both leave alone anything at that path that is not Wolf's link ([why](../../notes/crates-wolf-macos-decisions.md#install-and-uninstall-touch-only-wolfs-link)).
 
 `Info.plist` declares the document types, their `Alternate` rank and the Markdown type's icon as [§7](../../specs/cli-and-file-open.md#7-finder-and-gnome-files) gives them.
+
+## Sessions
+
+The app attaches each folder tab to a [session](../../specs/sessions.md) server, which it starts from the bundled `bin/wolf` as `wolf internal-server`, and runs an empty tab's core in a session server inside the app. `WOLF_IN_PROCESS`, set and not empty in the app's environment, runs every tab's core in process instead, as does a bundle with no executable `bin/wolf` ([application-state §8](../../specs/application-state.md#8-one-neovim-per-tab)). Quitting leaves the folder tabs' servers running for the next launch, so a development run that must leave none sets `WOLF_IN_PROCESS=1`. `Sources/WolfMacOS/` has [the rules](Sources/WolfMacOS/README.md#sessions).

@@ -13,9 +13,9 @@ The rationale for these conventions is in [the bridge's decisions](../../../note
 - Anything returned inside a `Vec`, or carrying an owned `String`, is an opaque `extern "Rust"` type read through accessors. The transparent `swift_repr = "struct"` structs carry scalars and are re-exported at the crate root, so rlib consumers can name them ([why](../../../notes/crates-wolf-ffi-src-decisions.md#opaque-types-and-transparent-structs)).
 - A bridged `String` return reaches Swift as `RustString`, which `toString()` turns into a Swift `String`, so Swift reads `fn cwd(&self) -> String` as `cwd().toString()`. The Swift signatures are in [`generated/wolf-ffi.swift`](../generated/wolf-ffi.swift).
 - Every entry point is infallible across the boundary. A shut-down core yields an empty-backed value — a `0x0` frame, an empty `Vec`, `""`, `false`, `0` — so Swift needs no error channel.
-- Every function `mod ffi` declares, and every `extern "C"` function in `src/`, is one call of `guarded`, which catches a panic, logs it and returns the call's neutral value: what the call returns when it has nothing to give, as for a shut-down core. A `WolfCoreHandle` method passes it `Some(self)`, so a panic there also kills that core as `kill` does and fires its wake: `liveness` reads `DEAD` and `restart` answers `false`. `//crates/wolf-ffi:guard_rule` checks both over every `.rs` file in `src/` ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-bridged-call-is-guarded)).
+- Every function `mod ffi` declares, and every `extern "C"` function in `src/`, is one call of `guarded`, which catches a panic, logs it and returns the call's neutral value: what the call returns when it has nothing to give, as for a shut-down core. A `WolfCoreHandle` method passes it `Some(self)`, so a panic there also takes the core out and fires its wake. It kills the core as `kill` does, so `liveness` reads `DEAD` and `restart` answers `false`, or detaches a handle from a daemon's session, which then reads `connection_lost` ([Sessions](#sessions)). `//crates/wolf-ffi:guard_rule` checks both over every `.rs` file in `src/` ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-bridged-call-is-guarded)).
 - Colours reach Swift resolved in Rust against the snapshot's `HighlightTable`; Swift never re-resolves a highlight id.
-- A `wolf_ffi_*` free function other than `wolf_ffi_start` needs no core.
+- A `wolf_ffi_*` free function needs no core, but those that make a handle: `wolf_ffi_start`, `wolf_ffi_start_served` and `wolf_ffi_attach`.
 - `WolfCoreHandle` is main-thread-only, since `WolfCore` is not `Send`, and so are the session handles `FfiFileSearch`, `FfiSearch`, `FfiCommandPalette` and `FfiBufferPicker`.
 - Iterating a `RustVec` only borrows its items, and dropping the vec drops every item still in it. An item that must outlive the vec is taken out with `pop()`, as `wolf_ffi_open_drain`'s doc requires for an `FfiOpenItem` holding a wait or a command.
 
@@ -23,7 +23,7 @@ The rationale for these conventions is in [the bridge's decisions](../../../note
 
 The `wolf_ffi_set_*wake` registrations are `extern "C"` functions declared in the hand-written `generated/wolf_ffi_wake.h`, outside `mod ffi`, so the rlib links with no Swift runtime. An unregistered wake is a no-op ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift)).
 
-Each per-core wake carries its core's token, minted by `wolf_ffi_start`. Tokens start at 1, leaving 0 as the front-end's "no core", and the process-wide open wake carries 0.
+Each per-core wake carries its core's token, minted by the function that made the handle. Tokens start at 1, leaving 0 as the front-end's "no core", and the process-wide open wake carries 0.
 
 A wake fires on whichever thread made the change, the caller's own inside a core call included. So a registered callback defers to the main queue and touches no handle.
 
@@ -68,3 +68,13 @@ Core pushes a preview's body, and `FfiPreview.body_version` moves with each push
 The windows a commit submits cross as a builder of free functions; `wolf_ffi_app_state_begin`'s doc gives the order of calls. A tab a core holds goes by its tab ID alone, since `assign_tab_id` has its core post its own tab to the shared store, and only a saved tab no core holds replays its tree, in post order ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-application-state-builder)). What only the front-end holds of a tab, its folder flag, sidebar and preview scrolls, it hands the core through the handle's setters, and `capture_views` captures every pane at the moments the front-end owns.
 
 Every window shares one process-wide store, and `shutdown` does not flush it: the final write is the front-end's `wolf_ffi_app_state_flush`, before any Neovim exits.
+
+## Sessions
+
+A `WolfCoreHandle` drives a `HandleCore`: a `WolfCore` in process, from `wolf_ffi_start`; the client of a session server the handle owns, from `wolf_ffi_start_served`, whose session ends with the handle; or the client of a daemon's [session](../../../specs/sessions.md), from `wolf_ffi_attach`, which `detaches()`. Every core method reaches the three alike through `CoreApi`. `shutdown`, `kill` and a caught panic end the first two as an in-process core ends, and detach the third, leaving its session running ([why](../../../notes/crates-wolf-ffi-src-decisions.md#a-handles-core)).
+
+`session_ended()` reads that the server announced the session's end, and `connection_lost()` that the connection dropped otherwise, so a front-end closes the tab on the first and reconnects on the second. `end_session` is the client's `end`, and `is_driver` and `take_driver` are [the driver](../../../specs/sessions.md#the-driver)'s.
+
+`assign_tab_id` on a detaching handle makes its tab name the session in the shared store, through `AppStateStore::serve_tab`, so the store writes neither that session's row nor its directory's project state, which the server writes. `wolf_ffi_app_state_serve_tab` does the same for a saved tab whose attach failed, and `wolf_ffi_app_state_tab_session` reads the session a tab's reference names.
+
+The registry's free functions, `wolf_ffi_session_open`, `wolf_ffi_session_ensure`, `wolf_ffi_session_running` and `wolf_ffi_list_sessions`, block on sockets and on a server's start and touch no handle, so they may run off the main thread, and `wolf_ffi_list_sessions` should, since it waits on a wedged server.

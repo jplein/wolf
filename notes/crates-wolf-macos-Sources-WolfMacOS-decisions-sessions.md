@@ -1,0 +1,49 @@
+# wolf-macos/Sources/WolfMacOS decisions: sessions
+
+Last verified at commit `a48c7d39c631c39ea47214d513dc9f533939aa57`.
+
+A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.md), the rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md) that concern tabs attached to session servers. [Sessions](../specs/sessions.md) owns the protocol, and [application-state §8](../specs/application-state.md#8-one-neovim-per-tab) and [§9](../specs/application-state.md#9-closing-a-window-and-quitting) what a tab's session means to the user.
+
+## Modes
+
+`TabCore.attachesSessions`, read once, decides for the whole run: folder tabs attach to session servers when the bundle holds an executable `Contents/Resources/bin/wolf` and `WOLF_IN_PROCESS` is unset or empty, and otherwise every tab runs its core in process through `wolf_ffi_start`. The in-process mode stays beside the servers until the session plan's c7 removes it ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+
+An xctest bundle has no `bin/wolf`, so `WolfMacOSTests` run in process unless a test asks for a served core, and the app smoke sets `WOLF_IN_PROCESS`, for the reason the docstring of [`tools/wolf-macos-app-smoke.py`](../tools/wolf-macos-app-smoke.py) gives. In attach mode an empty tab's core runs in a server of the app's, as [the next section](#empty-tabs-keep-a-server-of-the-apps) gives.
+
+## Empty tabs keep a server of the app's
+
+An empty tab has no session, but its Neovim gives the window its colours, so in attach mode New Tab, New Window, a fresh launch, a restored empty tab and a restored tab whose directory is missing start `wolf_ffi_start_served`: a session server inside the app, which the tab's client owns. It has no socket, so nothing lists it, it writes no saved state, and it ends with the tab, so its close keeps the unsaved check of a tab whose Neovim ends with it.
+
+Opening a folder in such a tab replaces it, as a fill always does ([Opening a folder](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder)). A server inside the app cannot become a daemon, so it is never turned into the folder's session. A `:cd` out of an empty tab makes a folder tab whose session stays inside the app, and the store writes its row as for an in-process tab, so its next launch cold-starts that session as a daemon.
+
+## A tab on a session detaches
+
+Closing a tab attached to a daemon loses nothing, so it asks nothing: `CloseTabSeam.decision` and `WindowCloseSeam.tabUnsaved` answer close and clean for a `detaches` tab before any liveness gate. Its handle's `shutdown`, `kill` and a caught panic all detach, never end or kill the session ([wolf-ffi](crates-wolf-ffi-src-decisions.md#a-handles-core)). The liveness gates stay for a tab whose Neovim ends with it.
+
+## Ended or lost
+
+A client reads `ended` only from the server's `ended` message, which every attached client receives ([Sessions](../specs/sessions.md#the-frozen-messages)), so `AttachSeam.wakeAction` tells a session that ended, whose tab closes unasked on every client, from a connection that dropped, which reconnects. The ended check comes first, since an ended session's connection drops too.
+
+A lost tab shows the reconnecting overlay once and, while `wolf_ffi_session_running` reads the session's socket live, `AppDelegate.reconnect(_:attempt:)` attaches a new tab in its place, retrying after `AttachSeam.retryDelay(attempt:)`. Once no server answers, the overlay offers Start Again, which starts the session under its ID and attaches to it. A tab whose server was the app's has no session to reach, so its overlay offers Start Again at once, which opens a fresh empty tab in its place.
+
+Reconnecting replaces the tab, rather than its client inside the handle, because the file tree, the content search and the pickers' sessions run on the old client's runtime, and a new tab restarts them all. The new tab keeps the Wolf tab ID, which names the tab in the window state, and takes a new controller ID: the old controller's deferred `removeController` drops the stacking entry of its own controller ID, which would otherwise be the new tab's.
+
+## Launch reattaches, one tab at a time
+
+At launch each folder tab asks the store for its reference's session through `wolf_ffi_app_state_tab_session`, starts it under its ID through `wolf_ffi_session_ensure` when no server runs it, and attaches. The server restored the tab, so the view restores only its sidebar, `RestoredTabState.seeds` being `false`. The tabs attach one after another on the main thread, before any window shows: a reattach is a socket connect, and only a cold start after a reboot costs a server's start.
+
+A tab that cannot attach is an orphan, as a tab whose core failed to start is, and `wolf_ffi_app_state_serve_tab` marks its session served, so the store writes no row over the one its server writes. A folder tab whose reference names no session opens its directory's through `wolf_ffi_session_open`, and seeds the saved tab only when that session is new.
+
+## Open Folder reads the project state first
+
+Open Folder reads the directory's project state before `wolf_ffi_session_open`, because a new session's server writes that project state from its own first capture, and a read after it would find the new server's empty tab. A found or started session's tab is its server's, which the view restores only the sidebar of; a new session's tab opens the project state's tab, as in process.
+
+## The session picker attaches without starting a running session
+
+`AppDelegate.openSession(_:from:)` attaches to a session the listing read as running at once, and runs `wolf_ffi_session_ensure` only for a saved one. So the picker opens a running session even when the bundle holds no `wolf` to start one with.
+
+## The veil
+
+The server sends its commands to the driver alone ([The driver](../specs/sessions.md#the-driver)), so a command typed in a tab whose client does not drive would run in another client's window. `SessionVeilView` covers its pane container, opaque, and while shown takes the window's first responder and swallows keys, so typing does not reach the session. Hiding it, when the client drives again, resends the view's sizes through `PaneContainerView.resendSizes()`, since another client may have sized the session meanwhile.
+
+Menu commands still reach the session from a veiled tab, a present limitation.

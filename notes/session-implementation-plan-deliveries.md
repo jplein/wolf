@@ -53,9 +53,9 @@ c2 includes the per-version copy on macOS and a package with no GTK.
 
 Session-c task 2 keeps a resync behind a new client's hello and `attach`. Since c3, a server writes its directory's `project_state` beside its `session_state` row, and a front-end's store writes the row of each tab it runs in process.
 
-c4 note: a `SessionClient`'s tab posted to an `AppStateStore` is written as an in-process tab's, under a session the store mints and with a row the store writes. c4, whose tabs attach to servers, gives the store the server's session for such a tab, and has it write no row and no project state of that tab, which its server writes.
+Session-c task 4 serves an attached tab in its application's store, through `AppStateStore::serve_tab`: the store names the server's session for the tab, and writes no row and no project state of it, which its server writes.
 
-c4 note: the app's `TabCore.setLaunchDefault` puts bundle paths in the app's environment, and a server that inherited them would take Neovim from the bundle and defeat [the per-version copy](crates-wolf-core-src-decisions.md#the-per-version-copy). A client that starts a server therefore undoes its launch record in the server's environment, as a terminal's spawn does.
+Session-c task 4's `registry::start_server` undoes the starter's launch record in the server's environment, as a terminal's spawn does: the app's `TabCore.setLaunchDefault` puts bundle paths in the app's environment, and a server that inherited them would take Neovim from the bundle and defeat [the per-version copy](crates-wolf-core-src-decisions.md#the-per-version-copy).
 
 ### D. Remote
 

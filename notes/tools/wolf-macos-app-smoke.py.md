@@ -18,7 +18,7 @@ It does not use `open -n --env`. That returns no PID, `pgrep` is ambiguous while
 
 ## Isolation
 
-`app_env` removes every `WOLF_*` and `DYLD_*` variable, and `NVIM`, `NVIM_LISTEN_ADDRESS`, `VIMINIT`, `MYVIMRC` and `ENV`, then points `WOLF_STATE_DIR` and `WOLF_CONFIG_DIR` into the run directory. The config directory starts empty, so `load_or_create` writes the default config there and the grid metrics do not depend on the user's config. `SHELL=/bin/sh` is what `LiveCore` pins, and a `TMPDIR` inside the run takes core's private Neovim state root with it.
+`app_env` removes every `WOLF_*` and `DYLD_*` variable, and `NVIM`, `NVIM_LISTEN_ADDRESS`, `VIMINIT`, `MYVIMRC` and `ENV`, then points `WOLF_STATE_DIR` and `WOLF_CONFIG_DIR` into the run directory and sets `WOLF_IN_PROCESS`, so the app runs its tabs in process, for the reason the module docstring gives. The config directory starts empty, so `load_or_create` writes the default config there and the grid metrics do not depend on the user's config. `SHELL=/bin/sh` is what `LiveCore` pins, and a `TMPDIR` inside the run takes core's private Neovim state root with it.
 
 The `nvim` client gets the same scrub, plus its own `NVIM_APPNAME` and `XDG_*_HOME` under `client/`.
 

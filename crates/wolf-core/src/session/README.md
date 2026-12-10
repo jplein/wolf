@@ -39,7 +39,14 @@ The rationale for the decisions below is in [the session decisions](../../../../
 - A server touches its socket at each attach, and `registry::find` takes the matching session whose socket is newest ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#recency-is-the-sockets-modification-time)).
 - `guarded` catches a panic in the handling of each event, each `send_state` and each call, logs it, and answers the interrupted request `nil` ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#panics-are-caught-per-message)).
 - A server given `ServerOptions::state` posts each changed saved tab to its `SaveWriter`, whose thread writes it with its directory's project state, so no SQLite commit runs on the server's thread. `end` and `kill` stop the writer, dropping what is pending, and delete the row; a writer merely dropped writes what is pending and keeps it ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-saved-state-writer)). `session_state` takes no cap ([§1](../../../../specs/application-state.md#size-limits-and-pruning), [why](../../../../notes/crates-wolf-core-src-session-decisions.md#no-cap-on-saved-sessions)).
+- `registry::start_server` undoes the starter's launch record in the server's environment, and `open_dir` and `ensure` take the directory's find-or-create lock, as `find_or_create` does ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#starting-a-server-from-an-application)).
 - Once its session ends, the server waits up to `CLOSE_WAIT` for its writers, then shuts down each connection still writing and joins its writer ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-end-drains-every-writer)).
+
+## Ending and the driver
+
+- Every way the session ends sends `ended` to each attached client before the connections close, through `announce_end`, as `end`, `kill` and `end_from_neovim` do ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ended-reaches-every-client)).
+- A message for the window that shows the session, as `commands`, goes to the driver alone through `send_to_driver` ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)).
+- The `:qa` family in a server's Neovim reaches the server as the end request `WolfCore::take_end_request` answers on each wake, never as a `Command`, and only a Neovim of `wolf internal-server` sends it, which `WOLF_SESSION_SERVER` in its environment marks ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ending-from-neovim)).
 
 ## The client
 

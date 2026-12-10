@@ -18,7 +18,7 @@ A panic that unwinds out of an `extern "C"` function aborts the process. Measure
 
 swift-bridge generates the shims, so the guard wraps the body each shim calls: a body that is one call of `guarded` leaves nothing outside the catch. A call with no core is only logged and answered. A panic in a `WolfCoreHandle` method leaves that core's state unknown, so the guard takes the core out of the handle, and every later call takes the branch a shut-down core already has. That needs no dead flag beside it, and the front-end shows the core as it shows a Neovim that died.
 
-The guard kills the core rather than shutting it down, because `shutdown` sends `qa!`, which deletes the swap files of unsaved buffers, and a kill keeps them, as an unchecked close does. A killed core fires no wake of its own, so the guard fires it, and the front-end reads `DEAD` at once rather than at an unrelated wake.
+The guard kills the core rather than shutting it down, because `shutdown` sends `qa!`, which deletes the swap files of unsaved buffers, and a kill keeps them, as an unchecked close does. A killed core fires no wake of its own, so the guard fires it, and the front-end reads `DEAD` at once rather than at an unrelated wake. A handle on a daemon's session detaches instead ([A handle's core](#a-handles-core)).
 
 `guarded` is public so that `crates/wolf-ffi/tests/panic_guard.rs` can declare its own panicking `extern "C"` entry point: `cfg(test)` never reaches an integration test, and a Cargo feature would need a second Bazel library target and be off under `cargo test --workspace`. So no build of the library holds a deliberate panic.
 
@@ -86,6 +86,14 @@ A site that needs only a grid's size, the default colours, the cursor's grid or 
 
 ## The application-state builder
 
-A recursive tree cannot cross a scalar bridge as one value, so the front-end replays a tab's tree through free functions as post-order tokens, and the builder reassembles it on the Rust side. Only a saved tab no core holds crosses so, such as one read at launch whose core failed to start, which macOS keeps so the next launch tries it again. A tab a core holds crosses as its ID, since that core captures and posts its own tab ([why](wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
+A recursive tree cannot cross a scalar bridge as one value, so the front-end replays a tab's tree through free functions as post-order tokens, and the builder reassembles it on the Rust side. Only a saved tab no core holds crosses so, such as one read at launch whose core failed to start or whose session could not be attached, which macOS keeps so the next launch tries it again. A tab a core holds crosses as its ID, since that core captures and posts its own tab ([why](wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
 
 The scratch keeps a core tab as a tab with directory `""` and nothing to restore, so Open Folder's queries over the scratch, which it fills with whole tabs of the live directories, see only those.
+
+## A handle's core
+
+`WolfCoreHandle` holds a `HandleCore` rather than a `WolfCore`, and `HandleCore` derefs to `dyn CoreApi`, so every method of the handle drives an in-process core and a session client through one call. Each variant is boxed, since clippy's `large_enum_variant` fires on either one unboxed. `HandleCore` carries its own `shutdown` and `kill`, because `CoreApi::shutdown` takes `self` and cannot be called through `dyn CoreApi`.
+
+A client of a daemon's session `detaches`, so its `shutdown`, its `kill` and a caught panic close the connection and leave the session running: a tab's close loses nothing there, as [application-state §9](../specs/application-state.md#9-closing-a-window-and-quitting) gives, and a panic in the app must not end a session other clients may show. A client of a server the handle owns, an empty tab's, does not detach, so its session ends with the handle as an in-process core does, and a panic kills it.
+
+After a caught panic a detached handle sets `lost`, so `connection_lost()` reads true although its client was dropped cleanly, and the front-end reconnects the tab as it does after a dropped connection. `connection_lost()` is false once `session_ended()` is true, because a client whose server announced the end also loses its connection, and the tab must close rather than reconnect.

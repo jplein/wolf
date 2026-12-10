@@ -100,7 +100,7 @@ The server's thread carries every client's traffic, and a commit to the `wolf.sq
 
 The write holds the row and its directory's project state in one transaction, so the project state Open Folder reads is the tab a session wrote last, whether a server or a front-end's store wrote it ([Saved state](session-implementation-plan.md#saved-state)). A frame is a client's, and a server knows no window, so it keeps the frame the project state holds, and writes none when the row held none. `ProjectState.frame` is optional for that, and `project_state` keeps its version: a build that requires a frame reads a frameless row as no project state and opens a fresh tab there, where a new version would freeze the whole table for that build.
 
-A tab a front-end runs in process has a row its store writes and no server, so `list_sessions` lists its session as saved while the app runs. The deliveries move every tab onto a server in c4 and c5 ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+A tab a front-end runs in process, as every GNOME tab and a macOS tab under `WOLF_IN_PROCESS` are, has a row its store writes and no server, so `list_sessions` lists its session as saved while the app runs. GNOME's tabs move onto servers in the deliveries' c5 ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
 
 ## No cap on saved sessions
 
@@ -115,6 +115,28 @@ A tab a front-end runs in process has a row its store writes and no server, so `
 | `shutdown(SHUT_RDWR)` from another thread wakes a thread blocked writing to an `AF_UNIX` stream socket | Measured for session-c task 2 on both workers, with the flake's `python3`: a `socketpair`, a thread `sendall`ing 8 MiB the peer never reads, and the main thread's `shutdown(SHUT_RDWR)` after 0.5 s. Both print `writer alive before shutdown: True`, then `writer alive 3s after shutdown: False {'r': 'error 32 Broken pipe', 't': 0.51}` |
 
 `session_server.rs`'s `a_client_that_reads_nothing_does_not_hold_the_end` holds the server to it: on macOS its client's writer blocks, and the server exits about 2.8 s after the end, just past `CLOSE_WAIT`. Without the shutdown it never exits.
+
+## Ended reaches every client
+
+A client whose connection drops cannot tell from the drop whether the session ended or its server died, and a front-end must close the tab on the first and reconnect on the second ([Failures](session-implementation-plan.md#failures)). So the server sends `ended` to every attached client whenever the session ends, by `end`, `kill` or a quit in its Neovim, before it closes the connections, and the client records it before the drop. `end` answers its sender through its reply, which carries the reasons a refusal gives, so `announce_end` passes over the sender; `kill` has no reply, and announces to every client, the killer included. A refused `end` answers its sender alone, since nothing ended for the others.
+
+## The driver
+
+The commands a core queues act on a window: Close Tab closes it, Open File puts up a dialog over it. Sent to every client, one `:q` would close the tab in each window showing the session, so the server sends them to one client, the driver, and to every client only while none is attached as one. The driver is the client the user turned to last, by attaching or by `drive`, which a veiled tab's Take Back sends, so each claim takes a number and a driver's detach hands over to the remaining client with the highest.
+
+`drop_conn` hands the driver over even for a connection already removed, as `message`'s fallback arm removes one that sent a message out of turn, so a connection that left that way never stays the driver.
+
+## Ending from Neovim
+
+The `:qa` family in a session server's Neovim ends the session rather than closing one client's tab, so `do_quit` must know it runs in a server. `wolf internal-server` sets `WOLF_SESSION_SERVER` in its own environment, which its Neovim inherits, and names it in the launch record so no terminal's shell does. It is an environment marker rather than a `CoreConfig` field, because a session server inside an application, an empty macOS tab's, runs the same core and must keep `:q`'s unsaved check and `close_tab`, since its session ends with the tab.
+
+Neovim's `wolf_end_session` becomes an end request the server takes on its wake, not a `Command`, because the server acts on it and no client should: a `Command` would go to the driver. The server ends the session as `end` does with the same force, so `:qa` refuses as End Session does. Its refusal for a running program is Wolf's own text, echoed as an error, because on the pinned Neovim neither `:help E948` nor `:qa` over a running `:terminal` job gave a message to copy.
+
+## Starting a server from an application
+
+An application sets launch defaults in its own environment, such as `WOLF_NVIM_BIN` at its bundled Neovim, and records them in `WOLF_LAUNCH_ENV`, so a terminal's shell takes them out. A server it starts must find the runtime of its own binary, which [Finding the runtime](../specs/sessions.md#finding-the-runtime) resolves from the environment first: inheriting them, it would take Neovim from the bundle and defeat [the per-version copy](crates-wolf-core-src-decisions.md#the-per-version-copy). So `registry::start_server` undoes the record as a terminal's spawn does, through the same `launch_env_undo`.
+
+`open_dir` and `ensure` take the directory's find-or-create lock, so two clients opening a folder, or a launch's cold start racing an Open Folder, start one server, and `ensure` probes the socket again under it.
 
 ## Spike 1: the local hop
 

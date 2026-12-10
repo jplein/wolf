@@ -48,11 +48,11 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 A routed split drops `:tab`, since a tab's Neovim holds one tabpage, and a routed quit or close drops its modifiers, so `:confirm q` refuses as `:q` does rather than asking.
 
-**The `:q` and `:qa` families close the tab as [§5](../../specs/command-lifecycle.md#5-invocation--drain) gives.** A failing write variant aborts the quit and echoes the write's error, as native `:wq` does. Normal-mode `ZZ` and `ZQ` map onto it too ([why](../../notes/runtime-nvim-decisions.md#quit)).
+**The `:q` and `:qa` families close the tab as [§5](../../specs/command-lifecycle.md#5-invocation--drain) gives.** A failing write variant aborts the quit and echoes the write's error, as native `:wq` does. Normal-mode `ZZ` and `ZQ` map onto it too ([why](../../notes/runtime-nvim-decisions.md#quit)). In a session server's Neovim `:q` on the last pane skips the unsaved check, and the `:qa` family notifies `wolf_end_session` in place of `close_tab` ([the contract](../../specs/init-lua-contract.md#wolf_setup_layoutchan)).
 
 **A typed split runs Neovim's own command, then reports the window it made, if any**, so its file opens in the new pane.
 
-**A quit that closes the tab ends the waits of every buffer of the tab before it notifies `close_tab`** ([mechanism](../../notes/runtime/nvim/init.lua.md#waits-end-before-the-tab-closes)).
+**A quit that closes the tab ends the waits of every buffer of the tab before it notifies `close_tab` or `wolf_end_session`** ([mechanism](../../notes/runtime/nvim/init.lua.md#waits-end-before-the-tab-closes)).
 
 **`:bd` and `:bw` are intercepted, because beside the drawer they would close the tab's last pane** ([why](../../notes/runtime-nvim-decisions.md#bd-and-bw)). Neovim's own command then runs, so other windows close as Neovim closes them.
 
@@ -77,6 +77,7 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 - `:bunload`, the ranged or counted forms of `:bd` and `:bw` (`:3bd`, `:%bd`) and a scripted `bdelete` reach Neovim's own commands, which close the tab's last pane beside the drawer.
 - A quit, close or split that another command runs, such as `vim.cmd`, `:execute`, `:global`, `:windo` or a `<Cmd>` map, reaches Neovim's own command: a split gets no pane, and a quit of the last window exits Neovim.
 - The command history holds a routed line as `:WolfEx <line>`, which runs the same when recalled.
+- A `:qa` that a session server refuses for a running program has already ended the tab's waits with `0`, since the server refuses after `do_quit` has notified it.
 - `:q!` on a pane that is not the tab's last hides its buffer with the changes, where Neovim's own unloads it, so a later `:q!` on the last pane refuses on that buffer with E162.
 - The tabpage lockout is best-effort: obscure typed variants, user abbreviations of the `:tab*` commands and scripted `nvim_*` tabpage calls are not caught.
 - Crash recovery of unsaved edits is best-effort. A SIGKILL or OOM skips Neovim's `preserve_exit`, so only edits synced to the swap before the kill are recoverable.

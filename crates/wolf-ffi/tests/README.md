@@ -19,6 +19,7 @@ Together the files cover the handle's lifecycle, frames, wake routing and a pani
 - `generated_bindings.rs`, `guard_rule.rs`, `no_nvim.rs` and `state_isolation.rs` guard the bindings, the [guard rule](../src/README.md#crossing-the-boundary) and the harness.
 - `terminal_lighthouse.rs` prints its colour table on stderr on every run, which `-- --nocapture` shows under Cargo, and `--test_output=all --test_arg=--nocapture` under Bazel.
 - `orlando_bg_stress.rs` takes its seed and iteration count from `WOLF_STRESS_SEED` and `WOLF_STRESS_ITERS`.
+- `session_handle.rs` covers a handle on a session server. It serves its sessions on sockets under a state dir relative to a short base it enters once, since a socket path's length is capped ([why](../../../notes/crates-wolf-core-tests-decisions.md#relative-socket-paths)).
 
 ## Adding a test file
 

@@ -2,7 +2,7 @@
 
 Last verified at commit `3a62e0a429331b259be6cf829d920fdd22556c56`.
 
-The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md). The coordinator's sections are a part of their own, [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md): closing a tab, a window and the app; the window state and the per-tab extras; Open Folder, files from outside Wolf and new windows.
+The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md). Two parts hold sections of their own: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; and [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
 
 ## Text input
 
@@ -22,7 +22,7 @@ Wakes coalesce per core: `WakeBridge` hands each to a [`WakeCoalescer`](../crate
 
 ## One Neovim per tab
 
-[The model and its cost](../specs/application-state.md#8-one-neovim-per-tab) are the spec's, and so is why tabs on one directory never share a Neovim. On macOS every tab owns a `TabCore`: one captive Neovim, its wake token and its crash restart, serving that tab's view alone, and shut down in the tab's teardown.
+[The model and its cost](../specs/application-state.md#8-one-neovim-per-tab) are the spec's, and so is why tabs on one directory never share a Neovim. On macOS every tab owns a `TabCore`: one captive Neovim, its wake token and its crash restart, serving that tab's view alone. When tabs attach to sessions, a folder tab's Neovim is its session's: it runs in a session server and outlives the tab, which detaches from it at teardown. Any other tab's core is shut down there ([Modes](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#modes)).
 
 Wakes route through the core's `wakeToken`, looked up in `WindowRegistry`, because one process-global callback per channel serves every core. That indirection is why two tabs never clobber each other's redraws. `TabCore` reaches its tab through the `TabCoreView` protocol, so a live test can stand a recording view in for `WolfWindowController`, which cannot be built offscreen.
 
@@ -104,22 +104,6 @@ So `PaneContainerView`, the web view's next responder, and any responder placed 
 
 Arrow keys and space scroll the page through WebCore's own key handlers and never reach the chain, so the preview keeps them whatever the chain does. ⌘C is not among them: Edit > Copy is a menu item, and over a clicked preview ⌘C reaches it only through the same resend, so Copy depends on this rule as Close Pane and Command Palette… do.
 
-## Pickers are child windows
-
-A picker is hosted in `PickerPanel`, a borderless child window of its main window, rather than as a `PaneContainerView` subview. That is what puts it above a Markdown preview's `WKWebView`, which otherwise draws over sibling views regardless of subview order, since the window server always composites a child window in front of its parent's content.
-
-## One list for every overlay
-
-The file picker, the buffer picker, the command palette and the terminal pickers are each an `NSView` that embeds a [`PickerListView`](../crates/wolf-macos/Sources/WolfMacOS/Pickers/PickerListView.swift) and owns what its rows come from, a core session or a list taken at open. Overlays written separately repeat their layout constants, search bar, key handling and selection verbatim, so a fix has to land in each copy, and a new overlay, such as the session work's session picker, copies them again. Each overlay keeps its own class and entry points, which `WolfWindowController`, the menus and the key bindings call, and the list stays behind them.
-
-The list is generic over its row type, so an activation receives the row it was given rather than a string token to decode. Its layout constants live in the non-generic `PickerList`, because a generic type cannot hold a stored static.
-
-## Row icons by type, for the shown rows
-
-A refresh maps every ranked row the row source returns, while the table asks for a cell only for the rows it lays out. So the file picker resolves an icon in the display closure, never in the row source, and a refresh resolves none for rows off screen.
-
-A Finder icon follows the file's type, so [`PickerIconCache`](../crates/wolf-macos/Sources/WolfKeyMap/PickerIconCache.swift) resolves one per lowercased extension and every row of that type shares it. The cost is that a file with a custom icon of its own shows its type's icon instead, and a file with no extension, an executable included, the generic data file's.
-
 ## Terminal panes
 
 [Terminal panes](../specs/terminal-panes.md) owns the contract. These are the macOS choices behind it that reach past one site in `PaneContainerView` and the seams it calls.
@@ -139,14 +123,6 @@ Close Pane's menu item is always enabled, because on the tree's last leaf, even 
 A picked file goes through `openPickedFile`, which sends it to `openFile` while the drawer is active, because `open` edits in Neovim's current window, the drawer's ([The drawer](../specs/terminal-panes.md#the-drawer)).
 
 The drawer is outside core's tree, so the container hit-tests its top edge itself and lays it out with `DrawerLayout` at the share core publishes. Core keeps the share across a restart and puts the tab's terminals and drawer back after one ([After a Neovim restart](../specs/pane-model.md#after-a-neovim-restart)), so the view captures nothing for it.
-
-## The terminal pickers
-
-Kill Terminal is its own picker rather than a second action in Show Terminal's. `PickerListView` has one activation, Enter or a double click, shared by every overlay, and a second action key would be new list behaviour for each of them and for the GTK overlay list. Kill Terminal is a command with its own menu item and palette row in any case, and a destructive choice behind its own placeholder means Enter in Show Terminal never hangs a shell up. One `TerminalPickerView` class serves both, its `mode` fixed at construction.
-
-Each picker lists `terminal_list()` once, at open, as the buffer picker takes its rows, and filters that list per keystroke with no wake bridge. A terminal that exits while the picker is open stays listed: Show Terminal refuses it with `RefusalSeam.terminalNotShown`, since `show_terminal` answers `false`, and Kill Terminal's `close_terminal` forgets it. A tab with no terminal refuses through the toast and opens nothing, because an empty list would say nothing the refusal does not.
-
-Show Terminal's choice and New Terminal's terminal go where core binds them, Neovim's current window, which is the active pane on both front-ends, the drawer included ([The drawer](../specs/terminal-panes.md#the-drawer)). So `showTerminal(_:)` and `newTerminal()` send `focus_win` for the active pane's window first, as core's pane model does for Close Pane and the splits, and the terminal lands in the pane the view shows active even while a focus move is in flight. macOS makes no routing decision of its own, which is why no `WolfKeyMap` seam holds one: `WolfMacOSTests` tests the routing over a real core.
 
 ## Zoom Pane
 

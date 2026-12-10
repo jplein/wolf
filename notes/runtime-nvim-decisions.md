@@ -40,6 +40,8 @@ Each alternative fails ([measurements](captive-nvim-command-line.md#measurements
 
 Normal-mode `ZZ` and `ZQ` map onto the quit because the native keys quit Neovim on a tab's last pane, a crash that ends every wait in the tab with `1` ([§6](../specs/cli-and-file-open.md#6-waiting)). An unforced quit checks hidden buffers too, because the tab's Neovim and all its buffers end when the tab closes, and a forced `:q` passes over only its own window's buffer, the rule Vim's own `:q!` follows ([measurement](captive-nvim-command-line.md#measurements)).
 
+In a session server's Neovim the tab's close detaches it and the session keeps every buffer, so `:q` on the last pane checks nothing. The `:qa` family ends the session, so it checks as before, and the server's end then refuses on a running program too, which only core sees.
+
 ## `:bd` and `:bw`
 
 Neovim keeps a window showing the deleted buffer only when it is the tabpage's last non-floating window, which the drawer stops a pane from being. So when a deletion would empty every window but the drawer, and the drawer is not current, the current window first shows the buffer Neovim would pick there, or a new empty one, and Neovim's own command then runs, so a `wolf --wait` on the buffer still ends with `0`. That buffer is the one a port of Neovim 0.12's `do_buffer_ext` picks. An error echoes as its `E…` message because a Lua user command would print a traceback.
