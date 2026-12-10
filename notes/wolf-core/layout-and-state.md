@@ -1,6 +1,6 @@
 # wolf-core/src decisions: layout and state
 
-Last verified at commit `a864105de8293f56e7d532edea3cd04df29a9d12`.
+Last verified at commit `832ce9bd249f5e317aa5bb053690e4f51fe61b10`.
 
 A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
@@ -28,7 +28,7 @@ The rebuild document carries `zoomed` on every leaf, and `wolf_rebuild_layout` e
 
 ## The application-state store
 
-`AppStateStore` keeps [§1](../../specs/application-state.md#1-storage)'s `window_state` and `project_state` tables on one `wolf.sqlite` connection and writes both in one immediate transaction per write, so no crash or failed statement leaves a window state beside project states from another write ([§4](../../specs/application-state.md#one-transaction-per-write)). A failed write rolls back whole, and `flush` still returns: it reports that the write was attempted, never that it committed.
+`AppStateStore` keeps [§1](../../specs/application-state.md#1-storage)'s `window_state`, `session_state` and `project_state` tables on one `wolf.sqlite` connection and writes them in one immediate transaction per write, so no crash or failed statement leaves a window state beside saved tabs or project states from another write ([§4](../../specs/application-state.md#one-transaction-per-write)). A failed write rolls back whole, and `flush` still returns: it reports that the write was attempted, never that it committed.
 
 The store holds two inputs: the tabs cores post with `set_tab`, keyed by `TabId`, and the windows the front-end last submitted, whose `TabEntry::Core` entries name those tabs. It joins them with `app_state::join_windows` on every submit and every post, so a core's change writes with no commit from its front-end, and the one writer, its throttle, its unchanged-tree check and its transaction serve both. A `TabEntry::Saved` is a saved tab no core holds, which macOS keeps for a tab whose core failed to start, so the next launch tries it again.
 
@@ -36,15 +36,27 @@ The focused window a front-end reports with `set_focused` lives in the store's c
 
 The join leaves out a core entry with nothing posted and a window with no entry left, and a join with no window left changes nothing. A tab no core has captured or been seeded with has nothing to write, and writing its window anyway would put an empty tab, or an empty session, over a good save.
 
+The window state holds a reference per tab, and a folder tab's saved tab is its session's `session_state` row ([§2](../../specs/application-state.md#2-the-state-model)), the row a session server writes for its own session. A front-end runs every tab in process, so its store writes those rows in the transaction that writes the references, and no reference it writes names a row that transaction left out. An empty tab has no session ([wolf-command.md §3](../../specs/wolf-command.md#3-commands)), so its reference keeps its sidebar, which no row holds: a GNOME empty tab's sidebar preference must outlive a relaunch ([New Tab](../wolf-gnome/application-state.md#new-tab)).
+
+The store keeps each tab's session in its cell: the one its reference named when `window_state` read it, else one the store mints the first time a join holds the tab. A relaunch therefore writes each tab under the session it was saved with, rather than ending every session and starting another.
+
+A write deletes the row of each session the store's last committed write held and this one does not, as when its tab closes, which ends an in-process session. It deletes no other row. A session server's row is the server's, and the row of a tab GNOME's launch caps left unrestored is a saved session, which nothing reaps automatically ([Decisions taken](../session-implementation-plan.md#decisions-taken)). A failed write leaves the held set as it was, so the next write deletes what the failed one would have.
+
+While `window_state` is newer, a write writes and deletes no row: this build writes no reference, so each row it wrote would name a session no window holds, and with no cap on `session_state` it would list as saved for good. A newer `session_state` makes `window_state` read nothing, as a newer `window_state` does, since no reference could be resolved.
+
 `forget_tab`, which `shutdown` and `kill` call, drops a tab at once only when the windows last submitted do not name it. Otherwise it marks the tab, and the first submit that no longer names it drops it. macOS's close burst submits the windows as they stood at its first close while it tears the cores down in turn, so a tab dropped at its core's teardown would vanish from the windows that burst writes.
 
 A failed write, one that cannot open `wolf.sqlite` included, clears the store's unchanged-tree baseline while its tree is still the latest, so the next join writes even an identical tree, the one at quit included. Otherwise the failed write would be taken for saved state and every identical tree skipped. When a newer tree is pending, that tree is the baseline already, and the next pass writes it.
 
 The join replaces each number that is not finite as [§4](../../specs/application-state.md#4-saving) says, before it compares the tree with the baseline. `serde_json` writes such a number as `null`, which no `f64` parses, and `NaN` never equals itself, so an unsanitized tree would never match the baseline and every submit would write. A broken layout takes equal weights rather than a zero, because a zero weight collapses its pane and all-zero weights fail GNOME's `PaneTree::from_layout`.
 
-`window_state` parses each window on its own and skips one that does not parse, so a bad value costs that window, not the session.
+`window_state` parses each window on its own and skips one that does not parse, so a bad value costs that window, not the session. A reference whose session has no row, or whose row does not parse, restores no tab, and a window left with none is skipped: its session ended while the application was away, and an empty tab in its place would bring back a tab the user closed.
 
-`window_state` gives a window or a tab read with no ID, a malformed one or one an earlier window or tab holds a fresh ID, which the next write saves ([§2](../../specs/application-state.md#window-state)). A malformed ID costs the ID, not the window. A repeated tab ID would key two cores' posts to one entry of the store, and a repeated window ID would give two windows one name. The IDs need no new version of `window_state`: a build that does not read them parses the row and drops them, where a new version would freeze the table for that build and launch it with nothing restored.
+`window_state` gives a window or a tab read with no ID, a malformed one or one an earlier window or tab holds a fresh ID, which the next write saves ([§2](../../specs/application-state.md#window-state)). A malformed ID costs the ID, not the window. A repeated tab ID would key two cores' posts to one entry of the store, and a repeated window ID would give two windows one name. Window and tab IDs need no version of their own: a build that does not read them parses the row and drops them, where a new version would freeze the table for that build and launch it with nothing restored.
+
+References are the other case, and `window_state` is at version 2 for them. A build that reads version 1 finds no `sidebar` in a folder tab's reference, so the window holding it does not parse, and that build would restore nothing and write the window state without it. Version 2 freezes the table for that build instead, which leaves the references for the build that reads them.
+
+`ensure_table` migrates a version-1 row in place, each folder tab becoming a row under a new session and its entry a reference ([§2](../../specs/application-state.md#window-state)). `AppStateStore::open` ensures `session_state` before `window_state`, so the migration finds the table it writes. A `session_state` a newer build wrote while `window_state` stayed at version 1 can fail the migration and the store's open with it, a pair only a newer build's server can make.
 
 A state table at a newer version is frozen per `db::Table` handle. Its flag is set when `ensure_table` finds it, outlives every reopen and heal of that handle, and is checked by the store before each read and write. That makes the spec's "for the rest of the process" hold because each front-end opens one store per process, macOS through wolf-ffi's process-wide `SHARED_APP_STATE`. A second store would find the table newer again and leave it alone, but its unchanged-tree baseline is its own, so it would rewrite a tree the first had written.
 
@@ -89,6 +101,6 @@ A heal deletes `wolf.sqlite` and its sidecars only while the path names the devi
 - Size is not compared. A healthy file grows after the connection opens it, so a recorded size would make a single process's `with_conn` heal skip the removal it needs.
 - Dropping a stale connection beside a live replacement is safe. SQLite's close checks `SQLITE_FCNTL_HAS_MOVED` and then neither checkpoints nor deletes the path's sidecars (`databaseIsUnmoved` in the bundled 3.45.0).
 
-Before each use, `Table::with_conn` compares the device and inode the path names with its connection's, and when they differ, or the path names no file, drops the connection and opens what the path names, removing nothing. The app-state store and every tab's core each hold a connection to `wolf.sqlite`, so a heal through one unlinks the file under the others. A connection that never met the fault would otherwise go on reading and writing the deleted file, where no new connection sees its writes. The cost is one `stat` per use.
+Before each use, `Table::with_conn` compares the device and inode the path names with its connection's, and when they differ, or the path names no file, drops the connection and opens what the path names, removing nothing. The app-state store, every tab's core and every session server each hold a connection to `wolf.sqlite`, so a heal through one unlinks the file under the others, in its own process or another. Every process compares the same device and inode, so the guard holds across processes as it does within one, which `state_processes.rs` covers. A connection that never met the fault would otherwise go on reading and writing the deleted file, where no new connection sees its writes. The cost is one `stat` per use.
 
 Its limitations: the comparison and the unlink are separate calls, because POSIX has no unlink conditioned on an inode. The check and the use are separate calls too, so a heal between them loses that use's write, and the next use reopens.

@@ -4,7 +4,7 @@ Last verified at commit `a864105de8293f56e7d532edea3cd04df29a9d12`.
 
 A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
 
-The saved state is the `window_state` and `project_state` rows of `wolf.sqlite`, written through the one `wolf_core::AppStateStore` in the model [application-state.md](../../specs/application-state.md) defines. The model is shared with the macOS front-end, so a Linux-only change to it is a macOS re-verification obligation. `wolf_core::state_dir()` is the single resolution point, and `WOLF_STATE_DIR` overrides it.
+The saved state is the `window_state`, `session_state` and `project_state` rows of `wolf.sqlite`, written through the one `wolf_core::AppStateStore` in the model [application-state.md](../../specs/application-state.md) defines. The model is shared with the macOS front-end, so a Linux-only change to it is a macOS re-verification obligation. `wolf_core::state_dir()` is the single resolution point, and `WOLF_STATE_DIR` overrides it.
 
 Each tab's core captures its own tab, from its own Neovim's snapshot, and posts it to the store, so a background tab's saved tab is as current as the selected one's ([why](../wolf-core/layout-and-state.md#core-captures-the-saved-tab)). The coordinator submits every window on every render wake of any tab, with no timer and no debounce, and once more as the first thing a window's close handler does. Each window names its tabs by their cores' tab IDs, in tab order, with its tab recency, and a wake records only the waking window's sidebar. Nothing is submitted while a tab is between two windows ([why](the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 

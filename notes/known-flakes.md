@@ -1,6 +1,6 @@
 # Known flakes
 
-Last verified at commit `73e3ff6ba1395b1724c27b7a414d2c9b029e50c1`.
+Last verified at commit `832ce9bd249f5e317aa5bb053690e4f51fe61b10`.
 
 The tests that still fail intermittently, with what is known of each; an entry leaves this file when its flake is fixed.
 
@@ -52,3 +52,10 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Signature: the poll in `crates/wolf-ffi/tests/common/mod.rs` panics with `timed out after 10s waiting for the active pane to show buffer_c.md; the last read was "buffer_a.md"`.
 - Rate: it failed once under `cargo test --locked --no-fail-fast -p wolf-ffi -p wolf-gnome` in session-c task 2 on 2026-12-10, a task that touched neither the test nor the buffer picker, then passed 10 of 10 runs of its binary alone.
 - Cause: unknown. A guess, not measured: the two crates' load at once delayed the switch past the wait.
+
+## `drawer_last_pane`: `x_beside_the_drawer_writes_and_closes_the_tab` and `zz_beside_the_drawer_writes_and_closes_the_tab`
+
+- Target: `cargo test -p wolf-core --test drawer_last_pane`, Linux.
+- Signature: `quit_beside_the_drawer`'s assertion that the quit drains `Command::CloseTab` fails with `left: (false, "1") right: (true, "1")`; the failing binary ran 24.58 s.
+- Rate: they failed once under a fail-fast `cargo test --locked -p wolf-core` in session-c task 3 on 2026-12-10, a task that touched neither the tests nor a quit beside the drawer, then one run of the binary alone passed, 31 of 31, and every wolf-core binary passed under `--no-fail-fast`.
+- Cause: unknown. A guess, not measured: the whole crate's load delayed the drained `CloseTab` past the test's wait, as for `commands` above.

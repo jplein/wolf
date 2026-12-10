@@ -1,6 +1,6 @@
 # `tools/wolf-macos-app-smoke.py`
 
-Last verified at commit `a20c011d440d16db41fe785bb5adfb8e3d03db59`.
+Last verified at commit `832ce9bd249f5e317aa5bb053690e4f51fe61b10`.
 
 doc-lint does not lex `.py` files, so nothing checks the `#` comments that link these headings. Keep them matched by hand.
 
@@ -48,7 +48,9 @@ The run directory is made under `/tmp` and resolved with `os.path.realpath`, bec
 
 A fresh first launch is the empty state, Neovim in the home directory with no folder. A scripted `:cd` leaves that state only if a render wake has already recorded `initialCwd` in `WolfWindowController.onRenderWake`, which is a race, and Open Folder needs an `NSOpenPanel`.
 
-So `write_fixtures` seeds `state/wolf.sqlite` instead, through Python's `sqlite3`, with the tables [`app_state_store.rs`](../../crates/wolf-core/src/app_state_store.rs) and [`db.rs`](../../crates/wolf-core/src/db.rs) define. The `window_state` row holds the [§2](../../specs/application-state.md#2-the-state-model) JSON of one window, one tab with `directory` the resolved project directory, and a lone edit pane on `za.md`. The `schema` row `('window_state', 1)` is required, because a state table with no version recorded is dropped and recreated empty.
+So `write_fixtures` seeds `state/wolf.sqlite` instead, through Python's `sqlite3`, with the tables [`app_state_store.rs`](../../crates/wolf-core/src/app_state_store.rs) and [`db.rs`](../../crates/wolf-core/src/db.rs) define. The `window_state` row is a version-1 window state, which holds its tab whole: one window, one tab with `directory` the resolved project directory, and a lone edit pane on `za.md`. The `schema` row `('window_state', 1)` is required, because a state table with no version recorded is dropped and recreated empty, and it makes the app migrate the row to a reference and a `session_state` row at launch ([§2](../../specs/application-state.md#window-state)).
+
+So run 1 restores through the migration, and R1 reads the saved tab through the window's first reference: its `session`, then that session's `session_state` row.
 
 The window's frame has a `null` position and width 0, so restore applies none of it and the window keeps the place and size it is built at, beside a visible sidebar, which keeps L1 under `PaneContainerView.maxGridCols`. C1 and R2 tell a zoom from none by zb's width reaching L1.w, which needs a split half to be narrower than L1, and C3's `w < L1.w` on both halves checks that premise.
 

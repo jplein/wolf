@@ -1,6 +1,6 @@
 # wolf-core/src/session decisions
 
-Last verified at commit `2287020c5c4c0cbe9ba8e5e4a5e90302ee6d8de3`.
+Last verified at commit `832ce9bd249f5e317aa5bb053690e4f51fe61b10`.
 
 The rationale behind the decisions of [`crates/wolf-core/src/session/README.md`](../crates/wolf-core/src/session/README.md). [Sessions](../specs/sessions.md) gives the reasons for the contract itself, such as why a `redraw` record carries Neovim's arguments untouched.
 
@@ -97,6 +97,14 @@ The release profile unwinds (`panic = "unwind"` in the workspace `Cargo.toml`), 
 The server's thread carries every client's traffic, and a commit to the `wolf.sqlite` several servers share can wait on its busy timeout. Where a session's isolation and its latency conflict, latency wins ([Decisions taken](session-implementation-plan.md#decisions-taken)), so the server posts each changed tab to a writer thread, which lets a burst coalesce for `SAVE_COALESCE_DELAY` and writes the last.
 
 `end` and `kill` drop what is pending and delete the row, so a row outlives only a server that died, which is what lists a session that lost its server as saved ([Saved state](session-implementation-plan.md#saved-state)). A writer dropped without either writes what is pending and keeps the row, since nothing ended the session.
+
+The write holds the row and its directory's project state in one transaction, so the project state Open Folder reads is the tab a session wrote last, whether a server or a front-end's store wrote it ([Saved state](session-implementation-plan.md#saved-state)). A frame is a client's, and a server knows no window, so it keeps the frame the project state holds, and writes none when the row held none. `ProjectState.frame` is optional for that, and `project_state` keeps its version: a build that requires a frame reads a frameless row as no project state and opens a fresh tab there, where a new version would freeze the whole table for that build.
+
+A tab a front-end runs in process has a row its store writes and no server, so `list_sessions` lists its session as saved while the app runs. The deliveries move every tab onto a server in c4 and c5 ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+
+## No cap on saved sessions
+
+`project_state` keeps at most `PROJECT_STATE_LIMIT` rows, and `session_state` keeps every row. A row is a saved session, which the user may attach to again, and [Decisions taken](session-implementation-plan.md#decisions-taken) reaps nothing automatically, so a cap would delete sessions the user never ended. A row goes when its session ends, or, for an in-process tab, when its store's next write no longer holds the tab.
 
 ## The end drains every writer
 
