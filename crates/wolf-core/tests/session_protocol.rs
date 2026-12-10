@@ -1,0 +1,1117 @@
+//! Headless tests of the session protocol's encoding (`specs/sessions.md`): every message a client
+//! or a server sends survives `encode`, `wire::write_frame`, `wire::read_frame` and `decode`
+//! unchanged; the frozen messages are the bytes the contract spells out; a frame's length is
+//! checked before its body is read; and a message of an unknown name is an error.
+//!
+//! No Neovim and no server run: each case builds its messages and reads them back from bytes in
+//! memory. The values are chosen where a conversion would lose them: a non-ASCII key and path,
+//! `i64::MIN` and `u64::MAX`, a fraction, maps keyed by negative integers, and a redraw
+//! notification's raw arguments holding an ext value, a binary and an integer-keyed map.
+//!
+//! ## Premises
+//!
+//! - `rmpv`'s encoder writes each value in its most compact msgpack form, which the frozen bytes
+//!   of [`frozen_messages_are_the_contracts_bytes`] assume. That case measures it.
+//! - A message type's fields, and so its map's keys, are the ones these cases name; a field
+//!   another name would make a case fail to compile, not pass.
+
+use std::collections::BTreeSet;
+use std::io::{Cursor, ErrorKind};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rmpv::Value;
+use wolf_core::app_state::{
+    Cursor as PaneCursor, Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, Sidebar, Tab,
+    TabContent,
+};
+use wolf_core::redraw::{Event, WindowReport, WindowShows};
+use wolf_core::render::ToastDismissal;
+use wolf_core::session::protocol::{
+    Attach, Call, ClientInfo, ClientMessage, EditorRecord, End, EndReply, FrameDelta, Hello,
+    HelloReply, Published, RecordedEvent, ServerMessage, SessionState, PROTOCOL_VERSION,
+};
+use wolf_core::session::wire;
+use wolf_core::{
+    Cell, Cmdline, CmdlineChunk, Command, Grid, GridFrame, HlAttr, InputEvent, Key, KeyEvent,
+    LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, NavHistory, NavTarget,
+    OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem,
+    RestorePhase, Rgb, ScrollDirection, ScrollEvent, SessionId, Snapshot, SplitOrientation,
+    TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor,
+    TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent,
+    TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor,
+    DRAWER_SHARE,
+};
+
+/// A path with a space and non-ASCII letters.
+const ODD_PATH: &str = "/tmp/a dir/ünïcode 狼.md";
+
+/// The session id of the frozen server hello.
+const FROZEN_SESSION: &str = "0123abcd-0000-4000-8000-00000000beef";
+
+/// [`ODD_PATH`] as a path.
+fn odd_path() -> PathBuf {
+    PathBuf::from(ODD_PATH)
+}
+
+/// `message` through `encode`, a frame written to bytes, the frame read back, and `decode`.
+fn client_round_trip(message: &ClientMessage) -> ClientMessage {
+    let value = message
+        .encode()
+        .unwrap_or_else(|e| panic!("{message:?} did not encode: {e:?}"));
+    ClientMessage::decode(through_a_frame(&value))
+        .unwrap_or_else(|e| panic!("{message:?} did not decode after its round trip: {e:?}"))
+}
+
+/// [`client_round_trip`] for a server's message.
+fn server_round_trip(message: &ServerMessage) -> ServerMessage {
+    let value = message
+        .encode()
+        .unwrap_or_else(|e| panic!("{message:?} did not encode: {e:?}"));
+    ServerMessage::decode(through_a_frame(&value))
+        .unwrap_or_else(|e| panic!("{message:?} did not decode after its round trip: {e:?}"))
+}
+
+/// `value` written as one frame and read back.
+fn through_a_frame(value: &Value) -> Value {
+    wire::read_frame(&mut Cursor::new(frame_bytes(value)))
+        .unwrap_or_else(|e| panic!("reading back the frame of {value:?} failed: {e}"))
+}
+
+/// The bytes of `value`'s frame.
+fn frame_bytes(value: &Value) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    wire::write_frame(&mut bytes, value)
+        .unwrap_or_else(|e| panic!("writing the frame of {value:?} failed: {e}"));
+    bytes
+}
+
+/// A plain key press of `key`.
+fn press(key: Key) -> KeyEvent {
+    KeyEvent {
+        key,
+        ctrl: false,
+        shift: false,
+        alt: false,
+        meta: false,
+    }
+}
+
+/// A tab's content with a vertical split of an edit pane and a preview pane, a focused pane, a
+/// sidebar and a drawer, every optional field set.
+fn split_content() -> TabContent {
+    TabContent {
+        root: Some(Node::Layout(Layout {
+            orientation: PaneOrientation::Vertical,
+            weights: vec![0.25, 0.75],
+            children: vec![
+                Node::Pane(Pane::Edit {
+                    path: ODD_PATH.to_owned(),
+                    cursor: Some(PaneCursor { line: 7, col: 3 }),
+                    top_line: Some(2),
+                }),
+                Node::Pane(Pane::Preview {
+                    path: ODD_PATH.to_owned(),
+                    scroll: Some(0.25),
+                }),
+            ],
+        })),
+        focused: Some(PaneRef::Pane(1)),
+        zoomed: None,
+        sidebar: Sidebar {
+            query: Some("needle".to_owned()),
+            ..Sidebar::default()
+        },
+        drawer: Some(Drawer {
+            open: true,
+            share: 0.25,
+        }),
+    }
+}
+
+/// A saved tab of [`split_content`].
+fn split_tab() -> Tab {
+    Tab {
+        id: TabId::random(),
+        directory: "/w/ünïcode".to_owned(),
+        content: split_content(),
+    }
+}
+
+/// Every `Call` variant, the ones that hold an option once with `None` and once with `Some`.
+fn every_call() -> Vec<Call> {
+    let id = TerminalId(u64::MAX);
+    let key = KeyEvent {
+        key: Key::Char('狼'),
+        ctrl: true,
+        shift: false,
+        alt: true,
+        meta: false,
+    };
+    vec![
+        Call::SendInput {
+            event: InputEvent::Key(key),
+        },
+        Call::SendInputPinned {
+            generation: u64::MAX,
+            event: InputEvent::Open { path: odd_path() },
+        },
+        Call::WaitOn {
+            path: odd_path(),
+            wait: u64::MAX,
+        },
+        Call::EchoError {
+            message: "E5108: ünïcode 狼".to_owned(),
+        },
+        Call::Paste {
+            text: "line one\nline 二\n".to_owned(),
+        },
+        Call::OpenAt {
+            path: odd_path(),
+            line: 12,
+            col: 0,
+        },
+        Call::SetBackground { dark: true },
+        Call::HistoryBack { win: i64::MIN },
+        Call::HistoryForward { win: -1 },
+        Call::HistoryJump {
+            win: 1000,
+            index: usize::MAX,
+        },
+        Call::SwitchBuffer {
+            win: 1000,
+            bufnr: -3,
+        },
+        Call::SplitPane {
+            orientation: SplitOrientation::Horizontal,
+        },
+        Call::ToggleFullWidth,
+        Call::FocusWin { win: 1001 },
+        Call::SetWindowCursor {
+            win: 1001,
+            view: WindowCursor {
+                cursor: PaneCursor { line: 1, col: 9 },
+                top_line: 1,
+            },
+        },
+        Call::SetUiFocus { gained: false },
+        Call::SendMouse {
+            ev: MouseEvent {
+                button: MouseButton::Middle,
+                action: MouseAction::Drag,
+                grid: 1000,
+                row: 2,
+                col: 3,
+                ctrl: false,
+                shift: true,
+                alt: false,
+            },
+        },
+        Call::SendScroll {
+            ev: ScrollEvent {
+                direction: ScrollDirection::Left,
+                grid: 4,
+                row: 0,
+                col: 7,
+            },
+        },
+        Call::Resize {
+            cols: u16::MAX,
+            rows: 1,
+        },
+        Call::ResizeGrid {
+            grid: 1000,
+            cols: 80,
+            rows: 24,
+        },
+        Call::NewTerminal,
+        Call::SetTabId {
+            id: TabId::random(),
+        },
+        Call::TerminalKey {
+            id,
+            key: press(Key::F(12)),
+        },
+        Call::TerminalText {
+            id,
+            text: "echo 狼".to_owned(),
+        },
+        Call::TerminalPaste {
+            id,
+            text: "a\tb".to_owned(),
+        },
+        Call::TerminalMouse {
+            id,
+            event: TerminalMouseEvent {
+                kind: TerminalMouseKind::Press,
+                button: None,
+                x: 0.25,
+                y: 12.5,
+                shift: false,
+                ctrl: true,
+                alt: false,
+            },
+        },
+        Call::TerminalScroll {
+            id,
+            event: TerminalScrollEvent {
+                direction: ScrollDirection::Down,
+                lines: 3,
+                x: 0.25,
+                y: 1.0,
+                shift: false,
+                ctrl: false,
+                alt: true,
+            },
+        },
+        Call::TerminalFocus { id, gained: true },
+        Call::SetTerminalShown { id, shown: false },
+        Call::ResizeTerminal {
+            id,
+            cols: 100,
+            rows: 30,
+            cell_w_px: u32::MAX,
+            cell_h_px: 17,
+        },
+        Call::CloseTerminal { id },
+        Call::SetPreviewScroll {
+            win: -2,
+            scroll: 0.25,
+        },
+        Call::HoldView {
+            pane: u64::MAX,
+            held: true,
+        },
+        Call::CopyVisualSelection,
+        Call::Ignorecase,
+        Call::ListBuffers,
+        Call::OpenPreview,
+        Call::RequestCloseTab,
+        Call::RequestUnsaved,
+        Call::ShowUnsaved,
+        Call::EditSource,
+        Call::PreviewFile {
+            win: 0,
+            path: ODD_PATH.to_owned(),
+        },
+        Call::PreviewBuffer { win: 0, bufnr: 5 },
+        Call::PreviewInOther { target_win: 0 },
+        Call::EditInOther { target_win: 1002 },
+        Call::OpenSplitLeft { path: odd_path() },
+        Call::RebuildLayout {
+            spec_json: r#"{"type":"leaf","path":"ünïcode 狼.md"}"#.to_owned(),
+        },
+        Call::ToggleTerminal,
+        Call::OpenTerminal {
+            target: TerminalTarget::Window(0),
+            command: None,
+        },
+        Call::OpenTerminal {
+            target: TerminalTarget::Split {
+                win: 1000,
+                orientation: SplitOrientation::Vertical,
+            },
+            command: Some(TerminalCommand {
+                program: PathBuf::from("/bin/sh"),
+                args: vec!["-c".to_owned(), "echo 'ünï code'".to_owned()],
+            }),
+        },
+        Call::BindTerminal {
+            id,
+            target: TerminalTarget::Window(-1),
+        },
+        Call::QueueBindTerminal {
+            id,
+            target: TerminalTarget::Window(1003),
+        },
+        Call::ShowTerminal { id },
+        Call::TerminalList,
+        Call::TerminalCwd { id },
+        Call::TerminalSelectionText { id },
+        Call::MayAutoRestart,
+        Call::RestartNvim,
+        Call::PaneOp {
+            op: PaneOp::Resize {
+                path: vec![0, 1],
+                boundary: 0,
+                fraction: 0.25,
+            },
+        },
+        Call::PaneOp {
+            op: PaneOp::ToggleZoom,
+        },
+        Call::RestorePanes {
+            content: split_content(),
+        },
+        Call::PlaceFile {
+            path: odd_path(),
+            at: None,
+            wait: None,
+        },
+        Call::PlaceFile {
+            path: odd_path(),
+            at: Some((u64::MAX, 0)),
+            wait: Some(7),
+        },
+        Call::OtherPaneWindow {
+            side: OtherSide::Right,
+        },
+        Call::SaveTabTo {
+            id: TabId::random(),
+        },
+        Call::SeedTab { tab: split_tab() },
+        Call::SetHasFolder { has_folder: true },
+        Call::SetSidebar {
+            sidebar: Sidebar {
+                visible: false,
+                use_regex: Some(true),
+                ..Sidebar::default()
+            },
+        },
+        Call::CaptureViews,
+        Call::Kill,
+    ]
+}
+
+/// The variant `call` is, by name. Every variant has an arm, so a `Call` variant that
+/// [`every_call`] does not build fails to compile here.
+fn call_name(call: &Call) -> &'static str {
+    match call {
+        Call::SendInput { .. } => "SendInput",
+        Call::SendInputPinned { .. } => "SendInputPinned",
+        Call::WaitOn { .. } => "WaitOn",
+        Call::EchoError { .. } => "EchoError",
+        Call::Paste { .. } => "Paste",
+        Call::OpenAt { .. } => "OpenAt",
+        Call::SetBackground { .. } => "SetBackground",
+        Call::HistoryBack { .. } => "HistoryBack",
+        Call::HistoryForward { .. } => "HistoryForward",
+        Call::HistoryJump { .. } => "HistoryJump",
+        Call::SwitchBuffer { .. } => "SwitchBuffer",
+        Call::SplitPane { .. } => "SplitPane",
+        Call::ToggleFullWidth => "ToggleFullWidth",
+        Call::FocusWin { .. } => "FocusWin",
+        Call::SetWindowCursor { .. } => "SetWindowCursor",
+        Call::SetUiFocus { .. } => "SetUiFocus",
+        Call::SendMouse { .. } => "SendMouse",
+        Call::SendScroll { .. } => "SendScroll",
+        Call::Resize { .. } => "Resize",
+        Call::ResizeGrid { .. } => "ResizeGrid",
+        Call::NewTerminal => "NewTerminal",
+        Call::SetTabId { .. } => "SetTabId",
+        Call::TerminalKey { .. } => "TerminalKey",
+        Call::TerminalText { .. } => "TerminalText",
+        Call::TerminalPaste { .. } => "TerminalPaste",
+        Call::TerminalMouse { .. } => "TerminalMouse",
+        Call::TerminalScroll { .. } => "TerminalScroll",
+        Call::TerminalFocus { .. } => "TerminalFocus",
+        Call::SetTerminalShown { .. } => "SetTerminalShown",
+        Call::ResizeTerminal { .. } => "ResizeTerminal",
+        Call::CloseTerminal { .. } => "CloseTerminal",
+        Call::SetPreviewScroll { .. } => "SetPreviewScroll",
+        Call::HoldView { .. } => "HoldView",
+        Call::CopyVisualSelection => "CopyVisualSelection",
+        Call::Ignorecase => "Ignorecase",
+        Call::ListBuffers => "ListBuffers",
+        Call::OpenPreview => "OpenPreview",
+        Call::RequestCloseTab => "RequestCloseTab",
+        Call::RequestUnsaved => "RequestUnsaved",
+        Call::ShowUnsaved => "ShowUnsaved",
+        Call::EditSource => "EditSource",
+        Call::PreviewFile { .. } => "PreviewFile",
+        Call::PreviewBuffer { .. } => "PreviewBuffer",
+        Call::PreviewInOther { .. } => "PreviewInOther",
+        Call::EditInOther { .. } => "EditInOther",
+        Call::OpenSplitLeft { .. } => "OpenSplitLeft",
+        Call::RebuildLayout { .. } => "RebuildLayout",
+        Call::ToggleTerminal => "ToggleTerminal",
+        Call::OpenTerminal { .. } => "OpenTerminal",
+        Call::BindTerminal { .. } => "BindTerminal",
+        Call::QueueBindTerminal { .. } => "QueueBindTerminal",
+        Call::ShowTerminal { .. } => "ShowTerminal",
+        Call::TerminalList => "TerminalList",
+        Call::TerminalCwd { .. } => "TerminalCwd",
+        Call::TerminalSelectionText { .. } => "TerminalSelectionText",
+        Call::MayAutoRestart => "MayAutoRestart",
+        Call::RestartNvim => "RestartNvim",
+        Call::PaneOp { .. } => "PaneOp",
+        Call::RestorePanes { .. } => "RestorePanes",
+        Call::PlaceFile { .. } => "PlaceFile",
+        Call::OtherPaneWindow { .. } => "OtherPaneWindow",
+        Call::SaveTabTo { .. } => "SaveTabTo",
+        Call::SeedTab { .. } => "SeedTab",
+        Call::SetHasFolder { .. } => "SetHasFolder",
+        Call::SetSidebar { .. } => "SetSidebar",
+        Call::CaptureViews => "CaptureViews",
+        Call::Kill => "Kill",
+    }
+}
+
+/// Every name [`call_name`] gives, so [`every_call`] can be checked against it.
+const CALL_NAMES: &[&str] = &[
+    "SendInput",
+    "SendInputPinned",
+    "WaitOn",
+    "EchoError",
+    "Paste",
+    "OpenAt",
+    "SetBackground",
+    "HistoryBack",
+    "HistoryForward",
+    "HistoryJump",
+    "SwitchBuffer",
+    "SplitPane",
+    "ToggleFullWidth",
+    "FocusWin",
+    "SetWindowCursor",
+    "SetUiFocus",
+    "SendMouse",
+    "SendScroll",
+    "Resize",
+    "ResizeGrid",
+    "NewTerminal",
+    "SetTabId",
+    "TerminalKey",
+    "TerminalText",
+    "TerminalPaste",
+    "TerminalMouse",
+    "TerminalScroll",
+    "TerminalFocus",
+    "SetTerminalShown",
+    "ResizeTerminal",
+    "CloseTerminal",
+    "SetPreviewScroll",
+    "HoldView",
+    "CopyVisualSelection",
+    "Ignorecase",
+    "ListBuffers",
+    "OpenPreview",
+    "RequestCloseTab",
+    "RequestUnsaved",
+    "ShowUnsaved",
+    "EditSource",
+    "PreviewFile",
+    "PreviewBuffer",
+    "PreviewInOther",
+    "EditInOther",
+    "OpenSplitLeft",
+    "RebuildLayout",
+    "ToggleTerminal",
+    "OpenTerminal",
+    "BindTerminal",
+    "QueueBindTerminal",
+    "ShowTerminal",
+    "TerminalList",
+    "TerminalCwd",
+    "TerminalSelectionText",
+    "MayAutoRestart",
+    "RestartNvim",
+    "PaneOp",
+    "RestorePanes",
+    "PlaceFile",
+    "OtherPaneWindow",
+    "SaveTabTo",
+    "SeedTab",
+    "SetHasFolder",
+    "SetSidebar",
+    "CaptureViews",
+    "Kill",
+];
+
+/// A preview body, built through `wire::from_value` because its highlight epoch is core's own.
+fn preview_body(version: u64, html: &str) -> PreviewBody {
+    let fields = Value::Map(vec![
+        (Value::from("version"), Value::from(version)),
+        (Value::from("tick"), Value::from(4)),
+        (Value::from("body"), Value::from(html)),
+        (Value::from("epoch"), Value::from(2)),
+    ]);
+    let body: PreviewBody = wire::from_value(fields)
+        .unwrap_or_else(|e| panic!("a preview body's field map did not convert: {e:?}"));
+    assert!(
+        body.version == version && &*body.body == html,
+        "premise: wire::from_value builds the preview body its field map names; got {body:?}"
+    );
+    body
+}
+
+/// A snapshot holding something in every field a front-end reads: the outer grid and grid 1000
+/// with a wide and a highlighted cell, a window, a highlight, a toast, an active command line, a
+/// visible menu, facets keyed by negative numbers and a preview body.
+fn rich_snapshot() -> Snapshot {
+    let mut snap = Snapshot::new(80, 24);
+    let mut grid = Grid::new(4, 2);
+    grid.set_cell(
+        0,
+        0,
+        Cell {
+            text: "狼".to_owned(),
+            hl_id: 5,
+        },
+    );
+    grid.set_cell(
+        1,
+        3,
+        Cell {
+            text: "x".to_owned(),
+            hl_id: 0,
+        },
+    );
+    snap.grids.insert(1000, Arc::new(GridFrame::new(grid, 3)));
+    snap.windows.insert(
+        1000,
+        WinInfo {
+            grid: 1000,
+            win: 1001,
+            start_row: 1,
+            width: 4,
+            height: 2,
+            ..WinInfo::default()
+        },
+    );
+    snap.highlights.define(
+        5,
+        HlAttr {
+            fg: Some(Rgb { r: 1, g: 2, b: 3 }),
+            bold: true,
+            ..HlAttr::default()
+        },
+    );
+    snap.cursor.grid = 1000;
+    snap.cursor.col = 2;
+    snap.active_win = Some(1001);
+    snap.current_file = Some(odd_path());
+    snap.buffers.insert(-9, odd_path());
+    snap.win_buffers.insert(
+        -5,
+        WinBuffer {
+            bufnr: -6,
+            path: Some(odd_path()),
+            is_drawer: true,
+            terminal: Some(TerminalId(2)),
+        },
+    );
+    snap.full_width.insert(-3, true);
+    snap.previews.insert(
+        -8,
+        PreviewInfo {
+            source_bufnr: 8,
+            source_path: odd_path(),
+            source_full_width: true,
+        },
+    );
+    snap.markdown_ticks.insert(-4, 9);
+    snap.preview_bodies
+        .insert(8, preview_body(3, "<h1>狼</h1>"));
+    snap.tab_cwd = Some(PathBuf::from("/w/ünïcode"));
+    snap.open_files = Some(TabFiles {
+        active: Some(odd_path()),
+        files: vec![odd_path()],
+    });
+    snap.cmdline = Cmdline {
+        active: true,
+        firstc: ":".to_owned(),
+        content: vec![CmdlineChunk {
+            text: "e Fi".to_owned(),
+            attr_id: 5,
+        }],
+        pos: 4,
+        ..Cmdline::default()
+    };
+    snap.pum = Pum {
+        visible: true,
+        items: vec![PumItem {
+            word: "File A.md".to_owned(),
+            ..PumItem::default()
+        }],
+        selected: -1,
+        row: 2,
+        col: 3,
+        grid: -1,
+    };
+    snap.toast = Toast {
+        visible: true,
+        messages: vec![Message {
+            kind: "echomsg".to_owned(),
+            id: -7,
+            lines: vec![vec![ToastChunk {
+                text: "hello 狼".to_owned(),
+                attr_id: 5,
+            }]],
+        }],
+    };
+    snap.seq = 4;
+    snap.generation = u64::MAX;
+    snap
+}
+
+/// A pane layout of two panes side by side, the second a terminal's and active.
+fn two_panes() -> PaneLayout {
+    PaneLayout {
+        version: 5,
+        root: Some(LayoutNode::Split {
+            orientation: SplitOrientation::Vertical,
+            weights: vec![0.25, 0.75],
+            children: vec![LayoutNode::Leaf(1), LayoutNode::Leaf(2)],
+        }),
+        drawer: None,
+        drawer_share: DRAWER_SHARE,
+        panes: vec![
+            PaneBinding {
+                id: 1,
+                win: 1000,
+                grid: Some(4),
+                terminal: None,
+            },
+            PaneBinding {
+                id: 2,
+                win: 1001,
+                grid: None,
+                terminal: Some(TerminalId(3)),
+            },
+        ],
+        active: Some(2),
+        zoomed: None,
+        restore: RestorePhase::Restored,
+    }
+}
+
+/// A session state of [`two_panes`], a history with entries in two windows, and a saved tab.
+fn session_state() -> SessionState {
+    let mut nav_history = NavHistory::default();
+    nav_history.observe(1000, NavTarget::Edit { path: odd_path() });
+    nav_history.observe(1000, NavTarget::Preview { source: odd_path() });
+    nav_history.observe(1001, NavTarget::Untitled { bufnr: 4 });
+    SessionState {
+        liveness: Liveness::NotResponding,
+        restart_generation: 2,
+        pane_layout: two_panes(),
+        drawer_terminal: Some(TerminalId(3)),
+        live_terminals: vec![TerminalId(3), TerminalId(u64::MAX)],
+        nav_history,
+        saved_tab: Some(split_tab()),
+    }
+}
+
+/// A terminal frame of three rows, with a wide cell and its spacer on row 0.
+fn frame_delta() -> FrameDelta {
+    let wide = TerminalCell {
+        text: "狼".to_owned(),
+        fg: Some(Rgb { r: 9, g: 8, b: 7 }),
+        bold: true,
+        width: TerminalCellWidth::Wide,
+        ..TerminalCell::default()
+    };
+    let spacer = TerminalCell {
+        width: TerminalCellWidth::SpacerTail,
+        ..TerminalCell::default()
+    };
+    let plain = TerminalCell {
+        text: "$".to_owned(),
+        ..TerminalCell::default()
+    };
+    FrameDelta {
+        id: TerminalId(3),
+        version: 41,
+        cols: 3,
+        rows: 3,
+        row_versions: vec![41, 12, 41],
+        cursor: Some(TerminalCursor {
+            col: 1,
+            row: 2,
+            visible: true,
+            blinking: false,
+            style: TerminalCursorStyle::Bar,
+        }),
+        default_fg: Rgb { r: 0, g: 0, b: 0 },
+        default_bg: Rgb {
+            r: 255,
+            g: 255,
+            b: 255,
+        },
+        cursor_color: None,
+        selection: vec![None, Some((0, 2)), None],
+        scrollbar: TerminalScrollbar {
+            total: 100,
+            offset: 97,
+            len: 3,
+        },
+        mouse_tracking: true,
+        title: "ünï 狼".to_owned(),
+        pwd: Some(odd_path()),
+        shell: "sh".to_owned(),
+        exited: Some(-1),
+        changed: vec![
+            (0, vec![wide, spacer, plain.clone()]),
+            (2, vec![plain.clone(), plain.clone(), plain]),
+        ],
+    }
+}
+
+/// A `redraw` notification's arguments as Neovim sends them: one batch whose `win_pos` names its
+/// window by an ext value of type 1, beside a binary and a map keyed by integers.
+fn raw_redraw_args() -> Vec<Value> {
+    vec![Value::Array(vec![
+        Value::Array(vec![
+            Value::from("win_pos"),
+            Value::Array(vec![
+                Value::from(1000),
+                Value::Ext(1, vec![0xcd, 0x03, 0xe9]),
+                Value::from(0),
+                Value::from(0),
+                Value::from(4),
+                Value::from(2),
+            ]),
+        ]),
+        Value::Array(vec![
+            Value::from("wolf_test"),
+            Value::Binary(vec![0x00, 0xff, 0x7f]),
+            Value::Map(vec![
+                (Value::from(1), Value::from("one")),
+                (Value::from(-2), Value::from("minus two")),
+            ]),
+        ]),
+    ])]
+}
+
+/// Every client message, an `Op` of every `Call` variant among them, survives a round trip.
+#[test]
+fn every_client_message_round_trips() {
+    let calls = every_call();
+    let built: BTreeSet<&str> = calls.iter().map(call_name).collect();
+    let named: BTreeSet<&str> = CALL_NAMES.iter().copied().collect();
+    assert_eq!(
+        built, named,
+        "every_call must build every Call variant call_name names: the left set is what it \
+         builds, the right every name"
+    );
+
+    let mut messages = vec![
+        ClientMessage::Hello(Hello {
+            machine: "ünï-host".to_owned(),
+            protocol: PROTOCOL_VERSION,
+            tab: Some(TabId::random()),
+        }),
+        ClientMessage::Hello(Hello {
+            machine: String::new(),
+            protocol: u32::MAX,
+            tab: None,
+        }),
+        ClientMessage::End(End { force: false }),
+        ClientMessage::End(End { force: true }),
+        ClientMessage::Request {
+            id: u64::MAX,
+            call: Call::ListBuffers,
+        },
+        ClientMessage::Request {
+            id: 0,
+            call: Call::HistoryBack { win: i64::MIN },
+        },
+    ];
+    messages.extend(calls.into_iter().map(ClientMessage::Op));
+
+    for message in &messages {
+        let back = client_round_trip(message);
+        assert_eq!(
+            &back, message,
+            "a client message must come back from encode, a frame and decode as it was sent; \
+             the left is what came back, the right what was sent"
+        );
+    }
+}
+
+/// Every server message, each `Published` and both kinds of editor record, survives a round trip.
+#[test]
+fn every_server_message_round_trips() {
+    let attach = Attach {
+        fold: rich_snapshot(),
+        published: rich_snapshot(),
+        cols: 80,
+        rows: 24,
+        cwd: Some(PathBuf::from("/w/ünïcode")),
+        state: session_state(),
+    };
+    assert!(
+        attach.published.preview_bodies.contains_key(&8)
+            && attach.published.grids.contains_key(&1)
+            && attach.published.grids.contains_key(&1000),
+        "premise: the attach's snapshot holds grids 1 and 1000 and a preview body"
+    );
+    let raw = EditorRecord {
+        event: RecordedEvent::Redraw(raw_redraw_args()),
+        reset_before: false,
+        dismissal_before: None,
+        dismissal_at_publish: None,
+    };
+    let decoded = EditorRecord {
+        event: RecordedEvent::Decoded(Event::Windows(vec![
+            WindowReport {
+                win: 1000,
+                full_width: true,
+                shows: WindowShows::Buffer(WinBuffer {
+                    bufnr: 3,
+                    path: Some(odd_path()),
+                    is_drawer: false,
+                    terminal: None,
+                }),
+            },
+            WindowReport {
+                win: -1,
+                full_width: false,
+                shows: WindowShows::Preview(PreviewInfo {
+                    source_bufnr: 3,
+                    source_path: odd_path(),
+                    source_full_width: false,
+                }),
+            },
+        ])),
+        reset_before: true,
+        dismissal_before: Some(ToastDismissal::Hidden),
+        dismissal_at_publish: Some(ToastDismissal::Cleared),
+    };
+    let messages = vec![
+        ServerMessage::Hello(HelloReply {
+            clients: vec![ClientInfo {
+                machine: "m".to_owned(),
+                tab: Some(TabId::random()),
+            }],
+            dir: "/w/ünïcode".into(),
+            programs: vec!["sh".to_owned(), "vim".to_owned()],
+            protocol: PROTOCOL_VERSION,
+            session: SessionId::random(),
+        }),
+        ServerMessage::Ended(EndReply {
+            ended: false,
+            programs: vec!["sh".to_owned()],
+            unsaved: true,
+            waiting: true,
+        }),
+        ServerMessage::Attach(Box::new(attach.clone())),
+        ServerMessage::Resync(Box::new(attach)),
+        ServerMessage::Editor(raw),
+        ServerMessage::Editor(decoded),
+        ServerMessage::Published(Published::Dismissal(ToastDismissal::Hidden)),
+        ServerMessage::Published(Published::Dismissal(ToastDismissal::Cleared)),
+        ServerMessage::Published(Published::Reset),
+        ServerMessage::Published(Published::PreviewBody {
+            source_bufnr: -8,
+            body: preview_body(u64::MAX, "<p>ünï</p>"),
+            kept: vec![-8, 8],
+        }),
+        ServerMessage::State(Box::new(session_state())),
+        ServerMessage::Frame(frame_delta()),
+        ServerMessage::FrameGone(TerminalId(3)),
+        ServerMessage::Commands(vec![Command::CloseTab, Command::NewWindow]),
+        ServerMessage::Reply {
+            id: u64::MAX,
+            value: Value::Nil,
+        },
+        ServerMessage::Reply {
+            id: 1,
+            value: Value::Map(vec![
+                (Value::from("ok"), Value::from(true)),
+                (Value::from(-3), Value::from(i64::MIN)),
+            ]),
+        },
+        ServerMessage::WaitEnded {
+            id: u64::MAX,
+            status: -1,
+        },
+    ];
+
+    for message in &messages {
+        let back = server_round_trip(message);
+        assert_eq!(
+            &back, message,
+            "a server message must come back from encode, a frame and decode as it was sent; \
+             the left is what came back, the right what was sent"
+        );
+    }
+}
+
+/// The frozen messages are the bytes the contract spells out: a client's hello, `end`, `ended`
+/// and a server's hello.
+#[test]
+fn frozen_messages_are_the_contracts_bytes() {
+    let hello = ClientMessage::Hello(Hello {
+        machine: "m".to_owned(),
+        protocol: 1,
+        tab: None,
+    });
+    let hello_bytes = [
+        &[0x00, 0x00, 0x00, 0x21][..],
+        &[0x92, 0xa5],
+        b"hello",
+        &[0x83, 0xa7],
+        b"machine",
+        &[0xa1],
+        b"m",
+        &[0xa8],
+        b"protocol",
+        &[0x01, 0xa3],
+        b"tab",
+        &[0xc0],
+    ]
+    .concat();
+
+    let end = ClientMessage::End(End { force: true });
+    let end_bytes = [
+        &[0x00, 0x00, 0x00, 0x0d][..],
+        &[0x92, 0xa3],
+        b"end",
+        &[0x81, 0xa5],
+        b"force",
+        &[0xc3],
+    ]
+    .concat();
+
+    let ended = ServerMessage::Ended(EndReply {
+        ended: true,
+        programs: Vec::new(),
+        unsaved: false,
+        waiting: false,
+    });
+    let ended_bytes = [
+        &[0x00, 0x00, 0x00, 0x2b][..],
+        &[0x92, 0xa5],
+        b"ended",
+        &[0x84, 0xa5],
+        b"ended",
+        &[0xc3, 0xa8],
+        b"programs",
+        &[0x90, 0xa7],
+        b"unsaved",
+        &[0xc2, 0xa7],
+        b"waiting",
+        &[0xc2],
+    ]
+    .concat();
+
+    let session = SessionId::parse(FROZEN_SESSION).expect("the frozen session id parses");
+    let server_hello = ServerMessage::Hello(HelloReply {
+        clients: vec![ClientInfo {
+            machine: "m".to_owned(),
+            tab: None,
+        }],
+        dir: "/d".into(),
+        programs: vec!["sh".to_owned()],
+        protocol: 1,
+        session,
+    });
+    let server_hello_bytes = [
+        &[0x00, 0x00, 0x00, 0x6d][..],
+        &[0x92, 0xa5],
+        b"hello",
+        &[0x85, 0xa7],
+        b"clients",
+        &[0x91, 0x82, 0xa7],
+        b"machine",
+        &[0xa1],
+        b"m",
+        &[0xa3],
+        b"tab",
+        &[0xc0, 0xa3],
+        b"dir",
+        &[0xa2],
+        b"/d",
+        &[0xa8],
+        b"programs",
+        &[0x91, 0xa2],
+        b"sh",
+        &[0xa8],
+        b"protocol",
+        &[0x01, 0xa7],
+        b"session",
+        &[0xd9, 0x24],
+        FROZEN_SESSION.as_bytes(),
+    ]
+    .concat();
+
+    assert_eq!(
+        PROTOCOL_VERSION, 1,
+        "the frozen bytes below are protocol 1's; another PROTOCOL_VERSION needs no change to \
+         them, only to this check"
+    );
+    let cases = [
+        ("the client's hello", client_bytes(&hello), hello_bytes),
+        ("end with force true", client_bytes(&end), end_bytes),
+        ("ended", server_bytes(&ended), ended_bytes),
+        (
+            "the server's hello",
+            server_bytes(&server_hello),
+            server_hello_bytes,
+        ),
+    ];
+    for (what, got, want) in cases {
+        assert_eq!(
+            got, want,
+            "{what} must encode to the frozen bytes, its 4-byte big-endian length then the \
+             msgpack array of its name and its map, keys in ascending order; the left is what \
+             the encoder wrote. A length that differs alone means the body's size changed; a \
+             key that differs, that a field was renamed"
+        );
+    }
+}
+
+/// `message`'s frame bytes.
+fn client_bytes(message: &ClientMessage) -> Vec<u8> {
+    frame_bytes(
+        &message
+            .encode()
+            .unwrap_or_else(|e| panic!("{message:?} did not encode: {e:?}")),
+    )
+}
+
+/// `message`'s frame bytes.
+fn server_bytes(message: &ServerMessage) -> Vec<u8> {
+    frame_bytes(
+        &message
+            .encode()
+            .unwrap_or_else(|e| panic!("{message:?} did not encode: {e:?}")),
+    )
+}
+
+/// A frame whose length is past `MAX_FRAME` is refused before its body is read, and a frame cut
+/// short ends the read.
+#[test]
+fn read_frame_refuses_an_oversized_length_and_a_short_frame() {
+    let over = u32::try_from(wire::MAX_FRAME as u64 + 1)
+        .expect("premise: MAX_FRAME + 1 fits the 4-byte length prefix");
+    let err = wire::read_frame(&mut Cursor::new(over.to_be_bytes().to_vec()))
+        .expect_err("a frame whose length is past MAX_FRAME must not read");
+    assert_eq!(
+        err.kind(),
+        ErrorKind::InvalidData,
+        "a length prefix of MAX_FRAME + 1 ({over}) with no body must fail with InvalidData \
+         before the body is read; got {err} ({:?}). UnexpectedEof means the reader went on to \
+         read, and so to allocate, the body",
+        err.kind()
+    );
+
+    let mut short = 10u32.to_be_bytes().to_vec();
+    short.extend_from_slice(&[0x92, 0xa3, b'e']);
+    let err = wire::read_frame(&mut Cursor::new(short))
+        .expect_err("a frame of 10 bytes cut after 3 must not read");
+    assert_eq!(
+        err.kind(),
+        ErrorKind::UnexpectedEof,
+        "a frame whose body is cut short must fail with UnexpectedEof; got {err} ({:?})",
+        err.kind()
+    );
+}
+
+/// A message of an unknown name decodes to an error on either side.
+#[test]
+fn an_unknown_message_name_is_an_error() {
+    let nonsense = || Value::Array(vec![Value::from("nonsense"), Value::Nil]);
+    let server = ServerMessage::decode(nonsense());
+    assert!(
+        server.is_err(),
+        "ServerMessage::decode of [\"nonsense\", nil] must return Err; got {server:?}"
+    );
+    let client = ClientMessage::decode(nonsense());
+    assert!(
+        client.is_err(),
+        "ClientMessage::decode of [\"nonsense\", nil] must return Err; got {client:?}"
+    );
+}

@@ -26,7 +26,7 @@
 use rmpv::Value;
 
 /// The orientation of a split, from the shell's point of view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SplitOrientation {
     /// A horizontal divider: the panes are stacked one above the other
     /// (`:split` / `<C-w>s`).
@@ -36,7 +36,7 @@ pub enum SplitOrientation {
 }
 
 /// A direction for a focus move (`<C-w>h/j/k/l` and the arrow variants).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FocusDir {
     /// Move focus to the pane on the left.
     Left,
@@ -49,7 +49,7 @@ pub enum FocusDir {
 }
 
 /// A layout intent decoded from a `wolf_layout` notification.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LayoutIntent {
     /// A split was performed by nvim. `from` is the window that was current
     /// BEFORE the split; `win` is the newly created window (current AFTER the

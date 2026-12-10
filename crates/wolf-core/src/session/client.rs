@@ -1,0 +1,1094 @@
+//! [`SessionClient`]: a session server's client, which satisfies [`CoreApi`] over one connection
+//! (`specs/sessions.md#the-client`).
+//!
+//! A reader thread applies what the server sends: editor records and published changes to the
+//! [`Replica`], the session state, terminal frames, commands, replies and wait ends, and fires
+//! the wake. Everything a front-end reads comes from what it applied; a blocking query is a
+//! request the server runs on its core.
+
+use std::collections::{HashMap, VecDeque};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use parking_lot::{Condvar, Mutex};
+use rmpv::Value;
+use serde::de::DeserializeOwned;
+
+use crate::api::{
+    canonical_home, file_pane_status, open_stores, pane_buffer, preview_asset_of, preview_source,
+    start_file_search_in, start_search_in, terminal_pane_status, window_cursor_in, CloseTabAnswer,
+    CoreConfig, CoreError, SnapshotReadGuard, UnsavedAnswer, WindowCursor,
+};
+use crate::app_state::{Sidebar, Tab, TabContent};
+use crate::app_state_store::AppStateStore;
+use crate::buffer_picker::BufInfo;
+use crate::command::Command;
+use crate::command_mru::CommandMru;
+use crate::core_api::CoreApi;
+use crate::files::{FileSearch, SearchRegistry};
+use crate::ids::TabId;
+use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
+use crate::layout::{LayoutIntent, SplitOrientation};
+use crate::liveness::Liveness;
+use crate::markdown::PreviewTheme;
+use crate::mru::{FileEntry, MruStore};
+use crate::nav_history::{MenuRow, MAX_MENU_ROWS};
+use crate::open_channel::OpenWait;
+use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneOp};
+use crate::pane_status::PaneStatus;
+use crate::preview::asset::PreviewAsset;
+use crate::recent_dirs::RecentDirs;
+use crate::redraw::Event;
+use crate::render::{PreviewBody, SharedSnapshot, Snapshot, TabFiles};
+use crate::search::{SearchOptions, SearchSession};
+use crate::session::protocol::{
+    Call, ClientMessage, End, FrameDelta, Hello, HelloReply, RecordedEvent, ServerMessage,
+    SessionState, PROTOCOL_VERSION,
+};
+use crate::session::replica::Replica;
+use crate::session::server::SessionServer;
+use crate::session::wire::{self, from_value};
+use crate::session::{ClientOptions, ServerOptions, SessionError};
+use crate::shared::WakeFn;
+use crate::terminal::{
+    TerminalCell, TerminalCommand, TerminalFrame, TerminalId, TerminalInfo, TerminalMouseEvent,
+    TerminalScrollEvent, TerminalTarget,
+};
+
+/// The name of a client's reader thread.
+const READER_THREAD_NAME: &str = "wolf-client-read";
+
+/// The name of every thread of a client's own runtime, which runs its file and content searches.
+const RUNTIME_THREAD_NAME: &str = "wolf-client-rt";
+
+/// A session server's client: a [`CoreApi`] over one connection to it.
+///
+/// It reads the snapshot from a [`Replica`] of the server's fold, which a reader thread of its
+/// own folds and publishes into, firing the wake as an in-process core does. A read guard held
+/// across a request holds the replica's publish, and so the reply behind it, until the request's
+/// timeout.
+pub struct SessionClient {
+    /// The connection, for writes.
+    stream: Mutex<UnixStream>,
+    /// What the reader thread shares.
+    shared: Arc<ClientShared>,
+    /// The replica's published snapshot.
+    published: SharedSnapshot,
+    /// The server's answer to the hello.
+    hello: HelloReply,
+    /// How it connected.
+    opts: ClientOptions,
+    /// The next request's id.
+    next_request: AtomicU64,
+    /// The next wait's id.
+    next_wait: AtomicU64,
+    /// The pane layout version [`sync_panes`](CoreApi::sync_panes) last saw.
+    layout_seen: AtomicU64,
+    /// The recent files.
+    mru: MruStore,
+    /// The recent folders.
+    recent_dirs: RecentDirs,
+    /// The command-palette recency.
+    command_mru: CommandMru,
+    /// The live file searches, rescanned on a server's filesystem change.
+    search_registry: Arc<SearchRegistry>,
+    /// The runtime the searches run on.
+    runtime: tokio::runtime::Runtime,
+    /// The reader thread, until joined.
+    reader: Option<JoinHandle<()>>,
+    /// The server [`start_in_process`](Self::start_in_process) started, which the client owns.
+    server: Option<SessionServer>,
+}
+
+/// What a client's reader thread shares with it.
+struct ClientShared {
+    /// The replica.
+    replica: Mutex<Replica>,
+    /// The session state, with its layout behind an `Arc`.
+    state: Mutex<HeldState>,
+    /// Each session's terminal frame.
+    frames: Mutex<HashMap<TerminalId, Arc<TerminalFrame>>>,
+    /// The commands the server forwarded.
+    commands: Mutex<VecDeque<Command>>,
+    /// The requests waiting for a reply.
+    pending: Mutex<Pending>,
+    /// The waits handed to the client, by its id.
+    waits: Mutex<HashMap<u64, OpenWait>>,
+    /// Whether the connection has ended.
+    dead: Mutex<bool>,
+    /// Signalled when the connection ends.
+    ended: Condvar,
+    /// The store the session state's tab is posted to, and what was last posted.
+    store: Mutex<StorePost>,
+    /// The live file searches.
+    search_registry: Arc<SearchRegistry>,
+    /// The front-end's wake.
+    wake: WakeFn,
+}
+
+/// The session state a client holds.
+struct HeldState {
+    /// The state.
+    state: SessionState,
+    /// Its pane layout, shared with callers.
+    layout: Arc<PaneLayout>,
+}
+
+/// The requests waiting for a reply.
+#[derive(Default)]
+struct Pending {
+    /// Each request's reply channel, by id.
+    replies: HashMap<u64, mpsc::Sender<Value>>,
+    /// The connection has ended, so no request is sent.
+    closed: bool,
+}
+
+/// Where a client posts the session state's tab.
+#[derive(Default)]
+struct StorePost {
+    /// The store and the ID the tab is posted under.
+    target: Option<(AppStateStore, TabId)>,
+    /// The tab last posted.
+    posted: Option<Tab>,
+}
+
+impl SessionClient {
+    /// Connects over `stream`: sends a hello, reads the server's answer and its `attach`, and
+    /// starts the reader thread, which fires `wake` as an in-process core does.
+    ///
+    /// Ignores `SIGPIPE` for the process, as [`WolfCore::start`](crate::WolfCore::start) does, so
+    /// a write to a server that has gone fails rather than kills a host that keeps the default.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Version`] when the server speaks another protocol version, and any error
+    /// of the connection or the decoding of its first messages.
+    pub fn connect(
+        stream: UnixStream,
+        wake: WakeFn,
+        opts: ClientOptions,
+    ) -> Result<Self, SessionError> {
+        // SAFETY: setting a disposition to `SIG_IGN` installs no handler.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+        let mut reader = stream.try_clone()?;
+        reader.set_read_timeout(Some(opts.request_timeout))?;
+        let hello = ClientMessage::Hello(Hello {
+            machine: opts.machine.clone(),
+            protocol: PROTOCOL_VERSION,
+            tab: opts.tab,
+        });
+        wire::write_frame(&mut &stream, &hello.encode()?)?;
+        let hello = match read_message(&mut reader)? {
+            ServerMessage::Hello(reply) if reply.protocol == PROTOCOL_VERSION => reply,
+            ServerMessage::Hello(reply) => {
+                return Err(SessionError::Version {
+                    server: reply.protocol,
+                })
+            }
+            other => {
+                return Err(SessionError::Protocol(format!(
+                    "a server answered a hello with {other:?}"
+                )))
+            }
+        };
+        let attach = match read_message(&mut reader)? {
+            ServerMessage::Attach(attach) => *attach,
+            other => {
+                return Err(SessionError::Protocol(format!(
+                    "a server followed its hello with {other:?}"
+                )))
+            }
+        };
+        // macOS refuses the option, EINVAL, once the server has closed its end, which the reader
+        // then reads as the connection's end.
+        let _ = reader.set_read_timeout(None);
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name(RUNTIME_THREAD_NAME)
+            .enable_all()
+            .build()?;
+        let search_registry = SearchRegistry::new(runtime.handle().clone());
+        let (mru, recent_dirs, command_mru) = open_stores();
+        let state = attach.state.clone();
+        let replica = Replica::new(attach);
+        let published = replica.shared();
+        let shared = Arc::new(ClientShared {
+            replica: Mutex::new(replica),
+            state: Mutex::new(HeldState {
+                layout: Arc::new(state.pane_layout.clone()),
+                state,
+            }),
+            frames: Mutex::new(HashMap::new()),
+            commands: Mutex::new(VecDeque::new()),
+            pending: Mutex::new(Pending::default()),
+            waits: Mutex::new(HashMap::new()),
+            dead: Mutex::new(false),
+            ended: Condvar::new(),
+            store: Mutex::new(StorePost::default()),
+            search_registry: search_registry.clone(),
+            wake,
+        });
+        let applier = shared.clone();
+        let reader = std::thread::Builder::new()
+            .name(READER_THREAD_NAME.to_owned())
+            .spawn(move || applier.read(reader))?;
+        Ok(Self {
+            stream: Mutex::new(stream),
+            shared,
+            published,
+            hello,
+            opts,
+            next_request: AtomicU64::new(1),
+            next_wait: AtomicU64::new(1),
+            layout_seen: AtomicU64::new(u64::MAX),
+            mru,
+            recent_dirs,
+            command_mru,
+            search_registry,
+            runtime,
+            reader: Some(reader),
+            server: None,
+        })
+    }
+
+    /// Starts a [`SessionServer`] with `cfg` and [`ServerOptions::default`], and connects to it.
+    /// The client owns the server: it joins it after [`shutdown`](CoreApi::shutdown) or
+    /// [`kill`](CoreApi::kill), and ends the session when dropped.
+    ///
+    /// # Errors
+    ///
+    /// The server's start error, or [`CoreError::Session`] when the connection fails.
+    pub fn start_in_process(
+        cfg: CoreConfig,
+        wake: WakeFn,
+        opts: ClientOptions,
+    ) -> Result<Self, CoreError> {
+        let server = SessionServer::start(cfg, ServerOptions::default())?;
+        let stream = server.connect().map_err(SessionError::Io)?;
+        let mut client = Self::connect(stream, wake, opts)?;
+        client.server = Some(server);
+        Ok(client)
+    }
+
+    /// The server's answer to the hello.
+    #[must_use]
+    pub fn hello(&self) -> &HelloReply {
+        &self.hello
+    }
+
+    /// The replica's fold state and published snapshot.
+    #[must_use]
+    pub fn replica_states(&self) -> (Snapshot, Snapshot) {
+        let replica = self.shared.replica.lock();
+        (
+            replica.fold_state().clone(),
+            Snapshot::clone(&replica.published()),
+        )
+    }
+
+    /// Sends `message`.
+    fn send(&self, message: &ClientMessage) -> Result<(), SessionError> {
+        let value = message.encode()?;
+        let mut stream = self.stream.lock();
+        wire::write_frame(&mut *stream, &value)?;
+        Ok(())
+    }
+
+    /// Sends `call` as an operation.
+    fn op(&self, call: Call) {
+        if let Err(e) = self.send(&ClientMessage::Op(call)) {
+            tracing::debug!("a session operation was not sent: {e}");
+        }
+    }
+
+    /// Sends `call` as a request and returns the reply's value.
+    fn request_value(&self, call: Call) -> Result<Value, SessionError> {
+        let id = self.next_request.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        {
+            let mut pending = self.shared.pending.lock();
+            if pending.closed {
+                return Err(SessionError::Closed);
+            }
+            pending.replies.insert(id, tx);
+        }
+        if let Err(e) = self.send(&ClientMessage::Request { id, call }) {
+            self.shared.pending.lock().replies.remove(&id);
+            return Err(e);
+        }
+        match rx.recv_timeout(self.opts.request_timeout) {
+            Ok(value) => Ok(value),
+            Err(RecvTimeoutError::Timeout) => {
+                self.shared.pending.lock().replies.remove(&id);
+                Err(SessionError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the request timed out",
+                )))
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(SessionError::Closed),
+        }
+    }
+
+    /// Sends `call` as a request and returns the reply as a `T`, or `fallback`, logged, on a
+    /// timeout, a lost connection or a value that does not decode.
+    fn request<T: DeserializeOwned>(&self, what: &str, call: Call, fallback: T) -> T {
+        match self.request_value(call).and_then(from_value) {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::warn!("{what} failed: {e}");
+                fallback
+            }
+        }
+    }
+
+    /// Sends `call` as a request whose method returns nothing, and returns once the server
+    /// applied it.
+    fn request_unit(&self, what: &str, call: Call) {
+        if let Err(e) = self.request_value(call) {
+            tracing::warn!("{what} failed: {e}");
+        }
+    }
+
+    /// Holds `wait` under a fresh id and returns the id.
+    fn hold_wait(&self, wait: OpenWait) -> u64 {
+        let id = self.next_wait.fetch_add(1, Ordering::SeqCst);
+        if *self.shared.dead.lock() {
+            wait.end(1);
+        } else {
+            self.shared.waits.lock().insert(id, wait);
+        }
+        id
+    }
+
+    /// The root a search roots at: the replica's live working directory, else the hello's.
+    fn search_root(&self) -> PathBuf {
+        self.live_cwd()
+            .unwrap_or_else(|| PathBuf::from(&self.hello.dir))
+    }
+
+    /// A read of the session state.
+    fn state<T>(&self, read: impl FnOnce(&SessionState) -> T) -> T {
+        read(&self.shared.state.lock().state)
+    }
+
+    /// Ends the connection's session with `end`, waits for the connection's end, forgets the
+    /// tab in an attached store, and joins an owned server.
+    fn finish(mut self, end: impl FnOnce(&Self)) {
+        if let Some((store, id)) = self.shared.store.lock().target.take() {
+            store.forget_tab(id);
+        }
+        end(&self);
+        self.shared.wait_dead(self.opts.request_timeout);
+        if let Some(server) = self.server.take() {
+            server.join();
+        }
+    }
+}
+
+impl Drop for SessionClient {
+    fn drop(&mut self) {
+        let _ = self.stream.lock().shutdown(std::net::Shutdown::Both);
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+        let waits: Vec<OpenWait> = self.shared.waits.lock().drain().map(|(_, w)| w).collect();
+        drop(waits);
+        drop(self.server.take());
+    }
+}
+
+impl ClientShared {
+    /// The reader thread: applies every message until the connection ends, then marks it dead.
+    fn read(&self, mut stream: UnixStream) {
+        while let Ok(value) = wire::read_frame(&mut stream) {
+            match ServerMessage::decode(value) {
+                Ok(message) => self.apply(message),
+                Err(e) => {
+                    tracing::warn!("a session server sent a message that does not decode: {e}");
+                    break;
+                }
+            }
+        }
+        self.connection_ended();
+    }
+
+    /// Applies one message from the server.
+    fn apply(&self, message: ServerMessage) {
+        let wake = match message {
+            ServerMessage::Editor(record) => {
+                if let RecordedEvent::Decoded(Event::FsChanged { path, force }) = &record.event {
+                    self.search_registry.notify_fs_changed(path.clone(), *force);
+                }
+                self.replica.lock().apply(ServerMessage::Editor(record))
+            }
+            message @ ServerMessage::Published(_) => self.replica.lock().apply(message),
+            ServerMessage::Resync(attach) | ServerMessage::Attach(attach) => {
+                self.set_state(attach.state.clone());
+                self.replica.lock().apply(ServerMessage::Resync(attach))
+            }
+            ServerMessage::State(state) => {
+                self.set_state(*state);
+                true
+            }
+            ServerMessage::Frame(delta) => {
+                let mut frames = self.frames.lock();
+                let frame = rebuild_frame(frames.get(&delta.id), delta);
+                frames.insert(frame.0, Arc::new(frame.1));
+                true
+            }
+            ServerMessage::FrameGone(id) => {
+                self.frames.lock().remove(&id);
+                true
+            }
+            ServerMessage::Commands(commands) => {
+                self.commands.lock().extend(commands);
+                true
+            }
+            ServerMessage::Reply { id, value } => {
+                if let Some(reply) = self.pending.lock().replies.remove(&id) {
+                    let _ = reply.send(value);
+                }
+                false
+            }
+            ServerMessage::WaitEnded { id, status } => {
+                let wait = self.waits.lock().remove(&id);
+                if let Some(wait) = wait {
+                    wait.end(status);
+                }
+                false
+            }
+            ServerMessage::Hello(_) | ServerMessage::Ended(_) => false,
+        };
+        if wake {
+            (self.wake)();
+        }
+    }
+
+    /// Takes `state`, and posts its tab to an attached store when it differs from the last.
+    fn set_state(&self, state: SessionState) {
+        {
+            let mut store = self.store.lock();
+            let store = &mut *store;
+            if let Some((target, id)) = &store.target {
+                if store.posted != state.saved_tab {
+                    if let Some(tab) = &state.saved_tab {
+                        target.set_tab(*id, tab.clone());
+                    }
+                    store.posted.clone_from(&state.saved_tab);
+                }
+            }
+        }
+        let mut held = self.state.lock();
+        if held.state.pane_layout != state.pane_layout {
+            held.layout = Arc::new(state.pane_layout.clone());
+        }
+        held.state = state;
+    }
+
+    /// Marks the connection dead: every pending request answers its fallback at once, every held
+    /// wait answers `1`, and the front-end wakes.
+    fn connection_ended(&self) {
+        let replies = {
+            let mut pending = self.pending.lock();
+            pending.closed = true;
+            std::mem::take(&mut pending.replies)
+        };
+        drop(replies);
+        let waits: Vec<OpenWait> = self.waits.lock().drain().map(|(_, w)| w).collect();
+        drop(waits);
+        *self.dead.lock() = true;
+        self.ended.notify_all();
+        (self.wake)();
+    }
+
+    /// Waits up to `timeout` for the connection to end.
+    fn wait_dead(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut dead = self.dead.lock();
+        while !*dead {
+            if self.ended.wait_until(&mut dead, deadline).timed_out() {
+                return;
+            }
+        }
+    }
+}
+
+/// Reads and decodes the next message, [`SessionError::Closed`] at the end of the stream.
+fn read_message(stream: &mut UnixStream) -> Result<ServerMessage, SessionError> {
+    match wire::read_frame(stream) {
+        Ok(value) => ServerMessage::decode(value),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Err(SessionError::Closed),
+        Err(e) => Err(SessionError::Io(e)),
+    }
+}
+
+/// The frame `delta` describes, its unchanged rows shared with `previous` when the size is the
+/// same.
+fn rebuild_frame(
+    previous: Option<&Arc<TerminalFrame>>,
+    delta: FrameDelta,
+) -> (TerminalId, TerminalFrame) {
+    let rows = usize::from(delta.rows);
+    let mut row_cells: Vec<Arc<[TerminalCell]>> = match previous {
+        Some(previous) if previous.cols == delta.cols && previous.rows == delta.rows => {
+            previous.row_cells.clone()
+        }
+        _ => {
+            let blank: Arc<[TerminalCell]> =
+                vec![TerminalCell::default(); usize::from(delta.cols)].into();
+            vec![blank; rows]
+        }
+    };
+    for (row, cells) in delta.changed {
+        if let Some(slot) = row_cells.get_mut(usize::from(row)) {
+            *slot = cells.into();
+        }
+    }
+    let frame = TerminalFrame {
+        version: delta.version,
+        cols: delta.cols,
+        rows: delta.rows,
+        row_cells,
+        row_versions: delta.row_versions,
+        cursor: delta.cursor,
+        default_fg: delta.default_fg,
+        default_bg: delta.default_bg,
+        cursor_color: delta.cursor_color,
+        selection: delta.selection,
+        scrollbar: delta.scrollbar,
+        mouse_tracking: delta.mouse_tracking,
+        title: delta.title,
+        pwd: delta.pwd,
+        shell: delta.shell,
+        exited: delta.exited,
+    };
+    (delta.id, frame)
+}
+
+impl CoreApi for SessionClient {
+    fn read_snapshot(&self) -> SnapshotReadGuard {
+        SnapshotReadGuard::new(self.published.read_arc())
+    }
+
+    fn send_input(&self, event: InputEvent) {
+        self.op(Call::SendInput { event });
+    }
+
+    fn send_input_pinned(&self, generation: u64, event: InputEvent) {
+        self.op(Call::SendInputPinned { generation, event });
+    }
+
+    fn restart_generation(&self) -> u64 {
+        self.state(|s| s.restart_generation)
+    }
+
+    fn wait_on(&self, path: &Path, wait: OpenWait) {
+        let wait = self.hold_wait(wait);
+        self.op(Call::WaitOn {
+            path: path.to_owned(),
+            wait,
+        });
+    }
+
+    fn echo_error(&self, message: &str) {
+        self.op(Call::EchoError {
+            message: message.to_owned(),
+        });
+    }
+
+    fn copy_visual_selection(&self) -> Option<String> {
+        self.request("copy_visual_selection", Call::CopyVisualSelection, None)
+    }
+
+    fn paste(&self, text: String) {
+        self.op(Call::Paste { text });
+    }
+
+    fn open_at(&self, path: PathBuf, line: u64, col: u64) {
+        self.op(Call::OpenAt { path, line, col });
+    }
+
+    fn ignorecase(&self) -> bool {
+        self.request("ignorecase", Call::Ignorecase, false)
+    }
+
+    fn set_background(&self, dark: bool) {
+        self.op(Call::SetBackground { dark });
+    }
+
+    fn list_buffers(&self) -> Vec<BufInfo> {
+        self.request("list_buffers", Call::ListBuffers, Vec::new())
+    }
+
+    fn preview_body(&self, source_bufnr: i64) -> Option<PreviewBody> {
+        self.published
+            .read()
+            .preview_bodies
+            .get(&source_bufnr)
+            .cloned()
+    }
+
+    fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String {
+        match self.preview_body(source_bufnr) {
+            Some(body) => {
+                crate::markdown::preview_page(PreviewTheme::Default, &body.body, root_style)
+            }
+            None => String::new(),
+        }
+    }
+
+    fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset> {
+        let source = preview_source(&self.published.read(), win)?;
+        preview_asset_of(&source, uri)
+    }
+
+    fn open_preview(&self) -> i64 {
+        self.request("open_preview", Call::OpenPreview, 0)
+    }
+
+    fn request_close_tab(&self) -> CloseTabAnswer {
+        self.request(
+            "request_close_tab",
+            Call::RequestCloseTab,
+            CloseTabAnswer::NoAnswer,
+        )
+    }
+
+    fn request_unsaved(&self) -> UnsavedAnswer {
+        self.request(
+            "request_unsaved",
+            Call::RequestUnsaved,
+            UnsavedAnswer::NoAnswer,
+        )
+    }
+
+    fn show_unsaved(&self) -> bool {
+        self.request("show_unsaved", Call::ShowUnsaved, false)
+    }
+
+    fn edit_source(&self) -> i64 {
+        self.request("edit_source", Call::EditSource, 0)
+    }
+
+    fn preview_file(&self, win: i64, path: &str) -> i64 {
+        let call = Call::PreviewFile {
+            win,
+            path: path.to_owned(),
+        };
+        self.request("preview_file", call, 0)
+    }
+
+    fn preview_buffer(&self, win: i64, bufnr: i64) -> i64 {
+        self.request("preview_buffer", Call::PreviewBuffer { win, bufnr }, 0)
+    }
+
+    fn preview_in_other(&self, target_win: i64) -> i64 {
+        self.request("preview_in_other", Call::PreviewInOther { target_win }, 0)
+    }
+
+    fn edit_in_other(&self, target_win: i64) -> i64 {
+        self.request("edit_in_other", Call::EditInOther { target_win }, 0)
+    }
+
+    fn open_split_left(&self, path: &Path) -> i64 {
+        let call = Call::OpenSplitLeft {
+            path: path.to_owned(),
+        };
+        self.request("open_split_left", call, 0)
+    }
+
+    fn history_can_back(&self, win: i64) -> bool {
+        self.state(|s| s.nav_history.can_back(win))
+    }
+
+    fn history_can_forward(&self, win: i64) -> bool {
+        self.state(|s| s.nav_history.can_forward(win))
+    }
+
+    fn history_back(&self, win: i64) {
+        self.op(Call::HistoryBack { win });
+    }
+
+    fn history_forward(&self, win: i64) {
+        self.op(Call::HistoryForward { win });
+    }
+
+    fn history_jump(&self, win: i64, index: usize) {
+        self.op(Call::HistoryJump { win, index });
+    }
+
+    fn history_entries(&self, win: i64) -> Vec<MenuRow> {
+        self.state(|s| {
+            s.nav_history
+                .menu_rows(win, MAX_MENU_ROWS, canonical_home())
+        })
+    }
+
+    fn history_preview_scroll(&self, win: i64, source: &Path) -> Option<f64> {
+        self.state(|s| s.nav_history.preview_scroll(win, source))
+    }
+
+    fn is_markdown_active(&self) -> bool {
+        self.read_snapshot().is_markdown_active()
+    }
+
+    fn is_preview_active(&self) -> bool {
+        self.read_snapshot().is_preview_active()
+    }
+
+    fn is_full_width_active(&self) -> bool {
+        self.read_snapshot().is_full_width_active()
+    }
+
+    fn full_width_for_win(&self, win: i64) -> bool {
+        self.read_snapshot().full_width_for_win(win)
+    }
+
+    fn rebuild_layout(&self, spec_json: &str) -> Vec<i64> {
+        let call = Call::RebuildLayout {
+            spec_json: spec_json.to_owned(),
+        };
+        self.request("rebuild_layout", call, Vec::new())
+    }
+
+    fn window_cursor(&self, win: i64) -> Option<WindowCursor> {
+        window_cursor_in(&self.published.read(), win)
+    }
+
+    fn switch_buffer(&self, win: i64, bufnr: i64) {
+        self.op(Call::SwitchBuffer { win, bufnr });
+    }
+
+    fn toggle_terminal(&self) -> bool {
+        self.request("toggle_terminal", Call::ToggleTerminal, false)
+    }
+
+    fn drawer_terminal(&self) -> Option<TerminalId> {
+        self.state(|s| s.drawer_terminal)
+    }
+
+    fn split_pane(&self, orientation: SplitOrientation) {
+        self.op(Call::SplitPane { orientation });
+    }
+
+    fn toggle_full_width(&self) {
+        self.op(Call::ToggleFullWidth);
+    }
+
+    fn drain_intents(&self) -> Vec<LayoutIntent> {
+        Vec::new()
+    }
+
+    fn has_pending_intents(&self) -> bool {
+        false
+    }
+
+    fn drain_commands(&self) -> Vec<Command> {
+        self.shared.commands.lock().drain(..).collect()
+    }
+
+    fn focus_win(&self, win: i64) {
+        self.op(Call::FocusWin { win });
+    }
+
+    fn set_window_cursor(&self, win: i64, view: WindowCursor) {
+        self.op(Call::SetWindowCursor { win, view });
+    }
+
+    fn set_ui_focus(&self, gained: bool) {
+        self.op(Call::SetUiFocus { gained });
+    }
+
+    fn send_mouse(&self, ev: MouseEvent) {
+        self.op(Call::SendMouse { ev });
+    }
+
+    fn send_scroll(&self, ev: ScrollEvent) {
+        self.op(Call::SendScroll { ev });
+    }
+
+    fn mru_recent(&self) -> Vec<FileEntry> {
+        self.mru.recent(&self.search_root())
+    }
+
+    fn recent_dirs(&self) -> Vec<PathBuf> {
+        self.recent_dirs
+            .recent()
+            .into_iter()
+            .filter(|p| p.is_dir())
+            .collect()
+    }
+
+    fn record_recent_dir(&self, dir: &Path) {
+        let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        self.recent_dirs.record(&canonical);
+    }
+
+    fn command_mru(&self) -> CommandMru {
+        self.command_mru.clone()
+    }
+
+    fn live_cwd(&self) -> Option<PathBuf> {
+        self.shared.replica.lock().live_cwd()
+    }
+
+    fn pane_status(&self, grid: u64) -> PaneStatus {
+        let (buf, terminal) = pane_buffer(&self.read_snapshot(), grid);
+        if let Some(id) = terminal {
+            let shell = self.terminal_frame(id).map(|frame| frame.shell.clone());
+            return terminal_pane_status(shell);
+        }
+        file_pane_status(&buf, self.live_cwd().as_deref())
+    }
+
+    fn display_path(&self, abs_path: &str) -> String {
+        file_pane_status(abs_path, self.live_cwd().as_deref()).display_path
+    }
+
+    fn start_file_search(&self, wake: WakeFn) -> FileSearch {
+        start_file_search_in(
+            self.search_root(),
+            &self.mru,
+            &self.search_registry,
+            self.runtime.handle(),
+            wake,
+        )
+    }
+
+    fn start_search(&self, opts: SearchOptions, wake: WakeFn) -> SearchSession {
+        start_search_in(|| self.search_root(), opts, self.runtime.handle(), wake)
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        self.op(Call::Resize { cols, rows });
+    }
+
+    fn resize_grid(&self, grid: u64, cols: u16, rows: u16) {
+        self.op(Call::ResizeGrid { grid, cols, rows });
+    }
+
+    fn open_terminal(
+        &self,
+        target: TerminalTarget,
+        command: Option<TerminalCommand>,
+    ) -> Option<TerminalId> {
+        self.request(
+            "open_terminal",
+            Call::OpenTerminal { target, command },
+            None,
+        )
+    }
+
+    fn bind_terminal(&self, id: TerminalId, target: TerminalTarget) -> bool {
+        self.request("bind_terminal", Call::BindTerminal { id, target }, false)
+    }
+
+    fn queue_bind_terminal(&self, id: TerminalId, target: TerminalTarget) -> bool {
+        let call = Call::QueueBindTerminal { id, target };
+        self.request("queue_bind_terminal", call, false)
+    }
+
+    fn show_terminal(&self, id: TerminalId) -> bool {
+        self.request("show_terminal", Call::ShowTerminal { id }, false)
+    }
+
+    fn new_terminal(&self) {
+        self.op(Call::NewTerminal);
+    }
+
+    fn terminal_list(&self) -> Vec<TerminalInfo> {
+        self.request("terminal_list", Call::TerminalList, Vec::new())
+    }
+
+    fn set_tab_id(&self, id: TabId) {
+        self.op(Call::SetTabId { id });
+    }
+
+    fn terminal_cwd(&self, id: TerminalId) -> Option<PathBuf> {
+        self.request("terminal_cwd", Call::TerminalCwd { id }, None)
+    }
+
+    fn terminal_frame(&self, id: TerminalId) -> Option<Arc<TerminalFrame>> {
+        self.shared.frames.lock().get(&id).cloned()
+    }
+
+    fn terminal_key(&self, id: TerminalId, key: KeyEvent) {
+        self.op(Call::TerminalKey { id, key });
+    }
+
+    fn terminal_text(&self, id: TerminalId, text: &str) {
+        self.op(Call::TerminalText {
+            id,
+            text: text.to_owned(),
+        });
+    }
+
+    fn terminal_paste(&self, id: TerminalId, text: &str) {
+        self.op(Call::TerminalPaste {
+            id,
+            text: text.to_owned(),
+        });
+    }
+
+    fn terminal_mouse(&self, id: TerminalId, event: TerminalMouseEvent) {
+        self.op(Call::TerminalMouse { id, event });
+    }
+
+    fn terminal_scroll(&self, id: TerminalId, event: TerminalScrollEvent) {
+        self.op(Call::TerminalScroll { id, event });
+    }
+
+    fn terminal_focus(&self, id: TerminalId, gained: bool) {
+        self.op(Call::TerminalFocus { id, gained });
+        if !gained {
+            self.search_registry.notify_fs_changed(PathBuf::new(), true);
+        }
+    }
+
+    fn set_terminal_shown(&self, id: TerminalId, shown: bool) {
+        self.op(Call::SetTerminalShown { id, shown });
+    }
+
+    fn resize_terminal(
+        &self,
+        id: TerminalId,
+        cols: u16,
+        rows: u16,
+        cell_w_px: u32,
+        cell_h_px: u32,
+    ) {
+        self.op(Call::ResizeTerminal {
+            id,
+            cols,
+            rows,
+            cell_w_px,
+            cell_h_px,
+        });
+    }
+
+    fn close_terminal(&self, id: TerminalId) {
+        self.op(Call::CloseTerminal { id });
+    }
+
+    fn live_terminals(&self) -> Vec<TerminalId> {
+        self.state(|s| s.live_terminals.clone())
+    }
+
+    fn terminal_selection_text(&self, id: TerminalId) -> Option<String> {
+        let call = Call::TerminalSelectionText { id };
+        self.request("terminal_selection_text", call, None)
+    }
+
+    fn shutdown(self) -> Result<(), CoreError> {
+        self.finish(|client| {
+            if let Err(e) = client.send(&ClientMessage::End(End { force: true })) {
+                tracing::debug!("the session's end was not sent: {e}");
+            }
+        });
+        Ok(())
+    }
+
+    fn kill(self) {
+        self.finish(|client| client.request_unit("kill", Call::Kill));
+    }
+
+    fn liveness(&self) -> Liveness {
+        if *self.shared.dead.lock() {
+            return Liveness::Dead;
+        }
+        self.state(|s| s.liveness)
+    }
+
+    fn open_files(&self) -> Option<TabFiles> {
+        self.read_snapshot().open_files.clone()
+    }
+
+    fn may_auto_restart(&self) -> bool {
+        self.request("may_auto_restart", Call::MayAutoRestart, false)
+    }
+
+    fn restart_nvim(&self) -> Result<bool, CoreError> {
+        let answer = self
+            .request_value(Call::RestartNvim)
+            .and_then(from_value::<Result<bool, String>>);
+        match answer {
+            Ok(Ok(restarted)) => Ok(restarted),
+            Ok(Err(e)) => Err(CoreError::Session(SessionError::Remote(e))),
+            Err(e) => Err(CoreError::Session(e)),
+        }
+    }
+
+    fn sync_panes(&self) -> bool {
+        let version = self.state(|s| s.pane_layout.version);
+        self.layout_seen.swap(version, Ordering::SeqCst) != version
+    }
+
+    fn pane_layout(&self) -> Arc<PaneLayout> {
+        self.shared.state.lock().layout.clone()
+    }
+
+    fn pane_op(&self, op: PaneOp) {
+        self.request_unit("pane_op", Call::PaneOp { op });
+    }
+
+    fn restore_panes(&self, content: &TabContent) {
+        let call = Call::RestorePanes {
+            content: content.clone(),
+        };
+        self.request_unit("restore_panes", call);
+    }
+
+    fn place_file(&self, path: PathBuf, at: Option<(u64, u64)>, wait: Option<OpenWait>) {
+        let wait = wait.map(|wait| self.hold_wait(wait));
+        self.request_unit("place_file", Call::PlaceFile { path, at, wait });
+    }
+
+    fn other_pane_window(&self, side: OtherSide) -> Option<i64> {
+        self.request("other_pane_window", Call::OtherPaneWindow { side }, None)
+    }
+
+    fn save_tab_to(&self, store: AppStateStore, id: TabId) {
+        {
+            let mut post = self.shared.store.lock();
+            post.target = Some((store, id));
+            post.posted = None;
+        }
+        self.request_unit("save_tab_to", Call::SaveTabTo { id });
+        let state = self.state(SessionState::clone);
+        self.shared.set_state(state);
+    }
+
+    fn seed_tab(&self, tab: Tab) {
+        self.request_unit("seed_tab", Call::SeedTab { tab });
+    }
+
+    fn set_has_folder(&self, has_folder: bool) {
+        self.request_unit("set_has_folder", Call::SetHasFolder { has_folder });
+    }
+
+    fn set_sidebar(&self, sidebar: Sidebar) {
+        self.request_unit("set_sidebar", Call::SetSidebar { sidebar });
+    }
+
+    fn set_preview_scroll(&self, win: i64, scroll: f64) {
+        self.op(Call::SetPreviewScroll { win, scroll });
+    }
+
+    fn capture_views(&self) {
+        self.request_unit("capture_views", Call::CaptureViews);
+    }
+
+    fn hold_view(&self, pane: PaneId, held: bool) {
+        self.op(Call::HoldView { pane, held });
+    }
+
+    fn saved_tab(&self) -> Option<Tab> {
+        self.state(|s| s.saved_tab.clone())
+    }
+}

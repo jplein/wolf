@@ -31,16 +31,20 @@
 //! | A3 | [`images_are_served_from_the_repository_root`] |
 //! | A4 | [`a_source_in_no_repository_is_served_its_own_directory`] |
 //! | N1 | [`save_as_repoints_the_preview_at_the_new_name`] |
+//!
+//! Each case's body takes any `CoreApi` and runs twice: `<name>` on a `WolfCore` in process, and
+//! `<name>_through_server` on a `SessionClient` through a session server, whose replica takes
+//! each pushed body from the server.
 
 mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::{ex_command, poll_until, start_core_at, FlushWaiter, FLUSH_TIMEOUT};
+use common::{ex_command, poll_until, start_core_at, start_served_at, FlushWaiter, FLUSH_TIMEOUT};
 use wolf_core::markdown::{preview_page, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
-use wolf_core::{InputEvent, WolfCore};
+use wolf_core::{CoreApi, InputEvent};
 
 /// The previewed document.
 const DOC: &str = "# Push Heading\n\nFirst words.\n";
@@ -61,8 +65,8 @@ const TOP_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nat the repository root";
 const ABOVE_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nin the working directory";
 
 /// A core previewing `doc.md` of a project in another pane.
-struct Pushed {
-    core: WolfCore,
+struct Pushed<C> {
+    core: C,
     waiter: FlushWaiter,
     /// Holds the project and the directory beside it.
     _dir: tempfile::TempDir,
@@ -78,8 +82,9 @@ struct Pushed {
     source_path: String,
 }
 
-/// Builds the project, starts a core in it, opens `doc.md` and previews it in another pane.
-fn pushed() -> Pushed {
+/// Builds the project, starts a core in it by `start`, opens `doc.md` and previews it in another
+/// pane.
+fn pushed<C: CoreApi>(start: impl FnOnce(PathBuf) -> (C, FlushWaiter)) -> Pushed<C> {
     let dir = tempfile::tempdir().expect("failed to create the temp dir");
     let proj = dir.path().join("proj");
     let outside = dir.path().join("outside");
@@ -91,13 +96,17 @@ fn pushed() -> Pushed {
     std::os::unix::fs::symlink(outside.join("secret.png"), proj.join("link.png"))
         .expect("failed to link link.png");
     let doc = proj.join("doc.md");
-    previewed(dir, proj, &doc)
+    previewed(start, dir, proj, &doc)
 }
 
 /// Builds a working directory `work` holding `above.png`, and below it `doc.md` beside
 /// `beside.png`: in `repo/docs/`, where `repo` holds a `.git` directory and `top.png`, when
-/// `repository`, else in `loose/`. Starts a core in `work` and previews `doc.md` in another pane.
-fn layered(repository: bool) -> Pushed {
+/// `repository`, else in `loose/`. Starts a core in `work` by `start` and previews `doc.md` in
+/// another pane.
+fn layered<C: CoreApi>(
+    start: impl FnOnce(PathBuf) -> (C, FlushWaiter),
+    repository: bool,
+) -> Pushed<C> {
     let dir = tempfile::tempdir().expect("failed to create the temp dir");
     let work = fs::canonicalize(dir.path())
         .expect("failed to canonicalize the temp dir")
@@ -116,7 +125,7 @@ fn layered(repository: bool) -> Pushed {
     fs::write(docs.join("doc.md"), DOC).expect("failed to write doc.md");
     fs::write(docs.join("beside.png"), BESIDE_BYTES).expect("failed to write beside.png");
     let doc = docs.join("doc.md");
-    previewed(dir, work, &doc)
+    previewed(start, dir, work, &doc)
 }
 
 /// Panics unless no directory at or above `dir` holds a `.git`, a directory or a file.
@@ -132,9 +141,15 @@ fn assert_in_no_repository(dir: &Path) {
     );
 }
 
-/// Starts a core in `cwd`, opens `doc` and previews it in another pane. `dir` holds both.
-fn previewed(dir: tempfile::TempDir, cwd: PathBuf, doc: &Path) -> Pushed {
-    let (core, waiter) = start_core_at(cwd.clone());
+/// Starts a core in `cwd` by `start`, opens `doc` and previews it in another pane. `dir` holds
+/// both.
+fn previewed<C: CoreApi>(
+    start: impl FnOnce(PathBuf) -> (C, FlushWaiter),
+    dir: tempfile::TempDir,
+    cwd: PathBuf,
+    doc: &Path,
+) -> Pushed<C> {
+    let (core, waiter) = start(cwd.clone());
     assert!(
         !core.list_buffers().is_empty(),
         "the startup barrier request (getbufinfo) failed: list_buffers() answered with an empty \
@@ -184,14 +199,14 @@ fn previewed(dir: tempfile::TempDir, cwd: PathBuf, doc: &Path) -> Pushed {
 }
 
 /// The source's pushed body as `(version, tick, body)`, or `None` before core pushes one.
-fn pushed_body(core: &WolfCore, src: i64) -> Option<(u64, u64, String)> {
+fn pushed_body<C: CoreApi>(core: &C, src: i64) -> Option<(u64, u64, String)> {
     core.preview_body(src)
         .map(|b| (b.version, b.tick, b.body.to_string()))
 }
 
 /// Polls for a pushed body that `done` accepts, and returns it.
-fn wait_for_body(
-    p: &Pushed,
+fn wait_for_body<C: CoreApi>(
+    p: &Pushed<C>,
     desc: &str,
     done: impl Fn(&(u64, u64, String)) -> bool,
 ) -> (u64, u64, String) {
@@ -205,7 +220,7 @@ fn wait_for_body(
 }
 
 /// Polls until the pushed body renders the source's current `changedtick`, and returns it.
-fn wait_for_current_body(p: &Pushed) -> (u64, u64, String) {
+fn wait_for_current_body<C: CoreApi>(p: &Pushed<C>) -> (u64, u64, String) {
     poll_until(
         &p.waiter,
         "a pushed body rendered at the source's current changedtick",
@@ -223,14 +238,14 @@ fn wait_for_current_body(p: &Pushed) -> (u64, u64, String) {
 
 /// The URI the preview's page asks for `name`, a file beside the source, resolved against the
 /// page's base as a web view resolves a relative `src`.
-fn sibling_uri(p: &Pushed, name: &str) -> String {
+fn sibling_uri<C>(p: &Pushed<C>, name: &str) -> String {
     uri_above(p, 0, name)
 }
 
 /// The URI the preview's page asks for `name` in the directory `up` levels above the source's,
 /// resolved against the page's base as a web view resolves a relative `src` with `up` leading
 /// `../`.
-fn uri_above(p: &Pushed, up: usize, name: &str) -> String {
+fn uri_above<C>(p: &Pushed<C>, up: usize, name: &str) -> String {
     let base = base_uri_for(&p.source_path)
         .unwrap_or_else(|| panic!("premise: the source path {:?} is absolute", p.source_path));
     let mut dir = base.as_str();
@@ -245,7 +260,7 @@ fn uri_above(p: &Pushed, up: usize, name: &str) -> String {
 
 /// Asserts that `uri` is served for the preview's window as `bytes` with `image/png`, and fails
 /// with `what`.
-fn assert_served(p: &Pushed, uri: &str, bytes: &[u8], what: &str) {
+fn assert_served<C: CoreApi>(p: &Pushed<C>, uri: &str, bytes: &[u8], what: &str) {
     let asset = p.core.preview_asset(p.preview_win, uri);
     assert!(
         asset
@@ -264,7 +279,7 @@ fn assert_served(p: &Pushed, uri: &str, bytes: &[u8], what: &str) {
 
 /// Asserts that `uri`, a file holding `bytes`, is not served for the preview's window, and fails
 /// with `what`.
-fn assert_refused(p: &Pushed, uri: &str, bytes: &[u8], what: &str) {
+fn assert_refused<C: CoreApi>(p: &Pushed<C>, uri: &str, bytes: &[u8], what: &str) {
     let served = p.core.preview_asset(p.preview_win, uri);
     assert!(
         served.is_none(),
@@ -281,7 +296,17 @@ fn assert_refused(p: &Pushed, uri: &str, bytes: &[u8], what: &str) {
 /// P1.
 #[test]
 fn a_previewed_source_gets_a_pushed_body() {
-    let p = pushed();
+    a_previewed_source_gets_a_pushed_body_case(pushed(start_core_at));
+}
+
+/// P1 through a session server.
+#[test]
+fn a_previewed_source_gets_a_pushed_body_through_server() {
+    a_previewed_source_gets_a_pushed_body_case(pushed(start_served_at));
+}
+
+/// P1's body, on `p`.
+fn a_previewed_source_gets_a_pushed_body_case<C: CoreApi>(p: Pushed<C>) {
     let (version, _, body) = wait_for_body(
         &p,
         "a pushed body holding the source's heading; never means core pushed no body",
@@ -317,7 +342,17 @@ fn a_previewed_source_gets_a_pushed_body() {
 /// P2.
 #[test]
 fn an_edit_pushes_a_new_body_with_a_higher_version() {
-    let p = pushed();
+    an_edit_pushes_a_new_body_with_a_higher_version_case(pushed(start_core_at));
+}
+
+/// P2 through a session server.
+#[test]
+fn an_edit_pushes_a_new_body_with_a_higher_version_through_server() {
+    an_edit_pushes_a_new_body_with_a_higher_version_case(pushed(start_served_at));
+}
+
+/// P2's body, on `p`.
+fn an_edit_pushes_a_new_body_with_a_higher_version_case<C: CoreApi>(p: Pushed<C>) {
     let (version, tick, _) = wait_for_body(&p, "the first pushed body", |b| {
         b.2.contains("Push Heading")
     });
@@ -341,7 +376,17 @@ fn an_edit_pushes_a_new_body_with_a_higher_version() {
 /// P3.
 #[test]
 fn a_colour_change_re_pushes_at_the_same_tick() {
-    let p = pushed();
+    a_colour_change_re_pushes_at_the_same_tick_case(pushed(start_core_at));
+}
+
+/// P3 through a session server.
+#[test]
+fn a_colour_change_re_pushes_at_the_same_tick_through_server() {
+    a_colour_change_re_pushes_at_the_same_tick_case(pushed(start_served_at));
+}
+
+/// P3's body, on `p`.
+fn a_colour_change_re_pushes_at_the_same_tick_case<C: CoreApi>(p: Pushed<C>) {
     let (version, tick, _) = wait_for_current_body(&p);
     ex_command(&p.core, "doautocmd ColorScheme");
     let (after, after_tick, _) = wait_for_body(
@@ -363,7 +408,17 @@ fn a_colour_change_re_pushes_at_the_same_tick() {
 /// A1.
 #[test]
 fn a_previews_image_is_served_and_a_symlink_out_is_not() {
-    let p = pushed();
+    a_previews_image_is_served_and_a_symlink_out_is_not_case(pushed(start_core_at));
+}
+
+/// A1 through a session server.
+#[test]
+fn a_previews_image_is_served_and_a_symlink_out_is_not_through_server() {
+    a_previews_image_is_served_and_a_symlink_out_is_not_case(pushed(start_served_at));
+}
+
+/// A1's body, on `p`.
+fn a_previews_image_is_served_and_a_symlink_out_is_not_case<C: CoreApi>(p: Pushed<C>) {
     let img = sibling_uri(&p, "img.png");
     let asset = p
         .core
@@ -407,7 +462,17 @@ fn a_previews_image_is_served_and_a_symlink_out_is_not() {
 /// A2.
 #[test]
 fn no_asset_is_served_for_a_window_with_no_preview() {
-    let p = pushed();
+    no_asset_is_served_for_a_window_with_no_preview_case(pushed(start_core_at));
+}
+
+/// A2 through a session server.
+#[test]
+fn no_asset_is_served_for_a_window_with_no_preview_through_server() {
+    no_asset_is_served_for_a_window_with_no_preview_case(pushed(start_served_at));
+}
+
+/// A2's body, on `p`.
+fn no_asset_is_served_for_a_window_with_no_preview_case<C: CoreApi>(p: Pushed<C>) {
     let img = sibling_uri(&p, "img.png");
     assert!(
         p.core.preview_asset(p.preview_win, &img).is_some(),
@@ -428,7 +493,17 @@ fn no_asset_is_served_for_a_window_with_no_preview() {
 /// A3.
 #[test]
 fn images_are_served_from_the_repository_root() {
-    let p = layered(true);
+    images_are_served_from_the_repository_root_case(layered(start_core_at, true));
+}
+
+/// A3 through a session server.
+#[test]
+fn images_are_served_from_the_repository_root_through_server() {
+    images_are_served_from_the_repository_root_case(layered(start_served_at, true));
+}
+
+/// A3's body, on `p`.
+fn images_are_served_from_the_repository_root_case<C: CoreApi>(p: Pushed<C>) {
     assert_served(
         &p,
         &sibling_uri(&p, "beside.png"),
@@ -455,7 +530,17 @@ fn images_are_served_from_the_repository_root() {
 /// A4.
 #[test]
 fn a_source_in_no_repository_is_served_its_own_directory() {
-    let p = layered(false);
+    a_source_in_no_repository_is_served_its_own_directory_case(layered(start_core_at, false));
+}
+
+/// A4 through a session server.
+#[test]
+fn a_source_in_no_repository_is_served_its_own_directory_through_server() {
+    a_source_in_no_repository_is_served_its_own_directory_case(layered(start_served_at, false));
+}
+
+/// A4's body, on `p`.
+fn a_source_in_no_repository_is_served_its_own_directory_case<C: CoreApi>(p: Pushed<C>) {
     assert_served(
         &p,
         &sibling_uri(&p, "beside.png"),
@@ -476,7 +561,17 @@ fn a_source_in_no_repository_is_served_its_own_directory() {
 /// N1.
 #[test]
 fn save_as_repoints_the_preview_at_the_new_name() {
-    let p = pushed();
+    save_as_repoints_the_preview_at_the_new_name_case(pushed(start_core_at));
+}
+
+/// N1 through a session server.
+#[test]
+fn save_as_repoints_the_preview_at_the_new_name_through_server() {
+    save_as_repoints_the_preview_at_the_new_name_case(pushed(start_served_at));
+}
+
+/// N1's body, on `p`.
+fn save_as_repoints_the_preview_at_the_new_name_case<C: CoreApi>(p: Pushed<C>) {
     assert!(
         p.source_path.ends_with("doc.md"),
         "premise: the preview reports doc.md before the Save As, got {:?}",

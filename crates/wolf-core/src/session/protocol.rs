@@ -1,0 +1,727 @@
+//! The session protocol's messages (`specs/sessions.md`): what a client sends, what a server
+//! sends, and their encoding as `[name, body]`.
+//!
+//! The hello, its answer, `end` and `ended` are frozen across versions
+//! (`specs/sessions.md#the-frozen-messages`). Every other message may change with
+//! [`PROTOCOL_VERSION`].
+
+use std::path::PathBuf;
+
+use rmpv::Value;
+use serde::{Deserialize, Serialize};
+
+use crate::api::WindowCursor;
+use crate::app_state::{Sidebar, Tab, TabContent};
+use crate::command::Command;
+use crate::ids::{SessionId, TabId};
+use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
+use crate::layout::SplitOrientation;
+use crate::liveness::Liveness;
+use crate::nav_history::NavHistory;
+use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneOp};
+use crate::redraw::Event;
+use crate::render::{PreviewBody, Rgb, Snapshot, ToastDismissal};
+use crate::session::wire::{from_value, to_value};
+use crate::session::SessionError;
+use crate::terminal::{
+    TerminalCell, TerminalCommand, TerminalCursor, TerminalId, TerminalMouseEvent,
+    TerminalScrollEvent, TerminalScrollbar, TerminalTarget,
+};
+
+/// The protocol version this build speaks, which a hello carries.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// A client's hello: its first message on a connection. Frozen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    /// The client's machine, its host name.
+    pub machine: String,
+    /// The protocol version the client speaks.
+    pub protocol: u32,
+    /// The tab the client shows the session in, `None` for no tab.
+    pub tab: Option<TabId>,
+}
+
+/// One attached client, as a server's hello lists it. Frozen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientInfo {
+    /// The client's machine.
+    pub machine: String,
+    /// The client's tab, `None` for no tab.
+    pub tab: Option<TabId>,
+}
+
+/// A server's answer to a hello. Frozen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelloReply {
+    /// The clients attached when it answered.
+    pub clients: Vec<ClientInfo>,
+    /// The session's configured working directory, canonical.
+    pub dir: String,
+    /// The program of each terminal that runs one other than its shell.
+    pub programs: Vec<String>,
+    /// The protocol version the server speaks.
+    pub protocol: u32,
+    /// The session's ID.
+    pub session: SessionId,
+}
+
+/// A client's request to end the session. Frozen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct End {
+    /// Whether to end it whatever it holds.
+    pub force: bool,
+}
+
+/// A server's answer to [`End`]. Frozen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EndReply {
+    /// Whether the session ended.
+    pub ended: bool,
+    /// The running programs that refused the end.
+    pub programs: Vec<String>,
+    /// Whether an unsaved buffer refused the end.
+    pub unsaved: bool,
+    /// Whether a Neovim waiting on the user refused the end.
+    pub waiting: bool,
+}
+
+/// One call of a [`CoreApi`](crate::CoreApi) method the server runs, named for the method, its
+/// fields the method's arguments.
+///
+/// A wait is the client's own id for it, which the server's `wait_ended` names.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Call {
+    SendInput {
+        event: InputEvent,
+    },
+    SendInputPinned {
+        generation: u64,
+        event: InputEvent,
+    },
+    WaitOn {
+        path: PathBuf,
+        wait: u64,
+    },
+    EchoError {
+        message: String,
+    },
+    Paste {
+        text: String,
+    },
+    OpenAt {
+        path: PathBuf,
+        line: u64,
+        col: u64,
+    },
+    SetBackground {
+        dark: bool,
+    },
+    HistoryBack {
+        win: i64,
+    },
+    HistoryForward {
+        win: i64,
+    },
+    HistoryJump {
+        win: i64,
+        index: usize,
+    },
+    SwitchBuffer {
+        win: i64,
+        bufnr: i64,
+    },
+    SplitPane {
+        orientation: SplitOrientation,
+    },
+    ToggleFullWidth,
+    FocusWin {
+        win: i64,
+    },
+    SetWindowCursor {
+        win: i64,
+        view: WindowCursor,
+    },
+    SetUiFocus {
+        gained: bool,
+    },
+    SendMouse {
+        ev: MouseEvent,
+    },
+    SendScroll {
+        ev: ScrollEvent,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
+    ResizeGrid {
+        grid: u64,
+        cols: u16,
+        rows: u16,
+    },
+    NewTerminal,
+    SetTabId {
+        id: TabId,
+    },
+    TerminalKey {
+        id: TerminalId,
+        key: KeyEvent,
+    },
+    TerminalText {
+        id: TerminalId,
+        text: String,
+    },
+    TerminalPaste {
+        id: TerminalId,
+        text: String,
+    },
+    TerminalMouse {
+        id: TerminalId,
+        event: TerminalMouseEvent,
+    },
+    TerminalScroll {
+        id: TerminalId,
+        event: TerminalScrollEvent,
+    },
+    TerminalFocus {
+        id: TerminalId,
+        gained: bool,
+    },
+    SetTerminalShown {
+        id: TerminalId,
+        shown: bool,
+    },
+    ResizeTerminal {
+        id: TerminalId,
+        cols: u16,
+        rows: u16,
+        cell_w_px: u32,
+        cell_h_px: u32,
+    },
+    CloseTerminal {
+        id: TerminalId,
+    },
+    SetPreviewScroll {
+        win: i64,
+        scroll: f64,
+    },
+    HoldView {
+        pane: PaneId,
+        held: bool,
+    },
+    CopyVisualSelection,
+    Ignorecase,
+    ListBuffers,
+    OpenPreview,
+    RequestCloseTab,
+    RequestUnsaved,
+    ShowUnsaved,
+    EditSource,
+    PreviewFile {
+        win: i64,
+        path: String,
+    },
+    PreviewBuffer {
+        win: i64,
+        bufnr: i64,
+    },
+    PreviewInOther {
+        target_win: i64,
+    },
+    EditInOther {
+        target_win: i64,
+    },
+    OpenSplitLeft {
+        path: PathBuf,
+    },
+    RebuildLayout {
+        spec_json: String,
+    },
+    ToggleTerminal,
+    OpenTerminal {
+        target: TerminalTarget,
+        command: Option<TerminalCommand>,
+    },
+    BindTerminal {
+        id: TerminalId,
+        target: TerminalTarget,
+    },
+    QueueBindTerminal {
+        id: TerminalId,
+        target: TerminalTarget,
+    },
+    ShowTerminal {
+        id: TerminalId,
+    },
+    TerminalList,
+    TerminalCwd {
+        id: TerminalId,
+    },
+    TerminalSelectionText {
+        id: TerminalId,
+    },
+    MayAutoRestart,
+    RestartNvim,
+    PaneOp {
+        op: PaneOp,
+    },
+    RestorePanes {
+        content: TabContent,
+    },
+    PlaceFile {
+        path: PathBuf,
+        at: Option<(u64, u64)>,
+        wait: Option<u64>,
+    },
+    OtherPaneWindow {
+        side: OtherSide,
+    },
+    SaveTabTo {
+        id: TabId,
+    },
+    SeedTab {
+        tab: Tab,
+    },
+    SetHasFolder {
+        has_folder: bool,
+    },
+    SetSidebar {
+        sidebar: Sidebar,
+    },
+    CaptureViews,
+    Kill,
+}
+
+/// A message a client sends.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClientMessage {
+    /// `hello`, the first message on a connection.
+    Hello(Hello),
+    /// `end`, which ends the session.
+    End(End),
+    /// `op`: an ordered call with no reply.
+    Op(Call),
+    /// `request`: a call answered by the `reply` of the same `id`.
+    Request {
+        /// The client's id for the request.
+        id: u64,
+        /// The call.
+        call: Call,
+    },
+}
+
+/// The body of a `request`, as it is sent.
+#[derive(Serialize)]
+struct RequestOut<'a> {
+    id: u64,
+    call: &'a Call,
+}
+
+/// The body of a `request`, as it is read.
+#[derive(Deserialize)]
+struct RequestIn {
+    id: u64,
+    call: Call,
+}
+
+impl ClientMessage {
+    /// The message as `[name, body]`.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Protocol`] when a field does not serialize.
+    pub fn encode(&self) -> Result<Value, SessionError> {
+        let (name, body) = match self {
+            Self::Hello(hello) => ("hello", to_value(hello)?),
+            Self::End(end) => ("end", to_value(end)?),
+            Self::Op(call) => ("op", to_value(call)?),
+            Self::Request { id, call } => ("request", to_value(&RequestOut { id: *id, call })?),
+        };
+        Ok(message(name, body))
+    }
+
+    /// The message `value` holds.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Protocol`] for a value that is not `[name, body]`, an unknown name, or a
+    /// body that does not decode.
+    pub fn decode(value: Value) -> Result<Self, SessionError> {
+        let (name, body) = split(value)?;
+        Ok(match name.as_str() {
+            "hello" => Self::Hello(from_value(body)?),
+            "end" => Self::End(from_value(body)?),
+            "op" => Self::Op(from_value(body)?),
+            "request" => {
+                let RequestIn { id, call } = from_value(body)?;
+                Self::Request { id, call }
+            }
+            other => return Err(unknown(other)),
+        })
+    }
+}
+
+/// The session state a server replaces whole on each change (`specs/sessions.md#session-state`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionState {
+    /// The core's [`Liveness`].
+    pub liveness: Liveness,
+    /// The core's restart generation.
+    pub restart_generation: u64,
+    /// The pane layout last published.
+    pub pane_layout: PaneLayout,
+    /// The drawer's terminal.
+    pub drawer_terminal: Option<TerminalId>,
+    /// The running terminals, ascending.
+    pub live_terminals: Vec<TerminalId>,
+    /// Every pane's navigation history.
+    pub nav_history: NavHistory,
+    /// The tab the core last captured, under the ID the client gave it.
+    pub saved_tab: Option<Tab>,
+}
+
+impl Default for SessionState {
+    fn default() -> Self {
+        Self {
+            liveness: Liveness::Alive,
+            restart_generation: 0,
+            pane_layout: PaneLayout::default(),
+            drawer_terminal: None,
+            live_terminals: Vec::new(),
+            nav_history: NavHistory::default(),
+            saved_tab: None,
+        }
+    }
+}
+
+/// What a client starts from, at attach and at a resync: the server's fold state and published
+/// snapshot, taken between two notifications.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Attach {
+    /// The redraw fold's state.
+    pub fold: Snapshot,
+    /// The published snapshot.
+    pub published: Snapshot,
+    /// The width a respawn reset starts the fold and the snapshot over at.
+    pub cols: usize,
+    /// The height a respawn reset starts them over at.
+    pub rows: usize,
+    /// Neovim's tracked working directory, `None` before Neovim reported one.
+    pub cwd: Option<PathBuf>,
+    /// The session state.
+    pub state: SessionState,
+}
+
+/// The event of an [`EditorRecord`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum RecordedEvent {
+    /// A `redraw` notification's arguments, as Neovim sent them.
+    Redraw(Vec<Value>),
+    /// Any other notification, decoded.
+    Decoded(Event),
+}
+
+/// One notification the server's fold applied, with what its catch-up and publish took.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditorRecord {
+    /// The notification.
+    pub event: RecordedEvent,
+    /// Whether a respawn reset preceded it.
+    pub reset_before: bool,
+    /// The toast dismissal the fold took before it.
+    pub dismissal_before: Option<ToastDismissal>,
+    /// The toast dismissal the publish took under its lock.
+    pub dismissal_at_publish: Option<ToastDismissal>,
+}
+
+/// A change made to the published snapshot outside the fold.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Published {
+    /// A toast dismissal.
+    Dismissal(ToastDismissal),
+    /// A respawn reset.
+    Reset,
+    /// A preview body pushed for `source_bufnr`, keeping only the bodies of `kept`.
+    PreviewBody {
+        /// The source buffer.
+        source_bufnr: i64,
+        /// The body.
+        body: PreviewBody,
+        /// The sources whose bodies stay.
+        kept: Vec<i64>,
+    },
+}
+
+/// A terminal frame's fields but its rows, with the rows that changed since the last frame of
+/// the session the client was sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrameDelta {
+    /// The session.
+    pub id: TerminalId,
+    /// The frame's version.
+    pub version: u64,
+    /// The width.
+    pub cols: u16,
+    /// The height.
+    pub rows: u16,
+    /// Per row, the frame version at which it last changed.
+    pub row_versions: Vec<u64>,
+    /// The cursor.
+    pub cursor: Option<TerminalCursor>,
+    /// The default foreground.
+    pub default_fg: Rgb,
+    /// The default background.
+    pub default_bg: Rgb,
+    /// The cursor's colour.
+    pub cursor_color: Option<Rgb>,
+    /// Per row, the selected columns.
+    pub selection: Vec<Option<(u16, u16)>>,
+    /// The scrollable area.
+    pub scrollbar: TerminalScrollbar,
+    /// Whether the program tracks the mouse.
+    pub mouse_tracking: bool,
+    /// The title.
+    pub title: String,
+    /// The shell's last reported directory.
+    pub pwd: Option<PathBuf>,
+    /// The program's basename.
+    pub shell: String,
+    /// The exit code.
+    pub exited: Option<i32>,
+    /// The rows that changed, each with its cells.
+    pub changed: Vec<(u16, Vec<TerminalCell>)>,
+}
+
+/// A message a server sends.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ServerMessage {
+    /// `hello`, the answer to a hello.
+    Hello(HelloReply),
+    /// `ended`, the answer to `end`.
+    Ended(EndReply),
+    /// `attach`, after the answer to a hello of the server's version.
+    Attach(Box<Attach>),
+    /// `resync`, which replaces what a client folded.
+    Resync(Box<Attach>),
+    /// `editor`: one notification the fold applied.
+    Editor(EditorRecord),
+    /// `published`: a change to the published snapshot outside the fold.
+    Published(Published),
+    /// `state`: the session state, whole.
+    State(Box<SessionState>),
+    /// `frame`: a terminal frame.
+    Frame(FrameDelta),
+    /// `frame_gone`: the session has no frame any more.
+    FrameGone(TerminalId),
+    /// `commands`: the commands the core queued.
+    Commands(Vec<Command>),
+    /// `reply`: the answer to the request `id`.
+    Reply {
+        /// The request's id.
+        id: u64,
+        /// The method's return value.
+        value: Value,
+    },
+    /// `wait_ended`: the client's wait `id` ended with `status`.
+    WaitEnded {
+        /// The client's wait id.
+        id: u64,
+        /// The status.
+        status: i32,
+    },
+}
+
+/// The body of `wait_ended`.
+#[derive(Serialize, Deserialize)]
+struct WaitEndedBody {
+    id: u64,
+    status: i32,
+}
+
+impl ServerMessage {
+    /// The message as `[name, body]`.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Protocol`] when a field does not serialize.
+    pub fn encode(&self) -> Result<Value, SessionError> {
+        let (name, body) = match self {
+            Self::Hello(reply) => ("hello", to_value(reply)?),
+            Self::Ended(reply) => ("ended", to_value(reply)?),
+            Self::Attach(attach) => ("attach", to_value(attach)?),
+            Self::Resync(attach) => ("resync", to_value(attach)?),
+            Self::Editor(record) => ("editor", record_body(record.clone())?),
+            Self::Published(change) => ("published", to_value(change)?),
+            Self::State(state) => ("state", to_value(state)?),
+            Self::Frame(delta) => ("frame", to_value(delta)?),
+            Self::FrameGone(id) => ("frame_gone", to_value(id)?),
+            Self::Commands(commands) => ("commands", to_value(commands)?),
+            Self::Reply { id, value } => (
+                "reply",
+                Value::Map(vec![
+                    (Value::from("id"), Value::from(*id)),
+                    (Value::from("value"), value.clone()),
+                ]),
+            ),
+            Self::WaitEnded { id, status } => (
+                "wait_ended",
+                to_value(&WaitEndedBody {
+                    id: *id,
+                    status: *status,
+                })?,
+            ),
+        };
+        Ok(message(name, body))
+    }
+
+    /// The message `value` holds.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Protocol`] for a value that is not `[name, body]`, an unknown name, or a
+    /// body that does not decode.
+    pub fn decode(value: Value) -> Result<Self, SessionError> {
+        let (name, body) = split(value)?;
+        Ok(match name.as_str() {
+            "hello" => Self::Hello(from_value(body)?),
+            "ended" => Self::Ended(from_value(body)?),
+            "attach" => Self::Attach(Box::new(from_value(body)?)),
+            "resync" => Self::Resync(Box::new(from_value(body)?)),
+            "editor" => Self::Editor(decode_record(body)?),
+            "published" => Self::Published(from_value(body)?),
+            "state" => Self::State(Box::new(from_value(body)?)),
+            "frame" => Self::Frame(from_value(body)?),
+            "frame_gone" => Self::FrameGone(from_value(body)?),
+            "commands" => Self::Commands(from_value(body)?),
+            "reply" => {
+                let mut entries = into_map(body)?;
+                let id = take(&mut entries, "id")
+                    .and_then(|id| id.as_u64())
+                    .ok_or_else(|| SessionError::Protocol("a reply with no id".to_owned()))?;
+                let value = take(&mut entries, "value").unwrap_or(Value::Nil);
+                Self::Reply { id, value }
+            }
+            "wait_ended" => {
+                let WaitEndedBody { id, status } = from_value(body)?;
+                Self::WaitEnded { id, status }
+            }
+            other => return Err(unknown(other)),
+        })
+    }
+}
+
+/// The `editor` message of `record`, as `[name, body]`, moving its arguments rather than copying
+/// them.
+pub(crate) fn editor_message(record: EditorRecord) -> Result<Value, SessionError> {
+    Ok(message("editor", record_body(record)?))
+}
+
+/// An editor record's body: a map whose `event` is `["redraw", arguments]` or
+/// `["decoded", event]`.
+fn record_body(record: EditorRecord) -> Result<Value, SessionError> {
+    let event = match record.event {
+        RecordedEvent::Redraw(args) => {
+            Value::Array(vec![Value::from("redraw"), Value::Array(args)])
+        }
+        RecordedEvent::Decoded(event) => {
+            Value::Array(vec![Value::from("decoded"), to_value(&event)?])
+        }
+    };
+    Ok(Value::Map(vec![
+        (
+            Value::from("dismissal_at_publish"),
+            to_value(&record.dismissal_at_publish)?,
+        ),
+        (
+            Value::from("dismissal_before"),
+            to_value(&record.dismissal_before)?,
+        ),
+        (Value::from("event"), event),
+        (
+            Value::from("reset_before"),
+            Value::Boolean(record.reset_before),
+        ),
+    ]))
+}
+
+/// The editor record `body` holds.
+fn decode_record(body: Value) -> Result<EditorRecord, SessionError> {
+    let mut entries = into_map(body)?;
+    let event = match take(&mut entries, "event") {
+        Some(Value::Array(mut pair)) if pair.len() == 2 => {
+            let payload = pair.pop().unwrap_or(Value::Nil);
+            match pair.pop().as_ref().and_then(Value::as_str) {
+                Some("redraw") => match payload {
+                    Value::Array(args) => RecordedEvent::Redraw(args),
+                    _ => return Err(SessionError::Protocol("redraw arguments".to_owned())),
+                },
+                Some("decoded") => RecordedEvent::Decoded(from_value(payload)?),
+                _ => return Err(SessionError::Protocol("an unknown record kind".to_owned())),
+            }
+        }
+        _ => return Err(SessionError::Protocol("a record with no event".to_owned())),
+    };
+    let reset_before = take(&mut entries, "reset_before")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let dismissal = |entries: &mut Vec<(Value, Value)>, key| -> Result<_, SessionError> {
+        take(entries, key).map_or(Ok(None), from_value)
+    };
+    Ok(EditorRecord {
+        event,
+        reset_before,
+        dismissal_before: dismissal(&mut entries, "dismissal_before")?,
+        dismissal_at_publish: dismissal(&mut entries, "dismissal_at_publish")?,
+    })
+}
+
+/// `[name, body]`.
+fn message(name: &str, body: Value) -> Value {
+    Value::Array(vec![Value::from(name), body])
+}
+
+/// The name and body of `[name, body]`.
+fn split(value: Value) -> Result<(String, Value), SessionError> {
+    let Value::Array(mut pair) = value else {
+        return Err(SessionError::Protocol(
+            "a message that is not an array".to_owned(),
+        ));
+    };
+    if pair.len() != 2 {
+        return Err(SessionError::Protocol(format!(
+            "a message of {} elements",
+            pair.len()
+        )));
+    }
+    let body = pair.pop().unwrap_or(Value::Nil);
+    match pair.pop() {
+        Some(Value::String(name)) => name
+            .into_str()
+            .map(|name| (name, body))
+            .ok_or_else(|| SessionError::Protocol("a name that is not UTF-8".to_owned())),
+        _ => Err(SessionError::Protocol("a message with no name".to_owned())),
+    }
+}
+
+/// The entries of a map body.
+fn into_map(body: Value) -> Result<Vec<(Value, Value)>, SessionError> {
+    match body {
+        Value::Map(entries) => Ok(entries),
+        _ => Err(SessionError::Protocol(
+            "a body that is not a map".to_owned(),
+        )),
+    }
+}
+
+/// Removes and returns the value of `key` in `entries`.
+fn take(entries: &mut Vec<(Value, Value)>, key: &str) -> Option<Value> {
+    let at = entries.iter().position(|(k, _)| k.as_str() == Some(key))?;
+    Some(entries.swap_remove(at).1)
+}
+
+/// The error of an unknown message name.
+fn unknown(name: &str) -> SessionError {
+    SessionError::Protocol(format!("an unknown message {name:?}"))
+}

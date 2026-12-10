@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Once};
 use std::time::Instant;
 
-use wolf_core::{TerminalCommand, TerminalFrame, TerminalId, TerminalTarget, WolfCore};
+use wolf_core::{CoreApi, TerminalCommand, TerminalFrame, TerminalId, TerminalTarget};
 
 use crate::{FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL};
 
@@ -25,8 +25,8 @@ pub fn sh_script(script: &str) -> TerminalCommand {
 }
 
 /// Opens a session through `open_terminal`, failing when it returns `None`.
-pub fn open_session(
-    core: &WolfCore,
+pub fn open_session<C: CoreApi + ?Sized>(
+    core: &C,
     target: TerminalTarget,
     command: TerminalCommand,
 ) -> TerminalId {
@@ -45,7 +45,7 @@ pub fn open_session(
 }
 
 /// The session's current frame, failing when `terminal_frame` returns `None`.
-pub fn frame_of(core: &WolfCore, id: TerminalId) -> Arc<TerminalFrame> {
+pub fn frame_of<C: CoreApi + ?Sized>(core: &C, id: TerminalId) -> Arc<TerminalFrame> {
     core.terminal_frame(id).unwrap_or_else(|| {
         panic!("terminal_frame({id:?}) is None, so the session is not in the registry.")
     })
@@ -61,8 +61,8 @@ pub fn frame_text(frame: &TerminalFrame) -> String {
 
 /// Polls the session's frame until `done` accepts it, draining `waiter`, and returns it. Panics
 /// with `desc` and the frame's text after [`FLUSH_TIMEOUT`], or when the session is gone.
-pub fn poll_frame(
-    core: &WolfCore,
+pub fn poll_frame<C: CoreApi + ?Sized>(
+    core: &C,
     waiter: &FlushWaiter,
     id: TerminalId,
     desc: &str,
@@ -93,8 +93,8 @@ pub fn poll_frame(
 }
 
 /// Polls until the session's frame shows `needle` anywhere, and returns that frame.
-pub fn wait_for_text(
-    core: &WolfCore,
+pub fn wait_for_text<C: CoreApi + ?Sized>(
+    core: &C,
     waiter: &FlushWaiter,
     id: TerminalId,
     needle: &str,

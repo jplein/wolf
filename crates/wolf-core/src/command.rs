@@ -58,7 +58,7 @@ declare_commands! {
     /// breaking change, and removing a variant retires its `command_kind` value.
     /// `CommandPalette` is the palette's own invoking command and is EXCLUDED from the
     /// palette's candidate list (a palette cannot dispatch itself).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
     pub enum Command {
         /// Open a new editor window.
         NewWindow,

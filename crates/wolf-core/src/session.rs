@@ -1,0 +1,170 @@
+//! Sessions: the session protocol, an in-process server endpoint, [`SessionServer`], and the
+//! client, [`SessionClient`], with its [`Replica`]. `specs/sessions.md` is the contract.
+//!
+//! A server owns a [`WolfCore`](crate::WolfCore) on a thread of its own and serves it to any
+//! number of clients, each over a Unix stream it is handed; it binds no socket of its own. A
+//! client satisfies [`CoreApi`](crate::CoreApi), so a front-end drives it as it drives an
+//! in-process core.
+//!
+//! The crate root re-exports [`SessionClient`], [`SessionServer`], [`ClientOptions`],
+//! [`ServerOptions`] and [`SessionError`]; everything else here is reached by its path.
+
+pub mod protocol;
+pub mod wire;
+
+mod client;
+mod replica;
+mod server;
+
+use std::io;
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
+pub use client::SessionClient;
+pub use replica::Replica;
+pub use server::SessionServer;
+pub(crate) use server::Tap;
+
+use crate::ids::{SessionId, TabId};
+use protocol::{ClientMessage, End, EndReply, Hello, HelloReply, ServerMessage, PROTOCOL_VERSION};
+
+/// How long a client waits for a request's reply by default: past the longest wait any server
+/// call makes by default, a Neovim start.
+pub const REQUEST_TIMEOUT_DEFAULT: Duration = Duration::from_secs(30);
+
+/// How many bytes of editor records and published changes a server queues for a client by
+/// default before it resynchronizes the client instead.
+pub const BACKLOG_DEFAULT: usize = 16 * 1024 * 1024;
+
+/// Errors of the session protocol and its connections.
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    /// The connection failed.
+    #[error("session connection: {0}")]
+    Io(#[from] io::Error),
+    /// A message that does not decode, or one out of turn.
+    #[error("session protocol: {0}")]
+    Protocol(String),
+    /// The server speaks another protocol version.
+    #[error("the session server speaks protocol {server}, this client {PROTOCOL_VERSION}")]
+    Version {
+        /// The server's version.
+        server: u32,
+    },
+    /// The connection ended.
+    #[error("the session connection closed")]
+    Closed,
+    /// The server's core answered an error.
+    #[error("the session server: {0}")]
+    Remote(String),
+}
+
+/// How a [`SessionClient`] connects.
+#[derive(Clone, Debug)]
+pub struct ClientOptions {
+    /// How long a request waits for its reply before it answers its fallback.
+    pub request_timeout: Duration,
+    /// The tab the client shows the session in, which its hello carries.
+    pub tab: Option<TabId>,
+    /// The client's machine, which its hello carries.
+    pub machine: String,
+}
+
+impl Default for ClientOptions {
+    /// [`REQUEST_TIMEOUT_DEFAULT`], no tab, and this host's name.
+    fn default() -> Self {
+        Self {
+            request_timeout: REQUEST_TIMEOUT_DEFAULT,
+            tab: None,
+            machine: host_name(),
+        }
+    }
+}
+
+/// How a [`SessionServer`] serves its session.
+#[derive(Clone, Debug)]
+pub struct ServerOptions {
+    /// The bytes of editor records and published changes queued for a client past which it is
+    /// resynchronized.
+    pub backlog: usize,
+    /// The session's ID.
+    pub session: SessionId,
+}
+
+impl Default for ServerOptions {
+    /// [`BACKLOG_DEFAULT`] and a random ID.
+    fn default() -> Self {
+        Self {
+            backlog: BACKLOG_DEFAULT,
+            session: SessionId::random(),
+        }
+    }
+}
+
+/// Sends a hello on `stream` and returns the server's answer, whatever its version.
+///
+/// # Errors
+///
+/// [`SessionError::Io`] when the connection fails, [`SessionError::Closed`] when it ends first,
+/// and [`SessionError::Protocol`] when the answer does not decode or is not a hello.
+pub fn identify(mut stream: UnixStream) -> Result<HelloReply, SessionError> {
+    send(&mut stream, &hello(None))?;
+    match receive(&mut stream)? {
+        ServerMessage::Hello(reply) => Ok(reply),
+        other => Err(SessionError::Protocol(format!(
+            "a server answered a hello with {other:?}"
+        ))),
+    }
+}
+
+/// Sends a hello and `end` on `stream`, reads past every other message, and returns the server's
+/// `ended` answer, whatever its version.
+///
+/// # Errors
+///
+/// As [`identify`].
+pub fn end_session(mut stream: UnixStream, force: bool) -> Result<EndReply, SessionError> {
+    send(&mut stream, &hello(None))?;
+    send(&mut stream, &ClientMessage::End(End { force }))?;
+    loop {
+        if let ServerMessage::Ended(reply) = receive(&mut stream)? {
+            return Ok(reply);
+        }
+    }
+}
+
+/// This client's hello, for `tab`.
+fn hello(tab: Option<TabId>) -> ClientMessage {
+    ClientMessage::Hello(Hello {
+        machine: host_name(),
+        protocol: PROTOCOL_VERSION,
+        tab,
+    })
+}
+
+/// Encodes `message` and writes it as one frame.
+fn send(stream: &mut UnixStream, message: &ClientMessage) -> Result<(), SessionError> {
+    wire::write_frame(stream, &message.encode()?)?;
+    Ok(())
+}
+
+/// Reads and decodes the next message; [`SessionError::Closed`] at the end of the stream.
+fn receive(stream: &mut UnixStream) -> Result<ServerMessage, SessionError> {
+    match wire::read_frame(stream) {
+        Ok(value) => ServerMessage::decode(value),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Err(SessionError::Closed),
+        Err(e) => Err(SessionError::Io(e)),
+    }
+}
+
+/// This host's name, empty when it cannot be read.
+fn host_name() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: `buf` is valid for its whole length, which is the length passed.
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+    if rc != 0 {
+        return String::new();
+    }
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..len]).into_owned()
+}

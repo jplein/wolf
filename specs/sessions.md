@@ -1,0 +1,108 @@
+# Sessions
+
+A session is everything a tab holds: one Neovim, its terminals, its pane layout and one working directory. A session server owns the session's core and serves it to clients; a client shows the session. A session has none, one or several clients, and a client may run on another machine than its server.
+
+"Session" also names a terminal session and the snapshot-and-wake pattern elsewhere in this repository. Here it names the tab-level unit alone, and a core terminal is a terminal.
+
+The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session.rs): the protocol, an in-process server endpoint, `SessionServer`, and the client, `SessionClient`. Both `WolfCore` and `SessionClient` satisfy `CoreApi`, so a front-end drives a session the way it drives an in-process core.
+
+## Why the editor goes through the server
+
+A client reaches Neovim only through its session's server, for these reasons.
+
+1. **Routing.** Neovim merges every client's input into one queue, so it cannot say whose key raised a command such as the file picker. The server can, and sends the command to that client alone.
+2. **The layout is session state.** The pane tree sits in the server beside Neovim, which applies split intents and closes to it, and a client that attaches later receives the tree. No client can rebuild a tree from a running Neovim.
+3. **Ordering.** Core's ordering rules span Neovim and the terminals: a terminal bind queued behind earlier opens, the `wolf_barrier` request, and the input pump holding typing behind a stalled call. They hold because one process orders both sides.
+4. **One supervisor.** Liveness, crash detection and restart stay in the server, and a restart serves every client.
+
+The cost is one socket hop each way and a second fold of each redraw batch, in the client's replica. The `local_hop` example measures it, and the session directory's decisions file records the figures.
+
+## The connection
+
+Each client has one stream per session, which carries everything below in both directions. A server binds no socket of its own: it is handed each connection.
+
+A frame is a 4-byte big-endian unsigned length `N`, then `N` bytes holding one msgpack value. A reader refuses a length over `MAX_FRAME` before it reads or allocates the body.
+
+A message is a msgpack array of two: its name, a string, and its body. A redraw record carries Neovim's arguments untouched. Every other body is a serde value in msgpack, whose maps are keyed by field name, an integer key as its decimal string, and in which a float that is not finite is nil.
+
+## The frozen messages
+
+These messages keep their names and bodies across every protocol version, so any client can identify and end any server. Each body is a map; an encoder writes its keys in ascending byte order, which a decoder does not rely on, and a decoder ignores a key it does not know and reads a missing optional key as nil.
+
+| Message                | Name    | Body                                                                                                                                                    |
+| ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client's hello         | `hello` | `machine` (string), `protocol` (unsigned), `tab` (a tab ID string, or nil)                                                                              |
+| Server's answer        | `hello` | `clients` (array of maps of `machine` and `tab`), `dir` (string), `programs` (array of strings), `protocol` (unsigned), `session` (a session ID string) |
+| End                    | `end`   | `force` (boolean)                                                                                                                                       |
+| Server's answer to end | `ended` | `ended`, `programs`, `unsaved`, `waiting`                                                                                                               |
+
+A client's first message is its hello, and the server answers it with its own version, `PROTOCOL_VERSION`. When the versions match, the server goes on to attach the client. When they differ, it answers only `end`, as [the server endpoint](#the-server-endpoint) says, and closes the connection on any other message.
+
+The answer's `dir` is the session's configured working directory, canonical, `clients` the clients attached when it answered, and `programs` the program of each terminal that runs one other than its shell. `session::identify` sends a hello and returns the answer; `session::end_session` sends a hello and `end`, reads past every other message, and returns `ended`.
+
+## The traffic
+
+| Traffic                     | Direction        | Messages                                  | Delivery                                                         |
+| --------------------------- | ---------------- | ----------------------------------------- | ---------------------------------------------------------------- |
+| Editor events               | server to client | `attach`, `resync`, `editor`, `published` | Every notification the fold applies, in order, as Neovim sent it |
+| Terminal frames             | server to client | `frame`, `frame_gone`                     | The newest frame only, with the rows changed since the last sent |
+| Session state               | server to client | `state`                                   | Replaced whole on each change                                    |
+| Input and layout operations | client to server | `op`                                      | Ordered, fire-and-forget                                         |
+| Requests                    | client to server | `request`, answered by `reply`            | A reply each, with the neutral fallback on timeout               |
+
+The server also sends `commands`, the commands its core queues, and `wait_ended`, the end of a wait a client handed it.
+
+### Editor events
+
+At attach the server sends `attach`: its fold's state and its published snapshot, taken between two notifications, with the fold's size, Neovim's tracked working directory and the session state. From then on it sends an `editor` record of each notification its fold applies: a `redraw` notification's arguments as Neovim sent them, so a scroll stays one `grid_scroll`, and any other notification as core decoded it, its paths already canonical. A record also carries what the fold took from outside it: a respawn reset and a toast dismissal before the event, and the dismissal its publish took.
+
+A change made to the published snapshot outside the fold, a toast dismissal, a respawn reset or a pushed preview body, is sent as `published` under the lock that makes it, so the stream holds the published snapshot's changes in the order they were made. The client folds each record with the same pure fold and publishes with the same code, so its replica's fold state and published snapshot are the server's, `generation` aside.
+
+Editor events cannot be skipped. When the records and published changes queued for a client pass the server's backlog bound, `ServerOptions::backlog`, it drops them and sends a `resync`, `attach`'s body taken anew, ahead of everything else still queued for that client. The attach and the resync are one procedure.
+
+### Terminal frames
+
+The server keeps the version of each terminal's frame it last sent each client. Each time the client can take more, it sends a `frame` of every terminal whose frame is newer: the frame's fields, with only the rows whose version is past the one sent, or every row after a resize. A frame never waits in a queue, so a flood of output costs the link one frame at a time, and `frame_gone` follows once a terminal has no frame.
+
+### Session state
+
+The pane layout, the liveness and restart generation, the drawer's terminal, the running terminals, every pane's navigation history and the saved tab are sent whole as `state` whenever they differ from what was last sent. The client answers its accessors of each from the last state it took.
+
+### Operations
+
+An `op` is one call of a `CoreApi` method that returns nothing and blocks on nothing: input, focus and resizes, the navigation-history moves, the terminal input, focus, size and visibility calls, the preview scroll and a held view. The server applies operations in the order they arrive, behind every earlier operation and request of the same client.
+
+### Requests
+
+A `request` is a call that answers, or one that must be applied before its caller goes on, such as `pane_op`. The server runs the `WolfCore` method of its name, with that method's own budget and fallback, so a wedged Neovim or one waiting on the user answers as it does in process. It then sends the session state if it changed, then the terminal frames newer than those sent, then the `reply`; every record tapped before the call returned precedes the reply.
+
+The client blocks the calling thread for the reply up to `ClientOptions::request_timeout`. A timeout, a lost connection or a value that does not decode answers the fallback the `WolfCore` method gives on an error, and a late reply is dropped. A method that returns nothing returns once the server applied it, and `restart_nvim`'s error is `SessionError::Remote`.
+
+## The client
+
+`SessionClient::connect` sends the hello, reads the answer and the attach, and starts a reader thread that applies everything the server sends and fires the front-end's wake as an in-process core does. It fails with `SessionError::Version` when the server speaks another version. It ignores `SIGPIPE` for the process, as `WolfCore::start` does, so a write to a server that has gone fails rather than kills the host.
+
+| Route                    | Methods                                                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The replica              | `read_snapshot` and the reads of it, `window_cursor`, `open_files`, `preview_body`, `preview_page`, `pane_status`, `display_path`, and `live_cwd` from the records |
+| The session state        | `restart_generation`, `liveness`, `pane_layout`, `sync_panes`, `drawer_terminal`, `live_terminals`, the navigation-history reads, `saved_tab`                      |
+| Terminal frames          | `terminal_frame`                                                                                                                                                   |
+| Queues                   | `drain_commands`; `drain_intents` answers none and `has_pending_intents` `false`, since the server's pane model takes every intent                                 |
+| The client's own machine | `start_file_search`, `start_search`, `mru_recent`, `recent_dirs`, `record_recent_dir`, `command_mru`, `preview_asset`                                              |
+| Operations               | Every method that returns nothing and blocks on nothing                                                                                                            |
+| Requests                 | Every blocking query, the terminal opens and binds, `terminal_list`, the restart calls, the pane-model calls and the saved-tab calls, and `kill`                   |
+| `end`, forced            | `shutdown`, which is `Ok` when the server has already gone                                                                                                         |
+
+A terminal pane's `pane_status` names the program its frame reports. `sync_panes` answers whether the session state's layout differs from what its last call saw.
+
+The file and content searches, the recent files, folders and commands, and the preview's images run on the client's own machine, by the functions `WolfCore`'s methods use, rooted at the replica's working directory, else at the hello's `dir`. That is correct while a client and its server share a machine, and a remote session needs them carried, which the session plan's group D owns. A filesystem change a record carries reaches the client's own searches, as a terminal pane's loss of focus does.
+
+The client holds each wait it is handed under an id of its own and sends the id; the server holds a wait that ends by sending `wait_ended`, and that counts as connected while the client is attached. `save_tab_to` makes the server's core carry the given tab ID, and the client posts the session state's tab to its own store whenever it changes, and forgets it there on `shutdown` and `kill`, as `WolfCore` does.
+
+When the connection ends, the client's liveness is `Dead`, every pending request answers its fallback at once, every held wait answers `1`, and the front-end wakes. A read guard held across a request holds the replica's publish, and so the reply behind it, until the request times out.
+
+## The server endpoint
+
+`SessionServer::start` starts a `WolfCore` on a thread of its own and returns once the core has started; `connect` makes a socket pair, hands one end to the server and returns the other. Each connection has a reader thread, which posts what it decodes to the server's thread, and, once attached, a writer thread, which sends what is queued for the client and the terminal frames. On its core's wake the server's thread advances the pane model with `sync_panes`, sends every client the commands its core queued and the session state when it changed, and has every writer look for newer terminal frames.
+
+`end` without `force` refuses while Neovim waits on the user (`waiting`), while a buffer is unsaved (`unsaved`) or while a terminal runs a program (`programs`). A Neovim that gives no answer is killed, keeping its swap files, and the session ends; otherwise `WolfCore::shutdown` ends it, as it does for a forced `end`. After `ended` the server closes every connection once what is queued for it is sent, and its thread ends; the request `kill` ends it the same way.

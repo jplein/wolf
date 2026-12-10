@@ -4,27 +4,40 @@
 //! wolf-gnome tests share live in the `wolf_test_support` crate and are re-exported here: the
 //! nvim, `init.lua` and runfile resolution, the temp cwd and the hermetic `WOLF_STATE_DIR`,
 //! [`config`] and [`config_in`], [`FlushWaiter`] and the wake channels, [`start_core_sized`],
-//! the terminal-session helpers, and [`write_executable`], through which a test writes each script
-//! or binary it runs. [`require_nvim_bin`] panics when no pinned Neovim resolves, because these
-//! test bodies handle no skip.
+//! [`start_served_sized`], the terminal-session helpers, and [`write_executable`], through which a
+//! test writes each script or binary it runs. [`require_nvim_bin`] panics when no pinned Neovim
+//! resolves, because these test bodies handle no skip.
 //!
 //! The helpers defined below are wolf-core's own: [`poll_until`] and [`poll_layout`],
 //! [`short_tempdir`], the temp
-//! `.md` files, the `start_core_with_*` starters and [`open_conflicted_note`], the input
+//! `.md` files, the `start_core_with_*` starters and their `start_served_*` twins,
+//! [`open_conflicted_note`], the input
 //! constructors, [`ex_command`], [`insert_text`], [`self_sigkill`], [`probe_values`] and
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
-//! steps from [`start_panes`] to [`sync_settle`], [`thread_names`] and [`child_labels`].
+//! steps from [`start_panes`] to [`sync_settle`], [`thread_names`] and [`child_labels`], and the
+//! session helpers from [`Served`] to [`join_within`].
+//!
+//! A helper that drives a core takes any [`CoreApi`], so one test body runs in process, on a
+//! [`WolfCore`], and through a session server, on a [`SessionClient`]: a `start_served_*` starter
+//! starts the second with [`SessionClient::start_in_process`] under the binary's throwaway
+//! `WOLF_STATE_DIR`, and the server ends with its client.
 
 #![allow(dead_code, unused_imports)] // Not every helper is used by every test binary.
 
 use std::io::Write as _;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use wolf_core::session::protocol::{
+    Attach, ClientMessage, Hello, HelloReply, ServerMessage, PROTOCOL_VERSION,
+};
+use wolf_core::session::wire;
 use wolf_core::{
-    InputEvent, Key, KeyEvent, PaneId, PaneLayout, PaneOp, SplitOrientation, TerminalCommand,
+    ClientOptions, CoreApi, CoreConfig, InputEvent, Key, KeyEvent, PaneId, PaneLayout, PaneOp,
+    ServerOptions, SessionClient, SessionServer, Snapshot, SplitOrientation, TerminalCommand,
     TerminalFrame, TerminalId, TerminalTarget, WolfCore,
 };
 
@@ -32,8 +45,8 @@ pub use wolf_test_support::{
     config, config_in, deescape, frame_of, frame_text, fresh_cwd, hermetic_state_dir,
     init_lua_path, open_session, pin_default_shell, poll_frame, recording_wake_channel,
     require_nvim_bin, resolve_test_runfile, rg_bin_or_skip, sh_script, start_core_sized,
-    wait_for_text, wake_channel, write_executable, FlushWaiter, WakeLog, DEFAULT_COLS,
-    DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
+    start_served_sized, wait_for_text, wake_channel, write_executable, FlushWaiter, WakeLog,
+    DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 
 /// Re-runs `observe` every [`POLL_INTERVAL`] until `done` accepts what it returned, and returns
@@ -73,11 +86,11 @@ pub fn poll_until<T: std::fmt::Debug>(
 /// Polls core's pane model until `done` accepts the layout it publishes, and returns that layout.
 /// Panics as [`poll_until`] does.
 ///
-/// Each try calls [`WolfCore::sync_panes`] before [`WolfCore::pane_layout`], as a front-end's wake
+/// Each try calls [`CoreApi::sync_panes`] before [`CoreApi::pane_layout`], as a front-end's wake
 /// does, so the model takes the layout intents: a test that polls with it never calls
 /// `drain_intents`.
-pub fn poll_layout(
-    core: &WolfCore,
+pub fn poll_layout<C: CoreApi + ?Sized>(
+    core: &C,
     waiter: &FlushWaiter,
     desc: &str,
     done: impl Fn(&PaneLayout) -> bool,
@@ -233,11 +246,44 @@ pub fn start_core_with_temp_md_sized(
 ) -> (WolfCore, FlushWaiter, tempfile::NamedTempFile) {
     let file = temp_md(content);
     let (wake, waiter) = wake_channel();
-
     let core = WolfCore::start(config(cols, rows), wake)
         .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
+    open_temp_md(core, waiter, file, content)
+}
 
-    // The attach flush lands during WolfCore::start, so this keys on the absolute seq >= 1; an
+/// [`start_core_with_temp_md`] through a session server: a [`SessionClient`] started with
+/// [`SessionClient::start_in_process`], waiting for what [`start_core_with_temp_md_sized`] waits
+/// for.
+pub fn start_served_with_temp_md(
+    content: &str,
+) -> (SessionClient, FlushWaiter, tempfile::NamedTempFile) {
+    start_served_with_temp_md_sized(content, DEFAULT_COLS, DEFAULT_ROWS)
+}
+
+/// [`start_core_with_temp_md_sized`] through a session server, as
+/// [`start_served_with_temp_md`].
+pub fn start_served_with_temp_md_sized(
+    content: &str,
+    cols: u16,
+    rows: u16,
+) -> (SessionClient, FlushWaiter, tempfile::NamedTempFile) {
+    let file = temp_md(content);
+    let (wake, waiter) = wake_channel();
+    let client =
+        SessionClient::start_in_process(config(cols, rows), wake, ClientOptions::default())
+            .expect("SessionClient::start_in_process failed (is WOLF_NVIM_BIN a valid nvim?)");
+    open_temp_md(client, waiter, file, content)
+}
+
+/// Waits for `core`'s first flush, opens `file`, which holds `content`, and waits for it as
+/// [`start_core_with_temp_md_sized`] says.
+fn open_temp_md<C: CoreApi>(
+    core: C,
+    waiter: FlushWaiter,
+    file: tempfile::NamedTempFile,
+    content: &str,
+) -> (C, FlushWaiter, tempfile::NamedTempFile) {
+    // The attach flush lands during the start, so this keys on the absolute seq >= 1; an
     // advance-based wait would baseline at 1 and block forever.
     waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
 
@@ -280,10 +326,11 @@ pub const CONFLICT_DISK: &str = "rewritten outside Wolf by the test\n";
 const CONFLICT_MTIME_AHEAD: Duration = Duration::from_secs(10);
 
 /// A core whose current buffer, `note.txt`, holds an unsaved edit while its file changed on disk:
-/// what [`start_core_with_disk_conflict`] returns.
-pub struct DiskConflict {
+/// what [`start_core_with_disk_conflict`] returns, and [`start_served_with_disk_conflict`] with a
+/// [`SessionClient`] for its core.
+pub struct DiskConflict<C = WolfCore> {
     /// The live core, with `note.txt` current and modified.
-    pub core: WolfCore,
+    pub core: C,
     /// The core's flush waiter.
     pub waiter: FlushWaiter,
     /// Keeps the core's cwd alive. It holds `note.txt`, and tests may put probe files in it.
@@ -301,13 +348,27 @@ pub struct DiskConflict {
 pub fn start_core_with_disk_conflict() -> DiskConflict {
     let dir = tempfile::tempdir().expect("failed to create the conflict test's temp dir");
     let cwd = std::fs::canonicalize(dir.path()).expect("failed to canonicalize the temp dir");
+    let (core, waiter) = start_core_at(cwd.clone());
+    conflicted(core, waiter, dir, &cwd)
+}
 
-    let (wake, waiter) = wake_channel();
-    let core = WolfCore::start(config_in(cwd.clone(), DEFAULT_COLS, DEFAULT_ROWS), wake)
-        .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
-    waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
+/// [`start_core_with_disk_conflict`] through a session server, its core started by
+/// [`start_served_at`].
+pub fn start_served_with_disk_conflict() -> DiskConflict<SessionClient> {
+    let dir = tempfile::tempdir().expect("failed to create the conflict test's temp dir");
+    let cwd = std::fs::canonicalize(dir.path()).expect("failed to canonicalize the temp dir");
+    let (client, waiter) = start_served_at(cwd.clone());
+    conflicted(client, waiter, dir, &cwd)
+}
 
-    let file = open_conflicted_note(&core, &waiter, &cwd);
+/// Gives `core`, started in `cwd`, the conflict [`open_conflicted_note`] makes there.
+fn conflicted<C: CoreApi>(
+    core: C,
+    waiter: FlushWaiter,
+    dir: tempfile::TempDir,
+    cwd: &Path,
+) -> DiskConflict<C> {
+    let file = open_conflicted_note(&core, &waiter, cwd);
     DiskConflict {
         core,
         waiter,
@@ -328,7 +389,11 @@ pub fn start_core_with_disk_conflict() -> DiskConflict {
 ///
 /// It calls no blocking query of the core, for the reason [`start_core_with_disk_conflict`]
 /// gives.
-pub fn open_conflicted_note(core: &WolfCore, waiter: &FlushWaiter, cwd: &Path) -> PathBuf {
+pub fn open_conflicted_note<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    cwd: &Path,
+) -> PathBuf {
     let file = cwd.join("note.txt");
     std::fs::write(&file, CONFLICT_ORIGINAL).expect("failed to write note.txt");
 
@@ -393,7 +458,7 @@ pub fn ctrl(k: Key) -> InputEvent {
 }
 
 /// Sends each character in `s` as an individual key event, in order.
-pub fn type_str(core: &WolfCore, s: &str) {
+pub fn type_str<C: CoreApi + ?Sized>(core: &C, s: &str) {
     for c in s.chars() {
         core.send_input(ch(c));
     }
@@ -414,14 +479,14 @@ pub fn type_str(core: &WolfCore, s: &str) {
 /// A command that must reach Vim's own, a real quit among them, is typed as
 /// `lua vim.cmd('qa!')`: `init.lua` reads only the typed line, and `vim.cmd` runs its command
 /// without one. See runtime/nvim/README.md#decisions
-pub fn ex_command(core: &WolfCore, cmd: &str) {
+pub fn ex_command<C: CoreApi + ?Sized>(core: &C, cmd: &str) {
     core.send_input(ch(':'));
     type_str(core, cmd);
     core.send_input(key(Key::Enter));
 }
 
 /// Inserts `text` at the cursor, returns to normal mode and waits for the edit's flush.
-pub fn insert_text(core: &WolfCore, waiter: &FlushWaiter, text: &str) {
+pub fn insert_text<C: CoreApi + ?Sized>(core: &C, waiter: &FlushWaiter, text: &str) {
     waiter.wait_for_flush(core, FLUSH_TIMEOUT, || {
         core.send_input(ch('i'));
         type_str(core, text);
@@ -435,7 +500,7 @@ pub fn insert_text(core: &WolfCore, waiter: &FlushWaiter, text: &str) {
 /// nvim dies inside its own `:lua` command, so what the snapshot's command line shows afterwards
 /// is not pinned: a dying nvim's last frames may never land.
 /// See notes/wolf-core/threading.md#threading-and-locking
-pub fn self_sigkill(core: &WolfCore) {
+pub fn self_sigkill<C: CoreApi + ?Sized>(core: &C) {
     ex_command(core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
 }
 
@@ -459,7 +524,7 @@ const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// not). A timeout means the command never wrote the file — usually because one
 /// expression raised — and the panic names the exact command, and the active window and
 /// its `win_buffers` entry as the snapshot holds them then.
-pub fn probe_values(core: &WolfCore, exprs: &[&str], probe: &Path) -> Vec<String> {
+pub fn probe_values<C: CoreApi + ?Sized>(core: &C, exprs: &[&str], probe: &Path) -> Vec<String> {
     // A stale probe from an earlier call at the same path would satisfy the poll
     // with old values; remove it first so only THIS command's write can.
     let _ = std::fs::remove_file(probe);
@@ -516,14 +581,14 @@ const COUNT_NOTIFICATIONS_LUA: &str = "lua if not _G.wolf_test_send then \
 /// what Neovim sends, not what core applies, and it relies on every emitter looking
 /// `vim.rpcnotify` up when it sends rather than holding its own copy. [`notification_count`]
 /// reads a count.
-pub fn count_notifications(core: &WolfCore) {
+pub fn count_notifications<C: CoreApi + ?Sized>(core: &C) {
     ex_command(core, COUNT_NOTIFICATIONS_LUA);
 }
 
 /// How many `name` notifications Neovim has sent since the last [`count_notifications`], read
 /// through [`probe_values`] at `probe`, so after every key sent before it. Panics when
 /// [`count_notifications`] never ran, since the count it would read is then missing.
-pub fn notification_count(core: &WolfCore, name: &str, probe: &Path) -> u64 {
+pub fn notification_count<C: CoreApi + ?Sized>(core: &C, name: &str, probe: &Path) -> u64 {
     let expr = format!("luaeval(\"_G.wolf_test_counts['{name}'] or 0\")");
     let value = probe_values(core, &[&expr], probe)
         .pop()
@@ -541,7 +606,7 @@ pub fn notification_count(core: &WolfCore, name: &str, probe: &Path) -> u64 {
 /// It is the only `.spl` the pinned Neovim ships, so it is the fixture a test copies as another
 /// language's spell file: measured on the pinned 0.12.6, Neovim loads a copy named
 /// `de.utf-8.spl` for `'spelllang'` `de`. Panics naming the path when the file is missing.
-pub fn shipped_en_spell_file(core: &WolfCore) -> PathBuf {
+pub fn shipped_en_spell_file<C: CoreApi + ?Sized>(core: &C) -> PathBuf {
     let probe_dir = tempfile::tempdir().expect("failed to create the $VIMRUNTIME probe dir");
     let vals = probe_values(
         core,
@@ -571,6 +636,20 @@ pub fn start_core_at(cwd: PathBuf) -> (WolfCore, FlushWaiter) {
         .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
     waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
     (core, waiter)
+}
+
+/// [`start_core_at`] through a session server: a [`SessionClient`] started with
+/// [`SessionClient::start_in_process`] on a core in `cwd`, once its replica holds the first flush.
+pub fn start_served_at(cwd: PathBuf) -> (SessionClient, FlushWaiter) {
+    let (wake, waiter) = wake_channel();
+    let client = SessionClient::start_in_process(
+        config_in(cwd, DEFAULT_COLS, DEFAULT_ROWS),
+        wake,
+        ClientOptions::default(),
+    )
+    .expect("SessionClient::start_in_process failed (is WOLF_NVIM_BIN a valid nvim?)");
+    waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
+    (client, waiter)
 }
 
 /// [`start_core_at`] with a [`recording_wake_channel`].
@@ -610,8 +689,8 @@ pub fn cat_output(frame: &TerminalFrame) -> String {
 }
 
 /// Opens a [`cat_command`] session in `target` and waits for its [`CAT_READY`] marker.
-pub fn open_cat(
-    core: &WolfCore,
+pub fn open_cat<C: CoreApi + ?Sized>(
+    core: &C,
     waiter: &FlushWaiter,
     target: TerminalTarget,
     prelude: &str,
@@ -622,7 +701,7 @@ pub fn open_cat(
 }
 
 /// Waits for a session's shell to print `PID=<n>` and returns `n`.
-pub fn wait_for_pid(core: &WolfCore, waiter: &FlushWaiter, id: TerminalId) -> u32 {
+pub fn wait_for_pid<C: CoreApi + ?Sized>(core: &C, waiter: &FlushWaiter, id: TerminalId) -> u32 {
     let frame = poll_frame(core, waiter, id, "the shell to print PID=<n>", |frame| {
         parse_pid(&frame_text(frame)).is_some()
     });
@@ -671,7 +750,7 @@ pub fn settle_for(waiter: &FlushWaiter, dur: Duration) {
 }
 
 /// The session bound to window `win` in the snapshot's `win_buffers`, if any.
-pub fn win_terminal(core: &WolfCore, win: i64) -> Option<TerminalId> {
+pub fn win_terminal<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<TerminalId> {
     core.read_snapshot()
         .win_buffers
         .get(&win)
@@ -679,7 +758,7 @@ pub fn win_terminal(core: &WolfCore, win: i64) -> Option<TerminalId> {
 }
 
 /// Every window whose `win_buffers` entry carries a session, with its session.
-pub fn terminal_windows(core: &WolfCore) -> Vec<(i64, TerminalId)> {
+pub fn terminal_windows<C: CoreApi + ?Sized>(core: &C) -> Vec<(i64, TerminalId)> {
     let snap = core.read_snapshot();
     let mut found: Vec<(i64, TerminalId)> = snap
         .win_buffers
@@ -691,7 +770,7 @@ pub fn terminal_windows(core: &WolfCore) -> Vec<(i64, TerminalId)> {
 }
 
 /// Polls until the snapshot names an active window and returns it.
-pub fn active_window(core: &WolfCore, waiter: &FlushWaiter) -> i64 {
+pub fn active_window<C: CoreApi + ?Sized>(core: &C, waiter: &FlushWaiter) -> i64 {
     poll_until(
         waiter,
         "the snapshot to name an active window",
@@ -702,7 +781,7 @@ pub fn active_window(core: &WolfCore, waiter: &FlushWaiter) -> i64 {
 }
 
 /// The grid that shows window `win`, if the snapshot has one.
-pub fn grid_of_win(core: &WolfCore, win: i64) -> Option<u64> {
+pub fn grid_of_win<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<u64> {
     core.read_snapshot()
         .windows
         .values()
@@ -730,7 +809,7 @@ pub fn term_ctrl(key: Key) -> KeyEvent {
 }
 
 /// Types `line` into a session as text, then presses Enter through `terminal_key`.
-pub fn run_line(core: &WolfCore, id: TerminalId, line: &str) {
+pub fn run_line<C: CoreApi + ?Sized>(core: &C, id: TerminalId, line: &str) {
     core.terminal_text(id, line);
     core.terminal_key(id, term_key(Key::Enter));
 }
@@ -746,8 +825,16 @@ pub fn start_panes() -> (WolfCore, FlushWaiter, PathBuf, Arc<PaneLayout>) {
     (core, waiter, cwd, layout)
 }
 
+/// [`start_panes`] through a session server, its core started by [`start_served_at`].
+pub fn start_served_panes() -> (SessionClient, FlushWaiter, PathBuf, Arc<PaneLayout>) {
+    let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
+    let (client, waiter) = start_served_at(cwd.clone());
+    let layout = wait_first_pane(&client, &waiter);
+    (client, waiter, cwd, layout)
+}
+
 /// Polls until the pane model's first pane is active and bound to a window with a grid.
-pub fn wait_first_pane(core: &WolfCore, waiter: &FlushWaiter) -> Arc<PaneLayout> {
+pub fn wait_first_pane<C: CoreApi + ?Sized>(core: &C, waiter: &FlushWaiter) -> Arc<PaneLayout> {
     poll_layout(
         core,
         waiter,
@@ -772,8 +859,8 @@ pub fn pane_window(layout: &PaneLayout, pane: PaneId) -> i64 {
 
 /// Applies `PaneOp::Split(orientation)` and polls until a pane the layout did not hold is
 /// active and bound to a window with a grid. Returns that pane and the layout.
-pub fn split_by_op(
-    core: &WolfCore,
+pub fn split_by_op<C: CoreApi + ?Sized>(
+    core: &C,
     waiter: &FlushWaiter,
     orientation: SplitOrientation,
 ) -> (PaneId, Arc<PaneLayout>) {
@@ -799,7 +886,11 @@ pub fn split_by_op(
 
 /// Applies `PaneOp::Focus(pane)` and polls until the pane is active and Neovim's current window
 /// is the one it is bound to. Returns the layout.
-pub fn focus_pane_now(core: &WolfCore, waiter: &FlushWaiter, pane: PaneId) -> Arc<PaneLayout> {
+pub fn focus_pane_now<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    pane: PaneId,
+) -> Arc<PaneLayout> {
     core.pane_op(PaneOp::Focus(pane));
     let (layout, _) = poll_until(
         waiter,
@@ -818,7 +909,7 @@ pub fn focus_pane_now(core: &WolfCore, waiter: &FlushWaiter, pane: PaneId) -> Ar
 }
 
 /// The file name of the buffer window `win` shows, by the snapshot's `win_buffers`.
-pub fn window_file(core: &WolfCore, win: i64) -> Option<String> {
+pub fn window_file<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<String> {
     core.read_snapshot()
         .win_buffers
         .get(&win)
@@ -829,7 +920,11 @@ pub fn window_file(core: &WolfCore, win: i64) -> Option<String> {
 
 /// Advances the pane model for `dur`, as a front-end's wakes would, so a change that must not
 /// happen has its chance to. Returns the last layout.
-pub fn sync_settle(core: &WolfCore, waiter: &FlushWaiter, dur: Duration) -> Arc<PaneLayout> {
+pub fn sync_settle<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    dur: Duration,
+) -> Arc<PaneLayout> {
     let deadline = Instant::now() + dur;
     while Instant::now() < deadline {
         core.sync_panes();
@@ -987,4 +1082,278 @@ pub fn child_labels() -> Vec<String> {
             format!("{child} {}", String::from_utf8_lossy(&name[..len]))
         })
         .collect()
+}
+
+// --- Session servers and raw connections ----------------------------------------
+
+/// A [`SessionServer`] and a [`SessionClient`] connected to it, as [`serve`] returns them.
+///
+/// The fields drop in order, so a test that ends without [`Served::end`] drops the client's
+/// connection before the server ends the session.
+pub struct Served {
+    /// The client on the server's first connection.
+    pub client: SessionClient,
+    /// The client's flush waiter.
+    pub waiter: FlushWaiter,
+    /// The server, which owns the core.
+    pub server: SessionServer,
+}
+
+impl Served {
+    /// Ends the session through the client's `shutdown`, and waits [`FLUSH_TIMEOUT`] for the
+    /// server to join.
+    pub fn end(self) {
+        let Served {
+            client,
+            waiter,
+            server,
+        } = self;
+        client
+            .shutdown()
+            .expect("the client's shutdown, which ends the session with a forced end, failed");
+        assert!(
+            join_within(server, FLUSH_TIMEOUT),
+            "the server did not join within {FLUSH_TIMEOUT:?} of its client's shutdown, so the \
+             forced end the shutdown sends did not end the session"
+        );
+        drop(waiter);
+    }
+}
+
+/// Starts a [`SessionServer`] with `cfg` and `opts`, connects a [`SessionClient`] to it with
+/// [`ClientOptions::default`], and waits for the client's replica to hold the first flush.
+pub fn serve(cfg: CoreConfig, opts: ServerOptions) -> Served {
+    let server = SessionServer::start(cfg, opts)
+        .expect("SessionServer::start failed (is WOLF_NVIM_BIN a valid nvim?)");
+    let (wake, waiter) = wake_channel();
+    let stream = server.connect().expect("SessionServer::connect failed");
+    let client = SessionClient::connect(stream, wake, ClientOptions::default())
+        .expect("SessionClient::connect to an in-process server failed");
+    waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
+    Served {
+        client,
+        waiter,
+        server,
+    }
+}
+
+/// Waits up to `timeout` for `server.join()` to return, on a thread of its own, and returns
+/// whether it did. A server that never joins is left on its thread.
+pub fn join_within(server: SessionServer, timeout: Duration) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        server.join();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(timeout).is_ok()
+}
+
+/// One end of a connection to a [`SessionServer`] that a test drives message by message, as no
+/// [`SessionClient`] would.
+pub struct RawConnection {
+    stream: UnixStream,
+}
+
+impl RawConnection {
+    /// A fresh connection to `server`, on which nothing is sent yet. Each read waits at most
+    /// [`FLUSH_TIMEOUT`].
+    pub fn connect(server: &SessionServer) -> RawConnection {
+        let stream = server.connect().expect("SessionServer::connect failed");
+        stream
+            .set_read_timeout(Some(FLUSH_TIMEOUT))
+            .expect("failed to set the raw connection's read timeout");
+        RawConnection { stream }
+    }
+
+    /// A connection to `server` that has sent a hello of [`PROTOCOL_VERSION`] from `machine`
+    /// with no tab, and read the server's answer and its `attach`, which it returns.
+    pub fn attach(server: &SessionServer, machine: &str) -> (RawConnection, HelloReply, Attach) {
+        let mut raw = RawConnection::connect(server);
+        raw.send(&ClientMessage::Hello(Hello {
+            machine: machine.to_owned(),
+            protocol: PROTOCOL_VERSION,
+            tab: None,
+        }));
+        let reply = match raw.read() {
+            ServerMessage::Hello(reply) => reply,
+            other => {
+                panic!("a session server must answer a hello first, with its own; got {other:?}")
+            }
+        };
+        let attach = match raw.read() {
+            ServerMessage::Attach(attach) => *attach,
+            other => panic!(
+                "a session server must follow its answer to a matching hello with `attach`; got \
+                 {other:?}"
+            ),
+        };
+        (raw, reply, attach)
+    }
+
+    /// Encodes `message` and writes it as one frame.
+    pub fn send(&mut self, message: &ClientMessage) {
+        let value = message
+            .encode()
+            .unwrap_or_else(|e| panic!("{message:?} did not encode: {e:?}"));
+        wire::write_frame(&mut self.stream, &value)
+            .unwrap_or_else(|e| panic!("writing {message:?} to the server failed: {e}"));
+    }
+
+    /// The next frame, as [`wire::read_frame`] reads it.
+    pub fn read_frame(&mut self) -> std::io::Result<rmpv::Value> {
+        wire::read_frame(&mut self.stream)
+    }
+
+    /// Reads and decodes the next message. Panics when none comes within [`FLUSH_TIMEOUT`], the
+    /// connection ends, or the frame does not decode.
+    pub fn read(&mut self) -> ServerMessage {
+        let value = self.read_frame().unwrap_or_else(|e| {
+            panic!(
+                "reading the server's next message failed: {e} ({:?}); a timeout means the server \
+                 sent nothing within {FLUSH_TIMEOUT:?}, an end of file that it closed the \
+                 connection",
+                e.kind()
+            )
+        });
+        ServerMessage::decode(value)
+            .unwrap_or_else(|e| panic!("a frame from the server did not decode: {e:?}"))
+    }
+
+    /// Hands the connection's reads to a thread of their own, which decodes every message as it
+    /// arrives, and returns their receiver.
+    pub fn into_reader(self) -> RawReader {
+        let mut stream = self
+            .stream
+            .try_clone()
+            .expect("failed to clone the raw connection's stream");
+        stream
+            .set_read_timeout(None)
+            .expect("failed to clear the raw connection's read timeout");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(value) = wire::read_frame(&mut stream) {
+                let message = ServerMessage::decode(value)
+                    .unwrap_or_else(|e| panic!("a frame from the server did not decode: {e:?}"));
+                if tx.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        RawReader {
+            rx,
+            _stream: self.stream,
+        }
+    }
+}
+
+/// The messages a [`RawConnection`]'s reader thread decoded, in arrival order.
+pub struct RawReader {
+    rx: std::sync::mpsc::Receiver<ServerMessage>,
+    /// Keeps the connection open while the reader is held.
+    _stream: UnixStream,
+}
+
+impl RawReader {
+    /// The next message, or `None` when none arrives within `timeout` or the connection ended.
+    pub fn recv(&self, timeout: Duration) -> Option<ServerMessage> {
+        self.rx.recv_timeout(timeout).ok()
+    }
+
+    /// Every message that has arrived and is not taken yet.
+    pub fn drain(&self) -> Vec<ServerMessage> {
+        self.rx.try_iter().collect()
+    }
+}
+
+/// `states`, a fold state and a published snapshot, with the published snapshot's `generation`
+/// set to `0`.
+///
+/// `generation` counts the writes to one `SharedSnapshot`, and a replica publishes into its own,
+/// through writes of its own, so the server's and a replica's never agree; every other field of
+/// either snapshot must.
+pub fn comparable(states: (Snapshot, Snapshot)) -> (Snapshot, Snapshot) {
+    let (fold, mut published) = states;
+    published.generation = 0;
+    (fold, published)
+}
+
+/// The name of each field in which `a` and `b` differ.
+pub fn snapshot_differences(a: &Snapshot, b: &Snapshot) -> Vec<&'static str> {
+    let mut differ = Vec::new();
+    let mut check = |name: &'static str, same: bool| {
+        if !same {
+            differ.push(name);
+        }
+    };
+    check("grids", a.grids == b.grids);
+    check("windows", a.windows == b.windows);
+    check("highlights", a.highlights == b.highlights);
+    check("cursor", a.cursor == b.cursor);
+    check("mode_infos", a.mode_infos == b.mode_infos);
+    check("active_win", a.active_win == b.active_win);
+    check("current_file", a.current_file == b.current_file);
+    check("buffers", a.buffers == b.buffers);
+    check("win_buffers", a.win_buffers == b.win_buffers);
+    check("theme", a.theme == b.theme);
+    check("current_filetype", a.current_filetype == b.current_filetype);
+    check(
+        "current_is_preview",
+        a.current_is_preview == b.current_is_preview,
+    );
+    check(
+        "current_is_full_width",
+        a.current_is_full_width == b.current_is_full_width,
+    );
+    check("full_width", a.full_width == b.full_width);
+    check("previews", a.previews == b.previews);
+    check("markdown_ticks", a.markdown_ticks == b.markdown_ticks);
+    check("markdown_cursors", a.markdown_cursors == b.markdown_cursors);
+    check("preview_bodies", a.preview_bodies == b.preview_bodies);
+    check("tab_cwd", a.tab_cwd == b.tab_cwd);
+    check("open_files", a.open_files == b.open_files);
+    check("cmdline", a.cmdline == b.cmdline);
+    check("pum", a.pum == b.pum);
+    check("toast", a.toast == b.toast);
+    check("pending_confirm", a.pending_confirm == b.pending_confirm);
+    check("seq", a.seq == b.seq);
+    check("generation", a.generation == b.generation);
+    differ
+}
+
+/// Polls until `replica()`, a fold state and a published snapshot, equals `server.states()`, both
+/// [`comparable`], and `done` accepts the replica's published snapshot; returns the replica's
+/// states. Panics after [`FLUSH_TIMEOUT`] with `desc`, the fields that still differ, and whether
+/// `done` accepted.
+///
+/// Both sides are read anew on each try, since the server's state moves on while the replica
+/// catches up.
+pub fn poll_states_match(
+    waiter: &FlushWaiter,
+    server: &SessionServer,
+    desc: &str,
+    mut replica: impl FnMut() -> (Snapshot, Snapshot),
+    done: impl Fn(&Snapshot) -> bool,
+) -> (Snapshot, Snapshot) {
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    loop {
+        let theirs = comparable(server.states());
+        let ours = comparable(replica());
+        let accepted = done(&ours.1);
+        if accepted && ours == theirs {
+            return ours;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "timed out after {FLUSH_TIMEOUT:?} waiting for {desc}: the replica's fold state \
+                 differs from the server's in {:?} and its published snapshot in {:?}, and the \
+                 step's own check on the replica's published snapshot read {accepted}. Fields \
+                 that differ mean the replica folded or published another stream than the \
+                 server's; no field and a false check mean the step never took effect",
+                snapshot_differences(&ours.0, &theirs.0),
+                snapshot_differences(&ours.1, &theirs.1)
+            );
+        }
+        waiter.drain();
+        std::thread::sleep(POLL_INTERVAL);
+    }
 }

@@ -37,7 +37,10 @@ pub use resolve::{
 pub use terminal::{
     frame_of, frame_text, open_session, pin_default_shell, poll_frame, sh_script, wait_for_text,
 };
-pub use wake::{recording_wake_channel, start_core_sized, wake_channel, FlushWaiter, WakeLog};
+pub use wake::{
+    recording_wake_channel, start_core_sized, start_served_sized, wake_channel, FlushWaiter,
+    WakeLog,
+};
 
 /// Default grid width used by most tests, in columns.
 pub const DEFAULT_COLS: u16 = 80;

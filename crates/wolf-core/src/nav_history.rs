@@ -111,7 +111,7 @@ const PREVIEW_PREFIX: &str = "Preview: ";
 ///
 /// `Edit(X)` and `Preview(X)` are DELIBERATELY distinct: previewing the file you
 /// are editing is a real, separate history entry.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum NavTarget {
     /// A file-backed buffer shown in the pane, by absolute canonical path.
     Edit {
@@ -184,7 +184,7 @@ pub struct MenuRow {
 
 /// One pane's navigation stack: the visit log, the cursor into it, and the
 /// feedback-loop suppression cell.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct PaneHistory {
     /// The visit log, oldest first. Capped at [`MAX_ENTRIES`].
     entries: Vec<NavTarget>,
@@ -486,7 +486,7 @@ impl PaneHistory {
 /// Lives behind the `NavHistoryCell` mutex (see [`crate::shared`]), written by the
 /// redraw handler's effects, read by the `WolfCore::history_*` queries, and moved by the input
 /// pump at a queued move's turn.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct NavHistory {
     /// Per-window stacks. A window with no entry has never been observed (or was
     /// pruned when its window closed).

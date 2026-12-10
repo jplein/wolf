@@ -19,7 +19,7 @@ use crate::render::{
 use crate::terminal::TerminalId;
 
 /// Name of the notification carrying Neovim's UI events, which [`redraw_events`] decodes.
-const REDRAW_EVENT: &str = "redraw";
+pub(crate) const REDRAW_EVENT: &str = "redraw";
 
 /// Name of the out-of-band notification carrying the active buffer's absolute
 /// path (`expand('%:p')`), emitted by the `WolfCurrentFile` autocmd in
@@ -235,9 +235,10 @@ impl LuaRequest {
 }
 
 /// One notification core decodes, ready for [`RedrawFold::apply`](crate::redraw::RedrawFold::apply).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
 pub enum Event {
     /// A `redraw` notification's UI events, in order.
+    #[serde(skip)]
     Redraw(Vec<RedrawEvent>),
     /// `wolf_current_file`.
     CurrentFile(CurrentFile),
@@ -310,7 +311,7 @@ pub enum Event {
 }
 
 /// The active buffer as `wolf_current_file` reports it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CurrentFile {
     /// The canonical path, `None` for an unnamed buffer or a preview scratch.
     pub path: Option<PathBuf>,
@@ -323,7 +324,7 @@ pub struct CurrentFile {
 }
 
 /// One window of a `wolf_windows` report.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WindowReport {
     /// The window handle.
     pub win: i64,
@@ -334,7 +335,7 @@ pub struct WindowReport {
 }
 
 /// What a reported window shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WindowShows {
     /// A buffer that is no preview scratch.
     Buffer(WinBuffer),
@@ -367,7 +368,7 @@ pub struct HistoryEntry {
 
 /// One UI event of a `redraw` notification, decoded. Each carries what the fold needs; a tuple
 /// missing an argument the fold cannot do without does not decode.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RedrawEvent {
     /// `grid_resize`.
     GridResize {

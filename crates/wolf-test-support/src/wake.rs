@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use wolf_core::{WakeFn, WolfCore};
+use wolf_core::{ClientOptions, CoreApi, SessionClient, WakeFn, WolfCore};
 
 use crate::{config, FLUSH_TIMEOUT};
 
@@ -31,7 +31,12 @@ impl FlushWaiter {
     /// so a flush that lands while `send` runs, or before this wait first looks, still counts.
     /// Any flush past the baseline counts, one from earlier work included, so a test that reads
     /// a state its input produces polls for it.
-    pub fn wait_for_flush(&self, core: &WolfCore, timeout: Duration, send: impl FnOnce()) {
+    pub fn wait_for_flush<C: CoreApi + ?Sized>(
+        &self,
+        core: &C,
+        timeout: Duration,
+        send: impl FnOnce(),
+    ) {
         let baseline = core.read_snapshot().seq;
         send();
         let deadline = Instant::now() + timeout;
@@ -64,7 +69,7 @@ impl FlushWaiter {
     /// rather than on `seq` advancing, because the attach flush (`seq` 0 → 1) lands during
     /// `WolfCore::start`, which `block_on`s `ui_attach` before returning. An advance-based wait
     /// would baseline at 1 and block for `seq > 1`; this one returns at once when `seq >= 1`.
-    pub fn wait_for_initial_flush(&self, core: &WolfCore, timeout: Duration) {
+    pub fn wait_for_initial_flush<C: CoreApi + ?Sized>(&self, core: &C, timeout: Duration) {
         const INITIAL_FLUSH_SEQ: u64 = 1;
         // Common case: the attach flush already landed during WolfCore::start.
         if core.read_snapshot().seq >= INITIAL_FLUSH_SEQ {
@@ -103,9 +108,9 @@ impl FlushWaiter {
     /// asynchronous parse of the startup buffer finishing, which can push `seq` past the baseline
     /// before the `:edit` draws. The startup buffer is empty and its row 0 blank, so row 0
     /// showing text tells the open's frame apart from such a stray one.
-    pub fn wait_for_open(
+    pub fn wait_for_open<C: CoreApi + ?Sized>(
         &self,
-        core: &WolfCore,
+        core: &C,
         path: &Path,
         baseline: u64,
         expect_text: bool,
@@ -234,4 +239,16 @@ pub fn start_core_sized(cols: u16, rows: u16) -> (WolfCore, FlushWaiter) {
         .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
     waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
     (core, waiter)
+}
+
+/// [`start_core_sized`] through a session server: a [`SessionClient`] started with
+/// [`SessionClient::start_in_process`], whose server runs in process under the binary's throwaway
+/// `WOLF_STATE_DIR` and ends with the client.
+pub fn start_served_sized(cols: u16, rows: u16) -> (SessionClient, FlushWaiter) {
+    let (wake, waiter) = wake_channel();
+    let client =
+        SessionClient::start_in_process(config(cols, rows), wake, ClientOptions::default())
+            .expect("SessionClient::start_in_process failed (is WOLF_NVIM_BIN a valid nvim?)");
+    waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
+    (client, waiter)
 }

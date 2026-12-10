@@ -67,7 +67,7 @@ const MIN_SHARE: f64 = 1e-6;
 
 /// What core publishes of a tab's panes, read after a wake once
 /// [`WolfCore::sync_panes`](crate::WolfCore::sync_panes) has advanced the model.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneLayout {
     /// `0` before anything is published, then one more per published change.
     pub version: u64,
@@ -148,7 +148,7 @@ impl PaneLayout {
 }
 
 /// A node of the published tree.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum LayoutNode {
     /// A pane.
     Leaf(PaneId),
@@ -164,7 +164,7 @@ pub enum LayoutNode {
 }
 
 /// A pane's binding to Neovim.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PaneBinding {
     /// The pane.
     pub id: PaneId,
@@ -177,7 +177,7 @@ pub struct PaneBinding {
 }
 
 /// Where the restore of a saved tab stands.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RestorePhase {
     /// No restore was asked for.
     #[default]
@@ -195,7 +195,7 @@ pub enum RestorePhase {
 }
 
 /// A layout operation, for [`WolfCore::pane_op`](crate::WolfCore::pane_op).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum PaneOp {
     /// Split the active pane; Neovim decides, and the new pane arrives as a split.
     Split(SplitOrientation),

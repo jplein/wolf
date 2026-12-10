@@ -65,7 +65,12 @@
 //!   `window_state` and `project_state` tables of `state_dir()/wolf.sqlite`, and the focused
 //!   window a front-end reports, which it keeps unsaved.
 //! - [`saved_tab`]: the pure rules by which each core captures its tab for the window state.
-//! - [`api`]: the FFI-shaped front-end surface ([`WolfCore`]).
+//! - [`core_api`]: the one API both front-ends drive, [`CoreApi`], which [`WolfCore`] satisfies
+//!   in process and a [`SessionClient`] through a session server.
+//! - [`api`]: the in-process core, [`WolfCore`].
+//! - [`session`]: the session protocol, its in-process server endpoint ([`SessionServer`]), and
+//!   the client ([`SessionClient`]) with its replica, reached as `wolf_core::session::…` but for
+//!   the names re-exported here.
 //! - [`config`]: the GUI-free user-preferences reader ([`WolfConfig`]).
 //! - [`state`]: the platform state directory and the directories Wolf keeps under it.
 //! - [`ids`]: the random IDs of a session, a window and a tab ([`SessionId`], [`WindowId`],
@@ -82,6 +87,7 @@ pub mod buffer_picker;
 pub mod command;
 pub mod command_mru;
 pub mod config;
+pub mod core_api;
 mod db;
 pub mod file_open;
 pub mod files;
@@ -112,6 +118,7 @@ pub mod restart_budget;
 pub mod saved_tab;
 pub mod search;
 pub mod search_tree;
+pub mod session;
 pub mod shared;
 pub mod state;
 pub mod terminal;
@@ -128,6 +135,7 @@ pub use command_mru::{CommandMru, COMMAND_MRU_LIMIT};
 pub use config::{
     default_config, load_or_create, preferences_dir, Appearance, GtkTitlebarStyle, WolfConfig,
 };
+pub use core_api::CoreApi;
 pub use file_open::{choose_pane, project_directory, OpenTarget, PaneChoice, PanePlacement};
 pub use files::{FileEntry, FileSearch, FileSearchReadGuard};
 pub use ids::{SessionId, TabId, WindowId, WOLF_SESSION_ID_ENV, WOLF_TAB_ID_ENV};
@@ -187,6 +195,7 @@ pub use search_tree::{
     context_window, file_label, project, project_rows, ContextWindow, ProjectedFile, ProjectedLine,
     SearchFileGroup, SearchProjection, SearchProjectionCache, SEARCH_MAX_BUDGET, SEARCH_MAX_ROWS,
 };
+pub use session::{ClientOptions, ServerOptions, SessionClient, SessionError, SessionServer};
 pub use shared::WakeFn;
 pub use state::{
     backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,

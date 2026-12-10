@@ -26,6 +26,9 @@ use std::time::Duration;
 
 use parking_lot::{ArcRwLockReadGuard, RawRwLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use crate::session::protocol::Published;
+use crate::session::Tap;
+
 /// An owned read guard over the shared snapshot.
 ///
 /// Unlike [`RwLockReadGuard`], this owns an `Arc` clone of the lock, so it does
@@ -48,7 +51,7 @@ const CHANNEL_MASK: u32 = 0xFF;
 pub(crate) const OUTER_GRID_ID: u64 = 1;
 
 /// An RGB color, unpacked from Neovim's packed `0xRRGGBB` integer form.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rgb {
     /// Red channel (0–255).
     pub r: u8,
@@ -80,7 +83,7 @@ impl std::fmt::Debug for Rgb {
 ///
 /// Colors are `Option` because a group may leave fg/bg/special unset, in which
 /// case the [`DefaultColors`] apply.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HlAttr {
     /// Foreground color, if this group sets one.
     pub fg: Option<Rgb>,
@@ -104,7 +107,7 @@ pub struct HlAttr {
 
 /// The editor's default foreground/background/special colors, from
 /// `default_colors_set`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DefaultColors {
     /// Default foreground color.
     pub fg: Option<Rgb>,
@@ -117,7 +120,7 @@ pub struct DefaultColors {
 /// A highlight resolved against the defaults, ready to paint.
 ///
 /// `reverse` is applied (fg/bg swapped) so front-ends paint `fg`/`bg` directly.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedStyle {
     /// Effective foreground color.
     pub fg: Option<Rgb>,
@@ -138,12 +141,13 @@ pub struct ResolvedStyle {
 }
 
 /// The highlight table: the `hl_id -> attributes` map plus the editor defaults.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct HighlightTable {
     /// Default colors from `default_colors_set`.
     pub defaults: DefaultColors,
     /// Behind an `Arc`, so a clone copies no entry: each publish clones the table, and so does a
     /// reader that keeps it beside a grid frame.
+    #[serde(with = "crate::session::wire::arc")]
     attrs: Arc<HashMap<u64, HlAttr>>,
 }
 
@@ -197,7 +201,7 @@ impl HighlightTable {
 ///
 /// For a double-width character, the leading cell carries the text and the
 /// immediately following cell is a placeholder with empty `text`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Cell {
     /// The displayed text (one grapheme cluster), or empty for the trailing
     /// placeholder cell of a double-width character.
@@ -207,7 +211,7 @@ pub struct Cell {
 }
 
 /// The cell grid: a `rows * cols` matrix in row-major order.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Grid {
     /// Number of columns.
     pub cols: usize,
@@ -354,7 +358,7 @@ impl Grid {
 ///
 /// A painter compares `stamp` to skip a grid nothing changed in, and `row_versions` to repaint
 /// only the rows that changed since it last painted.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct GridFrame {
     /// The cells.
     pub grid: Grid,
@@ -396,7 +400,7 @@ impl Deref for GridFrame {
 }
 
 /// The shape of the cursor for a given mode, from `mode_info_set`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CursorShape {
     /// A full-cell block cursor (typically normal mode).
     #[default]
@@ -408,7 +412,7 @@ pub enum CursorShape {
 }
 
 /// Cached descriptor for one cursor mode, from `mode_info_set`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct ModeInfo {
     /// The mode's short name (e.g. `"normal"`, `"insert"`).
     pub name: String,
@@ -421,7 +425,7 @@ pub struct ModeInfo {
 }
 
 /// The cursor's grid position and current mode index.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Cursor {
     /// The grid id the cursor currently lives on (the active window grid). Set by
     /// `grid_cursor_goto`; [`Snapshot::new`] points it at [`OUTER_GRID_ID`].
@@ -436,7 +440,7 @@ pub struct Cursor {
 
 /// Viewport info from `win_viewport`, for synthesizing a native scrollbar and for the cursor
 /// and top line a saved view captures.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Viewport {
     /// First buffer line visible in the window (0-based buffer line index, as
     /// `win_viewport` reports).
@@ -458,7 +462,7 @@ pub struct Viewport {
 /// / `nvim_win_close` later — decoded from the redraw stream by
 /// [`crate::redraw`] (a `win` arrives either as a plain integer or as a
 /// msgpack-`Ext` wrapping an encoded integer).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct WinInfo {
     /// The grid id this window draws into (`>= 2` for editor windows).
     pub grid: u64,
@@ -491,7 +495,7 @@ pub struct WinInfo {
 /// Both channels are `Option` because a colorscheme may leave either unset (or
 /// define no group at all / clear it), in which case the front-end falls back to
 /// its default behavior. The all-`None` default means "group absent".
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThemeGroup {
     /// Foreground color, if the group sets one.
     pub fg: Option<Rgb>,
@@ -503,7 +507,7 @@ pub struct ThemeGroup {
 /// `WolfTitlebar` highlight groups (see [`crate::redraw`]'s `wolf_theme`
 /// handling). All-`None` by default; front-ends fall back to their existing
 /// behavior for any unset channel.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThemeColors {
     /// `WolfCursor`: bg drives the app cursor fill, fg the glyph color.
     pub cursor: ThemeGroup,
@@ -522,7 +526,7 @@ pub struct ThemeColors {
 /// preview window (keyed in [`Snapshot::previews`] by the preview WINDOW handle),
 /// the SOURCE buffer's number and absolute path. Core renders each source's body
 /// itself and pushes it into [`Snapshot::preview_bodies`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PreviewInfo {
     /// The Neovim buffer number of the SOURCE Markdown buffer (NOT the scratch
     /// preview buffer). Keys into [`Snapshot::markdown_ticks`] for the live tick.
@@ -543,7 +547,7 @@ pub struct PreviewInfo {
 /// Core's preview renderer writes it into [`Snapshot::preview_bodies`]. A front-end keys a
 /// reload on `(source bufnr, version)` and never on `tick`, because a colour change renders
 /// again at the same tick.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PreviewBody {
     /// Rises with every body this core publishes, for any source; `0` is never published.
     pub version: u64,
@@ -551,6 +555,7 @@ pub struct PreviewBody {
     /// reported it when the render began, or `0` when none was reported.
     pub tick: u64,
     /// The body's HTML.
+    #[serde(with = "crate::session::wire::arc_str")]
     pub body: Arc<str>,
     /// The code-highlight cache's epoch the body was rendered at, which a colour change
     /// advances.
@@ -568,7 +573,7 @@ pub struct PreviewBody {
 /// (`<span class="wolf-src" id="wl-{L}-{C}">`, see [`crate::markdown`]): the
 /// front-end rounds `col` down to a multiple of
 /// `crate::markdown::MARKER_COLUMN_STRIDE` to build the anchor id.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MarkdownCursor {
     /// 1-based hard buffer line (`line('.')`), matching the `wl-{L}-{C}` marker
     /// scheme's `L`. `0` means "never reported".
@@ -588,7 +593,7 @@ pub struct MarkdownCursor {
 /// [`crate::nav_history::NavTarget`] — the buffer number, the path (`None` for an
 /// unnamed buffer), the drawer flag, and the terminal session the window shows. Every
 /// terminal pane, the drawer included, is excluded from navigation history.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WinBuffer {
     /// The Neovim buffer number shown in the window (`0` when undecodable).
     pub bufnr: i64,
@@ -612,7 +617,7 @@ pub struct WinBuffer {
 /// [`Snapshot::open_files`]. Read by [`crate::api::WolfCore::restart_nvim`] BEFORE a
 /// restart, so core reopens the files a crashed nvim had open. Paths
 /// are canonicalized (raw fallback).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TabFiles {
     /// The current window's buffer's path, or `None` for an unnamed buffer.
     pub active: Option<PathBuf>,
@@ -626,7 +631,7 @@ pub struct TabFiles {
 /// each becomes a `CmdlineChunk`. `attr_id` is the highlight id to resolve
 /// against the [`HighlightTable`] (the front-ends flatten to plain text over the
 /// FFI — see [`Cmdline::text`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CmdlineChunk {
     /// The chunk's text.
     pub text: String,
@@ -640,7 +645,7 @@ pub struct CmdlineChunk {
 /// `active` is `true` between a `cmdline_show` and its `cmdline_hide`. The
 /// front-ends paint `firstc` + [`text`](Self::text) with the caret at `pos`
 /// (a BYTE offset into the concatenated content).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Cmdline {
     /// Whether a command line is currently showing.
     pub active: bool,
@@ -669,7 +674,7 @@ impl Cmdline {
 
 /// One completion-popup item, from a `popupmenu_show` item tuple
 /// `[word, kind, menu, info]`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PumItem {
     /// The completion word (the primary label shown + inserted).
     pub word: String,
@@ -687,7 +692,7 @@ pub struct PumItem {
 /// When `grid == -1` the popup is anchored to the command line and `col` is a
 /// BYTE offset into the cmdline text; otherwise `grid`/`row`/`col` locate it on
 /// an editor window grid.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pum {
     /// Whether the popup is currently showing.
     pub visible: bool,
@@ -710,7 +715,7 @@ pub struct Pum {
 /// Unlike [`CmdlineChunk`], the toast keeps its styling across the FFI (message
 /// color is load-bearing — error red, warnings, list highlights); `attr_id` is
 /// resolved against the [`HighlightTable`] at pack time in Rust (like a cell).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ToastChunk {
     /// The chunk's text.
     pub text: String,
@@ -723,7 +728,7 @@ pub struct ToastChunk {
 ///
 /// A message spans one or more visual `lines` (content split on `"\n"`); each
 /// line is a run of [`ToastChunk`]s.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Message {
     /// The message kind (`emsg`, `echomsg`, `list_cmd`, ...), or empty.
     pub kind: String,
@@ -738,7 +743,7 @@ pub struct Message {
 ///
 /// Multiple `messages` accumulate in order (e.g. `:messages` history); the
 /// front-ends render them bottom-left, dismissing on the next input.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Toast {
     /// Whether the toast is currently showing.
     pub visible: bool,
@@ -792,7 +797,7 @@ impl Toast {
 ///
 /// This is purely internal render-fold bookkeeping: it is NEVER rendered and
 /// NEVER crossed over the FFI (the FFI projects only named [`Snapshot`] fields).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PendingConfirm {
     /// The confirm toast's messages, moved out of [`Toast::messages`] on hide.
     pub(crate) messages: Vec<Message>,
@@ -806,10 +811,11 @@ pub struct PendingConfirm {
 /// The redraw handler folds each notification into its own state, which only it reads, and at
 /// `flush` swaps that state's redraw-borne fields in here under one write lock, so a read never
 /// sees a screen update partly applied.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Snapshot {
     /// All live cell grids, keyed by grid id, each an immutable [`GridFrame`]. Always contains
     /// [`OUTER_GRID_ID`] (the global/outer grid); editor window content lives on grids `>= 2`.
+    #[serde(with = "crate::session::wire::arc_values")]
     pub grids: HashMap<u64, Arc<GridFrame>>,
     /// Per-window layout + viewport info, keyed by the window's grid id.
     pub windows: HashMap<u64, WinInfo>,
@@ -1460,8 +1466,8 @@ const TOAST_CLEARED: u8 = 2;
 
 /// A toast dismissal made in the published snapshot, which the redraw fold applies to its own
 /// state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ToastDismissal {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ToastDismissal {
     /// A [`Snapshot::dismiss_toast`].
     Hidden,
     /// A [`Snapshot::clear_dismissable_toast`], which includes a hide.
@@ -1491,6 +1497,9 @@ pub struct SharedSnapshot {
     /// Whether the published toast holds anything a dismissal would remove, as the last
     /// [`SnapshotWriteGuard`] to drop left it. Input reads it without the lock.
     dismissable_toast: Arc<AtomicBool>,
+    /// The session server's tap, which every change to the snapshot made outside the redraw
+    /// fold reaches under the write guard that makes it, once a server fills the cell.
+    tap: Arc<OnceLock<Arc<Tap>>>,
 }
 
 /// A write guard over a [`SharedSnapshot`]. Dropping it advances [`Snapshot::generation`] and
@@ -1536,6 +1545,25 @@ impl SharedSnapshot {
             fold_reset: Arc::new(AtomicBool::new(false)),
             toast_dismissal: Arc::new(AtomicU8::new(NO_TOAST_DISMISSAL)),
             dismissable_toast: Arc::new(AtomicBool::new(false)),
+            tap: Arc::default(),
+        }
+    }
+
+    /// Fills the tap cell every clone shares with `tap`; a second call changes nothing.
+    pub(crate) fn set_tap(&self, tap: Arc<Tap>) {
+        let _ = self.tap.set(tap);
+    }
+
+    /// The tap, while a session client is attached to it.
+    pub(crate) fn attached_tap(&self) -> Option<&Arc<Tap>> {
+        self.tap.get().filter(|tap| tap.attached())
+    }
+
+    /// Hands the change `change` makes, made under a write guard the caller holds, to an attached
+    /// tap.
+    pub(crate) fn tap_published(&self, change: impl FnOnce() -> Published) {
+        if let Some(tap) = self.attached_tap() {
+            tap.published(change());
         }
     }
 
@@ -1559,6 +1587,7 @@ impl SharedSnapshot {
             let mut guard = self.guard(guard);
             self.reset_pending.store(false, Ordering::SeqCst);
             reset_snapshot(&mut guard, self.cols, self.rows);
+            self.tap_published(|| Published::Reset);
         } else {
             self.reset_pending.store(true, Ordering::SeqCst);
         }
@@ -1568,6 +1597,7 @@ impl SharedSnapshot {
     fn apply_pending_reset(&self, snap: &mut Snapshot) {
         if self.reset_pending.swap(false, Ordering::SeqCst) {
             reset_snapshot(snap, self.cols, self.rows);
+            self.tap_published(|| Published::Reset);
         }
     }
 
@@ -1586,6 +1616,7 @@ impl SharedSnapshot {
             // stale toast again.
             self.toast_dismissal
                 .fetch_max(TOAST_CLEARED, Ordering::SeqCst);
+            self.tap_published(|| Published::Dismissal(ToastDismissal::Cleared));
         }
     }
 
@@ -1599,7 +1630,11 @@ impl SharedSnapshot {
         let mut snap = self.write_async().await;
         self.toast_dismissal
             .fetch_max(TOAST_HIDDEN, Ordering::SeqCst);
-        snap.dismiss_toast()
+        let hid = snap.dismiss_toast();
+        if hid {
+            self.tap_published(|| Published::Dismissal(ToastDismissal::Hidden));
+        }
+        hid
     }
 
     /// Takes the reset [`reset_for_respawn`](Self::reset_for_respawn) recorded for the redraw fold,
@@ -1681,13 +1716,30 @@ impl SharedSnapshot {
     /// guard must still not be held across an `.await`.
     pub async fn write_async(&self) -> SnapshotWriteGuard<'_> {
         loop {
-            if let Some(guard) = self.inner.try_write() {
-                let mut guard = self.guard(guard);
-                self.apply_pending_reset(&mut guard);
+            if let Some(guard) = self.try_write() {
                 return guard;
             }
             tokio::time::sleep(WRITE_RETRY_INTERVAL).await;
         }
+    }
+
+    /// Acquires the write lock from a thread outside any runtime without parking as a waiting
+    /// writer, sleeping between tries as [`write_async`](Self::write_async) does, for the reason
+    /// it gives.
+    pub(crate) fn write_unparked(&self) -> SnapshotWriteGuard<'_> {
+        loop {
+            if let Some(guard) = self.try_write() {
+                return guard;
+            }
+            std::thread::sleep(WRITE_RETRY_INTERVAL);
+        }
+    }
+
+    /// The write lock when it is free, with a pending reset applied.
+    fn try_write(&self) -> Option<SnapshotWriteGuard<'_>> {
+        let mut guard = self.guard(self.inner.try_write()?);
+        self.apply_pending_reset(&mut guard);
+        Some(guard)
     }
 
     /// Clones the handle (shares the same underlying lock).

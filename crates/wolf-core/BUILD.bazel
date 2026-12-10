@@ -82,6 +82,25 @@ rust_binary(
     deps = [":wolf_core"],
 )
 
+# Spike 1's benchmark, staged as grid_dump is. It gates nothing.
+rust_binary(
+    name = "local_hop",
+    srcs = ["examples/local_hop.rs"],
+    edition = "2021",
+    data = [
+        "//bazel/nvim:nvim_tree",
+        "//runtime/nvim:init.lua",
+    ],
+    env = {
+        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
+        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
+    },
+    deps = [
+        ":wolf_core",
+        "@crates//:tempfile",
+    ],
+)
+
 wolf_nvim_test(name = "file_search")
 
 wolf_nvim_test(name = "file_search_rescan")
@@ -467,6 +486,68 @@ wolf_nvim_test(name = "descriptor_limit")
 
 # Own binary: it counts the process's descriptors on the hermetic state dir's `wolf.sqlite`.
 wolf_nvim_test(name = "store_connection")
+
+# The session protocol's encoding: no Neovim, no socket.
+rust_test(
+    name = "session_protocol",
+    srcs = ["tests/session_protocol.rs"],
+    crate_root = "tests/session_protocol.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+# A session client against a fake server on a socket pair: no Neovim.
+rust_test(
+    name = "session_timeout",
+    srcs = ["tests/session_timeout.rs"],
+    crate_root = "tests/session_timeout.rs",
+    size = "small",
+    edition = "2021",
+    deps = [
+        ":wolf_core",
+        "//crates/wolf-test-support:wolf_test_support",
+    ] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+# Own binary: it sets the process-wide `SIGPIPE` disposition, which every test thread shares.
+rust_test(
+    name = "session_sigpipe",
+    srcs = ["tests/session_sigpipe.rs"],
+    crate_root = "tests/session_sigpipe.rs",
+    size = "small",
+    edition = "2021",
+    deps = [
+        ":wolf_core",
+        "//crates/wolf-test-support:wolf_test_support",
+    ] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+wolf_nvim_test(
+    name = "session_replica",
+    # Medium: each case runs an editing script, and one restarts Neovim.
+    size = "medium",
+)
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "session_frames",
+    # Medium: one case floods a terminal for seconds while it reads slowly.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "session_resync",
+    # Medium: the case redraws Neovim thousands of times.
+    size = "medium",
+)
+
+# Unsandboxed also for the real shells in ptys and the open channel's socket.
+wolf_nvim_test(
+    name = "session_client",
+    # Medium: each case starts a server of its own, and some start shells.
+    size = "medium",
+)
 
 # Own binary: it sets the process-global `WOLF_START_TIMEOUT_MS`.
 wolf_nvim_test(name = "start_failure")

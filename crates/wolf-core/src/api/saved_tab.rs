@@ -81,6 +81,18 @@ impl WolfCore {
         self.save_tab();
     }
 
+    /// Has the tab carry `id` from now on, as [`save_tab_to`](Self::save_tab_to) does, with no
+    /// store attached: a session client posts the tab to its own.
+    pub(crate) fn save_tab_as(&self, id: TabId) {
+        {
+            let mut saved = self.saved.borrow_mut();
+            saved.id = id;
+            saved.posted = None;
+            saved.store = None;
+        }
+        self.save_tab();
+    }
+
     /// Takes `tab` as the tab this core was restored from, which it writes until it captures
     /// its own. It is the saved tab as read, never as `app_state::restored_tab` rewrites it, so
     /// a launch that finds a file missing does not write the loss back. The seed's ID is replaced

@@ -15,17 +15,26 @@
 //!   report has listed it, and a closed one leaves it with the next report.
 //! - A `:lua` line runs whole before Neovim flushes, so a window it makes and closes again never
 //!   gets a grid. L6 reads the snapshot's windows throughout and asserts this.
+//!
+//! A case whose assertions hold for any client takes any `CoreApi` and runs twice: `<name>` on a
+//! `WolfCore` in process, and `<name>_through_server` on a `SessionClient` through a session
+//! server, whose own wake advances the model. L6 and L8 run in process alone, each doc saying why.
 
 mod common;
 
 use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
     ch, ctrl, ex_command, focus_pane_now, pane_window, poll_layout, poll_until, probe_values,
-    split_by_op, start_panes, sync_settle,
+    split_by_op, start_panes, start_served_panes, sync_settle, FlushWaiter,
 };
-use wolf_core::{Command, Key, LayoutNode, PaneLayout, PaneOp, SplitOrientation, WolfCore};
+use wolf_core::{Command, CoreApi, Key, LayoutNode, PaneLayout, PaneOp, SplitOrientation};
+
+/// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
+type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
 
 /// How long a close that must not happen is given to happen anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
@@ -34,7 +43,7 @@ const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
 const EPS: f64 = 1e-9;
 
 /// The windows the snapshot's last `wolf_windows` report listed.
-fn reported_windows(core: &WolfCore) -> HashSet<i64> {
+fn reported_windows<C: CoreApi>(core: &C) -> HashSet<i64> {
     core.read_snapshot().full_width.keys().copied().collect()
 }
 
@@ -44,7 +53,7 @@ fn bound_windows(layout: &PaneLayout) -> Vec<i64> {
 }
 
 /// Types `<C-w>` then `c` into Neovim.
-fn chord(core: &WolfCore, c: char) {
+fn chord<C: CoreApi>(core: &C, c: char) {
     core.send_input(ctrl(Key::Char('w')));
     core.send_input(ch(c));
 }
@@ -60,7 +69,19 @@ fn root_weights(layout: &PaneLayout) -> Option<Vec<f64>> {
 /// L1: the first pane binds to Neovim's active window once its grid exists, and is active.
 #[test]
 fn the_first_pane_binds_to_the_active_window() {
-    let (core, _waiter, _cwd, layout) = start_panes();
+    the_first_pane_binds_to_the_active_window_case(start_panes());
+}
+
+/// L1 through a session server.
+#[test]
+fn the_first_pane_binds_to_the_active_window_through_server() {
+    the_first_pane_binds_to_the_active_window_case(start_served_panes());
+}
+
+/// L1's body, on a core [`start_panes`] or [`start_served_panes`] started.
+fn the_first_pane_binds_to_the_active_window_case<C: CoreApi>(
+    (core, _waiter, _cwd, layout): Panes<C>,
+) {
     let first = layout
         .active
         .expect("start_panes returned only with an active pane");
@@ -91,7 +112,19 @@ fn the_first_pane_binds_to_the_active_window() {
 /// the window Neovim made; a typed `:split` then nests a Horizontal pair in its place.
 #[test]
 fn splits_from_an_operation_and_a_typed_command() {
-    let (core, waiter, _cwd, layout) = start_panes();
+    splits_from_an_operation_and_a_typed_command_case(start_panes());
+}
+
+/// L2 through a session server.
+#[test]
+fn splits_from_an_operation_and_a_typed_command_through_server() {
+    splits_from_an_operation_and_a_typed_command_case(start_served_panes());
+}
+
+/// L2's body, on a core [`start_panes`] or [`start_served_panes`] started.
+fn splits_from_an_operation_and_a_typed_command_case<C: CoreApi>(
+    (core, waiter, _cwd, layout): Panes<C>,
+) {
     let first = layout.active.expect("an active first pane");
     let first_win = pane_window(&layout, first);
 
@@ -131,7 +164,19 @@ fn splits_from_an_operation_and_a_typed_command() {
 /// L3: a typed `<C-w>h` in the right pane makes the left pane active and moves Neovim there.
 #[test]
 fn a_typed_focus_chord_moves_to_the_neighbour() {
-    let (core, waiter, _cwd, layout) = start_panes();
+    a_typed_focus_chord_moves_to_the_neighbour_case(start_panes());
+}
+
+/// L3 through a session server.
+#[test]
+fn a_typed_focus_chord_moves_to_the_neighbour_through_server() {
+    a_typed_focus_chord_moves_to_the_neighbour_case(start_served_panes());
+}
+
+/// L3's body, on a core [`start_panes`] or [`start_served_panes`] started.
+fn a_typed_focus_chord_moves_to_the_neighbour_case<C: CoreApi>(
+    (core, waiter, _cwd, layout): Panes<C>,
+) {
     let left = layout.active.expect("an active first pane");
     let (right, layout) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
     let left_win = pane_window(&layout, left);
@@ -160,7 +205,17 @@ fn a_typed_focus_chord_moves_to_the_neighbour() {
 /// window Neovim still has.
 #[test]
 fn a_typed_close_removes_its_pane() {
-    let (core, waiter, _cwd, layout) = start_panes();
+    a_typed_close_removes_its_pane_case(start_panes());
+}
+
+/// L4 through a session server.
+#[test]
+fn a_typed_close_removes_its_pane_through_server() {
+    a_typed_close_removes_its_pane_case(start_served_panes());
+}
+
+/// L4's body, on a core [`start_panes`] or [`start_served_panes`] started.
+fn a_typed_close_removes_its_pane_case<C: CoreApi>((core, waiter, _cwd, layout): Panes<C>) {
     let first = layout.active.expect("an active first pane");
     let (middle, _) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
     let (last, layout) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
@@ -193,7 +248,20 @@ fn a_typed_close_removes_its_pane() {
 #[test]
 fn closing_the_last_pane_beside_the_drawer_closes_the_tab_and_keeps_the_pane() {
     common::pin_default_shell();
-    let (core, waiter, _cwd, layout) = start_panes();
+    closing_the_last_pane_beside_the_drawer_case(start_panes());
+}
+
+/// L5 through a session server.
+#[test]
+fn closing_the_last_pane_beside_the_drawer_closes_the_tab_and_keeps_the_pane_through_server() {
+    common::pin_default_shell();
+    closing_the_last_pane_beside_the_drawer_case(start_served_panes());
+}
+
+/// L5's body, on a core [`start_panes`] or [`start_served_panes`] started.
+fn closing_the_last_pane_beside_the_drawer_case<C: CoreApi>(
+    (core, waiter, _cwd, layout): Panes<C>,
+) {
     let pane = layout.active.expect("an active first pane");
     let win = pane_window(&layout, pane);
 
@@ -226,6 +294,9 @@ fn closing_the_last_pane_beside_the_drawer_closes_the_tab_and_keeps_the_pane() {
 }
 
 /// L6: a window that closes before it has a grid leaves no pane behind (C11's dead pane).
+///
+/// In process alone: the model takes the closed window's intent when this thread calls
+/// `sync_panes`, where a session server's own wake would take it at moments the case cannot see.
 #[test]
 fn a_window_closed_before_its_grid_leaves_no_pane() {
     let (core, waiter, cwd, layout) = start_panes();
@@ -278,7 +349,18 @@ fn a_window_closed_before_its_grid_leaves_no_pane() {
 /// smallest pane stops at it.
 #[test]
 fn a_resize_sets_the_weights_and_keeps_the_smallest_pane() {
-    let (core, waiter, _cwd, _layout) = start_panes();
+    a_resize_sets_the_weights_case(start_panes());
+}
+
+/// L7 through a session server, where each operation is a request that returns once the server
+/// applied it.
+#[test]
+fn a_resize_sets_the_weights_and_keeps_the_smallest_pane_through_server() {
+    a_resize_sets_the_weights_case(start_served_panes());
+}
+
+/// L7's body, on a core [`start_panes`] or [`start_served_panes`] started.
+fn a_resize_sets_the_weights_case<C: CoreApi>((core, waiter, _cwd, _layout): Panes<C>) {
     split_by_op(&core, &waiter, SplitOrientation::Vertical);
 
     core.pane_op(PaneOp::SetArea { cols: 80, rows: 24 });
@@ -310,6 +392,9 @@ fn a_resize_sets_the_weights_and_keeps_the_smallest_pane() {
 
 /// L8: a split acts on the active pane while Neovim's current window lags it: a raw `focus_win`
 /// of the right pane, still in flight, does not take the split from the active left pane.
+///
+/// In process alone: its premise needs the model untouched between the raw focus and the split,
+/// where a session server's own wake may advance it in between.
 #[test]
 fn a_split_acts_on_the_active_pane_while_neovim_lags() {
     let (core, waiter, _cwd, layout) = start_panes();

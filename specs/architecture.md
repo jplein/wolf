@@ -27,6 +27,8 @@ The rule is checked rather than assumed, by the `wolf-core-deps` gate of [`gates
 
 Both front-ends do the same four things: paint the render state core produces, provide native chrome and dialogs, translate OS input into core's abstract input events, and bridge their native event loop to core's async runtime. They differ in how they reach core — see decision 1 — and in what they have built, which each crate's README states.
 
+Core runs in process, as a `WolfCore` beside a front-end, or behind a session server, which owns the `WolfCore` and serves it to a `SessionClient` in the front-end's process. Both satisfy `CoreApi`, so a front-end drives either alike. [Sessions](sessions.md) specifies the server and the protocol.
+
 `wolf-gnome` has no Bazel target at all. That absence is deliberate and load-bearing: it is what keeps the GTK stack out of `wolf-core`'s Bazel dependency graph, so the guiding principle holds under the macOS build as well as under `cargo tree`.
 
 ## Architectural decisions
@@ -53,7 +55,7 @@ A shared portable canvas such as Skia or wgpu is rejected: it would force surfac
 
 ### 3. Neovim is embedded as a child process over stdio
 
-Core launches `nvim --embed` and speaks msgpack-RPC over its stdin and stdout. There are no sockets, and Wolf never attaches to a shared user Neovim instance. The launch flags, the isolation, and the supervision that owning a child process implies are core's own constraints — see [how core embeds Neovim](../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim).
+Core launches `nvim --embed` and speaks msgpack-RPC over its stdin and stdout. Neovim gets no socket of its own, and Wolf never attaches to a shared user Neovim instance. The launch flags, the isolation, and the supervision that owning a child process implies are core's own constraints — see [how core embeds Neovim](../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim).
 
 ### 4. Neovim owns the document model
 
@@ -114,6 +116,8 @@ The boundary is narrow and FFI-shaped (decision 1): only plain data crosses it, 
 - **A snapshot read under a wake.** Core folds state into a lock-guarded value and fires the front-end's wake callback; the front-end reads it on its UI thread and paints. Render state, the streaming sessions and the pane layout use this shape, the layout read once `sync_panes` has advanced it.
 - **A drainable queue.** Core enqueues discrete requests — layout intents, commands — in arrival order, and the front-end drains them on each wake.
 - **A blocking query.** A few calls need an answer from Neovim before the front-end can act. Each returns a neutral fallback (`""`, `0`, `None`, an empty `Vec`) on any error or timeout, so no error channel crosses the boundary and a wedged nvim is indistinguishable from an empty answer.
+
+The API is `CoreApi`, and a `SessionClient` keeps the contract through its server. It reads the snapshot from a replica folded, with the same fold, from the notifications its server forwards, fills its drainable queue from what the server sends, and turns a blocking query into a request the server runs as core runs it, with the same neutral fallback on the client's own timeout too ([Sessions](sessions.md#requests)). What a client answers otherwise is in [Sessions](sessions.md#the-client).
 
 One rule governs every wake: every change to the snapshot advances `Snapshot.generation`, and only a redraw `flush` advances `Snapshot.seq`. A snapshot-facing out-of-band [`wolf_*` notification](init-lua-contract.md#setup-helpers) that changes its facet advances `generation` and fires the same wake but leaves `seq` alone, so a front-end that gates its repaint on `seq` alone still misses every buffer, theme and preview update ([`redraw.rs`](../crates/wolf-core/src/redraw.rs)). A wake that leaves `generation` where a front-end last read it, such as a terminal session's publish, changed nothing the snapshot holds.
 
@@ -253,7 +257,7 @@ Several variants delegate to [helpers](init-lua-contract.md#on-demand-helpers) i
 
 Core owns a tokio runtime on its own threads and updates the render-state snapshot there. On `flush` it invokes a front-end-registered wake callback. The callback marshals onto the UI thread — a glib idle source on Linux, dispatch-to-main on macOS — and triggers a paint that reads the snapshot. Input flows the other way as plain calls into core, which hands them to the tokio side to issue RPC.
 
-The wake is the one piece each front-end implements. The snapshot and the RPC are entirely in core. Core's locking discipline around that snapshot is in [`wolf-core/threading.md`](../notes/wolf-core/threading.md#threading-and-locking).
+The wake is the one piece each front-end implements. The snapshot and the RPC are entirely in core, and a session client folds its replica on a reader thread of its own and fires the same wake from it. Core's locking discipline around that snapshot is in [`wolf-core/threading.md`](../notes/wolf-core/threading.md#threading-and-locking).
 
 On macOS the wake is routed rather than global, because one process-global callback per channel serves every tab's core. Each wake carries its core's token, which the front-end resolves to the owning tab ([why](../notes/crates-wolf-ffi-src-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift)). `wolf-gnome` gives each tab's core a wake closure of its own, so its wakes need no routing.
 

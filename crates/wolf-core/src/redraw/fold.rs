@@ -132,7 +132,7 @@ pub enum NavStep {
 /// The redraw handler's fold: the whole snapshot state, redraw fields and out-of-band facets
 /// alike, into which each decoded [`Event`] is applied.
 ///
-/// The fold is pure, so the session plan's client replica can run it over the same events. It
+/// The fold is pure, so a session client's replica runs it over the same events. It
 /// is the authority for every facet: a facet event changes the state only when the value it
 /// carries differs, and only then names the facet to publish. Neovim may split one screen update
 /// across several `redraw` notifications and only `flush` ends it, so nothing a notification
@@ -152,6 +152,13 @@ impl RedrawFold {
     pub fn new(shared: &SharedSnapshot) -> Self {
         let state = shared.read().clone();
         let (cols, rows) = shared.size();
+        Self { state, cols, rows }
+    }
+
+    /// A fold starting from `state`, resetting to `cols` by `rows`, as a session client's
+    /// replica starts from its server's.
+    #[must_use]
+    pub fn from_state(state: Snapshot, cols: usize, rows: usize) -> Self {
         Self { state, cols, rows }
     }
 

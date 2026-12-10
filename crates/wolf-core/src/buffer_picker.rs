@@ -31,7 +31,7 @@ use crate::pane_status::NO_NAME;
 use crate::rank::rank_matches;
 
 /// One open buffer as queried from Neovim (`getbufinfo({'buflisted': 1})`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct BufInfo {
     /// The Neovim buffer handle.
     pub bufnr: i64,

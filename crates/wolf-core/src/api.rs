@@ -1,9 +1,10 @@
-//! The front-end-facing surface of `wolf-core`.
+//! The in-process core, [`WolfCore`], which satisfies [`CoreApi`].
 //!
 //! [`WolfCore`] owns the tokio runtime, the captive Neovim process, and the
 //! shared render-state snapshot. Its API is intentionally FFI-shaped (plain
 //! structs, handles, a single wake callback) so the same surface serves both the
-//! GTK front-end (direct crate) and the macOS front-end (via swift-bridge later).
+//! GTK front-end (direct crate) and the macOS front-end (through swift-bridge), and a
+//! [`SessionClient`](crate::SessionClient) serves it through a session server.
 //!
 //! Output is a snapshot the front-end reads on its UI thread after a wake; input
 //! is plain calls that core hands to the tokio side to issue RPC. There is one
@@ -21,14 +22,17 @@ use parking_lot::{Mutex, RwLock};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{self, UnboundedSender};
 
+use crate::app_state::{Sidebar, Tab, TabContent};
+use crate::app_state_store::AppStateStore;
 use crate::buffer_picker::BufInfo;
 use crate::command::Command;
 use crate::command_mru::CommandMru;
+use crate::core_api::CoreApi;
 use crate::db::Table;
 use crate::files::{self, FileSearch, FileSearchState};
 use crate::highlight_cache::HighlightCache;
 use crate::ids::TabId;
-use crate::input::{InputEvent, MouseEvent, ScrollEvent};
+use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::{self, Liveness};
 use crate::markdown::PreviewTheme;
@@ -36,7 +40,8 @@ use crate::mru::{FileEntry, MruStore};
 use crate::nav_history::{HistoryStep, MenuRow, MAX_MENU_ROWS};
 use crate::nvim::{self, DurableDirs, NvimConfig, NvimError, NvimProcess};
 use crate::open_channel::{OpenWait, WaitRegistry};
-use crate::pane_model::{PaneLayout, PaneModel};
+use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneModel, PaneOp};
+use crate::pane_status::PaneStatus;
 use crate::preview::asset::{
     asset_mime, asset_path_for, asset_root, resolve_asset, PreviewAsset, PREVIEW_ASSET_MAX_BYTES,
 };
@@ -48,6 +53,7 @@ use crate::redraw::{Effects, RedrawHandler};
 use crate::render::{OwnedSnapshotReadGuard, PreviewBody, SharedSnapshot, Snapshot, TabFiles};
 use crate::restart_budget::RestartBudget;
 use crate::search::{self, SearchOptions, SearchSession, SearchState};
+use crate::session::SessionError;
 use crate::shared::{
     CommandQueue, IntentLog, IntentQueue, NavHistoryCell, SharedFocusLedger, TrackedCwd, WakeFn,
 };
@@ -118,6 +124,9 @@ pub enum CoreError {
     /// An error from the captive Neovim layer.
     #[error(transparent)]
     Nvim(#[from] NvimError),
+    /// An error of a session server or its connection.
+    #[error(transparent)]
+    Session(#[from] SessionError),
 }
 
 /// A read guard over the current render-state [`Snapshot`].
@@ -127,6 +136,13 @@ pub enum CoreError {
 /// lock, so its lifetime is independent of the [`WolfCore`] it came from.
 pub struct SnapshotReadGuard {
     guard: OwnedSnapshotReadGuard,
+}
+
+impl SnapshotReadGuard {
+    /// A guard over the snapshot `guard` reads.
+    pub(crate) fn new(guard: OwnedSnapshotReadGuard) -> Self {
+        Self { guard }
+    }
 }
 
 impl std::ops::Deref for SnapshotReadGuard {
@@ -143,7 +159,7 @@ impl std::ops::Deref for SnapshotReadGuard {
 /// `cursor.line` is 1-based, `cursor.col` is a 0-based byte column, and `top_line`
 /// is 1-based: the units of a saved edit pane's `cursor` and `top_line`
 /// (`specs/application-state.md#pane`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WindowCursor {
     /// The cursor position.
     pub cursor: crate::app_state::Cursor,
@@ -152,7 +168,7 @@ pub struct WindowCursor {
 }
 
 /// What the tab's Neovim answers [`WolfCore::request_close_tab`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CloseTabAnswer {
     /// The request failed, timed out or got no boolean back: the neutral fallback, on
     /// which the front-end closes the tab unchecked, since a wedged tab must stay
@@ -170,7 +186,7 @@ pub enum CloseTabAnswer {
 
 /// What the tab's Neovim answers [`WolfCore::request_unsaved`], Close Window's and
 /// Quit's silent ask.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UnsavedAnswer {
     /// The request failed, timed out or got no boolean back. The front-ends count the tab
     /// as clean, since a wedged tab must never keep its window or the app open.
@@ -335,7 +351,7 @@ pub struct WolfCore {
 /// there is no home directory. Home is immutable for the process lifetime, so the
 /// result (including the `realpath` syscall) is cached in a `OnceLock` rather than
 /// recomputed on every per-pane repaint.
-fn canonical_home() -> Option<&'static Path> {
+pub(crate) fn canonical_home() -> Option<&'static Path> {
     static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
     HOME.get_or_init(|| dirs::home_dir().map(|h| std::fs::canonicalize(&h).unwrap_or(h)))
         .as_deref()
@@ -416,7 +432,7 @@ fn raise_descriptor_limit() {
 /// `MruStore`, `RecentDirs` and `CommandMru` on one `wolf.sqlite` connection, or disabled
 /// stores when [`state_dir`] cannot be resolved.
 /// See notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores
-fn open_stores() -> (MruStore, RecentDirs, CommandMru) {
+pub(crate) fn open_stores() -> (MruStore, RecentDirs, CommandMru) {
     let Some(dir) = state_dir() else {
         return (
             MruStore::disabled(),
@@ -633,6 +649,31 @@ impl WolfCore {
         })
     }
 
+    /// The redraw handler's fold, which a session server takes for an attach.
+    pub(crate) fn fold(&self) -> Arc<tokio::sync::Mutex<crate::redraw::RedrawFold>> {
+        self.handler.fold().clone()
+    }
+
+    /// A handle to the published snapshot.
+    pub(crate) fn snapshot_handle(&self) -> SharedSnapshot {
+        self.snapshot.clone_handle()
+    }
+
+    /// The terminal registry.
+    pub(crate) fn terminal_registry(&self) -> Arc<TerminalRegistry> {
+        self.terminals.clone()
+    }
+
+    /// The cell holding Neovim's tracked working directory.
+    pub(crate) fn tracked_cwd_cell(&self) -> TrackedCwd {
+        self.tracked_cwd.clone()
+    }
+
+    /// A copy of every pane's navigation history.
+    pub(crate) fn nav_history_copy(&self) -> crate::nav_history::NavHistory {
+        self.nav_history.lock().clone()
+    }
+
     /// Reads the current render-state snapshot (for painting on the UI thread).
     #[must_use]
     pub fn read_snapshot(&self) -> SnapshotReadGuard {
@@ -761,25 +802,15 @@ impl WolfCore {
     /// Copies the current visual-mode selection to text, or `None` if there is
     /// nothing to copy.
     ///
-    /// Blocks briefly on the captive nvim to yank the selection (see
-    /// [`crate::nvim::NvimProcess::yank_visual_selection`]) via
-    /// [`block_on_queued`](Self::block_on_queued), so the yank waits behind input queued before it and
-    /// takes the selection the last key made, bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) ([`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`). An RPC error, a [`NvimError::Timeout`] on a wedged
-    /// nvim, a `None` result (not in visual mode), or an empty selection all map
-    /// to `None`, so the front-end only writes real text to the clipboard.
+    /// Yanks the selection (see [`crate::nvim::NvimProcess::yank_visual_selection`]) as a
+    /// [`query`](Self::query), so the yank takes the selection the last key made. Its fallback, a
+    /// `None` result (not in visual mode) and an empty selection all map to `None`, so the
+    /// front-end only writes real text to the clipboard.
     #[must_use]
     pub fn copy_visual_selection(&self) -> Option<String> {
         let nvim = self.nvim.borrow();
-        match self.block_on_queued("yank_visual_selection", nvim.yank_visual_selection()) {
-            Ok(Some(text)) if !text.is_empty() => Some(text),
-            Ok(_) => None,
-            Err(e) => {
-                tracing::warn!("copy_visual_selection failed: {e}");
-                None
-            }
-        }
+        self.query("yank_visual_selection", None, nvim.yank_visual_selection())
+            .filter(|text| !text.is_empty())
     }
 
     /// Pastes `text` into the active document (fire-and-forget via
@@ -802,21 +833,12 @@ impl WolfCore {
     /// Reads the captive nvim's global `ignorecase` option (a one-shot seed for
     /// the sidebar search panel's "case sensitive" toggle).
     ///
-    /// Blocks briefly on the captive nvim via [`block_on_queued`](Self::block_on_queued),
-    /// behind input queued before it, such as a typed `:set ic`, bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout). An RPC error or a
-    /// [`NvimError::Timeout`] on a wedged nvim degrades to `false`, so the toggle
-    /// simply defaults to case-sensitive rather than hanging.
+    /// A [`query`](Self::query), so it reads the option after input queued before it, such as a
+    /// typed `:set ic`. Its fallback is `false`, so the toggle defaults to case-sensitive.
     #[must_use]
     pub fn ignorecase(&self) -> bool {
         let nvim = self.nvim.borrow();
-        match self.block_on_queued("ignorecase", nvim.ignorecase()) {
-            Ok(value) => value,
-            Err(e) => {
-                tracing::warn!("ignorecase query failed: {e}");
-                false
-            }
-        }
+        self.query("ignorecase", false, nvim.ignorecase())
     }
 
     /// Sets the global `background` option (fire-and-forget via
@@ -832,24 +854,14 @@ impl WolfCore {
 
     /// Snapshots the captive nvim's listed buffers (for seeding the buffer picker).
     ///
-    /// Blocks briefly on the captive nvim to query `getbufinfo({'buflisted': 1})`
-    /// (see [`crate::nvim::NvimProcess::list_buffers`]) via
-    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it, such as an
-    /// [`Open`](InputEvent::Open), bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) ([`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`). An RPC error (including a [`NvimError::Timeout`] on a
-    /// wedged nvim) is logged and yields an empty list (the picker just shows no
-    /// candidates rather than failing).
+    /// Queries `getbufinfo({'buflisted': 1})` (see [`crate::nvim::NvimProcess::list_buffers`]) as
+    /// a [`query`](Self::query), so it lists what input queued before it, such as an
+    /// [`Open`](InputEvent::Open), did. Its fallback is an empty list: the picker shows no
+    /// candidates rather than failing.
     #[must_use]
     pub fn list_buffers(&self) -> Vec<BufInfo> {
         let nvim = self.nvim.borrow();
-        match self.block_on_queued("list_buffers", nvim.list_buffers()) {
-            Ok(buffers) => buffers,
-            Err(e) => {
-                tracing::warn!("list_buffers failed: {e}");
-                Vec::new()
-            }
-        }
+        self.query("list_buffers", Vec::new(), nvim.list_buffers())
     }
 
     /// The body core last pushed for the Markdown SOURCE buffer `source_bufnr`, or `None`
@@ -890,46 +902,22 @@ impl WolfCore {
     /// file on the caller's thread and reaches no Neovim.
     #[must_use]
     pub fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset> {
-        let source = {
-            let snap = self.snapshot.read();
-            snap.previews.get(&win)?.source_path.clone()
-        };
-        let root = asset_root(&source)?;
-        let path = asset_path_for(uri)?;
-        let request = path.strip_prefix(&root).ok()?;
-        let file = resolve_asset(&root, request)?;
-        let mime = asset_mime(&file)?;
-        let len = std::fs::metadata(&file).ok()?.len();
-        if len > PREVIEW_ASSET_MAX_BYTES {
-            return None;
-        }
-        let bytes = std::fs::read(&file).ok()?;
-        Some(PreviewAsset { mime, bytes })
+        let source = preview_source(&self.snapshot.read(), win)?;
+        preview_asset_of(&source, uri)
     }
 
     /// Previews the active source buffer in place — the active pane becomes the
     /// preview pane — and returns the preview scratch buffer's number (`0` on error
     /// or when the active buffer is not Markdown).
     ///
-    /// Blocks briefly on the captive nvim via
-    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_open_preview` helper (see
-    /// [`crate::nvim::NvimProcess::open_preview`]). The bind never creates a pane;
-    /// the front-end learns the source↔preview mapping on the next wake (via the
-    /// `wolf_windows` notification), so no synchronous window handle is needed. An
-    /// RPC error (including a [`NvimError::Timeout`] on a wedged nvim) is logged
-    /// and returns `0`.
+    /// Runs the `wolf_open_preview` helper (see [`crate::nvim::NvimProcess::open_preview`]) as a
+    /// [`query`](Self::query) whose fallback is `0`. The bind never creates a pane; the
+    /// front-end learns the source↔preview mapping on the next wake (via the `wolf_windows`
+    /// notification), so no synchronous window handle is needed.
     #[must_use]
     pub fn open_preview(&self) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_queued("open_preview", nvim.open_preview()) {
-            Ok(bufnr) => bufnr,
-            Err(e) => {
-                tracing::warn!("open_preview() failed: {e}");
-                0
-            }
-        }
+        self.query("open_preview", 0, nvim.open_preview())
     }
 
     /// Asks the tab's Neovim whether Close Tab may close it, running `:qa`'s check
@@ -1009,40 +997,25 @@ impl WolfCore {
     /// the active pane becomes an edit pane — and returns the source buffer's
     /// number (`0` on error or when the active buffer is not a preview pane).
     ///
-    /// Blocks briefly on the captive nvim via
-    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_edit_source` helper (see
-    /// [`crate::nvim::NvimProcess::edit_source`]). The bind never creates a pane;
-    /// the front-end learns the updated snapshot on the next wake (via the
-    /// `wolf_windows` / `wolf_current_file` notifications), so no synchronous
-    /// window handle is needed. An RPC error (including a [`NvimError::Timeout`] on
-    /// a wedged nvim) is logged and returns `0`.
+    /// Runs the `wolf_edit_source` helper (see [`crate::nvim::NvimProcess::edit_source`]) as a
+    /// [`query`](Self::query) whose fallback is `0`. The bind never creates a pane; the
+    /// front-end learns the updated snapshot on the next wake (via the `wolf_windows` /
+    /// `wolf_current_file` notifications), so no synchronous window handle is needed.
     #[must_use]
     pub fn edit_source(&self) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_queued("edit_source", nvim.edit_source()) {
-            Ok(bufnr) => bufnr,
-            Err(e) => {
-                tracing::warn!("edit_source() failed: {e}");
-                0
-            }
-        }
+        self.query("edit_source", 0, nvim.edit_source())
     }
 
     /// Repoints the preview window `win` at the Markdown file at absolute `path`
     /// (a linked file the user clicked in the preview), replacing that pane's preview
     /// with the linked file's, and returns the linked file's SOURCE bufnr.
     ///
-    /// Blocks briefly on the captive nvim via
-    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_preview_file` helper (see
-    /// [`crate::nvim::NvimProcess::preview_file`]).
-    /// `path` is ABSOLUTE — resolved by the front-end from WebKit's `file://` URL;
-    /// no relative resolution happens here. Returns the linked file's source bufnr
-    /// (`> 0`) on success; `0` when `path` is empty, unreadable, or not Markdown, or
-    /// on RPC error (including a [`NvimError::Timeout`] on a wedged nvim, logged).
+    /// Runs the `wolf_preview_file` helper (see [`crate::nvim::NvimProcess::preview_file`]) as a
+    /// [`query`](Self::query) whose fallback is `0`. `path` is ABSOLUTE — resolved by the
+    /// front-end from WebKit's `file://` URL; no relative resolution happens here. Returns the
+    /// linked file's source bufnr (`> 0`) on success; `0` when `path` is empty, unreadable, or
+    /// not Markdown, or on the fallback.
     ///
     /// `0` means CORE DECLINED and carries no instruction about what to do next: it
     /// does not distinguish a missing file from a readable non-Markdown one, so a
@@ -1053,38 +1026,21 @@ impl WolfCore {
     #[must_use]
     pub fn preview_file(&self, win: i64, path: &str) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_queued("preview_file", nvim.preview_file(win, path)) {
-            Ok(bufnr) => bufnr,
-            Err(e) => {
-                tracing::warn!("preview_file({win}, {path}) failed: {e}");
-                0
-            }
-        }
+        self.query("preview_file", 0, nvim.preview_file(win, path))
     }
 
     /// Previews the already-open buffer `bufnr` in window `win` (`0` = the current
     /// window), replacing that pane's buffer with the source's preview scratch, and
     /// returns the source bufnr — the preview-mode buffer-picker activation path.
     ///
-    /// Blocks briefly on the captive nvim via
-    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_preview_buffer` helper (see
-    /// [`crate::nvim::NvimProcess::preview_buffer`]). Returns the source bufnr
-    /// (`> 0`) on success; `0` when `bufnr` is invalid, unnamed, or not Markdown,
-    /// or on RPC error (including a [`NvimError::Timeout`] on a wedged nvim,
-    /// logged). The front-end falls back to a plain buffer switch on `0` (the pane
-    /// converts to edit mode).
+    /// Runs the `wolf_preview_buffer` helper (see [`crate::nvim::NvimProcess::preview_buffer`])
+    /// as a [`query`](Self::query) whose fallback is `0`. Returns the source bufnr (`> 0`) on
+    /// success; `0` when `bufnr` is invalid, unnamed, or not Markdown, or on the fallback. The
+    /// front-end falls back to a plain buffer switch on `0` (the pane converts to edit mode).
     #[must_use]
     pub fn preview_buffer(&self, win: i64, bufnr: i64) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_queued("preview_buffer", nvim.preview_buffer(win, bufnr)) {
-            Ok(source) => source,
-            Err(e) => {
-                tracing::warn!("preview_buffer({win}, {bufnr}) failed: {e}");
-                0
-            }
-        }
+        self.query("preview_buffer", 0, nvim.preview_buffer(win, bufnr))
     }
 
     /// Previews the active pane's Markdown file in ANOTHER pane — binding the
@@ -1092,25 +1048,15 @@ impl WolfCore {
     /// splitting a new pane to the right — and returns the SOURCE bufnr (`0` on
     /// error or when the active buffer is not Markdown).
     ///
-    /// Blocks briefly on the captive nvim via
-    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_preview_in_other` helper (see
-    /// [`crate::nvim::NvimProcess::preview_in_other`]). The helper gates before
-    /// any split, so a rejected call never changes the layout; a split surfaces
-    /// as an ordinary vertical Split layout intent on the next wake. Focus stays
-    /// in the source-editing pane. An RPC error (including a
-    /// [`NvimError::Timeout`] on a wedged nvim) is logged and returns `0`.
+    /// Runs the `wolf_preview_in_other` helper (see
+    /// [`crate::nvim::NvimProcess::preview_in_other`]) as a [`query`](Self::query) whose
+    /// fallback is `0`. The helper gates before any split, so a rejected call never changes the
+    /// layout; a split surfaces as an ordinary vertical Split layout intent on the next wake.
+    /// Focus stays in the source-editing pane.
     #[must_use]
     pub fn preview_in_other(&self, target_win: i64) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_queued("preview_in_other", nvim.preview_in_other(target_win)) {
-            Ok(bufnr) => bufnr,
-            Err(e) => {
-                tracing::warn!("preview_in_other({target_win}) failed: {e}");
-                0
-            }
-        }
+        self.query("preview_in_other", 0, nvim.preview_in_other(target_win))
     }
 
     /// Edits the active preview pane's SOURCE file in ANOTHER pane — binding the
@@ -1119,24 +1065,13 @@ impl WolfCore {
     /// original) — and returns the bufnr bound into that pane (`0` on error or
     /// when the active pane is not a preview).
     ///
-    /// Blocks briefly on the captive nvim via
-    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_edit_in_other` helper (see
-    /// [`crate::nvim::NvimProcess::edit_in_other`]). The helper gates before any
-    /// split and FOCUSES the pane now editing the source. An RPC error
-    /// (including a [`NvimError::Timeout`] on a wedged nvim) is logged and
-    /// returns `0`.
+    /// Runs the `wolf_edit_in_other` helper (see [`crate::nvim::NvimProcess::edit_in_other`])
+    /// as a [`query`](Self::query) whose fallback is `0`. The helper gates before any split and
+    /// FOCUSES the pane now editing the source.
     #[must_use]
     pub fn edit_in_other(&self, target_win: i64) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_queued("edit_in_other", nvim.edit_in_other(target_win)) {
-            Ok(bufnr) => bufnr,
-            Err(e) => {
-                tracing::warn!("edit_in_other({target_win}) failed: {e}");
-                0
-            }
-        }
+        self.query("edit_in_other", 0, nvim.edit_in_other(target_win))
     }
 
     /// Splits the whole tab vertically, `path` in a new editor window on the left and
@@ -1145,22 +1080,14 @@ impl WolfCore {
     /// `specs/cli-and-file-open.md#52-choosing-the-pane`. A missing `path` opens as a new
     /// buffer for it.
     ///
-    /// Blocks briefly on the captive nvim through [`block_on_queued`](Self::block_on_queued), behind
-    /// input queued before it. No
-    /// [`LayoutIntent::Split`] is emitted, so core's pane model binds the window it is handed.
-    /// An RPC error, a timeout included, is logged and returns `0`. A split Neovim refuses
-    /// returns `0` too, its error shown as a toast.
+    /// A [`query`](Self::query) whose fallback is `0`. No [`LayoutIntent::Split`] is emitted, so
+    /// core's pane model binds the window it is handed. A split Neovim refuses returns `0` too,
+    /// its error shown as a toast.
     #[must_use]
     pub fn open_split_left(&self, path: &Path) -> i64 {
         let nvim = self.nvim.borrow();
         let text = path.to_string_lossy();
-        match self.block_on_queued("open_split_left", nvim.open_split_left(&text)) {
-            Ok(win) => win,
-            Err(e) => {
-                tracing::warn!("open_split_left({}) failed: {e}", path.display());
-                0
-            }
-        }
+        self.query("open_split_left", 0, nvim.open_split_left(&text))
     }
 
     /// Whether pane `win` has an older entry to go Back to.
@@ -1368,18 +1295,7 @@ impl WolfCore {
     /// Neovim, and it lags Neovim by a flush.
     #[must_use]
     pub fn window_cursor(&self, win: i64) -> Option<WindowCursor> {
-        if win <= 0 {
-            return None;
-        }
-        let snap = self.snapshot.read();
-        let viewport = snap.windows.values().find(|info| info.win == win)?.viewport;
-        Some(WindowCursor {
-            cursor: crate::app_state::Cursor {
-                line: u32::try_from(viewport.curline + 1).ok()?,
-                col: u32::try_from(viewport.curcol).ok()?,
-            },
-            top_line: u32::try_from(viewport.topline + 1).ok()?,
-        })
+        window_cursor_in(&self.snapshot.read(), win)
     }
 
     /// Switches window `win` to buffer `bufnr` (fire-and-forget via
@@ -1633,33 +1549,13 @@ impl WolfCore {
     /// already canonical; the home directory is canonicalized here (falling back to
     /// the raw path) so `strip_prefix` lines up with the canonical buffer path.
     #[must_use]
-    pub fn pane_status(&self, grid: u64) -> crate::pane_status::PaneStatus {
-        let (buf, terminal): (String, Option<TerminalId>) = {
-            let snap = self.read_snapshot();
-            let win = snap.windows.get(&grid).map(|w| w.win);
-            let buf = win
-                .and_then(|win| snap.buffers.get(&win))
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let terminal = win
-                .and_then(|win| snap.win_buffers.get(&win))
-                .and_then(|b| b.terminal);
-            (buf, terminal)
-            // Read guard drops here, before `live_cwd()` takes its own lock.
-        };
+    pub fn pane_status(&self, grid: u64) -> PaneStatus {
+        // The read guard drops before `live_cwd()` takes its own lock.
+        let (buf, terminal) = pane_buffer(&self.read_snapshot(), grid);
         if let Some(id) = terminal {
-            return crate::pane_status::PaneStatus {
-                filename: self
-                    .terminals
-                    .shell_name(id)
-                    .unwrap_or_else(|| crate::pane_status::NO_NAME.to_owned()),
-                display_path: String::new(),
-                abs_path: String::new(),
-            };
+            return terminal_pane_status(self.terminals.shell_name(id));
         }
-
-        let cwd = self.live_cwd();
-        crate::pane_status::pane_status(&buf, cwd.as_deref(), canonical_home())
+        file_pane_status(&buf, self.live_cwd().as_deref())
     }
 
     /// Formats `abs_path` into the cwd/home-relative display path shown on a
@@ -1671,8 +1567,7 @@ impl WolfCore {
     /// `abs_path` yields an empty display path.
     #[must_use]
     pub fn display_path(&self, abs_path: &str) -> String {
-        crate::pane_status::pane_status(abs_path, self.live_cwd().as_deref(), canonical_home())
-            .display_path
+        file_pane_status(abs_path, self.live_cwd().as_deref()).display_path
     }
 
     /// Starts a streaming file search rooted at the captive Neovim's live working
@@ -1719,44 +1614,13 @@ impl WolfCore {
     #[must_use]
     pub fn start_file_search(&self, wake: WakeFn) -> FileSearch {
         let root = self.resolve_search_root();
-
-        let seed = self.mru.recent(&root);
-        tracing::debug!(root = %root.display(), seed = seed.len(), "starting file search");
-        let state = Arc::new(RwLock::new(FileSearchState::seeded(seed)));
-        let cancel = Arc::new(AtomicBool::new(false));
-
-        // Read the caps and `WOLF_FS_WATCH` on the calling thread so tests setting them see them,
-        // then prune pathological home subtrees such as `~/Library` from a fallback $HOME walk.
-        let mut bounds = files::SearchBounds::from_env();
-        let watch = files::fs_watch_from_env();
-        if let Some(home) = canonical_home() {
-            bounds.skip_dirs.insert(home.join("Library"));
-            bounds.skip_dirs.insert(home.join(".Trash"));
-            bounds.skip_dirs.insert(home.join(".cache"));
-        }
-
-        // Register before the traversal spawns so no `wolf_fs_changed` slips between walk and
-        // registration; dropping the `FileSearch` sets `cancel`, which prunes the entry.
-        self.search_registry.register(files::SessionEntry::new(
-            state.clone(),
-            cancel.clone(),
-            root.clone(),
-            bounds.clone(),
-            wake.clone(),
-            self.mru.clone(),
-            watch,
-        ));
-
-        files::spawn_traversal(
+        start_file_search_in(
             root,
-            state.clone(),
-            cancel.clone(),
+            &self.mru,
+            &self.search_registry,
+            self.runtime.handle(),
             wake,
-            self.runtime.handle().clone(),
-            bounds,
-        );
-
-        FileSearch::from_parts(state, cancel)
+        )
     }
 
     /// Starts a streaming, ripgrep-backed CONTENT search under the current search
@@ -1778,40 +1642,12 @@ impl WolfCore {
     /// as the [`crate::search`] module docs say.
     #[must_use]
     pub fn start_search(&self, opts: SearchOptions, wake: WakeFn) -> SearchSession {
-        let rg_bin = std::env::var("WOLF_RG_BIN")
-            .ok()
-            .filter(|v| !v.trim().is_empty());
-        let Some(rg_bin) = rg_bin else {
-            tracing::warn!("WOLF_RG_BIN unset; content search unavailable");
-            let handles = search::SearchHandles {
-                state: Arc::new(RwLock::new(SearchState::errored(
-                    "WOLF_RG_BIN unset".to_string(),
-                ))),
-                cancel: Arc::new(AtomicBool::new(false)),
-                child: Arc::new(Mutex::new(None)),
-            };
-            wake();
-            return SearchSession::from_parts(handles);
-        };
-
-        let root = self.resolve_search_root();
-        tracing::debug!(root = %root.display(), query = %opts.query, "starting content search");
-        let handles = search::SearchHandles {
-            state: Arc::new(RwLock::new(SearchState::new())),
-            cancel: Arc::new(AtomicBool::new(false)),
-            child: Arc::new(Mutex::new(None)),
-        };
-
-        search::spawn_search(
-            root,
+        start_search_in(
+            || self.resolve_search_root(),
             opts,
-            PathBuf::from(rg_bin),
-            &handles,
+            self.runtime.handle(),
             wake,
-            self.runtime.handle().clone(),
-        );
-
-        SearchSession::from_parts(handles)
+        )
     }
 
     /// Requests a grid resize. The authoritative size arrives via `grid_resize`.
@@ -2359,6 +2195,25 @@ impl WolfCore {
         result
     }
 
+    /// Runs the blocking query `what`, `fut`, through [`block_on_queued`](Self::block_on_queued),
+    /// and answers `fallback`, logged, on any error.
+    ///
+    /// Blocks briefly on the captive nvim, behind input queued before it, bounded by
+    /// [`rpc_timeout`](Self::rpc_timeout) ([`RPC_TIMEOUT_DEFAULT`], `WOLF_RPC_TIMEOUT_MS`). An
+    /// RPC error, a [`NvimError::Timeout`] on a wedged nvim and a Neovim waiting on the user
+    /// ([`NvimError::WaitingOnUser`]) all answer `fallback`, so the caller gets a bounded stall
+    /// and a neutral answer rather than a hang.
+    fn query<F, T>(&self, what: &'static str, fallback: T, fut: F) -> T
+    where
+        F: std::future::Future<Output = Result<T, NvimError>> + Send + 'static,
+        T: Send + 'static,
+    {
+        self.block_on_queued(what, fut).unwrap_or_else(|e| {
+            tracing::warn!("{what} failed: {e}");
+            fallback
+        })
+    }
+
     /// Runs `fut` as [`block_on_rpc`](Self::block_on_rpc) does, but only once the input pump has
     /// applied every input queued before the call, so the query sees what that input did.
     ///
@@ -2409,6 +2264,298 @@ impl WolfCore {
                 Err(e)
             }
         }
+    }
+}
+
+/// [`WolfCore::start_file_search`]'s search, rooted at `root`, seeded from `mru`, registered in
+/// `registry` and walked on `runtime`, for an in-process core and a session client alike.
+pub(crate) fn start_file_search_in(
+    root: PathBuf,
+    mru: &MruStore,
+    registry: &Arc<files::SearchRegistry>,
+    runtime: &tokio::runtime::Handle,
+    wake: WakeFn,
+) -> FileSearch {
+    let seed = mru.recent(&root);
+    tracing::debug!(root = %root.display(), seed = seed.len(), "starting file search");
+    let state = Arc::new(RwLock::new(FileSearchState::seeded(seed)));
+    let cancel = Arc::new(AtomicBool::new(false));
+
+    // Read the caps and `WOLF_FS_WATCH` on the calling thread so tests setting them see them,
+    // then prune pathological home subtrees such as `~/Library` from a fallback $HOME walk.
+    let mut bounds = files::SearchBounds::from_env();
+    let watch = files::fs_watch_from_env();
+    if let Some(home) = canonical_home() {
+        bounds.skip_dirs.insert(home.join("Library"));
+        bounds.skip_dirs.insert(home.join(".Trash"));
+        bounds.skip_dirs.insert(home.join(".cache"));
+    }
+
+    // Register before the traversal spawns so no `wolf_fs_changed` slips between walk and
+    // registration; dropping the `FileSearch` sets `cancel`, which prunes the entry.
+    registry.register(files::SessionEntry::new(
+        state.clone(),
+        cancel.clone(),
+        root.clone(),
+        bounds.clone(),
+        wake.clone(),
+        mru.clone(),
+        watch,
+    ));
+
+    files::spawn_traversal(
+        root,
+        state.clone(),
+        cancel.clone(),
+        wake,
+        runtime.clone(),
+        bounds,
+    );
+
+    FileSearch::from_parts(state, cancel)
+}
+
+/// [`WolfCore::start_search`]'s search, under the root `root` resolves once `WOLF_RG_BIN` is
+/// found, run on `runtime`, for an in-process core and a session client alike.
+pub(crate) fn start_search_in(
+    root: impl FnOnce() -> PathBuf,
+    opts: SearchOptions,
+    runtime: &tokio::runtime::Handle,
+    wake: WakeFn,
+) -> SearchSession {
+    let rg_bin = std::env::var("WOLF_RG_BIN")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let Some(rg_bin) = rg_bin else {
+        tracing::warn!("WOLF_RG_BIN unset; content search unavailable");
+        let handles = search::SearchHandles {
+            state: Arc::new(RwLock::new(SearchState::errored(
+                "WOLF_RG_BIN unset".to_string(),
+            ))),
+            cancel: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(None)),
+        };
+        wake();
+        return SearchSession::from_parts(handles);
+    };
+
+    let root = root();
+    tracing::debug!(root = %root.display(), query = %opts.query, "starting content search");
+    let handles = search::SearchHandles {
+        state: Arc::new(RwLock::new(SearchState::new())),
+        cancel: Arc::new(AtomicBool::new(false)),
+        child: Arc::new(Mutex::new(None)),
+    };
+
+    search::spawn_search(
+        root,
+        opts,
+        PathBuf::from(rg_bin),
+        &handles,
+        wake,
+        runtime.clone(),
+    );
+
+    SearchSession::from_parts(handles)
+}
+
+/// The source path of the preview window `win` shows in `snap`.
+pub(crate) fn preview_source(snap: &Snapshot, win: i64) -> Option<PathBuf> {
+    snap.previews.get(&win).map(|p| p.source_path.clone())
+}
+
+/// [`WolfCore::preview_asset`]'s image `uri` for a preview of `source`, read on the caller's
+/// thread.
+pub(crate) fn preview_asset_of(source: &Path, uri: &str) -> Option<PreviewAsset> {
+    let root = asset_root(source)?;
+    let path = asset_path_for(uri)?;
+    let request = path.strip_prefix(&root).ok()?;
+    let file = resolve_asset(&root, request)?;
+    let mime = asset_mime(&file)?;
+    let len = std::fs::metadata(&file).ok()?.len();
+    if len > PREVIEW_ASSET_MAX_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&file).ok()?;
+    Some(PreviewAsset { mime, bytes })
+}
+
+/// [`WolfCore::window_cursor`] of window `win`, read from `snap`.
+pub(crate) fn window_cursor_in(snap: &Snapshot, win: i64) -> Option<WindowCursor> {
+    if win <= 0 {
+        return None;
+    }
+    let viewport = snap.windows.values().find(|info| info.win == win)?.viewport;
+    Some(WindowCursor {
+        cursor: crate::app_state::Cursor {
+            line: u32::try_from(viewport.curline + 1).ok()?,
+            col: u32::try_from(viewport.curcol).ok()?,
+        },
+        top_line: u32::try_from(viewport.topline + 1).ok()?,
+    })
+}
+
+/// The buffer path, empty for none, and the terminal of the window drawing into `grid`, as
+/// [`WolfCore::pane_status`] joins them in `snap`.
+pub(crate) fn pane_buffer(snap: &Snapshot, grid: u64) -> (String, Option<TerminalId>) {
+    let win = snap.windows.get(&grid).map(|w| w.win);
+    let buf = win
+        .and_then(|win| snap.buffers.get(&win))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let terminal = win
+        .and_then(|win| snap.win_buffers.get(&win))
+        .and_then(|b| b.terminal);
+    (buf, terminal)
+}
+
+/// A terminal pane's status: its program's name `shell`, else
+/// [`NO_NAME`](crate::pane_status::NO_NAME), and empty paths.
+pub(crate) fn terminal_pane_status(shell: Option<String>) -> PaneStatus {
+    PaneStatus {
+        filename: shell.unwrap_or_else(|| crate::pane_status::NO_NAME.to_owned()),
+        display_path: String::new(),
+        abs_path: String::new(),
+    }
+}
+
+/// The status of a pane showing `buf`, relative to `cwd` and the user's home directory.
+pub(crate) fn file_pane_status(buf: &str, cwd: Option<&Path>) -> PaneStatus {
+    crate::pane_status::pane_status(buf, cwd, canonical_home())
+}
+
+/// Implements each listed [`CoreApi`] method by calling the inherent method of its name.
+macro_rules! forward_to_inherent {
+    ($(fn $name:ident(&self $(, $arg:ident: $ty:ty)*) $(-> $ret:ty)?;)*) => {
+        $(
+            fn $name(&self $(, $arg: $ty)*) $(-> $ret)? {
+                WolfCore::$name(self $(, $arg)*)
+            }
+        )*
+    };
+}
+
+impl CoreApi for WolfCore {
+    forward_to_inherent! {
+        fn read_snapshot(&self) -> SnapshotReadGuard;
+        fn send_input(&self, event: InputEvent);
+        fn send_input_pinned(&self, generation: u64, event: InputEvent);
+        fn restart_generation(&self) -> u64;
+        fn wait_on(&self, path: &Path, wait: OpenWait);
+        fn echo_error(&self, message: &str);
+        fn copy_visual_selection(&self) -> Option<String>;
+        fn paste(&self, text: String);
+        fn open_at(&self, path: PathBuf, line: u64, col: u64);
+        fn ignorecase(&self) -> bool;
+        fn set_background(&self, dark: bool);
+        fn list_buffers(&self) -> Vec<BufInfo>;
+        fn preview_body(&self, source_bufnr: i64) -> Option<PreviewBody>;
+        fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String;
+        fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset>;
+        fn open_preview(&self) -> i64;
+        fn request_close_tab(&self) -> CloseTabAnswer;
+        fn request_unsaved(&self) -> UnsavedAnswer;
+        fn show_unsaved(&self) -> bool;
+        fn edit_source(&self) -> i64;
+        fn preview_file(&self, win: i64, path: &str) -> i64;
+        fn preview_buffer(&self, win: i64, bufnr: i64) -> i64;
+        fn preview_in_other(&self, target_win: i64) -> i64;
+        fn edit_in_other(&self, target_win: i64) -> i64;
+        fn open_split_left(&self, path: &Path) -> i64;
+        fn history_can_back(&self, win: i64) -> bool;
+        fn history_can_forward(&self, win: i64) -> bool;
+        fn history_back(&self, win: i64);
+        fn history_forward(&self, win: i64);
+        fn history_jump(&self, win: i64, index: usize);
+        fn history_entries(&self, win: i64) -> Vec<MenuRow>;
+        fn history_preview_scroll(&self, win: i64, source: &Path) -> Option<f64>;
+        fn is_markdown_active(&self) -> bool;
+        fn is_preview_active(&self) -> bool;
+        fn is_full_width_active(&self) -> bool;
+        fn full_width_for_win(&self, win: i64) -> bool;
+        fn rebuild_layout(&self, spec_json: &str) -> Vec<i64>;
+        fn window_cursor(&self, win: i64) -> Option<WindowCursor>;
+        fn switch_buffer(&self, win: i64, bufnr: i64);
+        fn toggle_terminal(&self) -> bool;
+        fn drawer_terminal(&self) -> Option<TerminalId>;
+        fn split_pane(&self, orientation: SplitOrientation);
+        fn toggle_full_width(&self);
+        fn drain_intents(&self) -> Vec<LayoutIntent>;
+        fn has_pending_intents(&self) -> bool;
+        fn drain_commands(&self) -> Vec<Command>;
+        fn focus_win(&self, win: i64);
+        fn set_window_cursor(&self, win: i64, view: WindowCursor);
+        fn set_ui_focus(&self, gained: bool);
+        fn send_mouse(&self, ev: MouseEvent);
+        fn send_scroll(&self, ev: ScrollEvent);
+        fn mru_recent(&self) -> Vec<FileEntry>;
+        fn recent_dirs(&self) -> Vec<PathBuf>;
+        fn record_recent_dir(&self, dir: &Path);
+        fn command_mru(&self) -> CommandMru;
+        fn live_cwd(&self) -> Option<PathBuf>;
+        fn pane_status(&self, grid: u64) -> PaneStatus;
+        fn display_path(&self, abs_path: &str) -> String;
+        fn start_file_search(&self, wake: WakeFn) -> FileSearch;
+        fn start_search(&self, opts: SearchOptions, wake: WakeFn) -> SearchSession;
+        fn resize(&self, cols: u16, rows: u16);
+        fn resize_grid(&self, grid: u64, cols: u16, rows: u16);
+        fn open_terminal(
+            &self,
+            target: TerminalTarget,
+            command: Option<TerminalCommand>
+        ) -> Option<TerminalId>;
+        fn bind_terminal(&self, id: TerminalId, target: TerminalTarget) -> bool;
+        fn queue_bind_terminal(&self, id: TerminalId, target: TerminalTarget) -> bool;
+        fn show_terminal(&self, id: TerminalId) -> bool;
+        fn new_terminal(&self);
+        fn terminal_list(&self) -> Vec<TerminalInfo>;
+        fn set_tab_id(&self, id: TabId);
+        fn terminal_cwd(&self, id: TerminalId) -> Option<PathBuf>;
+        fn terminal_frame(&self, id: TerminalId) -> Option<Arc<TerminalFrame>>;
+        fn terminal_key(&self, id: TerminalId, key: KeyEvent);
+        fn terminal_text(&self, id: TerminalId, text: &str);
+        fn terminal_paste(&self, id: TerminalId, text: &str);
+        fn terminal_mouse(&self, id: TerminalId, event: TerminalMouseEvent);
+        fn terminal_scroll(&self, id: TerminalId, event: TerminalScrollEvent);
+        fn terminal_focus(&self, id: TerminalId, gained: bool);
+        fn set_terminal_shown(&self, id: TerminalId, shown: bool);
+        fn resize_terminal(
+            &self,
+            id: TerminalId,
+            cols: u16,
+            rows: u16,
+            cell_w_px: u32,
+            cell_h_px: u32
+        );
+        fn close_terminal(&self, id: TerminalId);
+        fn live_terminals(&self) -> Vec<TerminalId>;
+        fn terminal_selection_text(&self, id: TerminalId) -> Option<String>;
+        fn liveness(&self) -> Liveness;
+        fn open_files(&self) -> Option<TabFiles>;
+        fn may_auto_restart(&self) -> bool;
+        fn restart_nvim(&self) -> Result<bool, CoreError>;
+        fn sync_panes(&self) -> bool;
+        fn pane_layout(&self) -> Arc<PaneLayout>;
+        fn pane_op(&self, op: PaneOp);
+        fn restore_panes(&self, content: &TabContent);
+        fn place_file(&self, path: PathBuf, at: Option<(u64, u64)>, wait: Option<OpenWait>);
+        fn other_pane_window(&self, side: OtherSide) -> Option<i64>;
+        fn save_tab_to(&self, store: AppStateStore, id: TabId);
+        fn seed_tab(&self, tab: Tab);
+        fn set_has_folder(&self, has_folder: bool);
+        fn set_sidebar(&self, sidebar: Sidebar);
+        fn set_preview_scroll(&self, win: i64, scroll: f64);
+        fn capture_views(&self);
+        fn hold_view(&self, pane: PaneId, held: bool);
+        fn saved_tab(&self) -> Option<Tab>;
+    }
+
+    fn shutdown(self) -> Result<(), CoreError> {
+        WolfCore::shutdown(self)
+    }
+
+    fn kill(self) {
+        WolfCore::kill(self);
     }
 }
 

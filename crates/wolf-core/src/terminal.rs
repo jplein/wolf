@@ -75,11 +75,13 @@ pub fn terminfo_dir_from_env() -> Option<PathBuf> {
 
 /// Names a terminal session: allocated from 1 per core, never reused, and stable across
 /// Neovim restarts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct TerminalId(pub u64);
 
 /// Where a session's placeholder goes. A `win` of `0` is Neovim's current window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TerminalTarget {
     /// Show the session in `win`, replacing its buffer.
     Window(i64),
@@ -107,7 +109,7 @@ impl TerminalTarget {
 }
 
 /// One live terminal, as [`crate::WolfCore::terminal_list`] reports it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TerminalInfo {
     /// The terminal's id, as [`crate::WolfCore::live_terminals`] lists it.
     pub id: TerminalId,
@@ -124,14 +126,14 @@ pub struct TerminalInfo {
 }
 
 /// The program a session runs. `None` where one is taken means the user's shell.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TerminalCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
 }
 
 /// One cell of a [`TerminalFrame`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TerminalCell {
     /// The grapheme cluster, `""` for an empty cell or a wide character's spacer.
     pub text: String,
@@ -142,6 +144,7 @@ pub struct TerminalCell {
     pub bold: bool,
     pub faint: bool,
     pub italic: bool,
+    #[serde(with = "crate::session::wire::UnderlineDef")]
     pub underline: TerminalUnderline,
     pub strikethrough: bool,
     /// The painter swaps the foreground and background.
@@ -149,21 +152,23 @@ pub struct TerminalCell {
     /// The painter draws no glyph.
     pub invisible: bool,
     pub blink: bool,
+    #[serde(with = "crate::session::wire::CellWidthDef")]
     pub width: TerminalCellWidth,
 }
 
 /// The cursor of a [`TerminalFrame`], in viewport cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TerminalCursor {
     pub col: u16,
     pub row: u16,
     pub visible: bool,
     pub blinking: bool,
+    #[serde(with = "crate::session::wire::CursorStyleDef")]
     pub style: TerminalCursorStyle,
 }
 
 /// The scrollable area of a [`TerminalFrame`], in rows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TerminalScrollbar {
     pub total: u64,
     /// The viewport's first row; `total - len` at the bottom.
@@ -237,7 +242,7 @@ impl TerminalFrame {
 }
 
 /// What a mouse event does, for [`TerminalMouseEvent`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TerminalMouseKind {
     Press,
     Release,
@@ -245,7 +250,7 @@ pub enum TerminalMouseKind {
 }
 
 /// A mouse event over a terminal pane, in pixels from the top-left of its content area.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TerminalMouseEvent {
     pub kind: TerminalMouseKind,
     /// `None` for motion with no button held.
@@ -260,7 +265,7 @@ pub struct TerminalMouseEvent {
 
 /// A wheel scroll over a terminal pane, at a pixel position as [`TerminalMouseEvent`].
 /// `Left` and `Right` are ignored.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TerminalScrollEvent {
     pub direction: ScrollDirection,
     pub lines: u16,
@@ -445,6 +450,20 @@ impl TerminalRegistry {
 
     pub(crate) fn frame(&self, id: TerminalId) -> Option<Arc<TerminalFrame>> {
         self.get(id).map(|session| session.frame())
+    }
+
+    /// Every session's latest frame, ascending by id.
+    pub(crate) fn frames(&self) -> Vec<(TerminalId, Arc<TerminalFrame>)> {
+        let sessions: Vec<(TerminalId, Arc<Session>)> = self
+            .sessions
+            .lock()
+            .iter()
+            .map(|(id, session)| (*id, session.clone()))
+            .collect();
+        sessions
+            .into_iter()
+            .map(|(id, session)| (id, session.frame()))
+            .collect()
     }
 
     /// Whether `id` names a running session.

@@ -19,7 +19,7 @@ use crate::shared::WakeFn;
 ///
 /// The discriminants are STABLE (`0 / 1 / 2`): the FFI `liveness` module mirrors
 /// them as its `ALIVE` / `NOT_RESPONDING` / `DEAD` constants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Liveness {
     /// The captive nvim is responding normally.
     Alive,

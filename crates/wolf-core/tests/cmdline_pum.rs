@@ -11,14 +11,16 @@
 //!
 //! The cmdline / pum state arrives across several redraw flushes, so we POLL with
 //! a generous timeout, draining wakes, rather than waiting for a single flush.
+//!
+//! Each case's body takes any `CoreApi` and runs twice: `<name>` on a `WolfCore` in process, and
+//! `<name>_through_server` on a `SessionClient` through a session server.
 
 mod common;
 
 use std::fs;
-use std::path::Path;
 
-use common::{ch, deescape, key, poll_until, type_str, wake_channel, FlushWaiter, FLUSH_TIMEOUT};
-use wolf_core::{Key, WolfCore};
+use common::{ch, deescape, key, poll_until, type_str, FlushWaiter};
+use wolf_core::{CoreApi, Key};
 
 /// The command-line-mode prefix Neovim reports in `cmdline_show.firstc` for an
 /// Ex command (`:`).
@@ -47,27 +49,6 @@ const MULTIBYTE_CONTENT: &str = "eé";
 /// to the command line (rather than to a buffer window): `-1`.
 const CMDLINE_ANCHORED_GRID: i64 = -1;
 
-/// Starts a `WolfCore` rooted at `cwd` (default grid size) and waits for the
-/// initial attach/flush so startup never races the test body. Built inline from
-/// the same `config_in` / `wake_channel` / `WolfCore::start` parts the common
-/// helpers use.
-fn start_core_in(cwd: &Path) -> (WolfCore, FlushWaiter) {
-    let (wake, waiter) = wake_channel();
-    let core = WolfCore::start(
-        common::config_in(
-            cwd.to_path_buf(),
-            common::DEFAULT_COLS,
-            common::DEFAULT_ROWS,
-        ),
-        wake,
-    )
-    .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
-    // The attach flush (seq 0 -> 1) already landed during WolfCore::start; key on
-    // the absolute threshold (an advance-based wait would hang).
-    waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
-    (core, waiter)
-}
-
 /// Native command line + Tab-triggered completion popup, end to end:
 ///
 ///   * `:` then `e Fi` populates `Snapshot.cmdline` (active, firstc `:`,
@@ -77,21 +58,41 @@ fn start_core_in(cwd: &Path) -> (WolfCore, FlushWaiter) {
 ///   * `<Esc>` tears BOTH down (cmdline inactive, pum hidden).
 #[test]
 fn cmdline_completion_popup_lifecycle() {
-    // A temp dir seeded with the three files, used as nvim's cwd so `:e Fi`
-    // completes against it (no `:cd` needed — the core starts rooted here).
+    let dir = seeded_cwd();
+    let (core, waiter) = common::start_core_at(dir.path().to_path_buf());
+    completion_popup_case(&core, &waiter);
+    core.shutdown().expect("shutdown should be Ok");
+    drop(dir);
+}
+
+#[test]
+fn cmdline_completion_popup_lifecycle_through_server() {
+    let dir = seeded_cwd();
+    let (client, waiter) = common::start_served_at(dir.path().to_path_buf());
+    completion_popup_case(&client, &waiter);
+    client.shutdown().expect("shutdown should be Ok");
+    drop(dir);
+}
+
+/// A temp dir seeded with the three files, used as nvim's cwd so `:e Fi` completes against it
+/// (no `:cd` needed: the core starts rooted here).
+fn seeded_cwd() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("failed to create temp cwd directory");
     for name in [FILE_A, FILE_B, FILE_OTHER] {
         fs::write(dir.path().join(name), "x\n").expect("failed to write seed file");
     }
+    dir
+}
 
-    let (core, waiter) = start_core_in(dir.path());
-
+/// The lifecycle [`cmdline_completion_popup_lifecycle`] names, on `core` started in
+/// [`seeded_cwd`].
+fn completion_popup_case<C: CoreApi>(core: &C, waiter: &FlushWaiter) {
     // --- 1. `:` then `e Fi` -> Snapshot.cmdline active with the typed text ------
     core.send_input(ch(':'));
-    type_str(&core, CMDLINE_TEXT);
+    type_str(core, CMDLINE_TEXT);
 
     poll_until(
-        &waiter,
+        waiter,
         "Snapshot.cmdline to become active with firstc `:` and text `e Fi`",
         || {
             let snap = core.read_snapshot();
@@ -123,7 +124,7 @@ fn cmdline_completion_popup_lifecycle() {
     core.send_input(key(Key::Tab));
 
     poll_until(
-        &waiter,
+        waiter,
         "Snapshot.pum to become visible with the two `Fi`-prefixed files",
         || {
             let snap = core.read_snapshot();
@@ -180,7 +181,7 @@ fn cmdline_completion_popup_lifecycle() {
     core.send_input(key(Key::Esc));
 
     poll_until(
-        &waiter,
+        waiter,
         "<Esc> to deactivate the cmdline and hide the pum",
         || {
             let snap = core.read_snapshot();
@@ -197,9 +198,6 @@ fn cmdline_completion_popup_lifecycle() {
         );
         assert!(!snap.pum.visible, "pum should be hidden after <Esc>");
     }
-
-    core.shutdown().expect("shutdown should be Ok");
-    drop(dir);
 }
 
 /// `cmdline.pos` is a BYTE offset into the content, not a character count.
@@ -210,7 +208,17 @@ fn cmdline_completion_popup_lifecycle() {
 #[test]
 fn cmdline_pos_is_a_byte_offset() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    byte_offset_case(core, waiter);
+}
 
+#[test]
+fn cmdline_pos_is_a_byte_offset_through_server() {
+    let (client, waiter) = common::start_served_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    byte_offset_case(client, waiter);
+}
+
+/// The check [`cmdline_pos_is_a_byte_offset`] names, on `core`.
+fn byte_offset_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
     // Enter cmdline mode and type the multi-byte content.
     core.send_input(ch(':'));
     type_str(&core, MULTIBYTE_CONTENT);

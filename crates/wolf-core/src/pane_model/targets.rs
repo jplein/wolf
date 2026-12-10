@@ -11,7 +11,7 @@ const UNIT: f64 = 1.0;
 
 /// The side an other-pane command prefers: Preview in Another Pane the right, Edit in Another
 /// Pane the left.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OtherSide {
     /// The pane to the left of the active pane.
     Left,

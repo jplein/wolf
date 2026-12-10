@@ -16,8 +16,10 @@ use crate::preview::PreviewRenderer;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::redraw::fold::{Effect, Facet, FoldOutcome, NavStep, RedrawFold};
 use crate::render::{
-    MarkdownCursor, PreviewInfo, SharedSnapshot, Snapshot, TabFiles, ThemeColors, WinBuffer,
+    MarkdownCursor, PreviewInfo, SharedSnapshot, Snapshot, TabFiles, ThemeColors, ToastDismissal,
+    WinBuffer,
 };
+use crate::session::protocol::{EditorRecord, RecordedEvent};
 use crate::shared::{CommandQueue, IntentQueue, NavHistoryCell, TrackedCwd, WakeFn};
 use crate::terminal::TerminalRegistry;
 
@@ -29,33 +31,115 @@ use crate::terminal::TerminalRegistry;
 /// the fold first: it came from input that followed the batch's events, so it applies after
 /// them. Then the named facet's fields are copied.
 pub async fn publish(shared: &SharedSnapshot, fold: &mut RedrawFold, outcome: &FoldOutcome) {
-    if !outcome.flushed && outcome.facet.is_none() {
-        return;
-    }
-    // Cloned before the lock is taken, so the lock is held only for the swap.
-    let redraw = outcome.flushed.then(|| RedrawFields::of(fold.state()));
-    let facet = outcome
-        .facet
-        .map(|facet| FacetFields::of(fold.state(), facet));
+    publish_recorded(shared, fold, outcome, None).await;
+}
 
+/// [`publish`], which also hands `record` to the session server's tap: under the write guard
+/// with the dismissal the publish took, or at once when nothing publishes.
+async fn publish_recorded(
+    shared: &SharedSnapshot,
+    fold: &mut RedrawFold,
+    outcome: &FoldOutcome,
+    record: Option<PendingRecord>,
+) {
+    // Cloned before the lock is taken, so the lock is held only for the swap.
+    let Some(fields) = PublishFields::of(fold.state(), outcome) else {
+        tap_record(shared, record, None);
+        return;
+    };
     let mut snap = shared.write_async().await;
-    if let Some(redraw) = redraw {
-        // Under the guard, so no dismissal lands between this and the swap.
-        fold.apply_toast_dismissal(shared.take_toast_dismissal());
-        redraw.write(&mut snap, fold.state());
+    // Under the guard, so no dismissal lands between this and the swap.
+    let dismissal = if outcome.flushed {
+        shared.take_toast_dismissal()
+    } else {
+        None
+    };
+    fields.write(&mut snap, fold, dismissal);
+    tap_record(shared, record, dismissal);
+}
+
+/// Hands `record`, with `dismissal_at_publish`, to the tap while a client is attached.
+fn tap_record(
+    shared: &SharedSnapshot,
+    record: Option<PendingRecord>,
+    dismissal_at_publish: Option<ToastDismissal>,
+) {
+    let (Some(record), Some(tap)) = (record, shared.attached_tap()) else {
+        return;
+    };
+    tap.record(EditorRecord {
+        event: record.event,
+        reset_before: record.reset_before,
+        dismissal_before: record.dismissal_before,
+        dismissal_at_publish,
+    });
+}
+
+/// What the redraw handler records of one notification while a session client is attached: the
+/// notification and what its catch-up took.
+pub(crate) struct PendingRecord {
+    /// The notification.
+    pub(crate) event: RecordedEvent,
+    /// Whether the catch-up reset the fold.
+    pub(crate) reset_before: bool,
+    /// The toast dismissal the catch-up applied.
+    pub(crate) dismissal_before: Option<ToastDismissal>,
+}
+
+/// What one outcome publishes, cloned from the fold's state: the redraw-borne fields for a
+/// flush, and the named facet's.
+pub(crate) struct PublishFields {
+    /// The redraw-borne fields, for a flush.
+    redraw: Option<RedrawFields>,
+    /// The named facet's fields.
+    facet: Option<FacetFields>,
+}
+
+impl PublishFields {
+    /// What `outcome` publishes from `state`, or `None` when it names neither a flush nor a
+    /// facet.
+    pub(crate) fn of(state: &Snapshot, outcome: &FoldOutcome) -> Option<Self> {
+        if !outcome.flushed && outcome.facet.is_none() {
+            return None;
+        }
+        Some(Self {
+            redraw: outcome.flushed.then(|| RedrawFields::of(state)),
+            facet: outcome.facet.map(|facet| FacetFields::of(state, facet)),
+        })
     }
-    if let Some(facet) = facet {
-        facet.write(&mut snap);
+
+    /// Writes the fields into `snap`, applying `dismissal` to `fold` first for a flush, whose
+    /// toast and cursor are then read from the fold.
+    pub(crate) fn write(
+        self,
+        snap: &mut Snapshot,
+        fold: &mut RedrawFold,
+        dismissal: Option<ToastDismissal>,
+    ) {
+        if let Some(redraw) = self.redraw {
+            fold.apply_toast_dismissal(dismissal);
+            redraw.write(snap, fold.state());
+        }
+        if let Some(facet) = self.facet {
+            facet.write(snap);
+        }
     }
 }
 
 /// Brings `fold` up to date with what changed the published snapshot from outside it: a respawn
 /// reset, then a toast dismissal it has yet to apply. The handler calls it before every event.
-pub(crate) fn catch_up(shared: &SharedSnapshot, fold: &mut RedrawFold) {
-    if shared.take_fold_reset() {
+/// Returns whether it reset the fold and the dismissal it applied.
+pub(crate) fn catch_up(
+    shared: &SharedSnapshot,
+    fold: &mut RedrawFold,
+) -> (bool, Option<ToastDismissal>) {
+    let reset = shared.take_fold_reset();
+    if reset {
         fold.reset();
     }
-    fold.apply_toast_dismissal(shared.take_toast_dismissal());
+    let dismissal = shared.take_toast_dismissal();
+    fold.apply_toast_dismissal(dismissal);
+    (reset, dismissal)
 }
 
 /// The redraw-borne fields of a [`Snapshot`], but the toast and the cursor, which are read under
@@ -218,11 +302,16 @@ pub(crate) struct Effects {
 }
 
 impl Effects {
-    /// Carries out `outcome`: the [`publish`], then each effect in order, then the wake, and
-    /// asks the preview renderer to render after a change to the previews, a source's tick or
-    /// the colours.
-    pub(crate) async fn perform(&self, fold: &mut RedrawFold, outcome: FoldOutcome) {
-        publish(&self.snapshot, fold, &outcome).await;
+    /// Carries out `outcome`: the [`publish`], handing `record` to the session server's tap, then
+    /// each effect in order, then the wake, and asks the preview renderer to render after a
+    /// change to the previews, a source's tick or the colours.
+    pub(crate) async fn perform(
+        &self,
+        fold: &mut RedrawFold,
+        outcome: FoldOutcome,
+        record: Option<PendingRecord>,
+    ) {
+        publish_recorded(&self.snapshot, fold, &outcome, record).await;
         let previews_may_be_due =
             matches!(outcome.facet, Some(Facet::Windows | Facet::MarkdownTicks))
                 || outcome

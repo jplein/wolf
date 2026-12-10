@@ -53,7 +53,7 @@ impl Rpc for Nvim {
 }
 
 /// A logical key, independent of any platform key-code scheme.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Key {
     /// A printable character.
     Char(char),
@@ -96,7 +96,7 @@ pub enum Key {
 /// false`. The `S-` notation prefix is only meaningful for, and only applied to,
 /// named keys (`<S-Tab>`, `<S-F1>`, `<S-Left>`, ...), so `shift` is ignored when
 /// `key` is a `Key::Char`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KeyEvent {
     /// The base key.
     pub key: Key,
@@ -112,7 +112,7 @@ pub struct KeyEvent {
 }
 
 /// A mouse button for [`MouseEvent`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MouseButton {
     /// Left button.
     Left,
@@ -123,7 +123,7 @@ pub enum MouseButton {
 }
 
 /// The kind of mouse action.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MouseAction {
     /// Button pressed.
     Press,
@@ -134,7 +134,7 @@ pub enum MouseAction {
 }
 
 /// A mouse event at a grid cell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MouseEvent {
     /// Which button.
     pub button: MouseButton,
@@ -157,7 +157,7 @@ pub struct MouseEvent {
 }
 
 /// A scroll direction for [`ScrollEvent`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ScrollDirection {
     /// Scroll up.
     Up,
@@ -170,7 +170,7 @@ pub enum ScrollDirection {
 }
 
 /// A scroll-wheel event at a grid cell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScrollEvent {
     /// Scroll direction.
     pub direction: ScrollDirection,
@@ -185,7 +185,7 @@ pub struct ScrollEvent {
 }
 
 /// An abstract input event from a front-end.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum InputEvent {
     /// A key press.
     Key(KeyEvent),

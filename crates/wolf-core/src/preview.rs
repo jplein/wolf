@@ -23,6 +23,7 @@ use crate::highlight_cache::HighlightCache;
 use crate::nvim::render_source_body;
 use crate::pump::PumpTarget;
 use crate::render::{PreviewBody, SharedSnapshot, Snapshot};
+use crate::session::protocol::Published;
 use crate::shared::WakeFn;
 use coalescer::{PreviewCoalescer, RenderDecision};
 
@@ -206,8 +207,15 @@ impl PreviewRenderer {
                 body: Arc::from(body),
                 epoch,
             };
-            snap.preview_bodies.insert(source_bufnr, body);
+            snap.preview_bodies.insert(source_bufnr, body.clone());
             snap.preview_bodies.retain(|bufnr, _| shown.contains(bufnr));
+            self.inner
+                .snapshot
+                .tap_published(|| Published::PreviewBody {
+                    source_bufnr,
+                    body,
+                    kept: shown,
+                });
         }
         (self.inner.wake)();
     }

@@ -29,11 +29,12 @@ pub use decode::{
     RedrawEvent, WindowReport, WindowShows,
 };
 pub use effects::publish;
-pub(crate) use effects::{catch_up, Effects};
+pub(crate) use effects::{catch_up, Effects, PendingRecord, PublishFields};
 pub use fold::{Effect, Facet, FoldOutcome, NavStep, RedrawFold};
 
 use crate::open_channel::WaitRegistry;
-use decode::{wait_ids, Decoder};
+use crate::session::protocol::RecordedEvent;
+use decode::{wait_ids, Decoder, REDRAW_EVENT};
 
 /// `nvim-rs` [`Handler`] that decodes, folds and carries out each notification.
 ///
@@ -61,6 +62,11 @@ impl RedrawHandler {
         }
     }
 
+    /// The fold, which a session server takes for an attach.
+    pub(crate) fn fold(&self) -> &Arc<tokio::sync::Mutex<RedrawFold>> {
+        &self.fold
+    }
+
     /// The core's wait registry, shared with this handler.
     pub(crate) fn waits(&self) -> WaitRegistry {
         self.effects.waits.clone()
@@ -72,14 +78,26 @@ impl Handler for RedrawHandler {
     type Writer = Compat<ChildStdin>;
 
     async fn handle_notify(&self, name: String, args: Vec<Value>, _neovim: Neovim<Self::Writer>) {
+        let mut fold = self.fold.lock().await;
+        // Under the fold lock, so no session client attaches between this check and the record.
+        let tapped = self.effects.snapshot.attached_tap().is_some();
+        let raw = (tapped && name == REDRAW_EVENT).then(|| args.clone());
         let Some(event) = self.decoder.lock().decode(&name, args) else {
             return;
         };
-        let mut fold = self.fold.lock().await;
+        let recorded = tapped.then(|| match raw {
+            Some(args) => RecordedEvent::Redraw(args),
+            None => RecordedEvent::Decoded(event.clone()),
+        });
         // A reset or a dismissal made since the last notification precedes this one's events.
-        catch_up(&self.effects.snapshot, &mut fold);
+        let (reset_before, dismissal_before) = catch_up(&self.effects.snapshot, &mut fold);
         let outcome = fold.apply(event);
-        self.effects.perform(&mut fold, outcome).await;
+        let record = recorded.map(|event| PendingRecord {
+            event,
+            reset_before,
+            dismissal_before,
+        });
+        self.effects.perform(&mut fold, outcome, record).await;
     }
 
     async fn handle_request(

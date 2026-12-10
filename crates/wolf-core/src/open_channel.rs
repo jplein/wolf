@@ -519,10 +519,37 @@ struct OpenFileLine<'a> {
 /// the command rather than leaving it hanging. Write errors are ignored: a command that has gone
 /// needs no answer.
 pub struct OpenWait {
-    stream: Option<UnixStream>,
+    end: Option<WaitEnd>,
+}
+
+/// Where an [`OpenWait`] answers.
+enum WaitEnd {
+    /// The command's connection.
+    Stream(UnixStream),
+    /// A session client's wait, which its server relays to the client.
+    Relayed {
+        /// Ends the client's wait with a status.
+        end: Box<dyn FnOnce(i32) + Send>,
+        /// Whether the client is still attached.
+        connected: Box<dyn Fn() -> bool + Send + Sync>,
+    },
 }
 
 impl OpenWait {
+    /// A session client's wait, which a server holds for it: ending it calls `end`, and it counts
+    /// as connected while `connected` answers `true`.
+    pub(crate) fn relayed(
+        end: impl FnOnce(i32) + Send + 'static,
+        connected: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            end: Some(WaitEnd::Relayed {
+                end: Box::new(end),
+                connected: Box::new(connected),
+            }),
+        }
+    }
+
     /// Answers the command with [`OpenReply::WaitEnded`] carrying `status`, then closes.
     pub fn end(mut self, status: i32) {
         self.finish(status);
@@ -531,8 +558,10 @@ impl OpenWait {
     /// Whether the command still holds its end of the connection. It never blocks.
     #[must_use]
     pub fn is_connected(&self) -> bool {
-        let Some(stream) = &self.stream else {
-            return false;
+        let stream = match &self.end {
+            Some(WaitEnd::Stream(stream)) => stream,
+            Some(WaitEnd::Relayed { connected, .. }) => return connected(),
+            None => return false,
         };
         let mut fd = libc::pollfd {
             fd: stream.as_raw_fd(),
@@ -562,8 +591,12 @@ impl OpenWait {
     }
 
     fn finish(&mut self, status: i32) {
-        if let Some(mut stream) = self.stream.take() {
-            write_reply(&mut stream, &OpenReply::WaitEnded { status });
+        match self.end.take() {
+            Some(WaitEnd::Stream(mut stream)) => {
+                write_reply(&mut stream, &OpenReply::WaitEnded { status });
+            }
+            Some(WaitEnd::Relayed { end, .. }) => end(status),
+            None => {}
         }
     }
 }
@@ -577,7 +610,7 @@ impl Drop for OpenWait {
 impl std::fmt::Debug for OpenWait {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OpenWait")
-            .field("ended", &self.stream.is_none())
+            .field("ended", &self.end.is_none())
             .finish()
     }
 }
@@ -951,7 +984,7 @@ fn serve(mut stream: UnixStream, shared: &Shared) {
         Ok((Read::Open(request), activation_token)) if request.wait => {
             write_reply(&mut stream, &OpenReply::Taken);
             let wait = OpenWait {
-                stream: Some(stream),
+                end: Some(WaitEnd::Stream(stream)),
             };
             push(
                 shared,

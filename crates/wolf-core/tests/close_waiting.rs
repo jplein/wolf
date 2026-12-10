@@ -26,14 +26,19 @@
 //! Without the probe, every check here but `window_cursor`, which reads the snapshot, would wait
 //! out the five-second budget, mark the tab `NotResponding`, and leave the call queued, to run
 //! once the wait is answered.
+//!
+//! Each case's body takes any `CoreApi` and runs twice: `<name>` on a `WolfCore` in process, and
+//! `<name>_through_server` on a `SessionClient` through a session server, where each check is a
+//! request the server runs on its core.
 
 mod common;
 
 use std::time::{Duration, Instant};
 
 use common::{ch, ctrl, key, poll_until, settle_for, DiskConflict, FlushWaiter};
+use tempfile::NamedTempFile;
 use wolf_core::{
-    CloseTabAnswer, Command, InputEvent, Key, Liveness, UnsavedAnswer, WindowCursor, WolfCore,
+    CloseTabAnswer, Command, CoreApi, InputEvent, Key, Liveness, UnsavedAnswer, WindowCursor,
 };
 
 /// The bound each check must answer within while Neovim waits: a fifth of the default RPC
@@ -78,7 +83,7 @@ fn assert_prompt(what: &str, wait: &str, took: Duration) {
 /// Steps 1 and 2 of every case: each check answers its waiting value at once, and the tab is
 /// not marked as stalled. `win` is the tab's active window and `view` its cursor, both read
 /// before the wait.
-fn assert_checks_wait(core: &WolfCore, win: i64, view: WindowCursor, wait: &str) {
+fn assert_checks_wait<C: CoreApi>(core: &C, win: i64, view: WindowCursor, wait: &str) {
     let (close, took) = timed(|| core.request_close_tab());
     assert_eq!(
         close,
@@ -128,7 +133,7 @@ fn assert_checks_wait(core: &WolfCore, win: i64, view: WindowCursor, wait: &str)
 }
 
 /// Step 3 of every case, once the wait is answered: nothing was closed or queued to close.
-fn assert_nothing_closes(core: &WolfCore, waiter: &FlushWaiter, wait: &str) {
+fn assert_nothing_closes<C: CoreApi>(core: &C, waiter: &FlushWaiter, wait: &str) {
     settle_for(waiter, ANSWER_SETTLE);
     let drained = core.drain_commands();
     assert!(
@@ -140,7 +145,7 @@ fn assert_nothing_closes(core: &WolfCore, waiter: &FlushWaiter, wait: &str) {
 }
 
 /// Polls `request_unsaved()` until it answers something other than `Waiting`, and returns that.
-fn unsaved_once_answered(core: &WolfCore, waiter: &FlushWaiter, wait: &str) -> UnsavedAnswer {
+fn unsaved_once_answered<C: CoreApi>(core: &C, waiter: &FlushWaiter, wait: &str) -> UnsavedAnswer {
     poll_until(
         waiter,
         &format!(
@@ -152,7 +157,7 @@ fn unsaved_once_answered(core: &WolfCore, waiter: &FlushWaiter, wait: &str) -> U
 }
 
 /// Polls `window_cursor(win)` until it reads a cursor, once Neovim has flushed one, and returns it.
-fn flushed_view(core: &WolfCore, waiter: &FlushWaiter, win: i64) -> WindowCursor {
+fn flushed_view<C: CoreApi>(core: &C, waiter: &FlushWaiter, win: i64) -> WindowCursor {
     poll_until(
         waiter,
         &format!("premise: window_cursor({win}) to read the cursor before any wait"),
@@ -162,10 +167,13 @@ fn flushed_view(core: &WolfCore, waiter: &FlushWaiter, win: i64) -> WindowCursor
     .expect("poll_until returned only once window_cursor answered")
 }
 
-/// Starts an unmodified tab, sends `pending`, a key Neovim then waits after, and runs every
-/// check; then answers with Escape and asserts that Neovim answers again.
-fn check_a_pending_key(pending: InputEvent, wait: &str) {
-    let (core, waiter, _file) = common::start_core_with_temp_md(DOC);
+/// On `started`, an unmodified tab, sends `pending`, a key Neovim then waits after, and runs
+/// every check; then answers with Escape and asserts that Neovim answers again.
+fn check_a_pending_key<C: CoreApi>(
+    (core, waiter, _file): (C, FlushWaiter, NamedTempFile),
+    pending: InputEvent,
+    wait: &str,
+) {
     let win = common::active_window(&core, &waiter);
     let view = flushed_view(&core, &waiter, win);
     let _ = core.drain_commands();
@@ -205,17 +213,35 @@ fn check_a_pending_key(pending: InputEvent, wait: &str) {
 /// T1. While Neovim waits for the window command after `<C-w>`, every check answers at once.
 #[test]
 fn close_checks_wait_after_ctrl_w() {
-    check_a_pending_key(ctrl(Key::Char('w')), "<C-w>");
+    let started = common::start_core_with_temp_md(DOC);
+    check_a_pending_key(started, ctrl(Key::Char('w')), "<C-w>");
+}
+
+/// T1 through a session server.
+#[test]
+fn close_checks_wait_after_ctrl_w_through_server() {
+    let started = common::start_served_with_temp_md(DOC);
+    check_a_pending_key(started, ctrl(Key::Char('w')), "<C-w>");
 }
 
 /// T2. While Neovim waits for the command after a count, every check answers at once.
 #[test]
 fn close_checks_wait_after_a_count() {
-    check_a_pending_key(ch('3'), "the count 3");
+    check_a_pending_key(common::start_core_with_temp_md(DOC), ch('3'), "the count 3");
+}
+
+/// T2 through a session server.
+#[test]
+fn close_checks_wait_after_a_count_through_server() {
+    check_a_pending_key(
+        common::start_served_with_temp_md(DOC),
+        ch('3'),
+        "the count 3",
+    );
 }
 
 /// `:write`'s y/n question is up on the command line.
-fn save_prompt_showing(core: &WolfCore) -> bool {
+fn save_prompt_showing<C: CoreApi>(core: &C) -> bool {
     let snap = core.read_snapshot();
     snap.cmdline.active && snap.cmdline.prompt.contains("(y/n)")
 }
@@ -224,8 +250,18 @@ fn save_prompt_showing(core: &WolfCore) -> bool {
 /// and the declined save leaves the tab unsaved.
 #[test]
 fn close_checks_wait_at_the_overwrite_prompt() {
+    overwrite_prompt_case(common::start_core_with_disk_conflict());
+}
+
+/// T3 through a session server.
+#[test]
+fn close_checks_wait_at_the_overwrite_prompt_through_server() {
+    overwrite_prompt_case(common::start_served_with_disk_conflict());
+}
+
+/// T3's body, on `c`.
+fn overwrite_prompt_case<C: CoreApi>(c: DiskConflict<C>) {
     const WAIT: &str = "`:write`'s overwrite prompt";
-    let c = common::start_core_with_disk_conflict();
     let win = common::active_window(&c.core, &c.waiter);
     let view = flushed_view(&c.core, &c.waiter, win);
     let _ = c.core.drain_commands();
@@ -270,8 +306,18 @@ fn close_checks_wait_at_the_overwrite_prompt() {
 /// answers `Waiting` once the question shows, and the declined save leaves the tab unsaved.
 #[test]
 fn close_checks_wait_when_the_prompt_follows_a_pumping_call() {
+    pumping_call_case(common::start_core_with_disk_conflict());
+}
+
+/// T4 through a session server.
+#[test]
+fn close_checks_wait_when_the_prompt_follows_a_pumping_call_through_server() {
+    pumping_call_case(common::start_served_with_disk_conflict());
+}
+
+/// T4's body, on `c`.
+fn pumping_call_case<C: CoreApi>(c: DiskConflict<C>) {
     const WAIT: &str = "`:write`'s overwrite prompt behind a sleeping `BufWritePre`";
-    let c = common::start_core_with_disk_conflict();
     let win = common::active_window(&c.core, &c.waiter);
     let view = flushed_view(&c.core, &c.waiter, win);
     let _ = c.core.drain_commands();
