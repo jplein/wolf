@@ -10,6 +10,8 @@ Core reports each tab's captive Neovim's health as `Alive`, `NotResponding`, or 
 
 The overlay is opaque because its job is to hide the frozen last frame, so a user can tell "Neovim died" from "Neovim is idle". Its restart button is present in both modes and drives the same function the automatic path does, on the selected tab.
 
+A tab on a session shows two more modes, read from its connection ahead of its liveness, and paints nothing under either: `Reconnecting`, with no button, while the tab reattaches by itself, and `ServerGone`, whose Start Again starts the session again under its ID ([why](../crates-wolf-gnome-src-decisions-sessions.md#ended-or-lost)). `liveness_ui::overlay_button` gives each mode's button.
+
 **Liveness, the restart and its limit are per tab, while the overlay is per window.** The overlay shows the selected tab's reading, and a switch re-applies it for the tab coming on screen. So a background tab's crash restarts that tab with no overlay and no banner, and no other tab is touched: the banner flashes only when the restarted tab is the selected one. The restart limit lives in each tab's own core, so one tab's refused restarts never refuse another tab's first automatic one.
 
 **The automatic restart is deferred by a short timer rather than run inline, and the mechanism was measured rather than reasoned about.** The restart call is synchronous, so running it inside the wake handler blocks the main loop for the whole respawn with the overlay shown but never presented. A GLib idle does not fix that under GDK and Wayland — the frame clock has no ready paint source at the instant the handler returns, so the idle wins — while a real timer does.
@@ -24,7 +26,7 @@ The terminals its tree's panes showed come back as well, through core's pane mod
 
 Core marks a stall from a synchronous call's timeout arm and from its input pump, when one of its calls outlasts the budget with no Neovim prompt showing. The synchronous calls reachable from this crate are core's restore rebuild, which a tab restored at launch or by Open Folder runs on its first sync with a pane, against its own Neovim, and the calls a running window issues, below.
 
-**A restore costs one Neovim process per tab**: each tab's `WolfCore::start`, a spawn plus its setup calls, runs on the main thread before its window is presented, and each tab carrying a layout then issues one rebuild. `MAX_RESTORE_NEOVIMS` caps the tabs, and so the processes, one launch restores across every window, so a corrupt saved window state cannot fork dozens of Neovims; a window that only partly fits is truncated to its first tabs. `MAX_RESTORE_TABS` caps one window's tabs, and so its launch cost. None of these calls is reachable from the restart path.
+**A restore starts one core per tab** on the main thread before its window is presented. In process that is `WolfCore::start`, a spawn plus its setup calls, and each tab carrying a layout then issues one rebuild. Attached, it is a socket connect, or a server's start for a session no server runs, and a tab its server restored issues no rebuild. No cap bounds the tabs ([why](../crates-wolf-gnome-src-decisions-sessions.md#launch-reattaches-every-tab)). None of these calls is reachable from the restart path.
 
 Starting a tab's core stays outside the inventory, at restore, on New Tab, on New Window and on Open Folder alike: no liveness exists to gate it on until the start returns, and a failed start opens no tab.
 

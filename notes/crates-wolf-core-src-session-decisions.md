@@ -100,7 +100,7 @@ The server's thread carries every client's traffic, and a commit to the `wolf.sq
 
 The write holds the row and its directory's project state in one transaction, so the project state Open Folder reads is the tab a session wrote last, whether a server or a front-end's store wrote it ([Saved state](session-implementation-plan.md#saved-state)). A frame is a client's, and a server knows no window, so it keeps the frame the project state holds, and writes none when the row held none. `ProjectState.frame` is optional for that, and `project_state` keeps its version: a build that requires a frame reads a frameless row as no project state and opens a fresh tab there, where a new version would freeze the whole table for that build.
 
-A tab a front-end runs in process, as every GNOME tab and a macOS tab under `WOLF_IN_PROCESS` are, has a row its store writes and no server, so `list_sessions` lists its session as saved while the app runs. GNOME's tabs move onto servers in the deliveries' c5 ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+A tab a front-end runs in process, as a tab of either under `WOLF_IN_PROCESS` is, has a row its store writes and no server, so `list_sessions` lists its session as saved while the app runs. The in-process mode goes in the deliveries' c7 ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
 
 ## No cap on saved sessions
 

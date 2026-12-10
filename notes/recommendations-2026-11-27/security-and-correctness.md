@@ -161,7 +161,7 @@ Around this sit two wider patterns. Every blocking query flattens failure to a n
 
 ### C3. Launch restore follows different rules on each platform, and GNOME's loses tabs
 
-Superseded: session plan, one pane model restores on both platforms. Review-2 task 16 states GNOME's caps in [`application-state.md`](../../specs/application-state.md#5-restoring-at-launch) §5.
+Superseded: session plan, one pane model restores on both platforms. GNOME's caps and the tabs it dropped on a failed start: session-c task 5, which has no caps and carries every saved tab a launch could not open ([`application-state.md`](../../specs/application-state.md#5-restoring-at-launch) §5).
 
 **Medium to high. Verified.**
 

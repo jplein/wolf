@@ -1,0 +1,51 @@
+# wolf-gnome/src decisions: sessions
+
+Last verified at commit `93113532d697fa9a5f495d86dc58d25617ae51aa`.
+
+A part of [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions.md), the rationale behind the decisions of [`crates/wolf-gnome/src/README.md`](../crates/wolf-gnome/src/README.md#sessions) that concern tabs attached to session servers. [Sessions](../specs/sessions.md) owns the protocol, and [application-state §8](../specs/application-state.md#8-one-neovim-per-tab) and [§9](../specs/application-state.md#9-closing-a-window-and-quitting) what a tab's session means to the user. The macOS front-end takes the same decisions, with [its own rationale](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md).
+
+## Modes
+
+`tab_core::attaches_sessions`, read once, decides for the whole run, by `session_ui::attaches_sessions` over the process: folder tabs attach to session servers when `WOLF_IN_PROCESS` is unset or empty, an executable `wolf` sits beside the app's executable, and that `wolf` would find a captive `init.lua` for a server. Otherwise every tab runs a `WolfCore` in the app. The in-process mode stays beside the servers until the session plan's c7 removes it ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+
+The `init.lua` condition is GNOME's own, forced by the build layout rather than by GTK. `registry::start_server` undoes the launch record, and the server resolves `WOLF_INIT_LUA`, else `../share/wolf/nvim/init.lua` beside its `bin/wolf` ([`runtime.rs`](../crates/wolf-core/src/bin/wolf/runtime.rs)). The dev shell exports no `WOLF_INIT_LUA`, and `target/debug/wolf` has no `share/` beside it, so without the condition a `cargo run -p wolf-gnome` after a workspace build would start servers that fail and refuse every folder tab. With it, a development build runs in process, and the package, which installs `share/wolf/nvim/init.lua` and whose wrapper never sets `WOLF_INIT_LUA`, attaches.
+
+In attach mode an empty tab's core is `SessionClient::start_in_process`, a session server inside the app, since its Neovim gives the window its colours. It has no socket, writes no saved state and ends with the tab, so its close keeps the unsaved check of a tab whose Neovim ends with it. Open Folder into it replaces the tab, as a fill always does, so the folder's session takes the place of the app's server.
+
+The GNOME smokes pin `WOLF_IN_PROCESS=1` in `cage_command`, because a server started from a cage would keep it from exiting ([Launching](crates-wolf-gnome-tests-smoke_headless-decisions.md#launching)).
+
+## Explicit sessions attach in either mode
+
+`session_ui::core_start` attaches a tab that names a session, `TabSession::Start` or `TabSession::Running`, even when the app runs in process, so the session picker opens a running session with no `wolf` beside the app, as it attaches over a socket alone. A saved session needs `wolf` to start it, and its row refuses through `session_ui::session_not_opened` without one. The launch names a reference's session only in attach mode (`session_ui::launch_session`), so `WOLF_IN_PROCESS` keeps every launch tab in process.
+
+## Ended or lost
+
+A client reads `ended` only from the server's `ended` message, which every attached client receives ([Sessions](../specs/sessions.md#the-frozen-messages)), so `session_ui::wake_action` tells a session that ended, whose tab closes unasked on every client, from a connection that dropped, which reconnects. The ended check comes first, since an ended session's connection drops too.
+
+A lost tab shows the reconnecting overlay, and `Coordinator::reconnect` replaces it with a tab attached to its running session, retrying after `session_ui::retry_delay`. Once `registry::running` reads no server, the overlay offers Start Again, which starts the session under its ID and attaches to it. A tab whose server was the app's has no session to reach, so its overlay offers Start Again at once, which opens a fresh empty tab in its place.
+
+Reconnecting replaces the tab through `WindowHandle::replace_tab`, rather than its client inside the core cell, because the file tree, the content search and the pickers' sessions run on the old client's runtime, and a new tab restarts them all. The new tab keeps the Wolf tab ID, which names the tab in the window state.
+
+`liveness_ui_of` asks `may_auto_restart` only of a dead Neovim: through a client it is a request, and on every wake, while its answer decides nothing for a live or stalled one.
+
+## Launch reattaches every tab
+
+At launch each folder tab asks the store for its reference's session, starts it under its ID through `registry::ensure` when no server runs it, and attaches. The server restored the tab, so the tab restores only its sidebar, seeds core with nothing and rebuilds no layout. The tabs attach one after another on the main thread before any window shows: a reattach is a socket connect, and only a cold start after a reboot costs a server's start. A folder tab whose reference names no session opens its directory's through `registry::open_dir`, and seeds its saved tab only when that session is new.
+
+No cap bounds a launch. Each tab's Neovim lives in its own server, whose cost a launch pays only on a cold start, so the review's question of how much of a saved session to restore closes as on macOS. The launch keeps `workspace::launch_decision`'s directory rule, in which home and `/` are no project.
+
+A saved tab that opened no tab, whether its session could be neither reached nor started or its window failed, is carried: `state_seam::unopened_window` keeps it as `TabEntry::Saved` in a window of its own, which `state_seam::with_orphans` adds to every commit, so every save keeps its reference ([application-state §5](../specs/application-state.md#5-restoring-at-launch)). The coordinator marks each carried tab's session served through `AppStateStore::serve_tab`, so the store writes no row over the one its server writes.
+
+## Open Folder reads the project state first
+
+Open Folder reads the directory's project state before its tab attaches to the directory's session, because a new session's server writes that project state from its own first capture, and a read after it would find the new server's empty tab. A found or started session's tab is its server's, of which the tab restores only the sidebar; a new session's tab opens the project state's tab, as in process.
+
+## End Session's dialog
+
+End Session's refusal asks through a `gtk::AlertDialog`, a toplevel of its own, rather than an `adw::AlertDialog`, which libadwaita draws inside the window. A dialog inside the window would fall under [window structure](wolf-gnome/window-structure.md)'s focus regime, which `about.rs` avoids by the same choice of a toplevel, so this differs from macOS's sheet. Its second button ends the session forced, after re-resolving the tab, which may have closed while the dialog was open.
+
+## The veil
+
+The server sends its commands to the driver alone ([The driver](../specs/sessions.md#the-driver)), so a command typed in a tab whose client does not drive would run in another client's window. The veil covers the tab, opaque, as the overlay child above every other, and a veiled selected tab counts as an open overlay in `window::wire_keys`, so no key or input-method commit reaches its session. Hiding it, when the client drives again, resends every size through `PaneHandle::resend_sizes`, since another client may have sized the session meanwhile.
+
+Primary-menu, chord and palette commands still reach the session from a veiled tab, [a present limitation](wolf-gnome/present-limitations.md).

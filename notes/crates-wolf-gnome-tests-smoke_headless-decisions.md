@@ -34,6 +34,10 @@ A command MRU carrying `preview_in_other_pane` would put Preview in Another Pane
 
 `prvan` and `ednap` each match exactly one title in the registry, so they rest on uniqueness rather than on a ranking. Plain Preview binds into the active pane, and from a one-pane window would leave no editor half for a control band to sample, which is why a smoke needing the preview beside its source types `prvan`.
 
+`cage` learns its primary client exited by EOF on a pipe whose write end the client's descendants inherit, and a session server keeps it open, since it keeps every descriptor it inherits but its standard three. So `cage` does not exit while a server the app started runs, and a guard that ends the servers only after `cage` exits never runs. That is why `cage_command` pins `WOLF_IN_PROCESS=1`, as the macOS app smoke pins it. The sessions scenario marks its exit with an `EXIT` trap, and the test ends the servers then, before it waits for `cage`.
+
+`registry::socket_path` refuses a session socket path over `OPEN_SOCKET_PATH_MAX`, and `smoke_state_dir` sits under a parent no assertion bounds: under the Linux gate's `TMPDIR` a session socket there measured over the limit. `CageRuntime::fresh` asserts the runtime directory's length against `RUNTIME_DIR_MAX_BYTES`, which bounds a socket inside it, so a smoke of session servers keeps its state directory there.
+
 A one-window app's Quit commits the tree its last window's close would, so a relaunch smoke may end its first run with `quit_app`.
 
 A smoke resizes the window only through the output because `cage` maximizes every parentless toplevel to the output, and injects no pointer event after a resize because every pixel model here holds at the launch size only.
@@ -60,7 +64,7 @@ An edit aimed at one leg can go red at an earlier one, since a scenario exits at
 
 A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive". Likewise "the app died with its Neovim", "not exactly one live child" and "the killed child never left the process table" are each distinct: folding two causes into one code destroys evidence.
 
-A tab's close asks its Neovim, which refuses while any of its buffers is modified, so a smoke clears the flag before it closes one. A focus chord is an intent core's pane model applies on a later wake's sync, while a click's `focus_win` rides the ordered input channel ahead of the keys that follow it, so only a click puts those keys in the pane.
+Under `cage_command`'s in-process pin a tab's close asks its Neovim, which refuses while any of its buffers is modified, so a smoke clears the flag before it closes one. A focus chord is an intent core's pane model applies on a later wake's sync, while a click's `focus_win` rides the ordered input channel ahead of the keys that follow it, so only a click puts those keys in the pane.
 
 ## Pixels and the pointer
 

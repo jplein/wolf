@@ -1,6 +1,6 @@
 # wolf-gnome/src/overlays
 
-The transient overlays, the file picker, the command palette, the buffer picker and the terminal pickers, the list they are built on, and the look they share. Each file is a top-level module, such as `crate::palette`, declared in `lib.rs` by `#[path]` ([why](../README.md#layout)), and each file's doc comments state its rules.
+The transient overlays, the file picker, the command palette, the buffer picker, the terminal pickers and the session picker, the list they are built on, and the look they share. Each file is a top-level module, such as `crate::palette`, declared in `lib.rs` by `#[path]` ([why](../README.md#layout)), and each file's doc comments state its rules.
 
 ## Conventions
 
@@ -8,4 +8,5 @@ The transient overlays, the file picker, the command palette, the buffer picker 
 - The buffer picker shows nothing until its candidate snapshot returns, and a refused open returns before any widget is touched.
 - Show Terminal and Kill Terminal each open their own `OverlayList` from `terminal_picker.rs`, never one list with a second action, over `WolfCore::terminal_list` as it stands at open. A tab with no running terminal refuses and opens nothing ([why](../../../../notes/wolf-gnome/terminal-panes.md)).
 - `terminal_picker.rs` ports [`TerminalPickerSeam.swift`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalPickerSeam.swift)'s rows, query filter and placeholders over `wolf_core::TerminalInfo`. Its open refusal is this crate's own.
+- The session picker is one `OverlayList` over the sessions `wolf_core::session::list_sessions` lists off the main thread at open, its rows `session_ui::picker_rows`.
 - `overlay_style.rs`'s bottom margin is scoped to the box's direct `entry` and `label` children: a new direct child of the box gains it, and row labels deliberately do not.

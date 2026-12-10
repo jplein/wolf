@@ -15,17 +15,17 @@ The rationale for this directory's decisions is in [wolf-gnome's decisions](../.
 
 ## Layout
 
-| Directory                                                 | Contents                                                              |
-| --------------------------------------------------------- | --------------------------------------------------------------------- |
-| [`src/`](src/README.md)                                   | The application and its pure seams.                                   |
-| [`src/overlays/`](src/overlays/README.md)                 | The file picker, command palette, buffer picker and terminal pickers. |
-| [`src/pane_view/`](src/pane_view/README.md)               | The pane view's child modules.                                        |
-| [`src/preview/`](src/preview/README.md)                   | The Markdown preview's widget-free rulebooks.                         |
-| [`src/sidebar/`](src/sidebar/README.md)                   | The sidebar, its file tree and its search panel.                      |
-| [`src/terminal/`](src/terminal/README.md)                 | The terminal pane's seams and its painter.                            |
-| [`tests/`](tests/README.md)                               | Integration tests.                                                    |
-| [`tests/smoke_headless/`](tests/smoke_headless/README.md) | The `cage` smokes and their harness.                                  |
-| `testdata/`                                               | `fonts.conf`; see [Pinned fonts](#pinned-fonts).                      |
+| Directory                                                 | Contents                                                                              |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [`src/`](src/README.md)                                   | The application and its pure seams.                                                   |
+| [`src/overlays/`](src/overlays/README.md)                 | The file picker, command palette, buffer picker, terminal pickers and session picker. |
+| [`src/pane_view/`](src/pane_view/README.md)               | The pane view's child modules.                                                        |
+| [`src/preview/`](src/preview/README.md)                   | The Markdown preview's widget-free rulebooks.                                         |
+| [`src/sidebar/`](src/sidebar/README.md)                   | The sidebar, its file tree and its search panel.                                      |
+| [`src/terminal/`](src/terminal/README.md)                 | The terminal pane's seams and its painter.                                            |
+| [`tests/`](tests/README.md)                               | Integration tests.                                                                    |
+| [`tests/smoke_headless/`](tests/smoke_headless/README.md) | The `cage` smokes and their harness.                                                  |
+| `testdata/`                                               | `fonts.conf`; see [Pinned fonts](#pinned-fonts).                                      |
 
 ## Entry point
 
@@ -38,6 +38,12 @@ The picker, the sidebar, the primary menu's native `gtk::FileDialog`s and Neovim
 Save, from the primary menu and `Ctrl+Shift+S`, goes through `InputEvent::Save`, and `:w` and `:saveas` typed inside Neovim save there. Save As, from the primary menu, goes through `InputEvent::SaveBufferAs`, and so does a Save on a nameless buffer. Both open a native dialog, which writes the buffer that was focused when it opened, or nothing when Neovim restarted while it was open.
 
 While the selected tab's terminal drawer is its active pane, the picker, the sidebar and the Open dialog place the file by core's pane choice, as a file from `wolf` is placed, since `:e` would edit in the drawer ([The drawer](../../specs/terminal-panes.md#the-drawer)).
+
+## Sessions
+
+The app attaches each folder tab to a [session](../../specs/sessions.md) server, which it starts from the `wolf` beside its executable as `wolf internal-server`, and runs an empty tab's core in a session server inside the app. It does so only when that `wolf` is executable and a server would find a captive `init.lua`: `WOLF_INIT_LUA`, or the package's installed one. Otherwise, and whenever `WOLF_IN_PROCESS` is set and not empty, every tab's core runs in process ([application-state §8](../../specs/application-state.md#8-one-neovim-per-tab), [why](../../notes/crates-wolf-gnome-src-decisions-sessions.md#modes)). `src/` has [the rules](src/README.md#sessions).
+
+The dev shell exports no `WOLF_INIT_LUA`, so a development run stays in process. One that exports it attaches once `nix develop --command cargo build -p wolf-core --bin wolf` has put `wolf` beside the app. Quitting leaves the folder tabs' servers running for the next launch, so such a run that must leave none sets `WOLF_IN_PROCESS=1`.
 
 ## Running
 

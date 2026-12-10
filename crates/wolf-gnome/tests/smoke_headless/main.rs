@@ -2709,9 +2709,9 @@ fn smoke_gtk_config_dirs(runtime: &Path) -> PathBuf {
 ///   every scenario here, which is what lets no scenario carry its own copy and none
 ///   forget it.
 /// * `WOLF_IN_PROCESS` = `1` — every tab's core runs in the app, as the macOS app smoke pins it:
-///   a session server a launch started would outlive its cage, holding its state directory and a
-///   Neovim. A smoke whose subject is session servers removes it, and ends every server it
-///   started.
+///   a session server a launch started would keep its cage from exiting, holding its state
+///   directory and a Neovim. A smoke whose subject is session servers removes it, and ends every
+///   server it started.
 /// * `WOLF_TAB_ID` is REMOVED: a suite run from a Wolf terminal inherits that tab's ID,
 ///   and a `wolf` command a scenario runs would then name a tab of the developer's app,
 ///   which the app under `cage` treats as stale only by luck of never holding it.

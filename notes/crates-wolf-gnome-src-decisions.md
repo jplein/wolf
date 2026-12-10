@@ -7,6 +7,7 @@ The rationale behind the decisions of [`crates/wolf-gnome/src/README.md`](../cra
 Its parts hold the rest:
 
 - [Closing tabs and windows](crates-wolf-gnome-src-decisions-closing.md)
+- [Sessions](crates-wolf-gnome-src-decisions-sessions.md)
 - [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md)
 - [Window structure](wolf-gnome/window-structure.md)
 - [Terminal panes](wolf-gnome/terminal-panes.md)
@@ -18,7 +19,7 @@ Its parts hold the rest:
 
 ## Threading and the wake
 
-Each tab's `WolfCore` runs its Neovim on its own tokio runtime and fires its own wake closure when a frame is ready. The wake runs on whichever thread made the change, a tokio worker for an editor flush, a terminal session's reader thread for its frames, and the main thread for a liveness change inside a blocking call, so it neither touches GTK nor runs the drain inline: it only `try_send`s onto that tab's `bounded(1)` `async-channel`, and a `glib::spawn_future_local` task per tab drains it on the main thread, so a wake carries no token: the channel it arrives on names the tab. The channel exists before the core starts, so the startup flush's wake is queued rather than lost, and closing the tab closes it, which ends the drain.
+Each tab's core fires its own wake closure when a frame is ready: a `WolfCore` from its own tokio runtime, and a session server's client from the thread that reads its connection. The wake runs on whichever thread made the change, a tokio worker for an editor flush, a terminal session's reader thread for its frames, and the main thread for a liveness change inside a blocking call, so it neither touches GTK nor runs the drain inline: it only `try_send`s onto that tab's `bounded(1)` `async-channel`, and a `glib::spawn_future_local` task per tab drains it on the main thread, so a wake carries no token: the channel it arrives on names the tab. The channel exists before the core starts, so the startup flush's wake is queued rather than lost, and closing the tab closes it, which ends the drain.
 
 The single slot is deliberate. It coalesces a burst of flushes into one queued redraw, and a dropped send on a full channel is correct because a redraw is already pending. Sends ignore errors, so a late wake arriving after the channel closes is harmless.
 
@@ -34,7 +35,7 @@ Every tab refreshes on its own wakes that move its generation or force the full 
 
 Each tab's refresh titles it from its own Neovim's cwd, so a background `:cd` retitles that tab alone. The refresh runs before the shell's settle, so the settle retitles a tab it takes out of the empty state, which would otherwise lag its window's title until its next wake.
 
-`WolfCore` is not `Send`. Each lives only on the main thread in its tab's `Rc<RefCell<Option<_>>>`, and the wake closure is the only thing that crosses a thread boundary. The window-level widgets, the header bar, the overlays and the sidebar, hold no cell: they resolve the selected tab's at call time, so a switch retargets them with no setter to forget. Every core borrow is taken and dropped in its own statement, because closing a tab takes its core out and the window's close-request handler takes every tab's, each with a `borrow_mut().take()`, and an outstanding borrow on either path is a panic rather than a warning.
+A tab's core is not `Send`. Each lives only on the main thread in its tab's `Rc<RefCell<Option<_>>>`, and the wake closure is the only thing that crosses a thread boundary. The window-level widgets, the header bar, the overlays and the sidebar, hold no cell: they resolve the selected tab's at call time, so a switch retargets them with no setter to forget. Every core borrow is taken and dropped in its own statement, because closing a tab takes its core out and the window's close-request handler takes every tab's, each with a `borrow_mut().take()`, and an outstanding borrow on either path is a panic rather than a warning.
 
 Nothing polls. No timer is periodic and no timer drives a read: neither a redraw, a liveness read, nor a state snapshot is scheduled by the clock. A periodic liveness poll in particular is rejected — it would let a lossy wake transport still raise the crash overlay eventually, buying insurance by destroying the evidence the crash smoke exists to gather.
 

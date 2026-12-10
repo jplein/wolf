@@ -6,7 +6,7 @@ The rationale for the decisions below is in [the decisions of wolf-gnome's `src/
 
 ## Layout
 
-- [`overlays/`](overlays/README.md): the file picker, the command palette, the buffer picker, the terminal pickers, the list they are built on and the look they share.
+- [`overlays/`](overlays/README.md): the file picker, the command palette, the buffer picker, the terminal pickers, the session picker, the list they are built on and the look they share.
 - [`pane_view/`](pane_view/README.md): the child modules of `pane_view.rs`.
 - [`preview/`](preview/README.md): the Markdown preview's widget-free rulebooks.
 - [`sidebar/`](sidebar/README.md): the sidebar, its file tree and its search panel.
@@ -31,6 +31,7 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 - `layout.rs`'s `shown_alone` and [`PaneZoom.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneZoom.swift) share K10, `shown_alone` standing in for `visibleRects`, as GTK allocates only the host shown. Zoom's rules are core's [`pane_model/zoom.rs`](../../wolf-core/src/pane_model/zoom.rs), and nothing freezes a divider here, since none exists while zoomed.
 - `statusbar_layout.rs` and [`StatusbarText.swift`](../../wolf-macos/Sources/WolfKeyMap/StatusbarText.swift) share their constants, their blend and its half-away-from-zero rounding, and `statusbar_text_table`.
 - `titlebar_background.rs` is the counterpart of [`TitlebarBackground.swift`](../../wolf-macos/Sources/WolfKeyMap/TitlebarBackground.swift).
+- `session_ui.rs` ports [`AttachSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/AttachSeam.swift), [`EndSessionSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/EndSessionSeam.swift) and [`SessionPickerSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/SessionPickerSeam.swift). Its `attaches_sessions` also asks for a captive `init.lua` a server would find, which the build layout forces ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#modes)).
 - `stacking.rs` diverges from [`StackingOrder.swift`](../../wolf-macos/Sources/WolfKeyMap/Persistence/StackingOrder.swift) on purpose. Windows rank, not tabs; a torn-off tab's new window ranks once it gains focus, an emptied window leaves the order, and only Wolf's own Minimize marks a window, which any focus unmarks ([why](../../../notes/crates-wolf-gnome-src-decisions.md#application-state)).
 - `editor_inset.rs` ([`PaneGeometry.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneGeometry.swift)), `refresh_coalescer.rs` ([`PickerRefreshCoalescer.swift`](../../wolf-macos/Sources/WolfKeyMap/PickerRefreshCoalescer.swift)) and `scrollbar.rs` ([`ScrollbarGeometry.swift`](../../wolf-macos/Sources/WolfKeyMap/ScrollbarGeometry.swift)) each state the divergence in a doc comment that links the counterpart.
 
@@ -38,7 +39,15 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 
 - A row's `app.` or `win.` prefix decides who installs it: the coordinator the `app.` rows, once per process before the first window, and each window's `shell.rs` the `win.` rows before `present()`. Each window registers the accelerators of both, for the menu's labels.
 - A tab moving between windows is held by the coordinator's `SharedTabs`, which mints every tab's id, so it keeps its id. While one is in flight, `Coordinator::commit_tree` submits nothing, and Quit and the last window's close are refused ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
-- Closing a tab asks its Neovim, and Close Window and Quit ask every tab. `tabs_ui.rs` decides, and `tab_view.rs`, `window.rs` and the coordinator carry the answers out ([why](../../../notes/crates-wolf-gnome-src-decisions-closing.md)).
+- Closing a tab asks its Neovim, and Close Window and Quit ask every tab, but for a tab that detaches from its session, which closes unasked. `tabs_ui.rs` decides, and `tab_view.rs`, `window.rs` and the coordinator carry the answers out ([why](../../../notes/crates-wolf-gnome-src-decisions-closing.md)).
+
+## Sessions
+
+- `tab_core::attaches_sessions`, read once, decides whether folder tabs attach to session servers ([Sessions](../README.md#sessions)), and an empty tab's core then runs in a session server inside the app ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#modes)). A tab that names a session attaches to it in either mode ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#explicit-sessions-attach-in-either-mode)).
+- A wake first acts on `session_ui::wake_action`: an ended session closes its tab unasked, and a lost connection replaces the tab on the same session and Wolf tab ID, or offers Start Again once no server runs it ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#ended-or-lost)).
+- Launch attaches folder tabs one at a time before any window shows, with no cap, each restoring only its sidebar when its server restored it, and every commit carries the saved tabs it could not open ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#launch-reattaches-every-tab)). Open Folder reads the project state before it opens a session ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#open-folder-reads-the-project-state-first)).
+- The primary menu's End Session ends the selected tab's session as [Ending a session](../../../specs/application-state.md#ending-a-session) gives, its refusal asking through a `gtk::AlertDialog` ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#end-sessions-dialog)), and Sessions… opens the session picker.
+- A tab whose client does not drive its session shows a veil, whose Take Back makes it the driver, and the veiled tab takes no key ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#the-veil)).
 
 ## Panes and input
 

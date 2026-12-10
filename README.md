@@ -6,7 +6,7 @@ On both platforms each tab has its own captive Neovim. If that Neovim crashes or
 
 **Both front-ends surface this**, as a crash/stall overlay with a "Restart Neovim" button, and both halves of it — a Neovim that died and one that stopped responding — are reachable on each. One Linux-specific limit is worth stating plainly rather than in the small print: the Linux app restores only the set of open files, so a crash while a tab was split comes back as a single pane. See [Architecture](specs/architecture.md) for the full model and its known limits.
 
-On macOS a folder tab's Neovim runs in a session server, so closing the tab, its window or the app detaches from it and leaves it running, with its unsaved buffers and terminals, and the next launch reattaches it. File > End Session and `:qa` end a session, and refuse while a buffer is unsaved or a terminal runs a program, which End Session then offers to override. See [Sessions](specs/sessions.md).
+A folder tab's Neovim runs in a session server, so closing the tab, its window or the app detaches from it and leaves it running, with its unsaved buffers and terminals, and the next launch reattaches it. End Session, in the File menu on macOS and the primary menu on Linux, and `:qa` end a session, and refuse while a buffer is unsaved or a terminal runs a program, which End Session then offers to override. See [Sessions](specs/sessions.md).
 
 Each editor pane keeps its own back/forward history of the files you visited in it, including navigation Neovim itself performs such as `:e` or a jump to a definition. It is per-pane rather than per-window, it is not saved between launches, and it is separate from Neovim's own cursor jumplist (`<C-o>` / `<C-i>`), which is untouched.
 

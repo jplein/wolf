@@ -14,6 +14,10 @@ A dead, stalled or gone core, or an ask with no answer within core's RPC timeout
 
 A Neovim that waits on the user, on a half-typed command or at a prompt, answers `Waiting` at once, unasked, and the veto keeps the page it selected, which shows what Neovim waits on. A drained `close_tab`, Neovim's own verdict, a `!` included, clears the unchecked mark, so that tab's Neovim quits with `qa!` rather than being killed.
 
+## A tab on a session detaches
+
+Closing a tab attached to a session's daemon loses nothing, since the session goes on with its unsaved buffers and running programs, so it asks nothing: `close_page_now` closes and `tab_unsaved` counts clean a tab that `detaches`, before any liveness gate, for Close Tab, Close Window and Quit alike. Its `TabCore::close` detaches, checked or not, and never ends or kills the session. The asks and liveness gates stay for a tab whose Neovim ends with it, an empty tab's in a server of the app's included ([Sessions](crates-wolf-gnome-src-decisions-sessions.md#modes)).
+
 ## Closing a window and quitting ask every tab
 
 Close Window and Quit refuse on a tab's unsaved changes ([§9](../specs/application-state.md#9-closing-a-window-and-quitting)), and each tab's Neovim is asked in turn. [`tabs_ui`](../crates/wolf-gnome/src/tabs_ui.rs)'s `tab_unsaved`, `window_close` and `quit` make the decision, and they pull the answers lazily, so no tab after the first unsaved one is asked, and a wedged one there costs no RPC timeout. A dead, stalled or gone core, or one with no answer, counts as clean, as for Close Tab, and `TabHandle::unsaved_answer` marks it so its shutdown kills its Neovim. A tab whose Neovim waits on the user refuses as an unsaved one does, selected without an echo, since core answers its `show_unsaved` with `false` at once.

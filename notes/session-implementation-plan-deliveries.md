@@ -57,6 +57,8 @@ Session-c task 4 serves an attached tab in its application's store, through `App
 
 Session-c task 4's `registry::start_server` undoes the starter's launch record in the server's environment, as a terminal's spawn does: the app's `TabCore.setLaunchDefault` puts bundle paths in the app's environment, and a server that inherited them would take Neovim from the bundle and defeat [the per-version copy](crates-wolf-core-src-decisions.md#the-per-version-copy).
 
+Session-c task 5 attaches GNOME's tabs only when the `wolf` beside the app would find a captive `init.lua`, so a development build runs in process ([Modes](crates-wolf-gnome-src-decisions-sessions.md#modes)), and it pins `WOLF_IN_PROCESS=1` in the GNOME smokes' `cage_command`. When c7 removes the in-process mode, a development build needs a server `init.lua` of its own. Each GNOME smoke then also ends the servers it starts before it waits for `cage`, and needs a state directory that leaves a session socket within the socket path limit, as `sessions.rs` does both: `smoke_state_dir` under the gates' `TMPDIR` does not ([Launching](crates-wolf-gnome-tests-smoke_headless-decisions.md#launching)).
+
 ### D. Remote
 
 | Id  | Delivery                                                                                                               | Size   |

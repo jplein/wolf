@@ -14,6 +14,8 @@ That is affordable because two coalescers already sit beneath it: the store is a
 
 **A restored tab hands its core the saved tab as its seed**, which the core writes until it captures its own; for a tab whose layout binds no pane, that is forever. `persistence::build` hands it, with the empty flag and the sidebar, before the tab's first wake. A tab the user opened has no seed, and its core writes nothing until it captures.
 
+**A launch reattaches each folder tab to its reference's session**, when the app attaches sessions, and a session's server restores its tab itself, so such a tab hands no seed and takes only its sidebar from the saved tab. A saved tab the launch could not open stays in every later save, in a window of its own, so the next launch tries it again ([why](../crates-wolf-gnome-src-decisions-sessions.md#launch-reattaches-every-tab)).
+
 **Each tab restores at its own directory.** Each saved tab is planned through `workspace::launch_decision` with its `directory` alone: a usable one restores the tab there, and a missing one, `""`, `$HOME` or `/` restores an empty tab whose Neovim starts where the decision says. Each tab persists its own Neovim's working directory, so a tab moved with `:tcd` comes back where it was.
 
 **A terminal launch shows its directory without dropping a saved window.** When the process cwd is a usable project that no saved tab holds, `restore_plans` puts one fresh window there in front of the saved windows, which all restore; when a saved tab holds it, the session restores exactly as saved. That keeps the Linux idiom of a terminal launch showing its directory.
