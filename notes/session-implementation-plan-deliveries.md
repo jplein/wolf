@@ -51,6 +51,8 @@ Group B is the largest part of the plan and the riskiest, because it rewrites th
 
 c2 includes the per-version copy on macOS and a package with no GTK.
 
+c2 also keeps a resync from going ahead of a new client's hello and `attach`. `session/server.rs` registers an attaching client's queue before it queues those two, so a record tapped in between that passes the backlog marks the queue, its writer sends the resync first, and `SessionClient::connect` refuses it. It needs the records tapped while an attach is encoded to pass the backlog, as under a small backlog and a busy Neovim.
+
 ### D. Remote
 
 | Id  | Delivery                                                                                                               | Size   |

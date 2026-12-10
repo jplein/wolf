@@ -20,8 +20,8 @@ The rationale for the decisions below is in [the session decisions](../../../../
 - The redraw handler takes the fold lock before it checks for an attached client and decodes (`redraw.rs`'s `handle_notify`), so no attach falls between the check and the record ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-redraw-handlers-records)).
 - A record carries the reset and the dismissals the server's fold took from outside it, and the replica takes none of its own ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-redraw-handlers-records)).
 - Every change to the published snapshot made outside the fold goes to the `Tap` under the write guard that makes it, as `SharedSnapshot`'s toast dismissals and respawn reset and `PreviewRenderer::publish` do. A new such change taps too ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#taps-under-their-guards)).
-- An attach and a resync are one procedure, `take_states`, under the fold lock and the published snapshot's read guard, in the lock order `server.rs`'s module doc gives ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#attach-and-resync)).
-- When `take_states` brings the fold up to date and that takes a reset or a dismissal, the server taps a record of an empty `redraw` carrying it ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-catch-up-record)).
+- An attach and a resync are one procedure, under the fold lock and the published snapshot's read guard, in the lock order `server.rs`'s module doc gives ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#attach-and-resync)).
+- When an attach, a resync or `SessionServer::states` brings the fold up to date and that takes a reset or a dismissal, the server taps a record of an empty `redraw` carrying it ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-catch-up-record)).
 
 ## Frames and replies
 
