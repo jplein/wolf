@@ -20,9 +20,11 @@
 //! first time it joins the tab. A version-1 `window_state`, which holds each tab whole, migrates
 //! in place to references and rows when the store opens.
 //!
-//! The tables are state tables (see the `db` module): one written by a newer
-//! build is neither read nor written by this store for the rest of the process,
-//! and the others still are.
+//! The tables are state tables (see the `db` module): one written by a newer build is neither
+//! read nor written by this store for the rest of the process. Two of its effects reach another
+//! table: a newer `session_state` makes [`AppStateStore::window_state`] read nothing, and a newer
+//! `window_state` stops the store writing or deleting any `session_state` row. The other tables
+//! are otherwise still read and written.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -157,8 +159,9 @@ pub struct AppStateStore {
 
 impl AppStateStore {
     /// Opens `session_state`, `window_state` and `project_state` in `dir/wolf.sqlite` on one
-    /// connection, migrating a version-1 window state, and spawns the `wolf-app-state-writer` thread. Never fails: a store whose
-    /// writer could not spawn still reads, and `flush` then times out.
+    /// connection, migrating a version-1 window state, and spawns the `wolf-app-state-writer`
+    /// thread. Never fails: a store whose writer could not spawn still reads, and `flush` then
+    /// times out.
     #[must_use]
     pub fn open(dir: &Path) -> AppStateStore {
         let inner = Arc::new(Inner {
