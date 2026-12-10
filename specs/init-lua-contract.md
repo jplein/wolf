@@ -238,7 +238,7 @@ Unlisted is deliberate: the buffer picker lists one row per file, the source buf
 
 Replaces the active pane's buffer with its preview scratch and returns the preview buffer's number, or `0` when the active buffer's filetype is not `markdown`, the same gate as the Preview command.
 
-It sends the source buffer's cursor before the bind, because afterwards no normal window shows the source to read it from, and the new preview would have no anchor. Ends with the windows and current-file re-emits.
+It sends the source buffer's cursor before the bind, while a normal window still shows the source to read it from; a front-end follows it only once an editor pane shows the source ([Cursor position](architecture.md#output-preview-core--front-end)). Ends with the windows and current-file re-emits.
 
 #### `wolf_edit_source()`
 

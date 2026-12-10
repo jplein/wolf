@@ -25,6 +25,10 @@
 //! - `PaneHistory` accessors return BORROWS: `entries(&self) -> &[NavTarget]`,
 //!   `cursor(&self) -> usize`, `current(&self) -> Option<&NavTarget>`,
 //!   `expected(&self) -> Option<&NavTarget>`
+//! - A preview entry's scroll: `PaneHistory::scroll(&self) -> Option<f64>`,
+//!   `PaneHistory::note_scroll(&mut self, source: &Path, scroll: f64)`,
+//!   `NavHistory::note_scroll(&mut self, win: i64, source: &Path, scroll: f64)` and
+//!   `NavHistory::preview_scroll(&self, win: i64, source: &Path) -> Option<f64>`
 //! - `NavHistory::pane(&self, win: i64) -> Option<&PaneHistory>`
 //! - `pub fn derive_target(buf: Option<&WinBuffer>, preview_source: Option<&Path>)
 //!   -> Option<NavTarget>`
@@ -1045,6 +1049,215 @@ fn no_checkmark_when_the_cursor_target_falls_outside_the_cap() {
 fn menu_rows_of_an_empty_pane_are_empty() {
     let h = PaneHistory::default();
     assert!(h.menu_rows(MAX_MENU_ROWS, None).is_empty());
+}
+
+// === 5b. A preview entry's scroll ===
+
+/// T1: a preview entry takes the scroll noted for it when a new navigation leaves it.
+#[test]
+fn leaving_a_preview_by_a_new_navigation_records_its_noted_scroll() {
+    let mut h = PaneHistory::default();
+    h.push(preview("/p/a.md"));
+    h.note_scroll(Path::new("/p/a.md"), 0.25);
+    h.push(edit("/p/b.md"));
+    h.back().expect("back() from Edit(b) to Preview(a)");
+    assert_eq!(
+        h.scroll(),
+        Some(0.25),
+        "Back on Preview(a) reads {:?}, want the 0.25 noted before the push left it. None means \
+         a push does not record the noted scroll with the entry it leaves",
+        h.scroll()
+    );
+}
+
+/// T2: a preview entry takes the scroll noted for it when a history move leaves it.
+#[test]
+fn leaving_a_preview_by_a_history_move_records_its_noted_scroll() {
+    let mut h = PaneHistory::default();
+    h.push(preview("/p/a.md"));
+    h.push(edit("/p/b.md"));
+    h.back().expect("back() from Edit(b) to Preview(a)");
+    h.note_scroll(Path::new("/p/a.md"), 0.5);
+    h.forward().expect("forward() from Preview(a) to Edit(b)");
+    h.back().expect("back() from Edit(b) to Preview(a) again");
+    assert_eq!(
+        h.scroll(),
+        Some(0.5),
+        "Back on Preview(a) reads {:?}, want the 0.5 noted before forward() left it. None means \
+         a history move drops the noted scroll instead of recording it with the entry it leaves",
+        h.scroll()
+    );
+}
+
+/// T3: an entry left with nothing noted since its last visit keeps the scroll it had.
+#[test]
+fn an_entry_left_with_no_new_note_keeps_its_recorded_scroll() {
+    let mut h = PaneHistory::default();
+    h.push(preview("/p/a.md"));
+    h.note_scroll(Path::new("/p/a.md"), 0.25);
+    h.push(edit("/p/b.md"));
+    h.back().expect("back() from Edit(b) to Preview(a)");
+    assert_eq!(
+        h.scroll(),
+        Some(0.25),
+        "premise: the first Back on Preview(a) reads {:?}, want the recorded 0.25",
+        h.scroll()
+    );
+
+    h.forward().expect("forward() from Preview(a) to Edit(b)");
+    h.back().expect("back() from Edit(b) to Preview(a) again");
+    assert_eq!(
+        h.scroll(),
+        Some(0.25),
+        "the second Back on Preview(a) reads {:?}, want 0.25 still: nothing was noted while it \
+         was current, so leaving it again must keep what it had. None means a leave with no note \
+         overwrites the recorded scroll",
+        h.scroll()
+    );
+}
+
+/// T4: a note counts only while the current entry is the preview of the source it names.
+#[test]
+fn a_note_counts_only_for_the_current_preview_of_its_source() {
+    let mut h = PaneHistory::default();
+    h.push(edit("/p/a.md"));
+    h.note_scroll(Path::new("/p/a.md"), 0.9);
+    h.push(preview("/p/b.md"));
+    h.back().expect("back() from Preview(b) to Edit(a)");
+    assert_eq!(
+        h.scroll(),
+        None,
+        "Edit(a) reads {:?} after a note of 0.9 for a.md while it was current; want None. 0.9 \
+         means a note is accepted for an edit entry of the same path",
+        h.scroll()
+    );
+
+    let mut h = PaneHistory::default();
+    h.push(preview("/p/a.md"));
+    h.note_scroll(Path::new("/p/b.md"), 0.9);
+    h.push(edit("/p/c.md"));
+    h.back().expect("back() from Edit(c) to Preview(a)");
+    assert_eq!(
+        h.scroll(),
+        None,
+        "Preview(a) reads {:?} after a note of 0.9 for b.md while it was current; want None. 0.9 \
+         means a note is accepted for any current preview, whatever source it names",
+        h.scroll()
+    );
+}
+
+/// T5: a pushed preview takes the scroll of its newest earlier entry at or below the cursor, so
+/// Neovim's own `<C-o>` back into a preview, which core records as a push, finds its scroll.
+#[test]
+fn a_pushed_preview_takes_the_scroll_of_its_newest_earlier_entry() {
+    let a = Path::new("/p/a.md");
+
+    let mut h = PaneHistory::default();
+    h.push(preview("/p/a.md"));
+    h.note_scroll(a, 0.25);
+    h.push(edit("/p/b.md"));
+    h.push(preview("/p/a.md"));
+    assert_eq!(
+        h.scroll(),
+        Some(0.25),
+        "(i) a second Preview(a) pushed reads {:?}; want 0.25, recorded with the earlier \
+         Preview(a). None means a pushed preview inherits nothing",
+        h.scroll()
+    );
+
+    h.note_scroll(a, 0.6);
+    h.push(edit("/p/c.md"));
+    h.push(preview("/p/a.md"));
+    assert_eq!(
+        h.scroll(),
+        Some(0.6),
+        "(ii) a third Preview(a) pushed reads {:?}; want 0.6, the newest earlier Preview(a)'s. \
+         0.25 means it took the oldest one's",
+        h.scroll()
+    );
+
+    let mut h = PaneHistory::default();
+    h.push(edit("/p/x.md"));
+    h.push(preview("/p/a.md"));
+    h.note_scroll(a, 0.3);
+    h.back().expect("back() from Preview(a) to Edit(x)");
+    h.push(preview("/p/a.md"));
+    assert_eq!(
+        h.scroll(),
+        None,
+        "(iii) Preview(a) pushed from Edit(x) reads {:?}; want None, since the earlier \
+         Preview(a) was ahead of the cursor and the push truncated it. 0.3 means the \
+         inheritance reads entries the push drops",
+        h.scroll()
+    );
+}
+
+/// T6: the [`MAX_ENTRIES`] cap drops each dropped entry's scroll with it, so the survivors keep
+/// their own.
+#[test]
+fn the_cap_drops_each_dropped_entrys_scroll_with_it() {
+    let mut h = PaneHistory::default();
+    h.push(preview("/p/p0.md"));
+    h.note_scroll(Path::new("/p/p0.md"), 0.1);
+    h.push(preview("/p/p1.md"));
+    h.note_scroll(Path::new("/p/p1.md"), 0.2);
+    // Two previews pushed; the edits bring the pushes to one past the cap.
+    for i in 0..MAX_ENTRIES - 1 {
+        h.push(edit(&format!("/p/e{i}.md")));
+    }
+    assert_eq!(
+        h.entries().first(),
+        Some(&preview("/p/p1.md")),
+        "premise: after {} pushes the oldest entry is {:?}; want Preview(p1), with Preview(p0) \
+         dropped by the cap",
+        MAX_ENTRIES + 1,
+        h.entries().first()
+    );
+
+    h.jump(0).expect("jump(0) to Preview(p1)");
+    assert_eq!(
+        h.scroll(),
+        Some(0.2),
+        "Preview(p1), at index 0 after the cap, reads {:?}; want its own 0.2. 0.1 means the cap \
+         dropped the entry but not its scroll, shifting every scroll onto the wrong entry",
+        h.scroll()
+    );
+}
+
+/// T7: `NavHistory` answers a window's preview scroll only while its current entry is the
+/// preview of the source asked about.
+#[test]
+fn nav_history_answers_a_preview_scroll_only_for_its_current_preview_of_that_source() {
+    const WIN: i64 = 1000;
+    const OTHER_WIN: i64 = 1001;
+    let (a, b) = (Path::new("/p/a.md"), Path::new("/p/b.md"));
+
+    let mut nav = NavHistory::default();
+    nav.observe(WIN, preview("/p/a.md"));
+    nav.note_scroll(WIN, a, 0.25);
+    nav.observe(WIN, edit("/p/b.md"));
+    nav.back(WIN).expect("back() from Edit(b) to Preview(a)");
+
+    assert_eq!(
+        nav.preview_scroll(WIN, a),
+        Some(0.25),
+        "preview_scroll(WIN, a) reads {:?}; want the 0.25 noted through NavHistory. None means \
+         NavHistory::note_scroll does not reach the window's pane",
+        nav.preview_scroll(WIN, a)
+    );
+    assert_eq!(
+        nav.preview_scroll(WIN, b),
+        None,
+        "preview_scroll(WIN, b) reads {:?} while the current entry is Preview(a); want None. A \
+         value means it answers for a source the current preview does not show",
+        nav.preview_scroll(WIN, b)
+    );
+    assert_eq!(
+        nav.preview_scroll(OTHER_WIN, a),
+        None,
+        "preview_scroll of a window with no history reads {:?}; want None",
+        nav.preview_scroll(OTHER_WIN, a)
+    );
 }
 
 // === 6. Label pipeline: prefix form, minimal growth ===

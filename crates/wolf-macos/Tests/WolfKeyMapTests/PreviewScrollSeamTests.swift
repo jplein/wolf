@@ -149,7 +149,8 @@ final class PreviewScrollSeamTests: XCTestCase {
   func testCursorPosIsKnown() {
     XCTAssertFalse(
       PreviewScrollSeam.CursorPos(line: 0, col: 0).isKnown,
-      "line 0 is the `cursor unknown` sentinel (no wolf_markdown_cursor yet)")
+      "line 0 is the `cursor unknown` sentinel (no wolf_markdown_cursor yet, or no editor "
+        + "pane shows the source)")
     XCTAssertFalse(
       PreviewScrollSeam.CursorPos(line: 0, col: 250).isKnown,
       "a non-zero column cannot rescue an unknown line")
@@ -632,6 +633,42 @@ final class PreviewScrollSeamTests: XCTestCase {
       "scrollY == 0 ALONE is not the seed either — the seed post() cannot resolve an "
         + "anchor at all (__wolfLine is still 0), so a NON-nil anchorTop proves the "
         + "state came from a real follow or scroll event")
+  }
+
+  // MARK: - arrives: a first load or a source switch, unless a fragment waits
+
+  /// T15's table on `PreviewScrollSeam.arrives`, as `pane_views.rs`'s
+  /// `a_load_arrives_on_a_first_load_or_a_source_switch` runs it on wolf-gnome.
+  func testArrivesOnAFirstLoadOrASourceSwitch() {
+    let current = load(bufnr: sourceBufnr, version: 3)
+    let rows:
+      [(row: Int, previous: PreviewSeam.PreviewLoad?, fragment: Bool, want: Bool, why: String)] = [
+        (1, nil, false, true, "a first load is an arrival"),
+        (
+          2, load(bufnr: sourceBufnr, version: 4), false, false,
+          "another body of the same source is no arrival, so an edit's reload keeps the page"
+        ),
+        (
+          3, load(bufnr: otherBufnr, version: 3), false, true,
+          "a switch from another source is an arrival"
+        ),
+        (
+          4, nil, true, false,
+          "a first load with a fragment waiting is no arrival: the fragment wins"
+        ),
+        (
+          5, load(bufnr: otherBufnr, version: 3), true, false,
+          "a source switch with a fragment waiting is no arrival: the fragment wins"
+        ),
+      ]
+    for row in rows {
+      let got = PreviewScrollSeam.arrives(
+        previousLoad: row.previous, currentLoad: current, hasPendingFragment: row.fragment)
+      XCTAssertEqual(
+        got, row.want,
+        "row \(row.row): arrives(previous \(String(describing: row.previous)), current "
+          + "\(current), fragment \(row.fragment)) is \(got), want \(row.want): \(row.why)")
+    }
   }
 
   // MARK: - the state handler name is distinct from the click-focus handler name

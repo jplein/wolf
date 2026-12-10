@@ -188,8 +188,10 @@
 //! 2. [`crate::redraw::fold`] upserts the `wolf_markdown_cursor` position
 //!    into `Snapshot::markdown_cursors`, keyed by the SOURCE buffer number (the
 //!    same key as `markdown_ticks`). No `seq` bump.
-//! 3. `wolf-ffi` joins that cursor per preview window as
-//!    `FfiPreview::source_cursor_line()` / `source_cursor_col()`.
+//! 3. `wolf-ffi` hands each preview window the cursor
+//!    [`Snapshot::followed_cursor`](crate::render::Snapshot::followed_cursor) answers, as
+//!    `FfiPreview::source_cursor_line()` / `source_cursor_col()`: the cursor-unknown sentinel
+//!    while no editor pane shows the source.
 //! 4. The macOS `WolfKeyMap.PreviewScrollSeam` builds the JS that resolves
 //!    `#wl-{line}-{col}` (column rounded DOWN to a multiple of
 //!    [`MARKER_COLUMN_STRIDE`]) → `#wl-{line}-0` → the nearest PRECEDING line's

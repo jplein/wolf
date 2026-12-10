@@ -262,10 +262,11 @@ struct PaneWidgets {
     /// render lands click another carrying none, and the second file scrolls to the
     /// first file's anchor.
     pending_fragment: RefCell<Option<String>>,
-    /// A restored preview's saved scroll, waiting for its page's `LoadEvent::Finished`
-    /// edge ([`PaneInner::on_preview_load_finished`]). While it waits, no scroll is reported
-    /// to core, which keeps the saved one rather than the top-of-page scroll the page reports
-    /// at load.
+    /// A saved scroll waiting for its page's `LoadEvent::Finished` edge
+    /// ([`PaneInner::on_preview_load_finished`]): a restored preview's, or the one the pane's
+    /// history recorded for the preview it arrived at ([`crate::preview_ui::arrives`]). While it
+    /// waits, no scroll is reported to core, which keeps the saved one rather than the
+    /// top-of-page scroll the page reports at load.
     pending_scroll: Cell<Option<f64>>,
     /// A restored edit pane's saved view, waiting for its tab's shown grids to settle
     /// ([`PaneInner::apply_pending_views`]). While it waits, core holds the pane's view

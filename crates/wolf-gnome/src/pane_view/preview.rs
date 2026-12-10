@@ -26,6 +26,7 @@
 //! (`specs/preview-trust.md#5-the-image-url-scheme`).
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
@@ -110,19 +111,24 @@ fn serve_preview_asset(request: &webkit6::URISchemeRequest) {
 /// A named value rather than a `(PaneId, PreviewLoad)` tuple in
 /// [`PaneInner::apply_pushed_bodies`], following the [`super::PaneJoin`] /
 /// [`super::PaneState`] precedent. The fields are read at the SAME INSTANT, and that is the
-/// whole reason the load strategy is decided here rather than at the load: `update` depends
-/// on `loaded` and on whether a fragment is pending.
+/// whole reason the load strategy is decided here rather than at the load: `update` and
+/// `arrives` depend on `loaded` and on whether a fragment is pending.
 struct DueRender {
     /// The pane to load into.
     id: PaneId,
+    /// The pane's window, whose history names the preview's entry.
+    win: i64,
     /// The `(source_bufnr, body_version)` pair the join saw.
     load: PreviewLoad,
-    /// The source file's absolute path, for [`link::base_uri_for`]. Empty
+    /// The source file's absolute path, for [`link::base_uri_for`] and the pane's history. Empty
     /// for a nameless buffer, which is exactly the case that yields no base URI.
-    source_path: String,
+    source: PathBuf,
     /// Whether this body may be swapped in place or must go through a full
     /// `load_html` ([`preview_ui::document_update`]).
     update: DocumentUpdate,
+    /// Whether this load brings the view a document it did not hold ([`preview_ui::arrives`]),
+    /// which restores the scroll the pane's history recorded for the preview.
+    arrives: bool,
 }
 
 impl PaneInner {
@@ -166,30 +172,34 @@ impl PaneInner {
                     }
                     // Each `RefCell` read is its own statement, so no borrow outlives
                     // the value it produces.
-                    let source_path = p
+                    let source = p
                         .preview
                         .borrow()
                         .as_ref()
-                        .map(|info| info.source_path.to_string_lossy().into_owned())
+                        .map(|info| info.source_path.clone())
                         .unwrap_or_default();
                     let fragment_pending = p.pending_fragment.borrow().is_some();
                     Some(DueRender {
                         id: *id,
+                        win: p.win,
                         load: current,
-                        source_path,
+                        source,
                         update: preview_ui::document_update(current, loaded, fragment_pending),
+                        arrives: preview_ui::arrives(current, loaded, fragment_pending),
                     })
                 })
                 .collect()
         };
         for DueRender {
             id,
+            win,
             load,
-            source_path,
+            source,
             update,
+            arrives,
         } in due
         {
-            let body = {
+            let (body, recorded) = {
                 let core_ref = self.core.borrow();
                 let Some(core) = core_ref.as_ref() else {
                     return;
@@ -197,14 +207,23 @@ impl PaneInner {
                 let read_start = frame_metrics::begin();
                 let body = core.preview_body(load.source_bufnr);
                 frame_metrics::end(Bucket::PrevRender, read_start);
-                body
+                let recorded = if arrives {
+                    core.history_preview_scroll(win, &source)
+                } else {
+                    None
+                };
+                (body, recorded)
             };
             // Gone since the join: core dropped it with the last preview of its source.
             let Some(body) = body else {
                 continue;
             };
+            // Set before the load, so the page reports nothing until the recorded scroll applies.
+            if let (Some(scroll), Some(p)) = (recorded, self.panes.borrow().get(&id)) {
+                p.pending_scroll.set(Some(scroll));
+            }
             let load_start = frame_metrics::begin();
-            self.load_preview_document(id, &body.body, &source_path, update);
+            self.load_preview_document(id, &body.body, &source.to_string_lossy(), update);
             frame_metrics::end(Bucket::PrevLoad, load_start);
             // Recorded even on the load's no-view return; sound only because every due pane has a view.
             // See notes/crates/wolf-gnome/src/pane_view/preview.rs.md#every-due-pane-has-a-view
@@ -506,9 +525,9 @@ impl PaneInner {
         }
     }
 
-    /// Sends the pane's root style again, then applies a waiting cross-file fragment,
-    /// else a restored pane's saved scroll, once pane `pane_id`'s new document has
-    /// finished loading.
+    /// Sends the pane's root style again, then applies a waiting cross-file fragment, else a
+    /// waiting saved scroll, a restored pane's or the one its history recorded for the preview
+    /// it arrived at, once pane `pane_id`'s new document has finished loading.
     ///
     /// The style goes first, because one changed while the load was in flight is not in
     /// the loaded document's `<html>` tag, and a scroll must land on the capped layout.
@@ -517,7 +536,8 @@ impl PaneInner {
     /// alone. That edge is produced by a real `load_html` and NEVER by an in-place
     /// body swap, which is why [`preview_ui::document_update`] forces a full load
     /// whenever the fragment slot is occupied. A restored preview's first load is a
-    /// full one, since nothing was loaded before it.
+    /// full one, since nothing was loaded before it, and so is every arrival
+    /// ([`preview_ui::arrives`]).
     ///
     /// Each slot is TAKEN in a statement of its own, so the scroll runs once and a
     /// later unrelated load — the next edit's re-render — does not repeat it.

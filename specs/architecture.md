@@ -214,7 +214,13 @@ For a full load core puts that style on the `<html>` tag of the page it composes
 
 **Cursor position.** A third out-of-band notification closes the loop from the editor cursor to the preview's scroll position. `wolf_markdown_cursor` carries three flat scalars `(source_bufnr, line, col)`, which core upserts into `Snapshot.markdown_cursors` keyed by the source buffer number — the same key space as `markdown_ticks` and `PreviewInfo.source_bufnr`, so a front-end joins all three on one key. An absent entry, or a `line` of `0`, is the cursor-unknown sentinel, and a front-end must not scroll for it.
 
-The column semantics are the contract: `line` is a 1-based hard buffer line and `col` a 0-based character column, not a byte offset, so nothing on the path converts. They pair with the `wl-{L}-{C}` position markers in the body core renders. Whether a front-end scrolls at all is its own decision, per decision 2.
+The column semantics are the contract: `line` is a 1-based hard buffer line and `col` a 0-based character column, not a byte offset, so nothing on the path converts. They pair with the `wl-{L}-{C}` position markers in the body core renders.
+
+A front-end reads a preview's cursor through `Snapshot::followed_cursor`, which answers the source's entry only while an editor pane, a window of `win_buffers`, shows the source, and the sentinel otherwise. A preview whose source no editor pane shows therefore keeps its own scroll, on arrival and on every body push. Whether a front-end follows the cursor at all is its own decision, per decision 2.
+
+A pane's history entry for a preview records the scroll its page last reported through `set_preview_scroll`, the fraction [§4](application-state.md#cursor-and-scroll-capture) saves, when the pane leaves the entry by a history move or a new navigation. A new entry for a preview takes the newest scroll recorded with an earlier entry of that preview still in the pane's stack, so Neovim's own `<C-o>` back into a preview, which core records as a new navigation, finds it too.
+
+When a front-end's view loads a document it did not hold, its first load or a source switch with no fragment waiting, it restores the pane's recorded scroll, `history_preview_scroll`, once the page has rendered, and reports no scroll until then. That scroll wins over the cursor on arrival, and a later move of the cursor in an editor pane showing the source is followed. With nothing recorded, a front-end that follows the cursor follows it on arrival, and otherwise the page starts at its top.
 
 ### Output: terminal sessions (core → front-end)
 

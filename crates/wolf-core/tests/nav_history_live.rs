@@ -29,7 +29,7 @@
 //!
 //! ## The four FRONT-END input paths (section 14)
 //!
-//! Sections 1-13 drive nvim by typing. Section 14 drives it through the
+//! Every section but 14 drives nvim by typing. Section 14 drives it through the
 //! `InputEvent`s a front-end sends — `Open`, `OpenAt`, `SwitchBuffer` and `Chdir` —
 //! so that which of them record a navigation entry is measured against a real Neovim.
 //! Two of the four cases are characterizations rather than discriminators and say so
@@ -2444,6 +2444,101 @@ fn changing_directory_records_no_navigation_entry() {
         &rows_before[..],
         "POSITIVE CONTROL: the chdir left no entry BENEATH the new one either — the rows under it \
          are exactly the ones that were there before the chdir"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+// === 15. Edit entries keep their view across Back and Forward ===
+
+/// How many numbered lines each of section 15's fixtures holds: far more than the core's grid
+/// shows, so `zt` on [`VIEW_A_LINE`] or [`VIEW_B_LINE`] puts that line at the top.
+const VIEW_DOC_LINES: u32 = 300;
+
+/// The line section 15 scrolls to the top of `a.md`.
+const VIEW_A_LINE: u32 = 120;
+
+/// The line section 15 scrolls to the top of `b.md`, apart from [`VIEW_A_LINE`] so a view
+/// carried from one file to the other reads differently.
+const VIEW_B_LINE: u32 = 60;
+
+/// A fixture of [`VIEW_DOC_LINES`] numbered lines.
+fn view_doc() -> String {
+    (1..=VIEW_DOC_LINES)
+        .map(|n| format!("view line {n}\n"))
+        .collect()
+}
+
+/// Polls until window `win` reads `(line, top_line)` as its cursor line and first visible line,
+/// both 1-based, naming `when` on a timeout.
+fn poll_view(core: &WolfCore, waiter: &FlushWaiter, win: i64, want: (u32, u32), when: &str) {
+    poll_until(
+        waiter,
+        &format!("window {win} to read (cursor line, top line) = {want:?} {when}"),
+        || core.window_cursor(win).map(|c| (c.cursor.line, c.top_line)),
+        |seen| *seen == Some(want),
+    );
+}
+
+/// T11: Back and Forward between two edit entries put each file's cursor and first visible line
+/// back where the pane left them.
+///
+/// The positions are set with Ex line numbers and `zt`, and each is read before the pane leaves
+/// it, so a timeout after Back or Forward names a view that was not restored rather than one
+/// that was never there.
+#[test]
+fn edit_entries_keep_their_view_across_back_and_forward() {
+    let cwd = common::fresh_cwd();
+    for name in ["a.md", "b.md"] {
+        std::fs::write(cwd.join(name), view_doc())
+            .unwrap_or_else(|e| panic!("failed to write {name}: {e}"));
+    }
+
+    let (core, waiter) = start_core_in(cwd);
+    let grid = wait_for_active_window_grid(&core, &waiter);
+    let win = wait_for_win_handle(&core, &waiter, grid);
+    let a_view = (VIEW_A_LINE, VIEW_A_LINE);
+    let b_view = (VIEW_B_LINE, VIEW_B_LINE);
+
+    ex_command(&core, "e a.md");
+    poll_pane_filename(&core, &waiter, grid, "a.md");
+    ex_command(&core, &VIEW_A_LINE.to_string());
+    type_str(&core, "zt");
+    poll_view(&core, &waiter, win, a_view, "premise: on a.md after `zt`");
+
+    ex_command(&core, "e b.md");
+    poll_pane_filename(&core, &waiter, grid, "b.md");
+    ex_command(&core, &VIEW_B_LINE.to_string());
+    type_str(&core, "zt");
+    poll_view(&core, &waiter, win, b_view, "premise: on b.md after `zt`");
+    poll_history(
+        &core,
+        &waiter,
+        win,
+        "the two newest history rows to be b.md then a.md",
+        |rows| rows.len() >= 2 && rows[0].display == "b.md" && rows[1].display == "a.md",
+    );
+
+    core.history_back(win);
+    poll_pane_filename(&core, &waiter, grid, "a.md");
+    poll_view(
+        &core,
+        &waiter,
+        win,
+        a_view,
+        "after Back to a.md: another line means Back does not restore the edit entry's cursor, \
+         and the right line under another top line that it restores the cursor but not the view",
+    );
+
+    core.history_forward(win);
+    poll_pane_filename(&core, &waiter, grid, "b.md");
+    poll_view(
+        &core,
+        &waiter,
+        win,
+        b_view,
+        "after Forward to b.md: another line or top line means Forward does not restore the \
+         edit entry's view",
     );
 
     core.shutdown().expect("shutdown should be Ok");

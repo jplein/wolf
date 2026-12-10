@@ -1469,6 +1469,14 @@ extension FfiPreviewRef {
     public func source_cursor_col() -> UInt32 {
         __swift_bridge__$FfiPreview$source_cursor_col(ptr)
     }
+
+    public func has_history_scroll() -> Bool {
+        __swift_bridge__$FfiPreview$has_history_scroll(ptr)
+    }
+
+    public func history_scroll() -> Double {
+        __swift_bridge__$FfiPreview$history_scroll(ptr)
+    }
 }
 extension FfiPreview: Vectorizable {
     public static func vecOfSelfNew() -> UnsafeMutableRawPointer {

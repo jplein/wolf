@@ -61,6 +61,20 @@
 //! is why the input pump follows a move that lands with `wolf_sync_windows` before taking
 //! the next one.
 //!
+//! ## A preview entry's scroll
+//!
+//! A [`NavTarget::Preview`] entry carries its page's scroll, the fraction above the viewport
+//! that `specs/application-state.md` saves for a preview pane. [`NavHistory::note_scroll`]
+//! notes the last fraction the window's page reports while the entry is current, and the entry
+//! takes it when the cursor leaves it, by a history move or a [`push`](PaneHistory::push), so
+//! the scroll a front-end restores on arrival is never one a page reported after the move. An
+//! entry left with nothing noted keeps what it had.
+//!
+//! A pushed preview takes the scroll of its newest earlier entry at or below the cursor that has
+//! one, so Neovim's own `<C-o>` back into a preview, which pushes here, finds its scroll too. A
+//! front-end restores [`NavHistory::preview_scroll`] when its pane arrives at the preview, once
+//! the page has rendered (`specs/architecture.md#output-preview-core--front-end`).
+//!
 //! ## Known limits (documented, deliberately NOT fixed)
 //!
 //! * A `restart_nvim` clones the SAME redraw handler but empties the history cell
@@ -71,6 +85,8 @@
 //!   its window handle and that pane's history is orphaned. nvim never reuses
 //!   window handles, so an orphan is only memory, bounded at [`MAX_ENTRIES`] per
 //!   orphaned pane per nvim-process lifetime.
+//! * A report the previous page sends once the window shows the entry moved to is noted for that
+//!   entry until the entry's own page reports, so a pane left before then records the stale one.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -172,29 +188,43 @@ pub struct MenuRow {
 pub struct PaneHistory {
     /// The visit log, oldest first. Capped at [`MAX_ENTRIES`].
     entries: Vec<NavTarget>,
+    /// The scroll recorded with each entry, index for index with [`entries`](Self::entries), so
+    /// the two always have the same length. Only a preview entry records one.
+    scrolls: Vec<Option<f64>>,
     /// Index into [`entries`](Self::entries) of the pane's CURRENT target. `0`
     /// (and meaningless) while `entries` is empty.
     cursor: usize,
+    /// The last scroll noted for the current entry, which it takes when the cursor leaves it.
+    /// See the module docs.
+    noted: Option<f64>,
     /// The target of the most recent self-issued move, consulted AT MOST ONCE and
     /// never a gate on pushing. See the module docs.
     expected: Option<NavTarget>,
 }
 
 impl PaneHistory {
-    /// Appends `target` as a genuine navigation: truncates everything ahead of the
-    /// cursor (browser semantics), pushes, parks the cursor on the new entry,
-    /// enforces the [`MAX_ENTRIES`] cap (dropping the oldest and shifting the
-    /// cursor by exactly the drained count), and clears `expected`.
+    /// Appends `target` as a genuine navigation: gives the entry the cursor leaves the scroll
+    /// noted for it, truncates everything ahead of the cursor (browser semantics), pushes, parks
+    /// the cursor on the new entry, enforces the [`MAX_ENTRIES`] cap (dropping the oldest and
+    /// shifting the cursor by exactly the drained count), and clears `expected`.
+    ///
+    /// A pushed [`NavTarget::Preview`] takes the scroll of its newest earlier entry at or below
+    /// the cursor that has one. See the module docs.
     pub fn push(&mut self, target: NavTarget) {
+        self.record_noted(self.cursor);
+        let inherited = self.inherited_scroll(&target);
         if !self.entries.is_empty() {
             self.entries.truncate(self.cursor + 1);
+            self.scrolls.truncate(self.cursor + 1);
         }
         self.entries.push(target);
+        self.scrolls.push(inherited);
         self.cursor = self.entries.len() - 1;
 
         let overflow = self.entries.len().saturating_sub(MAX_ENTRIES);
         if overflow > 0 {
             self.entries.drain(..overflow);
+            self.scrolls.drain(..overflow);
             // A push from a mid-stack cursor truncates FIRST, freeing room, so it
             // can never drain; the cursor is therefore always >= overflow here.
             self.cursor = self.cursor.saturating_sub(overflow);
@@ -217,6 +247,7 @@ impl PaneHistory {
     pub fn observe(&mut self, target: NavTarget) {
         if self.entries.is_empty() {
             self.entries.push(target);
+            self.scrolls.push(None);
             self.cursor = 0;
             self.expected = None;
             return;
@@ -320,6 +351,23 @@ impl PaneHistory {
         self.expected.as_ref()
     }
 
+    /// The scroll recorded with the current entry: the one noted for it when the cursor last
+    /// left it, or the one a pushed preview took from an earlier entry. `None` for an entry with
+    /// none, which every entry but a preview is, and for an empty stack.
+    #[must_use]
+    pub fn scroll(&self) -> Option<f64> {
+        self.scrolls.get(self.cursor).copied().flatten()
+    }
+
+    /// Notes `scroll`, the fraction of its page above the viewport that the preview of `source`
+    /// reports, when the current entry is that preview; the entry takes the last one noted when
+    /// the cursor leaves it. Any other report is dropped. See the module docs.
+    pub fn note_scroll(&mut self, source: &Path, scroll: f64) {
+        if matches!(self.current(), Some(NavTarget::Preview { source: shown }) if shown == source) {
+            self.noted = Some(scroll);
+        }
+    }
+
     /// Renders this pane's History-menu rows, NEWEST-FIRST, capped at `limit`
     /// DISTINCT targets, with disambiguated PREFIX-form labels.
     ///
@@ -395,11 +443,12 @@ impl PaneHistory {
             .collect()
     }
 
-    /// Moves the cursor to `index` (assumed in range and != cursor), arms
-    /// `expected` with the entry navigated to, and reports the move.
+    /// Moves the cursor to `index` (assumed in range and != cursor), gives the entry it leaves
+    /// the scroll noted for it, arms `expected` with the entry navigated to, and reports the move.
     fn move_cursor_to(&mut self, index: usize) -> Option<NavMove> {
         let target = self.entries.get(index)?.clone();
         let from = self.cursor;
+        self.record_noted(from);
         self.cursor = index;
         self.expected = Some(target.clone());
         Some(NavMove {
@@ -407,6 +456,28 @@ impl PaneHistory {
             to: index,
             target,
         })
+    }
+
+    /// Gives entry `index`, which the cursor leaves, the scroll noted for it. An entry left with
+    /// nothing noted keeps what it had.
+    fn record_noted(&mut self, index: usize) {
+        let noted = self.noted.take();
+        if let Some(slot) = self.scrolls.get_mut(index) {
+            *slot = noted.or(*slot);
+        }
+    }
+
+    /// The scroll of `target`'s newest entry at or below the cursor that has one, for a preview,
+    /// and `None` for any other target.
+    fn inherited_scroll(&self, target: &NavTarget) -> Option<f64> {
+        if !matches!(target, NavTarget::Preview { .. }) {
+            return None;
+        }
+        let kept = self.entries.len().min(self.cursor + 1);
+        (0..kept)
+            .rev()
+            .filter(|&index| self.entries[index] == *target)
+            .find_map(|index| self.scrolls[index])
     }
 }
 
@@ -539,6 +610,25 @@ impl NavHistory {
     #[must_use]
     pub fn pane(&self, win: i64) -> Option<&PaneHistory> {
         self.panes.get(&win)
+    }
+
+    /// Notes the scroll window `win`'s preview of `source` reports for its current entry. See
+    /// [`PaneHistory::note_scroll`]. An unknown handle is a silent no-op.
+    pub fn note_scroll(&mut self, win: i64, source: &Path, scroll: f64) {
+        if let Some(pane) = self.panes.get_mut(&win) {
+            pane.note_scroll(source, scroll);
+        }
+    }
+
+    /// The scroll recorded with window `win`'s current entry when that entry is the preview of
+    /// `source`, and `None` otherwise or for an unknown handle. See [`PaneHistory::scroll`].
+    #[must_use]
+    pub fn preview_scroll(&self, win: i64, source: &Path) -> Option<f64> {
+        let pane = self.panes.get(&win)?;
+        match pane.current() {
+            Some(NavTarget::Preview { source: shown }) if shown == source => pane.scroll(),
+            _ => None,
+        }
     }
 }
 

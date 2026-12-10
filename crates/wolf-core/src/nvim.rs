@@ -739,7 +739,9 @@ impl NvimProcess {
     /// before the `wolf_windows` that reports the preview, so the preview starts current.
     /// `_G.wolf_emit_markdown_cursor` sends ungated, for a buffer a preview is about to
     /// show: `_G.wolf_open_preview` sends the cursor before binding a preview scratch
-    /// into a window, so a freshly opened preview has an anchor immediately.
+    /// into a window, while that window still shows the source. A front-end follows it only
+    /// while an editor pane shows the source
+    /// ([`Snapshot::followed_cursor`](crate::render::Snapshot::followed_cursor)).
     ///
     /// The cursor emit is guarded on the window showing the buffer (the current one by
     /// default; `line('.', win)` and `charcol('.', win)` read that window's cursor), on

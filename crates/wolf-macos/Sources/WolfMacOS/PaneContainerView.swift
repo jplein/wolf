@@ -93,8 +93,9 @@ final class PaneContainerView: NSView {
   /// Its live layout is then not the saved one, so the saved tab keeps persisting.
   var restoreFailed: Bool { published.restore == .failed }
 
-  /// The saved scroll fraction of each restored preview window, applied at its first
-  /// finished load in `previewDidFinishLoad`. A window here reports no scroll to core.
+  /// The saved scroll fraction each preview window applies at its next finished load in
+  /// `previewDidFinishLoad`: a restored preview's, or the one the pane's history recorded for the
+  /// preview it arrived at (`PreviewScrollSeam.arrives`). A window here reports no scroll to core.
   var pendingSavedScrolls: [Int64: Double] = [:]
 
   /// Invoked whenever the pane layout changes in a way that must be persisted (a

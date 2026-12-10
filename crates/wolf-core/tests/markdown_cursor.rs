@@ -7,8 +7,9 @@
 //! `wolf_markdown_cursor` event with THREE FLAT SCALARS —
 //! `(source_bufnr, line('.'), charcol('.') - 1)`. Core UPSERTS them into
 //! `markdown_cursors`, keyed by the SOURCE buffer number (exactly like
-//! `markdown_ticks`), which is what lets the FFI `previews()` join hand each preview
-//! window its source buffer's cursor.
+//! `markdown_ticks`), which `Snapshot::followed_cursor` reads to hand each preview
+//! window the cursor it follows, the cursor-unknown sentinel while no editor pane
+//! shows the source.
 //!
 //! ## The contracts pinned here
 //!

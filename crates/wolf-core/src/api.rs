@@ -1226,6 +1226,17 @@ impl WolfCore {
             .menu_rows(win, MAX_MENU_ROWS, canonical_home())
     }
 
+    /// The scroll recorded with pane `win`'s current history entry when that entry is the preview
+    /// of `source`: the one its page last reported before the pane left the entry, or the one a
+    /// pushed preview took from an earlier entry of it ([`crate::nav_history`]).
+    ///
+    /// A front-end restores it once the page has rendered when its pane arrives at the preview.
+    /// `None` for no such scroll, another entry or an unknown window. A brief mutex, no RPC.
+    #[must_use]
+    pub fn history_preview_scroll(&self, win: i64, source: &Path) -> Option<f64> {
+        self.nav_history.lock().preview_scroll(win, source)
+    }
+
     /// Queues history move `step` of pane `win` for the input pump.
     fn queue_history(&self, win: i64, step: HistoryStep) {
         self.enqueue(Queued::History { win, step });

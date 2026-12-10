@@ -323,6 +323,8 @@ wolf_nvim_test(name = "preview_push")
 
 wolf_nvim_test(name = "markdown_cursor")
 
+wolf_nvim_test(name = "preview_scroll")
+
 wolf_nvim_test(name = "markdown_highlight_cache")
 
 wolf_nvim_test(name = "out_of_band_wakes")

@@ -11,10 +11,11 @@ public enum PreviewScrollSeam {
 
   /// A cursor position in a SOURCE Markdown buffer, as reported by core's
   /// `wolf_markdown_cursor` signal and handed across the bridge by
-  /// `FfiPreview.source_cursor_line()` / `source_cursor_col()`.
+  /// `FfiPreview.source_cursor_line()` / `source_cursor_col()` while an editor pane shows the
+  /// source.
   public struct CursorPos: Equatable, Hashable {
     /// 1-based hard buffer line, matching the `wl-{L}-{C}` marker scheme's `L`.
-    /// `0` is the "never reported" sentinel.
+    /// `0` is the cursor-unknown sentinel.
     public let line: UInt32
     /// 0-based CHARACTER column (NOT a byte column), matching the marker scheme's
     /// `C` before it is rounded down to a multiple of ``markerColumnStride``.
@@ -25,8 +26,8 @@ public enum PreviewScrollSeam {
       self.col = col
     }
 
-    /// Whether a cursor has ever been reported for this buffer. A line of `0` means
-    /// no `wolf_markdown_cursor` has arrived, and the front-end must NOT scroll.
+    /// Whether the cursor is known. A line of `0` means no editor pane shows the source, or no
+    /// `wolf_markdown_cursor` has arrived for it, and the front-end must NOT scroll.
     public var isKnown: Bool { line > 0 }
   }
 
@@ -334,6 +335,26 @@ public enum PreviewScrollSeam {
         cursor: cursor,
         targetY: cachedState?.anchorTop,
         fallbackScrollY: cachedState?.scrollY ?? 0))
+  }
+
+  // MARK: - Arriving at a preview
+
+  /// Whether loading `currentLoad` brings a preview window's page a document it did not hold:
+  /// its first load, or a source switch, with no cross-file fragment waiting, which wins. Such a
+  /// load restores the scroll the pane's history recorded for the preview it arrives at, as
+  /// `FfiPreview.history_scroll()` reports it, once the page has loaded.
+  ///
+  /// - Parameters:
+  ///   - previousLoad: `lastPreviewLoads[win]` read BEFORE it is reassigned to `currentLoad`.
+  ///   - currentLoad: The `(sourceBufnr, bodyVersion)` about to be loaded.
+  ///   - hasPendingFragment: Whether `pendingPreviewFragments[win]` holds a fragment.
+  public static func arrives(
+    previousLoad: PreviewSeam.PreviewLoad?, currentLoad: PreviewSeam.PreviewLoad,
+    hasPendingFragment: Bool
+  ) -> Bool {
+    if hasPendingFragment { return false }
+    guard let previousLoad else { return true }
+    return previousLoad.sourceBufnr != currentLoad.sourceBufnr
   }
 
   // MARK: - The in-place update decision

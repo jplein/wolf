@@ -2343,8 +2343,8 @@ function _G.wolf_open_preview()
 	local source_buf = vim.api.nvim_get_current_buf()
 	local source_path = vim.api.nvim_buf_get_name(source_buf)
 
-	-- Sent before the bind: afterwards no normal window shows the source to read its cursor from, in
-	-- place, leaving the new preview with no scroll anchor.
+	-- Sent before the bind, while this window still shows the source; a front-end follows it only
+	-- once an editor pane shows the source (specs/architecture.md#output-preview-core--front-end).
 	if _G.wolf_emit_markdown_cursor then
 		_G.wolf_emit_markdown_cursor(source_buf)
 	end

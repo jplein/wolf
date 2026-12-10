@@ -913,8 +913,8 @@ pub struct Snapshot {
     /// buffer number (an `i64`) — the SAME key space as [`Snapshot::markdown_ticks`]
     /// and [`PreviewInfo::source_bufnr`]. Updated out-of-band from the redraw stream
     /// via the `wolf_markdown_cursor` notification (see [`crate::redraw`]): each
-    /// emit UPSERTS one `[bufnr, line, char_col]` triple. The front-end joins a
-    /// preview's `source_bufnr` to its cursor to scroll the matching
+    /// emit UPSERTS one `[bufnr, line, char_col]` triple. A front-end reads a preview's
+    /// cursor through [`Snapshot::followed_cursor`], never this map, to scroll the matching
     /// `wl-{line}-{col}` marker into view. `init.lua` sends the notification only for
     /// a previewed buffer, so a buffer no preview shows keeps a stale entry or none.
     /// Because it is not a redraw frame, updating it does NOT bump `seq`. Defaults to
@@ -1072,6 +1072,24 @@ impl Snapshot {
     #[must_use]
     pub fn full_width_for_win(&self, win: i64) -> bool {
         self.full_width.get(&win).copied().unwrap_or(false)
+    }
+
+    /// Returns the editor cursor a preview of source buffer `source_bufnr` follows: its
+    /// [`markdown_cursors`](Self::markdown_cursors) entry while a window of
+    /// [`win_buffers`](Self::win_buffers) shows the source, which makes that window an editor
+    /// pane, since a preview window is in neither buffer map. Otherwise the default, whose `line`
+    /// of `0` is the cursor-unknown sentinel, so a preview whose source no editor pane shows keeps
+    /// its own scroll (`specs/architecture.md#output-preview-core--front-end`).
+    #[must_use]
+    pub fn followed_cursor(&self, source_bufnr: i64) -> MarkdownCursor {
+        let shown = self.win_buffers.values().any(|w| w.bufnr == source_bufnr);
+        if !shown {
+            return MarkdownCursor::default();
+        }
+        self.markdown_cursors
+            .get(&source_bufnr)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Returns the active grid (see [`Snapshot::active_grid_id`]), or a shared

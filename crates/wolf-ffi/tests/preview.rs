@@ -12,12 +12,16 @@
 //! source file gets exactly ONE picker row whether it is edited, previewed, or
 //! both).
 //!
-//! It ALSO covers the scroll-sync CURSOR join: `WolfCoreHandle::previews()` looks
-//! each row's `source_bufnr` up in `wolf_core::Snapshot::markdown_cursors` and hands
-//! the result to `FfiPreview::source_cursor_line()` / `source_cursor_col()`, with an
-//! `unwrap_or_default()` producing the `line == 0` "cursor unknown" sentinel for a
-//! source that has never reported one. That join is otherwise covered only by
-//! compilation, so `preview_carries_the_source_buffers_cursor` and `preview_cursor_defaults_to_zero_when_unreported` drive it end to end.
+//! It ALSO covers the scroll-sync CURSOR join: `WolfCoreHandle::previews()` hands each
+//! row the cursor `wolf_core::Snapshot::followed_cursor` answers for its `source_bufnr`,
+//! as `FfiPreview::source_cursor_line()` / `source_cursor_col()`: the source's cursor
+//! while an editor pane shows the source, and the `line == 0` "cursor unknown" sentinel
+//! for a source that has never reported one or that no editor pane shows. That join is
+//! otherwise covered only by compilation, so `preview_carries_the_source_buffers_cursor`,
+//! `preview_cursor_defaults_to_zero_when_unreported` and
+//! `a_preview_withholds_the_cursor_once_no_editor_shows_its_source` drive it end to end. A
+//! row also carries the scroll its pane's history recorded for the preview, which
+//! `a_preview_row_carries_the_scroll_its_history_recorded` drives.
 //!
 //! NOTE on ground truth: `WolfCoreHandle`'s inner `WolfCore` is private, so an FFI
 //! test cannot read `Snapshot::markdown_cursors` directly to compare against. The
@@ -72,10 +76,9 @@ const REFUSE: u8 = 3;
 /// out-of-band `wolf_markdown_cursor` cannot sneak past the NEGATIVE assertion.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
 
-/// The `line` an `FfiPreview` reports until the first `wolf_markdown_cursor` lands
-/// for its source buffer: the "cursor unknown" sentinel produced by the
-/// `unwrap_or_default()` in `WolfCoreHandle::previews()`'s `markdown_cursors` join.
-/// The front-end reads it as "do not scroll".
+/// The `(line, col)` an `FfiPreview` reports while no editor pane shows its source, or
+/// until the first `wolf_markdown_cursor` lands for it: the "cursor unknown" sentinel
+/// `Snapshot::followed_cursor` answers. The front-end reads it as "do not scroll".
 const CURSOR_UNKNOWN: (u32, u32) = (0, 0);
 
 /// A Markdown fixture whose SECOND line is a plain, non-empty paragraph, so `gg0`,
@@ -124,10 +127,10 @@ fn tick_for_source(previews: &[FfiPreview], bufnr: i64) -> Option<u64> {
 /// `source_bufnr()` is `bufnr`, or `None` when no such row is present.
 ///
 /// Looking the pair up through the SAME `source_bufnr` key that
-/// `WolfCoreHandle::previews()` joins `Snapshot::markdown_cursors` on is what makes
-/// the cursor assertions a test OF that join: a join keyed on anything else (the
-/// preview scratch bufnr, the window handle) falls through `unwrap_or_default()` and
-/// yields [`CURSOR_UNKNOWN`] instead of the position the test navigated to.
+/// `WolfCoreHandle::previews()` hands `Snapshot::followed_cursor` is what makes the
+/// cursor assertions a test OF that join: a join keyed on anything else (the preview
+/// scratch bufnr, the window handle) yields [`CURSOR_UNKNOWN`] instead of the position
+/// the test navigated to.
 fn cursor_for_source(previews: &[FfiPreview], bufnr: i64) -> Option<(u32, u32)> {
     previews
         .iter()
@@ -935,7 +938,7 @@ fn preview_renders_untitled_buffer() {
 
 #[test]
 fn preview_carries_the_source_buffers_cursor() {
-    // Scroll-sync join: `previews()` exposes each row's source cursor from `markdown_cursors`.
+    // Scroll-sync join: `previews()` exposes each row's cursor from `Snapshot::followed_cursor`.
     // See notes/crates/wolf-ffi/tests/preview.rs.md#scroll-sync-join
     if common::nvim_bin_or_skip().is_none() {
         return;
@@ -999,8 +1002,8 @@ fn preview_carries_the_source_buffers_cursor() {
         cursor_for_source(&previews, alpha_bufnr),
         Some(CURSOR_AT_START),
         "the preview row must report its SOURCE buffer's cursor as a 1-based line and \
-         a 0-based column — a broken markdown_cursors join would fall through \
-         unwrap_or_default() to {CURSOR_UNKNOWN:?}"
+         a 0-based column — a broken followed_cursor join would report \
+         {CURSOR_UNKNOWN:?}"
     );
 
     // --- 4. A pure motion moves the JOINED cursor with it --------------------
@@ -1062,11 +1065,14 @@ fn preview_cursor_defaults_to_zero_when_unreported() {
     // resolution. `tmp.path()` is already absolute.
     let beta_path = tmp.path().join("beta.md").to_string_lossy().into_owned();
 
-    // --- 1. Attach; open alpha.md and preview it in place ---------------------
+    // --- 1. Attach; open alpha.md, split it and preview it in place in one half ---
+    // The other half keeps alpha.md in an editor, without which no cursor is followed at all.
     let handle = start_attached(tmp.path());
     send_ex_command(&handle, ":e alpha.md");
     wait_for_markdown_active(&handle, true, "after :e alpha.md");
     wait_for_current_file(&handle, "alpha.md");
+    send_ex_command(&handle, ":vsplit");
+    wait_for_window_count(&handle, TWO_PANES, "after the typed :vsplit");
 
     let preview_bufnr = handle.open_preview();
     assert!(
@@ -1074,10 +1080,10 @@ fn preview_cursor_defaults_to_zero_when_unreported() {
         "open_preview() on a markdown buffer must return a valid preview bufnr \
          (> 0), got {preview_bufnr}"
     );
-    wait_for_window_count(&handle, ONE_PANE, "in-place preview creates no pane");
+    wait_for_window_count(&handle, TWO_PANES, "in-place preview creates no pane");
 
-    // --- 2. Positive control: alpha.md's preview carries a known cursor, recorded while it was
-    // current, so the negative assertion below is not vacuous.
+    // --- 2. Positive control: alpha.md's preview carries a known cursor, since an editor shows
+    // alpha.md, so the negative assertion below is not vacuous.
     let previews = wait_for_previews(
         &handle,
         "alpha.md's preview row to carry a KNOWN cursor (line >= 1)",
@@ -1109,10 +1115,10 @@ fn preview_cursor_defaults_to_zero_when_unreported() {
     assert_eq!(
         cursor_for_source(&previews, beta_bufnr),
         Some(CURSOR_UNKNOWN),
-        "a preview whose SOURCE buffer has never reported a cursor must expose the \
-         `line == 0` unknown sentinel from the join's unwrap_or_default(), which is \
-         what makes the front-end leave the freshly bound preview's scroll position \
-         alone; previews were {previews:?}"
+        "a preview whose SOURCE buffer has never reported a cursor, and that no editor \
+         shows, must expose the `line == 0` unknown sentinel, which is what makes the \
+         front-end leave the freshly bound preview's scroll position alone; previews were \
+         {previews:?}"
     );
 
     // --- 4. And it STAYS the sentinel (no late emit sneaks in) ---------------
@@ -1127,6 +1133,206 @@ fn preview_cursor_defaults_to_zero_when_unreported() {
         );
         sleep(POLL_INTERVAL);
     }
+
+    handle.shutdown();
+    drop(tmp);
+}
+
+/// T13: once no editor pane shows a previewed source, its row stops carrying the source's cursor
+/// and reads the cursor-unknown sentinel, so the front-end keeps the page's own scroll.
+#[test]
+fn a_preview_withholds_the_cursor_once_no_editor_shows_its_source() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    std::fs::write(tmp.path().join("alpha.md"), CURSOR_DOC).expect("failed to write alpha.md");
+    std::fs::write(
+        tmp.path().join("beta.md"),
+        "# Beta Heading\n\nAnother paragraph.\n",
+    )
+    .expect("failed to write beta.md");
+
+    // --- 1. alpha.md split in two, one half previewing it in place ------------
+    let handle = start_attached(tmp.path());
+    send_ex_command(&handle, ":e alpha.md");
+    wait_for_markdown_active(&handle, true, "after :e alpha.md");
+    wait_for_current_file(&handle, "alpha.md");
+    send_ex_command(&handle, ":vsplit");
+    wait_for_window_count(&handle, TWO_PANES, "after the typed :vsplit");
+    let preview_bufnr = handle.open_preview();
+    assert!(
+        preview_bufnr > 0,
+        "open_preview() on a markdown buffer must return a valid preview bufnr \
+         (> 0), got {preview_bufnr}"
+    );
+    wait_for_preview_active(
+        &handle,
+        true,
+        "the in-place bind leaves the preview pane current",
+    );
+    let previews = wait_for_previews(&handle, "one alpha.md preview", |p| {
+        p.iter().any(|row| row.source_name() == "alpha.md")
+    });
+    let alpha_bufnr = previews
+        .iter()
+        .find(|row| row.source_name() == "alpha.md")
+        .expect("a preview row for alpha.md must exist")
+        .source_bufnr();
+
+    // --- 2. Positive control: the editor half reports a cursor the row carries -
+    focus_markdown_source(&handle);
+    handle.send_key(char_key('g'));
+    handle.send_key(char_key('g'));
+    handle.send_key(char_key('0'));
+    let previews = poll_last(
+        || handle.previews(),
+        |p| cursor_for_source(p, alpha_bufnr) == Some(CURSOR_AT_START),
+    );
+    assert_eq!(
+        cursor_for_source(&previews, alpha_bufnr),
+        Some(CURSOR_AT_START),
+        "precondition: while an editor shows alpha.md, its row must carry the cursor `gg0` \
+         put at {CURSOR_AT_START:?}; without it, the sentinel below says nothing. Previews \
+         were {previews:?}"
+    );
+
+    // --- 3. The editor half leaves alpha.md: the row reads the sentinel, and stays there
+    send_ex_command(&handle, ":e beta.md");
+    wait_for_current_file(&handle, "beta.md");
+    let previews = poll_last(
+        || handle.previews(),
+        |p| cursor_for_source(p, alpha_bufnr) == Some(CURSOR_UNKNOWN),
+    );
+    assert_eq!(
+        cursor_for_source(&previews, alpha_bufnr),
+        Some(CURSOR_UNKNOWN),
+        "once no editor shows alpha.md, its row must read the sentinel {CURSOR_UNKNOWN:?}; \
+         {CURSOR_AT_START:?} means the row still carries the last cursor of a source no \
+         editor shows, so the front-end would scroll the page to it. Previews were \
+         {previews:?}"
+    );
+    let deadline = Instant::now() + NEGATIVE_SETTLE;
+    while Instant::now() < deadline {
+        let now = handle.previews();
+        assert_eq!(
+            cursor_for_source(&now, alpha_bufnr),
+            Some(CURSOR_UNKNOWN),
+            "alpha.md's row left the sentinel {CURSOR_UNKNOWN:?} within {NEGATIVE_SETTLE:?} \
+             while no editor showed it; previews were {now:?}"
+        );
+        sleep(POLL_INTERVAL);
+    }
+
+    handle.shutdown();
+    drop(tmp);
+}
+
+/// The display of window `win`'s checkmarked history row, or `None`.
+fn current_history_row(handle: &WolfCoreHandle, win: i64) -> Option<String> {
+    handle
+        .history_entries(win)
+        .iter()
+        .find(|row| row.is_current())
+        .map(|row| row.display())
+}
+
+/// T14: a preview row carries the scroll its pane's history recorded for the preview, once the
+/// pane has left the entry and come back to it.
+///
+/// It waits for the `Preview: alpha.md` row to be current before it reports a scroll, because a
+/// report counts for the history's current preview and the history pushes the preview's entry
+/// after the snapshot shows the preview.
+#[test]
+fn a_preview_row_carries_the_scroll_its_history_recorded() {
+    /// The scroll the test reports for alpha.md's page.
+    const ALPHA_SCROLL: f64 = 0.25;
+
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    std::fs::write(tmp.path().join("alpha.md"), CURSOR_DOC).expect("failed to write alpha.md");
+    std::fs::write(
+        tmp.path().join("beta.md"),
+        "# Beta Heading\n\nAnother paragraph.\n",
+    )
+    .expect("failed to write beta.md");
+    let beta_path = tmp.path().join("beta.md").to_string_lossy().into_owned();
+
+    // --- 1. alpha.md previewed in place, its history entry current ---------------
+    let handle = start_attached(tmp.path());
+    send_ex_command(&handle, ":e alpha.md");
+    wait_for_markdown_active(&handle, true, "after :e alpha.md");
+    wait_for_current_file(&handle, "alpha.md");
+    let preview_bufnr = handle.open_preview();
+    assert!(
+        preview_bufnr > 0,
+        "open_preview() on a markdown buffer must return a valid preview bufnr \
+         (> 0), got {preview_bufnr}"
+    );
+    let previews = wait_for_previews(&handle, "one alpha.md preview", |p| {
+        p.iter().any(|row| row.source_name() == "alpha.md")
+    });
+    let win = previews
+        .iter()
+        .find(|row| row.source_name() == "alpha.md")
+        .expect("a preview row for alpha.md must exist")
+        .win();
+    let row = poll_last(
+        || current_history_row(&handle, win),
+        |row| row.as_deref() == Some("Preview: alpha.md"),
+    );
+    assert_eq!(
+        row.as_deref(),
+        Some("Preview: alpha.md"),
+        "premise: window {win}'s current history row must become the preview's"
+    );
+
+    // --- 2. A report while the pane stays: nothing recorded yet ------------------
+    handle.set_preview_scroll(win, ALPHA_SCROLL);
+    let alpha = handle
+        .previews()
+        .into_iter()
+        .find(|row| row.win() == win && row.source_name() == "alpha.md")
+        .expect("alpha.md's row on the preview window");
+    assert!(
+        !alpha.has_history_scroll(),
+        "alpha.md's row reports a history scroll of {} while its pane has not left the \
+         entry; want none, since an entry records its scroll only when the pane leaves it",
+        alpha.history_scroll()
+    );
+
+    // --- 3. Leave alpha.md for beta.md, then come Back --------------------------
+    let beta_bufnr = handle.preview_file(win, beta_path);
+    assert!(
+        beta_bufnr > 0,
+        "preview_file(win, <abs beta.md>) must return beta.md's source bufnr (> 0), got {beta_bufnr}"
+    );
+    wait_for_previews(&handle, "the preview window to preview beta.md", |p| {
+        p.iter()
+            .any(|row| row.win() == win && row.source_name() == "beta.md")
+    });
+    handle.history_back(win);
+    let previews = wait_for_previews(&handle, "Back to preview alpha.md again", |p| {
+        p.iter()
+            .any(|row| row.win() == win && row.source_name() == "alpha.md")
+    });
+    let alpha = previews
+        .iter()
+        .find(|row| row.win() == win)
+        .expect("wait_for_previews returned only once the row was there");
+    assert!(
+        alpha.has_history_scroll() && alpha.history_scroll() == ALPHA_SCROLL,
+        "after Back, alpha.md's row reports has_history_scroll() {} and history_scroll() {}; \
+         want true and {ALPHA_SCROLL}, the scroll reported before preview_file left it. false \
+         means previews() does not fill the row from the pane's history, or reads another \
+         window's",
+        alpha.has_history_scroll(),
+        alpha.history_scroll()
+    );
 
     handle.shutdown();
     drop(tmp);

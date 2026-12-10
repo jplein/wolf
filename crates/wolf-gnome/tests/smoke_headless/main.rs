@@ -2131,6 +2131,12 @@ exit_bands! {
     PM_EXITS = 150..=153;
     /// The exit codes of `extras::RV_SCENARIO`, past its 40 and `quit_app`'s 241 and 242.
     RV_EXITS = 154..=155;
+    /// The exit codes `extras::HB_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40, up to its
+    /// Alt+Left; the rest are [`HB_LATE_EXITS`].
+    HB_EXITS = 97..=101;
+    /// The exit codes of `extras::HB_BODY` from its Alt+Left on, past [`PS_EXITS`], since
+    /// [`HB_EXITS`] fills the codes between [`ES_EXITS`] and [`ZP_RESIZE_EXITS`].
+    HB_LATE_EXITS = 130..=132;
     /// The exit codes `preview_trust::PT_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
     PT_EXITS = 156..=157;
     /// The exit code `preview_trust::LR_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.

@@ -634,12 +634,17 @@ mod ffi {
         // Whether the source buffer has `b:wolf_full_width`; the web view then fills the inset pane
         // instead of the centered rect capped at `PaneContainerView.maxGridCols`.
         fn source_full_width(&self) -> bool;
-        // The source cursor line, 1-based to match the preview's `wl-{L}-{C}` markers. 0 until the
-        // first `wolf_markdown_cursor`, meaning "unknown": the front-end does not scroll.
+        // The followed editor cursor's line, 1-based to match the `wl-{L}-{C}` markers. 0 while no
+        // editor pane shows the source or before it reports, meaning "unknown": do not scroll.
         fn source_cursor_line(&self) -> u32;
-        // The SOURCE buffer's cursor COLUMN — a 0-based CHARACTER column, NOT a byte
-        // column. `0` until the first `wolf_markdown_cursor`.
+        // The followed editor cursor's COLUMN, a 0-based CHARACTER column, NOT a byte column. 0
+        // whenever the line is.
         fn source_cursor_col(&self) -> u32;
+        // Whether the pane's current history entry recorded a scroll for this preview, which the
+        // front-end restores when the pane arrives at the preview.
+        fn has_history_scroll(&self) -> bool;
+        // That scroll, the fraction of the page above the viewport; 0 when there is none.
+        fn history_scroll(&self) -> f64;
     }
 
     extern "Rust" {
@@ -2711,7 +2716,8 @@ pub struct FfiWinInfo {
 /// A projection of one [`wolf_core::render::Snapshot::previews`] entry joined to
 /// its source buffer's live `changedtick` and pushed body: the preview WINDOW handle, the
 /// SOURCE Markdown buffer's number + absolute path (+ basename for the pane statusbar),
-/// the base URI its page loads against, and the body version the front-end reloads on.
+/// the base URI its page loads against, the body version the front-end reloads on, the editor
+/// cursor it follows and the scroll its pane's history recorded for it.
 #[derive(Debug)]
 pub struct FfiPreview {
     win: i64,
@@ -2725,6 +2731,7 @@ pub struct FfiPreview {
     source_full_width: bool,
     source_cursor_line: u32,
     source_cursor_col: u32,
+    history_scroll: Option<f64>,
 }
 
 // --- FfiPreviewAsset: one image served to a preview (opaque to Swift) ---

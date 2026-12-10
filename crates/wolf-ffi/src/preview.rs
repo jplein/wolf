@@ -77,30 +77,46 @@ impl FfiPreview {
         guarded(None, false, || self.source_full_width)
     }
 
-    /// The SOURCE buffer's cursor LINE — 1-based, matching the `wl-{L}-{C}` position
-    /// markers `wolf_core::markdown` emits into the preview HTML. `0` until the
-    /// first `wolf_markdown_cursor`, which the front-end reads as "cursor unknown"
-    /// and does NOT scroll for.
+    /// The LINE of the editor cursor the preview follows — 1-based, matching the `wl-{L}-{C}`
+    /// position markers `wolf_core::markdown` emits into the preview HTML. `0` while no editor
+    /// pane shows the source, and until its first `wolf_markdown_cursor`, which the front-end
+    /// reads as "cursor unknown" and does NOT scroll for
+    /// ([`Snapshot::followed_cursor`](wolf_core::Snapshot::followed_cursor)).
     #[must_use]
     pub fn source_cursor_line(&self) -> u32 {
         guarded(None, 0, || self.source_cursor_line)
     }
 
-    /// The SOURCE buffer's cursor COLUMN — a 0-based CHARACTER column (NOT a byte
-    /// column), matching the marker scheme's `C`. The front-end rounds it DOWN to a
+    /// The COLUMN of the editor cursor the preview follows — a 0-based CHARACTER column (NOT a
+    /// byte column), matching the marker scheme's `C`. The front-end rounds it DOWN to a
     /// multiple of `wolf_core::markdown::MARKER_COLUMN_STRIDE` to build the anchor
-    /// id. `0` until the first `wolf_markdown_cursor`.
+    /// id. `0` whenever [`source_cursor_line`](Self::source_cursor_line) is.
     #[must_use]
     pub fn source_cursor_col(&self) -> u32 {
         guarded(None, 0, || self.source_cursor_col)
     }
 
+    /// Whether the pane's current history entry recorded a scroll for this preview
+    /// ([`WolfCore::history_preview_scroll`](wolf_core::WolfCore::history_preview_scroll)),
+    /// which the front-end restores when its pane arrives at the preview.
+    #[must_use]
+    pub fn has_history_scroll(&self) -> bool {
+        guarded(None, false, || self.history_scroll.is_some())
+    }
+
+    /// That recorded scroll, the fraction of the page above the viewport, or `0.0` when
+    /// [`has_history_scroll`](Self::has_history_scroll) is `false`.
+    #[must_use]
+    pub fn history_scroll(&self) -> f64 {
+        guarded(None, 0.0, || self.history_scroll.unwrap_or(0.0))
+    }
+
     /// Projects one [`PreviewInfo`] (keyed by the preview window `win`) plus its
-    /// joined `source_tick` and `body_version`, its joined `cursor`, and its cwd/home-relative
+    /// joined `source_tick` and `body_version`, the `cursor` it follows, and its cwd/home-relative
     /// `source_display_path` (computed by the caller via
     /// [`WolfCore::display_path`](wolf_core::WolfCore::display_path)) into the
-    /// bridge-friendly flat row. The basename is derived from `source_path`'s final
-    /// component (empty for a pathless source).
+    /// bridge-friendly flat row, with no history scroll, which the caller fills. The basename is
+    /// derived from `source_path`'s final component (empty for a pathless source).
     pub(crate) fn from_preview(
         win: i64,
         info: &PreviewInfo,
@@ -128,6 +144,7 @@ impl FfiPreview {
             source_full_width: info.source_full_width,
             source_cursor_line: cursor.line,
             source_cursor_col: cursor.col,
+            history_scroll: None,
         }
     }
 }

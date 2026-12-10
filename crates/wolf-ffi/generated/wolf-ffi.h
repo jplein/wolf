@@ -696,6 +696,8 @@ void* __swift_bridge__$FfiPreview$base_uri(void* self);
 bool __swift_bridge__$FfiPreview$source_full_width(void* self);
 uint32_t __swift_bridge__$FfiPreview$source_cursor_line(void* self);
 uint32_t __swift_bridge__$FfiPreview$source_cursor_col(void* self);
+bool __swift_bridge__$FfiPreview$has_history_scroll(void* self);
+double __swift_bridge__$FfiPreview$history_scroll(void* self);
 bool __swift_bridge__$FfiPreviewAsset$found(void* self);
 void* __swift_bridge__$FfiPreviewAsset$mime(void* self);
 void* __swift_bridge__$FfiPreviewAsset$bytes(void* self);

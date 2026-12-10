@@ -1501,11 +1501,12 @@ impl WolfCoreHandle {
     /// A snapshot of the open preview panes: one [`FfiPreview`] per window showing a
     /// preview scratch buffer, each joined to its source buffer's live
     /// `changedtick` (from `Snapshot::markdown_ticks`, `0` until the first
-    /// `wolf_markdown_dirty`) AND to its source buffer's editing CURSOR (from
-    /// `Snapshot::markdown_cursors`, defaulting to the `line: 0` "unknown" sentinel
-    /// until the first `wolf_markdown_cursor`) AND to the version of its pushed body (from
-    /// `Snapshot::preview_bodies`, `0` until core pushes one). Every join keys on the same
-    /// `PreviewInfo::source_bufnr`. Empty once the core has been shut down.
+    /// `wolf_markdown_dirty`) AND to the editor CURSOR it follows (from
+    /// `Snapshot::followed_cursor`, the `line: 0` "unknown" sentinel while no editor pane shows
+    /// the source or before its first `wolf_markdown_cursor`) AND to the version of its pushed
+    /// body (from `Snapshot::preview_bodies`, `0` until core pushes one). Every join keys on the
+    /// same `PreviewInfo::source_bufnr`. Each also carries the scroll its pane's history recorded
+    /// for it ([`WolfCore::history_preview_scroll`]). Empty once the core has been shut down.
     #[must_use]
     pub fn previews(&self) -> Vec<FfiPreview> {
         guarded(Some(self), Vec::new(), || {
@@ -1513,34 +1514,40 @@ impl WolfCoreHandle {
             let Some(core) = borrow.as_ref() else {
                 return Vec::new();
             };
-            let snap = core.read_snapshot();
-            snap.previews
-                .iter()
-                .map(|(&win, info)| {
-                    let source_tick = snap
-                        .markdown_ticks
-                        .get(&info.source_bufnr)
-                        .copied()
-                        .unwrap_or(0);
-                    let cursor = snap
-                        .markdown_cursors
-                        .get(&info.source_bufnr)
-                        .copied()
-                        .unwrap_or_default();
-                    let body_version = snap
-                        .preview_bodies
-                        .get(&info.source_bufnr)
-                        .map_or(0, |b| b.version);
-                    let source_display_path =
-                        core.display_path(&info.source_path.to_string_lossy());
-                    FfiPreview::from_preview(
-                        win,
-                        info,
-                        source_tick,
-                        body_version,
-                        source_display_path,
-                        cursor,
-                    )
+            // The snapshot guard drops at the block's end, before the nav mutex is taken.
+            let rows: Vec<(FfiPreview, PathBuf)> = {
+                let snap = core.read_snapshot();
+                snap.previews
+                    .iter()
+                    .map(|(&win, info)| {
+                        let source_tick = snap
+                            .markdown_ticks
+                            .get(&info.source_bufnr)
+                            .copied()
+                            .unwrap_or(0);
+                        let cursor = snap.followed_cursor(info.source_bufnr);
+                        let body_version = snap
+                            .preview_bodies
+                            .get(&info.source_bufnr)
+                            .map_or(0, |b| b.version);
+                        let source_display_path =
+                            core.display_path(&info.source_path.to_string_lossy());
+                        let row = FfiPreview::from_preview(
+                            win,
+                            info,
+                            source_tick,
+                            body_version,
+                            source_display_path,
+                            cursor,
+                        );
+                        (row, info.source_path.clone())
+                    })
+                    .collect()
+            };
+            rows.into_iter()
+                .map(|(mut row, source)| {
+                    row.history_scroll = core.history_preview_scroll(row.win, &source);
+                    row
                 })
                 .collect()
         })

@@ -213,6 +213,7 @@ extension PaneContainerView {
 
     var current: [Int64: PreviewSeam.PreviewLoad] = [:]
     var currentCursors: [Int64: PreviewScrollSeam.CursorPos] = [:]
+    var historyScrolls: [Int64: Double] = [:]
     for preview in handle.previews() {
       let win = preview.win()
       // CRITICAL INVARIANT (see `syncPreviewWebViews`): `PreviewLoad` stays exactly
@@ -223,6 +224,9 @@ extension PaneContainerView {
       }
       currentCursors[win] = PreviewScrollSeam.CursorPos(
         line: preview.source_cursor_line(), col: preview.source_cursor_col())
+      if preview.has_history_scroll() {
+        historyScrolls[win] = preview.history_scroll()
+      }
       // The source path classifies a clicked link same-vs-cross file (PreviewLinkSeam); the base
       // resolves relative links and images.
       previewSourcePaths[win] = preview.source_path().toString()
@@ -322,6 +326,15 @@ extension PaneContainerView {
         break
       case .capture(let request):
         pendingPreviewRestores[win] = request
+      }
+      // An arrival restores the scroll the pane's history recorded, the way a launch restore's
+      // saved scroll is restored, so the cursor does not move it on arrival.
+      if PreviewScrollSeam.arrives(
+        previousLoad: previousLoad, currentLoad: load,
+        hasPendingFragment: pendingPreviewFragments[win] != nil),
+        let scroll = historyScrolls[win]
+      {
+        pendingSavedScrolls[win] = scroll
       }
       // One more navigation is outstanding; incremented, not set, since a reload can be issued
       // while the previous one still navigates.
@@ -656,27 +669,28 @@ extension PaneContainerView {
 
   /// A preview web view finished loading: mark the window as having loaded content
   /// (so its pane's grid may be skipped as occluded), then apply exactly ONE of the
-  /// three post-load scroll actions, in strict precedence order.
+  /// post-load scroll actions, in strict precedence order.
   ///
   ///  1. **A queued fragment wins** (a cross-file `other.md#anchor` navigation).
   ///     That is a deliberate USER jump, so any pending scroll restore is DROPPED
   ///     rather than fought — otherwise the restore would immediately undo the
   ///     anchor jump.
-  ///  2. **Otherwise a pending restore** (an ordinary edit-driven reload): put the
+  ///  2. **Otherwise a saved scroll** in `pendingSavedScrolls`: a launch restore's, or the one
+  ///     the pane's history recorded for the preview it arrived at. The live cursor is recorded
+  ///     as followed, so the cursor does not move the page until the cursor itself moves.
+  ///  3. **Otherwise a pending restore** (an ordinary edit-driven reload): put the
   ///     edited region back exactly where it visually was, then let the restore's
   ///     composed follow pull the cursor in if the user typed past an edge. The
   ///     restore already applied the follow, so `lastPreviewCursors` is recorded
   ///     here to keep the coalescer from immediately re-applying it.
-  ///  3. **Otherwise a first-ever load**: follow the current cursor, if one is
-  ///     known. This is what makes the very first paint of a freshly opened preview
-  ///     land where the user is instead of at the top.
+  ///  4. **Otherwise a first-ever load**: follow the current cursor, if core reports one,
+  ///     which it does only while an editor pane shows the source. This is what makes the
+  ///     first paint of a freshly opened preview land where the user is instead of at the top.
   ///
-  /// This is reached ONLY on the four
-  /// navigating paths (first bind, a source switch, a pending cross-file fragment and a
-  /// load already in flight) plus recovery after a failed
+  /// This is reached ONLY on the navigating paths (first bind, a source switch, a pending
+  /// cross-file fragment and a load already in flight) plus recovery after a failed
   /// in-place update — an ordinary keystroke never gets here. `pendingPreviewRestores`
-  /// and `PreviewScrollSeam.restoreJS` therefore remain load-bearing for exactly
-  /// those, and the three-branch precedence below is unchanged.
+  /// and `PreviewScrollSeam.restoreJS` therefore remain load-bearing for exactly those.
   func previewDidFinishLoad(win: Int64) {
     // FIRST — the branches below can return early, and the occlusion test depends
     // on this flag being set on every finished load.
@@ -700,8 +714,8 @@ extension PaneContainerView {
       return
     }
 
-    // A launch restore's saved scroll wins over a reload's restore, and the live cursor is
-    // recorded so the follow coalescer does not re-follow over it.
+    // A saved scroll, a launch restore's or a history arrival's, wins over a reload's restore, and
+    // the live cursor is recorded so the follow coalescer does not re-follow over it.
     if let fraction = pendingSavedScrolls.removeValue(forKey: win) {
       pendingPreviewRestores[win] = nil
       evaluatePreviewJS(PreviewScrollSeam.scrollFractionJS(fraction), in: previewWebViews[win])

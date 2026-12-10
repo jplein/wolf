@@ -1563,3 +1563,302 @@ fn a_restored_top_line_survives_its_grid_resize_under_cage() {
         RV_CURSOR.col + 1
     );
 }
+
+// --- S8: a preview's scroll survives Back -------------------------------------------------
+
+/// The Markdown source S8 previews, scrolls and comes Back to: [`ps_body`]'s page.
+pub(crate) const HB_SOURCE: &str = "hbs.md";
+
+/// The file S8 opens over the preview, so that Back has a preview to return to.
+pub(crate) const HB_OTHER: &str = "hbo.md";
+
+/// What each of [`HB_BODY`]'s exit codes means, for failure messages.
+const HB_CODES: &str = "Exit 97: Neovim did not answer after the wheel, so keys went to the web \
+     view. 98: no new tab's Neovim answered after Ctrl+Shift+T. 99: no wolf.sqlite to freeze \
+     after the new tab. 100: no Neovim answered after `:WolfCloseTab`. 101: no Neovim answered \
+     after `:e` of the other file. 130: no Neovim answered after Alt+Left. 131: no Neovim \
+     answered after the second wheel. 132: no wolf.sqlite to freeze after the quit.";
+
+/// Body of [`preview_scroll_survives_back_under_cage`], appended to [`POINTER_PREAMBLE`] and
+/// [`EXTRAS_HELPERS`].
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// | code | meaning |
+/// | --- | --- |
+/// | `97` | Neovim did not answer after the wheel |
+/// | `98` | no new tab's Neovim answered after Ctrl+Shift+T |
+/// | `99` | no `wolf.sqlite` to freeze after the new tab |
+/// | `100` | no Neovim answered after `:WolfCloseTab` |
+/// | `101` | no Neovim answered after `:e` of [`HB_OTHER`] |
+/// | `130` | no Neovim answered after Alt+Left |
+/// | `131` | no Neovim answered after the second wheel |
+/// | `132` | no `wolf.sqlite` to freeze after the quit |
+const HB_BODY: &str = r#"
+# A cold preview open, and the page's own layout; see PREVIEW_SETTLE in preview.rs.
+PREVIEW_SETTLE=3.0
+# The wheel's scroll, smooth or not, and the page's report of it.
+SCROLL_SETTLE=2.0
+# Back's view, its load, and the recorded scroll's application on load. It must precede the
+# wheel: a load that finishes after it puts the page back at the recorded scroll.
+PREVIEW_RESTORE_SETTLE=4.0
+
+# --- C: preview the source in place, wheel it down, then switch away from its tab -------
+nvim_ex "e $HB_SOURCE_FILE"
+nvim_ex "WolfPreview"
+sleep "$PREVIEW_SETTLE"
+hsend motion "$PROBE_X" "$PROBE_Y"
+detents=0
+while [ "$detents" -lt "$HB_DETENTS" ]; do
+    hstep axis "$HB_AXIS_VALUE" 1
+    detents=$((detents + 1))
+done
+sleep "$SCROLL_SETTLE"
+wtype -- ":call writefile([printf('%s %d', bufname('%'), getpid())], '$READ_C0')"
+wtype -k Return
+wait_file "$READ_C0" || exit 97
+wtype -M ctrl -M shift -k t -m shift -m ctrl
+sleep "$TABS_BAR_SETTLE"
+wtype -- ":call writefile([printf('%s %d', bufname('%'), getpid())], '$READ_C1')"
+wtype -k Return
+wait_file "$READ_C1" || exit 98
+sleep "$SETTLE"
+freeze_or_exit "$STATE_C" 99
+
+# --- B: back in tab 0, leave the preview with :e, then Alt+Left back to it --------------
+nvim_ex "WolfCloseTab"
+sleep "$TABS_BAR_SETTLE"
+wtype -- ":call writefile([printf('%s %d', bufname('%'), getpid())], '$READ_T0')"
+wtype -k Return
+wait_file "$READ_T0" || exit 100
+nvim_ex "e $HB_OTHER_FILE"
+wtype -- ":call writefile([printf('%s %d', bufname('%'), getpid())], '$READ_O')"
+wtype -k Return
+wait_file "$READ_O" || exit 101
+wtype -M alt -k Left -m alt
+sleep "$PREVIEW_RESTORE_SETTLE"
+wtype -- ":call writefile([printf('%s %d', bufname('%'), getpid())], '$READ_B')"
+wtype -k Return
+wait_file "$READ_B" || exit 130
+
+# --- Q: wheel the page Back showed further, then quit ------------------------------------
+hsend motion "$PROBE_X" "$PROBE_Y"
+detents=0
+while [ "$detents" -lt "$HB_RESTORE_DETENTS" ]; do
+    hstep axis "$HB_AXIS_VALUE" 1
+    detents=$((detents + 1))
+done
+sleep "$SCROLL_SETTLE"
+wtype -- ":call writefile([printf('%s %d', bufname('%'), getpid())], '$READ_Q')"
+wtype -k Return
+wait_file "$READ_Q" || exit 131
+quit_app "wolf-gnome preview history scroll smoke"
+freeze_or_exit "$STATE_Q" 132
+
+hsend quit
+exit 0
+"#;
+
+/// Reads an S8 readback, `<bufname> <pid>`, splitting at its last space, since a preview's
+/// buffer name holds spaces.
+fn read_name_and_pid(path: &Path, smoke: &str) -> (String, i64) {
+    let raw = read_readback(path, smoke);
+    let line = raw.lines().next().unwrap_or_default();
+    let (name, pid) = line.rsplit_once(' ').unwrap_or_else(|| {
+        panic!(
+            "{smoke}: the readback {} reads {raw:?}; want a buffer name and a pid",
+            path.display()
+        )
+    });
+    (name.to_owned(), parse_readback_int(pid, path, &raw, smoke))
+}
+
+/// **A preview's scroll survives leaving it and coming Back: Back restores the scroll the
+/// page last reported, once the page has rendered.**
+///
+/// ## The scenario
+///
+/// One launch through [`POINTER_PREAMBLE`]. Tab 0 opens [`HB_SOURCE`], previews it in place
+/// with `:WolfPreview`, wheels the page down [`PS_WHEEL_DETENTS`] detents at the probe point
+/// and reads Neovim's buffer and pid back (C0). Ctrl+Shift+T switches away from tab 0, which
+/// captures its preview's scroll, a readback in the new tab names its Neovim (C1), and C is
+/// frozen.
+///
+/// `:WolfCloseTab` in tab 1 returns to tab 0, whose Neovim reads back (T0). There `:e` of
+/// [`HB_OTHER`] leaves the preview (O), and Alt+Left goes Back to it (B). After a settle for
+/// the page's load, the wheel goes [`PS_RESTORE_DETENTS`] more detents at the probe point, a
+/// readback says the keys still reach Neovim, the prelude's `quit_app` quits, and Q is frozen.
+///
+/// Q is checked against C's per-detent fraction `δ = s1 / PS_WHEEL_DETENTS`, as S2 checks its
+/// run 2: it must lie within `PS_RESTORE_DETENTS / 2 · δ` of `s1 + PS_RESTORE_DETENTS · δ`.
+///
+/// ## Assertions
+///
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: C0 shows the preview of [`HB_SOURCE`] |
+/// | — | precondition: C1 is another Neovim than C0's |
+/// | — | precondition: T0 is C0's Neovim, on the preview |
+/// | — | precondition: O shows [`HB_OTHER`] and B the preview again |
+/// | E24a | C: tab 0 a lone preview of [`HB_SOURCE`] with a scroll in [`PS_SCROLL_RANGE`] |
+/// | E24b | Q: the scroll within half of the second wheel of C's plus that wheel |
+///
+/// ## Premises, measured by this smoke
+///
+/// - Ctrl+Shift+T captures tab 0's preview scroll before C, as S1's M2 measured for an edit
+///   pane. E24a measures it.
+/// - `:WolfCloseTab` in tab 1 returns the keys to tab 0's Neovim. T0 measures it.
+/// - Alt+Left lands on the preview entry. B measures it.
+/// - S2's premises on the wheel, the page's reports and the per-detent fraction, within one
+///   launch at one window size.
+/// - `PREVIEW_RESTORE_SETTLE` covers Back's page load and the recorded scroll's application, so
+///   the second wheel starts from it.
+#[test]
+fn preview_scroll_survives_back_under_cage() {
+    const SMOKE: &str = "preview_scroll_survives_back_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    let body = ps_body();
+    write_relaunch_fixtures(
+        SMOKE,
+        &cwd,
+        &[
+            (HB_SOURCE, body.as_str()),
+            (HB_OTHER, "Other file of the history scroll smoke."),
+        ],
+    );
+
+    let read = |name: &str| runtime_dir.join(format!("wolf_gnome_hb_{name}.txt"));
+    let read_c0 = read("c0");
+    let read_c1 = read("c1");
+    let read_t0 = read("t0");
+    let read_o = read("o");
+    let read_b = read("b");
+    let read_q = read("q");
+    let out_png = runtime_dir.join("wolf_gnome_hb_smoke.png");
+    for path in [
+        &read_c0, &read_c1, &read_t0, &read_o, &read_b, &read_q, &out_png,
+    ] {
+        clear_evidence(path, SMOKE);
+    }
+    let state_c = frozen_state_dir(&runtime_dir, "wolf_gnome_hb_c_state", SMOKE);
+    let state_q = frozen_state_dir(&runtime_dir, "wolf_gnome_hb_q_state", SMOKE);
+
+    let body = format!("{EXTRAS_HELPERS}\n{HB_BODY}");
+    let status = pointer_command(&body, &cwd, &runtime_dir, &out_png)
+        .env("HB_SOURCE_FILE", HB_SOURCE)
+        .env("HB_OTHER_FILE", HB_OTHER)
+        .env("HB_DETENTS", PS_WHEEL_DETENTS.to_string())
+        .env("HB_RESTORE_DETENTS", PS_RESTORE_DETENTS.to_string())
+        .env("HB_AXIS_VALUE", SCROLL_AXIS_VALUE)
+        .env("STATE_SRC", smoke_state_dir(&cwd))
+        .env("STATE_C", &state_c)
+        .env("STATE_Q", &state_q)
+        .env("READ_C0", &read_c0)
+        .env("READ_C1", &read_c1)
+        .env("READ_T0", &read_t0)
+        .env("READ_O", &read_o)
+        .env("READ_B", &read_b)
+        .env("READ_Q", &read_q)
+        .status()
+        .expect("failed to spawn `cage` for the headless preview history scroll scenario");
+    if !status
+        .code()
+        .is_some_and(|code| HB_EXITS.contains(&code) || HB_LATE_EXITS.contains(&code))
+    {
+        assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
+    }
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[
+            &read_c0, &read_c1, &state_c, &read_t0, &read_o, &read_b, &read_q, &state_q,
+        ],
+        codes: HB_CODES,
+    };
+    let preview_name = format!("Preview: {HB_SOURCE}");
+
+    // --- Preconditions: the preview in tab 0, then another tab's Neovim -------------------
+    evidence.require(&[&read_c0, &read_c1], "C0 and C1");
+    let (c0_name, c0_pid) = read_name_and_pid(&read_c0, SMOKE);
+    assert!(
+        c0_name.ends_with(&preview_name),
+        "{SMOKE}: after `:WolfPreview` and the wheel, Neovim's current buffer is {c0_name:?}; \
+         want one ending in {preview_name:?}. Another name means no preview was bound, so there \
+         is no scroll to keep."
+    );
+    let (c1_name, c1_pid) = read_name_and_pid(&read_c1, SMOKE);
+    assert_ne!(
+        c1_pid, c0_pid,
+        "{SMOKE}: after Ctrl+Shift+T the answering Neovim is pid {c1_pid} on {c1_name:?}, tab \
+         0's own; the chord opened no tab, so C shows no switch away from tab 0."
+    );
+
+    // --- E24a: the switch away from tab 0 captured the preview's scroll ---------------------
+    evidence.require(&[&state_c], "C");
+    let s1 = saved_preview_scroll(
+        SMOKE,
+        &state_c,
+        "C, frozen after the switch to a new tab",
+        HB_SOURCE,
+    );
+    eprintln!("{SMOKE} readings: C saved scroll {s1:?}, range {PS_SCROLL_RANGE:?}");
+    assert!(
+        s1.is_some_and(|s| PS_SCROLL_RANGE.contains(&s)),
+        "{SMOKE}: C saved tab 0's preview scroll as {s1:?}; want a fraction in \
+         {PS_SCROLL_RANGE:?}. None means the tab switch captured no scroll, which this smoke's \
+         first premise rests on. A value near 0 or 1 means the wheel did not scroll the page as \
+         S2's premises say. File: {}",
+        state_c.display()
+    );
+    let s1 = s1.unwrap_or_default();
+
+    // --- Preconditions: tab 0's Neovim again, off the preview and Back onto it -------------
+    evidence.require(&[&read_t0, &read_o, &read_b], "T0, O and B");
+    let (t0_name, t0_pid) = read_name_and_pid(&read_t0, SMOKE);
+    assert!(
+        t0_pid == c0_pid && t0_name.ends_with(&preview_name),
+        "{SMOKE}: after `:WolfCloseTab` the answering Neovim is pid {t0_pid} on {t0_name:?}; \
+         want tab 0's pid {c0_pid} on its preview. Another pid means the keys did not return to \
+         tab 0, and nothing below happened in its pane."
+    );
+    let (o_name, _) = read_name_and_pid(&read_o, SMOKE);
+    assert!(
+        o_name.ends_with(HB_OTHER),
+        "{SMOKE}: after `:e {HB_OTHER}` Neovim's current buffer is {o_name:?}; want {HB_OTHER}. \
+         Without it the pane never left the preview, and Back has nothing to restore."
+    );
+    let (b_name, _) = read_name_and_pid(&read_b, SMOKE);
+    assert!(
+        b_name.ends_with(&preview_name),
+        "{SMOKE}: after Alt+Left Neovim's current buffer is {b_name:?}; want one ending in \
+         {preview_name:?}. Another name means Back did not land on the preview entry."
+    );
+
+    // --- E24b: Back restored the recorded scroll, and the second wheel went on from it ------
+    let per_detent = s1 / PS_WHEEL_DETENTS as f64;
+    let restore_wheel = PS_RESTORE_DETENTS as f64 * per_detent;
+    let want = s1 + restore_wheel;
+    let slack = restore_wheel / 2.0;
+    assert!(
+        PS_SCROLL_RANGE.contains(&want),
+        "{SMOKE}: precondition: C's {s1} plus the second wheel of {PS_RESTORE_DETENTS} detents \
+         at {per_detent} each is {want}, outside {PS_SCROLL_RANGE:?}, so the wheel may reach the \
+         page's end and Q could not tell a restored scroll from a clamped one."
+    );
+    evidence.require(&[&read_q, &state_q], "Q");
+    let s2 = saved_preview_scroll(SMOKE, &state_q, "Q, frozen after the quit", HB_SOURCE);
+    eprintln!(
+        "{SMOKE} readings: C {s1}, Q {s2:?}; per detent {per_detent}, want {want} within {slack}"
+    );
+    assert!(
+        s2.is_some_and(|s| (s - want).abs() <= slack),
+        "{SMOKE}: Q saved the preview's scroll as {s2:?}; want C's {s1} plus the second wheel, \
+         {want}, within {slack}. About {restore_wheel}, the second wheel alone, means the page \
+         Back showed started at its top: the recorded scroll was not restored. About {s1} means \
+         the restore never applied and the page reported nothing after it. None means the page \
+         reported nothing at all. File: {}",
+        state_q.display()
+    );
+}

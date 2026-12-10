@@ -1,7 +1,8 @@
 //! Table-driven tests for the per-pane extras' pure seams: how a restored tab's saved views seed
 //! the views of its rebuilt leaves through `wolf_core::saved_tab::restored_views`, which the
-//! GNOME pane view uses, and the preview scroll report `wolf_gnome::preview_ui` reads and the
-//! script it applies a saved scroll with (`specs/application-state.md` §2, §4 and §5).
+//! GNOME pane view uses, the preview scroll report `wolf_gnome::preview_ui` reads and the
+//! script it applies a saved scroll with (`specs/application-state.md` §2, §4 and §5), and which
+//! load restores a recorded scroll.
 //!
 //! Pure: no display, no Neovim and no WebKit. Every expected value is written out by hand, and
 //! pane ids are chosen apart from every index asserted on. Whether the page posts and applies a
@@ -13,7 +14,8 @@ use wolf_core::app_state::{Cursor, Layout, Node, Pane, PaneOrientation};
 use wolf_core::saved_tab::{restored_views, PaneView};
 use wolf_core::PaneId;
 use wolf_gnome::preview_ui::{
-    reported_scroll, scroll_to_fraction_js, SCROLL_REPORT_HANDLER, SCROLL_REPORT_JS,
+    arrives, reported_scroll, scroll_to_fraction_js, PreviewLoad, SCROLL_REPORT_HANDLER,
+    SCROLL_REPORT_JS,
 };
 
 /// E12a and E12b: only a leaf whose saved fields make a whole view seeds one, keyed by the
@@ -125,6 +127,64 @@ fn the_scroll_scripts_name_one_handler_and_a_finite_fraction() {
             "scroll_to_fraction_js({fraction}) must be the script of {clamped}: a fraction \
              outside 0 to 1 is clamped and a non-finite one is 0. A script holding `NaN`, `inf` \
              or the raw fraction means it is formatted unchecked into JavaScript"
+        );
+    }
+}
+
+/// T15: a load arrives, and restores the scroll the pane's history recorded, on a first load or a
+/// source switch, unless a cross-file fragment waits, which wins. The same table is
+/// `PreviewScrollSeamTests.testArrivesOnAFirstLoadOrASourceSwitch` on macOS.
+#[test]
+fn a_load_arrives_on_a_first_load_or_a_source_switch() {
+    let a = PreviewLoad {
+        source_bufnr: 7,
+        body_version: 3,
+    };
+    let a_later = PreviewLoad {
+        source_bufnr: 7,
+        body_version: 4,
+    };
+    let b = PreviewLoad {
+        source_bufnr: 9,
+        body_version: 3,
+    };
+    let rows = [
+        (1, None, false, true, "a first load is an arrival"),
+        (
+            2,
+            Some(a_later),
+            false,
+            false,
+            "another body of the same source is no arrival, so an edit's reload keeps the page",
+        ),
+        (
+            3,
+            Some(b),
+            false,
+            true,
+            "a switch from another source is an arrival",
+        ),
+        (
+            4,
+            None,
+            true,
+            false,
+            "a first load with a fragment waiting is no arrival: the fragment wins",
+        ),
+        (
+            5,
+            Some(b),
+            true,
+            false,
+            "a source switch with a fragment waiting is no arrival: the fragment wins",
+        ),
+    ];
+    for (row, loaded, fragment_pending, want, why) in rows {
+        let got = arrives(a, loaded, fragment_pending);
+        assert_eq!(
+            got, want,
+            "row {row}: arrives(current {a:?}, loaded {loaded:?}, fragment_pending \
+             {fragment_pending}) is {got}, want {want}: {why}"
         );
     }
 }

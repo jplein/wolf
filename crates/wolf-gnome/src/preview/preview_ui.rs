@@ -10,7 +10,7 @@
 //! of carrying the answers out lives in [`crate::pane_view`].
 //!
 //! Its pure seams are `preview_press`, `edit_press`, `preview_file_press`,
-//! `document_update`, `needs_reload`, `preview_status`, `reported_scroll`,
+//! `document_update`, `needs_reload`, `arrives`, `preview_status`, `reported_scroll`,
 //! `scroll_to_fraction_js`, `PreviewLoad` and `AppLoads`.
 //!
 //! ## What a previewed document may do
@@ -103,7 +103,8 @@
 //! scroll fraction to the script message handler [`SCROLL_REPORT_HANDLER`] on every
 //! scroll and once at load, and [`crate::pane_view`] keeps the last one
 //! [`reported_scroll`] accepts. A restored scroll is applied with
-//! [`scroll_to_fraction_js`] once the page has loaded.
+//! [`scroll_to_fraction_js`] once the page has loaded, and so is the scroll the pane's history
+//! recorded for a preview the pane arrives at, as [`arrives`] decides.
 //!
 //! ## A preview pane's statusbar does not come from `WolfCore::pane_status`
 //!
@@ -378,6 +379,15 @@ pub fn document_update(
         return DocumentUpdate::FullLoad;
     }
     DocumentUpdate::InPlaceEligible
+}
+
+/// Whether loading `current` brings a view a document it did not hold: its first load, or a
+/// source switch, with no cross-file fragment waiting, which wins. Such a load restores the
+/// scroll the pane's history recorded for the preview it arrives at
+/// (`WolfCore::history_preview_scroll`), once the page has loaded.
+#[must_use]
+pub fn arrives(current: PreviewLoad, loaded: Option<PreviewLoad>, fragment_pending: bool) -> bool {
+    !fragment_pending && loaded.is_none_or(|loaded| loaded.source_bufnr != current.source_bufnr)
 }
 
 /// A preview pane's two statusbar lines, built from its source path rather than

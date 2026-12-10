@@ -122,14 +122,25 @@ impl WolfCore {
     }
 
     /// Records the scroll preview window `win` reports, the fraction of its page above the
-    /// viewport, which the next capture of its pane takes. A value that is not finite is
-    /// ignored. A front-end reports none while a restored scroll waits to apply.
+    /// viewport, which the next capture of its pane takes, and which the pane's history entry for
+    /// the preview takes when the pane leaves it ([`crate::nav_history`]). A value that is not
+    /// finite is ignored. A front-end reports none while a restored scroll waits to apply.
     pub fn set_preview_scroll(&self, win: i64, scroll: f64) {
         if !scroll.is_finite() {
             return;
         }
         self.forget_stale_views();
         self.saved.borrow_mut().scrolls.insert(win, scroll);
+        // Its own statement, so the snapshot guard drops before the nav mutex is taken.
+        let source = self
+            .snapshot
+            .read()
+            .previews
+            .get(&win)
+            .map(|p| p.source_path.clone());
+        if let Some(source) = source {
+            self.nav_history.lock().note_scroll(win, &source, scroll);
+        }
     }
 
     /// Captures the view of every pane of the tab's tree, then saves: §4's moments a front-end
