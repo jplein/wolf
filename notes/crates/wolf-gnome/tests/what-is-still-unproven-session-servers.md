@@ -11,4 +11,4 @@ The sessions smoke under `cage` covers a Quit that detaches, the next launch's r
 - **End Session.** With an unsaved buffer or a running program, its dialog names them, End Session ends and Cancel keeps. With Neovim waiting on the user, it presents the window and offers nothing. On an empty tab it is Close Tab.
 - **The veil and Take Back**, once a second client can attach to a session: the deliveries' c6 and its `--session`, or a client a developer connects to the session's socket.
 - **`liveness_ui_of` asks `may_auto_restart` only of a dead Neovim.** No test observes the ask, whose answer decides nothing for a live or stalled one ([why](../../../crates-wolf-gnome-src-decisions-sessions.md#ended-or-lost)).
-- **`wait_for_cage`'s timeout panic.** It is reached only when a process the guard cannot end still holds `cage`'s pipe,, and no red reached it.
+- **`wait_for_cage`'s timeout panic.** It is reached only when a process the guard cannot end still holds `cage`'s pipe, and no red reached it.
