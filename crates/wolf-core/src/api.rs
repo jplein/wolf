@@ -170,9 +170,10 @@ pub struct WindowCursor {
 /// What the tab's Neovim answers [`WolfCore::request_close_tab`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CloseTabAnswer {
-    /// The request failed, timed out or got no boolean back: the neutral fallback, on
-    /// which the front-end closes the tab unchecked, since a wedged tab must stay
-    /// closable and its swap files keep its edits recoverable.
+    /// The request failed, timed out or got no boolean back, or Neovim was not
+    /// [`Liveness::Alive`] and was not asked: the neutral fallback, on which the front-end
+    /// closes the tab unchecked, since a wedged tab must stay closable and its swap files keep
+    /// its edits recoverable.
     NoAnswer,
     /// The tab has unsaved changes: Neovim showed E37 or E162 and nothing closes.
     Refused,
@@ -188,8 +189,9 @@ pub enum CloseTabAnswer {
 /// Quit's silent ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UnsavedAnswer {
-    /// The request failed, timed out or got no boolean back. The front-ends count the tab
-    /// as clean, since a wedged tab must never keep its window or the app open.
+    /// The request failed, timed out or got no boolean back, or Neovim was not
+    /// [`Liveness::Alive`] and was not asked. The front-ends count the tab as clean, since a
+    /// wedged tab must never keep its window or the app open.
     NoAnswer,
     /// The tab holds a modified buffer, shown or hidden.
     Unsaved,
@@ -926,9 +928,13 @@ impl WolfCore {
     /// answer. [`CloseTabAnswer::Refused`] means it showed E37 or E162, and
     /// [`CloseTabAnswer::NoAnswer`], logged, means the caller closes the tab
     /// unchecked. While Neovim waits on the user it answers [`CloseTabAnswer::Waiting`] at
-    /// once, unasked.
+    /// once, unasked, and a Neovim that is not [`Liveness::Alive`] is not asked: the answer is
+    /// [`CloseTabAnswer::NoAnswer`] at once.
     #[must_use]
     pub fn request_close_tab(&self) -> CloseTabAnswer {
+        if !self.may_ask("close_tab") {
+            return CloseTabAnswer::NoAnswer;
+        }
         let asked = {
             let nvim = self.nvim.borrow();
             self.block_on_queued("close_tab", nvim.close_tab())
@@ -953,9 +959,13 @@ impl WolfCore {
     /// [`block_on_queued`](Self::block_on_queued), behind input queued before it, so it counts the last
     /// edit; an error, a timeout or a non-boolean is
     /// [`UnsavedAnswer::NoAnswer`], logged. While Neovim waits on the user it answers
-    /// [`UnsavedAnswer::Waiting`] at once, unasked.
+    /// [`UnsavedAnswer::Waiting`] at once, unasked, and a Neovim that is not
+    /// [`Liveness::Alive`] is not asked: the answer is [`UnsavedAnswer::NoAnswer`] at once.
     #[must_use]
     pub fn request_unsaved(&self) -> UnsavedAnswer {
+        if !self.may_ask("has_unsaved") {
+            return UnsavedAnswer::NoAnswer;
+        }
         let asked = {
             let nvim = self.nvim.borrow();
             self.block_on_queued("has_unsaved", nvim.has_unsaved())
@@ -1931,6 +1941,17 @@ impl WolfCore {
     #[must_use]
     pub fn liveness(&self) -> Liveness {
         liveness::get(&self.liveness)
+    }
+
+    /// Whether a close request may ask Neovim: only one that is [`Liveness::Alive`], since asking
+    /// a wedged or dead one costs the RPC timeout for an answer it cannot give. Logs `what` when
+    /// it may not.
+    fn may_ask(&self, what: &'static str) -> bool {
+        let liveness = self.liveness();
+        if liveness != Liveness::Alive {
+            tracing::warn!("{what}: Neovim is {liveness:?}, so it is not asked");
+        }
+        liveness == Liveness::Alive
     }
 
     /// The tab's Tier-1 open-file mirror, or `None` until Neovim has reported it.

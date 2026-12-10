@@ -68,9 +68,10 @@
 //! - [`core_api`]: the one API both front-ends drive, [`CoreApi`], which [`WolfCore`] satisfies
 //!   in process and a [`SessionClient`] through a session server.
 //! - [`api`]: the in-process core, [`WolfCore`].
-//! - [`session`]: the session protocol, its in-process server endpoint ([`SessionServer`]), and
-//!   the client ([`SessionClient`]) with its replica, reached as `wolf_core::session::…` but for
-//!   the names re-exported here.
+//! - [`session`]: the session protocol, its in-process server endpoint ([`SessionServer`]), the
+//!   registry of the session servers' sockets, the daemon that serves a session on its socket,
+//!   the servers' saved-state store, and the client ([`SessionClient`]) with its replica, reached
+//!   as `wolf_core::session::…` but for the names re-exported here.
 //! - [`config`]: the GUI-free user-preferences reader ([`WolfConfig`]).
 //! - [`state`]: the platform state directory and the directories Wolf keeps under it.
 //! - [`ids`]: the random IDs of a session, a window and a tab ([`SessionId`], [`WindowId`],
@@ -120,6 +121,7 @@ pub mod search;
 pub mod search_tree;
 pub mod session;
 pub mod shared;
+mod socket;
 pub mod state;
 pub mod terminal;
 pub mod tree;

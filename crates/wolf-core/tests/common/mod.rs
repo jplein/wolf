@@ -15,8 +15,9 @@
 //! constructors, [`ex_command`], [`insert_text`], [`self_sigkill`], [`probe_values`] and
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
-//! steps from [`start_panes`] to [`sync_settle`], [`thread_names`] and [`child_labels`], and the
-//! session helpers from [`Served`] to [`join_within`].
+//! steps from [`start_panes`] to [`sync_settle`], [`thread_names`] and [`child_labels`], the
+//! session helpers from [`Served`] to [`join_within`], and the session server processes from
+//! [`enter_server_base`] to [`write_marked_init_lua`].
 //!
 //! A helper that drives a core takes any [`CoreApi`], so one test body runs in process, on a
 //! [`WolfCore`], and through a session server, on a [`SessionClient`]: a `start_served_*` starter
@@ -25,28 +26,31 @@
 
 #![allow(dead_code, unused_imports)] // Not every helper is used by every test binary.
 
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use wolf_core::session::protocol::{
     Attach, ClientMessage, Hello, HelloReply, ServerMessage, PROTOCOL_VERSION,
 };
-use wolf_core::session::wire;
+use wolf_core::session::{end_session, identify, registry, wire};
 use wolf_core::{
     ClientOptions, CoreApi, CoreConfig, InputEvent, Key, KeyEvent, PaneId, PaneLayout, PaneOp,
-    ServerOptions, SessionClient, SessionServer, Snapshot, SplitOrientation, TerminalCommand,
-    TerminalFrame, TerminalId, TerminalTarget, WolfCore,
+    ServerOptions, SessionClient, SessionId, SessionServer, Snapshot, SplitOrientation,
+    TerminalCommand, TerminalFrame, TerminalId, TerminalTarget, WolfCore,
 };
 
 pub use wolf_test_support::{
     config, config_in, deescape, frame_of, frame_text, fresh_cwd, hermetic_state_dir,
     init_lua_path, open_session, pin_default_shell, poll_frame, recording_wake_channel,
     require_nvim_bin, resolve_test_runfile, rg_bin_or_skip, sh_script, start_core_sized,
-    start_served_sized, wait_for_text, wake_channel, write_executable, FlushWaiter, WakeLog,
-    DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
+    start_served_sized, unique_temp_dir, wait_for_text, wake_channel, write_executable,
+    FlushWaiter, WakeLog, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 
 /// Re-runs `observe` every [`POLL_INTERVAL`] until `done` accepts what it returned, and returns
@@ -1142,7 +1146,7 @@ pub fn serve(cfg: CoreConfig, opts: ServerOptions) -> Served {
 pub fn join_within(server: SessionServer, timeout: Duration) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        server.join();
+        let _ = server.join();
         let _ = tx.send(());
     });
     rx.recv_timeout(timeout).is_ok()
@@ -1158,7 +1162,12 @@ impl RawConnection {
     /// A fresh connection to `server`, on which nothing is sent yet. Each read waits at most
     /// [`FLUSH_TIMEOUT`].
     pub fn connect(server: &SessionServer) -> RawConnection {
-        let stream = server.connect().expect("SessionServer::connect failed");
+        RawConnection::over(server.connect().expect("SessionServer::connect failed"))
+    }
+
+    /// `stream`, a fresh connection to a session server, on which nothing is sent yet. Each read
+    /// waits at most [`FLUSH_TIMEOUT`].
+    pub fn over(stream: UnixStream) -> RawConnection {
         stream
             .set_read_timeout(Some(FLUSH_TIMEOUT))
             .expect("failed to set the raw connection's read timeout");
@@ -1356,4 +1365,361 @@ pub fn poll_states_match(
         waiter.drain();
         std::thread::sleep(POLL_INTERVAL);
     }
+}
+
+// --- Session server processes ------------------------------------------------------
+
+/// How long a `wolf internal-server` may take to print its ID line, or to exit when it does not
+/// start: past a Neovim start, as `wolf_core::session::REQUEST_TIMEOUT_DEFAULT` is.
+pub const SERVER_START_WAIT: Duration = Duration::from_secs(30);
+
+/// The variables from which the `wolf` binary takes its runtime before it looks beside itself,
+/// the table of `specs/sessions.md#finding-the-runtime`, and the launch record it appends to.
+pub const RUNTIME_VARS: [&str; 7] = [
+    "WOLF_NVIM_BIN",
+    "WOLF_RG_BIN",
+    "WOLF_INIT_LUA",
+    "WOLF_TERMINFO_DIR",
+    "WOLF_NVIM_TREESITTER_DIR",
+    "WOLF_PARSERS_DIR",
+    "WOLF_LAUNCH_ENV",
+];
+
+/// The variable Bazel names the `wolf` runfile in.
+const WOLF_BIN_ENV: &str = "WOLF_TEST_WOLF_BIN";
+
+/// Makes a canonical temp dir and enters it, once per binary, and returns it, so that a session
+/// server's state dir is relative and its socket path short, for the reason
+/// `notes/crates-wolf-core-tests-decisions.md#relative-socket-paths` gives.
+///
+/// A binary that calls it calls it in every case before any other step, so that none runs while
+/// the working directory changes. Each `wolf` a case starts inherits the directory. The pinned
+/// Neovim, [`wolf_bin`] and [`server_init_lua`] resolve first, since a runfiles path can be
+/// relative to the directory left.
+pub fn enter_server_base() -> &'static Path {
+    static BASE: OnceLock<PathBuf> = OnceLock::new();
+    BASE.get_or_init(|| {
+        require_nvim_bin();
+        wolf_bin();
+        server_init_lua();
+        let kept = tempfile::Builder::new()
+            .prefix("wolf-srv")
+            .tempdir()
+            .expect("failed to create the server base dir")
+            .keep();
+        let base = std::fs::canonicalize(&kept).expect("failed to canonicalize the base dir");
+        std::env::set_current_dir(&base).expect("failed to enter the server base dir");
+        base
+    })
+}
+
+/// The harness's `init.lua`, canonical, resolved once per binary.
+pub fn server_init_lua() -> PathBuf {
+    static INIT_LUA: OnceLock<PathBuf> = OnceLock::new();
+    INIT_LUA
+        .get_or_init(|| {
+            let path = init_lua_path();
+            std::fs::canonicalize(&path)
+                .unwrap_or_else(|e| panic!("init.lua {} does not resolve: {e}", path.display()))
+        })
+        .clone()
+}
+
+/// A fresh state dir for a session server, relative to [`enter_server_base`]'s dir, which it
+/// enters first, and not created yet.
+pub fn server_state_dir() -> PathBuf {
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    enter_server_base();
+    PathBuf::from(format!("s{}", COUNTER.fetch_add(1, Ordering::Relaxed)))
+}
+
+/// A fresh canonical directory, for a server's `--dir` or a case's own files.
+pub fn server_cwd() -> PathBuf {
+    std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd")
+}
+
+/// The built `wolf` binary: Cargo's `CARGO_BIN_EXE_wolf`, or under Bazel the `:wolf` runfile
+/// named by `WOLF_TEST_WOLF_BIN`, canonical. Panics naming both when neither resolves.
+pub fn wolf_bin() -> PathBuf {
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    BIN.get_or_init(|| {
+        let bin = option_env!("CARGO_BIN_EXE_wolf")
+            .map(PathBuf::from)
+            .or_else(|| resolve_test_runfile(WOLF_BIN_ENV))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no wolf binary: Cargo sets CARGO_BIN_EXE_wolf for src/bin/wolf/main.rs, \
+                     and Bazel names the :wolf runfile in {WOLF_BIN_ENV}. Neither means the \
+                     binary or the target's data and env wiring is missing."
+                )
+            });
+        std::fs::canonicalize(&bin)
+            .unwrap_or_else(|e| panic!("the wolf binary {} does not resolve: {e}", bin.display()))
+    })
+    .clone()
+}
+
+/// `wolf internal-server --foreground --dir <dir> [--session <session>]`, run from `wolf`, with
+/// `WOLF_STATE_DIR` set to `state` and `WOLF_NVIM_BIN` and `WOLF_INIT_LUA` to the harness's
+/// pinned Neovim and `init.lua`. A case changes its environment before [`ServerChild::start`].
+pub fn internal_server(
+    wolf: &Path,
+    state: &Path,
+    dir: &Path,
+    session: Option<SessionId>,
+) -> Command {
+    let nvim = require_nvim_bin();
+    let init_lua = server_init_lua();
+    let mut cmd = Command::new(wolf);
+    cmd.arg("internal-server")
+        .arg("--foreground")
+        .arg("--dir")
+        .arg(dir);
+    if let Some(session) = session {
+        cmd.arg("--session").arg(session.to_string());
+    }
+    cmd.env("WOLF_STATE_DIR", state)
+        .env("WOLF_NVIM_BIN", nvim)
+        .env("WOLF_INIT_LUA", init_lua);
+    cmd
+}
+
+/// A `wolf internal-server --foreground` child of the test, which a drop kills.
+pub struct ServerChild {
+    child: Child,
+    /// The first line of its stdout, `None` at an end of file before one.
+    id_line: Receiver<Option<String>>,
+    /// The file its stderr goes to.
+    stderr: PathBuf,
+    /// Its state dir, as the test names it.
+    state: PathBuf,
+    /// Its ID, once its ID line is read.
+    session: Option<SessionId>,
+}
+
+impl ServerChild {
+    /// Spawns `cmd`, which [`internal_server`] made for `state`, with no stdin, its stdout read
+    /// on a thread of its own and its stderr to a file.
+    fn spawn(mut cmd: Command, state: &Path) -> ServerChild {
+        let stderr = unique_temp_dir("wolf-server-stderr").join("stderr");
+        let file = std::fs::File::create(&stderr)
+            .unwrap_or_else(|e| panic!("failed to create {}: {e}", stderr.display()));
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(file);
+        let mut child = cmd
+            .spawn()
+            .unwrap_or_else(|e| panic!("failed to spawn {cmd:?}: {e}"));
+        let stdout = child.stdout.take().expect("the server's stdout is piped");
+        let (tx, id_line) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            let first = match reader.read_line(&mut line) {
+                Ok(n) if n > 0 => Some(line),
+                _ => None,
+            };
+            let _ = tx.send(first);
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
+        });
+        ServerChild {
+            child,
+            id_line,
+            stderr,
+            state: state.to_path_buf(),
+            session: None,
+        }
+    }
+
+    /// Spawns `cmd`, made for `state`, and waits [`SERVER_START_WAIT`] for its ID line. Panics,
+    /// with the line, the exit status and the stderr, when no ID line naming a session comes.
+    pub fn start(cmd: Command, state: &Path) -> ServerChild {
+        let mut server = ServerChild::spawn(cmd, state);
+        let line = match server.id_line.recv_timeout(SERVER_START_WAIT) {
+            Ok(line) => line,
+            Err(RecvTimeoutError::Timeout) => {
+                panic!(
+                    "the server printed no line within {SERVER_START_WAIT:?}; its stderr \
+                     reads:\n{}",
+                    server.stderr_text()
+                )
+            }
+            Err(RecvTimeoutError::Disconnected) => None,
+        };
+        let session = line.as_deref().and_then(|l| SessionId::parse(l.trim()));
+        let Some(session) = session else {
+            let status = server.wait_exit(FLUSH_TIMEOUT);
+            panic!(
+                "the server's ID line must name a session ID; it read {line:?} (None is an end \
+                 of file), the server's exit status is {status:?} (None is still running), and \
+                 its stderr reads:\n{}",
+                server.stderr_text()
+            );
+        };
+        server.session = Some(session);
+        server
+    }
+
+    /// Spawns `cmd`, made for `state`, which must not start, and waits [`SERVER_START_WAIT`]
+    /// for it to exit. Returns its exit code and its stderr. Panics when it prints an ID line
+    /// or is still running.
+    pub fn refusal(cmd: Command, state: &Path) -> (Option<i32>, String) {
+        let mut server = ServerChild::spawn(cmd, state);
+        let status = server.wait_exit(SERVER_START_WAIT);
+        let line = server.id_line.recv_timeout(POLL_INTERVAL).ok().flatten();
+        assert!(
+            status.is_some() && line.is_none(),
+            "a server that must not start printed {line:?} as its ID line and has the exit \
+             status {status:?} after {SERVER_START_WAIT:?} (None is still running); its stderr \
+             reads:\n{}",
+            server.stderr_text()
+        );
+        let code = status.and_then(|s| s.code());
+        (code, server.stderr_text())
+    }
+
+    /// Its session's ID, from its ID line.
+    pub fn session(&self) -> SessionId {
+        self.session.expect("a started server has read its ID line")
+    }
+
+    /// Its socket, by `registry::socket_path`.
+    pub fn socket(&self) -> PathBuf {
+        registry::socket_path(&self.state, self.session())
+            .unwrap_or_else(|e| panic!("registry::socket_path failed: {e:?}"))
+    }
+
+    /// A fresh connection to its socket through `registry::connect`, whose reads wait at most
+    /// [`SERVER_START_WAIT`].
+    pub fn connect(&self) -> UnixStream {
+        let stream = registry::connect(&self.state, self.session()).unwrap_or_else(|e| {
+            panic!(
+                "registry::connect to session {} failed: {e:?}; the server's stderr reads:\n{}",
+                self.session(),
+                self.stderr_text()
+            )
+        });
+        stream
+            .set_read_timeout(Some(SERVER_START_WAIT))
+            .expect("failed to set the connection's read timeout");
+        stream
+    }
+
+    /// `session::identify` on a fresh connection.
+    pub fn identify(&self) -> HelloReply {
+        identify(self.connect()).unwrap_or_else(|e| {
+            panic!(
+                "session::identify of session {} failed: {e:?}",
+                self.session()
+            )
+        })
+    }
+
+    /// A [`SessionClient`] on a fresh connection, once its replica holds the first flush. It
+    /// points the test's `WOLF_STATE_DIR` at the throwaway dir first, since a client opens the
+    /// recency stores.
+    pub fn client(&self) -> (SessionClient, FlushWaiter) {
+        hermetic_state_dir();
+        let (wake, waiter) = wake_channel();
+        let client = SessionClient::connect(self.connect(), wake, ClientOptions::default())
+            .unwrap_or_else(|e| panic!("SessionClient::connect to the server failed: {e:?}"));
+        waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
+        (client, waiter)
+    }
+
+    /// Ends the session with a forced `end` and waits [`FLUSH_TIMEOUT`] for the process to
+    /// exit 0.
+    pub fn end(mut self) {
+        let session = self.session();
+        let reply = end_session(self.connect(), true)
+            .unwrap_or_else(|e| panic!("a forced end of session {session} failed: {e:?}"));
+        assert!(
+            reply.ended,
+            "a forced end must end session {session}; it answered {reply:?}"
+        );
+        let status = self.wait_exit(FLUSH_TIMEOUT);
+        assert!(
+            status.is_some_and(|s| s.success()),
+            "the server of session {session} must exit 0 within {FLUSH_TIMEOUT:?} of a forced \
+             end it answered; its exit status is {status:?} (None is still running), and its \
+             stderr reads:\n{}",
+            self.stderr_text()
+        );
+    }
+
+    /// Kills the process with SIGKILL and reaps it.
+    pub fn kill(mut self) {
+        let _ = self.child.kill();
+        self.child.wait().expect("failed to reap the killed server");
+    }
+
+    /// Waits up to `timeout` for the process to exit, and returns its status, `None` when it is
+    /// still running.
+    pub fn wait_exit(&mut self, timeout: Duration) -> Option<ExitStatus> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self
+                .child
+                .try_wait()
+                .expect("try_wait on the server failed")
+            {
+                return Some(status);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    /// What it has written to stderr.
+    pub fn stderr_text(&self) -> String {
+        std::fs::read_to_string(&self.stderr).unwrap_or_else(|e| format!("<unreadable: {e}>"))
+    }
+}
+
+impl Drop for ServerChild {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// Writes a copy of [`wolf_bin`] at `path`, creating its directory.
+pub fn write_wolf_copy(path: &Path) {
+    create_parent(path);
+    let built = wolf_bin();
+    let file = std::fs::File::open(&built)
+        .unwrap_or_else(|e| panic!("failed to open the wolf binary {}: {e}", built.display()));
+    write_executable(path, file);
+}
+
+/// Writes at `path`, creating its directory, a script that creates `marker`, when given, and
+/// then `exec`s the harness's pinned Neovim with its arguments.
+pub fn write_nvim_script(path: &Path, marker: Option<&Path>) {
+    create_parent(path);
+    let touch = marker.map_or(String::new(), |m| format!(": > '{}'\n", m.display()));
+    let script = format!(
+        "#!/bin/sh\n{touch}exec '{}' \"$@\"\n",
+        require_nvim_bin().display()
+    );
+    write_executable(path, script.as_bytes());
+}
+
+/// Writes at `path`, creating its directory, a copy of the harness's `init.lua` whose first line
+/// creates `marker`.
+pub fn write_marked_init_lua(path: &Path, marker: &Path) {
+    create_parent(path);
+    let source = server_init_lua();
+    let body = std::fs::read_to_string(&source)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", source.display()));
+    let marked = format!("vim.fn.writefile({{}}, '{}')\n{body}", marker.display());
+    write_executable(path, marked.as_bytes());
+}
+
+/// Creates `path`'s directory.
+fn create_parent(path: &Path) {
+    let parent = path.parent().expect("a layout file has a directory");
+    std::fs::create_dir_all(parent)
+        .unwrap_or_else(|e| panic!("failed to create {}: {e}", parent.display()));
 }

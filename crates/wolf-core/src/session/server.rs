@@ -6,16 +6,21 @@
 //! once attached, a writer thread, which drains the client's [`Outbox`] and sends terminal
 //! frames. The lock order is the redraw fold, then the published snapshot, then the [`Tap`]'s
 //! registry, then an outbox; nothing holds an outbox while it waits on either snapshot lock.
+//!
+//! A server given a state directory posts each changed saved tab to a [`SaveWriter`], whose
+//! thread writes it, so no SQLite commit runs on the server's thread. A panic while the server's
+//! thread handles an event is caught and logged ([`guarded`]), and the server goes on.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Write as _;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 use rmpv::Value;
@@ -29,6 +34,8 @@ use crate::session::protocol::{
     editor_message, Attach, Call, ClientInfo, ClientMessage, EditorRecord, EndReply, FrameDelta,
     HelloReply, Published, RecordedEvent, ServerMessage, SessionState, PROTOCOL_VERSION,
 };
+use crate::session::registry;
+use crate::session::store::{SaveWriter, SessionStore};
 use crate::session::wire::{self, to_value};
 use crate::session::{ServerOptions, SessionError};
 use crate::shared::{TrackedCwd, WakeFn};
@@ -40,6 +47,13 @@ const SERVER_THREAD_NAME: &str = "wolf-session";
 const READER_THREAD_NAME: &str = "wolf-sess-read";
 /// The name of a connection's writer thread.
 const WRITER_THREAD_NAME: &str = "wolf-sess-write";
+
+/// How long a server whose session ended waits for its writers to send what is queued before it
+/// shuts down the connections still writing: well inside the tests' `FLUSH_TIMEOUT`.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
+
+/// How often a server whose session ended looks whether its writers are done.
+const CLOSE_POLL: Duration = Duration::from_millis(10);
 
 /// A session server endpoint in process: it owns a [`WolfCore`] on a thread of its own and serves
 /// it to every client of a connection made by [`connect`](Self::connect).
@@ -114,11 +128,34 @@ impl SessionServer {
         self.shared.session
     }
 
-    /// Waits until the session ends.
-    pub fn join(mut self) {
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+    /// Waits until the session ends, and returns whether the server's thread ended without a
+    /// panic escaping it.
+    pub fn join(mut self) -> bool {
+        self.thread
+            .take()
+            .is_none_or(|thread| thread.join().is_ok())
+    }
+
+    /// A handle that hands the server connections from another thread.
+    pub(crate) fn connector(&self) -> Connector {
+        Connector {
+            events: self.events.clone(),
         }
+    }
+}
+
+/// Hands a [`SessionServer`] connections from another thread, as a session daemon's accept
+/// thread does.
+pub(crate) struct Connector {
+    /// Posts to the server's thread.
+    events: Sender<ServerEvent>,
+}
+
+impl Connector {
+    /// Hands the server `stream`, a connection whose other end is a client's. `false` once the
+    /// session has ended.
+    pub(crate) fn hand(&self, stream: UnixStream) -> bool {
+        self.events.send(ServerEvent::Connect(stream)).is_ok()
     }
 }
 
@@ -297,6 +334,9 @@ struct Outbox {
 /// An [`Outbox`]'s queue.
 #[derive(Default)]
 struct OutboxState {
+    /// The answer to the client's hello and its `attach`, sent ahead of everything else, a
+    /// resync included.
+    head: Vec<Arc<Vec<u8>>>,
     /// The frames to send, in order.
     items: VecDeque<Item>,
     /// The bytes of the editor records and published changes in `items`.
@@ -389,12 +429,10 @@ impl Outbox {
         self.ready.notify_one();
     }
 
-    /// Puts `bytes` ahead of everything queued, before the writer starts.
-    fn push_front(&self, bytes: Vec<u8>) {
-        self.state
-            .lock()
-            .items
-            .push_front(Item::Other(Arc::new(bytes)));
+    /// Queues `bytes` ahead of everything else, a resync included, behind what is already
+    /// there, before the writer starts.
+    fn push_head(&self, bytes: Vec<u8>) {
+        self.state.lock().head.push(Arc::new(bytes));
     }
 
     /// Marks the terminal frames changed.
@@ -427,25 +465,28 @@ impl Outbox {
     /// Blocks until there is something to do, and takes it.
     fn take(&self) -> Batch {
         let mut state = self.state.lock();
-        while state.items.is_empty() && !state.marked && !state.frames_changed && !state.closed {
+        while state.head.is_empty()
+            && state.items.is_empty()
+            && !state.marked
+            && !state.frames_changed
+            && !state.closed
+        {
             self.ready.wait(&mut state);
         }
+        let mut head: Vec<Outgoing> = state.head.drain(..).map(Outgoing::Bytes).collect();
         if state.marked {
             return Batch {
-                items: Vec::new(),
+                items: head,
                 resync: true,
                 frames: false,
                 closed: false,
             };
         }
-        let items = state
-            .items
-            .drain(..)
-            .map(|item| match item {
-                Item::Stream(bytes) | Item::Other(bytes) => Outgoing::Bytes(bytes),
-                Item::Frames => Outgoing::Frames,
-            })
-            .collect();
+        head.extend(state.items.drain(..).map(|item| match item {
+            Item::Stream(bytes) | Item::Other(bytes) => Outgoing::Bytes(bytes),
+            Item::Frames => Outgoing::Frames,
+        }));
+        let items = head;
         state.stream_bytes = 0;
         Batch {
             items,
@@ -490,6 +531,11 @@ fn serve(
             return;
         }
     };
+    let saver = opts
+        .state
+        .as_deref()
+        .and_then(|state| SaveWriter::start(SessionStore::open(state), opts.session, dir.clone()));
+    restore_saved(&core, saver.as_ref());
     let tap = Arc::new(Tap::new());
     let snapshot = core.snapshot_handle();
     snapshot.set_tap(tap.clone());
@@ -511,21 +557,70 @@ fn serve(
         woke,
         conns: HashMap::new(),
         next_conn: 0,
+        saver,
+        socket: opts.socket,
+        panic_on: opts.panic_on,
+        writers: Vec::new(),
     };
     *shared.state.lock() = server.session_state();
     if ready.send(Ok(shared)).is_err() {
         return;
     }
     while let Ok(event) = rx.recv() {
-        let go_on = server.handle(event);
+        let go_on = guarded("a session event", || server.handle(event)).unwrap_or(true);
         if server.core.is_some() {
-            server.send_state();
+            guarded("the session state", || server.send_state());
         }
         if !go_on {
             break;
         }
     }
     server.close_all();
+    server.join_writers();
+}
+
+/// Runs `f`, and catches and logs a panic in it as the handling of `what`. `None` when it
+/// panicked.
+fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Option<T> {
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    match caught {
+        Ok(value) => Some(value),
+        Err(panic) => {
+            let message = panic
+                .downcast_ref::<&str>()
+                .map(|m| (*m).to_owned())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            tracing::error!("the session server panicked handling {what}: {message}");
+            None
+        }
+    }
+}
+
+/// Restores the tab `saver`'s session saved, when it has a row, as a front-end restores a saved
+/// tab.
+fn restore_saved(core: &WolfCore, saver: Option<&SaveWriter>) {
+    let Some(saved) = saver.and_then(|saver| saver.store().read(saver.session())) else {
+        return;
+    };
+    core.set_sidebar(saved.tab.content.sidebar.clone());
+    core.seed_tab(saved.tab.clone());
+    core.restore_panes(&saved.tab.content);
+}
+
+/// Sets `socket`'s modification time to now, when the server has one.
+fn touch_socket(socket: Option<&Path>) {
+    if let Some(socket) = socket {
+        registry::touch(socket);
+    }
+}
+
+/// The leading identifier of `call`'s `Debug` form: its variant's name.
+fn call_name(call: &Call) -> String {
+    format!("{call:?}")
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect()
 }
 
 /// A connection the server serves.
@@ -589,6 +684,14 @@ struct Server {
     conns: HashMap<u64, Conn>,
     /// The next connection's id.
     next_conn: u64,
+    /// The writer of the session's saved state, until the session ends.
+    saver: Option<SaveWriter>,
+    /// The socket whose modification time each attach sets.
+    socket: Option<PathBuf>,
+    /// The call whose handling panics, a test's seam.
+    panic_on: Option<String>,
+    /// The connections' writer threads, each with its stream, pruned as they end.
+    writers: Vec<(JoinHandle<()>, UnixStream)>,
 }
 
 impl Server {
@@ -638,7 +741,15 @@ impl Server {
             }
             *last = state.clone();
         }
+        self.save(&state);
         self.broadcast(&ServerMessage::State(Box::new(state)));
+    }
+
+    /// Posts `state`'s saved tab to the saved-state writer, when the server keeps one.
+    fn save(&self, state: &SessionState) {
+        if let (Some(saver), Some(tab)) = (&self.saver, &state.saved_tab) {
+            saver.post(tab.clone());
+        }
     }
 
     /// The session state as the core holds it.
@@ -728,7 +839,7 @@ impl Server {
                 if matches!(call, Call::Kill) {
                     return self.kill();
                 }
-                if let Err(e) = self.call(id, call) {
+                if let Some(Err(e)) = guarded("an operation", || self.call(id, call)) {
                     tracing::warn!("a session operation failed: {e}");
                 }
                 true
@@ -744,10 +855,12 @@ impl Server {
                     );
                     return self.kill();
                 }
-                let value = self.call(id, call).unwrap_or_else(|e| {
-                    tracing::warn!("a session request failed: {e}");
-                    Value::Nil
-                });
+                let value = guarded("a request", || self.call(id, call))
+                    .unwrap_or(Ok(Value::Nil))
+                    .unwrap_or_else(|e| {
+                        tracing::warn!("a session request failed: {e}");
+                        Value::Nil
+                    });
                 self.send_state();
                 self.reply_to(id, &ServerMessage::Reply { id: request, value });
                 true
@@ -792,7 +905,8 @@ impl Server {
     }
 
     /// Attaches connection `id`: registers its outbox, then queues the answer to its hello and
-    /// its `attach` ahead of every record tapped since, and starts its writer.
+    /// its `attach` ahead of every record tapped since and of any resync, starts its writer, and
+    /// touches the server's socket.
     fn attach(&mut self, id: u64, info: ClientInfo, reply: &HelloReply) {
         let Some(conn) = self.conns.get(&id) else {
             return;
@@ -821,22 +935,36 @@ impl Server {
                 return;
             }
         };
-        outbox.push_front(attach);
-        outbox.push_front(hello);
+        outbox.push_head(hello);
+        outbox.push_head(attach);
         outbox.frames_changed();
+        let shutdown = match writer.try_clone() {
+            Ok(shutdown) => shutdown,
+            Err(e) => {
+                tracing::warn!("a session connection could not be written: {e}");
+                self.shared.tap.unregister(&outbox);
+                return;
+            }
+        };
         let shared = self.shared.clone();
         let written = outbox.clone();
         let spawned = std::thread::Builder::new()
             .name(WRITER_THREAD_NAME.to_owned())
             .spawn(move || write_conn(writer, &written, &shared));
-        if let Err(e) = spawned {
-            tracing::warn!("a session connection's writer did not start: {e}");
-            self.shared.tap.unregister(&outbox);
-            return;
-        }
+        let thread = match spawned {
+            Ok(thread) => thread,
+            Err(e) => {
+                tracing::warn!("a session connection's writer did not start: {e}");
+                self.shared.tap.unregister(&outbox);
+                return;
+            }
+        };
+        self.writers.retain(|(thread, _)| !thread.is_finished());
+        self.writers.push((thread, shutdown));
         if let Some(conn) = self.conns.get_mut(&id) {
             conn.state = ConnState::Attached { outbox, info };
         }
+        touch_socket(self.socket.as_deref());
     }
 
     /// Writes `message` to connection `id` from this thread, for a connection with no writer.
@@ -908,6 +1036,7 @@ impl Server {
                 tracing::warn!("the session's core did not shut down cleanly: {e}");
             }
         }
+        self.forget_saved();
         EndReply {
             ended: true,
             ..EndReply::default()
@@ -919,7 +1048,31 @@ impl Server {
         if let Some(core) = self.core.take() {
             core.kill();
         }
+        self.forget_saved();
         false
+    }
+
+    /// Stops the saved-state writer, dropping what is pending, and deletes the session's row,
+    /// since the session has ended.
+    fn forget_saved(&mut self) {
+        if let Some(writer) = self.saver.take() {
+            writer.end();
+        }
+    }
+
+    /// Waits up to [`CLOSE_WAIT`] for the writers to send what is queued, then shuts down each
+    /// connection still writing and joins its writer.
+    fn join_writers(&mut self) {
+        let deadline = Instant::now() + CLOSE_WAIT;
+        for (thread, stream) in self.writers.drain(..) {
+            while !thread.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(CLOSE_POLL);
+            }
+            if !thread.is_finished() {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            let _ = thread.join();
+        }
     }
 
     /// Closes every connection once what is queued for it is sent.
@@ -956,6 +1109,12 @@ impl Server {
 
     /// Runs `call` from connection `conn` on the core and returns what it answers.
     fn call(&self, conn: u64, call: Call) -> Result<Value, SessionError> {
+        if let Some(name) = &self.panic_on {
+            assert!(
+                call_name(&call) != *name,
+                "ServerOptions::panic_on names {name}"
+            );
+        }
         let wait = match &call {
             Call::WaitOn { wait, .. } => Some(self.relayed_wait(conn, *wait)),
             Call::PlaceFile {
@@ -1090,30 +1249,29 @@ struct Sent {
     rows: u16,
 }
 
-/// A connection's writer: sends what its outbox holds in order, a resync ahead of it when the
-/// client is marked, and after each pass the terminal frames newer than those it sent.
+/// A connection's writer: sends what its outbox holds in order, a resync after its head and ahead
+/// of the rest when the client is marked, and after each pass the terminal frames newer than
+/// those it sent.
 fn write_conn(mut stream: UnixStream, outbox: &Arc<Outbox>, shared: &Arc<Shared>) {
     let mut sent: HashMap<TerminalId, Sent> = HashMap::new();
     loop {
         let batch = outbox.take();
-        let written = if batch.resync {
-            write_resync(&mut stream, outbox, shared)
-        } else {
-            batch
-                .items
-                .iter()
-                .try_for_each(|send| match send {
-                    Outgoing::Bytes(bytes) => stream.write_all(bytes),
-                    Outgoing::Frames => write_frames(&mut stream, &mut sent, shared),
-                })
-                .and_then(|()| {
-                    if batch.frames {
-                        write_frames(&mut stream, &mut sent, shared)
-                    } else {
-                        Ok(())
-                    }
-                })
-        };
+        let written = batch
+            .items
+            .iter()
+            .try_for_each(|send| match send {
+                Outgoing::Bytes(bytes) => stream.write_all(bytes),
+                Outgoing::Frames => write_frames(&mut stream, &mut sent, shared),
+            })
+            .and_then(|()| {
+                if batch.resync {
+                    write_resync(&mut stream, outbox, shared)
+                } else if batch.frames {
+                    write_frames(&mut stream, &mut sent, shared)
+                } else {
+                    Ok(())
+                }
+            });
         if written.is_err() {
             outbox.close();
             break;

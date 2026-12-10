@@ -181,11 +181,20 @@ fn a_timed_out_close_check_sends_nothing_once_nvim_is_free() {
          {took:?}"
     );
 
+    // A NotResponding core asks no close question, so an answered query clears the stall first.
+    // Only an answer lists the startup buffer: the timeout's fallback is empty.
     poll_until(
         &waiter,
-        "request_unsaved() to answer Clean once the wedge ends",
-        || core.request_unsaved(),
-        |answer| *answer == UnsavedAnswer::Clean,
+        "list_buffers() to list the startup buffer once the wedge ends",
+        || core.list_buffers(),
+        |buffers| !buffers.is_empty(),
+    );
+    assert_eq!(
+        core.request_unsaved(),
+        UnsavedAnswer::Clean,
+        "request_unsaved() must ask Neovim once an answered query has cleared the stall, and its \
+         startup buffer is unmodified; liveness reads {:?}",
+        core.liveness()
     );
     settle_for(&waiter, FREE_SETTLE);
     let drained = core.drain_commands();

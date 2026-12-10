@@ -1233,3 +1233,58 @@ fn the_packaged_wrapper_records_the_launch_environment_before_changing_it() {
          wrapper prefixes nothing and the prior above shows no ordering at all."
     );
 }
+
+// ---------------------------------------------------------------------------
+// Test 10: the session server's runtime, beside the wolf command.
+
+/// The executables `bin/wolf` takes from beside itself, relative to the store root: the table of
+/// `specs/sessions.md#finding-the-runtime`, retyped.
+const RUNTIME_EXECUTABLES: [&str; 2] = ["libexec/wolf/nvim", "libexec/wolf/rg"];
+
+/// The trees `bin/wolf` takes from beside itself, each with a directory it must hold, relative
+/// to the store root.
+const RUNTIME_TREES: [&str; 2] = [
+    "share/wolf/nvim-treesitter/queries",
+    "share/wolf/parsers/parser",
+];
+
+/// The package carries what `bin/wolf` finds beside itself when it serves a session: Neovim and
+/// `rg` under `libexec/wolf/`, and the treesitter trees under `share/wolf/`.
+///
+/// ## Falsifiers
+///
+/// Delete the `libexec/wolf/nvim` link line from `wolfRuntimeInstall` (P3): the assertion on the
+/// executables fires.
+#[test]
+#[ignore = "reads the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
+fn the_packaged_wolf_command_finds_its_runtime_beside_itself() {
+    const TEST: &str = "the_packaged_wolf_command_finds_its_runtime_beside_itself";
+    use std::os::unix::fs::PermissionsExt;
+
+    let out = packaged_out(TEST);
+    for relative in RUNTIME_EXECUTABLES {
+        let path = out.join(relative);
+        let resolved = std::fs::canonicalize(&path)
+            .and_then(|target| Ok((std::fs::metadata(&target)?, target)));
+        let executable = matches!(
+            &resolved,
+            Ok((meta, _)) if meta.is_file() && meta.permissions().mode() & 0o111 != 0
+        );
+        assert!(
+            executable,
+            "{TEST}: {} must resolve to an executable file, which a session server runs when no \
+             variable names it; it resolves to {:?}",
+            path.display(),
+            resolved.map(|(meta, target)| (target, meta.permissions().mode()))
+        );
+    }
+    for relative in RUNTIME_TREES {
+        let path = out.join(relative);
+        assert!(
+            path.is_dir(),
+            "{TEST}: {} must be a directory of the treesitter tree a session server's init.lua \
+             reads when no variable names it",
+            path.display()
+        );
+    }
+}

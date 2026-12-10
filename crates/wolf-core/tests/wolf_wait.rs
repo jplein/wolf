@@ -95,9 +95,9 @@ fn env() -> &'static Env {
             .or_else(|| resolve_test_runfile(WOLF_BIN_ENV))
             .unwrap_or_else(|| {
                 panic!(
-                    "no wolf binary: Cargo sets CARGO_BIN_EXE_wolf for src/bin/wolf.rs, and \
-                     Bazel names the :wolf runfile in {WOLF_BIN_ENV}. Neither means the binary \
-                     or the target's data and env wiring is missing."
+                    "no wolf binary: Cargo sets CARGO_BIN_EXE_wolf for src/bin/wolf/main.rs, \
+                     and Bazel names the :wolf runfile in {WOLF_BIN_ENV}. Neither means the \
+                     binary or the target's data and env wiring is missing."
                 )
             });
         let built = std::fs::canonicalize(&bin)

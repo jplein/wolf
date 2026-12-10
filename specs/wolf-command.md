@@ -12,7 +12,7 @@ wolf VERB-NOUN [FLAGS]
 wolf [VERB-NOUN] help
 ```
 
-The first argument decides the form. When it names a command of §3, every argument after it is one of that command's flags, or `help`. Otherwise the command line is the first form, which opens `PATH` or activates Wolf as [cli-and-file-open.md §1](cli-and-file-open.md#1-the-command) says.
+The first argument decides the form. When it names a command of §3, every argument after it is one of that command's flags, or `help`. When it is `internal-server`, the command runs a session server, outside this grammar and its help, as [sessions.md](sessions.md#the-server-process) says, and a file of that name opens as `wolf ./internal-server`. Otherwise the command line is the first form, which opens `PATH` or activates Wolf as [cli-and-file-open.md §1](cli-and-file-open.md#1-the-command) says.
 
 - **Parameters are flags.** Nothing bare follows a command, so `wolf get-tab ID` is a usage error. A flag that takes a value is written `--name VALUE`, `--name=VALUE` or `-x VALUE`, and its value is the next argument whatever that is, `help` included. Short flags do not combine, a flag that takes no value takes no `=`, and no flag but `--help` may be given twice.
 - **`help`** is the one bare word. Anywhere after a command, or before `--` in the first form, it prints help as `--help` does (§2).

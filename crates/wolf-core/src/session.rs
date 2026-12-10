@@ -1,29 +1,38 @@
-//! Sessions: the session protocol, an in-process server endpoint, [`SessionServer`], and the
-//! client, [`SessionClient`], with its [`Replica`]. `specs/sessions.md` is the contract.
+//! Sessions: the session protocol, an in-process server endpoint, [`SessionServer`], the
+//! [`registry`] of the session servers' sockets, [`SessionDaemon`], which serves a session on its
+//! socket, the saved-state store, [`SessionStore`], and the client, [`SessionClient`], with its
+//! [`Replica`]. `specs/sessions.md` is the contract.
 //!
 //! A server owns a [`WolfCore`](crate::WolfCore) on a thread of its own and serves it to any
-//! number of clients, each over a Unix stream it is handed; it binds no socket of its own. A
-//! client satisfies [`CoreApi`](crate::CoreApi), so a front-end drives it as it drives an
-//! in-process core.
+//! number of clients, each over a Unix stream it is handed. A [`SessionDaemon`] binds the
+//! session's socket and hands the server each connection it accepts, for `wolf
+//! internal-server`. A client satisfies [`CoreApi`](crate::CoreApi), so a front-end drives it as
+//! it drives an in-process core.
 //!
 //! The crate root re-exports [`SessionClient`], [`SessionServer`], [`ClientOptions`],
 //! [`ServerOptions`] and [`SessionError`]; everything else here is reached by its path.
 
 pub mod protocol;
+pub mod registry;
 pub mod wire;
 
 mod client;
+mod daemon;
 mod replica;
 mod server;
+mod store;
 
 use std::io;
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::time::Duration;
 
 pub use client::SessionClient;
+pub use daemon::{DaemonError, SessionDaemon};
 pub use replica::Replica;
 pub use server::SessionServer;
 pub(crate) use server::Tap;
+pub use store::{SavedSession, SessionStore};
 
 use crate::ids::{SessionId, TabId};
 use protocol::{ClientMessage, End, EndReply, Hello, HelloReply, ServerMessage, PROTOCOL_VERSION};
@@ -89,26 +98,46 @@ pub struct ServerOptions {
     pub backlog: usize,
     /// The session's ID.
     pub session: SessionId,
+    /// The state directory whose `wolf.sqlite` holds the session's saved state: the server
+    /// restores the row of its ID at start, writes the tab as it changes, and deletes the row
+    /// when the session ends. `None` keeps no saved state.
+    pub state: Option<PathBuf>,
+    /// The socket whose modification time the server sets as each client attaches, by which the
+    /// [`registry`] finds a directory's most recently used session.
+    pub socket: Option<PathBuf>,
+    /// A test's seam: the name of a [`Call`](protocol::Call) variant whose handling panics,
+    /// matched against the leading identifier of the call's `Debug` form. The `wolf` binary
+    /// never sets it.
+    pub panic_on: Option<String>,
 }
 
 impl Default for ServerOptions {
-    /// [`BACKLOG_DEFAULT`] and a random ID.
+    /// [`BACKLOG_DEFAULT`], a random ID, and no saved state, socket or panic.
     fn default() -> Self {
         Self {
             backlog: BACKLOG_DEFAULT,
             session: SessionId::random(),
+            state: None,
+            socket: None,
+            panic_on: None,
         }
     }
 }
 
-/// Sends a hello on `stream` and returns the server's answer, whatever its version.
+/// The protocol version of [`identify`]'s hello, which no server speaks, so the server answers
+/// it and attaches nothing.
+const IDENTIFY_PROTOCOL: u32 = 0;
+
+/// Sends a hello of a version no server speaks on `stream` and returns the server's answer,
+/// whatever its version. The server attaches nothing, so identifying a session neither sends it
+/// a snapshot nor marks it used.
 ///
 /// # Errors
 ///
 /// [`SessionError::Io`] when the connection fails, [`SessionError::Closed`] when it ends first,
 /// and [`SessionError::Protocol`] when the answer does not decode or is not a hello.
 pub fn identify(mut stream: UnixStream) -> Result<HelloReply, SessionError> {
-    send(&mut stream, &hello(None))?;
+    send(&mut stream, &hello(IDENTIFY_PROTOCOL, None))?;
     match receive(&mut stream)? {
         ServerMessage::Hello(reply) => Ok(reply),
         other => Err(SessionError::Protocol(format!(
@@ -124,7 +153,7 @@ pub fn identify(mut stream: UnixStream) -> Result<HelloReply, SessionError> {
 ///
 /// As [`identify`].
 pub fn end_session(mut stream: UnixStream, force: bool) -> Result<EndReply, SessionError> {
-    send(&mut stream, &hello(None))?;
+    send(&mut stream, &hello(PROTOCOL_VERSION, None))?;
     send(&mut stream, &ClientMessage::End(End { force }))?;
     loop {
         if let ServerMessage::Ended(reply) = receive(&mut stream)? {
@@ -133,11 +162,11 @@ pub fn end_session(mut stream: UnixStream, force: bool) -> Result<EndReply, Sess
     }
 }
 
-/// This client's hello, for `tab`.
-fn hello(tab: Option<TabId>) -> ClientMessage {
+/// This client's hello of version `protocol`, for `tab`.
+fn hello(protocol: u32, tab: Option<TabId>) -> ClientMessage {
     ClientMessage::Hello(Hello {
         machine: host_name(),
-        protocol: PROTOCOL_VERSION,
+        protocol,
         tab,
     })
 }

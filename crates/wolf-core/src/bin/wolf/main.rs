@@ -15,6 +15,8 @@
 //!
 //! The parser, the help and the reserved words all read one table of flags ([`FLAGS`]) and one
 //! of commands ([`COMMANDS`]), so a command or a flag is added there alone.
+//!
+//! `wolf internal-server` runs a session's server ([`server`]), outside the grammar and its help.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -23,6 +25,11 @@ use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
+
+mod runtime;
+mod server;
+#[cfg(target_os = "macos")]
+mod versions;
 
 use serde::Serialize;
 use wolf_core::{
@@ -1312,6 +1319,9 @@ fn print(parsed: &Parsed, outcome: Result<Answer, (ErrorCode, String)>) -> u8 {
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|first| first == server::COMMAND) {
+        return server::main(&args[1..]);
+    }
     let parsed = parse(&args);
     let outcome = answer(&parsed);
     ExitCode::from(print(&parsed, outcome))

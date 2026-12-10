@@ -516,6 +516,79 @@
           in
           rel == "Cargo.toml" || rel == "Cargo.lock" || rel == "crates" || pkgs.lib.hasPrefix "crates/" rel;
 
+        # What `bin/wolf` finds beside itself, in both packages. `share/wolf/nvim/init.lua` must match
+        # `INSTALLED_INIT_LUA_RELATIVE` in crates/wolf-gnome/src/init_lua.rs.
+        wolfRuntimeInstall = ''
+          # --- Captive Neovim tree: init.lua finds its vendored siblings beside itself ----------
+          install -Dm644 ${./runtime/nvim/init.lua} \
+            "$out/share/wolf/nvim/init.lua"
+
+          mkdir -p "$out/share/wolf/nvim/orlando" "$out/share/wolf/nvim/lighthouse"
+          cp -R ${wolfOrlando}/. "$out/share/wolf/nvim/orlando/"
+          cp -R ${wolfLighthouse}/. "$out/share/wolf/nvim/lighthouse/"
+          chmod -R u+w "$out/share/wolf/nvim"
+
+          # --- Terminal panes' xterm-ghostty entry, private so it never collides with Ghostty's ---
+          mkdir -p "$out/share/wolf/terminfo"
+          cp -R ${wolfGhosttyVt}/share/terminfo/. "$out/share/wolf/terminfo/"
+          chmod -R u+w "$out/share/wolf/terminfo"
+
+          # --- A session server's Neovim, rg and treesitter trees, outside share/wolf/nvim/ ------
+          # So init.lua's sibling-first lookup never shadows the wrapper's or a developer's values.
+          mkdir -p "$out/libexec/wolf"
+          ln -s ${pkgs.lib.getExe wolfNeovim} "$out/libexec/wolf/nvim"
+          ln -s ${pkgs.lib.getExe wolfRipgrep} "$out/libexec/wolf/rg"
+          ln -s ${wolfTreesitterPlugin} "$out/share/wolf/nvim-treesitter"
+          ln -s ${wolfTreesitterParsers} "$out/share/wolf/parsers"
+        '';
+
+        # The `wolf` command with what a session server runs, and no GTK, for a machine with no
+        # desktop. Built as `wolfGnomePackage` is, from the same source and toolchain.
+        wolfPackage =
+          (pkgs.makeRustPlatform {
+            cargo = rustToolchain;
+            rustc = rustToolchain;
+          }).buildRustPackage
+            {
+              pname = "wolf";
+              version = "0.1.0";
+
+              src = pkgs.lib.cleanSourceWith {
+                src = ./.;
+                name = "wolf-source";
+                filter = wolfPackageSourceFilter;
+              };
+
+              cargoLock.lockFile = ./Cargo.lock;
+
+              cargoBuildFlags = [
+                "--package"
+                "wolf-core"
+                "--bin"
+                "wolf"
+              ];
+
+              # The suite needs nvim, which the build sandbox lacks, as `wolfGnomePackage`'s does.
+              # See notes/flake.nix.md#no-check-phase
+              doCheck = false;
+
+              # wolf-core links libghostty-vt through wolf-vt's build.rs, which reads this prefix.
+              WOLF_GHOSTTY_VT_DIR = "${wolfGhosttyVt}";
+
+              postInstall = wolfRuntimeInstall;
+
+              meta = {
+                description = "The Wolf command and its session server, for a machine with no desktop";
+                homepage = "https://github.com/jplein/wolf";
+                license = with pkgs.lib.licenses; [
+                  mit
+                  asl20
+                ];
+                mainProgram = "wolf";
+                platforms = pkgs.lib.platforms.linux;
+              };
+            };
+
         # The installed Linux app, built with the flake's own Rust toolchain rather than rustPlatform's
         # default, so the artifact uses the rustc the Linux evidence was taken with.
         wolfGnomePackage =
@@ -590,20 +663,7 @@
               # The fonts.conf below ends in a last-resort face, or a host with no /etc/fonts paints no preview.
               # See notes/flake.nix.md#packaged-fontconfig
               postInstall = ''
-                # --- Captive Neovim tree: init.lua finds its vendored siblings beside itself ----------
-                # The destination must match `INSTALLED_INIT_LUA_RELATIVE` in crates/wolf-gnome/src/init_lua.rs.
-                install -Dm644 ${./runtime/nvim/init.lua} \
-                  "$out/share/wolf/nvim/init.lua"
-
-                mkdir -p "$out/share/wolf/nvim/orlando" "$out/share/wolf/nvim/lighthouse"
-                cp -R ${wolfOrlando}/. "$out/share/wolf/nvim/orlando/"
-                cp -R ${wolfLighthouse}/. "$out/share/wolf/nvim/lighthouse/"
-                chmod -R u+w "$out/share/wolf/nvim"
-
-                # --- Terminal panes' xterm-ghostty entry, private so it never collides with Ghostty's ---
-                mkdir -p "$out/share/wolf/terminfo"
-                cp -R ${wolfGhosttyVt}/share/terminfo/. "$out/share/wolf/terminfo/"
-                chmod -R u+w "$out/share/wolf/terminfo"
+                ${wolfRuntimeInstall}
 
                 # --- Desktop entry: `wolf %f` hands GNOME Files' path to the open channel, absolute so PATH
                 # cannot pick another `wolf`. `StartupWMClass` is `app.rs`'s APP_ID.
@@ -726,6 +786,7 @@
         # `optionalAttrs` forces only its condition, so Darwin never evaluates `wolfGnomePackage`.
         # The guard is required: see notes/flake.nix.md#darwin-eval-laziness
         packages.wolf-gnome = wolfGnomePackage;
+        packages.wolf = wolfPackage;
         packages.default = wolfGnomePackage;
       }
     );

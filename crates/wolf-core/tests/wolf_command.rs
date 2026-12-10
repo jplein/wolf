@@ -87,9 +87,9 @@ fn env() -> &'static Env {
             .or_else(|| resolve_test_runfile(WOLF_BIN_ENV))
             .unwrap_or_else(|| {
                 panic!(
-                    "no wolf binary: Cargo sets CARGO_BIN_EXE_wolf for src/bin/wolf.rs, and \
-                     Bazel names the :wolf runfile in {WOLF_BIN_ENV}. Neither means the binary \
-                     or the target's data and env wiring is missing."
+                    "no wolf binary: Cargo sets CARGO_BIN_EXE_wolf for src/bin/wolf/main.rs, \
+                     and Bazel names the :wolf runfile in {WOLF_BIN_ENV}. Neither means the \
+                     binary or the target's data and env wiring is missing."
                 )
             });
         let built = std::fs::canonicalize(&bin)
@@ -1111,6 +1111,21 @@ fn help_lists_every_command_and_the_global_flags() {
                  missing from:\n{help}"
             );
         }
+    }
+}
+
+/// V15. The help names no `internal-` command, which no user runs.
+#[test]
+fn help_names_no_internal_command() {
+    for args in [&["help"][..], &["--help"]] {
+        let what = format!("wolf {args:?}");
+        let out = run_unconnected(args, None, &what);
+        let help = assert_help(&out, &what);
+        assert!(
+            !help.contains("internal-"),
+            "{what} must name no internal- command, which is outside the grammar and its help; \
+             it printed:\n{help}"
+        );
     }
 }
 

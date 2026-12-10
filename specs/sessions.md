@@ -4,7 +4,7 @@ A session is everything a tab holds: one Neovim, its terminals, its pane layout 
 
 "Session" also names a terminal session and the snapshot-and-wake pattern elsewhere in this repository. Here it names the tab-level unit alone, and a core terminal is a terminal.
 
-The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol, an in-process server endpoint, `SessionServer`, and the client, `SessionClient`. Both `WolfCore` and `SessionClient` satisfy `CoreApi`, so a front-end drives a session the way it drives an in-process core.
+The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; and the client, `SessionClient`. Both `WolfCore` and `SessionClient` satisfy `CoreApi`, so a front-end drives a session the way it drives an in-process core.
 
 ## Why the editor goes through the server
 
@@ -19,7 +19,7 @@ The cost is one socket hop each way and a second fold of each redraw batch, in t
 
 ## The connection
 
-Each client has one stream per session, which carries everything below in both directions. A server binds no socket of its own: it is handed each connection.
+Each client has one stream per session, which carries everything below in both directions. A server process listens on its session's socket ([The registry](#the-registry)) and hands its endpoint each connection it accepts, as `SessionServer::connect` hands it one end of a socket pair.
 
 A frame is a 4-byte big-endian unsigned length `N`, then `N` bytes holding one msgpack value. A reader refuses a length over `MAX_FRAME` before it reads or allocates the body.
 
@@ -36,9 +36,9 @@ These messages keep their names and bodies across every protocol version, so any
 | End                    | `end`   | `force` (boolean)                                                                                                                                       |
 | Server's answer to end | `ended` | `ended`, `programs`, `unsaved`, `waiting`                                                                                                               |
 
-A client's first message is its hello, and the server answers it with its own version, `PROTOCOL_VERSION`. When the versions match, the server goes on to attach the client. When they differ, it answers only `end`, as [the server endpoint](#the-server-endpoint) says, and closes the connection on any other message.
+A client's first message is its hello, and the server answers it with its own version, `PROTOCOL_VERSION`. When the versions match, the server goes on to attach the client. When they differ, it answers only `end`, as [the server endpoint](#the-server-endpoint) says, and closes the connection on any other message. No server speaks version 0, so a hello of version 0 is answered and attaches nothing.
 
-The answer's `dir` is the session's configured working directory, canonical, `clients` the clients attached when it answered, and `programs` the program of each terminal that runs one other than its shell. `session::identify` sends a hello and returns the answer; `session::end_session` sends a hello and `end`, reads past every other message, and returns `ended`.
+The answer's `dir` is the session's configured working directory, canonical, `clients` the clients attached when it answered, and `programs` the program of each terminal that runs one other than its shell. `session::identify` sends a hello of version 0 and returns the answer; `session::end_session` sends a hello and `end`, reads past every other message, and returns `ended`.
 
 ## The traffic
 
@@ -58,7 +58,7 @@ At attach the server sends `attach`: its fold's state and its published snapshot
 
 A change made to the published snapshot outside the fold, a toast dismissal, a respawn reset or a pushed preview body, is sent as `published` under the lock that makes it, so the stream holds the published snapshot's changes in the order they were made. The client folds each record with the same pure fold and publishes with the same code, so its replica's fold state and published snapshot are the server's, `generation` aside.
 
-Editor events cannot be skipped. When the records and published changes queued for a client pass the server's backlog bound, `ServerOptions::backlog`, it drops them and sends a `resync`, `attach`'s body taken anew, ahead of everything else still queued for that client. The attach and the resync are one procedure.
+Editor events cannot be skipped. When the records and published changes queued for a client pass the server's backlog bound, `ServerOptions::backlog`, it drops them and sends a `resync`, `attach`'s body taken anew, ahead of everything else still queued for that client but the answer to its hello and its `attach`, which a resync never precedes. The attach and the resync are one procedure.
 
 ### Terminal frames
 
@@ -105,4 +105,53 @@ When the connection ends, the client's liveness is `Dead`, every pending request
 
 `SessionServer::start` starts a `WolfCore` on a thread of its own and returns once the core has started; `connect` makes a socket pair, hands one end to the server and returns the other. Each connection has a reader thread, which posts what it decodes to the server's thread, and, once attached, a writer thread, which sends what is queued for the client and the terminal frames. On its core's wake the server's thread advances the pane model with `sync_panes`, sends every client the commands its core queued and the session state when it changed, and has every writer look for newer terminal frames.
 
-`end` without `force` refuses while Neovim waits on the user (`waiting`), while a buffer is unsaved (`unsaved`) or while a terminal runs a program (`programs`). A Neovim that gives no answer is killed, keeping its swap files, and the session ends; otherwise `WolfCore::shutdown` ends it, as it does for a forced `end`. After `ended` the server closes every connection once what is queued for it is sent, and its thread ends; the request `kill` ends it the same way.
+`end` without `force` refuses while Neovim waits on the user (`waiting`), while a buffer is unsaved (`unsaved`) or while a terminal runs a program (`programs`). A Neovim that is not `Alive` is not asked, and it and one that gives no answer are killed, keeping their swap files, and the session ends; otherwise `WolfCore::shutdown` ends it, as it does for a forced `end`.
+
+After `ended` the server closes every connection once what is queued for it is sent, and shuts down one whose client has not read it all within a bounded wait, so a client that reads nothing cannot keep its session from ending. The server's thread ends once each connection is closed, and the request `kill` ends it the same way.
+
+A panic while the server handles a message is caught and logged, and the server goes on serving. A request the panic interrupted answers `nil`, which its client takes as its fallback.
+
+## The server process
+
+`wolf internal-server --dir DIR [--session ID] [--foreground]` runs the server of a session in the directory `DIR`, under the session ID given or a fresh one. It is outside [the command line's grammar](wolf-command.md#1-grammar) and its help, since no user runs it.
+
+It starts the session's core, then binds the session's socket, and prints the session ID on one line of stdout once a client can connect. Without `--foreground` it detaches first, leaving the starter's session and process group, with `/dev/null` as its stdin and stdout and its log as its stderr, and the starter prints the ID and exits `0` once the server listens. A server that cannot start, as when its socket is another live server's, exits `2` with a message on stderr.
+
+The server exits once its session ends, by `end` or `kill`, removing its socket and its log. A server that dies another way leaves both: the next listing removes the socket as stale, and the log stays for a person to read.
+
+## The registry
+
+The sockets are in `sessions/` under `wolf_core::state_dir()`, a directory of mode `0700`, rather than under `XDG_RUNTIME_DIR`, which a logout removes while a session outlives it. Each socket has mode `0600` and is named for the first 12 hex digits of its session ID, and its log, `<name>.log`, sits beside it. A socket path over 103 bytes is an error, for the reason [cli-and-file-open.md §2](cli-and-file-open.md#2-the-channel) gives.
+
+Listing the sessions connects to each socket and identifies its server, waiting `IDENTIFY_TIMEOUT` for each answer. A socket whose connect is refused is stale, and is removed, as the open channel removes its own; any other file is left alone.
+
+A server sets its socket's modification time as each client attaches, and identifying it attaches nothing, so a directory's most recently used session is the one whose hello names that directory, canonical, and whose socket was modified last. Finding a directory's session, or starting one when it has none, runs under an exclusive lock on a lock file in `sessions/` named for the directory, so two clients opening one folder at once start one server.
+
+## Saved state
+
+A server started by `wolf internal-server` keeps its session's saved tab in the `session_state` table of its machine's `wolf.sqlite` ([application-state.md §1](application-state.md#1-storage)), keyed by session ID, with the session's directory. It writes the tab whenever its core's capture of it changes.
+
+A server started under an ID with a row restores that row's tab as a front-end restores a saved one. The row is deleted when the session ends, by `end` or `kill`, so a row outlives only a server that died.
+
+## Finding the runtime
+
+A server started by `ssh` has no application to hand it paths, so `wolf internal-server` finds Neovim, `rg`, the captive `init.lua`, the treesitter trees and the terminfo entry itself. Each comes from its variable when that is set and not empty, else from the path relative to the `wolf` binary's resolved path that the table gives, when that path exists:
+
+| Variable                   | macOS, from `Contents/Resources/bin/wolf` | Linux packages, from `bin/wolf` |
+| -------------------------- | ----------------------------------------- | ------------------------------- |
+| `WOLF_NVIM_BIN`            | `../nvim/bin/nvim`                        | `../libexec/wolf/nvim`          |
+| `WOLF_RG_BIN`              | `../rg/rg`                                | `../libexec/wolf/rg`            |
+| `WOLF_INIT_LUA`            | `../init.lua`                             | `../share/wolf/nvim/init.lua`   |
+| `WOLF_TERMINFO_DIR`        | `../terminfo`                             | `../share/wolf/terminfo`        |
+| `WOLF_NVIM_TREESITTER_DIR` | none: `init.lua` finds its sibling        | `../share/wolf/nvim-treesitter` |
+| `WOLF_PARSERS_DIR`         | none: `init.lua` finds its sibling        | `../share/wolf/parsers`         |
+
+With no Neovim or no `init.lua` the server does not start. It sets each value it takes from beside the binary in its own environment and names it in `WOLF_LAUNCH_ENV`, so no terminal's shell inherits it ([Terminal sessions](terminal-panes.md#terminal-sessions)).
+
+### The per-version copy
+
+On macOS a server started from an application bundle runs from a copy of the bundle's `Contents/Resources`, so that replacing the bundle, as an upgrade does, leaves the files a running server reads in place. The copy is `versions/<fingerprint>` under `state_dir()`, named for the state of every file of those resources, so a changed or replaced file names another copy. It is made on first use with a copy-on-write clone, and a server whose bundle is on a volume that cannot clone runs from the bundle itself.
+
+The bundle's `wolf` makes the copy, or finds it made, and executes the copy's `wolf` with its own arguments, which then finds its runtime beside itself. Each server holds a shared lock on `versions/<fingerprint>.lock` while it runs. The server that ends last removes the copy, and each start from a bundle removes every other copy no server holds.
+
+Linux makes no copy, since a Nix store path never changes.

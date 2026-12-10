@@ -51,15 +51,16 @@ rust_library(
     deps = all_crate_deps(normal = True) + ["//crates/wolf-vt:wolf_vt"],
 )
 
-# The `wolf` command, which Cargo finds as src/bin/wolf.rs.
+# The `wolf` command, which Cargo finds as src/bin/wolf/main.rs.
 rust_binary(
     name = "wolf",
-    srcs = ["src/bin/wolf.rs"],
-    crate_root = "src/bin/wolf.rs",
+    srcs = glob(["src/bin/wolf/*.rs"]),
+    crate_root = "src/bin/wolf/main.rs",
     edition = "2021",
     visibility = ["//visibility:public"],
     deps = [
         ":wolf_core",
+        "@crates//:libc",
         "@crates//:serde",
         "@crates//:serde_json",
     ],
@@ -547,6 +548,22 @@ wolf_nvim_test(
     name = "session_client",
     # Medium: each case starts a server of its own, and some start shells.
     size = "medium",
+)
+
+# Unsandboxed also for the real `wolf` servers, their sockets and the shells in their ptys.
+wolf_nvim_test(
+    name = "session_server",
+    # Medium: each case starts servers of its own, and some start shells.
+    size = "medium",
+    data = [":wolf"],
+    env = {"WOLF_TEST_WOLF_BIN": "$(rootpath :wolf)"},
+)
+
+# Own binary: it sets the process-global `WOLF_STATE_DIR`. Unsandboxed also for the daemons.
+wolf_nvim_test(
+    name = "session_daemon",
+    data = [":wolf"],
+    env = {"WOLF_TEST_WOLF_BIN": "$(rootpath :wolf)"},
 )
 
 # Own binary: it sets the process-global `WOLF_START_TIMEOUT_MS`.

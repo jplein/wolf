@@ -8,6 +8,9 @@
 //! redraws a changed line on each of [`ITERATIONS`] passes. Each pass makes at least one redraw
 //! record of a few hundred bytes, so the loop's records pass the bound, and the raw connection's
 //! socket buffer, many times over.
+//!
+//! A second case attaches clients one after another while records pass the bound, and checks that
+//! each reads the answer to its hello and its `attach` first.
 
 mod common;
 
@@ -91,5 +94,32 @@ fn a_client_past_the_backlog_bound_is_resynchronized() {
         |s| s.active_grid().row_text(0).contains(&last),
     );
     drop(reader);
+    served.end();
+}
+
+/// The `RawConnection::attach`es S2 makes while Neovim redraws.
+const ATTACHES: usize = 30;
+
+/// S2. A client attaching while editor records pass the backlog bound reads the answer to its
+/// hello and then its `attach` before any `resync`. A 1 ms timer redraws Neovim throughout, so
+/// with a backlog of 0 a record passes the bound while each attach is taken and sent.
+#[test]
+fn a_resync_never_goes_ahead_of_a_new_clients_hello() {
+    let served = serve(
+        config(DEFAULT_COLS, DEFAULT_ROWS),
+        ServerOptions {
+            backlog: 0,
+            ..ServerOptions::default()
+        },
+    );
+    ex_command(
+        &served.client,
+        "lua vim.fn.timer_start(1, function() vim.cmd('redraw!') end, {['repeat'] = -1})",
+    );
+    for attempt in 0..ATTACHES {
+        let (raw, _hello, _attach) =
+            RawConnection::attach(&served.server, &format!("attach {attempt}"));
+        drop(raw);
+    }
     served.end();
 }

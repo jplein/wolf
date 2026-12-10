@@ -6,14 +6,15 @@ What Wolf remembers between launches, where it keeps it, and how it decides what
 
 All persistent state lives in one SQLite database, `wolf.sqlite`, in `wolf_core::state_dir()`: `~/Library/Application Support/Wolf` on macOS and `~/.local/state/wolf` on Linux, with `WOLF_STATE_DIR` overriding both.
 
-| Table           | Holds                                                                            | Class       |
-| --------------- | -------------------------------------------------------------------------------- | ----------- |
-| `file_mru`      | Recently opened files, each tagged with its project directory                    | cache       |
-| `folder_mru`    | Recently used directories, capped at `RECENT_DIRS_LIMIT`                         | cache       |
-| `command_mru`   | Recently run palette commands                                                    | cache       |
-| `window_state`  | One row: the window state, as JSON                                               | state       |
-| `project_state` | One row per directory: the directory, `last_used`, and the project state as JSON | state       |
-| `schema`        | One row per table: its name and schema version                                   | bookkeeping |
+| Table           | Holds                                                                                             | Class       |
+| --------------- | ------------------------------------------------------------------------------------------------- | ----------- |
+| `file_mru`      | Recently opened files, each tagged with its project directory                                     | cache       |
+| `folder_mru`    | Recently used directories, capped at `RECENT_DIRS_LIMIT`                                          | cache       |
+| `command_mru`   | Recently run palette commands                                                                     | cache       |
+| `window_state`  | One row: the window state, as JSON                                                                | state       |
+| `project_state` | One row per directory: the directory, `last_used`, and the project state as JSON                  | state       |
+| `session_state` | One row per session a server keeps: its ID, its directory, `last_used`, and its saved tab as JSON | state       |
+| `schema`        | One row per table: its name and schema version                                                    | bookkeeping |
 
 The window state and each project state are JSON columns rather than normalized tables, because each tree is always read and written whole. Splitting tabs, layouts and panes into rows would add joins and buy nothing.
 

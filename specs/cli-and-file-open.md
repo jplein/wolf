@@ -27,7 +27,7 @@ One `wolf` binary, written in Rust, serves both platforms. Wolf terminals set `W
 ### Installing it
 
 - **macOS:** the binary ships inside `Wolf.app`. The application menu has "Install `wolf` Command" and "Uninstall `wolf` Command", modelled on Visual Studio Code's `code` commands. Install creates the symbolic link `/usr/local/bin/wolf` to the bundled binary, asking for administrator rights when the directory is not writable; uninstall removes that link and nothing else.
-- **Linux:** the package ships `bin/wolf` beside `bin/wolf-gnome`.
+- **Linux:** the application's package ships `bin/wolf` beside `bin/wolf-gnome`, and the `wolf` package, for a machine with no desktop, ships it with what a session server runs and no GTK.
 
 ## 2. The channel
 

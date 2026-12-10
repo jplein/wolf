@@ -153,11 +153,21 @@ package_build() {
   return "$rc"
 }
 
+# Linux only: as package_build, for the `wolf` package with no GTK.
+package_wolf_build() {
+  WOLF_PACKAGE_WOLF_OUT=$(nix --extra-experimental-features 'nix-command flakes' build .#wolf \
+    --no-link --print-out-paths)
+  local rc=$?
+  export WOLF_PACKAGE_WOLF_OUT
+  echo "WOLF_PACKAGE_WOLF_OUT=$WOLF_PACKAGE_WOLF_OUT"
+  return "$rc"
+}
+
 # A package step's store path or libtest result lines, on stdout even when it passes, so the log
 # names the package and each packaged test that ran. See notes/gates.sh.md#package-gates
 print_packaged() {
   [ -f "$logs/$1.log" ] || return 0
-  grep -E '^(WOLF_PACKAGE_OUT=|test .* \.\.\. |test result: )' "$logs/$1.log" | sed "s/^/$1: /"
+  grep -E '^(WOLF_PACKAGE_OUT=|WOLF_PACKAGE_WOLF_OUT=|test .* \.\.\. |test result: )' "$logs/$1.log" | sed "s/^/$1: /"
 }
 
 # kind(rule, …) keeps source paths such as libc's glibc/ out. See notes/gates.sh.md#macos-gates
@@ -231,6 +241,10 @@ if [ "$platform" = linux ]; then
   print_packaged package-layout
   run package-smokes cargo test --locked --workspace --test smoke_headless -- --ignored packaged::
   print_packaged package-smokes
+  run package-wolf package_wolf_build
+  print_packaged package-wolf
+  run package-wolf-tests cargo test --locked --workspace --test packaged_wolf -- --ignored
+  print_packaged package-wolf-tests
 else
   # See notes/gates.sh.md#macos-gates
   bazel_flags=(--keep_going --color=no --curses=no --show_progress_rate_limit=30

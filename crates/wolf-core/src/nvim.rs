@@ -1,7 +1,7 @@
 //! Spawning and supervising the captive, hermetic Neovim child process.
 //!
-//! Neovim is located *only* via `WOLF_NVIM_BIN` (exported by the flake devShell),
-//! never PATH and never by scanning `/nix/store`. It is launched
+//! Neovim is located *only* via `WOLF_NVIM_BIN` (exported by the flake devShell, a
+//! front-end, or the `wolf` binary's session server), never PATH and never by scanning `/nix/store`. It is launched
 //! `--embed --clean -u <init.lua> -i NONE` with `NVIM_APPNAME` and the
 //! `XDG_*` dirs pinned under a private temp dir so it cannot read the user's
 //! config/state. All RPC is generic/untyped to insulate us from nvim-rs's older

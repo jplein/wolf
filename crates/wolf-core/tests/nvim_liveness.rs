@@ -18,6 +18,8 @@
 //!     blocking query involved.
 //!   * The pump's exception to it: a call held open by a Neovim prompt the user
 //!     has not answered yet is not a stall, however long the prompt stays up.
+//!   * The close requests, `request_close_tab` and `request_unsaved`, which ask no
+//!     Neovim that is not `Alive`.
 //!   * `wolf_core::liveness::clear_not_responding`, the shared auto-clear, tested
 //!     headless with a counting `WakeFn`.
 //!
@@ -46,7 +48,9 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::{ch, ex_command, key, self_sigkill, DiskConflict, FLUSH_TIMEOUT, POLL_INTERVAL};
-use wolf_core::{liveness, InputEvent, Key, Liveness, WakeFn, WolfCore};
+use wolf_core::{
+    liveness, CloseTabAnswer, InputEvent, Key, Liveness, UnsavedAnswer, WakeFn, WolfCore,
+};
 
 /// A small, deterministic RPC timeout (ms) for the STALL core, so a single wedged
 /// blocking query elapses quickly. Large enough to clear real sub-ms
@@ -82,6 +86,10 @@ const STALL_WAKE_WINDOW: Duration = Duration::from_millis(500);
 /// `vim.uv.sleep` (past the input pump's coalesce + apply hop) before the timed
 /// RPC lands.
 const WEDGE_SETTLE: Duration = Duration::from_millis(200);
+
+/// How long a close request may take on a core that is not `Alive`: under
+/// [`STALL_RPC_TIMEOUT_MS`], the least a request that asks a wedged Neovim waits.
+const UNASKED_BOUND: Duration = Duration::from_millis(150);
 
 /// Polls `pred` until `true` or panics after [`FLUSH_TIMEOUT`], SLEEPING between
 /// polls WITHOUT draining wakes. `desc` names the awaited condition.
@@ -184,6 +192,52 @@ fn stall_marks_not_responding() {
 
     // Teardown must NOT block for the remaining wedge: `shutdown` reaps via a
     // bounded `child.wait()` + SIGKILL of the wedged child.
+    core.shutdown()
+        .expect("shutdown should force-kill the wedged child and return Ok");
+}
+
+/// G1 and G2. A close request asks no Neovim that is not `Alive`: on a wedged core marked
+/// `NotResponding`, `request_close_tab` and `request_unsaved` answer `NoAnswer` without waiting
+/// out the RPC timeout that asking would cost.
+#[test]
+fn close_requests_ask_no_neovim_that_is_not_alive() {
+    // Set before the core starts, as `stall_marks_not_responding` does.
+    std::env::set_var("WOLF_RPC_TIMEOUT_MS", STALL_RPC_TIMEOUT_MS);
+
+    let (core, _waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    ex_command(
+        &core,
+        &format!("lua (vim.uv or vim.loop).sleep({WEDGE_SLEEP_MS})"),
+    );
+    sleep(WEDGE_SETTLE);
+    poll_without_draining(
+        "premise: liveness() to escalate to NotResponding while wedged",
+        || {
+            let _ = core.list_buffers();
+            core.liveness() == Liveness::NotResponding
+        },
+    );
+
+    let asked = Instant::now();
+    let close = core.request_close_tab();
+    let took = asked.elapsed();
+    assert!(
+        close == CloseTabAnswer::NoAnswer && took < UNASKED_BOUND,
+        "request_close_tab() on a NotResponding core must answer NoAnswer within \
+         {UNASKED_BOUND:?}, under the {STALL_RPC_TIMEOUT_MS} ms RPC timeout; it answered \
+         {close:?} after {took:?}"
+    );
+
+    let asked = Instant::now();
+    let unsaved = core.request_unsaved();
+    let took = asked.elapsed();
+    assert!(
+        unsaved == UnsavedAnswer::NoAnswer && took < UNASKED_BOUND,
+        "request_unsaved() on a NotResponding core must answer NoAnswer within \
+         {UNASKED_BOUND:?}, under the {STALL_RPC_TIMEOUT_MS} ms RPC timeout; it answered \
+         {unsaved:?} after {took:?}"
+    );
+
     core.shutdown()
         .expect("shutdown should force-kill the wedged child and return Ok");
 }

@@ -13,11 +13,9 @@
 //! command as a [`TakenCommand`], which answers it when the front-end has carried it out.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::{self, Permissions};
 use std::io::{self, BufRead, BufReader, Read as _, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -32,6 +30,7 @@ use crate::app_state_store::AppStateStore;
 use crate::file_open::OpenTarget;
 use crate::ids::{SessionId, TabId, WindowId};
 use crate::shared::WakeFn;
+use crate::socket::{accept_until_stopped, bind_private, BindError, BoundSocket};
 
 /// The socket's file name inside the state directory.
 pub const OPEN_SOCKET_NAME: &str = "wolf.sock";
@@ -56,8 +55,8 @@ pub const ACTIVATION_TOKEN_KEY: &str = "activation_token";
 /// How often [`OpenClient::connect_or_launch`] retries while a launched app starts.
 const LAUNCH_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
-/// How long the open listener's accept loop waits after a failed accept before it accepts
-/// again. On Linux a full descriptor table leaves the connection queued and the listener
+/// How long an accept loop, the open listener's or a session server's, waits after a failed
+/// accept before it accepts again. On Linux a full descriptor table leaves the connection queued and the listener
 /// readable, so an immediate retry spins.
 /// See notes/crates-wolf-core-src-decisions.md#the-descriptor-limit
 pub const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
@@ -774,9 +773,7 @@ struct Shared {
 pub struct OpenListener {
     shared: Arc<Shared>,
     socket: PathBuf,
-    /// The socket file's `(dev, ino)` and absolute path, for the unlink on drop.
-    file: ((u64, u64), PathBuf),
-    /// Dropping it wakes the accept thread to stop.
+    /// Dropping it wakes the accept thread to stop, which then drops the bound socket.
     stop: Option<UnixStream>,
     thread: Option<JoinHandle<()>>,
 }
@@ -797,32 +794,11 @@ impl OpenListener {
         // SAFETY: setting a disposition to `SIG_IGN` installs no handler.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
         let socket = open_socket_path(state_dir)?;
-        // Bound only inside a directory no other user can enter, so no chmod window exposes it.
-        crate::state::ensure_private_dir(state_dir)?;
-        if fs::metadata(state_dir)?.permissions().mode() & 0o077 != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "the state directory cannot be made private",
-            )
-            .into());
-        }
-        if let Ok(meta) = fs::symlink_metadata(&socket) {
-            match UnixStream::connect(&socket) {
-                Ok(_) => return Err(OpenChannelError::InUse(socket)),
-                Err(e)
-                    if e.kind() == io::ErrorKind::ConnectionRefused
-                        && meta.file_type().is_socket() =>
-                {
-                    fs::remove_file(&socket)?;
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-        let listener = UnixListener::bind(&socket)?;
-        fs::set_permissions(&socket, Permissions::from_mode(0o600))?;
-        let meta = fs::metadata(&socket)?;
-        let file = ((meta.dev(), meta.ino()), std::path::absolute(&socket)?);
-        listener.set_nonblocking(true)?;
+        let bound = match bind_private(state_dir, &socket) {
+            Ok(bound) => bound,
+            Err(BindError::InUse) => return Err(OpenChannelError::InUse(socket)),
+            Err(BindError::Io(e)) => return Err(e.into()),
+        };
         let (stop, stopped) = UnixStream::pair()?;
         let shared = Arc::new(Shared {
             queue: Mutex::new(VecDeque::new()),
@@ -833,11 +809,10 @@ impl OpenListener {
         let accept_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("wolf-open-listen".to_owned())
-            .spawn(move || accept_loop(&listener, &stopped, &accept_shared))?;
+            .spawn(move || accept_loop(&bound, &stopped, &accept_shared))?;
         Ok(OpenListener {
             shared,
             socket,
-            file,
             stop: Some(stop),
             thread: Some(thread),
         })
@@ -899,85 +874,33 @@ impl Drop for OpenListener {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        let ((dev, ino), path) = &self.file;
-        let ours = fs::symlink_metadata(path).is_ok_and(|m| m.dev() == *dev && m.ino() == *ino);
-        if ours {
-            let _ = fs::remove_file(path);
-        }
     }
 }
 
 /// Accepts connections until `stopped` reads end of file, serving each on its own thread. After a
 /// failed accept it waits [`ACCEPT_BACKOFF`] before accepting again, still stopping at once when
-/// the listener is dropped.
-fn accept_loop(listener: &UnixListener, stopped: &UnixStream, shared: &Arc<Shared>) {
-    let mut fds = [
-        libc::pollfd {
-            fd: listener.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
+/// the listener is dropped. Dropping `bound` at its end removes the socket file.
+fn accept_loop(bound: &BoundSocket, stopped: &UnixStream, shared: &Arc<Shared>) {
+    accept_until_stopped(
+        &bound.listener,
+        stopped,
+        ACCEPT_BACKOFF,
+        "open channel",
+        |stream| {
+            let shared = Arc::clone(shared);
+            let spawned = thread::Builder::new()
+                .name("wolf-open-conn".to_owned())
+                .spawn(move || serve(stream, &shared));
+            if let Err(e) = spawned {
+                tracing::warn!("open channel: cannot serve a connection: {e}");
+            }
         },
-        libc::pollfd {
-            fd: stopped.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        },
-    ];
-    loop {
-        // SAFETY: `fds` is valid for its two entries, whose descriptors outlive the call.
-        let rc = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
-        if rc < 0 {
-            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            tracing::warn!("open channel: poll failed, the listener stops");
-            return;
-        }
-        if fds[1].revents != 0 {
-            return;
-        }
-        match listener.accept() {
-            Ok((stream, _)) => {
-                let shared = Arc::clone(shared);
-                let spawned = thread::Builder::new()
-                    .name("wolf-open-conn".to_owned())
-                    .spawn(move || serve(stream, &shared));
-                if let Err(e) = spawned {
-                    tracing::warn!("open channel: cannot serve a connection: {e}");
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-            Err(e) => {
-                tracing::warn!("open channel: accept failed: {e}");
-                if stop_requested(stopped, ACCEPT_BACKOFF) {
-                    return;
-                }
-            }
-        }
-    }
-}
-
-/// Whether `stopped` reports anything, end of file as [`accept_loop`] reads it, within `wait`.
-/// An interrupted or failed poll counts as not stopped.
-fn stop_requested(stopped: &UnixStream, wait: Duration) -> bool {
-    let mut fd = libc::pollfd {
-        fd: stopped.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    let timeout = libc::c_int::try_from(wait.as_millis()).unwrap_or(libc::c_int::MAX);
-    // SAFETY: `fd` is one valid entry whose descriptor outlives the call.
-    let rc = unsafe { libc::poll(&mut fd, 1, timeout) };
-    rc > 0 && fd.revents != 0
+    );
 }
 
 /// Reads one request from `stream`, queues and wakes for one it takes, and replies.
 fn serve(mut stream: UnixStream, shared: &Shared) {
-    // An accepted socket inherits the listener's O_NONBLOCK on macOS.
-    let ready = stream
-        .set_nonblocking(false)
-        .and_then(|()| stream.set_read_timeout(Some(OPEN_REQUEST_TIMEOUT)));
-    if ready.is_err() {
+    if stream.set_read_timeout(Some(OPEN_REQUEST_TIMEOUT)).is_err() {
         return;
     }
     match read_request(&stream) {
