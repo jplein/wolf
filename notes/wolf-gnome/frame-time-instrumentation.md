@@ -22,6 +22,10 @@ Two consequences, stated rather than hidden. A report covering the final interva
 
 ## The measured reading
 
+The first reading below came from a host with no display session, under `cage` and `wtype`. The scenario runs under `dbus-run-session`, so a launch cannot hand off to a running `wolf-gnome`, in a fixture project outside the checkout holding one large prose file, with `HOME` its parent, so the run cannot touch the real state or config. It settles, opens the file, jumps to its end, and types several `wtype -d 30` bursts over roughly thirty seconds.
+
+`WOLF_FONT_PT` stays unset in that scenario: the smokes' 28 pt exists for OCR and would understate every per-cell cost. Record the grid size, the font size, the pane count and whether a preview was open beside any number taken this way, and run each scenario twice: only a difference larger than the spread between two runs of the same scenario is a signal.
+
 Measured on an `AMD Ryzen AI MAX+ 395` under NixOS: release profile, headless `cage` at 1280x720, iA Writer Mono S at 10 pt over a 2068-line prose buffer, about 1230 keystrokes a run at a two-second report interval. Scenario A is one pane on a 90x34 grid with no preview; scenario B is two panes on 59x34 with a live Markdown preview. Two runs each, and the run-to-run spread is 0.6 % (A) and 2.2 % (B), so nothing under about 2 % is a signal.
 
 **`draw.grid` was indicted, and the repair is [`render.rs`](../../crates/wolf-gnome/src/render.rs)'s one layout per paint.** `draw.pane`'s p95 median sat at 11.51 ms (A) and 12.16 ms (B) against an 8 ms frame-budget threshold, with 99.2 % of that parent inside `draw.grid`.

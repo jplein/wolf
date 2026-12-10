@@ -60,6 +60,54 @@ The server's core keeps a client's wait in its wait registry as it keeps a `wolf
 
 `connect` reads the answer to its hello and the attach under a read timeout, then clears it for the reader thread. macOS refuses that `setsockopt` with `EINVAL` on a socket whose peer has closed, which `session_sigpipe.rs` meets. The reader then reads the end of the connection, which ends the client as any lost connection does.
 
+## The hello and attach ahead of a resync
+
+An attaching client's queue is registered before the answer to its hello and its `attach` are queued, so that no record tapped after the attach's states is missed. A record tapped in between can then pass the backlog and mark the queue, and a writer that sent the resync first would put it ahead of the hello's answer, which `SessionClient::connect` refuses. The outbox's head holds those two, and `take` hands it out before anything else, the marked branch included.
+
+## Socket names and the lock
+
+A socket path must fit `OPEN_SOCKET_PATH_MAX`, and on macOS the state directory alone takes about half of it, so a socket is named for the first `SOCKET_NAME_LEN` hex digits of its ID rather than all of them. Two live sessions sharing that prefix would meet at the bind, where the second is refused as the socket's live owner's, never replacing it.
+
+The find-or-create lock is named by `swap_dir_name`, the hash the swap directories use, so its name fits a file name whatever the directory's length and is the same in every process. A lock file stays once made: a starter that removed one while another waited on it would let a third lock a new file of the same name, and two starters would hold the lock at once.
+
+The open channel and the daemon bind through one `bind_private` and accept through one `accept_until_stopped`, in `src/socket.rs`, so the private directory, the probe before an unlink, the unlink of only its own socket and the backoff after a failed accept cannot drift between them.
+
+## The core starts before the bind
+
+A socket appears only once its server can answer, so a starter's readiness means a client can connect at once, and a listing never meets a server still starting Neovim. The cost is that a socket a live server holds is found only after the core has started, and the refused server then exits.
+
+By then the refused server has restored its session's saved row and started its writer, and dropping the writer may write back the tab it restored; the live server's next write supersedes it. No probe runs before the core starts to narrow this, since the bind's own refusal is what `session_server.rs` covers, and an earlier probe would catch the live socket first, leaving that refusal untested.
+
+## Identifying attaches nothing
+
+An attach encodes the session's whole fold state and published snapshot, and marks the session used. A listing identifies every server, so `identify` sends a hello of version `0`, which no server speaks: the server answers it on its mismatched-version path, which attaches nothing. A listing then costs each server one small answer, and leaves each socket's modification time alone.
+
+## Recency is the socket's modification time
+
+A directory's session is the one a client attached to last. The socket is already one file per live session, removed when the session ends, so its modification time keeps that order with no store and nothing to clean up. `utimes` sets a bound socket file's modification time on both platforms, as a probe on each worker measured for session-c task 2.
+
+## Panics are caught per message
+
+A server holds the user's Neovim and shells, and a server that dies hangs up every one of them, where a core panic inside a bridged call on macOS takes down only its tab ([Failures](session-implementation-plan.md#failures)). So the server catches a panic in each event's handling and each call, and goes on serving. A request whose call panicked is answered `nil` at once, which its client takes as its fallback, rather than waiting out the client's timeout.
+
+The release profile unwinds (`panic = "unwind"` in the workspace `Cargo.toml`), so this holds in a packaged server too. The seam that makes a handler panic is `ServerOptions::panic_on`, which no flag of the binary sets, so no fault injection ships, and the test that uses it runs a server in process.
+
+## The saved-state writer
+
+The server's thread carries every client's traffic, and a commit to the `wolf.sqlite` several servers share can wait on its busy timeout. Where a session's isolation and its latency conflict, latency wins ([Decisions taken](session-implementation-plan.md#decisions-taken)), so the server posts each changed tab to a writer thread, which lets a burst coalesce for `SAVE_COALESCE_DELAY` and writes the last.
+
+`end` and `kill` drop what is pending and delete the row, so a row outlives only a server that died, which is what lists a session that lost its server as saved ([Saved state](session-implementation-plan.md#saved-state)). A writer dropped without either writes what is pending and keeps the row, since nothing ended the session.
+
+## The end drains every writer
+
+`ended` must reach its client before the process exits, so once its loop ends the server closes every queue and waits for each writer to send what is left. A client that reads nothing must not keep its session from ending, so after `CLOSE_WAIT` the server shuts down each connection still writing, which wakes a writer blocked on a full socket with an error. `wolf` ignores `SIGPIPE` (`WolfCore::start`), so that error is `EPIPE` returned to the writer, not a signal that kills the server. `CLOSE_WAIT` sits well inside the tests' `FLUSH_TIMEOUT`, within which they expect a server to exit.
+
+| Premise | Command and result |
+| --- | --- |
+| `shutdown(SHUT_RDWR)` from another thread wakes a thread blocked writing to an `AF_UNIX` stream socket | Measured for session-c task 2 on both workers, with the flake's `python3`: a `socketpair`, a thread `sendall`ing 8 MiB the peer never reads, and the main thread's `shutdown(SHUT_RDWR)` after 0.5 s. Both print `writer alive before shutdown: True`, then `writer alive 3s after shutdown: False {'r': 'error 32 Broken pipe', 't': 0.51}` |
+
+`session_server.rs`'s `a_client_that_reads_nothing_does_not_hold_the_end` holds the server to it: on macOS its client's writer blocks, and the server exits about 2.8 s after the end, just past `CLOSE_WAIT`. Without the shutdown it never exits.
+
 ## Spike 1: the local hop
 
 `local_hop` times keystroke to flush in process and through a server on one machine. At commit `fadb191c11952ffcadeb513ae1cf76a08eafd55c` plus session-c task 1, optimized, with 400 timed keys after 50 warm-up keys per route, in microseconds:
@@ -72,3 +120,17 @@ The server's core keeps a client's wait in its wait registry as it keeps a `wolf
 | Linux  | same                                                            | through a server | 11801  | 12721 |
 
 The hop, the difference of the medians, is 282 µs on macOS and 576 µs on Linux. The input pump's `INPUT_COALESCE_DELAY` is most of each route's time. c7 makes the benchmark a gate.
+
+## Spikes 2 and 4
+
+Measured by `session_daemon.rs` and `session_server.rs` on the tree of session-c task 2 over commit `f2e6971be2d7118386f3e62d29607611d8fa2293`:
+
+- **Spike 2**, on both workers. A daemon started by `wolf internal-server` from a `/bin/sh` in its own process group answers `identify` after that group is sent `SIGHUP`, `SIGTERM` and `SIGKILL` and the shell is reaped. Without its `setsid`, it dies with the group.
+- **Spike 4**, on macOS. Two servers started from one bundle run from one per-version copy. After the bundle is removed and replaced by one whose Neovim exits at once, a Neovim restart in the first server succeeds and its liveness returns to `Alive`. Ending the first server keeps the copy, and ending the second removes it.
+
+These are a person's checks, unmeasured:
+
+- A server outliving an `ssh` logout, on both platforms, and on a Linux host whose `logind.conf` sets `KillUserProcesses=yes`, where logind ends every process of the login's scope and a server has no scope of its own.
+- Spike 3: which process a macOS privacy prompt names for a server whose directory is under `~/Documents`, started from a terminal, over `ssh`, and from the app once c4 starts servers, and what the `ssh`-started one can read.
+- Reinstalling `Wolf.app` with `bazel run //crates/wolf-macos:InstallWolf` under a running server, and `nix-collect-garbage` under a server running from the `wolf` package with no root left on its store path. Neovim's restart and a new terminal must still work in each.
+- A bundle on a volume that cannot clone, whose server logs the failed clone and runs from the bundle, and whether Gatekeeper blocks a quarantined bundle's copied `wolf`.

@@ -42,4 +42,4 @@ The `wolf` command's channel and content search are the pattern to follow when a
 
 ## The wolf command lives in this crate
 
-The `wolf` command is `src/bin/wolf.rs` in this crate, not a crate of its own. The client and the listener share one protocol module, `open_channel.rs`, so the two sides cannot drift, and the command links no GUI toolkit because core has none.
+The `wolf` command is `src/bin/wolf/main.rs` in this crate, not a crate of its own. The client and the listener share one protocol module, `open_channel.rs`, so the two sides cannot drift, and the command links no GUI toolkit because core has none. The same binary is the session server, as `wolf internal-server`, since a remote machine needs only `wolf` on its `PATH` ([Processes](session-implementation-plan.md#processes)).

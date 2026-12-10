@@ -29,7 +29,6 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - Input rides one ordered channel to the input pump (`pump.rs`), where a blocking query takes its turn behind the input queued before it ([§7](../../../specs/command-lifecycle.md#7-the-editor-affecting-path-back-into-nvim)).
 - A step that must follow queued input is queued too, as `queue_bind_terminal` is ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - A `WolfCore` method reads the snapshot when it holds the answer, and a hot-path one rides the input channel and answers nothing. Any other is a blocking query, once per user action, falling back to empty, zero or `NoAnswer` on an error or timeout ([why](../../../notes/wolf-core/threading.md#which-calls-block)).
-- `terminal_text` follows [Input](../../../specs/terminal-panes.md#input) on what goes through the `<C-w>` prefix router.
 - No pending nvim-rs call is dropped: `block_on_rpc` detaches one that outlives `WOLF_RPC_TIMEOUT_MS`, and the pump keeps its call pinned.
 - Every method reachable from that timeout path returns `impl Future<..> + Send + 'static` over a cloned handle and owned arguments, never `async fn(&self)`.
 - Ids, modes and paths reach `nvim_exec_lua` as varargs, never in the code, and a path reaches an Ex command only through `init.lua`'s `wolf_path_cmd` or `wolf_buf_path_cmd` ([why](../../../specs/init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods)).
@@ -60,7 +59,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 ## Launching Neovim
 
-- Core locates Neovim only through `WOLF_NVIM_BIN`, launches it hermetic with swap files on, and speaks untyped `Neovim::call` RPC, never nvim-rs's typed API ([why](../../../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim)).
+- Core locates Neovim only through `WOLF_NVIM_BIN`, launches it hermetic with swap files on, and speaks untyped `Neovim::call` RPC, never nvim-rs's typed API ([why](../../../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim)). The `wolf` binary, not the library, defaults it and the rest of a session server's runtime from beside itself ([why](../../../notes/crates-wolf-core-src-decisions.md#the-binary-finds-its-runtime)).
 - `nvim::launch` runs the attach and the setup chain within `start_timeout`, for start and restart alike, and kills and reaps the process on a failed step ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 
 ## State on disk
@@ -96,7 +95,6 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 ## Opening files from outside Wolf
 
-- [The `wolf` command line](../../../specs/wolf-command.md) owns the grammar, output and exit statuses, and [The `wolf` command and opening files](../../../specs/cli-and-file-open.md) the channel and the placement.
-- `bin/wolf.rs` is the command. Its parser, help and reserved words read one table of flags and one of commands, so a command or a flag is added there alone ([why](../../../notes/wolf-core/opening-files.md#the-command-line)).
-- One `OpenListener` serves an app process, on std threads rather than a core's runtime. Its accept loop waits `ACCEPT_BACKOFF` after a failed accept ([why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)). It answers `list-` and `get-` from the store `answer_windows_from` attaches, and queues `new-`, `close-` and `focus-` in the open requests' queue only after `take_window_commands` ([why](../../../notes/wolf-core/opening-files.md#window-and-tab-commands)).
+- `bin/wolf/` is the command, and `wolf internal-server`, outside its tables, a session server, run on macOS from a per-version copy ([why](../../../notes/crates-wolf-core-src-decisions.md#the-per-version-copy)). Its parser, help and reserved words read one table of flags and one of commands, so a command or a flag is added there alone ([why](../../../notes/wolf-core/opening-files.md#the-command-line)).
+- One `OpenListener` serves an app process, on std threads rather than a core's runtime. It answers `list-` and `get-` from the store `answer_windows_from` attaches, and queues `new-`, `close-` and `focus-` in the open requests' queue only after `take_window_commands` ([why](../../../notes/wolf-core/opening-files.md#window-and-tab-commands)).
 - `file_open` compares paths lexically, in the form `OpenTarget::of` gives, and recognises a linked worktree by reading `.git`, never by running `git`.

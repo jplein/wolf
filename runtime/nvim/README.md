@@ -2,7 +2,7 @@
 
 `init.lua` is the captive Neovim's configuration, and the globals it defines are [the `_G.wolf_*` contract](../../specs/init-lua-contract.md). [`spawn`](../../crates/wolf-core/src/nvim.rs) in `nvim.rs` launches it, and its doc comment gives the environment it exports. The rationale for the decisions below is in [its decisions file](../../notes/runtime-nvim-decisions.md).
 
-`init.lua` self-locates its own directory and loads the sibling trees the `.app` bundle places beside it, `orlando/`, `lighthouse/`, `nvim-treesitter/`, `parsers/` and `nvim-treesitter-textobjects/`, of which the wolf-gnome package installs the first two. Those two blocks are strict no-ops wherever their sibling is absent, as in a checkout.
+`init.lua` self-locates its own directory and loads the sibling trees the `.app` bundle places beside it, `orlando/`, `lighthouse/`, `nvim-treesitter/`, `parsers/` and `nvim-treesitter-textobjects/`, of which the wolf-gnome and `wolf` packages install the first two. Those two blocks are strict no-ops wherever their sibling is absent, as in a checkout.
 
 The two treesitter trees resolve sibling first and environment second ([why](../../notes/runtime-nvim-decisions.md#sibling-first)). With no sibling, the nvim-treesitter tree comes from `WOLF_NVIM_TREESITTER_DIR` and the compiled grammars from `WOLF_PARSERS_DIR`, which the Linux devShell exports ([`build.md`](../../build.md)). A path that does not exist is never prepended.
 

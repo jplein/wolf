@@ -51,7 +51,9 @@ Group B is the largest part of the plan and the riskiest, because it rewrites th
 
 c2 includes the per-version copy on macOS and a package with no GTK.
 
-c2 also keeps a resync from going ahead of a new client's hello and `attach`. `session/server.rs` registers an attaching client's queue before it queues those two, so a record tapped in between that passes the backlog marks the queue, its writer sends the resync first, and `SessionClient::connect` refuses it. It needs the records tapped while an attach is encoded to pass the backlog, as under a small backlog and a busy Neovim.
+Session-c task 2 keeps a resync behind a new client's hello and `attach`. Its server writes `session_state` alone, and `project_state` stays with the front-ends until c3, which owns the state model.
+
+c4 note: the app's `TabCore.setLaunchDefault` puts bundle paths in the app's environment, and a server that inherited them would take Neovim from the bundle and defeat [the per-version copy](crates-wolf-core-src-decisions.md#the-per-version-copy). A client that starts a server therefore undoes its launch record in the server's environment, as a terminal's spawn does.
 
 ### D. Remote
 
@@ -110,7 +112,7 @@ Each finding of the [2026-11-27 review](recommendations-2026-11-27.md) still ope
 - **b7:** P8's open rows but its web process per preview pane, C11's three preview rows, and A2's and D1's preview rows, the document's byte shape, `MARKER_COLUMN_STRIDE` and link classification, which are what b7 moves into core.
 - **b8:** C11's "A timed-out call still runs later", and D3's GNOME liveness-gate row, since b8 decides which calls still block.
 - **c1:** A4's `api.rs` row, since c1 puts `WolfCore`'s surface behind the API the client also satisfies.
-- **c2:** A2's and D1's close-gate rows, since Close detaches and ending a session asks Neovim in the server.
+- **c2:** the core half of A2's and D1's close-gate rows, since ending a session asks Neovim in the server. Their front-end gates stay until c4 and c5, whose Close Tab, Close Window and Quit detach, since removing them first would edit code those deliveries replace.
 - **c4:** A4's `AppDelegate.swift` row, C11's "Prefer tabs: Always" row and P9's macOS title row, which sit in the classes whose close, open and launch paths c4 rewrites.
 - **c4 and c5:** the launch-restore policy's caps and its launch directory rule, which are D1's change 3 and A2's saved-session row's last parts. c4 and c5 rewrite launch, and lazy start is what lets the caps go, so one policy before them would change macOS's launch with no session to attach to.
 
@@ -139,6 +141,8 @@ Each is a measurement to take before the delivery that depends on it.
 6. **Channel reuse.** The time to open a second channel on the control connection. Before d1.
 7. **Focus on Wayland.** What `is-active` reads, and whether a requested focus arrives, on Mutter, niri and sway, with the command run from a compositor key binding. The cases are Wolf focused, another application focused, Wolf on another workspace, a launcher holding the keyboard, and a Wolf popover open. It is a check a person runs, and f4 is implemented ahead of it, on a reading of GTK's source.
 
+Session-c task 2 measured what a worker can of spikes 2 and 4, and records them, with the checks left to a person and spike 3, in [the session decisions](crates-wolf-core-src-session-decisions.md#spikes-2-and-4).
+
 ## Open questions
 
 - **A server with no client and no work.** Nothing reaps a session. A list that shows age and running programs may be enough, or an idle session may need marking.
@@ -155,6 +159,6 @@ Each is a measurement to take before the delivery that depends on it.
 - [`architecture.md`](../specs/architecture.md): a client component, the contract as the client presents it, and the pane model as core's.
 - [`init-lua-contract.md`](../specs/init-lua-contract.md): the terminal helpers a1 changes, the tabpage helpers b1 deletes, and b2's `wolf_windows` notification.
 - [`preview-trust.md`](../specs/preview-trust.md): the image URL scheme as a preview's base in place of `file://`, and its traversal guard.
-- [`crates/wolf-core/src/README.md`](../crates/wolf-core/src/README.md), whose directory holds `bin/wolf.rs`: the install-layout revision, with its rationale in [the `src/` decisions](crates-wolf-core-src-decisions.md#how-core-embeds-neovim) beside the rules it revises.
+- [`crates/wolf-core/src/README.md`](../crates/wolf-core/src/README.md), whose directory holds `bin/wolf/`: the install-layout revision, with its rationale in [the `src/` decisions](crates-wolf-core-src-decisions.md#how-core-embeds-neovim) beside the rules it revises.
 - For every delivery, the README of each source directory it changes, with the rationale in that directory's decisions file, `notes/<flattened directory>-decisions.md`.
 - [`build.md`](../build.md): the package with no GTK, and how to build and test it.

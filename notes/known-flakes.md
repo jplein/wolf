@@ -38,3 +38,17 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Signature: the assertion "`<C-w>l` in the editor must focus the terminal pane's window 0 and its session 1" fails with active window 1002 and active terminal 1, after 15.2 s, once the wait for focus runs out `TerminalViewFixture.timeout`.
 - Rate: it failed once under a parallel `bazel test //crates/wolf-core/... //crates/wolf-ffi/... //crates/wolf-macos:WolfKeyMapTests //crates/wolf-macos:WolfMacOSTests` in session-f task 1 on 2026-12-09, then passed 3 of 3 runs alone with `--test_filter=TerminalPaneFlowTests --runs_per_test=3`, and the gate's `bazel test //...` after it. That task changed window and tab IDs, which the test's `LiveCore` does not reach.
 - Cause: unknown. The window 0 in the message is `terminalWin`, which `fixture.window(showing:)` gives when no window of `handle.windows()` shows the session yet, and no active window is 0, so the wait could not succeed. A guess, not measured: under load, the split was shown and focused before the core's windows named its buffer, and a wait for `window(showing:)` to be non-zero would close it.
+
+## `commands`: `no_quit_command_notifies_close_window`
+
+- Target: `cargo test -p wolf-core --test commands`, Linux.
+- Signature: a timeout; the failing run's message was not recorded.
+- Rate: it failed once under a whole `cargo test --locked --no-fail-fast -p wolf-core` in session-c task 2 on 2026-12-10, then its binary passed 3 of 3 runs alone. The test calls neither close request that task gates on liveness.
+- Cause: unknown. A guess, not measured: the whole crate's load slowed Neovim's answer past the test's wait, as for `editorconfig` above.
+
+## `buffer_picker`: `buffer_picker_lists_switches_and_restores_view`
+
+- Target: `cargo test -p wolf-ffi --test buffer_picker`, Linux.
+- Signature: the poll in `crates/wolf-ffi/tests/common/mod.rs` panics with `timed out after 10s waiting for the active pane to show buffer_c.md; the last read was "buffer_a.md"`.
+- Rate: it failed once under `cargo test --locked --no-fail-fast -p wolf-ffi -p wolf-gnome` in session-c task 2 on 2026-12-10, a task that touched neither the test nor the buffer picker, then passed 10 of 10 runs of its binary alone.
+- Cause: unknown. A guess, not measured: the two crates' load at once delayed the switch past the wait.

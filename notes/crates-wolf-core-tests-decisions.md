@@ -1,6 +1,6 @@
 # wolf-core/tests decisions
 
-Last verified at commit `81292dd42c91866f7616e4e19cdab1ed7a8456a9`.
+Last verified at commit `e2cf472000523cca4588fa2fe03fc04fba7b0acc`.
 
 The rationale behind the conventions of [`crates/wolf-core/tests/README.md`](../crates/wolf-core/tests/README.md), and of those [`crates/wolf-ffi/tests/README.md`](../crates/wolf-ffi/tests/README.md) shares with it.
 
@@ -23,3 +23,9 @@ A case runs in process and through a server as entries of one binary, so every p
 ## Process-global state
 
 libtest runs a binary's tests on parallel threads, so a case that sets process-global state races its neighbours unless it holds its file's lock or has the binary to itself. A case that counts the whole process's threads, descriptors or child processes owns its binary, because a neighbour's core would add its own.
+
+## No server outlives a run
+
+A `wolf internal-server` outlives whatever starts it unless it is ended, and one left running holds a Neovim and the state dir it was given. A foreground child is the test's own, so its handle kills it on drop, a panic's included, and its state dir is relative for the reason [Relative socket paths](#relative-socket-paths) gives.
+
+A daemon detaches, so no handle owns it, and only an end through its socket stops it. A guard that lists its directory's sessions ends only those that listen. When `session_daemon.rs`'s `start_server` case was made to return before its daemon listened, the case panicked before the daemon bound, the guard's listing found nothing, and the daemon and its Neovim ran on after the test. So on a panic the guard also waits, up to `SERVER_START_WAIT`, for each session the case learned the ID of to accept a connect, and ends it.

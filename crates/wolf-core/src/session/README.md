@@ -1,6 +1,8 @@
 # wolf-core/src/session
 
-The session protocol, an in-process server endpoint, `SessionServer`, and the client, `SessionClient`, with its `Replica`. [Sessions](../../../../specs/sessions.md) is the contract: the frames, the frozen messages, the traffic, and what a client answers through each route. This directory binds no socket and runs no daemon: a server is handed each connection, as `SessionServer::connect` hands it one end of a socket pair.
+The session protocol; an in-process server endpoint, `SessionServer`; the `registry` of the session servers' sockets; `SessionDaemon`, which serves a session on its socket; the saved-state store, `SessionStore`; and the client, `SessionClient`, with its `Replica`. [Sessions](../../../../specs/sessions.md) is the contract: the frames, the frozen messages, the traffic, the server process, the registry and the saved state, and what a client answers through each route.
+
+A `SessionServer` binds nothing: it is handed each connection, as `SessionServer::connect` hands it one end of a socket pair and the daemon's accept thread hands it each one it accepts. `wolf internal-server`, in [`src/bin/wolf/`](../README.md#opening-files-from-outside-wolf), finds the runtime, detaches and runs the daemon; this directory does neither, since a library never forks.
 
 The rationale for the decisions below is in [the session decisions](../../../../notes/crates-wolf-core-src-session-decisions.md).
 
@@ -21,12 +23,23 @@ The rationale for the decisions below is in [the session decisions](../../../../
 - A record carries the reset and the dismissals the server's fold took from outside it, and the replica takes none of its own ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-redraw-handlers-records)).
 - Every change to the published snapshot made outside the fold goes to the `Tap` under the write guard that makes it, as `SharedSnapshot`'s toast dismissals and respawn reset and `PreviewRenderer::publish` do. A new such change taps too ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#taps-under-their-guards)).
 - An attach and a resync are one procedure, under the fold lock and the published snapshot's read guard, in the lock order `server.rs`'s module doc gives ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#attach-and-resync)).
+- An attach queues the answer to its hello and its `attach` in the outbox's head, which `Outbox::take` hands out first and a resync never precedes ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-hello-and-attach-ahead-of-a-resync)).
 - When an attach, a resync or `SessionServer::states` brings the fold up to date and that takes a reset or a dismissal, the server taps a record of an empty `redraw` carrying it ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-catch-up-record)).
 
 ## Frames and replies
 
 - Terminal frames never enter a client's queue: its writer looks in the terminal registry after each pass for frames newer than those it sent ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#latest-wins-frames)). A new attach starts with its frames marked changed, so it is sent the session's terminals without waiting for a wake.
 - A reply waits in the queue behind a marker at which the writer first sends the newer frames ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#frames-ahead-of-a-reply)).
+
+## The server process
+
+- A socket is `sessions/<name>` under the state directory, `<name>` the first `SOCKET_NAME_LEN` hex digits of the session ID, with `<name>.log` beside it. Find-or-create locks `sessions/<swap_dir_name(dir)>.lock`, and no lock file is deleted. `bind_private`, in `src/socket.rs`, makes the directory private, probes before it unlinks and binds, for the daemon and the open channel alike ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#socket-names-and-the-lock)).
+- `SessionDaemon::start` starts the core before it binds, so a socket appears only once its server can answer ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-core-starts-before-the-bind)).
+- `identify` sends a hello of version `0`, which no server speaks, so the server attaches nothing ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#identifying-attaches-nothing)).
+- A server touches its socket at each attach, and `registry::find` takes the matching session whose socket is newest ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#recency-is-the-sockets-modification-time)).
+- `guarded` catches a panic in the handling of each event, each `send_state` and each call, logs it, and answers the interrupted request `nil` ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#panics-are-caught-per-message)).
+- A server given `ServerOptions::state` posts each changed saved tab to its `SaveWriter`, whose thread writes it, so no SQLite commit runs on the server's thread. `end` and `kill` stop the writer, dropping what is pending, and delete the row; a writer merely dropped writes what is pending and keeps it ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-saved-state-writer)).
+- Once its session ends, the server waits up to `CLOSE_WAIT` for its writers, then shuts down each connection still writing and joins its writer ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-end-drains-every-writer)).
 
 ## The client
 
@@ -37,4 +50,4 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 ## Testing
 
-`SessionClient::start_in_process` starts a `SessionServer` and owns it. A test that needs the server itself, or a raw connection, starts one and calls `connect`. `SessionServer::states` and `SessionClient::replica_states` give each side's fold state and published snapshot, for a check that the replica holds the server's, and `Replica::new` with `Replica::apply` replays a recorded stream. The tests, and the mode that runs core's tests through a server, are in [the tests' README](../../tests/README.md).
+`SessionClient::start_in_process` starts a `SessionServer` and owns it. A test that needs the server itself, or a raw connection, starts one and calls `connect`. `SessionServer::states` and `SessionClient::replica_states` give each side's fold state and published snapshot, for a check that the replica holds the server's, and `Replica::new` with `Replica::apply` replays a recorded stream. `ServerOptions::panic_on` makes one call's handling panic, a seam no flag of the binary sets. The tests, the mode that runs core's tests through a server, and `session_server.rs` and `session_daemon.rs`, which run `wolf internal-server`, are in [the tests' README](../../tests/README.md).

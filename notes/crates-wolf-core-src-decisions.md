@@ -18,15 +18,35 @@ The parts under `notes/wolf-core/` hold the rest:
 
 - **Generic untyped RPC.** All calls go through `Neovim::call` with `rmpv::Value` arguments, and the `redraw` stream is consumed as raw `Vec<rmpv::Value>`. This insulates core from the mismatch between `nvim-rs` 0.9.2's older typed API and Neovim 0.12. Do not reach for the typed API.
 - **UI attach options.** `nvim_ui_attach` sets `ext_linegrid`, `ext_multigrid`, `ext_popupmenu`, `ext_messages`, and `rgb`. `ext_multigrid` is what gives each Neovim window its own grid, so a shell can own a native split-pane layout. `ext_messages` implicitly enables `ext_cmdline`.
-- **Binary discovery.** The nvim binary is located only via `WOLF_NVIM_BIN`, never `PATH` and never by scanning the Nix store.
+- **Binary discovery.** Core locates the nvim binary only through `WOLF_NVIM_BIN`, never `PATH` and never by scanning the Nix store. The `wolf` binary's session server sets that variable, when it is unset, from beside its own resolved path ([The binary finds its runtime](#the-binary-finds-its-runtime)).
 - **Hermetic launch.** `nvim --embed --clean -u runtime/nvim/init.lua -i NONE`, with `NVIM_APPNAME=wolf` and isolated `XDG_{CONFIG,DATA,STATE,CACHE}_HOME` under a private temp directory, so the captive editor cannot read the user's config or state.
 - **stderr is captured, not discarded.** It is piped and drained to the log by a background `BufReader::lines()` task. Redirecting it to `/dev/null` would hide a crashing nvim's diagnostics, and not draining it would deadlock on a full pipe buffer.
 - **Swap files stay enabled.** The launch deliberately does not pass `-n`, which would zero `updatecount` and disable swap. Swap files are what recover unsaved edits after a crash restart. The one exception, a path too long for Neovim's swap name, is in [the runtime README](../runtime/nvim/README.md#decisions).
 - **An unchecked close kills Neovim.** `WolfCore::shutdown` quits Neovim with `qa!`, which discards every buffer and deletes its swap file, and a Neovim that was only busy obeys it once free. So a close Neovim did not check takes `WolfCore::kill`, which force-kills it and leaves the swap files that recover its edits ([§9](../specs/application-state.md#9-closing-a-window-and-quitting)).
 
+## The binary finds its runtime
+
+A session server started by `ssh` has no application to hand it paths, so `wolf internal-server` resolves Neovim, `rg`, `init.lua`, the treesitter trees and the terminfo entry itself, by the table of [Finding the runtime](../specs/sessions.md#finding-the-runtime). The library still assumes no install layout, since its layout under `cargo test` and `bazel test` is a test binary's, so the resolution belongs to the binary, which knows where it was installed.
+
+A variable that is set and not empty is used as given, unchecked, as an instruction, so a developer's export wins as it does over the package wrapper's `--set-default` and `TabCore.swift`'s bundle defaults. A path beside the binary is used only when it exists, as `wolf-gnome`'s `resolve_init_lua` does. Each value taken from beside the binary is named in `WOLF_LAUNCH_ENV`, so no terminal's shell inherits it, and the resolution runs before any thread exists, because setting a variable races `getenv` on another thread.
+
+With no Neovim or no `init.lua` the server cannot serve, so it does not start; a missing `rg`, terminfo entry or treesitter tree only degrades the session, as it does in the app.
+
+## The per-version copy
+
+On macOS an upgrade replaces the bundle a running server reads Neovim's runtime files from, and a session must survive an upgrade. So a server started from a bundle executes the `wolf` of a copy of `Contents/Resources` under `state_dir()/versions/`, before it resolves any runtime, so no variable it sets can point back into the bundle.
+
+- **A `clonefile`.** On Apple's file system the clone shares every block with the bundle until either is written, so a copy costs metadata, not data. A volume that cannot clone leaves the server running from the bundle, logged.
+- **A fingerprint of metadata.** A copy is named for `FNV-1a` 64 over each entry's relative path, kind, size, inode, and modification and change times. A replaced or rewritten file changes its inode or change time, so it names a new copy, and a change of metadata alone costs a spare clone. Hashing the contents would read the whole bundle at every start.
+- **A shared lock held across `exec`.** The starter takes `LOCK_SH` on `<fingerprint>.lock`, making the copy under `LOCK_EX` when it is missing, and hands the descriptor to the copy's `wolf` in `--version-lock`, so the lock is held from before the `exec` to the server's end with no gap a remover could take. The copy's process closes the descriptor on `exec` again, so no Neovim or shell inherits it.
+- **The last server removes the copy.** At its end a server drops its lock and takes `LOCK_EX|LOCK_NB` on a fresh open of the lock file, which succeeds only when no server holds it. Each start also sweeps every other copy whose lock it can take, so a copy whose last server died goes at the next start.
+- **Lock files stay.** A process may hold a lock on a file a remover just unlinked, and a later starter would then lock a different file, so two servers would hold one copy under two locks.
+
+Linux makes no copy: a store path never changes. That a Nix garbage collection leaves the store path of a running server alone is a person's check, unmeasured ([Spikes 2 and 4](crates-wolf-core-src-session-decisions.md#spikes-2-and-4)).
+
 ## The bundle is Wolf's; `state_dir()` is the user's
 
-The embedded runtime — nvim, `init.lua`, the vendored plugins and parsers — is Wolf's and is replaced wholesale on upgrade; nothing under it is user-writeable. Everything under `state_dir()` is the user's. Wolf keeps its own state there, `wolf.sqlite`, and deletes the files it replaces ([§1](../specs/application-state.md#files-wolf-removes)), but never modifies the user's `runtime_user/` and `parsers_user/`, with one exception: `seed_runtime_user_dir` writes the `init_user.lua` template into a missing or empty `runtime_user/`, and never again once the directory has anything in it — even when the template file itself is absent, because a non-empty directory is the user's and a deleted template may be a decision.
+The embedded runtime — nvim, `init.lua`, the vendored plugins and parsers — is Wolf's and is replaced wholesale on upgrade; nothing under it is user-writeable. Everything under `state_dir()` is the user's. Wolf keeps its own state there, `wolf.sqlite`, `sessions/` and `versions/`, and deletes the files it replaces ([§1](../specs/application-state.md#files-wolf-removes)), but never modifies the user's `runtime_user/` and `parsers_user/`, with one exception: `seed_runtime_user_dir` writes the `init_user.lua` template into a missing or empty `runtime_user/`, and never again once the directory has anything in it — even when the template file itself is absent, because a non-empty directory is the user's and a deleted template may be a decision.
 
 Core resolves the durable directories (`swap`, `spell`, `backup`, `runtime_user`, `parsers_user`) and hands them to `init.lua` as `WOLF_*` environment variables, so `init.lua` needs no platform knowledge. Seeding happens in `WolfCore::start`, not in `spawn`, so the crash-respawn path carries no new failure surface; a seed failure warns and startup continues.
 
@@ -34,13 +54,13 @@ Core resolves the durable directories (`swap`, `spell`, `backup`, `runtime_user`
 
 The directories Wolf creates under `state_dir()` are mode `0700`, and `wolf.sqlite` and its `-wal` and `-shm` sidecars `0600`, so on Linux no one who can traverse the home directory reads them. A directory or database file that grants its group or others anything is narrowed where Wolf would create it:
 
-- `state_dir()` and its swap root at every core start (`keep_state_private`), and `state_dir()` again at `OpenListener::bind`.
+- `state_dir()` and its swap root at every core start (`keep_state_private`), `state_dir()` again at `OpenListener::bind`, and `sessions/` at each session server's bind, both through `socket.rs`'s `bind_private`.
 - The project's swap directory and the spell and backup directories at every spawn.
 - The database files at every connection, right after SQLite's open and before the pragmas: SQLite creates the database with the umask's mode, and its first write in `WAL` mode creates the sidecars with the database's.
 
 `runtime_user/` and `parsers_user/` are created `0700` and never narrowed. They are the user's, and may be links into the user's own files; the private `state_dir()` already closes them to other users.
 
-A failed narrowing is logged and never fatal, except at `bind`, because a directory Wolf cannot chmod must not stop Neovim from starting.
+A failed narrowing is logged and never fatal, because a directory Wolf cannot chmod must not stop Neovim from starting. `bind_private` is the exception: it binds no socket in a directory it cannot make private.
 
 ## Naming the swap directories
 
@@ -60,7 +80,7 @@ An app launchd starts on macOS gets a soft limit of 256, and each tab holds desc
 
 `DESCRIPTOR_SOFT_LIMIT` is macOS's `OPEN_MAX`, the value setrlimit(2) tells a caller to use there. Linux takes the same cap rather than its hard limit, which can be hundreds of thousands, because Neovim, `rg` and the terminals' shells inherit the raised limit, and a program that loops over every descriptor number up to its limit, as some do to close them before an `exec`, slows in proportion. The cap is what many tabs need, and no more.
 
-The open listener's accept loop waits `ACCEPT_BACKOFF` after a failed accept before it accepts again. On Linux an accept that finds the descriptor table full leaves the connection queued, so the listener stays readable and an immediate retry spins; macOS drops the connection instead. The open listener waits by polling its stop end alone, so a drop still stops it at once.
+An accept loop, the open listener's or a session server's, waits `ACCEPT_BACKOFF` after a failed accept before it accepts again. On Linux an accept that finds the descriptor table full leaves the connection queued, so the listener stays readable and an immediate retry spins; macOS drops the connection instead. The loop waits by polling its stop end alone, so a drop still stops it at once.
 
 ## The snapshot-and-wake session pattern
 

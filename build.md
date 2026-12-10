@@ -28,7 +28,7 @@ A nixpkgs package's version, such as WebKitGTK's, is the one at `flake.lock`'s n
 
 The `shellHook` generates that file by substituting store paths into `$PWD/crates/wolf-gnome/testdata/fonts.conf`, a repo-relative template, so every `nix develop` command in this document is run from the repository root. Started anywhere else the substitution has no template to read, and the font pinning every golden render rests on is gone. Do not reach for a system `cargo`, `rustc`, `nvim` or `rg` — `flake.nix` pins all four, and builds and tests must run inside the shell.
 
-`WOLF_NVIM_BIN` is the only way core and its tests locate Neovim: never `PATH`, never a scan of `/nix/store`. Unset, `WolfCore::start` fails with `NvimError::BinNotSet` and the wolf-core and wolf-ffi integration tests panic loudly rather than skip, wolf-ffi's unless `WOLF_TEST_ALLOW_NVIM_SKIP=1`. `WOLF_RG_BIN` locates ripgrep the same way; unset, content search degrades to an empty session carrying an error.
+`WOLF_NVIM_BIN` is the only way core and its tests locate Neovim: never `PATH`, never a scan of `/nix/store`. Unset, `WolfCore::start` fails with `NvimError::BinNotSet` and the wolf-core and wolf-ffi integration tests panic loudly rather than skip, wolf-ffi's unless `WOLF_TEST_ALLOW_NVIM_SKIP=1`. `WOLF_RG_BIN` locates ripgrep the same way; unset, content search degrades to an empty session carrying an error. A session server sets both from beside its `wolf` binary when they are unset ([Finding the runtime](specs/sessions.md#finding-the-runtime)).
 
 Two more exports name vendored Neovim assets rather than binaries. `WOLF_NVIM_TREESITTER_DIR` points at a runtimepath-shaped nvim-treesitter tree, [assembled](notes/flake.nix.md#treesitter-plugin-tree) with `queries/`, `lua/` and `plugin/` as siblings, and `WOLF_PARSERS_DIR` at a `symlinkJoin` of compiled grammars laid out as `parser/<lang>.so`. The captive `init.lua` reads both as the fallback half of its treesitter gate — see [`runtime/nvim`](runtime/nvim/README.md), which owns the resolution order and what the gate delivers.
 
@@ -82,7 +82,7 @@ nix develop --command ./target/release/wolf-gnome  # no cargo in the process tre
 
 The profile is optimized, unwinding, and carries the line tables a profiler and a release panic backtrace need to resolve a `file:line`. The per-key reasons, and the list of keys deliberately left unset, are in [the `Cargo.toml` notes](notes/Cargo.toml.md#release-profile), which the comment above `[profile.release]` links — read them before retuning anything.
 
-No cargo step of [the verification gate](#the-verification-gate) builds this profile into `target/release`. `cargo test`, `cargo clippy --workspace --all-targets` and `cargo build --workspace --all-targets` all select `dev` and `test`, so an optimized build never sweeps into an ordinary run — the Linux counterpart of `WolfRelease`'s `manual` tag. The Linux gate's `package` step builds it only inside the Nix build of [the package](#the-nix-package), which reuses nothing from `target/`, and `package-smokes` launches that binary. `cargo test --release` reuses the `target/release` artifacts, for the reason those notes give.
+No cargo step of [the verification gate](#the-verification-gate) builds this profile into `target/release`. `cargo test`, `cargo clippy --workspace --all-targets` and `cargo build --workspace --all-targets` all select `dev` and `test`, so an optimized build never sweeps into an ordinary run — the Linux counterpart of `WolfRelease`'s `manual` tag. The Linux gate's `package` and `package-wolf` steps build it only inside the Nix builds of [the packages](#the-nix-package), which reuse nothing from `target/`, and `package-smokes` launches the application's binary. `cargo test --release` reuses the `target/release` artifacts, for the reason those notes give.
 
 Two commands are the release evidence:
 
@@ -107,16 +107,19 @@ nix build .#wolf-gnome --no-link --print-out-paths
 
 Do not record the printed path as a fact: the derivation is input-addressed over everything under `crates/`, so editing a comment in a test file gives a different output. A cold build is a full release compile of the workspace with no `target/` reuse, so budget minutes rather than seconds.
 
-| Path                    | Contents                                                                            |
-| ----------------------- | ----------------------------------------------------------------------------------- |
-| `bin/`                  | the app's wrapper, the binary it execs, and the unwrapped `wolf` command            |
-| `share/wolf/nvim/`      | the captive `init.lua`, with sibling `orlando/` and `lighthouse/` trees             |
-| `share/wolf/fonts.conf` | the additive fontconfig fragment `FONTCONFIG_FILE` defaults to                      |
-| `share/wolf/terminfo/`  | the compiled `xterm-ghostty` entry `WOLF_TERMINFO_DIR` defaults to                  |
-| `share/applications/`   | `org.wolf.Wolf.desktop`                                                             |
-| `share/icons/hicolor/`  | `org.wolf.Wolf` at 48, 64, 128 and 256 px, plus a scalable SVG                      |
-| `share/fonts/truetype/` | iA Writer Mono S, JetBrains Mono and Symbols Nerd Font Mono                         |
-| `share/licenses/`       | iA Writer Mono S's licence, and Symbols Nerd Font Mono's licence and icon-set table |
+| Path                         | Contents                                                                            |
+| ---------------------------- | ----------------------------------------------------------------------------------- |
+| `bin/`                       | the app's wrapper, the binary it execs, and the unwrapped `wolf` command            |
+| `share/wolf/nvim/`           | the captive `init.lua`, with sibling `orlando/` and `lighthouse/` trees             |
+| `share/wolf/fonts.conf`      | the additive fontconfig fragment `FONTCONFIG_FILE` defaults to                      |
+| `share/wolf/terminfo/`       | the compiled `xterm-ghostty` entry `WOLF_TERMINFO_DIR` defaults to                  |
+| `share/wolf/nvim-treesitter` | a link to the nvim-treesitter tree                                                  |
+| `share/wolf/parsers`         | a link to the compiled parsers                                                      |
+| `libexec/wolf/`              | links to the pinned `nvim` and `rg`                                                 |
+| `share/applications/`        | `org.wolf.Wolf.desktop`                                                             |
+| `share/icons/hicolor/`       | `org.wolf.Wolf` at 48, 64, 128 and 256 px, plus a scalable SVG                      |
+| `share/fonts/truetype/`      | iA Writer Mono S, JetBrains Mono and Symbols Nerd Font Mono                         |
+| `share/licenses/`            | iA Writer Mono S's licence, and Symbols Nerd Font Mono's licence and icon-set table |
 
 The wrapper sets `WOLF_NVIM_BIN`, `WOLF_RG_BIN`, `WOLF_NVIM_TREESITTER_DIR`, `WOLF_PARSERS_DIR`, `WOLF_TERMINFO_DIR` and `FONTCONFIG_FILE` as defaults, so an exported value of any of them still wins ([why](notes/flake.nix.md#wrapper-environment)). It never sets `WOLF_INIT_LUA`.
 
@@ -144,6 +147,16 @@ Nothing about the artifact is checked inside the build sandbox. `doCheck` is off
 ```
 
 It prints the store path it resolved before it starts, since that path is the subject of everything the run reports, and it must not overlap another `cargo test`, for the reason [Running the smokes](crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) gives. What those tests assert belongs with them, in [`wolf-gnome/tests`](crates/wolf-gnome/tests/README.md).
+
+### The `wolf` package
+
+`packages.wolf` is the `wolf` command and session server, with no GTK, for a machine with no desktop. Like `wolf-gnome`, it exists on Linux only.
+
+```sh
+nix build .#wolf --no-link --print-out-paths
+```
+
+It holds `bin/wolf` and the `share/wolf/` and `libexec/wolf/` entries of the table above but `fonts.conf`, which `bin/wolf` finds beside itself when their variables are unset ([Finding the runtime](specs/sessions.md#finding-the-runtime)). The Linux gate's `package-wolf` and `package-wolf-tests` steps build it and run its `#[ignore]`d tests, as `./tools/wolf-package-smoke.sh` does.
 
 ## macOS (Bazel)
 
@@ -423,8 +436,6 @@ APP="${ZIP%.zip}_archive-root/Wolf.app"
 WOLF_FRAME_STATS=1 "$APP/Contents/MacOS/Wolf"
 ```
 
-`bazel run //crates/wolf-macos:WolfRelease` also launches the app and passes the environment through, since the rules_apple runner invokes the inner binary as a direct child. It is a poor measurement: it unzips a temporary copy to a path that changes every launch, which macOS treats as a different app for TCC prompts and saved window state, and its output interleaves with Bazel's client output.
-
 For an app that is genuinely double-clicked, or for a persistent log to `diff` between runs, write to a file and tail it:
 
 ```sh
@@ -443,7 +454,7 @@ bazel test //crates/wolf-macos:WolfMacOSTests --nocache_test_results \
 
 ### Linux
 
-The bucket set is [`frame_stats.rs`](crates/wolf-gnome/src/frame_stats.rs)'s; the cadence, the `wakes/key` caveat and the measured reading are [Frame-time instrumentation](notes/wolf-gnome/frame-time-instrumentation.md)'s.
+The bucket set is [`frame_stats.rs`](crates/wolf-gnome/src/frame_stats.rs)'s; the cadence, the `wakes/key` caveat, and the measured reading with the headless recipe it came from are [Frame-time instrumentation](notes/wolf-gnome/frame-time-instrumentation.md)'s.
 
 **Measure the release binary, and leave it where cargo put it.** A `dev` build's numbers mean nothing, and a checkout binary reaches its captive `init.lua` through the `CARGO_MANIFEST_DIR` branch, so a copy moved elsewhere — with no installed `share/wolf/nvim/` beside it and no `WOLF_INIT_LUA` naming one — is launched against a path to nothing.
 
@@ -460,10 +471,6 @@ nix develop --command env WOLF_FRAME_STATS=1 WOLF_FRAME_STATS_INTERVAL=2 \
   ./target/release/wolf-gnome &
 tail -f /tmp/wolf-frame-stats.txt
 ```
-
-**On a host with no display session, drive it under `cage` and `wtype`**, the recipe the measured reading came from. Run the scenario under `dbus-run-session`, so a launch cannot hand off to a running `wolf-gnome`, in a fixture project outside the checkout holding one large prose file, with `HOME` its parent, so the run cannot touch the real state or config. It settles, opens the file, jumps to its end, and types several `wtype -d 30` bursts over roughly thirty seconds.
-
-**Do not set `WOLF_FONT_PT`** in that scenario. The smokes' 28 pt exists for OCR and would understate every per-cell cost. Record the grid size, the font size, the pane count and whether a preview was open beside any number taken this way, and run each scenario twice: only a difference larger than the spread between two runs of the same scenario is a signal.
 
 ## Linting and formatting
 

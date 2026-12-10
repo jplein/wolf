@@ -32,7 +32,7 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 
 ## The command line
 
-[The `wolf` command line](../../specs/wolf-command.md) owns the grammar `bin/wolf.rs` parses. These are the decisions behind how it does.
+[The `wolf` command line](../../specs/wolf-command.md) owns the grammar `bin/wolf/` parses. These are the decisions behind how it does.
 
 - The parser, both helps, the usage lines and the reserved words read only `FLAGS` and `COMMANDS`, plus the verbs and nouns, so help and the reserved words cannot drift from what the parser accepts, and a flag's letter, defined once, means the same in every command.
 - Parsed values live in a map keyed by the flag's long name, never in typed fields per command. A command not carried out checks its values and never reads them, and rustc's `dead_code` fails the lint on a field nothing reads.
@@ -52,4 +52,4 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 - Commands and open requests share one queue, drained in arrival order by `drain_queued`, so `open-file` then `new-window` act in that order. Sequential `wolf` runs need no lock of their own: a command's `wolf` exits only after `done`, which follows the drain.
 - `drain_taken` returns the open requests alone and drops any command, which answers it `unreachable`, so a front-end that takes no command can keep `drain_taken`.
 - The replies `windows`, `window`, `tabs`, `tab` and `done` each carry exactly the keys of its command's JSON output, so `wolf` prints a `list-` or `get-` reply as the reply object less its `reply` key, and the channel and the output cannot drift apart.
-- With nothing listening, `bin/wolf.rs` answers a `list-` or `get-` command through core's own `answer_query` over no window, so the not-running answer cannot drift from the listener's.
+- With nothing listening, `bin/wolf/` answers a `list-` or `get-` command through core's own `answer_query` over no window, so the not-running answer cannot drift from the listener's.
