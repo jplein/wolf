@@ -1,7 +1,8 @@
 //! Real-Neovim tests of attaching to, detaching from and ending a session, against
 //! `specs/sessions.md`: `ended` reaching every attached client, from an `end` or a `kill`, a
 //! detach leaving the session and its unsaved buffer, a refused `end` answering its sender alone,
-//! the driver and the commands sent to it alone, and a client's tab posted under its own ID; and, in a `wolf internal-server`, `:q` on the tab's last pane detaching unasked, the
+//! the driver and the commands sent to it alone, and a client's tab posted under its own ID; and,
+//! in a `wolf internal-server`, `:q` on the tab's last pane detaching unasked, the
 //! `:qa` family ending the session or refusing a running program, and `WOLF_SESSION_SERVER`
 //! staying out of the server's shells (`specs/init-lua-contract.md`, "Ending from Neovim" in
 //! `specs/sessions.md`).
