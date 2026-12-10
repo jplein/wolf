@@ -866,10 +866,11 @@ const FO_TAB_B_NAME: &str = "fobravo";
 /// as if unset.** §3 and §5.1 rule 1. The window state `wolf` reads matches the planted window.
 ///
 /// First the scenario shell runs `wolf list-tabs` until it names both planted tabs, then
-/// `wolf get-window` on the planted window. Tab 1 is on the launch cwd `A`, `Horizontal[terminal, terminal]` focused on pane 1; tab 2
-/// is on `B`, one edit pane; tab 1 is selected. Typed into tab 1's terminal: a line writing
-/// `$WOLF_TAB_ID`, then `wolf B/f.md`. From the scenario shell: `wolf B/g.md` with a fresh,
-/// well-formed `WOLF_TAB_ID` no tab holds. Then tab 2's drawer writes its `$WOLF_TAB_ID`.
+/// `wolf get-window` on the planted window. Tab 1 is on the launch cwd `A`,
+/// `Horizontal[terminal, terminal]` focused on pane 1; tab 2 is on `B`, one edit pane; tab 1 is
+/// selected. Typed into tab 1's terminal: a line writing `$WOLF_TAB_ID`, then `wolf B/f.md`. From
+/// the scenario shell: `wolf B/g.md` with a fresh, well-formed `WOLF_TAB_ID` no tab holds. Then
+/// tab 2's drawer writes its `$WOLF_TAB_ID`.
 ///
 /// ## Observables
 ///
