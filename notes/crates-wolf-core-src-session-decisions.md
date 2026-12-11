@@ -219,5 +219,5 @@ These are a person's checks, each run with [`remote_probe`](../crates/wolf-core/
 
 - Spike 5 for the shells no worker has: fish as the login shell on a Linux host and on a Mac, and zsh on a Linux host, with `wolf` put on `PATH` by the login profile alone (`config.fish` under `status is-login`, `~/.zprofile`).
 - Spike 6: two runs in a row against a host with key or agent authentication. The second run's `connect` and both runs' `attach` time a channel on the control connection the first opened; record them here.
-- A run each way between the Mac and the Linux machine that attaches and detaches, after which `ssh <host> wolf list-sessions` lists the session running. It also checks Linux's OpenSSH against `SSH_OPTIONS`, which only macOS's `ssh -G` has parsed.
+- A run each way between the Mac and the Linux machine that attaches and detaches, after which `ssh <host> wolf list-sessions` lists the session running. It also checks Linux's OpenSSH against `SSH_OPTIONS`, which only macOS's `ssh -G` has parsed, and that the remote `wolf` finds its own Neovim and `init.lua`, which the stand-in hands it.
 - That an `ssh` started from `Wolf.app` or `wolf-gnome` finds the user's agent through `SSH_AUTH_SOCK`, and that the `ControlPersist` master holds none of the application's pipes once it quits. No front-end opens a remote session before deliveries d2 and d3.
