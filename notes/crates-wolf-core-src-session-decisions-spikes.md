@@ -101,4 +101,4 @@ Against a machine `<m>` with `wolf` installed, as PC1's step 2 checks:
 3. Click the other window. Check that the session takes its sizes, and that a scroll over the window that is not key gives the session to that window too.
 4. Drag a divider in one window. Check that it follows the pointer and never jumps back, and that the other window shows the new proportions.
 5. In one window open the file picker and the palette, expand a tree folder, scroll a preview and change the font size. Check that the other window shows none of them.
-6. Leave a buffer unsaved and choose End Session. Check that the alert names the unsaved changes, and that ending anyway closes the tab in both windows.
+6. Leave a buffer unsaved and choose End Session. Check that the alert names the unsaved changes, and that ending anyway closes the tab in both windows. Then choose End Session on a tab of another machine over a slow link, and check that the window keeps answering clicks and typing while End Session waits for its server.
