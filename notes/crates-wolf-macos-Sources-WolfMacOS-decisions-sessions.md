@@ -60,6 +60,6 @@ Open Folder reads the directory's project state before `wolf_ffi_session_open`, 
 
 ## The veil
 
-The server sends its commands to the driver alone ([The driver](../specs/sessions.md#the-driver)), so a command typed in a tab whose client does not drive would run in another client's window. `SessionVeilView` covers its pane container, opaque, and while shown takes the window's first responder and swallows keys, so typing does not reach the session. Hiding it, when the client drives again, resends the view's sizes through `PaneContainerView.resendSizes()`, since another client may have sized the session meanwhile.
+The session takes its sizes from its driver ([The driver](../specs/sessions.md#the-driver)), so a tab whose client does not drive would show grids sized for another client's panes. `SessionVeilView` covers its pane container, opaque, and while shown takes the window's first responder and swallows keys, so typing does not reach the session. Hiding it, when the client drives again, resends the view's sizes through `PaneContainerView.resendSizes()`, since another client may have sized the session meanwhile.
 
 Menu commands still reach the session from a veiled tab, a present limitation.

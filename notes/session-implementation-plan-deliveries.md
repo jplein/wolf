@@ -101,6 +101,10 @@ The same task has the application, not `wolf`, start a saved session that `new-w
 | e2  | macOS: paint at the driver's sizes, claim on activation and input, the layout echo rule          | Medium |
 | e3  | GNOME: the same                                                                                  | Medium |
 
+Session-e task 1 makes a client the driver when it sends input, as well as when it attaches or sends `drive`, and has the server take the driver's sizes and appearance alone, which a client sends as it becomes the driver ([The driver](../specs/sessions.md#the-driver)). A terminal's pointer events carry their sender's cell size, a client asks a resync for itself, and a debug build's server sends a digest that each client checks ([Divergence](../specs/sessions.md#divergence)). It set `PROTOCOL_VERSION` to 6.
+
+The same task leaves the front-ends as they were: an attach still claims the driver, since neither claims on activation, and both still veil a tab whose client does not drive. A terminal is shown or hidden by whichever client said so last, so a client whose tab hides a terminal stops its frames for the driver too, which e2 and e3's painting meets.
+
 ### F. The command line
 
 | Id  | Delivery                                                                                                                   | Size   |

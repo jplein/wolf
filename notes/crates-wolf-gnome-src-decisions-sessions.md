@@ -68,6 +68,6 @@ End Session's refusal asks through a `gtk::AlertDialog`, a toplevel of its own, 
 
 ## The veil
 
-The server sends its commands to the driver alone ([The driver](../specs/sessions.md#the-driver)), so a command typed in a tab whose client does not drive would run in another client's window. The veil covers the tab, opaque, as the overlay child above every other, and a veiled selected tab counts as an open overlay in `window::wire_keys`, so no key or input-method commit reaches its session. Hiding it, when the client drives again, resends every size through `PaneHandle::resend_sizes`, since another client may have sized the session meanwhile.
+The session takes its sizes from its driver ([The driver](../specs/sessions.md#the-driver)), so a tab whose client does not drive would show grids sized for another client's panes. The veil covers the tab, opaque, as the overlay child above every other, and a veiled selected tab counts as an open overlay in `window::wire_keys`, so no key or input-method commit reaches its session. Hiding it, when the client drives again, resends every size through `PaneHandle::resend_sizes`, since another client may have sized the session meanwhile.
 
 Primary-menu, chord and palette commands still reach the session from a veiled tab, [a present limitation](wolf-gnome/present-limitations.md).

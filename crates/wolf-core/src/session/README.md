@@ -1,6 +1,6 @@
 # wolf-core/src/session
 
-The session protocol; an in-process server endpoint, `SessionServer`; the `registry` of the session servers' sockets; `SessionDaemon`, which serves a session on its socket; the saved-state store, `SessionStore`; `list_sessions` and `find_session`, which list the running and saved sessions and find one; `Unattached`, a connection that attaches nothing, for the `wolf` command; the client, `SessionClient`, with its `Replica`; and `remote::Remote`, a client's channels to another machine, with `remote::Remotes`, which keeps one per machine, and the `broker` that answers them there. [Sessions](../../../../specs/sessions.md) is the contract: the frames, the frozen messages, the traffic, the server process, the registry and the saved state, and what a client answers through each route.
+The session protocol, its server and its client, the registry of the servers' sockets, the saved state, and a client's channels to another machine. [Sessions](../../../../specs/sessions.md) is the contract and names the types that carry it.
 
 A `SessionServer` binds nothing: it is handed each connection, as `SessionServer::connect` hands it one end of a socket pair and the daemon's accept thread hands it each one it accepts. `wolf internal-server`, in [`src/bin/wolf/`](../README.md#opening-files-from-outside-wolf), finds the runtime, detaches and runs the daemon; this directory does neither, since a library never forks. Beside it, `wolf internal-broker` runs `broker::serve` on its stdio, and `wolf internal-attach` relays its stdio to a session's socket.
 
@@ -9,7 +9,7 @@ The rationale for the decisions below is in [the session decisions](../../../../
 ## The API
 
 - `CoreApi` (`core_api.rs`) declares every public `WolfCore` method but `start`. `WolfCore` keeps each as an inherent method, which stays the contract, and its `impl CoreApi` only forwards ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#inherent-methods-beside-the-trait)).
-- A new method goes into the trait, `WolfCore`'s impl and `SessionClient`'s, and, unless the client answers it alone, into `protocol::Call`, as a variant named for the method in `PascalCase` with its arguments owned under their names, and into the server's dispatch.
+- A new method goes into the trait, `WolfCore`'s impl and `SessionClient`'s, and, unless the client answers it alone, into `protocol::Call`, as a variant named for the method in `PascalCase` with its arguments owned under their names, into the server's dispatch, and into a class of `Call::driver_role` ([The driver](../../../../specs/sessions.md#the-driver)).
 
 ## Encoding
 
@@ -25,15 +25,16 @@ The rationale for the decisions below is in [the session decisions](../../../../
 - An attach and a resync are one procedure, under the fold lock and the published snapshot's read guard, in the lock order `server.rs`'s module doc gives ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#attach-and-resync)).
 - An attach queues the answer to its hello and its `attach` in the outbox's head, which `Outbox::take` hands out first and a resync never precedes ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-hello-and-attach-ahead-of-a-resync)).
 - When an attach, a resync or `SessionServer::states` brings the fold up to date and that takes a reset or a dismissal, the server taps a record of an empty `redraw` carrying it ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-catch-up-record)).
+- A `digest` is queued as a record, under the fold lock and the read guard, and brings nothing up to date, so the two sides hash the same point of the stream; a client that disagrees asks a `resync` for itself alone ([Divergence](../../../../specs/sessions.md#divergence), [why](../../../../notes/crates-wolf-core-src-session-decisions.md#divergence)).
 
 ## Frames and replies
 
-- Terminal frames never enter a client's queue: its writer looks in the terminal registry after each pass for frames newer than those it sent ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#latest-wins-frames)). A new attach starts with its frames marked changed, so it is sent the session's terminals without waiting for a wake.
+- Terminal frames never enter a client's queue: its writer looks in the terminal registry after each pass for frames newer than those it sent ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#latest-wins-frames)).
 - A reply waits in the queue behind a marker at which the writer first sends the newer frames ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#frames-ahead-of-a-reply)).
 
 ## The server process
 
-- A socket is `sessions/<name>` under the state directory, `<name>` the first `SOCKET_NAME_LEN` hex digits of the session ID, with `<name>.log` beside it. Find-or-create locks `sessions/<swap_dir_name(dir)>.lock`, and no lock file is deleted. `bind_private`, in `src/socket.rs`, makes the directory private, probes before it unlinks and binds, for the daemon and the open channel alike ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#socket-names-and-the-lock)).
+- Find-or-create locks `sessions/<swap_dir_name(dir)>.lock`, and no lock file is deleted. `bind_private`, in `src/socket.rs`, makes the directory private, probes before it unlinks and binds, for the daemon and the open channel alike ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#socket-names-and-the-lock)).
 - `SessionDaemon::start` starts the core before it binds, so a socket appears only once its server can answer ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-core-starts-before-the-bind)).
 - `identify` sends a hello of version `0`, which no server speaks, so the server attaches nothing ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#identifying-attaches-nothing)).
 - A connection whose hello attached nothing is answered `describe` and `open` beside `end`, which `Unattached` sends for the `wolf` command ([Unattached connections](../../../../specs/sessions.md#unattached-connections), [why](../../../../notes/crates-wolf-core-src-session-decisions.md#unattached-connections)).
@@ -48,6 +49,7 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 - Every way the session ends, `end`, `kill` and an end from its Neovim, sends `ended` to each attached client before the connections close ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ended-reaches-every-client)).
 - A message for the window that shows the session, as `commands`, goes to the driver alone ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)).
+- The server makes a client that sends input the driver before it applies the input, and drops each size and the appearance that a client which does not drive sends. A client sends those it holds as it becomes the driver, before it reads itself the driver ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)).
 - The `:qa` family in a server's Neovim reaches the server as the end request `WolfCore::take_end_request` answers on each wake, never as a `Command`, and only a Neovim of `wolf internal-server` sends it, which `WOLF_SESSION_SERVER` in its environment marks ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ending-from-neovim)).
 
 ## The client
@@ -72,6 +74,6 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 `SessionClient::start_in_process` starts a `SessionServer` and owns it. A test that needs the server itself, or a raw connection, starts one and calls `connect`. `SessionServer::states` and `SessionClient::replica_states` give each side's fold state and published snapshot, for a check that the replica holds the server's, `SessionServer::served_searches` counts the searches a server runs for its clients, and `Replica::new` with `Replica::apply` replays a recorded stream.
 
-`ServerOptions::panic_on` makes one call's handling panic, and `ServerOptions::protocol` makes a server speak another protocol version, seams no flag of the binary sets.
+`ServerOptions::panic_on` makes one call's handling panic, and `ServerOptions::protocol` makes a server speak another protocol version, seams no flag of the binary sets. `SessionClient::diverge` makes a replica disagree with its server, a seam no front-end calls.
 
-[The tests' README](../../tests/README.md) has the tests, among them the mode that runs core's tests through a server and those that run `wolf internal-server`, the broker and the relay.
+[The tests' README](../../tests/README.md) has the tests.

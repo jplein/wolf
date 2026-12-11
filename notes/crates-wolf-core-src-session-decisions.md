@@ -144,9 +144,21 @@ A client whose connection drops cannot tell from the drop whether the session en
 
 ## The driver
 
-The commands a core queues act on a window: Close Tab closes it, Open File puts up a dialog over it. Sent to every client, one `:q` would close the tab in each window showing the session, so the server sends them to one client, the driver, and to every client only while none is attached as one. The driver is the client the user turned to last, by attaching or by `drive`, which a veiled tab's Take Back sends, so each claim takes a number and a driver's detach hands over to the remaining client with the highest.
+The commands a core queues act on a window: Close Tab closes it, Open File puts up a dialog over it. Sent to every client, one `:q` would close the tab in each window showing the session, so the server sends them to one client, the driver, and to every client only while none is attached as one. The driver is the client the user turned to last, by attaching, by `drive`, which a veiled tab's Take Back sends, or by input, so each claim takes a number and a driver's detach hands over to the remaining client with the highest.
+
+Neovim merges every client's keys into one queue and cannot say whose key raised a command, so the server makes the sender of input the driver before it applies the input, and the command is queued while that client drives. The claim is the server's, so it holds whatever the front-end, and lands ahead of the input. An `end` is not input, so End Session on a tab's own connection claims nothing, and `session::end_session` sends the hello of version `0` that [identifying](#identifying-attaches-nothing) sends, so a connection that only ends a session veils nothing.
+
+A Neovim UI and a pty each have one size, so the session takes the driver's sizes and appearance. The server drops another client's rather than trusting each client to stop sending, since a size the old driver sent before it read the claim would otherwise land after the new driver's. A client holds the last of each and sends them as it becomes the driver, under the lock it holds them under, so one its front-end gives meanwhile is neither lost nor overtaken, and only then reads itself the driver, so its next call follows them.
+
+A terminal's pointer position arrives in pixels, which core reads at the terminal's cell size, the driver's. The input that makes a client the driver applies before the sizes it then sends, so each mouse and scroll event carries its sender's cell size, and core rescales the position to its own.
 
 `drop_conn` hands the driver over even for a connection already removed, as `message`'s fallback arm removes one that sent a message out of turn, so a connection that left that way never stays the driver.
+
+## Divergence
+
+A replica is right only while both sides fold one stream the same way, which nothing else checks once a session runs. So a debug build's server sends a hash of its fold state and published snapshot at intervals, and a client that disagrees logs it and resynchronizes; a release build pays nothing. The hash is taken under the fold lock and the read guard and queued as a record is, so both sides hash one point of the stream, and it brings nothing up to date, so it changes nothing a client would see.
+
+`generation` counts each side's own writes, so the hash leaves it out. Both sides hash the JSON of `serde_json`'s value tree, whose maps keep their keys in order while its `preserve_order` feature is off, so two maps of the same entries hash alike in two processes, and `FNV-1a` is fixed where `std`'s hasher may change between releases. A client asks a `resync` for itself alone, which its server takes as it takes a backlog overflow, and checks no digest until it arrives, so the digests already queued ask for nothing more.
 
 ## Ending from Neovim
 
