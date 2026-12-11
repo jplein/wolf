@@ -2,7 +2,7 @@
 
 The GTK front-end's library and binary: the pure seams that hold its decisions, and the widget glue that carries their answers out ([why](../../../notes/crates-wolf-gnome-decisions.md#the-pure-seams)). `lib.rs`'s crate doc lists the seams, and each file's doc comments state that file's rules.
 
-The rationale for the decisions below is in [the decisions of wolf-gnome's `src/`](../../../notes/crates-wolf-gnome-src-decisions.md), with the topic files it links. Read it before changing anything here: most rules in this directory exist because of one of them.
+The rationale for the decisions below is in [the decisions of wolf-gnome's `src/`](../../../notes/crates-wolf-gnome-src-decisions.md), with the topic files it links.
 
 ## Layout
 
@@ -12,7 +12,7 @@ The rationale for the decisions below is in [the decisions of wolf-gnome's `src/
 - [`sidebar/`](sidebar/README.md): the sidebar, its file tree and its search panel.
 - [`terminal/`](terminal/README.md): the submodules of `terminal.rs`, a terminal pane's seams and its painter.
 
-`lib.rs` declares the files under `overlays/`, `preview/` and `sidebar/` by `#[path]` as top-level modules, such as `crate::search_panel`: those directories group files, and no module path includes them. The files under `pane_view/` are `pane_view.rs`'s child modules instead, so they read `PaneInner`'s private fields, which a module declared in `lib.rs` could read only if every field were `pub(crate)`.
+`lib.rs` declares the files under `overlays/`, `preview/` and `sidebar/` by `#[path]` as top-level modules, such as `crate::search_panel`: those directories group files, and no module path includes them. The files under `pane_view/` are `pane_view.rs`'s child modules instead ([why](pane_view/README.md)).
 
 ## Conventions
 
@@ -21,7 +21,6 @@ The rationale for the decisions below is in [the decisions of wolf-gnome's `src/
 - A refused or failed user action reports through `refusal::refuse`, which logs it and shows it in the toast of the tab the user acted in; a programming error or a developer diagnostic writes stderr alone.
 - No file here prints through `eprintln!` or `println!`, which panic when the write fails: a line goes through `lib.rs`'s `stderr_line!` or a `write_all` whose result is discarded. Clippy's `print_stderr` and `print_stdout`, denied in `lib.rs` and `main.rs`, fail the Linux `clippy` gate step on a print macro ([why](../../../notes/crates-wolf-gnome-src-decisions.md#stderr-writes)).
 - Every painted text, a grid's, the statusbar strip's, the command line's, the toast's and the popup's, and a terminal pane's, goes through `render.rs`'s `pub(crate)` painter, `GlyphPainter` and the helpers beside it, so it takes one Pango path and both canvases size their surfaces alike; a copy drifts from the grid paint. `GlyphPainter::new` and its `draw` each take the Cairo context; pass the same one.
-- `statusbar_layout::blend` is `pub(crate)` for the scrollbar thumb's colour and a terminal cell's faint foreground, since a second copy would round one scale two ways.
 
 ## Ports of WolfKeyMap seams
 
@@ -32,6 +31,7 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 - `statusbar_layout.rs` and [`StatusbarText.swift`](../../wolf-macos/Sources/WolfKeyMap/StatusbarText.swift) share their constants, their blend and its half-away-from-zero rounding, and `statusbar_text_table`.
 - `titlebar_background.rs` is the counterpart of [`TitlebarBackground.swift`](../../wolf-macos/Sources/WolfKeyMap/TitlebarBackground.swift).
 - `session_ui.rs` ports [`AttachSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/AttachSeam.swift), [`EndSessionSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/EndSessionSeam.swift) and [`SessionPickerSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/SessionPickerSeam.swift). Its `attaches_sessions` also asks for a captive `init.lua` a server would find, which the build layout forces ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#modes)).
+- `remote_ui.rs` ports [`RemoteSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/RemoteSeam.swift) and [`RefusalSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/RefusalSeam.swift)'s remote texts.
 - `stacking.rs` diverges from [`StackingOrder.swift`](../../wolf-macos/Sources/WolfKeyMap/Persistence/StackingOrder.swift) on purpose. Windows rank, not tabs; a torn-off tab's new window ranks once it gains focus, an emptied window leaves the order, and only Wolf's own Minimize marks a window, which any focus unmarks ([why](../../../notes/crates-wolf-gnome-src-decisions.md#application-state)).
 - `editor_inset.rs` ([`PaneGeometry.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneGeometry.swift)), `refresh_coalescer.rs` ([`PickerRefreshCoalescer.swift`](../../wolf-macos/Sources/WolfKeyMap/PickerRefreshCoalescer.swift)) and `scrollbar.rs` ([`ScrollbarGeometry.swift`](../../wolf-macos/Sources/WolfKeyMap/ScrollbarGeometry.swift)) each state the divergence in a doc comment that links the counterpart.
 
@@ -43,9 +43,10 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 
 ## Sessions
 
-- `tab_core::attaches_sessions`, read once, decides whether folder tabs attach to session servers ([Sessions](../README.md#sessions)); when they do not, a folder tab's core runs in a session server inside the app, as an empty tab's always does ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#modes)). A tab that names a session attaches to it in either mode ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#explicit-sessions-attach-in-either-mode)).
-- A wake first acts on `session_ui::wake_action`: an ended session closes its tab unasked, and a lost connection replaces the tab on the same session and Wolf tab ID, or offers Start Again once no server runs it ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#ended-or-lost)).
-- Launch attaches folder tabs one at a time before any window shows, with no cap, each restoring only its sidebar when its server restored it, and every commit carries the saved tabs it could not open ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#launch-reattaches-every-tab)). Open Folder reads the project state before it opens a session ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#open-folder-reads-the-project-state-first)).
+- `tab_core::attaches_sessions`, read once, decides whether folder tabs attach to session servers, as [Sessions](../README.md#sessions) gives ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#modes)). A tab that names a session attaches to it in either mode ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#explicit-sessions-attach-in-either-mode)).
+- A wake first acts on `session_ui::wake_action`: an ended session closes its tab unasked, and a lost connection replaces the tab on the same session and Wolf tab ID, or offers Start Again once no server runs it or `session_ui::gives_up` ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#ended-or-lost)).
+- Launch attaches folder tabs one at a time before any window shows, with no cap, each restoring only its sidebar when its server restored it. Every commit carries the saved tabs it could not open, those of a machine it could not reach included, and a launch that opens none opens the empty state ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#launch-reattaches-every-tab)). Open Folder reads the project state before it opens a session ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#open-folder-reads-the-project-state-first)).
+- A tab of another machine, named by `TabCore::machine`, is a client of its session there through the coordinator's `Remotes`. Its searches, tree and preview images go through `TabCore::local`, `None` for it. Its broker calls run off the main thread, its attach and launch's calls on it ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#tabs-of-another-machine)).
 - The primary menu's End Session ends the selected tab's session as [Ending a session](../../../specs/application-state.md#ending-a-session) gives, its refusal asking through a `gtk::AlertDialog` ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#end-sessions-dialog)), and Sessions… opens the session picker.
 - A tab whose client does not drive its session shows a veil, whose Take Back makes it the driver, and the veiled tab takes no key ([why](../../../notes/crates-wolf-gnome-src-decisions-sessions.md#the-veil)).
 
@@ -70,5 +71,5 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 ## Test hooks and packaging
 
 - `SMOKE_TAB_MOVE_ENV`, `SMOKE_TERMINAL_ENV` and `READY_FILE_ENV` are test-only hooks, off by default, which [the smokes](../tests/smoke_headless/README.md) set. A smoke keeps its own copy of a line this crate prints, such as `app::XFT_DPI_PINNED_PREFIX`'s, so a rename is retyped there.
-- While `WOLF_GEOMETRY_LOG` is on, its tick keeps each window's frame clock running every frame, so a `WOLF_FRAME_STATS` measurement taken with it on is not of the shipped app.
+- A `WOLF_FRAME_STATS` measurement taken with `WOLF_GEOMETRY_LOG` on is not of the shipped app ([why](../../../notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake)).
 - `init_lua.rs` joins `INSTALLED_INIT_LUA_RELATIVE` onto the executable's directory, which under the package's wrapper is still `bin/`: the wrapper execs a wrapped sibling, and `current_exe()` reads `/proc/self/exe`.

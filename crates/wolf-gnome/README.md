@@ -43,6 +43,8 @@ While the selected tab's terminal drawer is its active pane, the picker, the sid
 
 The app attaches each folder tab to a [session](../../specs/sessions.md) server, which it starts from the `wolf` beside its executable as `wolf internal-server`, when that `wolf` is executable and a server would find a captive `init.lua`: `WOLF_INIT_LUA`, or the package's installed one. Every other tab's core, an empty tab's and every tab's of a build that cannot start a server, runs in a session server inside the app ([application-state §8](../../specs/application-state.md#8-one-neovim-per-tab), [why](../../notes/crates-wolf-gnome-src-decisions-sessions.md#modes)). `src/` has [the rules](src/README.md#sessions).
 
+A folder of another machine, from Open Remote Folder… in the primary menu, attaches to its session there through `ssh` and that machine's `wolf`, whatever the app's mode ([Remote](../../specs/sessions.md#remote)).
+
 The dev shell exports no `WOLF_INIT_LUA`, so a development run serves its folder tabs inside the app, and they end with it. One that exports it attaches once `nix develop --command cargo build -p wolf-core --bin wolf` has put `wolf` beside the app. Quitting that run leaves the folder tabs' servers running for the next launch, and End Session or `wolf delete-session` ends one.
 
 ## Running

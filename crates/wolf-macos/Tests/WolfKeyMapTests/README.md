@@ -42,11 +42,12 @@ Each of these files shares its cases with a wolf-gnome test, in one vocabulary o
 - `WakePassTests.swift`, with [`wake_pass.rs`](../../../wolf-gnome/tests/wake_pass.rs).
 - `WindowCloseSeamTests.swift`, with [`tab_close.rs`](../../../wolf-gnome/tests/tab_close.rs).
 - `CloseTabSeamTests.swift`'s M1, with M1 in [`tab_close.rs`](../../../wolf-gnome/tests/tab_close.rs).
-- `AttachSeamTests.swift`'s M3 and M4, `EndSessionSeamTests.swift` and `SessionPickerSeamTests.swift`, with [`session_ui.rs`](../../../wolf-gnome/tests/session_ui.rs).
+- `AttachSeamTests.swift`'s M3, M4 and RT1, `EndSessionSeamTests.swift` and `SessionPickerSeamTests.swift`, with [`session_ui.rs`](../../../wolf-gnome/tests/session_ui.rs).
 - `OpenFolderSeamTests.swift`, with [`open_folder.rs`](../../../wolf-gnome/tests/open_folder.rs).
 - `FileOpenSeamTests.swift`, with [`open_request.rs`](../../../wolf-gnome/tests/open_request.rs).
-
-The last two files' RT3 and RT4, a tab of another machine, have no wolf-gnome counterpart, since its seams take no machine.
+- `CwdTitleSeamTests.swift`'s RT2, with [`tab_titles.rs`](../../../wolf-gnome/tests/tab_titles.rs).
+- `RestoreSeamTests.swift`'s RT5 and RT8, with [`app_state_seam.rs`](../../../wolf-gnome/tests/app_state_seam.rs).
+- `RemoteSeamTests.swift`'s RT6 and RT7 and `RefusalSeamTests.swift`'s RT9, with [`remote_ui.rs`](../../../wolf-gnome/tests/remote_ui.rs).
 
 ## What only a person checks
 

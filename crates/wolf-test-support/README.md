@@ -31,6 +31,10 @@ Under Cargo, an exported `RUST_TEST_THREADS` above the root `.cargo/config.toml`
 
 A test writes each script or binary that it, or the code under test, runs through `write_executable`, never through `std::fs::write` or `std::fs::copy`, so that a fork on another test thread cannot leave the file busy when it runs ([why](../../notes/crates-wolf-test-support-decisions.md#executables-a-test-runs)).
 
+## A stand-in for ssh
+
+`ssh_stand_in` writes the text of a stand-in for `ssh` that wolf-core's, wolf-ffi's and wolf-gnome's tests point `WOLF_SSH_BIN` at. It parses the arguments `wolf_core::session::remote`'s `channel` passes, so a change to them is made once, and each consumer supplies what a call does.
+
 ## Building and testing
 
 [`tests/write_executable.rs`](tests/write_executable.rs) covers `write_executable`, and the consumers' suites exercise the rest.

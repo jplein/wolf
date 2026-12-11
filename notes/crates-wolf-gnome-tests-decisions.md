@@ -1,6 +1,6 @@
 # wolf-gnome/tests decisions
 
-Last verified at commit `b3c10d3ab6c9ec1b4f5eb776905146def160170f`.
+Last verified at commit `edbaae9a8d566fb58a14f9dd2fbbb55d58b8da38`.
 
 The rationale behind the decisions of [`crates/wolf-gnome/tests/README.md`](../crates/wolf-gnome/tests/README.md). The smokes' own is in [the decisions of `tests/smoke_headless/`](crates-wolf-gnome-tests-smoke_headless-decisions.md).
 
@@ -14,4 +14,12 @@ In a project-less window `search_panel::show_decision` would refuse a Search cli
 
 No portal backend exists under `cage`, so neither the Open File nor the Open Folder dialog can be driven. Their callback bodies are trivial, and the empty state's presentation is smoked.
 
+Open Remote Folder's dialog and the typed-path dialogs need another machine, which no smoke has, and their bodies hand a field's text to a pure seam and its answer to the coordinator. The seams and the broker calls are tested, and the dialogs are a person's check ([What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-session-servers.md)).
+
 wolf-core's `swap_recovery.rs` covers unsaved-edit recovery headlessly and deterministically, so a compositor scenario of its own would duplicate it more flakily. The crash smoke already makes an unsaved edit and kills Neovim, and its check adds the one thing a core test cannot have: the front-end driving the reopen itself.
+
+## A stand-in for ssh
+
+No `sshd` runs in the gates, so a case that reaches another machine runs the real broker, relay and servers behind a stand-in for `ssh`, as wolf-core's tests do ([A stand-in for ssh](crates-wolf-core-tests-decisions.md#a-stand-in-for-ssh)).
+
+`WOLF_SSH_BIN` is read from the process environment, so the file that sets it is a binary of its own. Each machine's `remote-wolf` path is the `wolf` beside the app, so no login shell runs, which wolf-core's `session_remote.rs` covers.

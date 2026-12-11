@@ -4,11 +4,13 @@ Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
 
-A process-scoped coordinator sits above the window-scoped shell, and what lives up there is only what a second copy of would be wrong rather than merely wasteful: the one `AppStateStore`, the window stacking order, the one config read, the one `CellMetrics` measurement, the `app.`-namespace actions, the session's launch plans, the test-only [readiness probe](../crates-wolf-gnome-src-decisions.md#the-readiness-file), whose condition spans every window a launch restores, the open channel's listener, the `close-tab` commands held until their tabs close, and the tab ids with the tabs moving between windows. Everything else is per-window and stays there.
+A process-scoped coordinator sits above the window-scoped shell, and what lives up there is only what a second copy of would be wrong rather than merely wasteful: the one `AppStateStore`, the window stacking order, the one config read, the one `CellMetrics` measurement, the `app.`-namespace actions, the session's launch plans, the test-only [readiness probe](../crates-wolf-gnome-src-decisions.md#the-readiness-file), whose condition spans every window a launch restores, the open channel's listener, the `close-tab` commands held until their tabs close, the tab ids with the tabs moving between windows, the channels to other machines, and the recent folders of every machine. Everything else is per-window and stays there.
 
 The config is read once so two windows cannot disagree about the font mid-session; the metrics because they are deterministic given the config and already shared by `Rc` inside a window; the plans because a launch restores a session rather than a window; the stacking order because it ranks the windows against each other; the listener because a state directory has one socket, a second bind is refused as in use, and a request can name a tab of any window; the held commands because a tab can close in a window other than the one it was in when its command came; the tab ids because a tab keeps its id when it moves ([below](#moving-a-tab-between-windows)). The store's reason is sharper.
 
 **The store is process-scoped because two stores over one `wolf.sqlite` lose a session silently.** A second store keeps its own unchanged-tree baseline, and each of its writes replaces the whole window state the other wrote. No panic and no corruption — one window's entire session is simply gone. `wolf-ffi` shares one store across macOS windows for the same reason.
+
+The channels to other machines are process-scoped because every caller shares a machine's one broker channel, and a second channel to a machine would fail unseen by the first ([why](../crates-wolf-gnome-src-decisions-sessions.md#tabs-of-another-machine)).
 
 Each window gives a `WindowEntry` naming its tabs by their cores' tab IDs, and its tab recency, through `WindowHandle::window_entry`, and the coordinator orders the entries by the stacking order through `state_seam::window_state` and submits them. Each tab's core posts its own tab, and one that cannot read its tab posts what it last captured, else its seed. **No window to submit commits nothing at all** — never an empty window state, which would overwrite a whole saved session with one holding no windows. That rule holds at two levels: the store's join drops a window none of whose tabs a core has posted the same way.
 
@@ -44,7 +46,7 @@ Two tabs on one file share the durable swap directory, and that is left alone de
 
 ## Opening a folder
 
-Open Folder lives up here because it spans windows: a tab in any window can be the one it focuses. The dialog, the empty state's button through it, and an Open Recent palette row all reach `AppShell::open_folder`, which canonicalizes the path and hands it to `Coordinator::open_folder`. That gathers every window's live tabs and asks [`open_folder.rs`](../../crates/wolf-gnome/src/open_folder.rs) for the step.
+Open Folder lives up here because it spans windows: a tab in any window can be the one it focuses. The dialog, the empty state's button through it, and an Open Recent palette row of this machine's folder all reach `AppShell::open_folder`, which canonicalizes the path and hands it to `Coordinator::open_folder`. That gathers every window's live tabs and asks [`open_folder.rs`](../../crates/wolf-gnome/src/open_folder.rs) for the step.
 
 A focus selects the tab §4's rule picks in its `adw::TabView` and raises its window, best-effort as above, and reads no project state. A fill and a new window read the folder's project state, which marks it used; a new window opens through the same `open_window` a restored one does, at the project state's size, else the active window's normal size. Without a project state, a fill of a tab New Tab made shows the sidebar by the value New Tab captured for it, which `WindowHandle::new_tab_sidebar` reads from the invoking tab; a new window's tab takes none and shows it.
 
@@ -56,7 +58,9 @@ So `TabsHandle::replace` opens a tab planned from the folder, its Neovim startin
 
 A fill gives the window the stored size only when the empty tab was its only tab. It also gives the search panel the new tab's recorded fields, as a launch does, or the next `record_selected_sidebar` would overwrite the restored query with the panel's.
 
-Every Open Folder, a focus included, records the folder through `WolfCore::record_recent_dir` on the core of the tab that ends on it. That tab's Neovim starts in the folder, and core records no launch directory.
+Every Open Folder, a focus included, records the folder through `WolfCore::record_recent_dir` on the core of the tab that ends on it. That tab's Neovim starts in the folder, and core records no launch directory. The palette's Open Recent rows read the coordinator's `RecentDirs` over the same `wolf.sqlite`, every machine's folders.
+
+Open Remote Folder's dialog and an Open Recent row of another machine's folder reach `Coordinator::open_remote_folder`. That machine's broker checks the typed path and finds or starts the folder's session off the main thread, then the folder lands as Open Folder's does, over the tabs of that machine alone. A fill or a new window opens a fresh tab on the session, since the folder's project state is that machine's, and every landing, a focus included, records the folder in the coordinator's recent folders.
 
 ## Opening from outside Wolf
 

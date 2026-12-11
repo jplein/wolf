@@ -1,6 +1,6 @@
 # wolf-gnome/src decisions: sessions
 
-Last verified at commit `93113532d697fa9a5f495d86dc58d25617ae51aa`.
+Last verified at commit `edbaae9a8d566fb58a14f9dd2fbbb55d58b8da38`.
 
 A part of [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions.md), the rationale behind the decisions of [`crates/wolf-gnome/src/README.md`](../crates/wolf-gnome/src/README.md#sessions) that concern tabs attached to session servers. [Sessions](../specs/sessions.md) owns the protocol, and [application-state §8](../specs/application-state.md#8-one-neovim-per-tab) and [§9](../specs/application-state.md#9-closing-a-window-and-quitting) what a tab's session means to the user. The macOS front-end takes the same decisions, with [its own rationale](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md).
 
@@ -16,17 +16,31 @@ An empty tab's core is `SessionClient::start_in_process`, a session server insid
 
 ## Explicit sessions attach in either mode
 
-`session_ui::core_start` attaches a tab that names a session, `TabSession::Start` or `TabSession::Running`, even when the app does not attach, so the session picker opens a running session with no `wolf` beside the app, as it attaches over a socket alone. A saved session needs `wolf` to start it, and its row refuses through `session_ui::session_not_opened` without one. The launch names a reference's session only in attach mode (`session_ui::launch_session`), so an app that does not attach serves every launch tab inside itself.
+`session_ui::core_start` attaches a tab that names a session, `TabSession::Start` or `TabSession::Running`, even when the app does not attach, so the session picker opens a running session with no `wolf` beside the app, as it attaches over a socket alone. A saved session needs `wolf` to start it, and its row refuses through `session_ui::session_not_opened` without one. The launch names a reference's session only in attach mode (`session_ui::launch_session`), so an app that does not attach serves every launch tab of this machine inside itself, while a tab of another machine attaches there in either mode.
 
 ## Ended or lost
 
 A client reads `ended` only from the server's `ended` message, which every attached client receives ([Sessions](../specs/sessions.md#the-frozen-messages)), so `session_ui::wake_action` tells a session that ended, whose tab closes unasked on every client, from a connection that dropped, which reconnects. The ended check comes first, since an ended session's connection drops too.
 
-A lost tab shows the reconnecting overlay, and `Coordinator::reconnect` replaces it with a tab attached to its running session, retrying after `session_ui::retry_delay`. Once `registry::running` reads no server, the overlay offers Start Again, which starts the session under its ID and attaches to it. A tab whose server was the app's has no session to reach, so its overlay offers Start Again at once, which opens a fresh empty tab in its place.
+A lost tab shows the reconnecting overlay, and `Coordinator::reconnect` replaces it with a tab attached to its running session, retrying after `session_ui::retry_delay`. Once `registry::running` reads no server, or a tab of another machine's broker lists none, the overlay offers Start Again, which starts the session under its ID and attaches to it. A tab whose server was the app's has no session to reach, so its overlay offers Start Again at once, which opens a fresh empty tab in its place.
+
+Once `session_ui::gives_up` answers true, after `session_ui::ATTEMPT_LIMIT` attempts as on macOS, the loop stops, and the overlay says the tab could not reconnect and offers Start Again too. An attach can fail while a server runs, as one of another protocol version does, and a link to another machine can stay down, so without the limit the loop would retry for as long as the tab is open. Start Again starts the session only when no server runs it, so it attaches to a server that still runs.
 
 Reconnecting replaces the tab through `WindowHandle::replace_tab`, rather than its client inside the core cell, because the file tree, the content search and the pickers' sessions run on the old client's runtime, and a new tab restarts them all. The new tab keeps the Wolf tab ID, which names the tab in the window state.
 
 `liveness_ui_of` asks `may_auto_restart` only of a dead Neovim: through a client it is a request, and on every wake, while its answer decides nothing for a live or stalled one.
+
+## Tabs of another machine
+
+A tab of another machine is a client of its session there, through the broker channel the coordinator's one `Remotes` keeps for that machine ([Remote](../specs/sessions.md#remote)). It lives in the coordinator, not a window, because Open Remote Folder, a reconnect and Start Again span windows, and a second `Remotes` would open a second channel to a machine, whose failure the first never sees. `TabCore::machine` names the machine, and is `None` for this one.
+
+A broker call can wait on `ssh` up to its connect timeout while the link is down, so Open Remote Folder's `tab_core::open_remote_folder`, a reconnect's `tab_core::remote_running` and Start Again's `tab_core::ensure_remote` run on a thread of their own and hand their answers to the main loop. The relay attach inside `tab_core::start` runs on the main thread, as a local attach does, since `TabsInner::open_tab` builds the tab's widgets around the core it starts. Launch makes its calls on the main thread before any window shows, as it attaches a local tab.
+
+Its directories are the other machine's, so nothing that reads this machine's disk counts them: Open Folder and a request from outside Wolf pass it over, and launch skips `workspace::launch_decision`'s directory check for it. Its file and content searches and preview images go through `TabCore::local`, which is `None` for it, so its tree, searches and file picker list nothing and its preview loads no image, as [the client](../specs/sessions.md#the-client) has it. No widget registers a drop target, and a preview's web view cancels every load its pane did not issue, so a file dropped from this machine reaches a tab only as a request from outside Wolf.
+
+The palette's Open Recent rows read the coordinator's recent folders of every machine, not a tab's core, which knows this machine's alone. A folder of another machine is never checked on this disk, and its row reads `<machine>:<path>`, a relative path no folder of this machine takes, which `palette::recent_action` turns back into an Open Remote Folder of it.
+
+Open File and Save As in such a tab take a typed path, since a file chooser browses this machine: an absolute path, or one relative to the session's folder. A leading `~` is refused, since the session's Neovim takes it as a file named `~` under its folder. Save As sends no `force`, because no chooser asked whether to replace a file, so Neovim's `E13` refuses an existing one rather than overwrite what nobody confirmed.
 
 ## Launch reattaches every tab
 
@@ -35,6 +49,10 @@ At launch each folder tab asks the store for its reference's session, starts it 
 No cap bounds a launch. Each tab's Neovim lives in its own server, whose cost a launch pays only on a cold start, so the review's question of how much of a saved session to restore closes as on macOS. The launch keeps `workspace::launch_decision`'s directory rule, in which home and `/` are no project.
 
 A saved tab that opened no tab, whether its session could be neither reached nor started or its window failed, is carried: `state_seam::unopened_window` keeps it as `TabEntry::Saved` in a window of its own, which `state_seam::with_orphans` adds to every commit, so every save keeps its reference ([application-state §5](../specs/application-state.md#5-restoring-at-launch)). The coordinator marks each carried tab's session served through `AppStateStore::serve_tab`, so the store writes no row over the one its server writes.
+
+A saved tab whose reference names another machine is planned a folder tab at its saved directory, started there under its ID (`state_seam::on_machine`). Launch reaches each machine's broker once before any window is built, and leaves out the tabs of a machine it cannot reach (`state_seam::without_machines`) rather than wait on `ssh` again for each, and a toast names those machines. The tabs left out are carried as above, so the next launch tries them again.
+
+When no saved window opens, launch opens the empty state in a window of its own, as a first run does (`state_seam::opens_empty_state`), and the app exits only when that window fails too. Exiting at once would commit nothing, so every launch would exit again while a saved tab's machine is down.
 
 ## Open Folder reads the project state first
 

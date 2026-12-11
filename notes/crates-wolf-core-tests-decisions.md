@@ -34,6 +34,8 @@ A daemon detaches, so no handle owns it, and only an end through its socket stop
 
 No `sshd` runs in the gates, and the Linux worker has no `ssh`. The stand-in takes `ssh`'s arguments and runs the command as `sshd` does: the machine's shell with `-c` and the command, in the machine's home. It runs it under `env -i` with `HOME`, `SHELL`, `PATH=/usr/bin:/bin`, its own `TMPDIR` or `/tmp`, a `WOLF_STATE_DIR` relative to the machine's home, and the test's `WOLF_NVIM_BIN` and `WOLF_INIT_LUA`. The login shell, the ready line, the broker, the relay and the servers then run for real.
 
+The stand-in's argument loop is `wolf_test_support::ssh_stand_in`'s, which wolf-ffi's and wolf-gnome's stand-ins share, so a change to the options `channel` passes is made once. Each test supplies what the stand-in does before the loop and what a call does after it.
+
 Because the stand-in hands the remote `wolf` its Neovim and `init.lua`, the remote `wolf` finding its own runtime is left to [a person's checks](crates-wolf-core-src-session-decisions-spikes.md#spikes-5-and-6), with the network and authentication.
 
 Each case's machine is a directory of its own, holding its home, its profile, its remote state and the stand-in's call files, so cases running in parallel share none of them, and a case's guard ends only the sessions under its own machine. `remote_base` asserts that neither `/usr/bin` nor `/bin` holds a `wolf`, so a lookup that passes found the machine's `wolf` through its profile or its path, never a system one.
