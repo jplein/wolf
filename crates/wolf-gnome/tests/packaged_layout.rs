@@ -780,14 +780,18 @@ fn the_packaged_wrapper_carries_every_variable_the_running_app_needs() {
     assert!(
         missing.is_empty(),
         "{TEST}: {} ({} bytes) names none of {missing:?}. Each absence has its own consequence \
-         and none of them is an error message the user could act on. Without WOLF_NVIM_BIN the \
-         app prints `failed to start core` and opens no window. Without WOLF_RG_BIN the project \
-         search returns an already-complete session with zero matches — silently. Without \
-         WOLF_NVIM_TREESITTER_DIR or WOLF_PARSERS_DIR the captive init.lua's treesitter gate is a \
-         strict no-op, so injected fenced-language highlighting disappears from the editor and the \
-         preview. Without WOLF_TERMINFO_DIR a terminal pane's shell gets xterm-256color and \
-         never the package's own xterm-ghostty entry. Without FONTCONFIG_FILE the bundled editor \
-         faces are unresolvable. \
+         and none of them is an error message the user could act on. Without WOLF_RG_BIN the \
+         project search returns an already-complete session with zero matches — silently, in \
+         every tab, since a tab's content searches run in the app. The next three consequences \
+         hold for a tab served inside the app, such as an empty tab or New Tab's; a folder tab's \
+         session server takes its own from beside `bin/wolf` \
+         (specs/sessions.md#finding-the-runtime). Without WOLF_NVIM_BIN the app prints `failed \
+         to start core` and opens no window. Without WOLF_NVIM_TREESITTER_DIR or \
+         WOLF_PARSERS_DIR the captive init.lua's treesitter gate is a strict no-op, so injected \
+         fenced-language highlighting disappears from the editor and the preview. Without \
+         WOLF_TERMINFO_DIR a terminal pane's shell gets xterm-256color and never the package's \
+         own xterm-ghostty entry. Without FONTCONFIG_FILE the bundled editor faces are \
+         unresolvable. \
          XDG_DATA_DIRS is `wrapGAppsHook4`'s own contribution from `buildInputs` — and the way it \
          supplies the GSettings schemas, which is why no GSETTINGS_SCHEMA_DIR appears in this \
          list — so its absence means the hook did not run at all rather than that a \

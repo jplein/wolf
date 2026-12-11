@@ -13,7 +13,6 @@
 use wolf_core::session::registry;
 use wolf_core::SessionId;
 use wolf_gnome::init_lua::INIT_LUA_ENV;
-use wolf_gnome::tab_core::IN_PROCESS_ENV;
 
 use super::open_folder::make_dir;
 use super::sessions::{wait_for_cage, EndServersOnDrop};
@@ -248,9 +247,8 @@ fn assert_legs(smoke: &str, dir: &Path) {
 
 /// **The session commands start, attach, describe and delete a session the app shows.**
 ///
-/// The app runs as `sessions.rs`'s smoke runs it: `WOLF_IN_PROCESS` removed, `WOLF_INIT_LUA`
-/// set to the checkout's `runtime/nvim/init.lua`, and a state directory in the cage's runtime
-/// directory. The scenario starts a session in `D` with `new-session`, opens a tab on it with
+/// The app runs as `sessions.rs`'s smoke runs it: `WOLF_INIT_LUA` set to the checkout's
+/// `runtime/nvim/init.lua`, and a state directory in the cage's runtime directory. The scenario starts a session in `D` with `new-session`, opens a tab on it with
 /// `new-tab --session`, reads it back through `get-session` and `get-tab`, both polled since the
 /// tab's attach and its post to the store follow the command's answer, deletes it unforced and
 /// then forced, polls `list-tabs` until the tab is gone, and opens a window on `D2` with
@@ -318,11 +316,10 @@ fn session_commands_attach_describe_and_delete_under_cage() {
     clear_evidence(&cwd_readback, SMOKE);
     clear_evidence(&cwd_tries, SMOKE);
 
-    let servers = EndServersOnDrop(state.clone());
+    let servers = EndServersOnDrop(vec![state.clone()]);
     let mut cage = cage_command(SC_SCENARIO, &cwd, &runtime_dir)
         // Chained after `cage_command`, so it replaces the helper's: see `SC_STATE_DIR_NAME`.
         .env("WOLF_STATE_DIR", &state)
-        .env_remove(IN_PROCESS_ENV)
         .env(INIT_LUA_ENV, &init_lua)
         .env("WOLF_BIN", bin)
         .env("WOLF_CMD", wolf)

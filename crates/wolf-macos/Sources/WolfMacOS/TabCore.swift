@@ -37,9 +37,8 @@ protocol TabCoreView: AnyObject {
 /// crash, a stall or a `:cd` reaches that tab alone (`specs/application-state.md#8-one-neovim-per-tab`).
 ///
 /// A folder tab in attach mode (`attachesSessions`) is a client of its session's server, and
-/// its teardown detaches, leaving the session running; an empty tab's core runs in a session
-/// server inside the app, and one started in process (`WOLF_IN_PROCESS`, or no bundled `wolf`)
-/// runs its core in the app. Either of those two ends with the tab. Main-thread-only (like
+/// its teardown detaches, leaving the session running; every other tab's core runs in a session
+/// server inside the app, which ends with the tab. Main-thread-only (like
 /// `WolfWindowController` / `WindowRegistry`).
 final class TabCore {
   /// Initial grid width in columns (the core's launch UI size).
@@ -69,7 +68,7 @@ final class TabCore {
   /// The core handle of this tab's captive Neovim.
   let handle: WolfCoreHandle
 
-  /// The core's wake-routing token (minted per `wolf_ffi_start`). The front-end
+  /// The core's wake-routing token (minted per handle). The front-end
   /// registers ONE process-global wake callback per channel, serving every tab's
   /// core, and looks this token up in `WindowRegistry` to reach this tab.
   let wakeToken: UInt64
@@ -92,7 +91,7 @@ final class TabCore {
   /// running: the tab closes unasked (`CloseTabSeam`).
   let detaches: Bool
 
-  /// The session the tab attached to, `""` for a core in process or in a server of the app's.
+  /// The session the tab attached to, `""` for a core in a server of the app's.
   let sessionId: String
 
   /// The last `setBackground` value, which a tab replacing this one on its session takes.
@@ -126,15 +125,10 @@ final class TabCore {
     self.terminalSessionId = handle.terminal_session_id().toString()
   }
 
-  /// Whether folder tabs attach to session servers rather than run their core in the app:
-  /// the bundle holds an executable `bin/wolf` and `WOLF_IN_PROCESS` is unset or empty. Read
-  /// once; an xctest bundle has no `bin/wolf`, so its tabs run in process.
-  static let attachesSessions: Bool = {
-    if let flag = ProcessInfo.processInfo.environment["WOLF_IN_PROCESS"], !flag.isEmpty {
-      return false
-    }
-    return wolfBinPath() != nil
-  }()
+  /// Whether folder tabs attach to session servers rather than run their core in a session
+  /// server inside the app: the bundle holds an executable `bin/wolf`. Read once; an xctest
+  /// bundle has none, so its tabs are served inside it.
+  static let attachesSessions: Bool = wolfBinPath() != nil
 
   /// The bundled `wolf` binary at `Contents/Resources/bin/wolf`, which session servers run, or
   /// `nil` when absent or not executable.
@@ -143,23 +137,6 @@ final class TabCore {
     let candidate = resourcePath + "/bin/wolf"
     guard FileManager.default.isExecutableFile(atPath: candidate) else { return nil }
     return candidate
-  }
-
-  /// Starts an empty tab's core at `cwd`: in a session server inside the app when `served`, so
-  /// it has a Neovim to take colours from and ends with the tab, else in process as `start`
-  /// does. `tabId` is as `start` takes it. `nil` when the core fails to start.
-  static func startEmpty(
-    cwd: String, tabId: String = "", served: Bool, coordinator: AppDelegate?
-  ) -> TabCore? {
-    guard served else { return start(launchCwd: cwd, tabId: tabId, coordinator: coordinator) }
-    setLaunchDefaults()
-    guard
-      let handle = wolf_ffi_start_served(
-        Self.initLuaPath(), cwd, Self.initialCols, Self.initialRows)
-    else {
-      return nil
-    }
-    return register(handle, launchCwd: cwd, tabId: tabId, coordinator: coordinator)
   }
 
   /// Attaches a tab to the running session `session` as tab `tabId`, `""` for a fresh ID. Its
@@ -183,15 +160,16 @@ final class TabCore {
     return tabCore
   }
 
-  /// Starts a FRESH captive Neovim at `launchCwd` and registers it in
-  /// `WindowRegistry` under its wake token. The ONLY caller of `wolf_ffi_start`.
-  /// `tabId` is a restored tab's saved ID, which the core keeps when it parses; `""` gives
-  /// a fresh one. Returns `nil` when the core fails to start (the caller then decides
-  /// whether to present a fatal alert).
+  /// Starts a FRESH captive Neovim at `launchCwd` in a session server inside the app, which
+  /// ends with the tab, and registers it in `WindowRegistry` under its wake token: an empty
+  /// tab's core, and a folder tab's in an app that does not attach sessions. The ONLY caller of
+  /// `wolf_ffi_start_served`. `tabId` is a restored tab's saved ID, which the core keeps when it
+  /// parses; `""` gives a fresh one. Returns `nil` when the core fails to start (the caller then
+  /// decides whether to present a fatal alert).
   static func start(launchCwd: String, tabId: String = "", coordinator: AppDelegate?) -> TabCore? {
     setLaunchDefaults()
     guard
-      let handle = wolf_ffi_start(
+      let handle = wolf_ffi_start_served(
         Self.initLuaPath(), launchCwd, Self.initialCols, Self.initialRows)
     else {
       return nil
@@ -200,7 +178,7 @@ final class TabCore {
   }
 
   /// Points wolf-core at the bundled Neovim, ripgrep and terminfo entry, each unless a developer
-  /// has already exported its variable, so the dev override wins. `wolf_ffi_start` and a
+  /// has already exported its variable, so the dev override wins. A server inside the app and a
   /// client's content search read them; a session server started from the app finds its own
   /// beside its binary, since the launch record is undone for it.
   private static func setLaunchDefaults() {

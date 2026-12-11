@@ -946,7 +946,7 @@ impl Coordinator {
     }
 
     /// Answers a `new-window` or `new-tab` whose tab `tab` opened in `window`, once the windows
-    /// are submitted, with the session the tab attached, `None` for a tab in process.
+    /// are submitted, with the session the tab attached, `None` for a tab served inside the app.
     fn answer_new(&self, taken: TakenCommand, window: wolf_core::WindowId, tab: &TabHandle) {
         self.commit_tree();
         taken.done(tab.session(), Some(window), Some(tab.wolf_tab_id()));

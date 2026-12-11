@@ -2,6 +2,7 @@
 //! colours as Lighthouse's, for the dark appearance and for the light one.
 
 use super::lighthouse::{rgb8, stage_init_lua, Background, Lighthouse};
+use super::sessions::{server_state_dir, wait_for_cage, EndServersOnDrop};
 use super::*;
 
 /// The `SHELL` a typed `:terminal` runs: `X` in SGR 30–37 and 90–97 on row 0, a space in SGR
@@ -52,9 +53,17 @@ const TC_PAINTED_LIGHT_NAME: &str = "wolf_gnome_tc_painted_light.txt";
 const TC_PNG_DARK_NAME: &str = "wolf_gnome_tc_dark.png";
 const TC_PNG_LIGHT_NAME: &str = "wolf_gnome_tc_light.png";
 
-/// The config and state directory suffixes of the two launches.
+/// The config directory suffixes of the two launches.
 const TC_DARK_SUFFIX: &str = "-tc-dark";
 const TC_LIGHT_SUFFIX: &str = "-tc-light";
+
+/// The state directories of the two launches, in the cage's runtime directory, since each
+/// launch's folder tab starts a session server ([`server_state_dir`]).
+const TC_STATE_DARK_NAME: &str = "tc_dark";
+const TC_STATE_LIGHT_NAME: &str = "tc_light";
+
+/// The file the scenario's `cleanup` creates as it exits, for [`wait_for_cage`].
+const TC_DONE_NAME: &str = "tc_done";
 
 /// The TERMINAL-COLOURS scenario: two launches in ONE `cage`, each with its own
 /// `WOLF_CONFIG_DIR`, whose `appearance` is `dark` then `light`, and its own
@@ -63,7 +72,8 @@ const TC_LIGHT_SUFFIX: &str = "-tc-light";
 /// for the script's marker, settles one publish and paint, and captures the output.
 ///
 /// A launch ends with a `kill`, not `:qa!`: the terminal pane has the keys, so a typed `:qa!`
-/// would reach the shell.
+/// would reach the shell. The session server each launch's folder tab started outlives it, and
+/// the test ends both once `cleanup` has created `$TC_DONE`.
 ///
 /// ## Exit codes
 ///
@@ -85,6 +95,7 @@ cleanup() {
         kill "$app_pid" 2>/dev/null
         wait "$app_pid" 2>/dev/null
     fi
+    : > "$TC_DONE"
 }
 trap cleanup EXIT INT TERM HUP
 
@@ -300,7 +311,10 @@ fn assert_launch(
 ///
 /// The checkout binary runs over a staged `init.lua` beside a copy of the vendored Lighthouse
 /// (`WOLF_INIT_LUA`), so `init.lua` activates the real colorscheme, and the front-end pushes
-/// each launch's configured appearance. The expected colours come from the pinned
+/// each launch's configured appearance. With `WOLF_INIT_LUA` set the app attaches its folder tab
+/// to a session server, which reads the same `init.lua`, so each launch's state directory is in
+/// the cage's runtime directory, and the test ends every server left once the scenario exits and
+/// before it waits for `cage` ([`wait_for_cage`]). The expected colours come from the pinned
 /// `lighthouse.lua` through [`Lighthouse::from_env`], read in this process.
 ///
 /// ## Assertions, per launch
@@ -357,8 +371,9 @@ fn terminal_pane_paints_lighthouses_ansi_colours_under_cage() {
         Background::Light.name(),
         None,
     );
-    let state_dark = smoke_state_dir_at(&cwd, TC_DARK_SUFFIX);
-    let state_light = smoke_state_dir_at(&cwd, TC_LIGHT_SUFFIX);
+    let state_dark = server_state_dir(SMOKE, &runtime_dir, TC_STATE_DARK_NAME);
+    let state_light = server_state_dir(SMOKE, &runtime_dir, TC_STATE_LIGHT_NAME);
+    let done = runtime_dir.join(TC_DONE_NAME);
 
     let theme_dark = runtime_dir.join(TC_THEME_DARK_NAME);
     let theme_light = runtime_dir.join(TC_THEME_LIGHT_NAME);
@@ -373,11 +388,13 @@ fn terminal_pane_paints_lighthouses_ansi_colours_under_cage() {
         &painted_light,
         &png_dark,
         &png_light,
+        &done,
     ] {
         clear_evidence(path, SMOKE);
     }
 
-    let status = cage_command(TC_SCENARIO, &cwd, &runtime_dir)
+    let servers = EndServersOnDrop(vec![state_dark.clone(), state_light.clone()]);
+    let mut cage = cage_command(TC_SCENARIO, &cwd, &runtime_dir)
         .env("WOLF_BIN", bin)
         .env("WOLF_INIT_LUA", &init_lua)
         .env("SHELL", &shell)
@@ -391,8 +408,10 @@ fn terminal_pane_paints_lighthouses_ansi_colours_under_cage() {
         .env("PAINTED_LIGHT", &painted_light)
         .env("PNG_DARK", &png_dark)
         .env("PNG_LIGHT", &png_light)
-        .status()
+        .env("TC_DONE", &done)
+        .spawn()
         .expect("failed to spawn `cage` for the headless terminal-colours scenario");
+    let status = wait_for_cage(SMOKE, &mut cage, &done, &servers);
 
     // --- Assertion 1 (precondition): the scenario ran to completion -----------
     assert!(

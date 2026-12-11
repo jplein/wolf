@@ -4,7 +4,7 @@ A session is everything a tab holds: one Neovim, its terminals, its pane layout 
 
 "Session" also names a terminal session and the snapshot-and-wake pattern elsewhere in this repository. Here it names the tab-level unit alone, and a core terminal is a terminal.
 
-The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; `Unattached`, a connection that attaches nothing, for the `wolf` command; and the client, `SessionClient`. Both `WolfCore` and `SessionClient` satisfy `CoreApi`, so a front-end drives a session the way it drives an in-process core.
+The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; `Unattached`, a connection that attaches nothing, for the `wolf` command; and the client, `SessionClient`. Both `WolfCore` and `SessionClient` satisfy `CoreApi`: a front-end drives a session through its client, and core's tests drive a `WolfCore` through the same calls.
 
 ## Why the editor goes through the server
 
@@ -105,7 +105,7 @@ The file and content searches, the recent files, folders and commands, and the p
 
 The client holds each wait it is handed under an id of its own and sends the id; the server holds a wait that ends by sending `wait_ended`, and that counts as connected while the client is attached. `save_tab_to` makes the server's core carry the given tab ID, and the client posts the session state's tab to its own store whenever it changes, under that ID, which it sets as the tab's `id`, since the server's core carries the ID of the client that set it last. It forgets the tab there on `shutdown`, `kill` and `detach`.
 
-`set_session_id` does nothing, and `session_id` answers the hello's `session`, since the client's terminals are its server's, which carry their session's ID.
+`set_session_id` does nothing, and `session_id` answers the hello's `session`, since the client's terminals are its server's, which carry their session's ID. A client that `start_in_process` started owns its server, so its `set_session_id` gives that server's core the ID, which its `session_id` then answers: the terminals of a tab whose server runs inside its application carry the session the tab is saved under ([cli-and-file-open.md §3](cli-and-file-open.md#wolf_session_id)).
 
 `SessionClient::end` sends `end` on the client's own connection and returns the server's `ended`, and `detach` closes the connection, which leaves the session running. `ended` reads whether the server sent `ended` with `ended` true, and `connected` whether the connection stands. `is_driver` reads the last `driver` the server sent, and `take_driver` sends `drive`.
 
@@ -154,7 +154,7 @@ A server sets its socket's modification time as each client attaches, and identi
 
 A server started by `wolf internal-server` keeps its session's saved tab in the `session_state` table of its machine's `wolf.sqlite` ([application-state.md §1](application-state.md#1-storage)), keyed by session ID, with the session's directory. Whenever its core's capture of the tab changes, it writes the row and its directory's project state in one transaction, keeping the frame that project state holds ([§4](application-state.md#4-saving)). Several servers and an application write one `wolf.sqlite` at once, as [§1](application-state.md#versioning-and-recovery) says.
 
-A server started under an ID with a row restores that row's tab as a front-end restores a saved one. The row is deleted when the session ends, by `end` or `kill`, so a row outlives only a server that died. A session with a row and no running server is a saved session, and so is the session of a tab a front-end runs in process, whose row its store writes. `session::list_sessions` lists every running session and every saved one, each with its directory and whether it runs.
+A server started under an ID with a row restores that row's tab as a front-end restores a saved one. The row is deleted when the session ends, by `end` or `kill`, so a row outlives only a server that died. A session with a row and no running server is a saved session, and so is the session of a tab whose server runs inside its application, whose row the application's store writes. `session::list_sessions` lists every running session and every saved one, each with its directory and whether it runs.
 
 ## Finding the runtime
 

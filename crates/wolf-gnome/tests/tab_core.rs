@@ -48,7 +48,7 @@ fn served(
         .expect("SessionServer::start failed (is WOLF_NVIM_BIN a valid nvim?)");
     let (a, a_waiter) = attach(&server);
     let session = attached.then(|| a.hello().session);
-    let core = TabCore::Session {
+    let core = TabCore {
         client: Box::new(a),
         session,
     };
@@ -176,9 +176,7 @@ fn a_session_ended_elsewhere_reads_ended_not_lost() {
         reply.ended,
         "premise: the witness's forced end must answer ended; it answered {reply:?}"
     );
-    let TabCore::Session { client, .. } = &core else {
-        panic!("premise: served(true) builds a session core");
-    };
+    let TabCore { client, .. } = &core;
     let closed = read_until(
         &a_waiter,
         || (client.ended(), client.connected()),

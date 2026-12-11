@@ -232,50 +232,25 @@ fn a_session_a_tab_shows_is_raised() {
     );
 }
 
-/// A row of [`tabs_attach_with_a_wolf_and_a_server_init_lua_unless_in_process`]: the case,
-/// `WOLF_IN_PROCESS`, whether a `wolf` is beside the app, `WOLF_INIT_LUA`, whether the installed
-/// `init.lua` exists, and whether tabs attach.
-type AttachRow<'a> = (&'a str, Option<&'a str>, bool, Option<&'a str>, bool, bool);
+/// A row of [`tabs_attach_with_a_wolf_and_a_server_init_lua`]: the case, whether a `wolf` is
+/// beside the app, `WOLF_INIT_LUA`, whether the installed `init.lua` exists, and whether tabs
+/// attach.
+type AttachRow<'a> = (&'a str, bool, Option<&'a str>, bool, bool);
 
 /// S1.
 #[test]
-fn tabs_attach_with_a_wolf_and_a_server_init_lua_unless_in_process() {
-    let rows: [AttachRow<'_>; 7] = [
-        (
-            "a package, its init.lua installed",
-            None,
-            true,
-            None,
-            true,
-            true,
-        ),
+fn tabs_attach_with_a_wolf_and_a_server_init_lua() {
+    let rows: [AttachRow<'_>; 5] = [
+        ("a package, its init.lua installed", true, None, true, true),
         (
             "a development run that exports WOLF_INIT_LUA",
-            None,
             true,
             Some("/x/init.lua"),
             false,
             true,
-        ),
-        (
-            "an empty WOLF_IN_PROCESS, which is unset",
-            Some(""),
-            true,
-            None,
-            true,
-            true,
-        ),
-        (
-            "WOLF_IN_PROCESS set, with everything else present",
-            Some("1"),
-            true,
-            Some("/x/init.lua"),
-            true,
-            false,
         ),
         (
             "no wolf beside the app",
-            None,
             false,
             Some("/x/init.lua"),
             true,
@@ -283,7 +258,6 @@ fn tabs_attach_with_a_wolf_and_a_server_init_lua_unless_in_process() {
         ),
         (
             "a development build, with neither init.lua",
-            None,
             true,
             None,
             false,
@@ -291,38 +265,36 @@ fn tabs_attach_with_a_wolf_and_a_server_init_lua_unless_in_process() {
         ),
         (
             "an empty WOLF_INIT_LUA and no installed init.lua",
-            None,
             true,
             Some(""),
             false,
             false,
         ),
     ];
-    for (case, in_process, wolf_beside, init_lua, installed, want) in rows {
+    for (case, wolf_beside, init_lua, installed, want) in rows {
         assert_eq!(
-            attaches_sessions(in_process, wolf_beside, init_lua, installed),
+            attaches_sessions(wolf_beside, init_lua, installed),
             want,
-            "{case} ({in_process:?}, {wolf_beside}, {init_lua:?}, {installed}) must {}attach \
-             tabs to session servers. Attaching with no wolf or no init.lua for a server fails \
-             every folder tab; staying in process where everything is present loses the session \
-             at quit",
+            "{case} ({wolf_beside}, {init_lua:?}, {installed}) must {}attach tabs to session \
+             servers. Attaching with no wolf or no init.lua for a server fails every folder tab; \
+             serving them inside the app where everything is present loses the session at quit",
             if want { "" } else { "not " }
         );
     }
 }
 
-/// S2.
+/// S2, IP4a, IP4b.
 #[test]
-fn a_tab_core_starts_served_in_process_or_attached() {
+fn a_tab_core_starts_served_or_attached() {
     let x = SessionId::random();
     // (case, attaches, empty, session, start)
     let rows: [(&str, bool, bool, TabSession, CoreStart); 6] = [
         (
-            "an empty tab of an app in process",
+            "an empty tab of an app that does not attach",
             false,
             true,
             TabSession::OfDirectory,
-            CoreStart::InProcess,
+            CoreStart::Served,
         ),
         (
             "an empty tab of an app that attaches, even one naming a session",
@@ -332,11 +304,11 @@ fn a_tab_core_starts_served_in_process_or_attached() {
             CoreStart::Served,
         ),
         (
-            "a folder tab of an app in process",
+            "a folder tab of an app that does not attach",
             false,
             false,
             TabSession::OfDirectory,
-            CoreStart::InProcess,
+            CoreStart::Served,
         ),
         (
             "a folder tab of an app that attaches",
@@ -346,7 +318,7 @@ fn a_tab_core_starts_served_in_process_or_attached() {
             CoreStart::Attach(TabSession::OfDirectory),
         ),
         (
-            "a folder tab naming a running session, in an app in process",
+            "a folder tab naming a running session, in an app that does not attach",
             false,
             false,
             TabSession::Running(x),
@@ -365,9 +337,9 @@ fn a_tab_core_starts_served_in_process_or_attached() {
             core_start(attaches, empty, session),
             want,
             "{case} (attaches {attaches}, empty {empty}, {session:?}) must start {want:?}. \
-             InProcess for an empty tab that attaches leaves it no server; Attach for an empty \
-             tab gives it a folder's session; InProcess for a named session ignores the picker's \
-             choice"
+             Attach for an empty tab gives it a folder's session; Attach(OfDirectory) in an app \
+             that does not attach starts a server process it cannot start; Served for a named \
+             session ignores the picker's choice"
         );
     }
 }
@@ -548,7 +520,7 @@ fn a_launch_names_a_references_session_only_when_tabs_attach() {
             launch_session(attaches, reference),
             want,
             "a launch (attaches {attaches}, reference {reference:?}) must name {want:?}. Start in \
-             an app in process attaches a tab WOLF_IN_PROCESS keeps in the app; OfDirectory for a \
+             an app that does not attach attaches a tab served inside the app; OfDirectory for a \
              reference that names a session attaches to another session of its directory"
         );
     }

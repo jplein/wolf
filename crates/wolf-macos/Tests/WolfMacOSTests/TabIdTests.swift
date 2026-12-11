@@ -77,7 +77,7 @@ final class TabIdTests: XCTestCase {
     }
     XCTAssertNotEqual(
       a.terminalSessionId, b.terminalSessionId,
-      "two tabs in process must carry distinct session IDs; one ID means the cores share it")
+      "two tabs must carry distinct session IDs; one ID means the cores share it")
 
     for (name, core, other) in [("a", a, b), ("b", b, a)] {
       guard let printed = printedSessionId(core) else { continue }

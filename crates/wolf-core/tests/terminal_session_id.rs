@@ -1,8 +1,9 @@
 //! Integration tests of `WOLF_SESSION_ID` in a terminal's environment, from
 //! `specs/cli-and-file-open.md` §3 and `specs/terminal-panes.md`, "Terminal sessions": a core
 //! given a session ID by `set_session_id` passes it to every terminal it starts, pane and drawer
-//! alike, and across a Neovim restart; a core with none removes the variable; and a session
-//! server gives its core its session's ID, which a client's own `set_session_id` does not change.
+//! alike, and across a Neovim restart; a core with none removes the variable; a session server
+//! gives its core its session's ID, which the `set_session_id` of a client of a server it does not
+//! own does not change; and a client that owns its server gives that server's core the ID.
 //! A real `/bin/sh` runs in a real pty beside a real, hermetic Neovim, and the shell itself prints
 //! what it sees.
 //!
@@ -22,10 +23,13 @@ use std::sync::Once;
 use std::time::Duration;
 
 use common::{
-    ex_command, frame_text, fresh_cwd, open_session, pin_default_shell, poll_until, run_line,
-    settle_for, sh_script, start_core_at, start_served_at, wait_for_text, FlushWaiter,
+    config_in, ex_command, frame_text, fresh_cwd, open_session, pin_default_shell, poll_until,
+    run_line, serve, settle_for, sh_script, start_core_at, start_served_at, wait_for_text,
+    FlushWaiter, DEFAULT_COLS, DEFAULT_ROWS,
 };
-use wolf_core::{CoreApi, Liveness, SessionId, TerminalId, TerminalTarget, WolfCore};
+use wolf_core::{
+    CoreApi, Liveness, ServerOptions, SessionId, TerminalId, TerminalTarget, WolfCore,
+};
 
 /// A `WOLF_SESSION_ID` the app inherited: a well-formed UUID no core is given, so a shell showing
 /// it inherited the test's value.
@@ -181,14 +185,19 @@ fn the_session_id_survives_a_neovim_restart() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// SX2. A served session's terminals carry the session's own ID: the client reports it as its
-/// `session_id`, and its `set_session_id` changes nothing, since its terminals are its server's.
+/// SX2. The terminals of a client of a server it does not own carry the session's own ID: the
+/// client reports it as its `session_id`, and its `set_session_id` changes nothing, since its
+/// terminals are its server's.
 #[test]
 fn a_served_sessions_terminals_carry_its_session_id() {
     set_decoy();
     pin_default_shell();
     let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
-    let (client, waiter) = start_served_at(cwd);
+    let served = serve(
+        config_in(cwd, DEFAULT_COLS, DEFAULT_ROWS),
+        ServerOptions::default(),
+    );
+    let (client, waiter) = (&served.client, &served.waiter);
     let session = client.hello().session;
     assert_eq!(
         client.session_id(),
@@ -200,6 +209,36 @@ fn a_served_sessions_terminals_carry_its_session_id() {
     let other = SessionId::random();
     client.set_session_id(other);
     let id = open_session(
+        client,
+        TerminalTarget::Window(0),
+        sh_script(PRINT_SESSION_ID),
+    );
+    assert_session_id(
+        client,
+        waiter,
+        id,
+        &session.to_string(),
+        &format!(
+            "a terminal of a session whose client, not the server's owner, was given {other}, \
+             which must change nothing,"
+        ),
+    );
+    served.end();
+}
+
+/// IP1a, IP1b. A client that owns its server, as an application's tab served inside it does, gives that
+/// server's core the ID its `set_session_id` names: a terminal opened after the call carries it,
+/// and the client reports it as its `session_id`.
+#[test]
+fn an_owned_servers_terminals_carry_the_id_its_client_gives() {
+    set_decoy();
+    pin_default_shell();
+    let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
+    let (client, waiter) = start_served_at(cwd);
+    let own = client.hello().session;
+    let other = SessionId::random();
+    client.set_session_id(other);
+    let id = open_session(
         &client,
         TerminalTarget::Window(0),
         sh_script(PRINT_SESSION_ID),
@@ -208,11 +247,18 @@ fn a_served_sessions_terminals_carry_its_session_id() {
         &client,
         &waiter,
         id,
-        &session.to_string(),
+        &other.to_string(),
         &format!(
-            "a terminal of a served session, whose client was given {other}, which must change \
-             nothing,"
+            "a terminal of a server whose owning client was given {other} (the server's own \
+             session is {own}, so sid=[{own}] means the ID never reached the server's core)"
         ),
+    );
+    assert_eq!(
+        client.session_id(),
+        Some(other),
+        "the owning client's session_id must be {other}, the ID it gave its server's core; \
+         Some({own}) is the server's own session, which its terminals no longer carry, and None \
+         means it reports no ID at all"
     );
     client.shutdown().expect("shutdown should be Ok");
 }

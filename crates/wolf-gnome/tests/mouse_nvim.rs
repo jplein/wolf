@@ -1,4 +1,4 @@
-//! End-to-end: the pure `wolf-gnome` mouse/scroll seams -> a real `WolfCore` ->
+//! End-to-end: the pure `wolf-gnome` mouse/scroll seams -> a real session server's core ->
 //! a real, hermetic Neovim -> the snapshot. No mocks (per project policy).
 //!
 //! What the GTK glue would do inside a `gtk::GestureDrag` / `EventControllerScroll`
@@ -6,7 +6,7 @@
 //! grid cell with [`wolf_gnome::cell_at`], encode the button + modifiers with
 //! `wolf_gnome::mouse::mouse_input`, accumulate a scroll delta with
 //! `wolf_gnome::mouse::{scroll_threshold, ScrollAccumulator, scroll_steps}`, and
-//! push the results through `WolfCore::send_mouse` / `send_scroll`.
+//! push the results through `CoreApi::send_mouse` / `send_scroll`, as an app's tab does.
 //!
 //! ## Why this file exists
 //!
@@ -19,7 +19,7 @@
 //!
 //! The split of responsibility is the point, and neither half duplicates the
 //! other. **This file covers the pure SEAMS** — `cell_at`, `mouse_input`, the
-//! accumulator, `send_mouse` / `send_scroll` — driven into a real `WolfCore` and a
+//! accumulator, `send_mouse` / `send_scroll` — driven into a real core and a
 //! real Neovim with no GTK controller anywhere in the picture, which is what makes
 //! it fast, deterministic, font-free and able to assert the exact landed cell, the
 //! out-of-bounds clamp, visual mode, and strictly-monotonic `win_viewport.topline`.
@@ -69,7 +69,8 @@ use std::time::{Duration, Instant};
 use gdk::ModifierType;
 
 use wolf_core::{
-    InputEvent, Key, KeyEvent, MouseAction, MouseEvent, ScrollDirection, ScrollEvent, WolfCore,
+    ClientOptions, CoreApi, InputEvent, Key, KeyEvent, MouseAction, MouseEvent, ScrollDirection,
+    ScrollEvent, SessionClient,
 };
 use wolf_gnome::cell_at;
 use wolf_gnome::mouse::{mouse_input, scroll_steps, scroll_threshold, ScrollAccumulator};
@@ -163,7 +164,7 @@ fn enter_key() -> InputEvent {
 
 /// Types `cmd` one character at a time and presses Enter. `cmd` must include the
 /// leading `:` (itself just a printable char).
-fn send_ex_command(core: &WolfCore, cmd: &str) {
+fn send_ex_command(core: &SessionClient, cmd: &str) {
     for c in cmd.chars() {
         core.send_input(char_key(c));
     }
@@ -187,7 +188,7 @@ fn poll_until(mut cond: impl FnMut() -> bool) -> bool {
 }
 
 /// The first live editor WINDOW grid (`>= 2`, not hidden), or `None`.
-fn live_window_grid(core: &WolfCore) -> Option<u64> {
+fn live_window_grid(core: &SessionClient) -> Option<u64> {
     let snap = core.read_snapshot();
     snap.windows
         .values()
@@ -197,7 +198,7 @@ fn live_window_grid(core: &WolfCore) -> Option<u64> {
 
 /// The LIVE `(cols, rows)` of `grid`, converted exactly as the GTK glue converts
 /// them (`u16::try_from(..).unwrap_or(u16::MAX)`, never a cast).
-fn grid_dims(core: &WolfCore, grid: u64) -> Option<(u16, u16)> {
+fn grid_dims(core: &SessionClient, grid: u64) -> Option<(u16, u16)> {
     let snap = core.read_snapshot();
     let g = snap.grid(grid)?;
     Some((
@@ -208,7 +209,7 @@ fn grid_dims(core: &WolfCore, grid: u64) -> Option<(u16, u16)> {
 
 /// The cursor's grid-local `(row, col)`, but only when the cursor currently lives
 /// on `grid` (under `ext_multigrid` `grid_cursor_goto` carries its own grid id).
-fn cursor_cell(core: &WolfCore, grid: u64) -> Option<(u32, u32)> {
+fn cursor_cell(core: &SessionClient, grid: u64) -> Option<(u32, u32)> {
     let snap = core.read_snapshot();
     if snap.cursor.grid != grid {
         return None;
@@ -220,7 +221,7 @@ fn cursor_cell(core: &WolfCore, grid: u64) -> Option<(u32, u32)> {
 }
 
 /// The lowercased name of the `ModeInfo` the cursor's `mode_idx` selects.
-fn mode_name(core: &WolfCore) -> Option<String> {
+fn mode_name(core: &SessionClient) -> Option<String> {
     let snap = core.read_snapshot();
     snap.mode_infos
         .get(snap.cursor.mode_idx)
@@ -228,13 +229,13 @@ fn mode_name(core: &WolfCore) -> Option<String> {
 }
 
 /// The viewport topline of `grid` (0-based buffer line index).
-fn topline(core: &WolfCore, grid: u64) -> Option<u64> {
+fn topline(core: &SessionClient, grid: u64) -> Option<u64> {
     let snap = core.read_snapshot();
     snap.windows.get(&grid).map(|w| w.viewport.topline)
 }
 
 /// The buffer line count reported for `grid`.
-fn linecount(core: &WolfCore, grid: u64) -> Option<u64> {
+fn linecount(core: &SessionClient, grid: u64) -> Option<u64> {
     let snap = core.read_snapshot();
     snap.windows.get(&grid).map(|w| w.viewport.linecount)
 }
@@ -244,13 +245,13 @@ fn linecount(core: &WolfCore, grid: u64) -> Option<u64> {
 /// the view at line 1.
 ///
 /// Returns the core, its flush waiter, and the window grid id.
-fn start_with_filled_buffer() -> (WolfCore, FlushWaiter, u64) {
+fn start_with_filled_buffer() -> (SessionClient, FlushWaiter, u64) {
     // Fail loud if the real nvim binary is not configured — never skip.
     common::require_nvim_bin();
 
     let (wake, waiter) = wake_channel();
-    let core = WolfCore::start(config(COLS, ROWS), wake)
-        .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
+    let core = SessionClient::start_in_process(config(COLS, ROWS), wake, ClientOptions::default())
+        .expect("SessionClient::start_in_process failed (is WOLF_NVIM_BIN a valid nvim?)");
     waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
 
     let found_grid = poll_until(|| live_window_grid(&core).is_some());

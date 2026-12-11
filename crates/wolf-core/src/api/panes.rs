@@ -84,7 +84,8 @@ impl WolfCore {
     /// [`sync_panes`](Self::sync_panes) with exactly one pane bound, replacing an earlier request.
     /// The layout's `restore` phase says where it stands.
     ///
-    /// The restored leaves start with the views `content` saved, once the rebuild is done.
+    /// The restored leaves start with the views `content` saved, once the rebuild is done. It
+    /// fires the wake, so the sync that rebuilds comes even when Neovim has nothing to flush.
     pub fn restore_panes(&self, content: &TabContent) {
         {
             let mut model = self.pane_model.borrow_mut();
@@ -94,6 +95,7 @@ impl WolfCore {
         self.note_restored_root(app_state::restored_tab(content).root);
         self.publish_panes();
         self.save_tab();
+        (self.wake)();
     }
 
     /// Opens `path`, at `(line, col)` when `at` is given, in the pane

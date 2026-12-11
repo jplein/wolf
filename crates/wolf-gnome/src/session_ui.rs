@@ -56,10 +56,8 @@ pub enum TabSession {
 /// How a tab's core starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoreStart {
-    /// A `WolfCore` in the app, which ends with the tab.
-    InProcess,
     /// A session server inside the app, which ends with the tab: an empty tab's, so it has a
-    /// Neovim to take its colours from.
+    /// Neovim to take its colours from, and a folder tab's when the app cannot start a server.
     Served,
     /// A client of a session server, which outlives the tab.
     Attach(TabSession),
@@ -115,44 +113,38 @@ pub enum PickerActivation<T> {
     Open(SessionListing),
 }
 
-/// Whether the app attaches its folder tabs to session servers: `in_process`, the value of
-/// `WOLF_IN_PROCESS`, is unset or empty, an executable `wolf` sits beside the app's executable,
-/// `wolf_beside`, and that `wolf` would find a captive `init.lua` for a server: `init_lua`, the
-/// value of `WOLF_INIT_LUA`, set and not empty, or the installed one, `installed_init_lua`. A
-/// development build has neither, so it runs its tabs in process.
+/// Whether the app can start session servers for its folder tabs: an executable `wolf` sits
+/// beside the app's executable, `wolf_beside`, and that `wolf` would find a captive `init.lua`
+/// for a server: `init_lua`, the value of `WOLF_INIT_LUA`, set and not empty, or the installed
+/// one, `installed_init_lua`. A development build has no installed `init.lua`, so unless
+/// `WOLF_INIT_LUA` names one it serves its folder tabs inside the app.
 #[must_use]
 pub fn attaches_sessions(
-    in_process: Option<&str>,
     wolf_beside: bool,
     init_lua: Option<&str>,
     installed_init_lua: bool,
 ) -> bool {
-    let in_process = in_process.is_some_and(|value| !value.is_empty());
     let server_init = init_lua.is_some_and(|value| !value.is_empty()) || installed_init_lua;
-    !in_process && wolf_beside && server_init
+    wolf_beside && server_init
 }
 
-/// How a tab's core starts. An `empty` tab's runs in a server inside the app when the app
-/// `attaches` sessions, else in process. A folder tab's attaches to the session it names, and to
-/// its directory's only when the app attaches sessions, else it runs in process.
+/// How a tab's core starts. An `empty` tab's runs in a server inside the app. A folder tab's
+/// attaches to the session it names, and to its directory's only when the app `attaches`
+/// sessions, else it too runs in a server inside the app.
 #[must_use]
 pub fn core_start(attaches: bool, empty: bool, session: TabSession) -> CoreStart {
     if empty {
-        return if attaches {
-            CoreStart::Served
-        } else {
-            CoreStart::InProcess
-        };
+        return CoreStart::Served;
     }
     match session {
-        TabSession::OfDirectory if !attaches => CoreStart::InProcess,
+        TabSession::OfDirectory if !attaches => CoreStart::Served,
         session => CoreStart::Attach(session),
     }
 }
 
 /// The session a launch attaches a restored folder tab to: its reference's, started under its ID
 /// when no server runs it, when the app `attaches` sessions and the reference names one; else its
-/// directory's, which a tab whose core runs in process never asks for.
+/// directory's, which a tab served inside the app never asks for.
 #[must_use]
 pub fn launch_session(attaches: bool, reference: Option<SessionId>) -> TabSession {
     match reference.filter(|_| attaches) {

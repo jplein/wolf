@@ -377,8 +377,8 @@ impl AppStateStore {
     }
 
     /// The session tab `id` names, as [`tab_session`](Self::tab_session) reads it, minting and
-    /// recording one when it has none: the ID a core in process gives its terminals
-    /// (`specs/cli-and-file-open.md#wolf_session_id`).
+    /// recording one when it has none: the ID a tab whose server runs inside its application gives
+    /// its terminals (`specs/cli-and-file-open.md#wolf_session_id`).
     #[must_use]
     pub fn session_of(&self, id: TabId) -> SessionId {
         *self

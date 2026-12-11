@@ -27,7 +27,7 @@ The rule is checked rather than assumed, by the `wolf-core-deps` gate of [`gates
 
 Both front-ends do the same four things: paint the render state core produces, provide native chrome and dialogs, translate OS input into core's abstract input events, and bridge their native event loop to core's async runtime. They differ in how they reach core — see decision 1 — and in what they have built, which each crate's README states.
 
-Core runs in process, as a `WolfCore` beside a front-end, or behind a session server, which owns the `WolfCore` and serves it to a `SessionClient` in the front-end's process. Both satisfy `CoreApi`, so a front-end drives either alike. [Sessions](sessions.md) specifies the server and the protocol.
+A front-end reaches core only through a session server, which owns a `WolfCore` and serves it to a `SessionClient` in the front-end's process: a folder tab's session's own server process, or a server inside the application for an empty tab, and for a folder tab when the application cannot start a server process ([application-state.md §8](application-state.md#8-one-neovim-per-tab)). `WolfCore` satisfies `CoreApi` as the client does, so core's own tests drive a `WolfCore` through the calls a front-end makes on its client. [Sessions](sessions.md) specifies the server and the protocol.
 
 `wolf-gnome` has no Bazel target at all. That absence is deliberate and load-bearing: it is what keeps the GTK stack out of `wolf-core`'s Bazel dependency graph, so the guiding principle holds under the macOS build as well as under `cargo tree`.
 

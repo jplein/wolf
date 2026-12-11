@@ -11,12 +11,12 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use wolf_core::{InputEvent, Key, KeyEvent, Liveness, WolfCore, AUTO_RESTART_LIMIT};
+use wolf_core::{CoreApi, InputEvent, Key, KeyEvent, Liveness, SessionClient, AUTO_RESTART_LIMIT};
 use wolf_gnome::liveness_ui::{
     liveness_ui_of, overlay_message, LivenessUi, OverlayMode, CRASHED_FAILED_MESSAGE,
 };
 
-use common::{start_core_sized, FlushWaiter, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT};
+use common::{start_served_sized, FlushWaiter, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT};
 
 /// The `:lua` line that SIGKILLs the Neovim that runs it: a crash, which leaves the core `Dead`.
 const SELF_KILL: &str = "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)";
@@ -25,7 +25,7 @@ const SELF_KILL: &str = "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)";
 const POLL: Duration = Duration::from_millis(50);
 
 /// One unmodified key press of `key`.
-fn press(core: &WolfCore, key: Key) {
+fn press(core: &SessionClient, key: Key) {
     core.send_input(InputEvent::Key(KeyEvent {
         key,
         ctrl: false,
@@ -36,7 +36,7 @@ fn press(core: &WolfCore, key: Key) {
 }
 
 /// Types [`SELF_KILL`] as an Ex command, so the core's Neovim dies inside its own `:lua` line.
-fn crash_own_nvim(core: &WolfCore) {
+fn crash_own_nvim(core: &SessionClient) {
     press(core, Key::Char(':'));
     for c in SELF_KILL.chars() {
         press(core, Key::Char(c));
@@ -45,7 +45,7 @@ fn crash_own_nvim(core: &WolfCore) {
 }
 
 /// Polls until `core` reports `Dead`, panicking naming `what` killed it after [`FLUSH_TIMEOUT`].
-fn wait_until_dead(core: &WolfCore, waiter: &FlushWaiter, what: &str) {
+fn wait_until_dead(core: &SessionClient, waiter: &FlushWaiter, what: &str) {
     let deadline = Instant::now() + FLUSH_TIMEOUT;
     loop {
         let liveness = core.liveness();
@@ -65,7 +65,7 @@ fn wait_until_dead(core: &WolfCore, waiter: &FlushWaiter, what: &str) {
 /// G1.
 #[test]
 fn a_refused_restart_leaves_the_stopped_state() {
-    let (core, waiter) = start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    let (core, waiter) = start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
 
     let mut restarts = 0;
     let mut last = None;

@@ -57,7 +57,7 @@ Every tab has an ID, a random version-4 `uuid`, which the window state saves wit
 
 ### `WOLF_SESSION_ID`
 
-Every terminal carries in `WOLF_SESSION_ID` the ID of the session it runs in, its tab's terminal panes and drawer alike, since a shell outlives the tab that started it and a session can show in several tabs or none. A session's server gives its session's ID, and a core that runs in the application gives the ID of the session its tab is saved under ([application-state.md §2](application-state.md#2-the-state-model)), which a crash restart of its Neovim keeps. The variable is removed for a core given none, so a value the app inherited never reaches a shell.
+Every terminal carries in `WOLF_SESSION_ID` the ID of the session it runs in, its tab's terminal panes and drawer alike, since a shell outlives the tab that started it and a session can show in several tabs or none. A session's server process gives its session's ID, and a session server inside the application gives the ID of the session its tab is saved under ([application-state.md §2](application-state.md#2-the-state-model)), which a crash restart of its Neovim keeps. The variable is removed for a core given none, so a value the app inherited never reaches a shell.
 
 A tab shows the session its terminals carry the ID of. The application handles a request whose `WOLF_SESSION_ID` names no session a live tab shows as if the variable were unset. That covers an ended session, one whose tabs have closed, and a process that inherited the variable and outlived its terminal, such as a tmux server.
 

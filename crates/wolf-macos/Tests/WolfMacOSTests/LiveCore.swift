@@ -184,9 +184,9 @@ final class LiveCore {
       XCTFail("LiveCore: could not create the cwd \(cwd): \(error)", file: file, line: line)
       return nil
     }
-    guard let handle = wolf_ffi_start(initLua, cwd, 80, 24) else {
+    guard let handle = wolf_ffi_start_served(initLua, cwd, 80, 24) else {
       XCTFail(
-        "LiveCore: wolf_ffi_start returned nil for the staged Neovim at"
+        "LiveCore: wolf_ffi_start_served returned nil for the staged Neovim at"
           + " \(ProcessInfo.processInfo.environment["WOLF_NVIM_BIN"] ?? "?")",
         file: file, line: line)
       return nil

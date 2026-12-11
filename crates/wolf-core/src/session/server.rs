@@ -136,6 +136,19 @@ impl SessionServer {
         self.shared.session
     }
 
+    /// Gives each terminal the server's core starts after the call `id` as its `WOLF_SESSION_ID`,
+    /// in place of the session's own: a client that owns the server gives it the session its tab
+    /// is saved under (`specs/sessions.md#the-client`).
+    pub(crate) fn set_terminal_session(&self, id: SessionId) {
+        self.shared.terminals.set_session_id(id);
+    }
+
+    /// The ID the terminals of the server's core carry: the session's own until
+    /// [`set_terminal_session`](Self::set_terminal_session) gives another.
+    pub(crate) fn terminal_session(&self) -> Option<SessionId> {
+        self.shared.terminals.session_id()
+    }
+
     /// Waits until the session ends, and returns whether the server's thread ended without a
     /// panic escaping it.
     pub fn join(mut self) -> bool {

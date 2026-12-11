@@ -1,5 +1,5 @@
-//! One tab's core: a `WolfCore` in the app, or a session server's client
-//! (`specs/application-state.md#8-one-neovim-per-tab`), and the start of one as
+//! One tab's core: the client of a session server, inside the app or the session's own server
+//! process (`specs/application-state.md#8-one-neovim-per-tab`), and the start of one as
 //! [`session_ui::core_start`] decides it. [`TabCore`] derefs to [`CoreApi`], so every widget
 //! drives either alike.
 //!
@@ -15,31 +15,21 @@ use wolf_core::session::protocol::EndReply;
 use wolf_core::session::registry;
 use wolf_core::{
     ClientOptions, CoreApi, CoreConfig, CoreError, SessionClient, SessionId, TabId, WakeFn,
-    WolfCore,
 };
 
 use crate::init_lua::{INIT_LUA_ENV, INSTALLED_INIT_LUA_RELATIVE};
 use crate::session_ui::{self, CoreStart, TabSession};
 
-/// The variable that, set and not empty, runs every tab's core in process
-/// (`specs/application-state.md#8-one-neovim-per-tab`).
-pub const IN_PROCESS_ENV: &str = "WOLF_IN_PROCESS";
-
 /// The file name of the `wolf` binary that starts session servers, beside the app's executable.
 const WOLF_BIN: &str = "wolf";
 
-/// One tab's core.
-pub enum TabCore {
-    /// A `WolfCore` in the app, which ends with the tab.
-    Local(Box<WolfCore>),
-    /// A session server's client.
-    Session {
-        /// The client.
-        client: Box<SessionClient>,
-        /// The session attached to, whose server outlives the tab; `None` for a server inside the
-        /// app, which ends with the tab.
-        session: Option<SessionId>,
-    },
+/// One tab's core: a session server's client.
+pub struct TabCore {
+    /// The client.
+    pub client: Box<SessionClient>,
+    /// The session attached to, whose server outlives the tab; `None` for a server inside the app,
+    /// which ends with the tab.
+    pub session: Option<SessionId>,
 }
 
 /// A tab's core as [`start`] started it.
@@ -55,27 +45,15 @@ impl Deref for TabCore {
     type Target = dyn CoreApi;
 
     fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Local(core) => &**core,
-            Self::Session { client, .. } => &**client,
-        }
-    }
-}
-
-impl From<WolfCore> for TabCore {
-    fn from(core: WolfCore) -> Self {
-        Self::Local(Box::new(core))
+        &*self.client
     }
 }
 
 impl TabCore {
-    /// The session the tab attached to; `None` for a core in process or in a server of the app's.
+    /// The session the tab attached to; `None` for a core in a server of the app's.
     #[must_use]
     pub fn session(&self) -> Option<SessionId> {
-        match self {
-            Self::Session { session, .. } => *session,
-            Self::Local(_) => None,
-        }
+        self.session
     }
 
     /// Whether closing the tab detaches from a session that goes on, so it loses nothing and asks
@@ -86,53 +64,36 @@ impl TabCore {
     }
 
     /// Whether the server said the session ended, by this client's end or another's, a kill or a
-    /// quit in its Neovim; `false` for a core in process.
+    /// quit in its Neovim.
     #[must_use]
     pub fn ended(&self) -> bool {
-        match self {
-            Self::Session { client, .. } => client.ended(),
-            Self::Local(_) => false,
-        }
+        self.client.ended()
     }
 
-    /// Whether the connection to the session's server was lost while the session had not ended;
-    /// `false` for a core in process.
+    /// Whether the connection to the session's server was lost while the session had not ended.
     #[must_use]
     pub fn connection_lost(&self) -> bool {
-        match self {
-            Self::Session { client, .. } => !client.connected() && !client.ended(),
-            Self::Local(_) => false,
-        }
+        !self.client.connected() && !self.client.ended()
     }
 
-    /// Whether the client drives its session (`specs/sessions.md#the-driver`); `true` for a core
-    /// in process.
+    /// Whether the client drives its session (`specs/sessions.md#the-driver`).
     #[must_use]
     pub fn is_driver(&self) -> bool {
-        match self {
-            Self::Session { client, .. } => client.is_driver(),
-            Self::Local(_) => true,
-        }
+        self.client.is_driver()
     }
 
-    /// Makes the client its session's driver once the server takes it, which fires a wake; nothing
-    /// for a core in process.
+    /// Makes the client its session's driver once the server takes it, which fires a wake.
     pub fn take_driver(&self) {
-        if let Self::Session { client, .. } = self {
-            client.take_driver();
-        }
+        self.client.take_driver();
     }
 
     /// Ends the session through the client's own connection
     /// (`specs/application-state.md#ending-a-session`), refused unless `force` while Neovim waits
     /// on the user, a buffer is unsaved or a terminal runs a program. The default reply, not ended
-    /// and with no reason, for a core in process and when no answer came, logged.
+    /// and with no reason, when no answer came, logged.
     #[must_use]
     pub fn end(&self, force: bool) -> EndReply {
-        let Self::Session { client, .. } = self else {
-            return EndReply::default();
-        };
-        client.end(force).unwrap_or_else(|err| {
+        self.client.end(force).unwrap_or_else(|err| {
             stderr_line!("wolf-gnome: ending the session got no answer: {err}");
             EndReply::default()
         })
@@ -142,15 +103,11 @@ impl TabCore {
     /// `unchecked`; otherwise kills its Neovim when `unchecked`, so its swap files survive, and
     /// shuts it down when not.
     pub fn close(self, unchecked: bool) {
-        match self {
-            Self::Session {
-                client,
-                session: Some(_),
-            } => (*client).detach(),
-            Self::Session { client, .. } if unchecked => (*client).kill(),
-            Self::Session { client, .. } => log_shutdown((*client).shutdown()),
-            Self::Local(core) if unchecked => (*core).kill(),
-            Self::Local(core) => log_shutdown((*core).shutdown()),
+        let Self { client, session } = self;
+        match session {
+            Some(_) => (*client).detach(),
+            None if unchecked => (*client).kill(),
+            None => log_shutdown((*client).shutdown()),
         }
     }
 }
@@ -169,15 +126,9 @@ fn log_shutdown(result: Result<(), CoreError>) {
 pub fn attaches_sessions() -> bool {
     static ATTACHES: OnceLock<bool> = OnceLock::new();
     *ATTACHES.get_or_init(|| {
-        let in_process = std::env::var(IN_PROCESS_ENV).ok();
         let init_lua = std::env::var(INIT_LUA_ENV).ok();
         let installed = exe_dir().is_some_and(|dir| dir.join(INSTALLED_INIT_LUA_RELATIVE).exists());
-        session_ui::attaches_sessions(
-            in_process.as_deref(),
-            wolf_beside().is_some(),
-            init_lua.as_deref(),
-            installed,
-        )
+        session_ui::attaches_sessions(wolf_beside().is_some(), init_lua.as_deref(), installed)
     })
 }
 
@@ -204,15 +155,9 @@ pub fn wolf_beside() -> Option<PathBuf> {
 /// Why no core started, as the refusal shows it.
 pub fn start(how: CoreStart, cfg: CoreConfig, wake: WakeFn, tab: TabId) -> Result<Started, String> {
     match how {
-        CoreStart::InProcess => WolfCore::start(cfg, wake)
-            .map(|core| Started {
-                core: core.into(),
-                restored: false,
-            })
-            .map_err(|err| format!("failed to start core: {err}")),
         CoreStart::Served => SessionClient::start_in_process(cfg, wake, ClientOptions::default())
             .map(|client| Started {
-                core: TabCore::Session {
+                core: TabCore {
                     client: Box::new(client),
                     session: None,
                 },
@@ -248,7 +193,7 @@ fn attach(session: TabSession, dir: &Path, wake: WakeFn, tab: TabId) -> Result<S
     };
     let client = SessionClient::connect(stream, wake, opts).map_err(|err| err.to_string())?;
     Ok(Started {
-        core: TabCore::Session {
+        core: TabCore {
             client: Box::new(client),
             session: Some(id),
         },

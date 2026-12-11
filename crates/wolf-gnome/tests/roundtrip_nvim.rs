@@ -1,4 +1,4 @@
-//! End-to-end round-trip: real `gdk_key` translation -> `WolfCore` -> real Neovim
+//! End-to-end round-trip: real `gdk_key` translation -> a session server's core -> real Neovim
 //! -> snapshot. No mocks (per project policy). Requires `WOLF_NVIM_BIN`.
 //!
 //! This exercises the full input seam: GDK keyvals are translated by
@@ -15,7 +15,7 @@ use std::time::Duration;
 use gdk::glib::translate::from_glib;
 use gdk::ModifierType;
 
-use wolf_core::{InputEvent, WolfCore};
+use wolf_core::{ClientOptions, CoreApi, InputEvent, SessionClient};
 use wolf_gnome::gdk_key;
 
 use common::{config, wake_channel, FLUSH_TIMEOUT};
@@ -51,10 +51,10 @@ fn type_word_via_gdk_key_appears_in_grid() {
     common::require_nvim_bin();
 
     let (wake, waiter) = wake_channel();
-    let core = WolfCore::start(config(COLS, ROWS), wake)
-        .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
+    let core = SessionClient::start_in_process(config(COLS, ROWS), wake, ClientOptions::default())
+        .expect("SessionClient::start_in_process failed (is WOLF_NVIM_BIN a valid nvim?)");
 
-    // Wait for the initial attach flush, which lands during WolfCore::start.
+    // Wait for the initial attach flush.
     waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
 
     // Wait for the first post-typing flush, then drain brief follow-ups so we

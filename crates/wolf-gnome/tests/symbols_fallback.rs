@@ -59,7 +59,7 @@ use wolf_gnome::terminal::style::resolve;
 use wolf_gnome::{paint, CellMetrics};
 
 use common::{
-    open_session, sh_script, start_core_sized, wait_for_text, DEFAULT_COLS, DEFAULT_ROWS,
+    open_session, sh_script, start_served_sized, wait_for_text, DEFAULT_COLS, DEFAULT_ROWS,
 };
 use ink::{channel_distance, ink_distance, ink_xor, Mask, Pixels, Rgb8, Window};
 
@@ -921,7 +921,7 @@ fn terminal_rows(frame: &TerminalFrame) -> Vec<TerminalRow> {
 ///   the hex box" goes red for both families.
 #[test]
 fn a_terminal_pane_paints_nerd_glyphs_from_the_symbols_face() {
-    let (core, waiter) = start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    let (core, waiter) = start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
     let id = open_session(
         &core,
         TerminalTarget::Window(0),

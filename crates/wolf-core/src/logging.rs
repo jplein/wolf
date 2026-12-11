@@ -2,9 +2,8 @@
 
 /// Installs the process-global stderr `tracing` subscriber.
 ///
-/// Called once per [`wolf_ffi_start`](../../wolf_ffi/fn.wolf_ffi_start.html) on macOS,
-/// and once by `wolf_gnome::app::run` on Linux: the
-/// FIRST call installs the subscriber and wins; every subsequent call sees
+/// Called once per handle wolf-ffi makes on macOS, and once by `wolf_gnome::app::run` on
+/// Linux: the FIRST call installs the subscriber and wins; every subsequent call sees
 /// `try_init` return `Err` (a global default is already set), and that error is
 /// discarded. The function is therefore **idempotent** and **never panics**,
 /// regardless of how many projects/windows start.
@@ -35,7 +34,7 @@ mod tests {
     ///
     /// [`init_tracing`] installs a process-global default subscriber via
     /// `try_init`, discarding its `Result`. The FIRST call wins and installs the
-    /// subscriber; a SECOND call (e.g. a second `wolf_ffi_start` for another
+    /// subscriber; a SECOND call (e.g. a second wolf-ffi handle for another
     /// project) sees `try_init` return `Err` and must simply return WITHOUT
     /// panicking. This is the whole idempotency contract — there is exactly one
     /// test here because installing a global default is process-wide and cannot be

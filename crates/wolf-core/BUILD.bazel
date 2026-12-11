@@ -83,7 +83,7 @@ rust_binary(
     deps = [":wolf_core"],
 )
 
-# Spike 1's benchmark, staged as grid_dump is. It gates nothing.
+# Spike 1's benchmark, staged as grid_dump is, which gates.sh's local-hop step runs at -c opt.
 rust_binary(
     name = "local_hop",
     srcs = ["examples/local_hop.rs"],

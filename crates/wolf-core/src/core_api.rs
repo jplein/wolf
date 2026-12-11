@@ -350,11 +350,12 @@ pub trait CoreApi {
     fn terminal_list(&self) -> Vec<TerminalInfo>;
 
     /// Gives later terminals the ID of the session this core runs in. Through a client: nothing,
-    /// since its terminals are its server's. See [`WolfCore::set_session_id`].
+    /// since its terminals are its server's, unless the client owns its server, whose core then
+    /// takes the ID. See [`WolfCore::set_session_id`].
     fn set_session_id(&self, id: SessionId);
 
-    /// The ID this core's terminals carry. Through a client: its server's session. See
-    /// [`WolfCore::session_id`].
+    /// The ID this core's terminals carry. Through a client: its server's session, or the ID it
+    /// gave a server it owns. See [`WolfCore::session_id`].
     #[must_use]
     fn session_id(&self) -> Option<SessionId>;
 

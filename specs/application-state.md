@@ -46,7 +46,7 @@ A project state is never pruned because its directory has vanished. A directory 
 
 ## 2. The state model
 
-The window state is the application's: its windows, and in each a reference to the session each tab shows. What a tab holds beyond that is its session's saved tab, a row of `session_state`, which the session's server writes ([sessions.md](sessions.md#saved-state)), or the front-end's store for a tab it runs in process (§4).
+The window state is the application's: its windows, and in each a reference to the session each tab shows. What a tab holds beyond that is its session's saved tab, a row of `session_state`, which the session's server writes ([sessions.md](sessions.md#saved-state)), or the front-end's store for a tab whose server runs inside the application (§4).
 
 The window state:
 
@@ -174,7 +174,7 @@ Core captures each tab: its directory, its pane tree with each pane's kind and p
 
 The front-end's store joins the two, and writes the join whenever it changes through a writer that throttles and coalesces: the window state, and each folder tab's saved tab as its session's `session_state` row. An unchanged join writes nothing. After a write fails, the next join is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
 
-The store keeps the session of each tab whose core runs in process (§8). Such a folder tab's session is the one its reference was read with at launch, else a new ID the first time the tab is written, and an empty tab has none. A write deletes the row of each session the store's last write held and this one does not, as when its tab closes, and never a row the store did not write.
+The store keeps the session of each tab whose server runs inside the application (§8). Such a folder tab's session is the one its reference was read with at launch, else a new ID the first time the tab is written, and an empty tab has none. A write deletes the row of each session the store's last write held and this one does not, as when its tab closes, and never a row the store did not write.
 
 A tab attached to a session server names that server's session, whose row and whose directory's project state the server writes, so the store writes neither ([sessions.md](sessions.md#saved-state)). The row outlives the server and goes when the session ends.
 
@@ -255,7 +255,7 @@ The window state (§2) holds the tab in the window it moved to, at its tab-bar p
 
 Every tab runs its own captive Neovim, on both platforms. No two tabs of an application share a Neovim, even when they share a directory, so a `:cd` in one tab moves only that tab, and a Neovim crash restarts only its own tab.
 
-A folder tab's Neovim is its session's ([sessions.md](sessions.md)): it starts and ends with the session and outlives a tab that detaches from it (§9). An empty tab's runs in a session server inside the application, which ends when the tab closes. `WOLF_IN_PROCESS`, set and not empty, runs every tab's core in process instead, so that its Neovim starts when the tab is created or restored, background tabs included, and ends when the tab closes.
+A folder tab's Neovim is its session's ([sessions.md](sessions.md)): it starts and ends with the session and outlives a tab that detaches from it (§9). An empty tab's runs in a session server inside the application, which ends when the tab closes, and so does a folder tab's when the application cannot start a session's server process: in a macOS bundle holding no executable `bin/wolf`, or a GNOME build with no executable `wolf` beside it or no captive `init.lua` that `wolf` would find.
 
 A crashed Neovim restarts by itself unless its tab's Neovim has been restarted `wolf_core::AUTO_RESTART_LIMIT` times within the last `wolf_core::AUTO_RESTART_WINDOW`. Every restart counts, the user's included, and so does a respawn that fails. Past the limit the tab stays in its crashed state, with its Restart Neovim button, until the user restarts it, even once the window has passed, so a Neovim that dies because of what it reopens is not restarted forever. That button restarts whatever the count.
 

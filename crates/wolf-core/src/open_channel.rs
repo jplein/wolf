@@ -700,7 +700,8 @@ pub struct TakenCommand {
 
 impl TakenCommand {
     /// Answers the command with what it acted on, as [`OpenReply::Done`]: the session a new tab
-    /// attached, `None` for a tab in process or a close or focus, and the window and tab.
+    /// attached, `None` for a tab whose server runs inside the app or a close or focus, and the
+    /// window and tab.
     pub fn done(
         mut self,
         session: Option<SessionId>,

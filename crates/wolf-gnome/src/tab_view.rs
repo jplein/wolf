@@ -336,8 +336,8 @@ impl TabHandle {
         liveness_ui::link_ui(self.link()).or_else(|| Some(liveness_ui_of(&**core)))
     }
 
-    /// The session this tab attached to, or `None` for a core in process or in a server of the
-    /// app's, and once the core has been taken out.
+    /// The session this tab attached to, or `None` for a core in a server of the app's, and once
+    /// the core has been taken out.
     #[must_use]
     pub fn session(&self) -> Option<SessionId> {
         self.inner.core.borrow().as_ref().and_then(TabCore::session)

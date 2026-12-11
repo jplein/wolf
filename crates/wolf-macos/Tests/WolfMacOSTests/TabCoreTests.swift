@@ -52,10 +52,10 @@ private final class RecordingTabCoreView: TabCoreView {
 /// one leaves the other running, and a crash restarts only the tab whose Neovim died. A tab on a
 /// session server inside the app closes when its session ends.
 ///
-/// The cores come from `TabCore.start` and `TabCore.startEmpty`, the production entries, over
-/// the staged Neovim and `init.lua` that `LiveCore`'s environment points them at. No wake
-/// callback is installed, so each test drives `onWake()` itself while it spins the main run
-/// loop, which runs the automatic restart's deferred block.
+/// The cores come from `TabCore.start`, the production entry, over the staged Neovim and
+/// `init.lua` that `LiveCore`'s environment points them at. No wake callback is installed, so
+/// each test drives `onWake()` itself while it spins the main run loop, which runs the automatic
+/// restart's deferred block.
 @MainActor
 final class TabCoreTests: XCTestCase {
   /// How long a core gets to attach, open a file, answer a probe or restart.
@@ -311,8 +311,8 @@ final class TabCoreTests: XCTestCase {
   /// unasked, rather than showing the crash overlay of a dead Neovim.
   func testAServedTabWhoseSessionEndsCloses() {
     guard let dir = LiveCore.scratchDirectory() else { return }
-    guard let tab = TabCore.startEmpty(cwd: dir, served: true, coordinator: nil) else {
-      XCTFail("TabCore.startEmpty(served: true) returned nil at \(dir)")
+    guard let tab = TabCore.start(launchCwd: dir, coordinator: nil) else {
+      XCTFail("TabCore.start returned nil at \(dir)")
       return
     }
     defer { shutDown([tab]) }

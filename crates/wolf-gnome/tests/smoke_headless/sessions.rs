@@ -14,7 +14,6 @@ use std::time::Instant;
 use wolf_core::session::{end_session, registry};
 use wolf_core::SessionId;
 use wolf_gnome::init_lua::INIT_LUA_ENV;
-use wolf_gnome::tab_core::IN_PROCESS_ENV;
 
 use super::*;
 
@@ -162,11 +161,11 @@ done
 exit 0
 "#;
 
-/// Ends every session server left running under a state directory: once the scenario has exited,
-/// through [`wait_for_cage`], and again when dropped, red or green. A server holds `cage`'s
-/// primary-client pipe open, so `cage` exits only once every server has
+/// Ends every session server left running under each of its state directories: once the
+/// scenario has exited, through [`wait_for_cage`], and again when dropped, red or green. A server
+/// holds `cage`'s primary-client pipe open, so `cage` exits only once every server has
 /// (`notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#launching`).
-pub(super) struct EndServersOnDrop(pub(super) PathBuf);
+pub(super) struct EndServersOnDrop(pub(super) Vec<PathBuf>);
 
 impl Drop for EndServersOnDrop {
     fn drop(&mut self) {
@@ -175,9 +174,9 @@ impl Drop for EndServersOnDrop {
 }
 
 impl EndServersOnDrop {
-    /// Ends every server listed under the state directory, logging each that did not end.
+    /// Ends every server listed under the state directories, logging each that did not end.
     fn end_all(&self) {
-        for found in registry::list(&self.0) {
+        for found in self.listed() {
             let ended = UnixStream::connect(&found.socket).and_then(|stream| {
                 stream.set_read_timeout(Some(END_ANSWER_TIMEOUT))?;
                 Ok(stream)
@@ -191,6 +190,46 @@ impl EndServersOnDrop {
             }
         }
     }
+
+    /// Every server listed under the state directories.
+    fn listed(&self) -> Vec<registry::Found> {
+        self.0.iter().flat_map(|dir| registry::list(dir)).collect()
+    }
+}
+
+/// The state directory `name` in the cage's runtime directory `runtime_dir`, created, for an app
+/// that starts session servers: under [`smoke_state_dir`] a session socket's path can run past
+/// `OPEN_SOCKET_PATH_MAX`, as [`SS_STATE_DIR_NAME`]'s doc says. Asserts that one fits under it.
+pub(super) fn server_state_dir(smoke: &str, runtime_dir: &Path, name: &str) -> PathBuf {
+    let state = runtime_dir.join(name);
+    std::fs::create_dir(&state).unwrap_or_else(|e| {
+        panic!(
+            "{smoke}: failed to create the state directory {}: {e}",
+            state.display()
+        )
+    });
+    let probe = registry::socket_path(&state, SessionId::random());
+    assert!(
+        probe.is_ok(),
+        "{smoke}: premise: a session socket under the state directory {} must fit the socket \
+         path limit; registry::socket_path answers {probe:?}, so no server could listen. The \
+         directory is {name:?} in the cage's runtime directory, so RUNTIME_DIR_MAX_BYTES leaves \
+         too little room for it",
+        state.display()
+    );
+    state
+}
+
+/// `scenario` run in a subshell, after which the script creates the file the variable `done_env`
+/// names, whatever the subshell's code, and exits with that code, for [`wait_for_cage`]. For a
+/// scenario other smokes share, whose own `cleanup` trap cannot mark its exit.
+pub(super) fn marking_exit(scenario: &str, done_env: &str) -> String {
+    format!(
+        "_marked_rc=0\n\
+         (\n{scenario}\n) || _marked_rc=$?\n\
+         : > \"${done_env}\"\n\
+         exit \"$_marked_rc\"\n"
+    )
 }
 
 /// Waits for `cage` and returns its status. Once the scenario has created `done`, it ends the
@@ -215,7 +254,8 @@ pub(super) fn wait_for_cage(
             Some(limit) if Instant::now() >= limit => {
                 let _ = cage.kill();
                 let _ = cage.wait();
-                let left: Vec<PathBuf> = registry::list(&servers.0)
+                let left: Vec<PathBuf> = servers
+                    .listed()
                     .into_iter()
                     .map(|found| found.socket)
                     .collect();
@@ -234,13 +274,12 @@ pub(super) fn wait_for_cage(
 
 /// **Quit detaches a folder tab from its session, and the next launch reattaches to it.**
 ///
-/// The app runs with `WOLF_IN_PROCESS` removed and `WOLF_INIT_LUA` set to the checkout's
-/// `runtime/nvim/init.lua`, which the app and its servers both read, and the `wolf` beside the
-/// app starts the servers. Run 1 opens the project's session, leaves its startup buffer
-/// modified and quits by Ctrl+Shift+Q, whose subject is the quit, rather than through
-/// `quit_app`, which clears every buffer's modified flag first. Run 2 restores the saved tab and
-/// reads the startup buffer back from whichever Neovim it shows, then types `:qa!`, which ends
-/// the session in its server. Once the scenario exits, the test ends every server left, red or
+/// The app runs with `WOLF_INIT_LUA` set to the checkout's `runtime/nvim/init.lua`, which the
+/// app and its servers both read, and the `wolf` beside the app starts the servers. Run 1 opens
+/// the project's session, leaves its startup buffer modified and quits by Ctrl+Shift+Q, whose
+/// subject is the quit, rather than through `quit_app`, which clears every buffer's modified flag
+/// first. Run 2 restores the saved tab and reads the startup buffer back from whichever Neovim it
+/// shows, then types `:qa!`, which ends the session in its server. Once the scenario exits, the test ends every server left, red or
 /// green, before it waits for `cage` ([`wait_for_cage`]).
 ///
 /// Each exit code is in [`SS_CODES`]. Premises, asserted before the cage: the `wolf` command is
@@ -301,11 +340,10 @@ fn quit_detaches_and_launch_reattaches_its_session_under_cage() {
         clear_evidence(path, SMOKE);
     }
 
-    let servers = EndServersOnDrop(state.clone());
+    let servers = EndServersOnDrop(vec![state.clone()]);
     let mut cage = cage_command(SS_SCENARIO, &cwd, &runtime_dir)
         // Chained after `cage_command`, so it replaces the helper's: see `SS_STATE_DIR_NAME`.
         .env("WOLF_STATE_DIR", &state)
-        .env_remove(IN_PROCESS_ENV)
         .env(INIT_LUA_ENV, &init_lua)
         .env("WOLF_BIN", bin)
         .env("SS_MARKER", SS_MARKER)

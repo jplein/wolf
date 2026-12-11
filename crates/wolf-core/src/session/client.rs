@@ -109,6 +109,10 @@ pub struct SessionClient {
 struct ClientShared {
     /// The replica.
     replica: Mutex<Replica>,
+    /// Neovim's working directory, as the replica takes it, under a lock of its own: a caller
+    /// holding a read guard reads it while the reader thread, holding the replica, waits on that
+    /// guard to publish.
+    cwd: Mutex<Option<PathBuf>>,
     /// The session state, with its layout behind an `Arc`.
     state: Mutex<HeldState>,
     /// Each session's terminal frame.
@@ -227,6 +231,7 @@ impl SessionClient {
         let replica = Replica::new(attach);
         let published = replica.shared();
         let shared = Arc::new(ClientShared {
+            cwd: Mutex::new(replica.live_cwd()),
             replica: Mutex::new(replica),
             state: Mutex::new(HeldState {
                 layout: Arc::new(state.pane_layout.clone()),
@@ -271,7 +276,8 @@ impl SessionClient {
 
     /// Starts a [`SessionServer`] with `cfg` and [`ServerOptions::default`], and connects to it.
     /// The client owns the server: it joins it after [`shutdown`](CoreApi::shutdown) or
-    /// [`kill`](CoreApi::kill), and ends the session when dropped.
+    /// [`kill`](CoreApi::kill), ends the session when dropped, and gives the server's core the ID
+    /// [`set_session_id`](CoreApi::set_session_id) names.
     ///
     /// # Errors
     ///
@@ -506,11 +512,15 @@ impl ClientShared {
                 if let RecordedEvent::Decoded(Event::FsChanged { path, force }) = &record.event {
                     self.search_registry.notify_fs_changed(path.clone(), *force);
                 }
+                if let RecordedEvent::Decoded(Event::Cwd { dir, .. }) = &record.event {
+                    *self.cwd.lock() = Some(dir.clone());
+                }
                 self.replica.lock().apply(ServerMessage::Editor(record))
             }
             message @ ServerMessage::Published(_) => self.replica.lock().apply(message),
             ServerMessage::Resync(attach) | ServerMessage::Attach(attach) => {
                 self.set_state(attach.state.clone());
+                (*self.cwd.lock()).clone_from(&attach.cwd);
                 self.replica.lock().apply(ServerMessage::Resync(attach))
             }
             ServerMessage::State(state) => {
@@ -927,7 +937,7 @@ impl CoreApi for SessionClient {
     }
 
     fn live_cwd(&self) -> Option<PathBuf> {
-        self.shared.replica.lock().live_cwd()
+        self.shared.cwd.lock().clone()
     }
 
     fn pane_status(&self, grid: u64) -> PaneStatus {
@@ -998,10 +1008,17 @@ impl CoreApi for SessionClient {
         self.request("terminal_list", Call::TerminalList, Vec::new())
     }
 
-    fn set_session_id(&self, _id: SessionId) {}
+    fn set_session_id(&self, id: SessionId) {
+        if let Some(server) = &self.server {
+            server.set_terminal_session(id);
+        }
+    }
 
     fn session_id(&self) -> Option<SessionId> {
-        Some(self.hello().session)
+        match &self.server {
+            Some(server) => server.terminal_session(),
+            None => Some(self.hello().session),
+        }
     }
 
     fn terminal_cwd(&self, id: TerminalId) -> Option<PathBuf> {

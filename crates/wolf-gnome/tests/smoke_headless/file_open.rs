@@ -864,8 +864,9 @@ fn wolf_file_lands_by_each_pane_rule_under_cage() {
 const FO_TAB_B_NAME: &str = "fobravo";
 
 /// **`WOLF_SESSION_ID` reaches each tab's terminals and names its tab, and one no tab shows is
-/// as if unset.** §3 and §5.1 rule 1. Each tab's core runs in the app, which gives it the
-/// session its tab is saved under. The window state `wolf` reads matches the planted window.
+/// as if unset.** §3 and §5.1 rule 1. Each tab's core runs in a session server inside the app,
+/// which gives its terminals the session its tab is saved under. The window state `wolf` reads
+/// matches the planted window.
 ///
 /// First the scenario shell runs `wolf list-tabs` until it names both planted tabs, then
 /// `wolf get-window` on the planted window. Tab 1 is on the launch cwd `A`,

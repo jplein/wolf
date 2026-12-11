@@ -555,7 +555,6 @@ void* __swift_bridge__$Vec_FfiToastChunk$get_mut(void* vec_ptr, uintptr_t index)
 uintptr_t __swift_bridge__$Vec_FfiToastChunk$len(void* vec_ptr);
 void* __swift_bridge__$Vec_FfiToastChunk$as_ptr(void* vec_ptr);
 
-void* __swift_bridge__$wolf_ffi_start(void* init_lua, void* cwd, uint16_t cols, uint16_t rows);
 void* __swift_bridge__$wolf_ffi_start_served(void* init_lua, void* cwd, uint16_t cols, uint16_t rows);
 void* __swift_bridge__$wolf_ffi_attach(void* session, void* tab_id);
 void* __swift_bridge__$wolf_ffi_session_open(void* wolf, void* dir);

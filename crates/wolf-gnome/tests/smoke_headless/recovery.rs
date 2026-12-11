@@ -423,9 +423,16 @@ pid_is_live() {
 
 # Print the pids of the app's DIRECT children, whitespace-separated.
 #
-# Prefers /proc/<pid>/task/<pid>/children -- ONE read, no forks -- and falls back to
-# a full /proc scan reading `PPid:` out of every status file when the kernel does
-# not expose it (it needs CONFIG_PROC_CHILDREN, default since Linux 3.5).
+# Prefers the children files of every thread, /proc/<pid>/task/*/children -- ONE
+# `cat` -- and falls back to a full /proc scan reading `PPid:` out of every status
+# file when the kernel does not expose them (CONFIG_PROC_CHILDREN, default since
+# Linux 3.5).
+#
+# Every thread's, not the main thread's alone: a child a thread other than the main
+# one forks, as a served tab's server thread forks its Neovim, is listed under that
+# thread's file only. MEASURED on the Linux worker with a Python thread that kept a
+# `Popen(["sleep", "5"])` child: the main thread's file listed nothing, the forking
+# thread's listed the child, and the child's `PPid:` was the process's own pid.
 #
 # The fast path is not an optimisation for its own sake, it is a CORRECTNESS
 # requirement of the crash smoke. MEASURED 2026-08-02 on the dev machine: one full
@@ -436,9 +443,8 @@ pid_is_live() {
 # before `grim` fired -- an assertion failing on the harness's own cost. It also
 # turns smoke B's twenty-poll quiet window from ~55s into ~4s.
 app_children() {
-    kids="/proc/$app_pid/task/$app_pid/children"
-    if [ -r "$kids" ]; then
-        cat "$kids" 2>/dev/null
+    if [ -r "/proc/$app_pid/task/$app_pid/children" ]; then
+        cat /proc/"$app_pid"/task/*/children 2>/dev/null
         return 0
     fi
     for d in /proc/[0-9]*; do

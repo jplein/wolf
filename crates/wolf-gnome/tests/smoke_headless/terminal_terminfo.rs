@@ -114,10 +114,26 @@ pub(crate) struct TerminfoFiles {
 impl TerminfoFiles {
     /// Writes [`TERMINFO_SHELL`] as an executable under `runtime`, and clears the evidence.
     pub(crate) fn prepare(runtime: &Path, smoke: &str) -> Self {
+        Self::prepare_as(
+            runtime,
+            smoke,
+            TERMINFO_READBACK_NAME,
+            TERMINFO_INFOCMP_NAME,
+        )
+    }
+
+    /// [`TerminfoFiles::prepare`] with the readback and `infocmp`'s output under the names
+    /// given, for a second launch in one cage, whose wait must never read the first's readback.
+    pub(crate) fn prepare_as(
+        runtime: &Path,
+        smoke: &str,
+        readback_name: &str,
+        infocmp_name: &str,
+    ) -> Self {
         let files = Self {
             shell: runtime.join(TERMINFO_SHELL_NAME),
-            readback: runtime.join(TERMINFO_READBACK_NAME),
-            infocmp: runtime.join(TERMINFO_INFOCMP_NAME),
+            readback: runtime.join(readback_name),
+            infocmp: runtime.join(infocmp_name),
         };
         for path in [&files.readback, &files.infocmp] {
             clear_evidence(path, smoke);

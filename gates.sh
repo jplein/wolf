@@ -233,6 +233,8 @@ if [ "$platform" = linux ]; then
   # See notes/gates.sh.md#linux-gates
   run writeback sync
   run test cargo test --locked --workspace --no-fail-fast
+  # See notes/gates.sh.md#local-hop
+  run local-hop cargo run --locked --release -p wolf-core --example local_hop
   # The package and its #[ignore]d tests last, each a step of its own.
   # See notes/gates.sh.md#package-gates
   run package package_build
@@ -267,6 +269,8 @@ else
   run bazelignore ./tools/lint/bazelignore_check.sh
   run build bazel build "${bazel_flags[@]}" //...
   run test bazel test "${bazel_flags[@]}" "${test_flags[@]}" //...
+  # See notes/gates.sh.md#local-hop
+  run local-hop bazel run "${bazel_flags[@]}" -c opt //crates/wolf-core:local_hop
   # Last, since the probe's bazel info makes the next Bazel build configure its targets again.
   # See notes/gates.sh.md#macos-gates
   run nvim-probe-test ./tools/lint/nvim_probe_test.sh

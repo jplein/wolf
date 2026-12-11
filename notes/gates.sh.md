@@ -120,6 +120,8 @@ Measured on regina's Linux worker at commit `4a34c92c36c2f0db9395a84bbf0c54d96ef
 
 The `package-wolf` step's cold build of `.#wolf` took 62 s on that worker for session-c task 2, measured on its tree over commit `f2e6971be2d7118386f3e62d29607611d8fa2293`, and the tests of `package-wolf-tests` finish in under a tenth of a second in the gate's log.
 
+## Local hop
+
 ## macOS gates
 
 `bazel test //...` runs every target not tagged `manual`: the `//tools/lint` checks, the crate tests, and `:Wolf` through `bundle_layout_test`. Prettier has no Bazel target, so `prettier` and `prettier-claude` are gates of their own. `regina-sections` and `rust-version` are too, since a Bazel target would need the agent definitions, or the root manifests, staged as data. The `:comments` target runs doc-lint per file, which checks no anchor, so what [doc-lint's rules](../tools/doc-lint/README.md#rules) mark as under `--root` runs only from the `doc-lint` gate's `--root`.

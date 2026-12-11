@@ -1,6 +1,7 @@
 //! Paint tests for `wolf_gnome::terminal::canvas::TerminalCanvas`, against a real session.
 //!
-//! Each case starts a real `WolfCore` (so a real Neovim through `WOLF_NVIM_BIN`), opens a
+//! Each case starts a real core in a session server inside the test, as an app serves a tab (so a
+//! real Neovim through `WOLF_NVIM_BIN`), opens a
 //! `/bin/sh` session in a pty that prints a fixture and then `exec`s `cat`, polls the session's
 //! frame until the fixture shows, and paints that frame with `update` (scale 1.0) then `paint`
 //! onto an offscreen ARGB32 `ImageSurface` pre-filled with a sentinel colour. No display.
@@ -22,8 +23,8 @@ mod common;
 use cairo::{Context, Format, ImageSurface};
 
 use wolf_core::{
-    MouseButton, Rgb, TerminalCellWidth, TerminalCursorStyle, TerminalFrame, TerminalId,
-    TerminalMouseEvent, TerminalMouseKind, TerminalTarget, WolfCore,
+    CoreApi, MouseButton, Rgb, SessionClient, TerminalCellWidth, TerminalCursorStyle,
+    TerminalFrame, TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalTarget,
 };
 use wolf_gnome::editor_inset::GridRect;
 use wolf_gnome::terminal::canvas::TerminalCanvas;
@@ -31,7 +32,7 @@ use wolf_gnome::terminal::style::cursor_colors;
 use wolf_gnome::CellMetrics;
 
 use common::{
-    frame_of, open_session, poll_frame, sh_script, start_core_sized, wait_for_text, FlushWaiter,
+    frame_of, open_session, poll_frame, sh_script, start_served_sized, wait_for_text, FlushWaiter,
     DEFAULT_COLS, DEFAULT_ROWS,
 };
 
@@ -247,7 +248,7 @@ fn within(a: Rgb8, b: Rgb8, tolerance: u8) -> bool {
 }
 
 /// Opens `script` as a session in Neovim's current window and waits for `needle`.
-fn open_with(core: &WolfCore, waiter: &FlushWaiter, script: &str, needle: &str) -> TerminalId {
+fn open_with(core: &SessionClient, waiter: &FlushWaiter, script: &str, needle: &str) -> TerminalId {
     let id = open_session(core, TerminalTarget::Window(0), sh_script(script));
     wait_for_text(core, waiter, id, needle);
     id
@@ -285,7 +286,7 @@ fn assert_defaults_unlike(frame: &TerminalFrame, colours: &[(Rgb, &str)]) {
 
 #[test]
 fn a_sessions_truecolor_text_paints_its_colours() {
-    let (core, waiter) = start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    let (core, waiter) = start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
     let script = format!(
         "printf '\\033[48;2;{};{};{}m\\033[38;2;{};{};{}m  {BLOCK}{BLOCK}  \\033[0m  zz'; exec cat",
         FIXTURE_BG.r, FIXTURE_BG.g, FIXTURE_BG.b, FIXTURE_FG.r, FIXTURE_FG.g, FIXTURE_FG.b
@@ -414,7 +415,7 @@ fn a_sessions_truecolor_text_paints_its_colours() {
 
 #[test]
 fn inverse_and_a_drag_selection_paint_swapped_colours() {
-    let (core, waiter) = start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    let (core, waiter) = start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
     let id = open_with(
         &core,
         &waiter,
@@ -523,7 +524,7 @@ fn inverse_and_a_drag_selection_paint_swapped_colours() {
 
 #[test]
 fn the_cursor_paints_in_its_colour_and_shape() {
-    let (core, waiter) = start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    let (core, waiter) = start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
 
     // A block cursor, the default style, after `ab` on row 0.
     let block = open_with(&core, &waiter, "printf 'ab'; exec cat", "ab");
@@ -643,7 +644,7 @@ fn assert_near(painted: &Painted, span: Span, colour: Rgb8, what: &str, causes: 
 
 #[test]
 fn the_cursor_paints_hollow_unless_its_pane_is_focused() {
-    let (core, waiter) = start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    let (core, waiter) = start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
     let metrics = metrics();
 
     // A block cursor after `ab`, painted unfocused and then focused.
@@ -784,7 +785,7 @@ fn the_cursor_paints_hollow_unless_its_pane_is_focused() {
 
 #[test]
 fn a_new_frame_repaints_only_its_damaged_rows() {
-    let (core, waiter) = start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    let (core, waiter) = start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
     let id = open_with(
         &core,
         &waiter,
@@ -849,7 +850,7 @@ fn a_new_frame_repaints_only_its_damaged_rows() {
 
 #[test]
 fn a_frame_is_padded_and_clipped_to_its_rect() {
-    let (core, waiter) = start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    let (core, waiter) = start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
     let id = open_with(&core, &waiter, "printf 'pad\\n'; exec cat", "pad");
     core.resize_terminal(id, 20, 6, 0, 0);
     let frame = poll_frame(&core, &waiter, id, "the 20x6 resize", |frame| {

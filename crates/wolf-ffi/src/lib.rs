@@ -179,16 +179,8 @@ mod ffi {
     }
 
     extern "Rust" {
-        // Starts the core against the pinned Neovim (None on error). `init_lua`
-        // and `cwd` are filesystem PATHS.
-        fn wolf_ffi_start(
-            init_lua: String,
-            cwd: String,
-            cols: u16,
-            rows: u16,
-        ) -> Option<WolfCoreHandle>;
-        // Starts a session server inside the app, owned by the handle, which ends it when the tab
-        // closes: an empty tab's. None on error.
+        // Starts a session server inside the app, owned by the handle, which ends it with the tab:
+        // a tab no session's own server holds. `init_lua` and `cwd` are paths; None on error.
         fn wolf_ffi_start_served(
             init_lua: String,
             cwd: String,
@@ -250,7 +242,7 @@ mod ffi {
     extern "Rust" {
         type WolfCoreHandle;
 
-        // This core's wake-routing token, minted per `wolf_ffi_start` and passed to every wake
+        // This core's wake-routing token, minted per handle and passed to every wake
         // callback so one process-global callback routes each wake to the right core.
         fn wake_token(&self) -> u64;
         fn read_frame(&self) -> FfiFrame;
@@ -538,8 +530,8 @@ mod ffi {
         // Edits the active preview's source in `target_win` if usable, else splits (source lands
         // left), and focuses that pane. Blocks briefly; returns the bound bufnr, 0 on failure.
         fn edit_in_other(&self, target_win: i64) -> i64;
-        // Gives the core the tab ID `saved` names, else a fresh one, for its saved tab, and a core
-        // in process its tab's session for its terminals; returns it lowercase, "" once gone.
+        // Gives the core the tab ID `saved` names, else a fresh one, for its saved tab, and an
+        // unattached core its tab's session for its terminals; returns it lowercase, "" once gone.
         fn assign_tab_id(&self, saved: String) -> String;
         // The session ID the core's terminals carry in WOLF_SESSION_ID, lowercase; "" for none.
         fn terminal_session_id(&self) -> String;
@@ -2552,8 +2544,12 @@ impl WolfCoreHandle {
     }
 }
 
-/// Starts the core. `init_lua` and `cwd` are filesystem paths (mirroring
+/// Starts a core in process. `init_lua` and `cwd` are filesystem paths (mirroring
 /// [`CoreConfig`]). Returns `None` (after logging) on any startup error.
+///
+/// The bridge does not declare it, since no application runs a core in process
+/// (`specs/application-state.md#8-one-neovim-per-tab`): wolf-ffi's own tests drive a handle over
+/// it, as core's tests drive a [`WolfCore`].
 ///
 /// The terminfo directory comes from `WOLF_TERMINFO_DIR`, which `TabCore.swift` defaults to
 /// the bundle's `Contents/Resources/terminfo`; see [`wolf_core::terminfo_dir_from_env`].
@@ -2595,9 +2591,9 @@ pub fn wolf_ffi_start(
 
 /// Starts a session server inside the app over a core configured as [`wolf_ffi_start`]
 /// configures one, and connects to it. The handle owns the server, so the session ends when the
-/// handle shuts down or is killed, as an in-process core does: an empty tab's
-/// (`specs/application-state.md#8-one-neovim-per-tab`). It writes no saved state and no socket
-/// lists it. `None`, logged, on any startup error.
+/// handle shuts down or is killed: an empty tab's, and a folder tab's when the application cannot
+/// start a server (`specs/application-state.md#8-one-neovim-per-tab`). It writes no saved state
+/// and no socket lists it. `None`, logged, on any startup error.
 #[must_use]
 pub fn wolf_ffi_start_served(
     init_lua: String,

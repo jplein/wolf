@@ -2004,9 +2004,9 @@ fn a_served_tab_names_its_servers_session_and_writes_no_row_or_project() {
             rows.contains_key(&local_session.to_string())
         ),
         (false, true),
-        "the store must write the row of the in-process tab's session {local_session} and not \
-         the served session {server}'s, which its server writes, as (server's row, in-process \
-         row)"
+        "the store must write the row of the session {local_session} of the tab served inside \
+         the app and not the served session {server}'s, which its server writes, as (server's \
+         row, the row of the tab served inside the app)"
     );
     assert_eq!(
         (
@@ -2014,8 +2014,8 @@ fn a_served_tab_names_its_servers_session_and_writes_no_row_or_project() {
             project_row(&conn, "/local").is_some()
         ),
         (false, true),
-        "the store must write the project state of the in-process tab's directory /local and \
-         not the served tab's /served, which its server writes, as (/served, /local)"
+        "the store must write the project state of the directory /local of the tab served inside \
+         the app and not the served tab's /served, which its server writes, as (/served, /local)"
     );
 }
 

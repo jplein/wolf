@@ -4,7 +4,8 @@
 //! `end_session` refuses an unsaved buffer unless forced, and a forced one ends the session; a
 //! server that stops reads as a lost connection, not an ended session; an attached tab is written
 //! as a reference to its server's session; and the session ID a handle's terminals carry is its
-//! server's when attached, and in process the one the shared store saves its tab under.
+//! server's when attached, and in process or served inside the app the one the shared store saves
+//! its tab under.
 //!
 //! Each case of an attached handle serves a session from a `SessionDaemon` in process, on a socket
 //! under the state dir [`STATE`], relative to a short base the binary enters once
@@ -40,7 +41,7 @@ use wolf_ffi::{
     guarded, wolf_ffi_app_state_add_core_tab, wolf_ffi_app_state_add_window,
     wolf_ffi_app_state_begin, wolf_ffi_app_state_commit, wolf_ffi_app_state_flush,
     wolf_ffi_app_state_push_recency, wolf_ffi_app_state_tab_session, wolf_ffi_attach,
-    wolf_ffi_session_running, WolfCoreHandle,
+    wolf_ffi_session_running, wolf_ffi_start_served, WolfCoreHandle,
 };
 
 /// The state dir, relative to the base [`session_env`] enters.
@@ -401,6 +402,35 @@ fn an_in_process_handles_terminal_session_id_is_its_tabs_session() {
         "after assign_tab_id({id}), an in-process handle's terminals must carry the session the \
          shared store saves tab {id} under; they carry {carried:?} and the store names {saved:?} \
          (\"\" is none). A store with none means the core's ID was not taken from the store"
+    );
+    handle.shutdown();
+}
+
+/// IP3a. A handle served inside the app, whose server it owns, carries the session its tab is
+/// saved under in the shared store, as SX17e's in-process handle does.
+#[test]
+fn a_served_handles_terminal_session_id_is_its_tabs_session() {
+    let Some(init_lua) = session_env() else {
+        return;
+    };
+    let cwd = tempfile::tempdir().expect("failed to create the core's cwd");
+    let handle = wolf_ffi_start_served(
+        init_lua.to_string_lossy().into_owned(),
+        cwd.path().to_string_lossy().into_owned(),
+        DEFAULT_COLS,
+        DEFAULT_ROWS,
+    )
+    .expect("wolf_ffi_start_served should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    wait_for_attach(&handle);
+    let tab = TabId::random().to_string();
+    let id = handle.assign_tab_id(tab.clone());
+    let carried = handle.terminal_session_id();
+    let saved = wolf_ffi_app_state_tab_session(id.clone());
+    assert!(
+        !carried.is_empty() && carried == saved,
+        "after assign_tab_id({id}), a served handle's terminals must carry the session the shared \
+         store saves tab {id} under; they carry {carried:?} and the store names {saved:?} (\"\" \
+         is none). A store with none means the handle's ID was not taken from the store"
     );
     handle.shutdown();
 }

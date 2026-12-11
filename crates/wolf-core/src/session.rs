@@ -8,8 +8,9 @@
 //! A server owns a [`WolfCore`](crate::WolfCore) on a thread of its own and serves it to any
 //! number of clients, each over a Unix stream it is handed. A [`SessionDaemon`] binds the
 //! session's socket and hands the server each connection it accepts, for `wolf
-//! internal-server`. A client satisfies [`CoreApi`](crate::CoreApi), so a front-end drives it as
-//! it drives an in-process core.
+//! internal-server`. A client satisfies [`CoreApi`](crate::CoreApi), as a
+//! [`WolfCore`](crate::WolfCore) does, so a front-end makes on its client the calls core's tests
+//! make on a core.
 //!
 //! The crate root re-exports [`SessionClient`], [`SessionServer`], [`ClientOptions`],
 //! [`ServerOptions`] and [`SessionError`]; everything else here is reached by its path.
@@ -142,7 +143,8 @@ pub struct SessionListing {
 
 /// Every session of `state_dir`: those a server runs, as [`registry::list`] finds them, then the
 /// saved ones, a `session_state` row no listed server runs, most recently saved first. The
-/// session of a tab a front-end runs in process lists as saved, since its store writes its row.
+/// session of a tab whose server runs inside its application lists as saved, since the
+/// application's store writes its row.
 #[must_use]
 pub fn list_sessions(state_dir: &Path) -> Vec<SessionListing> {
     let mut listed: Vec<SessionListing> = registry::list(state_dir)

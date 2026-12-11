@@ -1,12 +1,15 @@
 //! Spike 1, the local hop: times keystroke to flush in process and through a session server on
-//! one machine, and prints both and the difference of their medians. Run with:
+//! one machine, and prints both and the difference of their medians, the hop. It measures again,
+//! up to [`ATTEMPTS`] runs in all, while the hop is over [`HOP_LIMIT`], and exits `1` when every
+//! run's is. The gates' `local-hop` step runs it optimized:
 //!
 //! ```text
 //! cargo run --release -p wolf-core --example local_hop   # Linux, in the flake devShell
 //! bazel run -c opt //crates/wolf-core:local_hop          # macOS, with staged runfiles
 //! ```
 //!
-//! Each route starts a core on a temp Markdown file and enters insert mode, then times each key
+//! Each route starts a core on a temp Markdown file of its own and enters insert mode, then the
+//! routes take turns, one key each, so a load on the worker reaches both alike. A key is timed,
 //! after a warm-up, from the `send_input` call to the wake after which the published snapshot
 //! shows its effect. The keys alternate a character and a backspace, so the line stays short.
 //! `WOLF_STATE_DIR` is pointed at a temp directory unless it is set, so no run touches the user's
@@ -33,6 +36,14 @@ const WARM_UP: usize = 50;
 const SAMPLES: usize = 400;
 /// The temp file's text, on its first line.
 const LINE: &str = "local hop";
+/// The hop the session plan holds a local session to, under which spike 1 measured it on both
+/// platforms (`notes/crates-wolf-core-src-session-decisions.md#spike-1-the-local-hop`).
+const HOP_BUDGET: Duration = Duration::from_millis(1);
+/// The hop past which a run fails: [`HOP_BUDGET`] with room for a worker loaded throughout a run
+/// (`notes/gates.sh.md#local-hop`).
+const HOP_LIMIT: Duration = HOP_BUDGET.saturating_mul(2);
+/// The runs made before the hop fails, so a worker loaded for part of one is measured again.
+const ATTEMPTS: usize = 3;
 
 /// Prefers `WOLF_TEST_INIT_LUA`, set by the Bazel target, for the reason `grid_dump` gives.
 fn init_lua_path() -> PathBuf {
@@ -75,7 +86,7 @@ fn wake_channel() -> (WakeFn, Receiver<()>) {
 }
 
 /// Waits on `rx` until `done` holds for `core`'s published snapshot, and returns when it did.
-fn wait_until<C: CoreApi>(
+fn wait_until<C: CoreApi + ?Sized>(
     core: &C,
     rx: &Receiver<()>,
     what: &str,
@@ -95,43 +106,76 @@ fn wait_until<C: CoreApi>(
 }
 
 /// The text of row 0 of `core`'s active grid.
-fn row0<C: CoreApi>(core: &C) -> String {
+fn row0<C: CoreApi + ?Sized>(core: &C) -> String {
     core.read_snapshot().active_grid().row_text(0)
 }
 
-/// Opens `file` in `core`, enters insert mode at the start of the line, and times each key.
-fn measure<C: CoreApi>(core: &C, rx: &Receiver<()>, file: &Path) -> Vec<Duration> {
-    wait_until(core, rx, "the first flush", |c| c.read_snapshot().seq >= 1);
-    core.send_input(InputEvent::Open {
-        path: file.to_path_buf(),
-    });
-    wait_until(core, rx, "the file to show", |c| row0(c).contains(LINE));
-    core.send_input(key(Key::Char('i')));
-    let mut samples = Vec::with_capacity(SAMPLES);
+/// One route: its core, the receiver its wake signals, and its temp file.
+type Route<'a> = (&'a dyn CoreApi, &'a Receiver<()>, &'a Path);
+
+/// Opens each route's file in its core and enters insert mode at the start of the line, then
+/// times one key per route in turn, and returns each route's samples in `routes`' order.
+fn measure(routes: [Route<'_>; 2]) -> [Vec<Duration>; 2] {
+    for (core, rx, file) in routes {
+        wait_until(core, rx, "the first flush", |c| c.read_snapshot().seq >= 1);
+        core.send_input(InputEvent::Open {
+            path: file.to_path_buf(),
+        });
+        wait_until(core, rx, "the file to show", |c| row0(c).contains(LINE));
+        core.send_input(key(Key::Char('i')));
+    }
+    let mut samples = [Vec::with_capacity(SAMPLES), Vec::with_capacity(SAMPLES)];
     for n in 0..WARM_UP + SAMPLES {
-        let before = row0(core);
         let typed = if n % 2 == 0 {
-            key(Key::Char('x'))
+            Key::Char('x')
         } else {
-            key(Key::Backspace)
+            Key::Backspace
         };
-        while rx.try_recv().is_ok() {}
-        let start = Instant::now();
-        core.send_input(typed);
-        let shown = wait_until(core, rx, "a key's effect", |c| row0(c) != before);
-        if n >= WARM_UP {
-            samples.push(shown - start);
+        for ((core, rx, _), route) in routes.into_iter().zip(&mut samples) {
+            let before = row0(core);
+            while rx.try_recv().is_ok() {}
+            let start = Instant::now();
+            core.send_input(key(typed));
+            let shown = wait_until(core, rx, "a key's effect", |c| row0(c) != before);
+            if n >= WARM_UP {
+                route.push(shown - start);
+            }
         }
     }
-    core.send_input(key(Key::Esc));
+    for (core, ..) in routes {
+        core.send_input(key(Key::Esc));
+    }
     samples
+}
+
+/// Measures `routes` up to [`ATTEMPTS`] times, reporting each run, and returns whether one run's
+/// hop was within [`HOP_LIMIT`].
+fn within_limit(routes: [Route<'_>; 2]) -> bool {
+    for attempt in 1..=ATTEMPTS {
+        let [in_process, served] = measure(routes);
+        let in_process = report("in process", in_process);
+        let served = report("through a server", served);
+        let hop = served - in_process;
+        println!(
+            "run {attempt} of {ATTEMPTS}: hop (median difference) {hop:.0}us, limit {:.0}us",
+            us(HOP_LIMIT)
+        );
+        if hop <= us(HOP_LIMIT) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `d` in microseconds.
+fn us(d: Duration) -> f64 {
+    d.as_secs_f64() * 1e6
 }
 
 /// The figures of `samples`, in microseconds: count, minimum, median, 90th and 99th
 /// percentiles, and maximum. Returns the median.
 fn report(route: &str, mut samples: Vec<Duration>) -> f64 {
     samples.sort();
-    let us = |d: Duration| d.as_secs_f64() * 1e6;
     let at = |q: f64| {
         let last = samples.len() - 1;
         // A rank is at most `last`, which a `usize` holds.
@@ -184,19 +228,25 @@ fn main() {
         state
     });
 
-    let (dir, file) = temp_file();
-    let (wake, rx) = wake_channel();
-    let core = WolfCore::start(config(dir.path()), wake).expect("WolfCore::start failed");
-    let in_process = report("in process", measure(&core, &rx, &file));
-    core.shutdown().expect("shutdown should be Ok");
-
-    let (dir, file) = temp_file();
-    let (wake, rx) = wake_channel();
+    let (core_dir, core_file) = temp_file();
+    let (wake, core_rx) = wake_channel();
+    let core = WolfCore::start(config(core_dir.path()), wake).expect("WolfCore::start failed");
+    let (client_dir, client_file) = temp_file();
+    let (wake, client_rx) = wake_channel();
     let client =
-        SessionClient::start_in_process(config(dir.path()), wake, ClientOptions::default())
+        SessionClient::start_in_process(config(client_dir.path()), wake, ClientOptions::default())
             .expect("SessionClient::start_in_process failed");
-    let served = report("through a server", measure(&client, &rx, &file));
+    let within = within_limit([
+        (&core, &core_rx, &core_file),
+        (&client, &client_rx, &client_file),
+    ]);
+    core.shutdown().expect("shutdown should be Ok");
     client.shutdown().expect("shutdown should be Ok");
-
-    println!("hop (median difference): {:.0}us", served - in_process);
+    if !within {
+        eprintln!(
+            "local_hop: the hop was over HOP_LIMIT, {:.0}us, in each of {ATTEMPTS} runs",
+            us(HOP_LIMIT)
+        );
+        std::process::exit(1);
+    }
 }

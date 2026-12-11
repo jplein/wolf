@@ -10,7 +10,7 @@
 
 use super::editor::{EMPTY_STATE_OCR, SAVE_AS_GDK_DEBUG};
 use super::lighthouse::{rgb8, stage_init_lua, Background, Lighthouse};
-use super::recovery::with_nvim_pid_helper;
+use super::sessions::{server_state_dir, wait_for_cage, EndServersOnDrop};
 use super::*;
 
 /// The staged `init.lua`, the readback and the captures, all under `XDG_RUNTIME_DIR` so no
@@ -27,6 +27,52 @@ const TB_PNG_EMPTY_WOLF_NAME: &str = "wolf_gnome_tb_empty_wolf.png";
 
 /// The config directory suffix, whose `appearance` is the smoke's background.
 const TB_CONFIG_SUFFIX: &str = "-tb";
+
+/// The app's state directory, in the cage's runtime directory, since the launch's folder tab
+/// starts a session server ([`server_state_dir`]).
+const TB_STATE_DIR_NAME: &str = "tb_state";
+
+/// The new tab's cwd readback, which [`TB_NEW_TAB_HELPER`] writes.
+const TB_TAB_READ_NAME: &str = "wolf_gnome_tb_tab_cwd.txt";
+
+/// The file the scenario's `cleanup` creates as it exits, for [`wait_for_cage`].
+const TB_DONE_NAME: &str = "tb_done";
+
+/// The shell fragment both scenarios start with. `tb_wait_new_tab <label>` types a readback of
+/// `getcwd()` into `$TAB_READ` until it reads `$HOME`, where New Tab starts its empty tab's
+/// Neovim and the launch's folder tab never is, and exits 13 after `TAB_TRIES`. It waits on a
+/// readback rather than a count of the app's Neovims, since the folder tab's runs in its session
+/// server, which is no child of the app.
+const TB_NEW_TAB_HELPER: &str = r#"
+TAB_TRIES=10
+TAB_FILE_TRIES=10
+
+# Escape first clears what an earlier attempt left half-typed.
+tb_wait_new_tab() {
+    _tb_n=0
+    while :; do
+        _tb_n=$((_tb_n + 1))
+        rm -f "$TAB_READ"
+        wtype -k Escape
+        wtype -- ":call writefile([getcwd()], '$TAB_READ')"
+        wtype -k Return
+        _tb_t=0
+        while [ "$_tb_t" -lt "$TAB_FILE_TRIES" ] && [ ! -s "$TAB_READ" ]; do
+            _tb_t=$((_tb_t + 1))
+            sleep "$WAIT_INTERVAL"
+        done
+        if [ -s "$TAB_READ" ] && [ "$(cat "$TAB_READ")" = "$HOME" ]; then
+            return 0
+        fi
+        if [ "$_tb_n" -ge "$TAB_TRIES" ]; then
+            echo "wolf-gnome titlebar smoke: $1: $TAB_READ never read $HOME; it reads:" >&2
+            cat "$TAB_READ" >&2 2>/dev/null || echo "  (no file)" >&2
+            exit 13
+        fi
+        sleep "$SETTLE"
+    done
+}
+"#;
 
 /// The `WolfTitlebar` background the last capture sets. A precondition checks that it is
 /// neither Lighthouse background, so the bars reaching it cannot be `Normal`'s by accident.
@@ -126,8 +172,8 @@ const TB_BACKDROP_MIN_REFERENCE_INK: f64 = 30.0;
 /// The TITLEBAR scenario: one launch, four captures, the last with GTK's in-process save
 /// dialog up.
 ///
-/// The app opens a second tab with Ctrl+Shift+T, waits for that tab's Neovim to make two
-/// live `nvim` children, `:cd`s the empty tab into the project so it is a folder tab, reads
+/// The app opens a second tab with Ctrl+Shift+T, waits until that tab's Neovim takes the keys
+/// (`tb_wait_new_tab`), `:cd`s the empty tab into the project so it is a folder tab, reads
 /// back the new Neovim's `g:colors_name` and `&background`, and captures FOCUSED. It sets the other background and captures
 /// LIVE, then sets `WolfTitlebar` and captures WOLF. `:doautocmd ColorScheme` is what makes
 /// the theme tracker re-read the group, since a `:hi` alone fires no autocommand.
@@ -140,7 +186,7 @@ const TB_BACKDROP_MIN_REFERENCE_INK: f64 = 30.0;
 /// which Ctrl+Shift+S opens the save dialog (see the save-as smoke), measured at 881x326. On
 /// the 1280x720 output its top edge sits near y = 197, far below both bars. The Rust side
 /// proves the dimming from the title's ink rather than trusting it. The dialog is never
-/// closed: the `cleanup` trap kills the app with it still up.
+/// closed: the `cleanup` trap kills the app with it still up, then creates `$TB_DONE`.
 ///
 /// ## Exit codes
 ///
@@ -148,7 +194,7 @@ const TB_BACKDROP_MIN_REFERENCE_INK: f64 = 30.0;
 /// | --- | --- |
 /// | `11` | the app died before it was ready for input |
 /// | `12` | the readback never appeared |
-/// | `13` | Ctrl+Shift+T did not leave two live Neovims |
+/// | `13` | no readback of the new tab's cwd read `$HOME`, so no new tab's Neovim took the keys |
 /// | `40` | the launch never became ready (the shared convention) |
 const TB_SCENARIO: &str = r#"
 set -eu
@@ -170,6 +216,7 @@ cleanup() {
         kill "$app_pid" 2>/dev/null
         wait "$app_pid" 2>/dev/null
     fi
+    : > "$TB_DONE"
 }
 trap cleanup EXIT INT TERM HUP
 
@@ -193,7 +240,7 @@ wait_ready "$app_pid" 11 "wolf-gnome titlebar smoke"
 
 # FOCUSED -- two tabs, the configured background.
 wtype -M ctrl -M shift -k t -m shift -m ctrl
-wait_nvim_count 2 13 "after Ctrl+Shift+T opened a second tab"
+tb_wait_new_tab "after Ctrl+Shift+T opened a second tab"
 sleep "$TABS_BAR_SETTLE"
 # New Tab's tab is empty, its Neovim at HOME; the relative :cd makes it a folder tab.
 wtype -- ":cd $TB_PROJECT_BASE"
@@ -232,12 +279,12 @@ exit 0
 
 /// The EMPTY scenario: one launch, three captures of an empty tab's view.
 ///
-/// The app opens a second tab with Ctrl+Shift+T and waits for its Neovim to make two live
-/// `nvim` children. The tab is left empty, so its view stays up: the scenario reads back the
+/// The app opens a second tab with Ctrl+Shift+T and waits until its Neovim takes the keys
+/// (`tb_wait_new_tab`). The tab is left empty, so its view stays up: the scenario reads back the
 /// new Neovim's `g:colors_name` and `&background` and captures FOCUSED. It sets the other
 /// background and captures LIVE, then sets `WolfTitlebar` and captures WOLF, with
 /// `:doautocmd ColorScheme` for [`TB_SCENARIO`]'s reason. Typed keys reach the empty tab's
-/// Neovim under its view, as `TB_SCENARIO`'s `:cd` does.
+/// Neovim under its view, as `TB_SCENARIO`'s `:cd` does. Its `cleanup` creates `$TB_DONE`.
 ///
 /// ## Exit codes
 ///
@@ -245,7 +292,7 @@ exit 0
 /// | --- | --- |
 /// | `11` | the app died before it was ready for input |
 /// | `12` | the readback never appeared |
-/// | `13` | Ctrl+Shift+T did not leave two live Neovims |
+/// | `13` | no readback of the new tab's cwd read `$HOME`, so no new tab's Neovim took the keys |
 /// | `40` | the launch never became ready (the shared convention) |
 const TB_EMPTY_SCENARIO: &str = r#"
 set -eu
@@ -264,6 +311,7 @@ cleanup() {
         kill "$app_pid" 2>/dev/null
         wait "$app_pid" 2>/dev/null
     fi
+    : > "$TB_DONE"
 }
 trap cleanup EXIT INT TERM HUP
 
@@ -287,7 +335,7 @@ wait_ready "$app_pid" 11 "wolf-gnome empty-view smoke"
 
 # FOCUSED -- an empty second tab, the configured background. No :cd, so the tab stays empty.
 wtype -M ctrl -M shift -k t -m shift -m ctrl
-wait_nvim_count 2 13 "after Ctrl+Shift+T opened a second tab"
+tb_wait_new_tab "after Ctrl+Shift+T opened a second tab"
 sleep "$TABS_BAR_SETTLE"
 wtype -- ":call writefile([get(g:, 'colors_name', ''), &background], '$READ')"
 wtype -k Return
@@ -603,18 +651,33 @@ fn titlebar_smoke(smoke: &str, background: Background) {
         Some(GTK_TITLEBAR_NATIVE),
     );
 
+    let state = server_state_dir(smoke, &runtime_dir, TB_STATE_DIR_NAME);
     let read = runtime_dir.join(TB_READ_NAME);
+    let tab_read = runtime_dir.join(TB_TAB_READ_NAME);
+    let done = runtime_dir.join(TB_DONE_NAME);
     let png_focused = runtime_dir.join(TB_PNG_FOCUSED_NAME);
     let png_live = runtime_dir.join(TB_PNG_LIVE_NAME);
     let png_wolf = runtime_dir.join(TB_PNG_WOLF_NAME);
     let png_backdrop = runtime_dir.join(TB_PNG_BACKDROP_NAME);
-    for path in [&read, &png_focused, &png_live, &png_wolf, &png_backdrop] {
+    for path in [
+        &read,
+        &tab_read,
+        &done,
+        &png_focused,
+        &png_live,
+        &png_wolf,
+        &png_backdrop,
+    ] {
         clear_evidence(path, smoke);
     }
 
     // The desktop reports the scheme opposite to the configured appearance.
     let desktop = format!("prefer-{other_name}");
-    let status = cage_command(&with_nvim_pid_helper(TB_SCENARIO), &cwd, &runtime_dir)
+    let servers = EndServersOnDrop(vec![state.clone()]);
+    let scenario = format!("{TB_NEW_TAB_HELPER}\n{TB_SCENARIO}");
+    let mut cage = cage_command(&scenario, &cwd, &runtime_dir)
+        // Chained after `cage_command`, so it replaces the helper's: see `TB_STATE_DIR_NAME`.
+        .env("WOLF_STATE_DIR", &state)
         .env("WOLF_BIN", bin)
         .env("WOLF_INIT_LUA", &init_lua)
         .env("WOLF_CONFIG_DIR", &config)
@@ -629,16 +692,20 @@ fn titlebar_smoke(smoke: &str, background: Background) {
         .env("PNG_BACKDROP", &png_backdrop)
         .env("OTHER_BACKGROUND", other_name)
         .env("WOLF_TITLEBAR", hex(wolf))
-        .status()
+        .env("TAB_READ", &tab_read)
+        .env("TB_DONE", &done)
+        .spawn()
         .expect("failed to spawn `cage` for the headless titlebar scenario");
+    let status = wait_for_cage(smoke, &mut cage, &done, &servers);
 
     // --- The scenario ran to completion ----------------------------------------
     assert!(
         status.success(),
         "{smoke}: the cage scenario exited unsuccessfully ({status}). Exit 11: the app died \
          before it was ready for input. Exit 12: the readback never appeared, so keys were not \
-         reaching Neovim. Exit 13: Ctrl+Shift+T started no second Neovim, so no second tab \
-         gave the tab bar its height in the captures. Exit 40: the launch never became ready."
+         reaching Neovim. Exit 13: no readback of the new tab's cwd read HOME, so Ctrl+Shift+T \
+         opened no second tab whose Neovim took the keys, and none gave the tab bar its height in \
+         the captures. Exit 40: the launch never became ready."
     );
 
     let bands = tb_bands();
@@ -856,7 +923,10 @@ fn titlebar_smoke(smoke: &str, background: Background) {
 /// The checkout binary runs over a staged `init.lua` beside a copy of the vendored Lighthouse
 /// (`WOLF_INIT_LUA`), with `appearance: dark` and `ADW_DEBUG_COLOR_SCHEME=prefer-light`. The
 /// expected colours come from the pinned `lighthouse.lua` through [`Lighthouse::from_env`],
-/// read in this process, and every run prints a table of expected and measured colours.
+/// read in this process, and every run prints a table of expected and measured colours. With
+/// `WOLF_INIT_LUA` set the launch's folder tab attaches to a session server, so the app's state
+/// directory is in the cage's runtime directory, and the test ends the server once the scenario
+/// exits and before it waits for `cage` ([`wait_for_cage`]). The empty smoke below does the same.
 ///
 /// ## Assertions
 ///
@@ -966,15 +1036,22 @@ fn an_empty_tabs_view_takes_its_neovims_normal_background_under_cage() {
         Some(GTK_TITLEBAR_NATIVE),
     );
 
+    let state = server_state_dir(smoke, &runtime_dir, TB_STATE_DIR_NAME);
     let read = runtime_dir.join(TB_READ_NAME);
+    let tab_read = runtime_dir.join(TB_TAB_READ_NAME);
+    let done = runtime_dir.join(TB_DONE_NAME);
     let png_focused = runtime_dir.join(TB_PNG_EMPTY_FOCUSED_NAME);
     let png_live = runtime_dir.join(TB_PNG_EMPTY_LIVE_NAME);
     let png_wolf = runtime_dir.join(TB_PNG_EMPTY_WOLF_NAME);
-    for path in [&read, &png_focused, &png_live, &png_wolf] {
+    for path in [&read, &tab_read, &done, &png_focused, &png_live, &png_wolf] {
         clear_evidence(path, smoke);
     }
 
-    let status = cage_command(&with_nvim_pid_helper(TB_EMPTY_SCENARIO), &cwd, &runtime_dir)
+    let servers = EndServersOnDrop(vec![state.clone()]);
+    let scenario = format!("{TB_NEW_TAB_HELPER}\n{TB_EMPTY_SCENARIO}");
+    let mut cage = cage_command(&scenario, &cwd, &runtime_dir)
+        // Chained after `cage_command`, so it replaces the helper's: see `TB_STATE_DIR_NAME`.
+        .env("WOLF_STATE_DIR", &state)
         .env("WOLF_BIN", bin)
         .env("WOLF_INIT_LUA", &init_lua)
         .env("WOLF_CONFIG_DIR", &config)
@@ -984,16 +1061,19 @@ fn an_empty_tabs_view_takes_its_neovims_normal_background_under_cage() {
         .env("PNG_WOLF", &png_wolf)
         .env("OTHER_BACKGROUND", other_name)
         .env("WOLF_TITLEBAR", hex(wolf))
-        .status()
+        .env("TAB_READ", &tab_read)
+        .env("TB_DONE", &done)
+        .spawn()
         .expect("failed to spawn `cage` for the headless empty-view scenario");
+    let status = wait_for_cage(smoke, &mut cage, &done, &servers);
 
     // --- The scenario ran to completion ----------------------------------------
     assert!(
         status.success(),
         "{smoke}: the cage scenario exited unsuccessfully ({status}). Exit 11: the app died \
          before it was ready for input. Exit 12: the readback never appeared, so keys were not \
-         reaching the empty tab's Neovim. Exit 13: Ctrl+Shift+T started no second Neovim, so no \
-         empty tab was open. Exit 40: the launch never became ready."
+         reaching the empty tab's Neovim. Exit 13: no readback of the new tab's cwd read HOME, so \
+         no empty tab's Neovim took the keys. Exit 40: the launch never became ready."
     );
 
     let view = tb_empty_view_bands();

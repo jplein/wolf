@@ -8,9 +8,13 @@ only through Neovim: a two-line prelude (``PRELUDE_LUA``) opens a socket before 
 bundled ``init.lua``, and the bundle's own ``nvim`` evaluates one expression per call through
 ``--server <sock> --remote-expr``. It reads back only Neovim window sizes and the window state.
 
-The app runs its tabs in process (``WOLF_IN_PROCESS=1``): through session servers its Quit would
-leave their daemons running, and its relaunch would reattach the live session rather than
-restore the zoom R2 checks.
+The bundle attaches its folder tab to a session server process, which inherits the harness's
+``WOLF_INIT_LUA`` and ``WOLF_APP_SMOKE_SOCKET`` (``TabCore.setLaunchDefaults`` records neither in
+the launch record), so the socket is the server's Neovim's. Quit leaves that server running, and a
+relaunch would reattach the live session rather than restore the zoom R2 checks. So before each Q
+the harness reads the server's pid, its Neovim's parent (PS), and once that run has exited, and
+for run 1 once R1 is read, it ``SIGKILL``s the server. That leaves its ``session_state`` row as a
+crash does, and run 2's launch cold-starts the session from the row with run 2's socket.
 
 Every Wolf Ex command is an ``rpcnotify`` on core's channel, captured when core calls
 ``wolf_setup_commands`` after the init file loads, so one issued by a second RPC client takes
@@ -32,17 +36,19 @@ lone ``za.md`` edit pane.
 2. C3: ``:WolfSplitVertical``.
 3. P1 (premise): ``:edit zb.md`` in the current (new) window; it shows ``zb.md``.
 4. C1: ``:WolfZoomPane``.
-5. Q: ``:WolfQuitApplication``.
-6. R1: run 1's window state, its tab read through its reference's ``session_state`` row and
+5. PS (premise): the session server's pid reads back.
+6. Q: ``:WolfQuitApplication``.
+7. R1: run 1's window state, its tab read through its reference's ``session_state`` row and
    written in place of the reference to ``logs/run1-window-state.json`` before run 2 can rewrite
-   it.
+   it. Then run 1's server is killed.
 
 Run 2 shares the state and config dirs and gets a new socket.
 
 1. P2 (premise): the socket answers, ``:WolfZoomPane`` exists, and there are two editor windows.
 2. R2: the relaunch restored the zoom.
 3. C2, then C2z: ``:WolfTerminal``.
-4. Q: ``:WolfQuitApplication``.
+4. PS (premise): the session server's pid reads back.
+5. Q: ``:WolfQuitApplication``. Then run 2's server is killed.
 
 Assertions
 ==========
@@ -52,13 +58,14 @@ The falsifying edits are in production code only; each should turn its own ID re
 | ID  | Observable | Falsifying edit | Predicted red |
 | --- | --- | --- | --- |
 | P0  | premise: see the scenario | none | n/a |
+| PS  | premise: before each Q, ``vim.uv.os_getppid()`` of the socket's Neovim reads back as a pid above 1 | none | n/a |
 | C3  | after ``:WolfSplitVertical``: two editor windows, the current one new (``!= W_za``), both ``w < L1.w``, both ``h == L1.h`` | ``CommandDispatcher.dispatch``: the ``case .splitVertical:`` body becomes ``break`` | C3 (one window) |
 | P1  | premise: the current window shows ``zb.md`` and ``W_za`` still shows ``za.md`` | none | n/a |
 | C1  | after ``:WolfZoomPane``: ``cur == W_zb``, ``w(W_zb) == L1.w``, ``h(W_zb) == L1.h``, and ``W_za`` still listed with ``w < L1.w`` (hidden, kept at its size) | the ``case .zoomPane:`` body becomes ``break`` | C1 (zb about half of L1.w) |
 | Q   | each launch exits with status 0 within ``QUIT_TIMEOUT_S`` of ``:WolfQuitApplication`` | the ``case .quitApplication:`` body becomes ``break`` | Q, at its first check in run 1; the harness then kills the app |
 | R1  | run 1's window state: one window; one tab; tab ``directory == P``; root a ``vertical`` layout of exactly two ``edit`` panes, tails ``za.md`` then ``zb.md``; tab ``zoomed == 1`` | ``crates/wolf-core/src/saved_tab.rs``, ``captured_tab``: write ``zoomed: None`` | R1 (no leaf zoomed) |
 | P2  | premise: see the scenario | none | n/a |
-| R2  | run 2: two editor windows, no drawer; the current one shows ``zb.md`` at ``w == L1.w`` and ``h == L1.h``; the other window ``w < L1.w`` | ``crates/wolf-core/src/pane_model/restore.rs``, ``restore_extras``: delete its last ``if let Some(RestoreTarget::Pane(id)) = targets.zoom { self.apply_zoom(ZoomEvent::Restore(id)); }`` block, the re-zoom of a saved leaf zoom with no drawer | R2 (zb about half of L1.w) |
+| R2  | run 2: two editor windows, no drawer; the current one shows ``zb.md`` at ``w == L1.w`` and ``h == L1.h``; the other window ``w < L1.w`` | ``crates/wolf-core/src/pane_model/restore.rs``, ``restore_extras``: delete its last ``if let Some(RestoreTarget::Pane(id)) = targets.zoom { self.apply_zoom(ZoomEvent::Restore(id)); }`` block, the re-zoom of a saved leaf zoom with no drawer; it stands with the server killed between runs, since the cold start restores from the row | R2 (zb about half of L1.w) |
 | C2  | after ``:WolfTerminal`` in run 2: exactly one drawer window (``w:wolf_drawer``), which is current, with ``0 < h < L1.h`` | the ``case .terminal:`` body becomes ``break`` | C2 (no drawer) |
 | C2z | at the same point, after C2: ``w(W_zb) < L1.w`` and ``h(W_zb) < L1.h`` (unzoomed, laid out above the drawer) | ``crates/wolf-core/src/pane_model/zoom.rs``, ``zoomed_after``: the ``ZoomEvent::Split``, ``DrawerOpen``, ``FocusMove`` and ``ToggleTerminal`` arms each answer ``zoomed`` unchanged | C2z, with C2 green |
 
@@ -99,8 +106,9 @@ removes the AppKit saved state only if the run created it; see
 Exit codes
 ==========
 
-0 all green; 1 an assertion or premise failed; 2 a refusal (including a locked screen), a setup
-error or an unexpected harness exception; 128 + the signal number on SIGINT, SIGTERM or SIGHUP.
+0 all green; 1 an assertion or premise failed, a server pid that never reads back (PS)
+included; 2 a refusal (including a locked screen), a setup error or an unexpected harness
+exception; 128 + the signal number on SIGINT, SIGTERM or SIGHUP.
 On any non-zero exit once the run directory exists, its ``logs/``, ``state/``, ``config/``,
 ``project/`` and ``client/`` are kept and their path printed.
 """
@@ -167,6 +175,8 @@ EDIT_EXPR = (
     "if ok then return '" + EX_OK + "' end return tostring(e) end)(_A)\", {arg})"
 )
 MESSAGES_EXPR = "execute('messages')"
+# The socket's Neovim is the session server's child, so its parent is the server.
+SERVER_PID_EXPR = 'luaeval("vim.uv.os_getppid()")'
 
 # serverstart first, so a broken init.lua still leaves a socket; dofile keeps its self-location.
 # See notes/tools/wolf-macos-app-smoke.py.md#driving-neovim
@@ -532,7 +542,6 @@ def app_env(run: RunDir, bundle: Bundle, sock: str) -> Dict[str, str]:
             "WOLF_STATE_DIR": run.state,
             "WOLF_CONFIG_DIR": run.config,
             "WOLF_INIT_LUA": os.path.join(run.init, "smoke_init.lua"),
-            "WOLF_IN_PROCESS": "1",
             "WOLF_APP_SMOKE_SOCKET": sock,
             "WOLF_APP_SMOKE_BUNDLED_INIT": bundle.bundled_init,
             "SHELL": "/bin/sh",
@@ -563,6 +572,7 @@ class App:
         self.sock = sock
         self.log_path = log_path
         self._log_file = log_file
+        self.server_pid: Optional[int] = None
 
     # A direct exec, not `open -n`: a PID and a process group, and AppKit's saved state kept off.
     # See notes/tools/wolf-macos-app-smoke.py.md#launching-the-bundle
@@ -668,6 +678,32 @@ class App:
             )
             self._signal_group(signal.SIGKILL)
         self.close_log()
+
+    def kill_server(self) -> None:
+        """SIGKILLs the run's session server, which outlives the app, and waits for it to go."""
+        pid = self.server_pid
+        if pid is None:
+            return
+        self.server_pid = None
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            log(f"WARN: run {self.n}'s session server {pid} was gone before it was killed")
+            return
+        except PermissionError as e:
+            log(f"WARN: could not kill run {self.n}'s session server {pid}: {e}")
+            return
+        deadline = time.monotonic() + TERM_GRACE_S
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                log(f"    run {self.n}: killed its session server {pid}")
+                return
+            except PermissionError:
+                break
+            time.sleep(POLL_INTERVAL_S)
+        log(f"WARN: run {self.n}'s session server {pid} outlived SIGKILL's grace")
 
     def close_log(self) -> None:
         if not self._log_file.closed:
@@ -781,6 +817,21 @@ class Nvim:
     def messages(self) -> Optional[str]:
         out = self._eval(MESSAGES_EXPR, timeout=MESSAGES_TIMEOUT_S)
         return None if out is None else out[0]
+
+    def server_pid(self) -> int:
+        """PS: the pid of the session server whose Neovim answers the socket."""
+        self.require_app_alive("PS")
+        out = self._eval(SERVER_PID_EXPR)
+        text = "" if out is None else out[0]
+        if not text.isdigit() or int(text) <= 1:
+            raise SmokeFailure(
+                "PS",
+                f"the socket's Neovim answered its parent's pid with {text!r}, not a pid above 1 "
+                f"(client stderr {out[1] if out is not None else '(no answer)'!r}): the folder "
+                "tab did not attach to a session server process, or the socket stopped answering.",
+                self.last_probe,
+            )
+        return int(text)
 
 
 def wait_for(
@@ -1076,6 +1127,10 @@ def _run_one_checks(run: RunDir, app: App, nvim: Nvim) -> Tuple[int, int]:
     p = wait_for(nvim, "C1", describe_c1, zoomed, STEP_TIMEOUT_S)
     passed("C1", f"zb zoomed to {l1[0]}x{l1[1]}, za hidden at its size", p)
 
+    step("PS: reading run 1's session server pid")
+    app.server_pid = nvim.server_pid()
+    passed("PS", f"run 1's session server is pid {app.server_pid}")
+
     step("Q: :WolfQuitApplication (run 1)")
     app.quit(nvim)
     passed("Q", "run 1 exited with status 0")
@@ -1227,10 +1282,15 @@ def _run_two_checks(app: App, nvim: Nvim, l1: Tuple[int, int]) -> None:
     size = f"{zb.w}x{zb.h}" if zb is not None else "?"
     passed("C2z", f"zb unzoomed to {size}", p)
 
+    step("PS: reading run 2's session server pid")
+    app.server_pid = nvim.server_pid()
+    passed("PS", f"run 2's session server is pid {app.server_pid}")
+
     step("Q: :WolfQuitApplication (run 2)")
     app.quit(nvim)
     passed("Q", "run 2 exited with status 0")
     app.drain_group()
+    app.kill_server()
 
 
 def window_with_saved_tab(conn: sqlite3.Connection, row: Optional[tuple], src: str) -> dict:
@@ -1299,6 +1359,7 @@ def scenario(run: RunDir, bundle: Bundle, apps: List[App]) -> None:
         json.dump(document, f)
     check_saved_zoom(copy, run.project)
     passed("R1", f"saved vertical[{LEFT_FILE}, {ZOOMED_FILE} zoomed] (copy at {copy})")
+    apps[0].kill_server()
 
     run_two(run, bundle, apps, l1)
 
@@ -1336,6 +1397,7 @@ def cleanup(run: RunDir, apps: List[App], ok: bool, saved: Optional[SavedState])
     for app in apps:
         try:
             app.stop()
+            app.kill_server()
         except Exception as e:
             log(f"WARN: stopping run {app.n} failed: {e}")
     if saved is not None:

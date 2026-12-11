@@ -1,5 +1,5 @@
 //! End-to-end: the COMMIT rulebook against a real Neovim. `im_ui::commit_decision`
-//! -> `InputEvent::Key` -> `WolfCore` -> snapshot. No mocks (per project policy).
+//! -> `InputEvent::Key` -> a session server's core, as an app's tab drives one -> snapshot. No mocks (per project policy).
 //! Requires `WOLF_NVIM_BIN`.
 //!
 //! [`roundtrip_nvim.rs`](./roundtrip_nvim.rs) covers the OTHER entry point — a GDK
@@ -54,7 +54,7 @@ use std::time::Duration;
 use gdk::glib::translate::from_glib;
 use gdk::ModifierType;
 
-use wolf_core::{InputEvent, WolfCore};
+use wolf_core::{ClientOptions, CoreApi, InputEvent, SessionClient};
 use wolf_gnome::gdk_key;
 use wolf_gnome::im_ui::{commit_decision, CommitDecision};
 
@@ -80,16 +80,21 @@ const ROWS: u16 = 24;
 /// that reads one. A timing knob; no assertion depends on its value.
 const SETTLE: Duration = Duration::from_millis(300);
 
-/// Starts a real Neovim behind a real `WolfCore` and waits for the attach flush.
-fn start(test: &str) -> (WolfCore, FlushWaiter) {
+/// Starts a real Neovim behind a session server inside the test, as the app serves a tab, and
+/// waits for the attach flush.
+fn start(test: &str) -> (SessionClient, FlushWaiter) {
     // Fail loud if the real nvim binary is not configured (project policy: no mocks,
     // and no silent skip either).
     common::require_nvim_bin();
 
     let (wake, waiter) = wake_channel();
-    let core = WolfCore::start(config(COLS, ROWS), wake).unwrap_or_else(|e| {
-        panic!("{test}: WolfCore::start failed ({e}) — is WOLF_NVIM_BIN a valid nvim?")
-    });
+    let core = SessionClient::start_in_process(config(COLS, ROWS), wake, ClientOptions::default())
+        .unwrap_or_else(|e| {
+            panic!(
+                "{test}: SessionClient::start_in_process failed ({e}) — is WOLF_NVIM_BIN a valid \
+                 nvim?"
+            )
+        });
     waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
     (core, waiter)
 }
@@ -117,7 +122,7 @@ fn key_event(test: &str, keyval: gdk::Key, state: ModifierType) -> InputEvent {
 ///
 /// Returns how many events were sent, so a case can assert on a refusal directly
 /// rather than inferring it from the buffer.
-fn send_commit(core: &WolfCore, overlay_open: bool, text: &str) -> usize {
+fn send_commit(core: &SessionClient, overlay_open: bool, text: &str) -> usize {
     match commit_decision(overlay_open, text) {
         CommitDecision::Refuse(_) => 0,
         CommitDecision::Send(events) => {
@@ -132,7 +137,7 @@ fn send_commit(core: &WolfCore, overlay_open: bool, text: &str) -> usize {
 
 /// Runs `send`, waits for a redraw flush after it, then drains brief follow-ups so
 /// the snapshot read afterwards is the SETTLED frame.
-fn settle(core: &WolfCore, waiter: &FlushWaiter, send: impl FnOnce()) {
+fn settle(core: &SessionClient, waiter: &FlushWaiter, send: impl FnOnce()) {
     waiter.wait_for_flush(core, FLUSH_TIMEOUT, send);
     waiter.drain();
     std::thread::sleep(SETTLE);
@@ -141,7 +146,7 @@ fn settle(core: &WolfCore, waiter: &FlushWaiter, send: impl FnOnce()) {
 
 /// The active grid's first row, with the padding `row_text` writes for unpainted
 /// cells trimmed off.
-fn row0(core: &WolfCore) -> String {
+fn row0(core: &SessionClient) -> String {
     core.read_snapshot()
         .active_grid()
         .row_text(0)

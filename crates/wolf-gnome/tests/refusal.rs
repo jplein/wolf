@@ -1,6 +1,6 @@
 //! Tests for `wolf_gnome::refusal`, the surface every refused or failed user action says why
 //! through: `shows_in_toast`'s table over a tab's liveness, and `refuse` reaching a real
-//! Neovim's message toast, sentence-cased.
+//! Neovim's message toast, sentence-cased, through a tab's core served inside the app.
 //!
 //! The toast case requires `WOLF_NVIM_BIN`; `common::require_nvim_bin` panics rather than
 //! skipping. No display and no compositor: `refuse` takes the tab's core cell, not a widget.
@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use wolf_core::{Liveness, WolfCore};
+use wolf_core::{ClientOptions, CoreApi, Liveness, SessionClient};
 use wolf_gnome::refusal::{refuse, shows_in_toast};
 use wolf_gnome::tab_core::TabCore;
 use wolf_gnome::tab_view::CoreCell;
@@ -95,15 +95,22 @@ fn wait_for_toast(cell: &CoreCell, waiter: &FlushWaiter, want: &str) -> String {
 #[test]
 fn a_refusal_reaches_an_alive_cores_toast() {
     let (wake, waiter) = wake_channel();
-    let core = WolfCore::start(config(common::DEFAULT_COLS, common::DEFAULT_ROWS), wake)
-        .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
-    waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
+    let client = SessionClient::start_in_process(
+        config(common::DEFAULT_COLS, common::DEFAULT_ROWS),
+        wake,
+        ClientOptions::default(),
+    )
+    .expect("SessionClient::start_in_process failed (is WOLF_NVIM_BIN a valid nvim?)");
+    waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
     assert_eq!(
-        core.liveness(),
+        client.liveness(),
         Liveness::Alive,
         "premise: a core that just flushed must be Alive, or refuse rightly echoes nothing"
     );
-    let cell: CoreCell = Rc::new(RefCell::new(Some(TabCore::from(core))));
+    let cell: CoreCell = Rc::new(RefCell::new(Some(TabCore {
+        client: Box::new(client),
+        session: None,
+    })));
     let before = toast_text(&cell);
     assert!(
         !before.contains(TOAST_TEXT),
@@ -120,8 +127,8 @@ fn a_refusal_reaches_an_alive_cores_toast() {
          echoed the site's text without sentence-casing it"
     );
 
-    let Some(TabCore::Local(core)) = cell.borrow_mut().take() else {
-        panic!("the toast case's core was taken out, or is not the in-process core it put in");
+    let Some(core) = cell.borrow_mut().take() else {
+        panic!("the toast case's core was taken out");
     };
-    core.shutdown().expect("shutdown should be Ok");
+    core.close(false);
 }

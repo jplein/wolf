@@ -222,9 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     var restoredTab = RestoredTabState(
       saved: saved, tab: loadedTab.tab, rebuild: tab.hasFolder ? loadedTab.rebuild : nil)
     let tabCore: TabCore?
-    if !tab.hasFolder {
-      tabCore = startEmptyTabCore(cwd: tab.launchCwd, tabId: saved.id)
-    } else if TabCore.attachesSessions, let wolf = TabCore.wolfBinPath() {
+    if tab.hasFolder, TabCore.attachesSessions, let wolf = TabCore.wolfBinPath() {
       let session = wolf_ffi_app_state_tab_session(saved.id).toString()
       let target =
         session.isEmpty
@@ -251,25 +249,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     return controller
   }
 
-  /// Starts a tab's captive Neovim in process at `launchCwd` and pushes the resolved appearance
-  /// to it, so its first paint uses the right background (the config value is
-  /// restart-only). `tabId` is a restored tab's saved ID, `""` for a new tab. `nil` when
-  /// the core fails to start.
+  /// Starts a tab's captive Neovim in a session server inside the app at `launchCwd` and pushes
+  /// the resolved appearance to it, so its first paint uses the right background (the config
+  /// value is restart-only). `tabId` is a restored tab's saved ID, `""` for a new tab. `nil`
+  /// when the core fails to start.
   private func startTabCore(launchCwd: String, tabId: String = "") -> TabCore? {
     guard let tabCore = TabCore.start(launchCwd: launchCwd, tabId: tabId, coordinator: self) else {
       return nil
     }
-    tabCore.setBackground(dark: resolvedDark)
-    return tabCore
-  }
-
-  /// Starts an empty tab's core at `cwd`, in a session server inside the app in attach mode,
-  /// and pushes the resolved appearance to it. `nil` when the core fails to start.
-  private func startEmptyTabCore(cwd: String, tabId: String = "") -> TabCore? {
-    guard
-      let tabCore = TabCore.startEmpty(
-        cwd: cwd, tabId: tabId, served: TabCore.attachesSessions, coordinator: self)
-    else { return nil }
     tabCore.setBackground(dark: resolvedDark)
     return tabCore
   }
@@ -298,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   private func startEmptyStateWindow(
     placement: WindowPlacement = .system, newTabSidebar: Bool? = nil
   ) -> WolfWindowController? {
-    guard let tabCore = startEmptyTabCore(cwd: homeDir()) else { return nil }
+    guard let tabCore = startTabCore(launchCwd: homeDir()) else { return nil }
     let controller = makeController(
       tabId: mintTabId(), tabCore: tabCore, restoredTab: nil, placement: placement,
       hasFolder: false, newTabSidebar: newTabSidebar)
@@ -982,7 +969,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   }
 
   /// Answers `item` after a snapshot with `controller`'s window ID, its tab ID when `tab`, and
-  /// the session its tab attached, `""` for a tab in process.
+  /// the session its tab attached, `""` for a tab whose server is the app's.
   private func answerCommand(_ item: FfiOpenItem, controller: WolfWindowController, tab: Bool) {
     snapshotNow()
     let window = controller.nsWindow.map { tabGroupIds.id(of: $0) } ?? ""
@@ -1126,10 +1113,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
   /// The tab Open Folder lands on `directory` (`specs/application-state.md#6-opening-a-folder`).
   /// It reads the directory's project state first, since a new session's server writes it
-  /// from its own first capture. In process the tab opens the project state's tab, or a fresh
-  /// one. In attach mode it attaches to the directory's session, the running one, else the
-  /// saved one started under its ID, whose server restored its tab, else a new one, which
-  /// opens the project state's tab as in process.
+  /// from its own first capture. When the app does not attach sessions, its core runs in a
+  /// server inside the app and opens the project state's tab, or a fresh one. In attach mode it
+  /// attaches to the directory's session, the running one, else the saved one started under its
+  /// ID, whose server restored its tab, else a new one, which opens the project state's tab as a
+  /// served tab does.
   private func folderTab(at directory: String) -> Result<FolderTab, FolderFailure> {
     let project = WindowStateCodec.loadProject(wolf_ffi_app_state_project_state(directory))
     let stored = Self.restoredTab(project, at: directory)
@@ -1241,7 +1229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     let replacement: TabCore?
     var restoredTab: RestoredTabState?
     if session.isEmpty {
-      replacement = startEmptyTabCore(cwd: homeDir())
+      replacement = startTabCore(launchCwd: homeDir())
     } else {
       if coldStart {
         let target = TabCore.wolfBinPath().map {

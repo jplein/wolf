@@ -4,6 +4,12 @@
 //!
 //! They belong to this binary because they launch through `cage_command` and hold a
 //! `CAGE_SLOTS` slot like every other smoke.
+//!
+//! The package holds `wolf` and an installed `init.lua`, so its app attaches its folder tabs to
+//! session servers. Each smoke gives every app it launches a state directory in its cage's
+//! runtime directory, runs its scenario through `sessions::marking_exit`, since some of the
+//! scenarios are shared with checkout smokes, and ends the servers left once the scenario exits
+//! and before it waits for `cage` (`sessions::wait_for_cage`).
 
 use super::editor::{OCR_WORD, SCENARIO};
 use super::lighthouse::{Background, Lighthouse};
@@ -12,9 +18,10 @@ use super::preview::{
     PREVIEW_DARK_BG, PREVIEW_OTHER_PANE_QUERY, PREVIEW_READBACK_PREFIX, PREVIEW_THEME_SOURCE_BODY,
     PREVIEW_THEME_SOURCE_FILE,
 };
+use super::sessions::{marking_exit, server_state_dir, wait_for_cage, EndServersOnDrop};
 use super::terminal_terminfo::{
-    TerminfoFiles, DECOY_TERM, DECOY_TERMINFO, GHOSTTY_TERM, LETTER_LAYOUT_ENTRY, TERMINFO_DIR_ENV,
-    TERMINFO_SCENARIO,
+    TerminfoFiles, TerminfoReadback, DECOY_TERM, DECOY_TERMINFO, GHOSTTY_TERM, LETTER_LAYOUT_ENTRY,
+    TERMINFO_DIR_ENV, TERMINFO_SCENARIO,
 };
 use super::*;
 
@@ -115,11 +122,11 @@ const PACKAGED_SMOKE_PNG_NAME: &str = "wolf_gnome_packaged_smoke.png";
 /// scenario against `$out/bin/wolf-gnome` with every one of those removed, so a
 /// single OCR hit says all of the following at once:
 ///
-/// * the wrapper supplies `WOLF_NVIM_BIN`, so the app finds its Neovim;
-/// * the app finds its captive `init.lua` through
-///   [`wolf_gnome::init_lua::INSTALLED_INIT_LUA_RELATIVE`] rather than through the
-///   `CARGO_MANIFEST_DIR` fallback, which names a build tree that does not exist in
-///   the store;
+/// * the app attaches its folder tab to a session server, because the package's `bin/wolf`
+///   and its installed `init.lua` sit beside it;
+/// * the server that `bin/wolf` starts finds its Neovim and its captive `init.lua` beside
+///   `bin/wolf`, with the wrapper's defaults undone for it (`registry::start_server`,
+///   `specs/sessions.md#finding-the-runtime`);
 /// * `wrapGAppsHook4` supplies the GSettings schemas, the icon theme and the mime
 ///   data that `adw::Application` aborts on `activate` without;
 /// * the packaged, additive `FONTCONFIG_FILE` resolves a real face, since glyphs a
@@ -134,13 +141,11 @@ const PACKAGED_SMOKE_PNG_NAME: &str = "wolf_gnome_packaged_smoke.png";
 ///
 /// ## Falsifiers
 ///
-/// Delete `--set-default WOLF_NVIM_BIN` from `gappsWrapperArgs`: the app prints
-/// `failed to start core`, opens no window, and the scenario's poll exits 11. Delete
-/// branch 2 from `init_lua::resolve_init_lua`: Neovim gets a `-u` naming the build
-/// tree, which the store lacks, so `init.lua`'s functions are undefined; the app
-/// prints `failed to start core`, opens no window, and the poll exits 11 again. Drop
-/// `pkgs.gsettings-desktop-schemas` from `buildInputs`: `activate` aborts, again
-/// exit 11.
+/// PK2a: replace the `libexec/wolf/nvim` link in `wolfRuntimeInstall` with `true`. The
+/// server finds no Neovim beside `bin/wolf` and cannot start, so the app refuses the folder
+/// tab (cage.log holds a `wolf-gnome: Session not opened for …` line) and opens none, and
+/// assertion 1 fails, with the app either dead before it was ready (11) or never ready (40).
+/// Drop `pkgs.gsettings-desktop-schemas` from `buildInputs`: `activate` aborts, exit 11.
 ///
 /// ## What it needs
 ///
@@ -158,31 +163,40 @@ fn packaged_binary_renders_typed_text_under_cage() {
     let cwd = make_temp_cwd();
     write_relaunch_fixtures(SMOKE, &cwd, &[]);
 
+    let state = server_state_dir(SMOKE, &runtime_dir, PACKAGED_STATE_NAME);
     let out_png = runtime_dir.join(PACKAGED_SMOKE_PNG_NAME);
-    clear_evidence(&out_png, SMOKE);
+    let done = runtime_dir.join(PACKAGED_DONE_NAME);
+    for path in [&out_png, &done] {
+        clear_evidence(path, SMOKE);
+    }
 
-    let status = packaged_cage_command(SCENARIO, &cwd, &runtime_dir, GtkRuntimeEnv::Scrubbed)
+    let servers = EndServersOnDrop(vec![state.clone()]);
+    let scenario = marking_exit(SCENARIO, "PK_DONE");
+    let mut cage = packaged_cage_command(&scenario, &cwd, &runtime_dir, GtkRuntimeEnv::Scrubbed)
+        .env("WOLF_STATE_DIR", &state)
         .env("WOLF_BIN", &bin)
         .env("OUT_PNG", &out_png)
         .env("OCR_WORD", OCR_WORD)
-        .status()
+        .env("PK_DONE", &done)
+        .spawn()
         .expect("failed to spawn `cage` for the packaged headless smoke scenario");
+    let status = wait_for_cage(SMOKE, &mut cage, &done, &servers);
 
     // --- Assertion 1 (precondition): the scenario ran to completion -----------
     assert!(
         status.success(),
         "{SMOKE}: the cage scenario exited unsuccessfully ({status}) for the PACKAGED binary at \
-         {}. Exit 11 means the app died before the scenario could type — and with every devShell \
-         export removed, that is the interesting failure rather than a mystery: the wrapper is not \
-         carrying `WOLF_NVIM_BIN` (the app prints `failed to start core` and opens no window), the \
-         binary did not find its captive init.lua beside itself (the same message: Neovim starts \
-         without the `wolf_*` functions; \
-         `packaged_layout.rs::the_packaged_output_carries_the_captive_init_lua_at_the_resolvers_\
-         own_path` checks the installed path independently), or `wrapGAppsHook4` is not carrying \
-         the GSettings schemas and the icon theme, without which `adw::Application` aborts on \
-         `activate`. Run the same store binary by hand inside \
-         `env -u WOLF_NVIM_BIN -u XDG_DATA_DIRS -u GSETTINGS_SCHEMA_DIR` to see the message. Any \
-         other status is `wtype` or `grim` failing under `set -eu`. Capture expected at {}.",
+         {}. Exit 11 means the app died before the scenario could type, and exit 40 that it never \
+         became ready — and with every devShell export removed, either is the interesting failure \
+         rather than a mystery. Either the session server `bin/wolf` starts for the folder tab \
+         did not find its runtime beside `bin/wolf`, in which case cage.log holds a `wolf-gnome: \
+         Session not opened for …` line and the app opened no tab \
+         (`packaged_layout.rs::the_packaged_wolf_command_finds_its_runtime_beside_itself` checks \
+         that runtime independently), or `wrapGAppsHook4` is not carrying the GSettings schemas \
+         and the icon theme, without which `adw::Application` aborts on `activate`; run the same \
+         store binary by hand inside `env -u WOLF_NVIM_BIN -u XDG_DATA_DIRS -u \
+         GSETTINGS_SCHEMA_DIR` to see that message. Any other status is `wtype` or `grim` \
+         failing under `set -eu`. Capture expected at {}.",
         bin.display(),
         out_png.display()
     );
@@ -199,10 +213,11 @@ fn packaged_binary_renders_typed_text_under_cage() {
          GREEN in the same run the difference is the artifact and the environment, not the \
          scenario — read its four documented signatures (a)-(d) first, then these three, which \
          only this smoke can produce. (1) The window drew but the editor grid is EMPTY of the \
-         typed word and no tildes are visible: Neovim never attached, so look at the wrapper's \
-         `WOLF_NVIM_BIN` and at the captive init.lua's installed path, which \
-         `packaged_layout.rs::the_packaged_output_carries_the_captive_init_lua_at_the_resolvers_\
-         own_path` checks independently. (2) The page drew but every glyph is a box or the wrong \
+         typed word and no tildes are visible: no Neovim reached the tab, so look for a \
+         `wolf-gnome:` line in cage.log saying the session was not opened, and at the session \
+         server's runtime beside `bin/wolf`, which \
+         `packaged_layout.rs::the_packaged_wolf_command_finds_its_runtime_beside_itself` checks \
+         independently. (2) The page drew but every glyph is a box or the wrong \
          shape: the packaged `FONTCONFIG_FILE` resolved no usable face, which is the one \
          mechanism in this package that was specified before it was executed. (3) Nothing drew at \
          all, yet the process survived: a GTK runtime the wrapper did not carry. PNG kept at {}. \
@@ -411,11 +426,17 @@ const PACKAGED_CONTROL_PNG_NAME: &str = "wolf_gnome_packaged_control.png";
 /// The PACKAGED launch's capture.
 const PACKAGED_STORE_PNG_NAME: &str = "wolf_gnome_packaged_store.png";
 
-/// Name suffix of the control launch's own state directory sibling.
-const PACKAGED_CONTROL_SUFFIX: &str = "-packaged-control";
+/// The control launch's own state directory, in the cage's runtime directory.
+const PACKAGED_CONTROL_STATE_NAME: &str = "pk_control";
 
-/// Name suffix of the packaged launch's own state directory sibling.
-const PACKAGED_STORE_SUFFIX: &str = "-packaged-store";
+/// The packaged launch's own state directory, in the cage's runtime directory.
+const PACKAGED_STORE_STATE_NAME: &str = "pk_store";
+
+/// The state directory of a packaged smoke with one launch, in the cage's runtime directory.
+const PACKAGED_STATE_NAME: &str = "pk_state";
+
+/// The file a packaged smoke's scenario creates as it exits, for [`wait_for_cage`].
+const PACKAGED_DONE_NAME: &str = "pk_done";
 
 /// How a failure names the control launch, matching the scenario's stderr labels.
 const PACKAGED_CONTROL_LABEL: &str = "launch A (the checkout binary, no sibling trees)";
@@ -572,18 +593,23 @@ fn packaged_band_colour(
 /// `orlando/` or `lighthouse/` beside its captive `init.lua` at all. Launch B is
 /// `$out/bin/wolf-gnome`. Nothing else about the two launches differs.
 ///
+/// Launch A finds no installed `init.lua` beside it and gets no `WOLF_INIT_LUA`, so it
+/// serves its tab inside the app, with the Neovim of `CONTROL_NVIM_BIN`. Launch B's folder
+/// tab is served by the package's `bin/wolf`, which takes Neovim from `libexec/wolf/nvim`
+/// beside itself, with the wrapper's default undone for it.
+///
 /// `WOLF_NVIM_BIN` is removed at the `Command` level by `packaged_cage_command` and
 /// re-exported INSIDE this scenario for launch A only, out of a variable passed under
-/// a different name (`CONTROL_NVIM_BIN`). That is what makes "the packaged launch
-/// never saw it" a demonstrated property rather than a claim: launch B runs with the
-/// variable genuinely unset, and if the wrapper does not supply it the app prints
-/// `failed to start core` and the scenario exits 15.
+/// a different name (`CONTROL_NVIM_BIN`), so the devShell's Neovim never reaches launch B
+/// at all. If launch B's server finds no Neovim, the app refuses the folder tab and
+/// cage.log holds a `wolf-gnome: Session not opened for …` line; the scenario then exits
+/// 15 or, should the app stay up and never become ready, 40.
 ///
 /// ## Each launch gets its own `WOLF_STATE_DIR`, and shares the config directory
 ///
 /// The state directories must differ, or launch A's persisted layout is RESTORED
 /// into launch B and the two are no longer the same run at two settings — see
-/// [`smoke_state_dir_at`]. The CONFIG directory is deliberately shared, because the
+/// [`smoke_state_dir_at`]. Each is a [`server_state_dir`]. The CONFIG directory is deliberately shared, because the
 /// font family, size, line-height and `appearance` are the premise both pixel bands
 /// are derived against and must be identical on both sides.
 ///
@@ -662,8 +688,8 @@ run_launch() {
 
     # WOLF_NVIM_BIN is re-exported for the CONTROL launch only, out of a variable
     # carried under a different name. Launch B is passed an empty string and runs
-    # with the variable genuinely unset, so its Neovim can only have come from the
-    # wrapper.
+    # with the variable unset, so the devShell's Neovim never reaches it: its folder
+    # tab's server takes libexec/wolf/nvim from beside the package's bin/wolf.
     if [ -n "$nvim_bin" ]; then
         WOLF_NVIM_BIN="$nvim_bin"
         export WOLF_NVIM_BIN
@@ -742,8 +768,9 @@ exit 0
 ///
 /// ## Line 5 is property (C) MEASURED rather than argued
 ///
-/// Launch A's captive Neovim came from the devShell's `WOLF_NVIM_BIN`; launch B's
-/// came from the packaged wrapper. `v:progpath` reports the RESOLVED executable in
+/// Launch A's captive Neovim came from the devShell's `WOLF_NVIM_BIN`; launch B's is
+/// the package's `libexec/wolf/nvim` link, which its folder tab's server takes from
+/// beside `bin/wolf`. `v:progpath` reports the RESOLVED executable in
 /// both, so equality says the package ships exactly the Neovim the Linux suite tests
 /// against.
 ///
@@ -863,7 +890,7 @@ exit 0
 /// launch A's assertions fire, then remove it — that is the check that the A/B is an
 /// A/B.
 ///
-/// For line 5, point the package wrapper's `WOLF_NVIM_BIN` default in `flake.nix` at a
+/// For line 5, point `wolfRuntimeInstall`'s `libexec/wolf/nvim` link in `flake.nix` at a
 /// Neovim build other than `wolfNeovim` — not `neovim-unwrapped`, which is the binary
 /// `v:progpath` already resolves to — and confirm the equality fires; if that cannot be
 /// done cheaply, record the assertion as unfalsified rather than claiming a red run
@@ -895,15 +922,15 @@ fn the_packaged_binary_loads_the_vendored_lighthouse_and_orlando_under_cage() {
         &[(PACKAGED_PLUGINS_SOURCE_FILE, PACKAGED_PLUGINS_SOURCE_BODY)],
     );
 
-    let control_state = smoke_state_dir_at(&cwd, PACKAGED_CONTROL_SUFFIX);
-    let store_state = smoke_state_dir_at(&cwd, PACKAGED_STORE_SUFFIX);
+    let control_state = server_state_dir(SMOKE, &runtime_dir, PACKAGED_CONTROL_STATE_NAME);
+    let store_state = server_state_dir(SMOKE, &runtime_dir, PACKAGED_STORE_STATE_NAME);
     assert_ne!(
         control_state,
         store_state,
         "{SMOKE}: both launches were pointed at the SAME state directory {}. Launch A quits with a \
          layout of its own, which launch B would then RESTORE — at which point the two launches \
-         are no longer the same run against two binaries. The two suffixes \
-         ({PACKAGED_CONTROL_SUFFIX:?} and {PACKAGED_STORE_SUFFIX:?}) must differ.",
+         are no longer the same run against two binaries. The two names \
+         ({PACKAGED_CONTROL_STATE_NAME:?} and {PACKAGED_STORE_STATE_NAME:?}) must differ.",
         control_state.display()
     );
 
@@ -911,12 +938,20 @@ fn the_packaged_binary_loads_the_vendored_lighthouse_and_orlando_under_cage() {
     let store_png = runtime_dir.join(PACKAGED_STORE_PNG_NAME);
     let control_readback = runtime_dir.join(PACKAGED_CONTROL_READBACK_NAME);
     let store_readback = runtime_dir.join(PACKAGED_STORE_READBACK_NAME);
-    for path in [&control_png, &store_png, &control_readback, &store_readback] {
+    let done = runtime_dir.join(PACKAGED_DONE_NAME);
+    for path in [
+        &control_png,
+        &store_png,
+        &control_readback,
+        &store_readback,
+        &done,
+    ] {
         clear_evidence(path, SMOKE);
     }
 
+    let servers = EndServersOnDrop(vec![control_state.clone(), store_state.clone()]);
     let mut cmd = packaged_cage_command(
-        PACKAGED_PLUGINS_SCENARIO,
+        &marking_exit(PACKAGED_PLUGINS_SCENARIO, "PK_DONE"),
         &cwd,
         &runtime_dir,
         GtkRuntimeEnv::Inherited,
@@ -930,11 +965,13 @@ fn the_packaged_binary_loads_the_vendored_lighthouse_and_orlando_under_cage() {
         .env("STORE_BIN", &store_bin)
         .env("STORE_STATE_DIR", &store_state)
         .env("STORE_PNG", &store_png)
-        .env("STORE_READBACK", &store_readback);
+        .env("STORE_READBACK", &store_readback)
+        .env("PK_DONE", &done);
 
-    let status = cmd
-        .status()
+    let mut cage = cmd
+        .spawn()
         .expect("failed to spawn `cage` for the packaged vendored-plugin scenario");
+    let status = wait_for_cage(SMOKE, &mut cage, &done, &servers);
 
     // --- Assertion 1 (precondition): the scenario ran to completion -----------
     assert!(
@@ -945,11 +982,12 @@ fn the_packaged_binary_loads_the_vendored_lighthouse_and_orlando_under_cage() {
          deliberately, so this is about the binary rather than the environment. 14: launch A's \
          readback never appeared at {}. 15: \
          launch B (the store binary at {}) died before it was ready for input, and this is the \
-         interesting one — launch B runs with WOLF_NVIM_BIN genuinely UNSET, so the wrapper is the \
-         only thing that can supply it, and `failed to start core` is what it looks like when it \
-         does not. 18: the same for launch B, whose readback is at {}. {QUIT_APP_EXITS} The \
-         label on stderr names the launch. Any other status is `wtype` or `grim` failing under \
-         `set -eu`.",
+         interesting one — launch B's folder tab is served by the package's `bin/wolf`, whose \
+         server takes Neovim from `libexec/wolf/nvim` beside itself, and a server that cannot \
+         start leaves the tab refused: cage.log then holds a `wolf-gnome: Session not opened for \
+         …` line. 18: launch B's readback never appeared at {}. 40: an app never became ready, \
+         which for launch B can be the same refused tab; the stderr label names the launch. \
+         {QUIT_APP_EXITS} Any other status is `wtype` or `grim` failing under `set -eu`.",
         control_readback.display(),
         store_bin.display(),
         store_readback.display()
@@ -1059,10 +1097,11 @@ fn the_packaged_binary_loads_the_vendored_lighthouse_and_orlando_under_cage() {
         "{SMOKE}: the two launches report DIFFERENT `{}`: {PACKAGED_STORE_LABEL} ran {:?} and \
          {PACKAGED_CONTROL_LABEL} ran {:?}. Launch A's Neovim came from the devShell's \
          WOLF_NVIM_BIN — the binary every test in this repository is run against — and launch B's \
-         came from the packaged wrapper, so a difference means the artifact ships a Neovim the \
-         Linux evidence was NOT taken against, and every claim `runtime/nvim/init.lua` makes per \
-         version is about a different one. The named cause is the package wrapper's \
-         `WOLF_NVIM_BIN` default and `linuxShell`'s export not both reading `wolfNeovim`. Do \
+         is the package's `libexec/wolf/nvim` link, so a difference means the artifact ships a \
+         Neovim the Linux evidence was NOT taken against, and every claim \
+         `runtime/nvim/init.lua` makes per version is about a different one. The named cause is \
+         `wolfRuntimeInstall`'s `libexec/wolf/nvim` link and `linuxShell`'s export not both \
+         reading `wolfNeovim`. Do \
          NOT 'fix' this by comparing against this process's own WOLF_NVIM_BIN string: \
          `pkgs.neovim` is a wrapper and `v:progpath` resolves \
          through /proc/self/exe to the UNWRAPPED store path, so those two legitimately differ and \
@@ -1467,25 +1506,31 @@ fn the_packaged_binary_opens_a_preview_under_cage() {
         &[(PREVIEW_THEME_SOURCE_FILE, PREVIEW_THEME_SOURCE_BODY)],
     );
 
+    let state = server_state_dir(SMOKE, &runtime_dir, PACKAGED_STATE_NAME);
     let out_png = runtime_dir.join(PACKAGED_PREVIEW_PNG_NAME);
     let wins = runtime_dir.join(PACKAGED_PREVIEW_WINS_NAME);
-    for path in [&out_png, &wins] {
+    let done = runtime_dir.join(PACKAGED_DONE_NAME);
+    for path in [&out_png, &wins, &done] {
         clear_evidence(path, SMOKE);
     }
 
-    let status = packaged_cage_command(
-        PACKAGED_PREVIEW_SCENARIO,
+    let servers = EndServersOnDrop(vec![state.clone()]);
+    let mut cage = packaged_cage_command(
+        &marking_exit(PACKAGED_PREVIEW_SCENARIO, "PK_DONE"),
         &cwd,
         &runtime_dir,
         GtkRuntimeEnv::Scrubbed,
     )
+    .env("WOLF_STATE_DIR", &state)
     .env("WOLF_BIN", &bin)
     .env("SRC_FILE", PREVIEW_THEME_SOURCE_FILE)
     .env("PREVIEW_OTHER_PANE_QUERY", PREVIEW_OTHER_PANE_QUERY)
     .env("OUT_PNG", &out_png)
     .env("WINS", &wins)
-    .status()
+    .env("PK_DONE", &done)
+    .spawn()
     .expect("failed to spawn `cage` for the packaged preview scenario");
+    let status = wait_for_cage(SMOKE, &mut cage, &done, &servers);
 
     // --- Assertion 1 (precondition): the scenario ran to completion -----------
     assert!(
@@ -1602,29 +1647,149 @@ fn the_packaged_binary_opens_a_preview_under_cage() {
 /// private to Wolf, so it cannot collide with Ghostty's `share/terminfo` in a profile.
 const PACKAGED_TERMINFO_RELATIVE: &str = "share/wolf/terminfo";
 
-/// **The STORE binary's terminal pane gets `TERM=xterm-ghostty` and the package's own
-/// `TERMINFO`, and `infocmp` finds the entry there.**
+/// Leg 2's own state directory, in the cage's runtime directory, so that it restores no folder
+/// and its one tab is empty.
+const PACKAGED_EMPTY_STATE_NAME: &str = "pk_empty";
+
+/// Leg 2's readback, under a name of its own so that its wait never reads leg 1's.
+const PACKAGED_EMPTY_READBACK_NAME: &str = "wolf_gnome_packaged_empty_terminfo.txt";
+
+/// Leg 2's `infocmp` output, beside its readback.
+const PACKAGED_EMPTY_INFOCMP_NAME: &str = "wolf_gnome_packaged_empty_terminfo_infocmp.txt";
+
+/// Leg 2's exit code, in [`PK_TI_EXITS`], for its app dying before it was ready for input:
+/// [`TERMINFO_SCENARIO`]'s 11.
+const PK_TI_LEG2_DIED: i32 = 41;
+
+/// Leg 2's exit code for its app never becoming ready: [`TERMINFO_SCENARIO`]'s 40.
+const PK_TI_LEG2_UNREADY: i32 = 42;
+
+/// Leg 2's exit code for its shell's readback never appearing: [`TERMINFO_SCENARIO`]'s 31.
+const PK_TI_LEG2_NO_READBACK: i32 = 43;
+
+/// Leg 2's exit code for any other status of its run, which the scenario writes to cage.log.
+const PK_TI_LEG2_OTHER: i32 = 44;
+
+/// How a failure names leg 1.
+const PK_TI_LEG1_LABEL: &str = "leg 1 (a folder tab, served by the package's bin/wolf)";
+
+/// How a failure names leg 2.
+const PK_TI_LEG2_LABEL: &str = "leg 2 (an empty tab, served inside the app)";
+
+/// The packaged terminfo smoke's scenario: [`TERMINFO_SCENARIO`] run twice in one cage, each run
+/// in a subshell.
+///
+/// Leg 1 launches from the project. Leg 2 then launches from `$HOME`, which `launch_decision`
+/// turns into the empty state, with the state directory, readback and `infocmp` file passed in
+/// as `PK_EMPTY_STATE_DIR`, `PK_EMPTY_READBACK` and `PK_EMPTY_INFOCMP`: a state directory of its
+/// own has no folder to restore.
+///
+/// ## Exit codes
+///
+/// Leg 1's are [`TERMINFO_SCENARIO`]'s own, and leg 2 does not run after one of them. Leg 2's
+/// are [`PK_TI_EXITS`]: [`PK_TI_LEG2_DIED`], [`PK_TI_LEG2_UNREADY`] and
+/// [`PK_TI_LEG2_NO_READBACK`] stand for its 11, 40 and 31, and [`PK_TI_LEG2_OTHER`] for any other
+/// status, which the scenario logs.
+fn packaged_terminfo_scenario() -> String {
+    format!(
+        r#"
+_leg_rc=0
+(
+{TERMINFO_SCENARIO}
+) || _leg_rc=$?
+if [ "$_leg_rc" -ne 0 ]; then
+    exit "$_leg_rc"
+fi
+
+cd "$HOME"
+WOLF_STATE_DIR=$PK_EMPTY_STATE_DIR
+TI_READBACK=$PK_EMPTY_READBACK
+TI_INFOCMP=$PK_EMPTY_INFOCMP
+export WOLF_STATE_DIR TI_READBACK TI_INFOCMP
+(
+{TERMINFO_SCENARIO}
+) || _leg_rc=$?
+case "$_leg_rc" in
+    0) exit 0 ;;
+    11) exit {PK_TI_LEG2_DIED} ;;
+    40) exit {PK_TI_LEG2_UNREADY} ;;
+    31) exit {PK_TI_LEG2_NO_READBACK} ;;
+    *)
+        echo "wolf-gnome packaged terminfo smoke: leg 2 exited $_leg_rc" >&2
+        exit {PK_TI_LEG2_OTHER}
+        ;;
+esac
+"#
+    )
+}
+
+/// Asserts that `infocmp` found the entry in one leg's pane, and that it carries `setrgbf`.
+fn assert_packaged_infocmp(smoke: &str, label: &str, readback: &TerminfoReadback, infocmp: &str) {
+    assert_eq!(
+        readback.infocmp_status, "0",
+        "{smoke}: `infocmp -x {GHOSTTY_TERM}` exited {} in {label}'s pane. 1 means the database \
+         TERMINFO names holds no entry ncurses can read; 127 means no infocmp on the PATH the cage \
+         inherits, which the devShell's ncurses provides. It printed:\n{infocmp}",
+        readback.infocmp_status
+    );
+    assert_eq!(
+        readback.setrgbf, "yes",
+        "{smoke}: `infocmp -x {GHOSTTY_TERM}` found the entry in {label}'s pane but printed no \
+         setrgbf, so it was compiled without `tic -x`, which drops the extended capabilities. It \
+         printed:\n{infocmp}"
+    );
+}
+
+/// **The STORE binary's terminal panes get `TERM=xterm-ghostty` and the package's own
+/// `TERMINFO`, and `infocmp` finds the entry there, in a folder tab and in a tab served inside
+/// the app.**
 ///
 /// `$out/bin/wolf-gnome` runs under `cage` with the always-scrub, GTK-runtime and font-stack
-/// lists removed, as [`packaged_binary_renders_typed_text_under_cage`] runs it, so the
-/// wrapper's `WOLF_TERMINFO_DIR` default is the only source of the directory. The decoys
-/// `TERM=dumb` and `TERMINFO=/nonexistent/…` are set on the launch. A typed `:terminal` opens
-/// a session on the shared terminfo `SHELL` script, which writes what it sees, and this smoke
-/// prints the readback and `infocmp`'s output on every run: that is the Linux evidence that
-/// a packaged pane's shell has the entry.
+/// lists removed, as [`packaged_binary_renders_typed_text_under_cage`] runs it, and with the
+/// decoys `TERM=dumb` and `TERMINFO=/nonexistent/…` set on the launch. It runs twice in one cage
+/// ([`packaged_terminfo_scenario`]). In each leg a typed `:terminal` opens a session on the
+/// shared terminfo `SHELL` script, which writes what it sees, and this smoke prints both
+/// readbacks and `infocmp`'s output on every run: that is the Linux evidence that a packaged
+/// pane's shell has the entry.
+///
+/// * Leg 1 launches from the project, so its folder tab is served by the package's `bin/wolf`.
+///   Its directory comes from the server's runtime beside `bin/wolf`
+///   (`specs/sessions.md#finding-the-runtime`), which spells it through `bin/`, so assertion 3
+///   compares directories by identity.
+/// * Leg 2 launches from `$HOME` with a state directory of its own, so its one tab is empty and
+///   served inside the app. The wrapper's `WOLF_TERMINFO_DIR` default is the only source of its
+///   directory, and assertion 8 compares the path as the wrapper spells it.
 ///
 /// `infocmp` is the devShell's ncurses, on the `PATH` the cage inherits. It reads
 /// `TERMINFO` like any ncurses program the user runs in the pane would.
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind |
-/// | --- | --- | --- |
-/// | 1 | the scenario exits 0 | precondition |
-/// | 2 | the shell's `TERM` is `xterm-ghostty` | discriminator |
-/// | 3 | the shell's `TERMINFO` is `<out>/share/wolf/terminfo` | discriminator |
-/// | 4 | `infocmp -x xterm-ghostty` exits 0 there | discriminator |
-/// | 5 | its output names `setrgbf` | discriminator |
+/// | # | leg | assertion | kind |
+/// | --- | --- | --- | --- |
+/// | 1 | 1 | the scenario got past leg 1 | precondition |
+/// | 2 | 1 | the shell's `TERM` is `xterm-ghostty` | discriminator |
+/// | 3 | 1 | the shell's `TERMINFO` is the directory `<out>/share/wolf/terminfo` | discriminator |
+/// | 4 | 1 | `infocmp -x xterm-ghostty` exits 0 there | discriminator |
+/// | 5 | 1 | its output names `setrgbf` | discriminator |
+/// | 6 | 2 | the scenario exits 0 | precondition |
+/// | 7 | 2 | the shell's `TERM` is `xterm-ghostty` | discriminator |
+/// | 8 | 2 | the shell's `TERMINFO` is `<out>/share/wolf/terminfo` as spelled | discriminator |
+/// | 9 | 2 | `infocmp -x xterm-ghostty` exits 0 there | discriminator |
+/// | 10 | 2 | its output names `setrgbf` | discriminator |
+///
+/// ## Falsifiers
+///
+/// * PK1a: in `crates/wolf-core/src/bin/wolf/runtime.rs`, point the Linux `BESIDE`'s
+///   `TERMINFO_DIR` at `../share/wolf/no-terminfo`. Assertion 2 fails, leg 1's pane having no
+///   directory that holds the entry; leg 2 is unaffected.
+/// * PK1b: in `flake.nix`, point the wrapper's `--set-default WOLF_TERMINFO_DIR` at
+///   `$out/share/wolf/no-terminfo`. Assertion 7 fails; leg 1 is unaffected.
+/// * PK1c: in `crates/wolf-core/src/terminal/pty.rs`, set `TERM` and not `TERMINFO` when core
+///   has a directory. Assertion 3 fails on the inherited decoy.
+/// * PK2b: in `flake.nix`, delete the wrapper's `--set-default WOLF_NVIM_BIN`. Assertion 6 fails
+///   with leg 2's code for an app that died or never became ready: the empty tab's core finds no
+///   Neovim, since `packaged_cage_command` scrubs the variable.
 #[test]
 #[ignore = "drives the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
 fn the_packaged_terminal_pane_gets_wolfs_xterm_ghostty_under_cage() {
@@ -1632,7 +1797,7 @@ fn the_packaged_terminal_pane_gets_wolfs_xterm_ghostty_under_cage() {
 
     let runtime_dir = require_smoke_env();
     let bin = packaged_binary(SMOKE);
-    // Canonical, since the wrapper names the store path and a `result` link would differ.
+    // Canonical: the wrapper names the store path, and a `result` link would differ from it.
     let out = std::fs::canonicalize(packaged_out(SMOKE))
         .unwrap_or_else(|e| panic!("{SMOKE}: failed to canonicalize {PACKAGE_OUT_ENV}: {e}"));
     let expected_terminfo = out.join(PACKAGED_TERMINFO_RELATIVE);
@@ -1640,68 +1805,139 @@ fn the_packaged_terminal_pane_gets_wolfs_xterm_ghostty_under_cage() {
     let cwd = make_temp_cwd();
     write_relaunch_fixtures(SMOKE, &cwd, &[]);
     let files = TerminfoFiles::prepare(&runtime_dir, SMOKE);
+    let empty_files = TerminfoFiles::prepare_as(
+        &runtime_dir,
+        SMOKE,
+        PACKAGED_EMPTY_READBACK_NAME,
+        PACKAGED_EMPTY_INFOCMP_NAME,
+    );
+    assert_ne!(
+        files.readback, empty_files.readback,
+        "{SMOKE}: both legs write their readback to the same file, so leg 2's wait could read leg \
+         1's readback and leg 2's assertions would judge leg 1's pane"
+    );
+    let state = server_state_dir(SMOKE, &runtime_dir, PACKAGED_STATE_NAME);
+    let empty_state = server_state_dir(SMOKE, &runtime_dir, PACKAGED_EMPTY_STATE_NAME);
+    let done = runtime_dir.join(PACKAGED_DONE_NAME);
+    clear_evidence(&done, SMOKE);
 
+    let servers = EndServersOnDrop(vec![state.clone(), empty_state.clone()]);
     let mut cmd = packaged_cage_command(
-        TERMINFO_SCENARIO,
+        &marking_exit(&packaged_terminfo_scenario(), "PK_DONE"),
         &cwd,
         &runtime_dir,
         GtkRuntimeEnv::Scrubbed,
     );
-    files.apply(&mut cmd).env("WOLF_BIN", &bin);
-    let status = cmd
-        .status()
+    files
+        .apply(&mut cmd)
+        .env("WOLF_STATE_DIR", &state)
+        .env("PK_EMPTY_STATE_DIR", &empty_state)
+        .env("PK_EMPTY_READBACK", &empty_files.readback)
+        .env("PK_EMPTY_INFOCMP", &empty_files.infocmp)
+        .env("WOLF_BIN", &bin)
+        .env("PK_DONE", &done);
+    let mut cage = cmd
+        .spawn()
         .expect("failed to spawn `cage` for the packaged terminfo scenario");
+    let status = wait_for_cage(SMOKE, &mut cage, &done, &servers);
 
-    // --- Assertion 1 (precondition): the scenario ran to completion -----------
+    // --- Assertion 1 (precondition): leg 1 ran to completion -----------------
+    let leg2_failed = status
+        .code()
+        .is_some_and(|code| PK_TI_EXITS.contains(&code));
     assert!(
-        status.success(),
-        "{SMOKE}: the cage scenario exited unsuccessfully ({status}) for the PACKAGED binary at \
-         {}. Exit 11: the app died before it was ready for input, which \
-         `packaged_binary_renders_typed_text_under_cage` diagnoses. Exit 40: it never became \
-         ready. Exit 31: the shell's readback never appeared at {}, so no session opened on \
-         `:terminal` or its SHELL never ran.",
+        status.success() || leg2_failed,
+        "{SMOKE}: the cage scenario exited unsuccessfully ({status}) in {PK_TI_LEG1_LABEL}, for \
+         the PACKAGED binary at {}; leg 2 did not run. Exit 11: the app died before it was ready \
+         for input. Exit 40: it never became ready. Either can be the folder tab's session not \
+         opening, when cage.log holds a `wolf-gnome: Session not opened for …` line, which \
+         `packaged_binary_renders_typed_text_under_cage` diagnoses. Exit 31: the shell's \
+         readback never appeared at {}, so no session opened on `:terminal` or its SHELL never \
+         ran. Codes {PK_TI_EXITS:?} are leg 2's, asserted after leg 1's readback.",
         bin.display(),
         files.readback.display()
     );
     let readback = files.read(SMOKE);
     let infocmp = std::fs::read_to_string(&files.infocmp).unwrap_or_default();
     eprintln!(
-        "{SMOKE}: the packaged pane's shell saw TERM={:?} TERMINFO={:?}; `infocmp -x \
+        "{SMOKE}: {PK_TI_LEG1_LABEL}'s pane's shell saw TERM={:?} TERMINFO={:?}; `infocmp -x \
          {GHOSTTY_TERM}` exited {} with setrgbf={}, printing:\n{infocmp}",
         readback.term, readback.terminfo, readback.infocmp_status, readback.setrgbf
     );
 
-    // --- Assertions 2 and 3: the wrapper's directory reached the pane --
+    // --- Assertions 2 and 3: the server's directory reached leg 1's pane --
     assert_eq!(
         readback.term,
         GHOSTTY_TERM,
-        "{SMOKE}: the packaged pane's shell sees TERM={:?}. xterm-256color means the app had no \
-         directory holding the entry: the wrapper sets no {TERMINFO_DIR_ENV} default, or the \
-         package installs no {LETTER_LAYOUT_ENTRY} under {}. {DECOY_TERM:?} means TERM was \
-         inherited rather than set. Readback: {readback:?}",
+        "{SMOKE}: {PK_TI_LEG1_LABEL}'s pane's shell sees TERM={:?}. xterm-256color means the \
+         session server had no directory holding the entry: its runtime beside `bin/wolf` names \
+         none, or the package installs no {LETTER_LAYOUT_ENTRY} under {}. {DECOY_TERM:?} means \
+         TERM was inherited rather than set. Readback: {readback:?}",
         readback.term,
         expected_terminfo.display()
     );
+    let resolved = std::fs::canonicalize(&readback.terminfo).ok();
     assert_eq!(
-        Path::new(&readback.terminfo),
-        expected_terminfo,
-        "{SMOKE}: the packaged pane's shell sees TERMINFO={:?}, not the package's own directory. \
-         {DECOY_TERMINFO:?} means the inherited TERMINFO was not replaced; another store path \
-         means the wrapper's default names another output. Readback: {readback:?}",
+        resolved.as_deref(),
+        Some(expected_terminfo.as_path()),
+        "{SMOKE}: {PK_TI_LEG1_LABEL}'s pane's shell sees TERMINFO={:?}, which resolves to \
+         {resolved:?}, not the package's own directory. Compared by identity, since the server \
+         spells its directory through `bin/`. {DECOY_TERMINFO:?} or an empty value resolves to \
+         nothing: the inherited TERMINFO was not replaced, or it was removed and Wolf's was not \
+         set. Another directory means the server's runtime beside `bin/wolf` names another \
+         output. Readback: {readback:?}",
         readback.terminfo
     );
 
     // --- Assertions 4 and 5: the entry is there and compiled with -x --
+    assert_packaged_infocmp(SMOKE, PK_TI_LEG1_LABEL, &readback, &infocmp);
+
+    // --- Assertion 6 (precondition): leg 2 ran to completion -----------------
+    assert!(
+        status.success(),
+        "{SMOKE}: the cage scenario exited unsuccessfully ({status}) in {PK_TI_LEG2_LABEL}, \
+         launched from $HOME with the state directory {}. Exit {PK_TI_LEG2_DIED}: its app died \
+         before it was ready for input. Exit {PK_TI_LEG2_UNREADY}: it never became ready. Either \
+         can be the empty tab's core finding no Neovim, whose only source is the wrapper's \
+         WOLF_NVIM_BIN default; cage.log holds the app's report. Exit \
+         {PK_TI_LEG2_NO_READBACK}: the shell's readback never appeared at {}, so no session \
+         opened on `:terminal` in the empty tab or its SHELL never ran. Exit {PK_TI_LEG2_OTHER}: \
+         another status, which cage.log gives.",
+        empty_state.display(),
+        empty_files.readback.display()
+    );
+    let empty_readback = empty_files.read(SMOKE);
+    let empty_infocmp = std::fs::read_to_string(&empty_files.infocmp).unwrap_or_default();
+    eprintln!(
+        "{SMOKE}: {PK_TI_LEG2_LABEL}'s pane's shell saw TERM={:?} TERMINFO={:?}; `infocmp -x \
+         {GHOSTTY_TERM}` exited {} with setrgbf={}, printing:\n{empty_infocmp}",
+        empty_readback.term,
+        empty_readback.terminfo,
+        empty_readback.infocmp_status,
+        empty_readback.setrgbf
+    );
+
+    // --- Assertions 7 and 8: the wrapper's directory reached leg 2's pane --
     assert_eq!(
-        readback.infocmp_status, "0",
-        "{SMOKE}: `infocmp -x {GHOSTTY_TERM}` exited {} in the packaged pane. 1 means the database \
-         TERMINFO names holds no entry ncurses can read; 127 means no infocmp on the PATH the cage \
-         inherits, which the devShell's ncurses provides. It printed:\n{infocmp}",
-        readback.infocmp_status
+        empty_readback.term, GHOSTTY_TERM,
+        "{SMOKE}: {PK_TI_LEG2_LABEL}'s pane's shell sees TERM={:?}. xterm-256color means the app \
+         had no directory holding the entry: the wrapper sets no {TERMINFO_DIR_ENV} default, or \
+         its default names a directory with no {LETTER_LAYOUT_ENTRY}. {DECOY_TERM:?} means TERM \
+         was inherited rather than set. Readback: {empty_readback:?}",
+        empty_readback.term
     );
     assert_eq!(
-        readback.setrgbf, "yes",
-        "{SMOKE}: `infocmp -x {GHOSTTY_TERM}` found the entry but printed no setrgbf, so it was \
-         compiled without `tic -x`, which drops the extended capabilities. It printed:\n{infocmp}"
+        Path::new(&empty_readback.terminfo),
+        expected_terminfo,
+        "{SMOKE}: {PK_TI_LEG2_LABEL}'s pane's shell sees TERMINFO={:?}, not the wrapper's \
+         {TERMINFO_DIR_ENV} default as it spells it. A `bin/../share/wolf/terminfo` spelling \
+         means the tab was served by a session server process, which joins its runtime beside \
+         `bin/wolf` without normalizing, so leg 2 did not get a tab served inside the app. \
+         {DECOY_TERMINFO:?} means the inherited TERMINFO was not replaced; another store path \
+         means the wrapper's default names another output. Readback: {empty_readback:?}",
+        empty_readback.terminfo
     );
+
+    // --- Assertions 9 and 10: the entry is there and compiled with -x --
+    assert_packaged_infocmp(SMOKE, PK_TI_LEG2_LABEL, &empty_readback, &empty_infocmp);
 }
