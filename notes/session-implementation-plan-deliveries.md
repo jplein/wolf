@@ -81,7 +81,7 @@ The same task closes every descriptor a detached `wolf internal-server` inherits
 
 Session-d task 2 gives macOS Open Remote Folder, recent folders and window-state references that name their machine, and a remote tab's typed Open File; macOS has no Save As, and `:saveas` takes a typed path. The broker answers `ensure`, a failed request closes `Remote`'s channel, and `Remotes` keeps one `Remote` per machine ([why](crates-wolf-core-src-session-decisions-remote.md#a-failed-request-closes-the-channel)).
 
-The same task stops macOS's reconnect after `AttachSeam.attemptLimit` attempts, which [the client](../specs/sessions.md#the-client) has every front-end do, and leaves GNOME's to d3. A remote tab's file tree, searches and preview images are empty until d4 carries them.
+The same task stops macOS's reconnect after `AttachSeam.attemptLimit` attempts, which [the client](../specs/sessions.md#the-client) has every front-end do, and leaves GNOME's to d3. A remote tab's file tree, searches and preview images are empty until d4 carries them. A launch that opens no saved tab shows the empty state rather than quit, so a machine that is down leaves macOS usable; GNOME, which exits when no window opens, is d3's to match.
 
 ### E. Live mirror
 

@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS decisions: sessions
 
-Last verified at commit `1bdfd7e2ad71f0976e3e7eb7c56c725837690c60`.
+Last verified at commit `8a075fb9fba00511d3be3f6f865ccd4e1d64ad68`.
 
 A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.md), the rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md) that concern tabs attached to session servers. [Sessions](../specs/sessions.md) owns the protocol, and [application-state §8](../specs/application-state.md#8-one-neovim-per-tab) and [§9](../specs/application-state.md#9-closing-a-window-and-quitting) what a tab's session means to the user.
 
@@ -45,6 +45,8 @@ Open File in such a tab takes a typed path, since an open panel browses this mac
 At launch each folder tab asks the store for its reference's session through `wolf_ffi_app_state_tab_session`, starts it under its ID through `wolf_ffi_session_ensure` when no server runs it, and attaches. The server restored the tab, so the view restores only its sidebar, `RestoredTabState.seeds` being `false`. The tabs attach one after another on the main thread, before any window shows: a reattach is a socket connect, and only a cold start after a reboot costs a server's start.
 
 A tab that cannot attach is an orphan, as a tab whose core failed to start is, and `wolf_ffi_app_state_serve_tab` marks its session served, so the store writes no row over the one its server writes. A folder tab whose reference names no session opens its directory's through `wolf_ffi_session_open`, and seeds the saved tab only when that session is new.
+
+When no saved tab opens, launch opens the empty state in a window of its own, as a first run does (`RestoreSeam.opensEmptyState`), and quits only when that tab's core fails to start too. The tabs left out stay orphans, which every commit carries, so the next launch tries them again, and the toast names each machine launch could not reach. Quitting at once would commit nothing, so every launch would quit again until their sessions answered, as while their machine is offline.
 
 ## Open Folder reads the project state first
 
