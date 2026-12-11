@@ -1,6 +1,6 @@
 # wolf-core/tests decisions
 
-Last verified at commit `e2cf472000523cca4588fa2fe03fc04fba7b0acc`.
+Last verified at commit `2e4197b3774e62ac44d4d153434ebd9958069664`.
 
 The rationale behind the conventions of [`crates/wolf-core/tests/README.md`](../crates/wolf-core/tests/README.md), and of those [`crates/wolf-ffi/tests/README.md`](../crates/wolf-ffi/tests/README.md) shares with it.
 
@@ -29,3 +29,11 @@ libtest runs a binary's tests on parallel threads, so a case that sets process-g
 A `wolf internal-server` outlives whatever starts it unless it is ended, and one left running holds a Neovim and the state dir it was given. A foreground child is the test's own, so its handle kills it on drop, a panic's included, and its state dir is relative for the reason [Relative socket paths](#relative-socket-paths) gives.
 
 A daemon detaches, so no handle owns it, and only an end through its socket stops it. A guard that lists its directory's sessions ends only those that listen. When `session_daemon.rs`'s `start_server` case was made to return before its daemon listened, the case panicked before the daemon bound, the guard's listing found nothing, and the daemon and its Neovim ran on after the test. So on a panic the guard also waits, up to `SERVER_START_WAIT`, for each session the case learned the ID of to accept a connect, and ends it.
+
+## A stand-in for ssh
+
+No `sshd` runs in the gates, and the Linux worker has no `ssh`. The stand-in takes `ssh`'s arguments and runs the command as `sshd` does: the machine's shell with `-c` and the command, in the machine's home, under `env -i` with `HOME`, `SHELL` and `PATH=/usr/bin:/bin`. The login shell, the ready line, the broker, the relay and the servers then run for real, and only the network and authentication are left to [a person's checks](crates-wolf-core-src-session-decisions.md#spikes-5-and-6).
+
+Each case's machine is a directory of its own, holding its home, its profile, its remote state and the stand-in's call files, so cases running in parallel share none of them, and a case's guard ends only the sessions under its own machine. `remote_base` asserts that neither `/usr/bin` nor `/bin` holds a `wolf`, so a lookup that passes found the machine's `wolf` through its profile or its path, never a system one.
+
+The stand-in writes each call's arguments to a file named for its pid, and every `exec` from the stand-in to `wolf` keeps that pid, as a probe on each worker measured for session-d task 1. A case then reads the options each channel passed, and kills the channels' `wolf` processes by those pids to drop a link.

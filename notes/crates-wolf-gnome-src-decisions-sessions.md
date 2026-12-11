@@ -12,7 +12,7 @@ The `init.lua` condition is GNOME's own, forced by the build layout rather than 
 
 An empty tab's core is `SessionClient::start_in_process`, a session server inside the app, in either mode, since its Neovim gives the window its colours. It has no socket, writes no saved state and ends with the tab, so its close keeps the unsaved check of a tab whose Neovim ends with it. Open Folder into it replaces the tab, as a fill always does, so the folder's session takes the place of the app's server.
 
-`cage_command` removes `WOLF_INIT_LUA`, so a default GNOME smoke's development app serves every tab inside itself, because a server process started from a cage would keep it from exiting ([Launching](crates-wolf-gnome-tests-smoke_headless-decisions.md#launching)).
+`cage_command` removes `WOLF_INIT_LUA`, so a default GNOME smoke's development app serves every tab inside itself, because a server process started from a cage would outlive it ([Launching](crates-wolf-gnome-tests-smoke_headless-decisions.md#launching)).
 
 ## Explicit sessions attach in either mode
 

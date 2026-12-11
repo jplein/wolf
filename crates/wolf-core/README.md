@@ -16,22 +16,22 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 
 ## Layout
 
-| Directory                                                   | Contents                                                                                                                                                                                                              |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`src/`](src/README.md)                                     | The crate's modules and their decisions.                                                                                                                                                                              |
-| [`src/markdown/`](src/markdown/README.md)                   | Preview themes and assets.                                                                                                                                                                                            |
-| [`src/licenses/`](src/README.md#layout)                     | Verbatim third-party licence texts.                                                                                                                                                                                   |
-| [`src/terminal/`](src/README.md#sessions)                   | The submodules of `terminal.rs`.                                                                                                                                                                                      |
-| [`src/session/`](src/session/README.md)                     | The session protocol, its server endpoint, the registry of the servers' sockets, the daemon, the servers' saved state and the client.                                                                                 |
-| [`src/bin/`](src/README.md#opening-files-from-outside-wolf) | The `wolf` command, and `wolf internal-server`, a session server's process.                                                                                                                                           |
-| [`tests/`](tests/README.md)                                 | Integration tests, most against a real Neovim process, and how to add one.                                                                                                                                            |
-| `examples/`                                                 | `grid_dump`, a headless smoke dump of a core against the pinned nvim, and `local_hop`, which times keystroke to flush in process and through a session server, and exits non-zero over `HOP_LIMIT`; the gates run it. |
+| Directory | Contents |
+| --- | --- |
+| [`src/`](src/README.md) | The crate's modules and their decisions. |
+| [`src/markdown/`](src/markdown/README.md) | Preview themes and assets. |
+| [`src/licenses/`](src/README.md#layout) | Verbatim third-party licence texts. |
+| [`src/terminal/`](src/README.md#sessions) | The submodules of `terminal.rs`. |
+| [`src/session/`](src/session/README.md) | The session protocol, its server endpoint, the registry of the servers' sockets, the daemon, the servers' saved state, the client, and its channels to another machine with the broker that answers them. |
+| [`src/bin/`](src/README.md#opening-files-from-outside-wolf) | The `wolf` command; `wolf internal-server`, a session server's process; and `wolf internal-broker` and `wolf internal-attach`, the remote ends of a client's channels. |
+| [`tests/`](tests/README.md) | Integration tests, most against a real Neovim process, and how to add one. |
+| `examples/` | `grid_dump`, a headless smoke dump of a core against the pinned nvim; `local_hop`, run by the gates, which times keystroke to flush in process and through a session server and exits non-zero over `HOP_LIMIT`; and `remote_probe`, a person's timed run against a real machine over `ssh`. |
 
 ## The public surface
 
 `WolfCore` and `CoreConfig` own a core's life. A front-end drives a `SessionClient`, whose `SessionServer` owns the `WolfCore` ([Sessions](../../specs/sessions.md)), and core's tests drive the `WolfCore` itself, through the same `CoreApi`. A front-end reads the `Snapshot` after its `WakeFn` fires, sends `InputEvent`s and drains commands; the file search, the content search and the terminal sessions publish the same way, and `AppStateStore` persists the window state. For its panes it calls `sync_panes` on each wake, reads the published `PaneLayout` and sends `PaneOp`s, or drains the `LayoutIntent`s into a pane tree of its own ([Pane model](../../specs/pane-model.md#what-core-publishes)). Each public item's doc comment carries its contract.
 
-`OpenListener` and `OpenClient` are the `wolf` command's channel. `SessionDaemon` serves a session on its socket for `wolf internal-server`, and `session::registry` lists, finds and starts the session servers.
+`OpenListener` and `OpenClient` are the `wolf` command's channel. `SessionDaemon` serves a session on its socket for `wolf internal-server`, and `session::registry` lists, finds and starts the session servers. `session::remote::Remote` reaches the sessions of another machine through `ssh` ([Remote](../../specs/sessions.md#remote)).
 
 ## Building and testing
 

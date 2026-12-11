@@ -33,6 +33,7 @@ Every dependency here was chosen partly because it is GUI-free:
 | The `wolf` command's channel | none | std Unix-domain sockets and `serde_json` |
 | The session protocol | `rmpv`, `serde_json` | Length-prefixed msgpack frames over std Unix streams. A typed body goes through `serde_json`'s value tree, so the protocol adds no crate ([why](crates-wolf-core-src-session-decisions.md#serde-through-serde_jsons-tree)) |
 | Content search | none | Shells out to a pinned `rg` subprocess located via `WOLF_RG_BIN` |
+| Remote sessions | none | Runs the system `ssh` as a subprocess ([why](crates-wolf-core-src-session-decisions.md#the-system-ssh)) |
 
 The `wolf` command's channel and content search are the pattern to follow when adding a capability: prefer a subprocess or a hand-rolled implementation over a crate that might drag a toolkit in.
 
@@ -42,4 +43,4 @@ The `wolf` command's channel and content search are the pattern to follow when a
 
 ## The wolf command lives in this crate
 
-The `wolf` command is `src/bin/wolf/main.rs` in this crate, not a crate of its own. The client and the listener share one protocol module, `open_channel.rs`, so the two sides cannot drift, and the command links no GUI toolkit because core has none. The same binary is the session server, as `wolf internal-server`, since a remote machine needs only `wolf` on its `PATH` ([Processes](session-implementation-plan.md#processes)).
+The `wolf` command is `src/bin/wolf/main.rs` in this crate, not a crate of its own. The client and the listener share one protocol module, `open_channel.rs`, so the two sides cannot drift, and the command links no GUI toolkit because core has none. The same binary is the session server, as `wolf internal-server`, and the remote end of a client's channels, as `wolf internal-broker` and `wolf internal-attach`, since a remote machine needs only `wolf` on its `PATH` ([Processes](session-implementation-plan.md#processes)).
