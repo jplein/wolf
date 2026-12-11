@@ -79,7 +79,7 @@ When the command's `WOLF_SESSION_ID` names a session whose server answers on thi
    2. the nearest directory above `R` that is open in a tab, unless `R` is a linked worktree of that directory's repository, meaning `git -C R rev-parse --git-common-dir` resolves to that repository's git directory; a submodule therefore resolves to its open superproject, and a worktree never does;
    3. `R` itself.
 
-   With no repository above `F`, `P` is the nearest directory open in a tab that contains `F`, or else `F`'s directory, or its nearest existing ancestor when it does not exist. "Open in a tab" means a tab is on that directory at the time of the request, not that a project state is stored.
+   With no repository above `F`, `P` is the nearest directory open in a tab that contains `F`, or else `F`'s directory, or its nearest existing ancestor when it does not exist. "Open in a tab" means a tab of this machine ([application-state.md §2](application-state.md#tab-reference)) is on that directory at the time of the request, not that a project state is stored.
 
 3. **Then the tab.** When `P` is open in a tab, Wolf chooses one by the rule that chooses a directory's project state ([application-state.md](application-state.md) §4, "Which tab becomes a directory's project state"). Otherwise it opens `P` as Open Folder does (§6 there), and `F` goes into the tab that results.
 

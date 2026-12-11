@@ -83,6 +83,27 @@ final class CwdTitleSeamTests: XCTestCase {
       "a deeply nested cwd must keep every trailing segment after the home prefix")
   }
 
+  // MARK: - RT2: a window on another machine's session
+
+  /// RT2: a window on another machine's session is titled `<machine>:<directory>` with the
+  /// directory in full, since this Mac's home says nothing of that machine's paths, and `"Wolf"`
+  /// with no directory; with no machine the home is still `~`.
+  func testATitleOnAnotherMachineNamesItWithTheWholePath() {
+    let rows: [(cwd: String, machine: String, want: String, why: String)] = [
+      ("/Users/jane/p", "devbox", "devbox:/Users/jane/p", "a directory on devbox, in full"),
+      ("", "devbox", "Wolf", "no directory, on devbox"),
+      ("/Users/jane/p", "", "~/p", "a directory of this machine, under its home"),
+    ]
+    for row in rows {
+      XCTAssertEqual(
+        CwdTitleSeam.windowTitle(cwd: row.cwd, home: home, machine: row.machine), row.want,
+        "the title of \(row.why) must be \"\(row.want)\"")
+    }
+    XCTAssertEqual(
+      CwdTitleSeam.windowTitle(cwd: "/Users/jane/p", home: home), "~/p",
+      "a title asked with no machine must be this machine's, with home as `~`")
+  }
+
   // MARK: - the title cache answers a title only when the cwd changes
 
   /// M7: a render pass sets its window's title only when its directory changed: the first

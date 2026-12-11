@@ -13,7 +13,10 @@
 //! - `wolf_core::RecentDirs::disabled() -> RecentDirs` (all methods no-op)
 //! - `RecentDirs::record(&self, path: &Path)` (fire-and-forget move-or-add-to-top)
 //! - `RecentDirs::recent(&self) -> Vec<PathBuf>` (newest-first, capped, empty on
-//!   any failure)
+//!   any failure), this machine's folders alone
+//! - `RecentDirs::record_remote(&self, machine: &str, path: &str)` and
+//!   `RecentDirs::folders(&self) -> Vec<RecentFolder>`: every machine's folders, newest
+//!   first, a vanished folder of this machine hidden and another machine's never checked
 //! - `wolf_core::RECENT_DIRS_LIMIT` (the 20-entry cap)
 //!
 //! Ordering is deterministic via a monotonic `seq` column (NOT a timestamp), so
@@ -26,6 +29,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use wolf_core::{RecentDirs, RECENT_DIRS_LIMIT};
+
+/// The machine whose folders RD1 and RD2 record.
+const MACHINE: &str = "devbox";
 
 /// The shared database file the store's `folder_mru` table lives in, under the store's
 /// dir. Mirrored locally because it is a private implementation constant of
@@ -331,5 +337,91 @@ fn two_connections_recording_at_once_stamp_distinct_seqs() {
         seq_a, seq_b,
         "two connections recording at once must stamp distinct seqs; both stamped {seq_a:?}, so \
          the read of MAX(seq) and the write are not one transaction. Rows: {rows:?}"
+    );
+}
+
+/// `store.folders()` as `(machine, path)`, newest first, `None` for this machine.
+fn folders(store: &RecentDirs) -> Vec<(Option<String>, String)> {
+    store
+        .folders()
+        .into_iter()
+        .map(|folder| (folder.machine, folder.path))
+        .collect()
+}
+
+/// `dir/name`, made as a directory, and its path as `record` stores it.
+fn made_dir(dir: &Path, name: &str) -> (PathBuf, String) {
+    let path = dir.join(name);
+    std::fs::create_dir(&path)
+        .unwrap_or_else(|e| panic!("failed to create {}: {e}", path.display()));
+    let text = path.to_string_lossy().into_owned();
+    (path, text)
+}
+
+/// RD1: a folder of another machine is listed with it among this machine's, newest first, and
+/// `recent`, which the palette reads, holds this machine's alone.
+#[test]
+fn a_folder_on_another_machine_is_listed_with_it_and_kept_out_of_this_machines_list() {
+    let dir = tempfile::tempdir().expect("failed to create tempdir");
+    let store = RecentDirs::open(dir.path());
+    let (a, a_text) = made_dir(dir.path(), "a");
+    let (b, b_text) = made_dir(dir.path(), "b");
+    let remote = "/remote/x";
+
+    store.record(&a);
+    store.record_remote(MACHINE, remote);
+    store.record(&b);
+
+    assert_eq!(
+        folders(&store),
+        vec![
+            (None, b_text),
+            (Some(MACHINE.to_owned()), remote.to_owned()),
+            (None, a_text),
+        ],
+        "folders must list every machine's folders newest first, each with its machine, None \
+         for this machine's, as (machine, path)"
+    );
+    assert_eq!(
+        store.recent(),
+        vec![b, a],
+        "recent must hold this machine's folders alone, newest first"
+    );
+}
+
+/// RD2: a vanished folder of this machine is hidden, and a folder of another machine is listed
+/// though no such directory exists here.
+#[test]
+fn a_vanished_folder_of_this_machine_is_hidden_and_another_machines_is_not_checked() {
+    let dir = tempfile::tempdir().expect("failed to create tempdir");
+    let store = RecentDirs::open(dir.path());
+    let (gone, gone_text) = made_dir(dir.path(), "gone");
+    let remote = "/no/such/dir";
+    assert!(
+        !Path::new(remote).exists(),
+        "premise: {remote} must not exist on this machine"
+    );
+    store.record(&gone);
+    let local = (None, gone_text);
+    assert!(
+        folders(&store).contains(&local),
+        "premise: folders must list {} while it exists; it listed {:?}",
+        gone.display(),
+        folders(&store)
+    );
+
+    std::fs::remove_dir(&gone)
+        .unwrap_or_else(|e| panic!("failed to remove {}: {e}", gone.display()));
+    store.record_remote(MACHINE, remote);
+    let listed = folders(&store);
+    assert_eq!(
+        (
+            listed.contains(&(Some(MACHINE.to_owned()), remote.to_owned())),
+            listed.contains(&local)
+        ),
+        (true, false),
+        "folders must list {MACHINE}'s {remote} and not this machine's vanished {}, as ({remote} \
+         on {MACHINE}, the vanished folder); it listed {listed:?}",
+        gone.display()
     );
 }

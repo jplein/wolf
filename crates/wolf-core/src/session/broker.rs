@@ -48,6 +48,15 @@ pub enum BrokerRequest {
         /// Whether to end it whatever it holds.
         force: bool,
     },
+    /// `ensure`: starts `session`'s server in `dir` under its ID when none runs it, as
+    /// [`registry::ensure`] does.
+    Ensure {
+        /// The session.
+        session: SessionId,
+        /// The directory the server starts in, relative to the broker's working directory or
+        /// absolute.
+        dir: String,
+    },
 }
 
 /// A message the broker sends.
@@ -71,6 +80,11 @@ pub enum BrokerReply {
     CheckedDir {
         /// The path, canonical, when it names a directory.
         dir: Option<String>,
+    },
+    /// `ensured`, the answer to `ensure`.
+    Ensured {
+        /// Whether the broker started the session's server.
+        started: bool,
     },
     /// `failed`, the answer to a request that failed or does not decode.
     Failed {
@@ -116,6 +130,19 @@ struct CheckedDirBody {
     dir: Option<String>,
 }
 
+/// The body of `ensure`.
+#[derive(Serialize, Deserialize)]
+struct EnsureBody {
+    session: SessionId,
+    dir: String,
+}
+
+/// The body of `ensured`.
+#[derive(Serialize, Deserialize)]
+struct EnsuredBody {
+    started: bool,
+}
+
 /// The body of `failed`.
 #[derive(Serialize, Deserialize)]
 struct FailedBody {
@@ -149,6 +176,13 @@ impl BrokerRequest {
                     force: *force,
                 })?,
             ),
+            Self::Ensure { session, dir } => (
+                "ensure",
+                to_value(&EnsureBody {
+                    session: *session,
+                    dir: dir.clone(),
+                })?,
+            ),
         };
         Ok(message(name, body))
     }
@@ -178,6 +212,10 @@ impl BrokerRequest {
             "restart" => {
                 let SessionBody { session, force } = from_value(body)?;
                 Self::Restart { session, force }
+            }
+            "ensure" => {
+                let EnsureBody { session, dir } = from_value(body)?;
+                Self::Ensure { session, dir }
             }
             other => return Err(unknown(other)),
         })
@@ -210,6 +248,7 @@ impl BrokerReply {
                 "checked_dir",
                 to_value(&CheckedDirBody { dir: dir.clone() })?,
             ),
+            Self::Ensured { started } => ("ensured", to_value(&EnsuredBody { started: *started })?),
             Self::Failed { message } => (
                 "failed",
                 to_value(&FailedBody {
@@ -242,6 +281,10 @@ impl BrokerReply {
             "checked_dir" => {
                 let CheckedDirBody { dir } = from_value(body)?;
                 Self::CheckedDir { dir }
+            }
+            "ensured" => {
+                let EnsuredBody { started } = from_value(body)?;
+                Self::Ensured { started }
             }
             "failed" => {
                 let FailedBody { message } = from_value(body)?;
@@ -314,6 +357,12 @@ fn answer(request: BrokerRequest, state_dir: &Path, wolf: &Path) -> BrokerReply 
         BrokerRequest::Restart { session, force } => {
             match registry::restart(state_dir, wolf, session, force) {
                 Ok(reply) => BrokerReply::Ended(reply),
+                Err(e) => failed(e),
+            }
+        }
+        BrokerRequest::Ensure { session, dir } => {
+            match registry::ensure(state_dir, wolf, session, Path::new(&dir)) {
+                Ok(started) => BrokerReply::Ensured { started },
                 Err(e) => failed(e),
             }
         }

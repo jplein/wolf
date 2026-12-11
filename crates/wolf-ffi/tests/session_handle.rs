@@ -3,9 +3,11 @@
 //! its `kill` and a caught panic in one of its calls detach it and leave the session running;
 //! `end_session` refuses an unsaved buffer unless forced, and a forced one ends the session; a
 //! server that stops reads as a lost connection, not an ended session; an attached tab is written
-//! as a reference to its server's session; and the session ID a handle's terminals carry is its
+//! as a reference to its server's session; the session ID a handle's terminals carry is its
 //! server's when attached, and in process or served inside the app the one the shared store saves
-//! its tab under.
+//! its tab under; a handle on another machine names it, runs no search of this machine's disk,
+//! is written naming the machine and records its folders with it; and a machine `ssh` cannot
+//! reach answers with what `ssh` said.
 //!
 //! Each case of an attached handle serves a session from a `SessionDaemon` in process, on a socket
 //! under the state dir [`STATE`], relative to a short base the binary enters once
@@ -15,7 +17,12 @@
 //! ends, and its drop force-ends a session still running, a panic's included.
 //!
 //! The binary is its own because it sets the process-global `WOLF_STATE_DIR`, once, before any
-//! helper can point it at the hermetic dir, and the shared app-state store opens there.
+//! helper can point it at the hermetic dir, and the shared app-state store opens there. It points
+//! `WOLF_SSH_BIN` there too, at a stand-in that refuses every machine, which only F12's broker
+//! calls run. A handle on another machine is attached over a local socket with the machine named,
+//! so no `ssh` runs.
+//! The cases that commit the shared window state hold [`commits`], since each commit replaces
+//! the windows of the last.
 //!
 //! ## Premises about the components
 //!
@@ -27,7 +34,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 
 use common::{
@@ -38,11 +45,13 @@ use wolf_core::session::protocol::ClientInfo;
 use wolf_core::session::{end_session, identify, registry, SessionDaemon};
 use wolf_core::{AppStateStore, CoreConfig, ServerOptions, SessionId, TabId};
 use wolf_ffi::{
-    guarded, wolf_ffi_app_state_add_core_tab, wolf_ffi_app_state_add_window,
+    attach_stream, guarded, wolf_ffi_app_state_add_core_tab, wolf_ffi_app_state_add_window,
     wolf_ffi_app_state_begin, wolf_ffi_app_state_commit, wolf_ffi_app_state_flush,
-    wolf_ffi_app_state_push_recency, wolf_ffi_app_state_tab_session, wolf_ffi_attach,
-    wolf_ffi_session_running, wolf_ffi_start_served, WolfCoreHandle,
+    wolf_ffi_app_state_push_recency, wolf_ffi_app_state_tab_machine,
+    wolf_ffi_app_state_tab_session, wolf_ffi_attach, wolf_ffi_recent_folders, wolf_ffi_remote_open,
+    wolf_ffi_remote_running, wolf_ffi_session_running, wolf_ffi_start_served, WolfCoreHandle,
 };
+use wolf_test_support::write_executable;
 
 /// The state dir, relative to the base [`session_env`] enters.
 const STATE: &str = "s";
@@ -56,8 +65,22 @@ const WINDOW_ID: &str = "3c2b1a09-8f7e-4d6c-9b5a-4f3e2d1c0b9a";
 /// The frame of the window F8 commits, as (x, y, width, height).
 const WIN_FRAME: (f64, f64, f64, f64) = (100.0, 200.0, 800.0, 600.0);
 
+/// The machine a handle on another machine names.
+const MACHINE: &str = "devbox";
+
+/// The file in the folder of F9's session, which a search of this machine's disk lists.
+const LISTED_FILE: &str = "listed.md";
+
+/// What the `ssh` stand-in writes on stderr before it exits 255, as `ssh` does when a machine
+/// refuses the connection.
+const SSH_REFUSED: &str = "ssh: connect to host devbox port 22: Connection refused";
+
+/// The stand-in for `ssh`, under the base.
+const SSH_STAND_IN: &str = "ssh-refused";
+
 /// Points `WOLF_STATE_DIR` at [`STATE`], resolves the pinned Neovim and the captive `init.lua`,
-/// then enters a fresh canonical base dir, once per binary, and returns `init.lua`, canonical.
+/// then enters a fresh canonical base dir and points `WOLF_SSH_BIN` at a stand-in there that
+/// writes [`SSH_REFUSED`] and exits 255, once per binary, and returns `init.lua`, canonical.
 /// `None` when no Neovim resolves and the skip is allowed.
 ///
 /// The variable is set first, so the harness leaves it, and the runfiles resolve before the base
@@ -78,6 +101,10 @@ fn session_env() -> Option<PathBuf> {
                 .keep();
             let base = std::fs::canonicalize(&kept).expect("failed to canonicalize the base dir");
             std::env::set_current_dir(&base).expect("failed to enter the base dir");
+            let stand_in = base.join(SSH_STAND_IN);
+            let script = format!("#!/bin/sh\nprintf '%s\\n' '{SSH_REFUSED}' >&2\nexit 255\n");
+            write_executable(&stand_in, script.as_bytes());
+            std::env::set_var("WOLF_SSH_BIN", &stand_in);
             Some(init_lua)
         })
         .clone()
@@ -147,6 +174,56 @@ fn attach_handle(session: SessionId, tab: &str) -> WolfCoreHandle {
         .unwrap_or_else(|| panic!("wolf_ffi_attach to session {session} answered no handle"));
     wait_for_attach(&handle);
     handle
+}
+
+/// A handle attached over a connection of its own to `session` through `attach_stream`, with
+/// tab ID `tab` and `machine`, once its replica holds a frame.
+fn attach_over(session: SessionId, machine: Option<&str>, tab: &str) -> WolfCoreHandle {
+    let stream = registry::connect(Path::new(STATE), session)
+        .unwrap_or_else(|e| panic!("premise: session {session} must answer a connect: {e:?}"));
+    let handle =
+        attach_stream(stream, session, machine.map(str::to_owned), tab).unwrap_or_else(|| {
+            panic!("attach_stream to session {session} on {machine:?} answered no handle")
+        });
+    wait_for_attach(&handle);
+    handle
+}
+
+/// Held by a case from its commit of the shared window state until it read the commit back.
+fn commits() -> MutexGuard<'static, ()> {
+    static COMMITS: Mutex<()> = Mutex::new(());
+    COMMITS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Commits through the bridge one window, [`WINDOW_ID`] at [`WIN_FRAME`], holding the core tab
+/// `id`.
+fn commit_window(id: &str) {
+    wolf_ffi_app_state_begin();
+    wolf_ffi_app_state_add_window(
+        WINDOW_ID.to_owned(),
+        true,
+        WIN_FRAME.0,
+        WIN_FRAME.1,
+        WIN_FRAME.2,
+        WIN_FRAME.3,
+        0,
+    );
+    wolf_ffi_app_state_add_core_tab(id.to_owned());
+    wolf_ffi_app_state_push_recency(0);
+    wolf_ffi_app_state_commit();
+}
+
+/// What a store opened afresh on [`STATE`] reads for `tab`, as (session, machine), once
+/// `handle` posted its tab and the shared store's write was attempted.
+fn read_afresh(handle: &WolfCoreHandle, tab: TabId) -> (Option<SessionId>, Option<String>) {
+    handle.sync_panes();
+    assert!(
+        wolf_ffi_app_state_flush(),
+        "premise: the window state's write must be attempted within the flush timeout"
+    );
+    let fresh = AppStateStore::open(Path::new(STATE));
+    let _ = fresh.window_state();
+    (fresh.tab_session(tab), fresh.tab_machine(tab))
 }
 
 /// The clients `session`'s server lists as attached, or why it did not answer.
@@ -340,36 +417,16 @@ fn an_attached_tab_is_written_as_its_sessions_reference() {
     );
     handle.set_has_folder(true);
 
-    wolf_ffi_app_state_begin();
-    wolf_ffi_app_state_add_window(
-        WINDOW_ID.to_owned(),
-        true,
-        WIN_FRAME.0,
-        WIN_FRAME.1,
-        WIN_FRAME.2,
-        WIN_FRAME.3,
-        0,
-    );
-    wolf_ffi_app_state_add_core_tab(id);
-    wolf_ffi_app_state_push_recency(0);
-    wolf_ffi_app_state_commit();
-
-    let read = poll_until(
+    let _commits = commits();
+    commit_window(&id);
+    let (read, _) = poll_until(
         &format!(
             "premise: a store opened afresh on {STATE} to read a session for tab {tab}, which \
-             the commit's write names; None means the window state holds no reference to it"
+             the commit's write names, as (session, machine); None means the window state holds \
+             no reference to it"
         ),
-        || {
-            handle.sync_panes();
-            assert!(
-                wolf_ffi_app_state_flush(),
-                "premise: the window state's write must be attempted within the flush timeout"
-            );
-            let fresh = AppStateStore::open(Path::new(STATE));
-            let _ = fresh.window_state();
-            fresh.tab_session(tab)
-        },
-        Option::is_some,
+        || read_afresh(&handle, tab),
+        |(session, _)| session.is_some(),
     );
     assert_eq!(
         read,
@@ -454,4 +511,176 @@ fn an_attached_handles_terminal_session_id_is_its_sessions() {
     );
     handle.shutdown();
     daemon.end();
+}
+
+/// F9. A handle attached over a session of another machine names the machine and runs no file,
+/// tree or content search, each of which would read this machine's disk at that machine's
+/// paths, while a handle of this machine over the same session lists the session's file.
+///
+/// The searches of the handle on the machine start first, so by the time the local handle's
+/// lists the file, a search of the other handle that read this disk would have streamed too. A
+/// search no core backs answers version `0`. The content search runs `rg` only where
+/// `WOLF_RG_BIN` is set, as under Cargo, so the file search is the check on every worker.
+#[test]
+fn a_handle_on_another_machine_names_it_and_reads_nothing_of_this_disk() {
+    let Some(init_lua) = session_env() else {
+        return;
+    };
+    let cwd = tempfile::tempdir().expect("failed to create the session's cwd");
+    std::fs::write(cwd.path().join(LISTED_FILE), "# listed\n")
+        .unwrap_or_else(|e| panic!("failed to write {LISTED_FILE}: {e}"));
+    let daemon = Daemon::serve(&init_lua, cwd.path());
+    let session = daemon.session;
+    let remote = attach_over(session, Some(MACHINE), "");
+    let remote_files = remote.start_file_search();
+    let remote_tree = remote.start_tree_search();
+    let remote_content = remote.start_search("listed".to_owned(), false, false, true);
+    let local = attach_over(session, None, "");
+    assert_eq!(
+        (remote.machine(), local.machine(), remote.detaches()),
+        (MACHINE.to_owned(), String::new(), true),
+        "the handle attached on {MACHINE} must name it and the local one no machine, and the \
+         first detach from its session, as (machine on {MACHINE}, local machine, detaches)"
+    );
+
+    let local_files = local.start_file_search();
+    poll_until(
+        &format!("premise: the local handle's file search to list {LISTED_FILE}"),
+        || displays(&local_files),
+        |displays| displays.iter().any(|d| d == LISTED_FILE),
+    );
+    assert_eq!(
+        (
+            displays(&remote_files),
+            remote_files.version(),
+            remote_tree.version(),
+            remote_content.version()
+        ),
+        (Vec::<String>::new(), 0, 0, 0),
+        "the handle on {MACHINE} must run no search of this disk once the local handle's listed \
+         {LISTED_FILE}, as (its file search's entries, its version, the tree search's version, \
+         the content search's version)"
+    );
+
+    remote.shutdown();
+    local.shutdown();
+    daemon.end();
+}
+
+/// The most entries [`displays`] asks a search for, past the files any case writes.
+const MAX_RESULTS: usize = 200;
+
+/// The entries `search` lists for an empty query, by their display, up to [`MAX_RESULTS`].
+fn displays(search: &wolf_ffi::FfiFileSearch) -> Vec<String> {
+    search
+        .ranked(String::new(), MAX_RESULTS)
+        .iter()
+        .map(|entry| entry.display())
+        .collect()
+}
+
+/// F10. A tab on another machine committed through the bridge is written naming the machine,
+/// which a store opened afresh and the shared store both answer.
+#[test]
+fn a_tab_on_another_machine_is_written_naming_it() {
+    let Some(init_lua) = session_env() else {
+        return;
+    };
+    let cwd = tempfile::tempdir().expect("failed to create the session's cwd");
+    let daemon = Daemon::serve(&init_lua, cwd.path());
+    let session = daemon.session;
+    let tab = TabId::random();
+    let handle = attach_over(session, Some(MACHINE), &tab.to_string());
+    let id = handle.assign_tab_id(tab.to_string());
+    assert_eq!(
+        id,
+        tab.to_string(),
+        "premise: assign_tab_id must give the attached handle the tab ID it was handed"
+    );
+    handle.set_has_folder(true);
+
+    let _commits = commits();
+    commit_window(&id);
+    let read = poll_until(
+        &format!(
+            "premise: a store opened afresh on {STATE} to read a session for tab {tab}, as \
+             (session, machine)"
+        ),
+        || read_afresh(&handle, tab),
+        |(session, _)| session.is_some(),
+    );
+    assert_eq!(
+        read,
+        (Some(session), Some(MACHINE.to_owned())),
+        "a store opened afresh must read tab {tab} on session {session} of {MACHINE}, as \
+         (session, machine)"
+    );
+    assert_eq!(
+        wolf_ffi_app_state_tab_machine(id.clone()),
+        MACHINE,
+        "the shared store must answer {MACHINE} as the machine of tab {id} (\"\" is none)"
+    );
+
+    handle.shutdown();
+    daemon.end();
+}
+
+/// F11. A folder a tab on another machine records is listed with that machine.
+#[test]
+fn a_folder_a_tab_on_another_machine_records_carries_it() {
+    let Some(init_lua) = session_env() else {
+        return;
+    };
+    let cwd = tempfile::tempdir().expect("failed to create the session's cwd");
+    let daemon = Daemon::serve(&init_lua, cwd.path());
+    let handle = attach_over(daemon.session, Some(MACHINE), "");
+    let folder = "/srv/f11-project".to_owned();
+
+    handle.record_recent_dir(folder.clone());
+    let folders: Vec<(String, String)> = wolf_ffi_recent_folders()
+        .iter()
+        .map(|recent| (recent.machine(), recent.path()))
+        .collect();
+    assert!(
+        folders.contains(&(MACHINE.to_owned(), folder.clone())),
+        "the folder {folder} the handle on {MACHINE} recorded must be listed with {MACHINE}, as \
+         (machine, path), \"\" for this machine; the recent folders are {folders:?}"
+    );
+
+    handle.shutdown();
+    daemon.end();
+}
+
+/// F12. Open Remote Folder's and the reconnect's broker calls to a machine `ssh` cannot reach
+/// answer with no session, as unreached, with what `ssh` wrote.
+#[test]
+fn a_machine_ssh_cannot_reach_answers_what_ssh_said() {
+    if session_env().is_none() {
+        return;
+    }
+    let opened = wolf_ffi_remote_open(MACHINE.to_owned(), "~/project".to_owned());
+    let error = opened.error();
+    assert!(
+        error.contains(SSH_REFUSED),
+        "wolf_ffi_remote_open's error must hold what ssh wrote, {SSH_REFUSED:?}; it is {error:?}"
+    );
+    assert_eq!(
+        (opened.session(), opened.reached()),
+        (String::new(), false),
+        "wolf_ffi_remote_open of a machine ssh cannot reach must answer no session, unreached, as \
+         (session, reached)"
+    );
+
+    let checked = wolf_ffi_remote_running(MACHINE.to_owned(), SessionId::random().to_string());
+    let error = checked.error();
+    assert_eq!(
+        (
+            checked.running(),
+            checked.reached(),
+            error.contains(SSH_REFUSED)
+        ),
+        (false, false, true),
+        "wolf_ffi_remote_running of a machine ssh cannot reach must answer not running, \
+         unreached, with what ssh wrote, as (running, reached, holds it); its error is {error:?}"
+    );
 }

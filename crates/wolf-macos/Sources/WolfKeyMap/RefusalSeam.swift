@@ -65,6 +65,18 @@ public enum RefusalSeam {
       ? "Session not opened for \(dir)" : "Session not opened for \(dir): \(error)"
   }
 
+  /// Open Remote Folder failed for `path` on `machine`: `error` is why, as `ssh` or the
+  /// machine's broker gave it.
+  public static func remoteFolderNotOpened(machine: String, path: String, error: String)
+    -> String
+  {
+    "Remote folder not opened for \(machine):\(path): \(error)"
+  }
+
+  /// Open File in a tab on another machine refused its typed path: blank, or from `~`.
+  public static let typedPathRefused =
+    "File not opened: type a path from / or from the session's folder"
+
   /// End Session got no answer from the session's server.
   public static let sessionNotEnded = "Session not ended: its server gave no answer"
 

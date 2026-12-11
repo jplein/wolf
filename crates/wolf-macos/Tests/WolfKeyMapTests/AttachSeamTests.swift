@@ -5,7 +5,7 @@ import XCTest
 @testable import WolfKeyMap
 
 /// `AttachSeam`: a wake's action from whether the session ended and whether the connection was
-/// lost, and the delay before each attempt to reattach.
+/// lost, the delay before each attempt to reattach, and when the attempts stop.
 final class AttachSeamTests: XCTestCase {
 
   /// M3: an ended session closes its tab, lost or not; a lost connection alone reconnects; and
@@ -48,5 +48,16 @@ final class AttachSeamTests: XCTestCase {
           + " every attempt means the delay never backs off, and one past \(AttachSeam.maxRetry)"
           + " s that it is not capped")
     }
+  }
+
+  /// RT1: the reconnect goes on below `attemptLimit` attempts and gives up at the limit.
+  func testTheReconnectGivesUpAtItsLimit() {
+    let limit = AttachSeam.attemptLimit
+    XCTAssertGreaterThan(limit, 1, "premise: the limit must leave attempts to make before it")
+    let attempts = [0, limit - 1, limit]
+    XCTAssertEqual(
+      attempts.map { AttachSeam.givesUp(attempt: $0) }, [false, false, true],
+      "givesUp at attempts \(attempts) must be [false, false, true]: the reconnect goes on below"
+        + " the limit \(limit) and stops at it")
   }
 }

@@ -133,6 +133,28 @@ final class RestoreSeamTests: XCTestCase {
     XCTAssertNil(tab1.layout, "a nil saved layout stays nil in the PlannedTab")
   }
 
+  // MARK: - RT5: a tab on another machine plans its folder with no local check
+
+  /// RT5: a saved tab on another machine plans a folder at its directory, which this Mac need
+  /// not hold; a tab of this machine on that directory, which this Mac does not hold, plans the
+  /// empty state.
+  func testATabOnAnotherMachinePlansItsFolderWithNoLocalCheck() {
+    let remoteDir = "/srv/remote/project"
+    let windows = [
+      RestoreSeam.SavedWindow(tabs: [
+        RestoreSeam.SavedTab(cwd: remoteDir, sidebarVisible: true, layout: nil, machine: "devbox"),
+        RestoreSeam.SavedTab(cwd: remoteDir, sidebarVisible: true, layout: nil),
+      ])
+    ]
+    let plan = makePlan(windows, directories: [home])
+    XCTAssertEqual(plan.count, 2, "both saved tabs must be planned, got \(plan)")
+    guard plan.count == 2 else { return }
+    XCTAssertEqual(
+      plan.map { "\($0.launchCwd) \($0.hasFolder)" }, ["\(remoteDir) true", "\(home) false"],
+      "the tab on devbox must plan a folder at \(remoteDir) and the tab of this machine the empty"
+        + " state at home, as \"launchCwd hasFolder\" for each")
+  }
+
   // MARK: - the selected tab of a restored window
 
   func testTheSavedActiveTabIsSelectedWhenItWasRestored() {

@@ -6,14 +6,17 @@ import Foundation
 /// Decides Open Folder's step for a directory, canonicalizes the directory, and picks the frame a
 /// fill applies. AppKit-free: the coordinator passes its live windows as tab ids and directories.
 public enum OpenFolderSeam {
-  /// One live tab: its id and its live directory, `""` for an empty tab.
+  /// One live tab: its id, its live directory, `""` for an empty tab, and the machine of its
+  /// session, `""` for this machine.
   public struct LiveTab: Equatable {
     public let id: Int
     public let directory: String
+    public let machine: String
 
-    public init(id: Int, directory: String) {
+    public init(id: Int, directory: String, machine: String = "") {
       self.id = id
       self.directory = directory
+      self.machine = machine
     }
   }
 
@@ -35,7 +38,8 @@ public enum OpenFolderSeam {
     case newWindow
   }
 
-  /// The step for `directory`, which is already canonical.
+  /// The step for `directory` on `machine`, `""` for this machine, which is already canonical.
+  /// Only the tabs of that machine count.
   ///
   /// The windows are ordered by `stacking`, each with its selected tab as the active one (its
   /// most recent tab when none is selected) and its tab recency, and handed to
@@ -44,7 +48,8 @@ public enum OpenFolderSeam {
   /// capture.
   /// `current` is the invoking tab, `nil` when no Wolf window is key.
   public static func step(
-    directory: String, current: LiveTab?, windows: [LiveWindow], stacking: StackingOrder
+    directory: String, machine: String = "", current: LiveTab?, windows: [LiveWindow],
+    stacking: StackingOrder
   ) -> Step {
     let ids = windows.map { $0.tabs.map(\.id) }
     let ordered = stacking.order(ids).map { windows[$0] }
@@ -55,7 +60,9 @@ public enum OpenFolderSeam {
       return WindowStateCodec.Window(
         id: "", frame: .zero, activeTab: active, minimized: false,
         tabs: window.tabs.map {
-          .saved(RestoreSeam.SavedTab(cwd: $0.directory, sidebarVisible: true, layout: nil))
+          .saved(
+            RestoreSeam.SavedTab(
+              cwd: $0.machine == machine ? $0.directory : "", sidebarVisible: true, layout: nil))
         },
         recency: recency)
     }

@@ -153,6 +153,35 @@ final class FileOpenSeamTests: XCTestCase {
         + "lookup was given no open directories")
   }
 
+  /// RT4: a request from outside Wolf finds no project through a tab on another machine. The
+  /// same tab of this machine makes its directory the file's project, so the tab's directory
+  /// is the answer were the machine ignored, and the repository the answer with it counted.
+  func testATabOnAnotherMachineIsNoProjectForAFileFromOutside() throws {
+    let root = try repository()
+    let proj = (root as NSString).appendingPathComponent("proj")
+    let file = (proj as NSString).appendingPathComponent("sub/f.md")
+    try FileManager.default.createDirectory(
+      atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    try "# f\n".write(toFile: file, atomically: true, encoding: .utf8)
+    let route = { (machine: String) -> String in
+      let live = [
+        LiveWindow(tabs: [LiveTab(id: 131, directory: proj, machine: machine)], selected: 131),
+        LiveWindow(tabs: [LiveTab(id: 141, directory: self.dirA)], selected: 141),
+      ]
+      return self.describe(
+        FileOpenSeam.route(
+          FileOpenSeam.Request(target: .file(file), sessionId: ""), windows: live, sessions: [:],
+          stacking: self.stacking(focusing: [131, 141])))
+    }
+    XCTAssertEqual(
+      route(""), "openFileInProject(\(file), \(proj), 141)",
+      "premise: a tab of this machine on \(proj) makes it the project of a file under it")
+    XCTAssertEqual(
+      route("devbox"), "openFileInProject(\(file), \(root), 141)",
+      "with that tab on devbox, the file's project must be its repository \(root), as if no tab "
+        + "were open; \(proj) means a tab on another machine was taken for this machine's")
+  }
+
   /// SX23b.
   func testOfSeveralTabsTheFrontmostActiveOneWins() {
     let shared = "9d3e5f71-a2b4-4c6d-8e0f-1a2b3c4d5e66"

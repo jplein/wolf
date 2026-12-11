@@ -4,7 +4,7 @@ A session is everything a tab holds: one Neovim, its terminals, its pane layout 
 
 "Session" also names a terminal session and the snapshot-and-wake pattern elsewhere in this repository. Here it names the tab-level unit alone, and a core terminal is a terminal.
 
-The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; `Unattached`, a connection that attaches nothing, for the `wolf` command; the client, `SessionClient`; and `remote::Remote`, a client's channels to another machine. Both `WolfCore` and `SessionClient` satisfy `CoreApi`: a front-end drives a session through its client, and core's tests drive a `WolfCore` through the same calls.
+The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; `Unattached`, a connection that attaches nothing, for the `wolf` command; the client, `SessionClient`; and `remote::Remote`, a client's channels to another machine, with `remote::Remotes`, which keeps one per machine. Both `WolfCore` and `SessionClient` satisfy `CoreApi`: a front-end drives a session through its client, and core's tests drive a `WolfCore` through the same calls.
 
 ## Why the editor goes through the server
 
@@ -101,7 +101,7 @@ The driver is the attached client that attached or sent `drive` last, and when i
 
 A terminal pane's `pane_status` names the program its frame reports. `sync_panes` answers whether the session state's layout differs from what its last call saw.
 
-The file and content searches, the recent files, folders and commands, and the preview's images run on the client's own machine, by the functions `WolfCore`'s methods use, rooted at the replica's working directory, else at the hello's `dir`. That is correct while a client and its server share a machine, and a remote session needs them carried, which the session plan's group D owns. A filesystem change a record carries reaches the client's own searches, as a terminal pane's loss of focus does.
+The file and content searches, the recent files, folders and commands, and the preview's images run on the client's own machine, by the functions `WolfCore`'s methods use, rooted at the replica's working directory, else at the hello's `dir`. That is correct only while a client and its server share a machine, so a front-end's tab on another machine's session runs no file or content search and loads no preview image, and records a folder it opens with that machine ([application-state.md §1](application-state.md#1-storage)). A filesystem change a record carries reaches the client's own searches, as a terminal pane's loss of focus does.
 
 The client holds each wait it is handed under an id of its own and sends the id; the server holds a wait that ends by sending `wait_ended`, and that counts as connected while the client is attached. `save_tab_to` makes the server's core carry the given tab ID, and the client posts the session state's tab to its own store whenever it changes, under that ID, which it sets as the tab's `id`, since the server's core carries the ID of the client that set it last. It forgets the tab there on `shutdown`, `kill` and `detach`.
 
@@ -110,6 +110,8 @@ For a client of a server it does not own, a daemon's, `set_session_id` does noth
 `SessionClient::end` sends `end` on the client's own connection and returns the server's `ended`, and `detach` closes the connection, which leaves the session running. `ended` reads whether the server sent `ended` with `ended` true, and `connected` whether the connection stands. `is_driver` reads the last `driver` the server sent, and `take_driver` sends `drive`.
 
 When the connection ends, the client's liveness is `Dead`, every pending request answers its fallback at once, every held wait answers `1`, and the front-end wakes. A read guard held across a request holds the replica's publish, and so the reply behind it, until the request times out.
+
+A front-end closes the tab of a session that ended, and reattaches the tab of a connection that dropped to its session under the same tab ID, showing an overlay meanwhile and waiting before each attempt a delay that doubles up to a cap. It stops once no server runs the session, or after a bounded number of failed attempts, each front-end's own, and then offers Start Again, which starts the session under its ID when no server runs it and attaches the tab. A tab on another machine's session asks that machine's broker whether a server runs it, and a machine that cannot be reached fails the attempt.
 
 ## Unattached connections
 
@@ -197,15 +199,18 @@ Each remote command writes a line ending in `wolf-ready` on stdout before anythi
 
 `wolf internal-broker` answers what a client on the broker's machine finds in its state directory. After its ready line it sends `broker`, whose body holds `protocol`, its `PROTOCOL_VERSION`. That message is frozen, and a client of another version fails with `RemoteError::Version` and closes the channel. The broker then answers each request, which `Remote` sends through the method of its name, in turn until its stdin closes:
 
-| Request     | Body               | Answer                                                                                                  |
-| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------- |
-| `list`      | nil                | `listed`: `sessions`, maps of `id`, `dir` and `running`, as `session::list_sessions` lists them         |
-| `open_dir`  | `dir`              | `opened_dir`: `session` and `fresh`, as `registry::open_dir` finds or starts the session                |
-| `end`       | `session`, `force` | `ended`, as the session's server answers `end`; of a saved session, `ended` set once its row is deleted |
-| `check_dir` | `path`             | `checked_dir`: `dir`, the path canonical when it names a directory, else nil                            |
-| `restart`   | `session`, `force` | `ended`, as `registry::restart` answers ([Versions](#versions))                                         |
+| Request     | Body               | Answer                                                                                                                                   |
+| ----------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `list`      | nil                | `listed`: `sessions`, maps of `id`, `dir` and `running`, as `session::list_sessions` lists them                                          |
+| `open_dir`  | `dir`              | `opened_dir`: `session` and `fresh`, as `registry::open_dir` finds or starts the session                                                 |
+| `end`       | `session`, `force` | `ended`, as the session's server answers `end`; of a saved session, `ended` set once its row is deleted                                  |
+| `check_dir` | `path`             | `checked_dir`: `dir`, the path canonical when it names a directory, else nil                                                             |
+| `restart`   | `session`, `force` | `ended`, as `registry::restart` answers ([Versions](#versions))                                                                          |
+| `ensure`    | `session`, `dir`   | `ensured`: `started`, whether it started the session's server, as `registry::ensure` starts one under the session's ID when none runs it |
 
 A relative `dir` or `path` is relative to the remote account's home directory, where `sshd` starts the command, and `check_dir` takes a leading `~` for that directory. A request that fails, or that names no session, is answered `failed`, whose `message` says why.
+
+A request whose channel fails, or whose answer is late or does not decode, closes `Remote`'s channel to the broker: `Remote::is_open` then reads false, and a later request fails at once with `RemoteError::Unreachable` rather than read an answer meant for an earlier one. A `failed` answer leaves the channel open. `Remotes` hands every caller the one `Remote` of a machine while it is open, and connects a new one once it has closed.
 
 ### The relay
 

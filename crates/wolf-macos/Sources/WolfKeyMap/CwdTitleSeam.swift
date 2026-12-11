@@ -34,10 +34,22 @@ public enum CwdTitleSeam {
     return cwd
   }
 
-  /// The window title for `cwd`: its `displayTitle`, or `"Wolf"` for no directory.
-  public static func windowTitle(cwd: String, home: String) -> String {
+  /// The window title for `cwd`: its `displayTitle`, or `"Wolf"` for no directory. On another
+  /// `machine` it is `locatedDirectory(cwd, machine:)` with the directory in full, since this
+  /// Mac's `home` says nothing of that machine's paths.
+  public static func windowTitle(cwd: String, home: String, machine: String = "") -> String {
+    guard machine.isEmpty else {
+      return cwd.trimmingCharacters(in: .whitespaces).isEmpty
+        ? "Wolf" : locatedDirectory(cwd, machine: machine)
+    }
     let title = displayTitle(cwd: cwd, home: home)
     return title.isEmpty ? "Wolf" : title
+  }
+
+  /// `directory` named with its `machine`, as `<machine>:<directory>`, or as given for this
+  /// machine, `""`.
+  public static func locatedDirectory(_ directory: String, machine: String) -> String {
+    machine.isEmpty ? directory : machine + ":" + directory
   }
 
   /// The directory a window's title was last set for, so a render pass sets the title only when
@@ -48,12 +60,12 @@ public enum CwdTitleSeam {
 
     public init() {}
 
-    /// The window title for `cwd`, by `windowTitle(cwd:home:)`, when `cwd` differs from the last
-    /// update's; `nil` for a repeat.
-    public mutating func update(cwd: String, home: String) -> String? {
+    /// The window title for `cwd` on `machine`, by `windowTitle(cwd:home:machine:)`, when `cwd`
+    /// differs from the last update's; `nil` for a repeat. A tab's machine never changes.
+    public mutating func update(cwd: String, home: String, machine: String = "") -> String? {
       guard cwd != applied else { return nil }
       applied = cwd
-      return CwdTitleSeam.windowTitle(cwd: cwd, home: home)
+      return CwdTitleSeam.windowTitle(cwd: cwd, home: home, machine: machine)
     }
   }
 }

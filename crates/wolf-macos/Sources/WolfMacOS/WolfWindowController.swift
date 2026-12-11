@@ -444,9 +444,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
 
     // A `:cd` changes a tab's cwd with no signal of its own, so every full pass checks the title.
     let shown = persistedCwd
-    if let window, let title = titleCache.update(cwd: shown, home: Self.home) {
+    let machine = tabCore.machine
+    if let window, let title = titleCache.update(cwd: shown, home: Self.home, machine: machine) {
       window.title = title
-      window.representedURL = shown.isEmpty ? nil : URL(fileURLWithPath: shown, isDirectory: true)
+      // A proxy icon would name this Mac's file at another machine's path.
+      window.representedURL =
+        shown.isEmpty || !machine.isEmpty ? nil : URL(fileURLWithPath: shown, isDirectory: true)
     }
 
     // Rebuild the Window menu, whose titles are cwd paths, and persist only when this cwd changed.
@@ -523,7 +526,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     guard
       let prompt = EndSessionSeam.prompt(
         ended: false, unsaved: reply.unsaved(), waiting: false, programs: programs,
-        title: CwdTitleSeam.windowTitle(cwd: persistedCwd, home: Self.home))
+        title: CwdTitleSeam.windowTitle(
+          cwd: persistedCwd, home: Self.home, machine: tabCore.machine))
     else {
       refuse(RefusalSeam.sessionNotEnded)
       return
@@ -706,9 +710,23 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
 
   /// Presents a native `NSOpenPanel` (files only) as a sheet on this window and,
   /// on confirmation, opens the chosen file in this window's Neovim through
-  /// `openChosenFile`. Then returns first responder to the editor pane.
+  /// `openChosenFile`. Then returns first responder to the editor pane. A tab on another machine
+  /// asks for a typed path instead (`RemoteDialogs.askPath`), since the panel browses this Mac,
+  /// and refuses one `RemoteSeam.typedPath` refuses in the toast.
   func presentOpenFileDialog() {
     guard let window else { return }
+    guard tabCore.machine.isEmpty else {
+      RemoteDialogs.askPath(on: window) { [weak self] path in
+        guard let self else { return }
+        if let path {
+          self.openChosenFile(path)
+        } else {
+          self.refuse(RefusalSeam.typedPathRefused)
+        }
+        self.refocusEditor()
+      }
+      return
+    }
     let panel = NSOpenPanel()
     panel.canChooseFiles = true
     panel.canChooseDirectories = false
@@ -754,16 +772,14 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     }
   }
 
-  /// The GLOBAL recent-directories MRU (newest-first), read from this window's
-  /// core handle to build the File > Open Recent submenu. Returns `[]` when the
-  /// handle is gone (before `start()` / after `teardown()`).
-  func recentDirs() -> [String] {
-    guard let handle else { return [] }
-    var result: [String] = []
-    for path in handle.recent_dirs() {
-      result.append(path.as_str().toString())
+  /// File > Open Remote Folder… from this view: asks for a machine and a path on it as a sheet
+  /// on this window, and hands them to `AppDelegate.openRemoteFolder(machine:path:from:)`.
+  func presentOpenRemoteFolderDialog() {
+    guard let window else { return }
+    RemoteDialogs.askFolder(on: window) { [weak self] folder in
+      guard let self else { return }
+      self.coordinator?.openRemoteFolder(machine: folder.machine, path: folder.path, from: self)
     }
-    return result
   }
 
   /// Closes this window's active pane, a split or the drawer, through

@@ -69,10 +69,14 @@ public enum RestoreSeam {
     /// The saved tab's ID, `""` for one with none, as a project state's, which the store gives
     /// a fresh ID when written.
     public let id: String
+    /// The machine of the tab's session, `""` for this machine. Another machine's `cwd` is that
+    /// machine's path.
+    public let machine: String
 
     public init(
       cwd: String, sidebarVisible: Bool, layout: SavedPaneNode?, focused: SavedPaneRef? = nil,
-      sidebar: SavedSidebar = SavedSidebar(), drawer: SavedDrawer? = nil, id: String = ""
+      sidebar: SavedSidebar = SavedSidebar(), drawer: SavedDrawer? = nil, id: String = "",
+      machine: String = ""
     ) {
       self.cwd = cwd
       self.sidebarVisible = sidebarVisible
@@ -81,6 +85,7 @@ public enum RestoreSeam {
       self.sidebar = sidebar
       self.drawer = drawer
       self.id = id
+      self.machine = machine
     }
   }
 
@@ -130,7 +135,8 @@ public enum RestoreSeam {
   }
 
   /// Plans one tab per saved tab, in window then tab order. Each starts its own
-  /// Neovim, so tabs on one directory are never merged.
+  /// Neovim, so tabs on one directory are never merged. A tab of another machine with a
+  /// directory plans that folder, which `isDirectory` never checks.
   public static func plan(
     windows: [SavedWindow], home: String, isDirectory: (String) -> Bool
   ) -> [PlannedTab] {
@@ -139,7 +145,11 @@ public enum RestoreSeam {
       for (position, tab) in window.tabs.enumerated() {
         let launchCwd: String
         let hasFolder: Bool
-        switch StateSeam.launchDecision(restored: tab.cwd, home: home, isDirectory: isDirectory) {
+        let decision =
+          tab.machine.isEmpty || tab.cwd.isEmpty
+          ? StateSeam.launchDecision(restored: tab.cwd, home: home, isDirectory: isDirectory)
+          : .folder(cwd: tab.cwd)
+        switch decision {
         case .folder(let cwd):
           launchCwd = cwd
           hasFolder = true

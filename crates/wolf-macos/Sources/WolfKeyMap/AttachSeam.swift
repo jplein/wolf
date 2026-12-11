@@ -2,9 +2,9 @@
 
 import Foundation
 
-/// What a tab attached to a session server does on a wake, and how long it waits between
-/// attempts to reattach after its connection was lost. A namespace (`enum` with only static
-/// members).
+/// What a tab attached to a session server does on a wake, how long it waits between attempts
+/// to reattach after its connection was lost, and when it stops. A namespace (`enum` with only
+/// static members).
 public enum AttachSeam {
   /// What a wake of an attached tab does.
   public enum WakeAction: Equatable {
@@ -34,5 +34,15 @@ public enum AttachSeam {
   /// `maxRetry`.
   public static func retryDelay(attempt: Int) -> TimeInterval {
     min(maxRetry, firstRetry * pow(2, Double(max(0, attempt))))
+  }
+
+  /// How many attempts to reattach a tab makes before it stops and offers Start Again
+  /// (`specs/sessions.md#the-client`).
+  public static let attemptLimit = 20
+
+  /// Whether the reconnect stops before attempt `attempt`, from 0: once `attemptLimit` attempts
+  /// failed.
+  public static func givesUp(attempt: Int) -> Bool {
+    attempt >= attemptLimit
   }
 }

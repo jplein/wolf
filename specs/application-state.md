@@ -9,7 +9,7 @@ All persistent state lives in one SQLite database, `wolf.sqlite`, in `wolf_core:
 | Table           | Holds                                                                                    | Class       |
 | --------------- | ---------------------------------------------------------------------------------------- | ----------- |
 | `file_mru`      | Recently opened files, each tagged with its project directory                            | cache       |
-| `folder_mru`    | Recently used directories, capped at `RECENT_DIRS_LIMIT`                                 | cache       |
+| `folder_mru`    | Recently used directories, each with its machine, capped at `RECENT_DIRS_LIMIT`          | cache       |
 | `command_mru`   | Recently run palette commands                                                            | cache       |
 | `window_state`  | One row: the window state, as JSON                                                       | state       |
 | `project_state` | One row per directory: the directory, `last_used`, and the project state as JSON         | state       |
@@ -42,7 +42,7 @@ At launch Wolf deletes `state.json`, `state.json.tmp`, `file-mru.sqlite`, `folde
 
 `project_state` keeps at most `PROJECT_STATE_LIMIT` rows, 200. Each write sets the row's `last_used`, and so does Open Folder reading it; the write transaction then deletes the rows beyond the limit, least recently used first. `session_state` is never pruned: a row goes only when its session ends (§4).
 
-A project state is never pruned because its directory has vanished. A directory on an unmounted volume looks deleted, and the size limit already bounds the table. `folder_mru` hides a vanished directory when it is read, and `file_mru` deletes a vanished file's row when it is read.
+A project state is never pruned because its directory has vanished. A directory on an unmounted volume looks deleted, and the size limit already bounds the table. `folder_mru` hides a vanished directory of this machine when it is read, and never checks another machine's, and `file_mru` deletes a vanished file's row when it is read.
 
 ## 2. The state model
 
@@ -138,10 +138,10 @@ A saved tab holds one root node, a layout or a lone pane, plus:
 Each tab of a window is a reference to the session it shows:
 
 - `id` — the tab's ID ([cli-and-file-open.md §3](cli-and-file-open.md#3-tab-ids)).
-- `machine` — the machine the session runs on, `null` for the application's own.
+- `machine` — the machine the session runs on, by the name given to `ssh`, `null` for the application's own. A tab of another machine is one whose reference names a machine.
 - `session` — the session's ID, whose `session_state` row holds the saved tab, or `null` for an empty tab.
 - `directory` — the saved tab's directory, or `""` for an empty tab, the front-end's "no folder" state.
-- `title` — the title the tab shows until its session is reached: the directory with the home directory written `~`, or `Wolf` for an empty tab.
+- `title` — the title the tab shows until its session is reached: the directory with the home directory written `~`, `<machine>:<directory>` for a tab of another machine, or `Wolf` for an empty tab.
 - `sidebar` — an empty tab's sidebar, as a saved tab holds it, since no session holds it. A tab with a session has none.
 
 ### Window
@@ -176,7 +176,7 @@ The front-end's store joins the two, and writes the join whenever it changes thr
 
 The store keeps the session of each tab whose server runs inside the application (§8). Such a folder tab's session is the one its reference was read with at launch, else a new ID the first time the tab is written, and an empty tab has none. A write deletes the row of each session the store's last write held and this one does not, as when its tab closes, and never a row the store did not write.
 
-A tab attached to a session server names that server's session, whose row and whose directory's project state the server writes, so the store writes neither ([sessions.md](sessions.md#saved-state)). The row outlives the server and goes when the session ends.
+A tab attached to a session server names that server's session, whose row and whose directory's project state the server writes, so the store writes neither ([sessions.md](sessions.md#saved-state)), and its reference names that server's machine when it is another. The row outlives the server and goes when the session ends.
 
 A tab whose live state cannot be read yet, such as one whose Neovim is dead, whose panes are not bound or whose saved tab waits to be rebuilt, contributes its last known state rather than an empty one: the tab it last captured, else the saved tab it was restored from. Otherwise one launch that has not finished restoring would overwrite a saved layout with nothing. A tab whose restore failed goes on contributing the tab it was restored from, and so does one restored empty because its directory was missing (§5), until it opens a folder. A tab with no known state contributes nothing, and a window none of whose tabs contributes is left out.
 
@@ -209,12 +209,12 @@ A tab's directory is its Neovim's working directory, so `:cd` moves a tab to ano
 
 Launch reads the window state and each reference's saved tab, and recreates every window in stacking order, the first one frontmost and focused, and minimized windows minimized. The project state plays no part.
 
-A folder tab attaches to its reference's session (§8): to its server when one runs, else to a server Wolf starts under the session's ID, which restores the saved tab itself by the rules below ([sessions.md](sessions.md#saved-state)). A tab whose session can be neither reached nor started is left out, and every save keeps its reference, so the next launch tries again. No cap bounds how many tabs a launch restores.
+A folder tab attaches to its reference's session (§8): to its server when one runs, else to a server Wolf starts under the session's ID, which restores the saved tab itself by the rules below ([sessions.md](sessions.md#saved-state)). A tab whose session can be neither reached nor started is left out, and every save keeps its reference, so the next launch tries again. A tab of another machine reaches its session through that machine's broker ([sessions.md](sessions.md#the-broker)), whose `wolf.sqlite` holds the session's row, so its tab is restored by that machine's server alone. No cap bounds how many tabs a launch restores.
 
 - Each window and each tab keeps the ID it was saved with.
-- A reference whose session has no row, or a row that does not parse, restores no tab, and a window left with no tab is skipped. A reference to no session restores an empty tab with its sidebar.
+- A reference of this machine whose session has no row, or a row that does not parse, restores no tab, and a window left with no tab is skipped. A reference to no session restores an empty tab with its sidebar.
 - A frame that intersects no screen is discarded on macOS, and the window is placed as a new one (§7). GNOME applies the size alone.
-- A tab whose directory is missing restores as an empty tab.
+- A tab of this machine whose directory is missing restores as an empty tab.
 - An `edit` pane whose file is missing, or a `preview` pane whose source is missing, restores as an empty pane in the same position.
 - A `terminal` pane, and an open drawer, start a fresh shell in the saved directory, falling back to the tab's directory when it is gone.
 - A cursor beyond the end of its file is clamped. A preview's `scroll` applies once the page has rendered.
@@ -230,6 +230,8 @@ Open Folder, Open Recent included, is the only reader of `project_state`. For a 
 3. Otherwise Wolf opens `D`'s stored tab in a new session of `D`.
 
 The tab of step 2 or 3 fills the current tab when that is empty, and otherwise opens in a new window, at `D`'s stored frame when the project state has one. A filled tab's window takes that frame only when the tab is its window's only tab. When `D` has no project state, step 3 uses a fresh tab on `D`. A new window with no stored frame is sized by §7.
+
+Open Folder counts only the tabs of this machine. Open Remote Folder takes a machine, by the name given to `ssh`, and a path typed or pasted, which that machine's broker checks names a directory there, `D` being that directory canonical ([sessions.md](sessions.md#the-broker)). It runs steps 1 and 2 over the tabs of that machine and its sessions, and in step 3 opens a fresh tab on `D` in a new session there, since `D`'s project state is that machine's. Open Recent opens a folder of another machine as Open Remote Folder does.
 
 Opening a folder never replaces a tab that has a directory. `:cd` inside Neovim is not Open Folder and reads no project state.
 

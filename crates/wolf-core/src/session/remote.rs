@@ -7,12 +7,17 @@
 //! command writes a line ending in [`READY`] before anything else, and a client discards what
 //! precedes it, such as a login profile's output. The command line holds fixed words and a
 //! session ID alone: a typed path crosses the link inside a broker message, never as shell text.
+//!
+//! [`Remotes`] keeps one [`Remote`] per machine, which every caller shares while its broker's
+//! channel is open.
 
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -106,11 +111,17 @@ pub enum RemoteError {
 
 /// A client's channels to one machine: the broker's, open while it lives, and each
 /// [`attach`](Self::attach)'s.
+///
+/// A request whose channel fails, or whose answer is late or does not decode, closes the broker's
+/// channel: [`is_open`](Self::is_open) then reads false, and every later request fails at once
+/// with [`RemoteError::Unreachable`], so no request reads an answer meant for an earlier one. A
+/// `failed` answer leaves it open. [`Remotes`] connects a new `Remote` in place of a closed one.
 pub struct Remote {
     machine: String,
     control: PathBuf,
     wolf: Option<String>,
     broker: Mutex<UnixStream>,
+    closed: AtomicBool,
 }
 
 impl Remote {
@@ -163,6 +174,7 @@ impl Remote {
             control,
             wolf: wolf.map(str::to_owned),
             broker: Mutex::new(stream),
+            closed: AtomicBool::new(false),
         })
     }
 
@@ -170,6 +182,13 @@ impl Remote {
     #[must_use]
     pub fn machine(&self) -> &str {
         &self.machine
+    }
+
+    /// Whether the broker's channel is open: `false` once a request closed it, as [`Remote`]
+    /// says.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        !self.closed.load(Ordering::Acquire)
     }
 
     /// Every session of the machine, as [`list_sessions`](crate::session::list_sessions) lists
@@ -246,6 +265,24 @@ impl Remote {
         }
     }
 
+    /// Starts `session`'s server on the machine in `dir` under its ID when none runs it, as
+    /// [`ensure`](crate::session::registry::ensure) does there, and leaves a running one alone.
+    /// `true` when it started one. A relative `dir` is relative to the remote home.
+    ///
+    /// # Errors
+    ///
+    /// As [`request`](Self::request).
+    pub fn ensure(&self, session: SessionId, dir: &str) -> Result<bool, RemoteError> {
+        let request = BrokerRequest::Ensure {
+            session,
+            dir: dir.to_owned(),
+        };
+        match self.request(&request)? {
+            BrokerReply::Ensured { started } => Ok(started),
+            other => Err(out_of_turn("ensure", &other)),
+        }
+    }
+
     /// A channel relayed to `session`'s socket on the machine, with no read timeout, for
     /// [`SessionClient::connect`](crate::SessionClient::connect).
     ///
@@ -263,31 +300,101 @@ impl Remote {
         Ok(stream)
     }
 
-    /// Sends `request` to the broker and reads its answer within [`BROKER_TIMEOUT`].
+    /// Sends `request` to the broker and reads its answer within [`BROKER_TIMEOUT`]. Any error
+    /// but [`RemoteError::Failed`] closes the broker's channel, as [`Remote`] says.
     ///
     /// # Errors
     ///
     /// [`RemoteError::Io`] when the channel fails or the answer is late,
-    /// [`RemoteError::Unreachable`] when it ended, [`RemoteError::Session`] for an answer that
-    /// does not decode, and [`RemoteError::Failed`] for `failed`.
+    /// [`RemoteError::Unreachable`] when it ended or a request closed it,
+    /// [`RemoteError::Session`] for an answer that does not decode, and [`RemoteError::Failed`]
+    /// for `failed`.
     fn request(&self, request: &BrokerRequest) -> Result<BrokerReply, RemoteError> {
         let mut stream = self.broker.lock();
-        stream.set_read_timeout(Some(BROKER_TIMEOUT))?;
-        wire::write_frame(&mut *stream, &request.encode()?)?;
-        let value = match wire::read_frame(&mut *stream) {
-            Ok(value) => value,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                return Err(RemoteError::Unreachable(format!(
-                    "the broker's channel to {} closed",
-                    self.machine
-                )))
-            }
-            Err(e) => return Err(e.into()),
-        };
-        match BrokerReply::decode(value)? {
-            BrokerReply::Failed { message } => Err(RemoteError::Failed(message)),
-            reply => Ok(reply),
+        if self.closed.load(Ordering::Acquire) {
+            return Err(RemoteError::Unreachable(format!(
+                "the broker's channel to {} closed after a failed request",
+                self.machine
+            )));
         }
+        let answer = exchange(&mut stream, request, &self.machine);
+        if !matches!(answer, Ok(_) | Err(RemoteError::Failed(_))) {
+            self.closed.store(true, Ordering::Release);
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        answer
+    }
+}
+
+/// Every [`Remote`] of this process, one per machine, opened on first use.
+///
+/// [`get`](Self::get) hands every caller the one `Remote` of a machine while it is open, and
+/// connects a new one once it has closed. It connects outside its lock, so a machine that waits
+/// on `ssh` holds up no other, and of two connects that race the later is kept.
+pub struct Remotes {
+    state_dir: PathBuf,
+    remote_wolf: BTreeMap<String, String>,
+    open: Mutex<HashMap<String, Arc<Remote>>>,
+}
+
+impl Remotes {
+    /// No `Remote` yet, each to connect with its control socket under `state_dir`, running the
+    /// `wolf` path `remote_wolf` gives its machine, else `wolf` through the login shell.
+    #[must_use]
+    pub fn new(state_dir: PathBuf, remote_wolf: BTreeMap<String, String>) -> Remotes {
+        Remotes {
+            state_dir,
+            remote_wolf,
+            open: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The open `Remote` of `machine`, the name given to `ssh`, connecting one as
+    /// [`Remote::connect`] does when there is none or it closed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Remote::connect`].
+    pub fn get(&self, machine: &str) -> Result<Arc<Remote>, RemoteError> {
+        let open = self
+            .open
+            .lock()
+            .get(machine)
+            .filter(|remote| remote.is_open())
+            .cloned();
+        if let Some(remote) = open {
+            return Ok(remote);
+        }
+        let wolf = self.remote_wolf.get(machine).map(String::as_str);
+        let remote = Arc::new(Remote::connect(&self.state_dir, machine, wolf)?);
+        self.open
+            .lock()
+            .insert(machine.to_owned(), Arc::clone(&remote));
+        Ok(remote)
+    }
+}
+
+/// Writes `request` on the broker's channel `stream` to `machine` and reads its answer within
+/// [`BROKER_TIMEOUT`], as [`Remote::request`] reports it, closing nothing.
+fn exchange(
+    stream: &mut UnixStream,
+    request: &BrokerRequest,
+    machine: &str,
+) -> Result<BrokerReply, RemoteError> {
+    stream.set_read_timeout(Some(BROKER_TIMEOUT))?;
+    wire::write_frame(&mut *stream, &request.encode()?)?;
+    let value = match wire::read_frame(&mut *stream) {
+        Ok(value) => value,
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+            return Err(RemoteError::Unreachable(format!(
+                "the broker's channel to {machine} closed"
+            )))
+        }
+        Err(e) => return Err(e.into()),
+    };
+    match BrokerReply::decode(value)? {
+        BrokerReply::Failed { message } => Err(RemoteError::Failed(message)),
+        reply => Ok(reply),
     }
 }
 

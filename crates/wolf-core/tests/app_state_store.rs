@@ -44,6 +44,9 @@
 //! - A tab a session server serves names the server's session in its reference, and the store
 //!   writes neither that session's row nor the project state of the tab's directory. `tab_session`
 //!   answers the session a reference read at launch named.
+//! - A tab of another machine's session names that machine in its reference and its title, and
+//!   writes no row and no project state; read back, it is a tab on its directory under its ID,
+//!   whose session and machine the store answers, and it writes as it was read.
 //!
 //! The tests of everything but the join submit each window with every tab a saved one, through
 //! `WindowEntry::from`, so their trees are written as they were built. Their fixtures' IDs are
@@ -81,6 +84,15 @@ const BURST: usize = 10;
 /// The text [`an_unchanged_tree_writes_nothing`] writes over the stored window state, which no
 /// serialization of a window state can produce.
 const SENTINEL: &str = "sentinel: not written by the store";
+
+/// The machine of the tab on another machine N13 and N14 write.
+const MACHINE: &str = "devbox";
+
+/// The directory, on [`MACHINE`], of the tab N13 and N14 write.
+const REMOTE_DIR: &str = "/remote/p";
+
+/// The directory of the local tab beside it.
+const LOCAL_DIR: &str = "/local";
 
 /// The directory prefix of the rows [`seed_lru`] creates.
 const LRU_PREFIX: &str = "/lru/";
@@ -2068,5 +2080,141 @@ fn session_of_mints_once_and_tab_session_reads_it() {
         "session_of must mint tab {tab}'s session once, {first}, and answer it again, and \
          tab_session must read it, as (second session_of, tab_session); another session means \
          each call minted its own"
+    );
+}
+
+/// Writes, through a store on `dir`, one window holding a tab on [`REMOTE_DIR`] whose session
+/// runs on [`MACHINE`], then a local tab on [`LOCAL_DIR`], and returns (the tab on the machine,
+/// its session, the local tab).
+fn write_remote_and_local(dir: &Path) -> (TabId, SessionId, TabId) {
+    let store = AppStateStore::open(dir);
+    let (remote, local) = (TabId::random(), TabId::random());
+    let session = SessionId::random();
+    store.serve_remote_tab(remote, session, MACHINE);
+    store.set_tab(
+        remote,
+        Tab {
+            id: remote,
+            ..tab(REMOTE_DIR, "r")
+        },
+    );
+    store.set_tab(
+        local,
+        Tab {
+            id: local,
+            ..tab(LOCAL_DIR, "l")
+        },
+    );
+    submit_entries(
+        &store,
+        vec![entry(
+            800.0,
+            0,
+            vec![TabEntry::Core(remote), TabEntry::Core(local)],
+        )],
+        vec![vec![0, 1]],
+    );
+    (remote, session, local)
+}
+
+/// The stored reference of tab `id`, panicking when the window state holds none.
+fn stored_reference(conn: &Connection, id: TabId) -> TabReference {
+    let saved = stored_references(conn).expect("premise: the store must write the window state");
+    saved
+        .windows
+        .iter()
+        .flat_map(|window| &window.tabs)
+        .find(|reference| reference.id == id)
+        .cloned()
+        .unwrap_or_else(|| panic!("premise: the window state must hold a reference to tab {id}"))
+}
+
+/// N13: a tab on another machine's session names the machine in its reference and its title, and
+/// the store writes neither its session's row nor its directory's project state, while it writes
+/// both for the local tab beside it.
+#[test]
+fn a_tab_on_another_machine_names_it_and_writes_no_row_or_project() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let (remote, session, local) = write_remote_and_local(dir.path());
+
+    let conn = raw(dir.path());
+    let reference = stored_reference(&conn, remote);
+    let beside = stored_reference(&conn, local);
+    assert_eq!(
+        (reference.machine.as_deref(), beside.machine.as_deref()),
+        (Some(MACHINE), None),
+        "the reference of the tab on {MACHINE} must name it, and the local tab's none, as (tab \
+         on {MACHINE}, local tab)"
+    );
+    assert_eq!(
+        reference.title,
+        format!("{MACHINE}:{REMOTE_DIR}"),
+        "the title of the tab on {MACHINE} must be <machine>:<directory>"
+    );
+    let Some(local_session) = beside.session else {
+        panic!("premise: the local folder tab must name a session; its reference is {beside:?}");
+    };
+    let rows = session_rows(&conn);
+    assert_eq!(
+        (
+            rows.contains_key(&session.to_string()),
+            rows.contains_key(&local_session.to_string())
+        ),
+        (false, true),
+        "the store must write the local tab's row, session {local_session}, and not the row of \
+         session {session} on {MACHINE}, as (row of {session}, row of {local_session})"
+    );
+    assert_eq!(
+        (
+            project_row(&conn, REMOTE_DIR).is_some(),
+            project_row(&conn, LOCAL_DIR).is_some()
+        ),
+        (false, true),
+        "the store must write the project state of {LOCAL_DIR} and not of {REMOTE_DIR}, the \
+         directory of the tab on {MACHINE}, as ({REMOTE_DIR}, {LOCAL_DIR})"
+    );
+}
+
+/// N14: a store opened afresh reads the tab on another machine as a tab on its directory under
+/// its ID, with no row, answers its session and machine, and writes its reference again with the
+/// machine and no row.
+#[test]
+fn a_reference_on_another_machine_reads_back_with_its_machine_and_no_row() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let (remote, session, _) = write_remote_and_local(dir.path());
+
+    let store = AppStateStore::open(dir.path());
+    let read = store
+        .window_state()
+        .expect("premise: the reopened store must read the window state");
+    let directory = read
+        .windows
+        .iter()
+        .flat_map(|window| &window.tabs)
+        .find(|tab| tab.id == remote)
+        .map(|tab| tab.directory.clone());
+    assert_eq!(
+        directory.as_deref(),
+        Some(REMOTE_DIR),
+        "the state read must hold the tab on {MACHINE} under its ID {remote}, on {REMOTE_DIR}; \
+         None means its reference restored no tab"
+    );
+    assert_eq!(
+        (store.tab_session(remote), store.tab_machine(remote)),
+        (Some(session), Some(MACHINE.to_owned())),
+        "the reopened store must answer the session and the machine the reference of tab \
+         {remote} names, as (tab_session, tab_machine)"
+    );
+
+    submit_and_flush(&store, &read, vec![vec![0, 1]]);
+    let conn = raw(dir.path());
+    assert_eq!(
+        (
+            stored_reference(&conn, remote).machine.as_deref(),
+            session_rows(&conn).contains_key(&session.to_string())
+        ),
+        (Some(MACHINE), false),
+        "the write of the state read must name {MACHINE} in the reference of tab {remote} again \
+         and write no row of its session {session}, as (machine, row)"
     );
 }

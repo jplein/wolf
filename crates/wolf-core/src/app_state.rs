@@ -142,29 +142,38 @@ pub fn tab_title(directory: &str, home: Option<&Path>) -> String {
         .unwrap_or_else(|| directory.to_owned())
 }
 
-/// `state` as `window_state` saves it: each tab a reference on this machine to its session in
-/// `sessions`, titled by [`tab_title`] with `home`. An empty tab names no session and keeps its
-/// sidebar; a folder tab with no session in `sessions` names none.
+/// `state` as `window_state` saves it: each tab a reference to its session in `sessions`, on
+/// its machine in `machines` or else this one, titled by [`tab_title`] with `home`, or
+/// `<machine>:<directory>` for a tab of another machine. An empty tab names no session and keeps
+/// its sidebar; a folder tab with no session in `sessions` names none.
 #[must_use]
 pub fn saved_windows(
     state: &WindowState,
     sessions: &HashMap<TabId, SessionId>,
+    machines: &HashMap<TabId, String>,
     home: Option<&Path>,
 ) -> SavedWindowState {
-    let reference = |tab: &Tab| TabReference {
-        id: tab.id,
-        machine: None,
-        session: if tab.directory.is_empty() {
-            None
-        } else {
-            sessions.get(&tab.id).copied()
-        },
-        directory: tab.directory.clone(),
-        title: tab_title(&tab.directory, home),
-        sidebar: tab
-            .directory
-            .is_empty()
-            .then(|| tab.content.sidebar.clone()),
+    let reference = |tab: &Tab| {
+        let machine = machines.get(&tab.id).cloned();
+        let title = match &machine {
+            Some(machine) => format!("{machine}:{}", tab.directory),
+            None => tab_title(&tab.directory, home),
+        };
+        TabReference {
+            id: tab.id,
+            machine,
+            session: if tab.directory.is_empty() {
+                None
+            } else {
+                sessions.get(&tab.id).copied()
+            },
+            directory: tab.directory.clone(),
+            title,
+            sidebar: tab
+                .directory
+                .is_empty()
+                .then(|| tab.content.sidebar.clone()),
+        }
     };
     SavedWindowState {
         windows: state
@@ -184,8 +193,18 @@ pub fn saved_windows(
 /// The tab `reference` names: its session's saved tab in `tabs`, with the reference's ID, or for
 /// a reference to no session an empty tab with its sidebar. `None` when its session has no tab
 /// in `tabs`, and for a reference to no session whose directory is not `""`.
+///
+/// A reference that names a machine resolves to a tab on its directory with default content,
+/// never to a row of `tabs`: that machine's `wolf.sqlite` holds its session's row.
 #[must_use]
 pub fn resolved_tab(reference: &TabReference, tabs: &HashMap<SessionId, Tab>) -> Option<Tab> {
+    if reference.machine.is_some() {
+        return Some(Tab {
+            id: reference.id,
+            directory: reference.directory.clone(),
+            content: TabContent::default(),
+        });
+    }
     let Some(session) = reference.session else {
         return reference.directory.is_empty().then(|| Tab {
             id: reference.id,

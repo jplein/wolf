@@ -7,16 +7,21 @@
 //! `~/Library/Application Support/Wolf/wolf.sqlite`), so Open Recent can offer
 //! the user's recent project directories. Unlike the per-project file
 //! [`crate::mru`] cache, this store is GLOBAL (one table under
-//! [`crate::state::state_dir`]), keyed on the directory path, and capped at
-//! [`RECENT_DIRS_LIMIT`] entries newest-first.
+//! [`crate::state::state_dir`]), keyed on the machine and the directory path, and
+//! capped at [`RECENT_DIRS_LIMIT`] entries newest-first over every machine. The
+//! machine is `''` for this machine, else the name given to `ssh`.
 //!
 //! The store is deliberately transient/disposable and robust:
-//! - [`RecentDirs::record`] is fire-and-forget: it upserts a `(path, seq)` row,
-//!   move-or-add-to-top, prunes beyond the cap, and swallows every error, so a
-//!   transient cache problem never blocks a directory change.
-//! - [`RecentDirs::recent`] returns the recorded directories newest-first, capped,
-//!   and returns an empty `Vec` on any failure. It returns vanished directories
-//!   too; [`crate::api::WolfCore::recent_dirs`] filters them out on read.
+//! - [`RecentDirs::record`] and [`RecentDirs::record_remote`] are fire-and-forget:
+//!   each upserts a `(machine, path, seq)` row, move-or-add-to-top, prunes beyond
+//!   the cap, and swallows every error, so a transient cache problem never blocks a
+//!   directory change.
+//! - [`RecentDirs::recent`] returns this machine's recorded directories
+//!   newest-first, capped, and returns an empty `Vec` on any failure. It returns
+//!   vanished directories too; [`crate::api::WolfCore::recent_dirs`] filters them
+//!   out on read.
+//! - [`RecentDirs::folders`] returns every machine's folders, hiding a vanished
+//!   directory of this machine and never checking another machine's.
 //! - The open, the table's versioning and the recovery of an unusable file are
 //!   the shared ones of `db.rs`.
 //!
@@ -37,10 +42,20 @@ pub const RECENT_DIRS_LIMIT: usize = 20;
 /// The store's table in `wolf.sqlite`.
 pub(crate) static TABLE: TableSpec = TableSpec {
     name: "folder_mru",
-    version: 1,
-    columns: "path TEXT PRIMARY KEY, seq INTEGER NOT NULL",
+    version: 2,
+    columns: "machine TEXT NOT NULL, path TEXT NOT NULL, seq INTEGER NOT NULL, \
+              PRIMARY KEY (machine, path)",
     policy: TablePolicy::Cache,
 };
+
+/// A recorded folder, as [`RecentDirs::folders`] lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentFolder {
+    /// The machine the folder is on, by the name given to `ssh`, or `None` for this machine.
+    pub machine: Option<String>,
+    /// The folder's path on that machine, as recorded.
+    pub path: String,
+}
 
 /// The global recent-directories MRU cache: a handle to the `folder_mru` table
 /// of `wolf.sqlite`, a silent no-op when disabled (see [`RecentDirs::disabled`]).
@@ -86,7 +101,20 @@ impl RecentDirs {
     /// Errors are swallowed (self-healing on corruption); a directory change is
     /// never blocked by a cache hiccup.
     pub fn record(&self, path: &Path) {
-        let stored = path.to_string_lossy().into_owned();
+        self.insert("", &path.to_string_lossy());
+    }
+
+    /// Records `path` on `machine`, the name given to `ssh`, as the most-recently-used
+    /// directory, as [`record`](Self::record) records one of this machine's.
+    ///
+    /// `path` is stored as given: no check reads another machine's disk.
+    pub fn record_remote(&self, machine: &str, path: &str) {
+        self.insert(machine, path);
+    }
+
+    /// Upserts `(machine, path)` to the top and prunes the rows beyond
+    /// [`RECENT_DIRS_LIMIT`] over every machine, in one immediate transaction.
+    fn insert(&self, machine: &str, path: &str) {
         let limit = i64::try_from(RECENT_DIRS_LIMIT).unwrap_or(i64::MAX);
         let _ = self.table.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
@@ -96,20 +124,20 @@ impl RecentDirs {
                 |row| row.get(0),
             )?;
             tx.execute(
-                "INSERT INTO folder_mru (path, seq) VALUES (?1, ?2) \
-                 ON CONFLICT(path) DO UPDATE SET seq = excluded.seq",
-                rusqlite::params![stored.as_str(), seq],
+                "INSERT INTO folder_mru (machine, path, seq) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(machine, path) DO UPDATE SET seq = excluded.seq",
+                rusqlite::params![machine, path, seq],
             )?;
             tx.execute(
-                "DELETE FROM folder_mru WHERE path NOT IN \
-                 (SELECT path FROM folder_mru ORDER BY seq DESC LIMIT ?1)",
+                "DELETE FROM folder_mru WHERE rowid NOT IN \
+                 (SELECT rowid FROM folder_mru ORDER BY seq DESC LIMIT ?1)",
                 rusqlite::params![limit],
             )?;
             tx.commit()
         });
     }
 
-    /// Returns the recorded directories, newest first, capped at
+    /// Returns this machine's recorded directories, newest first, capped at
     /// [`RECENT_DIRS_LIMIT`].
     ///
     /// Returns an empty `Vec` on any failure (disabled store, open/query error).
@@ -121,8 +149,9 @@ impl RecentDirs {
         let limit = i64::try_from(RECENT_DIRS_LIMIT).unwrap_or(i64::MAX);
         self.table
             .with_conn(|conn| {
-                let mut stmt =
-                    conn.prepare("SELECT path FROM folder_mru ORDER BY seq DESC LIMIT ?1")?;
+                let mut stmt = conn.prepare(
+                    "SELECT path FROM folder_mru WHERE machine = '' ORDER BY seq DESC LIMIT ?1",
+                )?;
                 let rows = stmt.query_map([limit], |row| row.get::<_, String>(0))?;
                 let mut out = Vec::new();
                 for row in rows {
@@ -131,5 +160,36 @@ impl RecentDirs {
                 Ok(out)
             })
             .unwrap_or_default()
+    }
+
+    /// Returns every machine's recorded folders, newest first, capped at
+    /// [`RECENT_DIRS_LIMIT`], leaving out a folder of this machine that is not a
+    /// directory when read. Another machine's folder is never checked.
+    ///
+    /// Returns an empty `Vec` on any failure, as [`recent`](Self::recent) does.
+    #[must_use]
+    pub fn folders(&self) -> Vec<RecentFolder> {
+        let limit = i64::try_from(RECENT_DIRS_LIMIT).unwrap_or(i64::MAX);
+        self.table
+            .with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT machine, path FROM folder_mru ORDER BY seq DESC LIMIT ?1")?;
+                let rows = stmt.query_map([limit], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                let mut out = Vec::new();
+                for row in rows {
+                    let (machine, path) = row?;
+                    out.push(RecentFolder {
+                        machine: (!machine.is_empty()).then_some(machine),
+                        path,
+                    });
+                }
+                Ok(out)
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|folder| folder.machine.is_some() || Path::new(&folder.path).is_dir())
+            .collect()
     }
 }

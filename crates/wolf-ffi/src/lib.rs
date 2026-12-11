@@ -59,26 +59,31 @@ mod history;
 mod open;
 mod panes;
 mod preview;
+mod remote;
 mod search;
 mod terminal;
 mod toast;
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ops::Deref;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use wolf_core::app_state as app;
 use wolf_core::session::protocol::EndReply;
 use wolf_core::session::registry::{self, RegistryError};
+use wolf_core::session::remote::{Remote, RemoteError, Remotes};
 use wolf_core::session::{list_sessions, SessionListing};
 use wolf_core::{
     project_directory, AppStateStore, BufInfo, ClientOptions, Command, CommandMru, CoreApi,
     CoreConfig, FileSearch, GridFrame, HighlightTable, OpenListener, OpenRequest, OpenTarget,
-    OpenWait, PaletteWindow, Queued, ResolvedStyle, Rgb, SearchSession, SessionClient, SessionId,
-    TabId, TakenCommand, TerminalFrame, WakeFn, WindowCommand, WindowId, WolfCore,
+    OpenWait, PaletteWindow, Queued, RecentDirs, RecentFolder, ResolvedStyle, Rgb, SearchSession,
+    SessionClient, SessionId, TabId, TakenCommand, TerminalFrame, WakeFn, WindowCommand, WindowId,
+    WolfCore,
 };
 
 use discriminants::{
@@ -190,6 +195,53 @@ mod ffi {
         // Attaches to the running session `session` as tab `tab_id`; the handle detaches when it
         // shuts down. None, logged, when the session does not answer or speaks another version.
         fn wolf_ffi_attach(session: String, tab_id: String) -> Option<WolfCoreHandle>;
+        // Attaches to session `session` on `machine`, through its broker's relay, as tab
+        // `tab_id`. None, logged, when the machine or the session cannot be reached.
+        fn wolf_ffi_attach_remote(
+            machine: String,
+            session: String,
+            tab_id: String,
+        ) -> Option<WolfCoreHandle>;
+    }
+
+    extern "Rust" {
+        // Open Remote Folder: `path` checked on `machine`, then its session found or started
+        // there. Waits on `ssh`; call it off the main thread.
+        fn wolf_ffi_remote_open(machine: String, path: String) -> FfiRemoteAnswer;
+        // Starts session `session` on `machine` in `dir` when no server runs it. Waits on `ssh`;
+        // call it off the main thread.
+        fn wolf_ffi_remote_ensure(machine: String, session: String, dir: String)
+            -> FfiRemoteAnswer;
+        // Whether a server runs session `session` on `machine`. Waits on `ssh`; call it off the
+        // main thread.
+        fn wolf_ffi_remote_running(machine: String, session: String) -> FfiRemoteAnswer;
+        // Every machine's recent folders, newest first; a vanished one of this machine left out.
+        fn wolf_ffi_recent_folders() -> Vec<FfiRecentFolder>;
+    }
+
+    extern "Rust" {
+        type FfiRemoteAnswer;
+
+        // The directory, canonical on the machine; "" unless opened.
+        fn dir(&self) -> String;
+        // The session, "" when none was opened or started.
+        fn session(&self) -> String;
+        // Whether the session is new, so it restored nothing.
+        fn fresh(&self) -> bool;
+        // Whether the machine's broker answered, `failed` included.
+        fn reached(&self) -> bool;
+        // Whether a server runs the session asked about.
+        fn running(&self) -> bool;
+        // Why it failed, as `ssh` or the broker said; "" on success.
+        fn error(&self) -> String;
+    }
+
+    extern "Rust" {
+        type FfiRecentFolder;
+
+        // The folder's machine, "" for this one.
+        fn machine(&self) -> String;
+        fn path(&self) -> String;
     }
 
     extern "Rust" {
@@ -377,6 +429,8 @@ mod ffi {
         fn detaches(&self) -> bool;
         // The attached session's ID, "" for a handle that is not attached.
         fn session_id(&self) -> String;
+        // The machine of the attached session, "" for this one.
+        fn machine(&self) -> String;
         // The attached session's directory, as its server answered; "" when not attached.
         fn session_dir(&self) -> String;
         // Whether the session ended, here or in another client: the tab closes unasked.
@@ -1059,6 +1113,8 @@ mod ffi {
         // The session tab `tab_id` names in the shared store, "" for none: the one its reference
         // was read with, after `wolf_ffi_app_state_window_state`.
         fn wolf_ffi_app_state_tab_session(tab_id: String) -> String;
+        // The machine of tab `tab_id`'s session in the shared store, "" for this one.
+        fn wolf_ffi_app_state_tab_machine(tab_id: String) -> String;
         // Makes tab `tab_id` name `session`, a session server's, whose row and project state the
         // store then never writes.
         fn wolf_ffi_app_state_serve_tab(tab_id: String, session: String);
@@ -1851,6 +1907,7 @@ pub fn wolf_ffi_load_config() -> FfiConfig {
         let config = wolf_core::preferences_dir()
             .map(|dir| wolf_core::load_or_create(&dir))
             .unwrap_or_else(wolf_core::default_config);
+        *REMOTE_WOLF.lock().unwrap_or_else(PoisonError::into_inner) = config.remote_wolf.clone();
         FfiConfig::of(config)
     })
 }
@@ -2285,6 +2342,20 @@ pub fn wolf_ffi_app_state_tab_session(tab_id: String) -> String {
     })
 }
 
+/// The machine of tab `tab_id`'s session in the shared store, through
+/// [`AppStateStore::tab_machine`]: at launch, after [`wolf_ffi_app_state_window_state`], the one
+/// its reference was read with. `""` for a tab of this machine, for an ID that does not parse,
+/// and with no store.
+#[must_use]
+pub fn wolf_ffi_app_state_tab_machine(tab_id: String) -> String {
+    guarded(None, String::new(), || {
+        TabId::parse(&tab_id)
+            .zip(shared_app_state())
+            .and_then(|(id, store)| store.tab_machine(id))
+            .unwrap_or_default()
+    })
+}
+
 /// Makes tab `tab_id` name `session`, a session server's, in the shared store, through
 /// [`AppStateStore::serve_tab`]: for a tab whose server writes its own row, such as one that
 /// failed to attach at launch. A no-op for an ID that does not parse and with no store.
@@ -2527,6 +2598,8 @@ pub struct WolfCoreHandle {
     session: Option<SessionId>,
     /// That session's directory, as its server answered the hello; `""` for no session.
     session_dir: String,
+    /// The machine of that session, by the name given to `ssh`, `None` for this one.
+    machine: Option<String>,
     /// Set when a caught panic detached the handle, which reads its connection lost.
     lost: Cell<bool>,
 }
@@ -2539,6 +2612,7 @@ impl WolfCoreHandle {
             wake_token,
             session: None,
             session_dir: String::new(),
+            machine: None,
             lost: Cell::new(false),
         }
     }
@@ -2649,30 +2723,75 @@ pub fn wolf_ffi_attach(session: String, tab_id: String) -> Option<WolfCoreHandle
                 return None;
             }
         };
-        let wake_token = NEXT_WAKE_TOKEN.fetch_add(1, Ordering::Relaxed);
-        let opts = ClientOptions {
-            tab: TabId::parse(&tab_id),
-            ..ClientOptions::default()
-        };
-        match SessionClient::connect(stream, registered_wake(wake_token), opts) {
-            Ok(client) => {
-                let session_dir = client.hello().dir.clone();
-                let core = HandleCore::Session {
-                    client: Box::new(client),
-                    detaches: true,
-                };
-                Some(WolfCoreHandle {
-                    session: Some(id),
-                    session_dir,
-                    ..WolfCoreHandle::new(core, wake_token)
-                })
-            }
-            Err(e) => {
-                tracing::warn!("wolf-ffi: attaching to session {id} failed: {e}");
-                None
-            }
-        }
+        attach_stream(stream, id, None, &tab_id)
     })
+}
+
+/// Attaches to session `session` on `machine`, the name given to `ssh`, through the relay of the
+/// process-wide channel to that machine's broker, showing it in tab `tab_id`, as
+/// [`wolf_ffi_attach`] attaches to one of this machine. The handle names the machine
+/// ([`WolfCoreHandle::machine`]). `None`, logged, when `session` does not parse, or the machine or
+/// the session cannot be reached.
+#[must_use]
+pub fn wolf_ffi_attach_remote(
+    machine: String,
+    session: String,
+    tab_id: String,
+) -> Option<WolfCoreHandle> {
+    guarded(None, None, || {
+        wolf_core::init_tracing();
+        let Some(id) = SessionId::parse(&session) else {
+            tracing::warn!("wolf-ffi: cannot attach to {session:?}, not a session ID");
+            return None;
+        };
+        let stream = match remote_of(&machine).and_then(|remote| remote.attach(id)) {
+            Ok(stream) => stream,
+            Err(e) => {
+                tracing::warn!("wolf-ffi: session {id} on {machine} did not answer: {e}");
+                return None;
+            }
+        };
+        attach_stream(stream, id, Some(machine), &tab_id)
+    })
+}
+
+/// A handle on a client of `session` over `stream`, a connection to its server, as tab `tab_id`,
+/// on `machine` or, for `None`, this machine. It detaches as [`wolf_ffi_attach`]'s does. `None`,
+/// logged, when the server does not answer the hello or speaks another protocol version.
+///
+/// The bridge does not declare it: [`wolf_ffi_attach`] and [`wolf_ffi_attach_remote`] connect
+/// the stream, and wolf-ffi's tests call it with a stream of their own.
+#[must_use]
+pub fn attach_stream(
+    stream: UnixStream,
+    session: SessionId,
+    machine: Option<String>,
+    tab_id: &str,
+) -> Option<WolfCoreHandle> {
+    let wake_token = NEXT_WAKE_TOKEN.fetch_add(1, Ordering::Relaxed);
+    let opts = ClientOptions {
+        tab: TabId::parse(tab_id),
+        ..ClientOptions::default()
+    };
+    match SessionClient::connect(stream, registered_wake(wake_token), opts) {
+        Ok(client) => {
+            let session_dir = client.hello().dir.clone();
+            let core = HandleCore::Session {
+                client: Box::new(client),
+                detaches: true,
+            };
+            Some(WolfCoreHandle {
+                session: Some(session),
+                session_dir,
+                machine,
+                ..WolfCoreHandle::new(core, wake_token)
+            })
+        }
+        Err(e) => {
+            tracing::warn!("wolf-ffi: attaching to session {session} failed: {e}");
+            None
+        }
+    }
 }
 
 /// A session [`wolf_ffi_session_open`] or [`wolf_ffi_session_ensure`] found or started (opaque
@@ -2857,12 +2976,158 @@ pub fn wolf_ffi_list_sessions() -> Vec<FfiSessionListing> {
     })
 }
 
+/// A broker's answer to [`wolf_ffi_remote_open`], [`wolf_ffi_remote_ensure`] or
+/// [`wolf_ffi_remote_running`] (opaque to Swift); its methods are in `remote.rs`. The default
+/// is unreached, with no session.
+#[derive(Default)]
+pub struct FfiRemoteAnswer {
+    dir: String,
+    session: Option<SessionId>,
+    fresh: bool,
+    reached: bool,
+    running: bool,
+    error: String,
+}
+
+/// One folder [`wolf_ffi_recent_folders`] lists (opaque to Swift); its methods are in
+/// `remote.rs`.
+pub struct FfiRecentFolder {
+    folder: RecentFolder,
+}
+
+/// The `remote-wolf` paths of the configuration [`wolf_ffi_load_config`] last loaded, by machine,
+/// which [`REMOTES`] runs. Empty until it loads one.
+static REMOTE_WOLF: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// The process-wide channels to other machines, built on first use over
+/// [`wolf_core::state_dir`] with [`REMOTE_WOLF`], so every tab of a machine shares its broker's
+/// channel. `None` when no state dir resolved.
+static REMOTES: OnceLock<Option<Remotes>> = OnceLock::new();
+
+/// The open [`Remote`] of `machine`, through [`REMOTES`].
+fn remote_of(machine: &str) -> Result<Arc<Remote>, RemoteError> {
+    REMOTES
+        .get_or_init(|| {
+            let remote_wolf = REMOTE_WOLF
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            wolf_core::state_dir().map(|dir| Remotes::new(dir, remote_wolf))
+        })
+        .as_ref()
+        .ok_or_else(|| RemoteError::Io(no_state_error()))?
+        .get(machine)
+}
+
+/// Open Remote Folder's session on `machine`, the name given to `ssh`, for the typed `path`:
+/// the machine's broker checks that `path` names a directory there, then finds or starts its
+/// session as [`wolf_ffi_session_open`] does here. A path that names no directory answers
+/// reached, with no session. Waits on `ssh` and the broker, up to a connect's and a request's
+/// timeouts, and needs no core, so call it off the main thread.
+#[must_use]
+pub fn wolf_ffi_remote_open(machine: String, path: String) -> FfiRemoteAnswer {
+    guarded(None, FfiRemoteAnswer::panicked(), || {
+        let answer = remote_of(&machine).and_then(|remote| {
+            let Some(dir) = remote.check_dir(&path)? else {
+                return Ok(FfiRemoteAnswer {
+                    reached: true,
+                    error: format!("{path} is not a directory on {machine}"),
+                    ..FfiRemoteAnswer::default()
+                });
+            };
+            let opened = remote.open_dir(&dir)?;
+            Ok(FfiRemoteAnswer {
+                dir,
+                session: Some(opened.session),
+                fresh: opened.fresh,
+                reached: true,
+                ..FfiRemoteAnswer::default()
+            })
+        });
+        FfiRemoteAnswer::of_result("opening a remote folder", answer)
+    })
+}
+
+/// Starts session `session` on `machine` in `dir` when no server runs it there, through its
+/// broker's `ensure`, which restores its saved tab. Answers the session on success, never fresh.
+/// Waits on `ssh` and the broker, and needs no core, so call it off the main thread.
+#[must_use]
+pub fn wolf_ffi_remote_ensure(machine: String, session: String, dir: String) -> FfiRemoteAnswer {
+    guarded(None, FfiRemoteAnswer::panicked(), || {
+        let Some(id) = SessionId::parse(&session) else {
+            return FfiRemoteAnswer {
+                error: format!("{session:?} is not a session ID"),
+                ..FfiRemoteAnswer::default()
+            };
+        };
+        let answer = remote_of(&machine)
+            .and_then(|remote| remote.ensure(id, &dir))
+            .map(|_| FfiRemoteAnswer {
+                dir: dir.clone(),
+                session: Some(id),
+                reached: true,
+                ..FfiRemoteAnswer::default()
+            });
+        FfiRemoteAnswer::of_result("starting a remote session", answer)
+    })
+}
+
+/// Whether a server runs session `session` on `machine`, through its broker's listing, in
+/// [`FfiRemoteAnswer::running`]. Waits on `ssh` and the broker, and needs no core, so call it
+/// off the main thread.
+#[must_use]
+pub fn wolf_ffi_remote_running(machine: String, session: String) -> FfiRemoteAnswer {
+    guarded(None, FfiRemoteAnswer::panicked(), || {
+        let id = SessionId::parse(&session);
+        let answer = remote_of(&machine)
+            .and_then(|remote| remote.list())
+            .map(|sessions| FfiRemoteAnswer {
+                session: id,
+                reached: true,
+                running: sessions
+                    .iter()
+                    .any(|listing| Some(listing.id) == id && listing.running),
+                ..FfiRemoteAnswer::default()
+            });
+        FfiRemoteAnswer::of_result("asking for a remote session", answer)
+    })
+}
+
+/// The process-wide recent-folders store, opened once over [`wolf_core::state_dir`], disabled
+/// when none resolved.
+static SHARED_RECENT_DIRS: OnceLock<RecentDirs> = OnceLock::new();
+
+/// The process-wide [`RecentDirs`], opening it on first use.
+fn shared_recent_dirs() -> &'static RecentDirs {
+    SHARED_RECENT_DIRS.get_or_init(|| {
+        wolf_core::state_dir().map_or_else(RecentDirs::disabled, |dir| RecentDirs::open(&dir))
+    })
+}
+
+/// Every machine's recent folders, newest first, as [`RecentDirs::folders`] lists them, for
+/// File > Open Recent. Empty with no state dir. Needs no core.
+#[must_use]
+pub fn wolf_ffi_recent_folders() -> Vec<FfiRecentFolder> {
+    guarded(None, Vec::new(), || {
+        shared_recent_dirs()
+            .folders()
+            .into_iter()
+            .map(|folder| FfiRecentFolder { folder })
+            .collect()
+    })
+}
+
 /// The error of a session function with no state directory.
 fn no_state() -> RegistryError {
-    RegistryError::Io(std::io::Error::new(
+    RegistryError::Io(no_state_error())
+}
+
+/// The I/O error of a function that needs a state directory and has none.
+fn no_state_error() -> std::io::Error {
+    std::io::Error::new(
         std::io::ErrorKind::NotFound,
         "no state directory: set WOLF_STATE_DIR or HOME",
-    ))
+    )
 }
 
 // --- FfiCell: one resolved grid cell (opaque to Swift) ---

@@ -193,12 +193,12 @@ enum AppMenu {
   }
 
   /// The File menu (New `⌘n` / New Window `⇧⌘n` / New Tab `⌘t` / Go to File `⌘o`
-  /// / Open File / Open Folder `⇧⌘o` / Sessions… / Close `⌘w` / Close Tab / Close Window `⇧⌘w`
-  /// / End Session).
+  /// / Open File / Open Folder `⇧⌘o` / Open Remote Folder… / Open Recent / Sessions… / Close
+  /// `⌘w` / Close Tab / Close Window `⇧⌘w` / End Session).
   ///
   /// The tagged item titles mirror `wolf_core::COMMAND_SPECS` (the canonical registry);
-  /// the ellipsis characters are single U+2026, matching those specs. Sessions… and End Session
-  /// are front-end-only items, with no tag and no key equivalent.
+  /// the ellipsis characters are single U+2026, matching those specs. Open Remote Folder…,
+  /// Sessions… and End Session are front-end-only items, with no tag and no key equivalent.
   private static func fileMenuItem(target: AppDelegate, openRecent: NSMenu) -> NSMenuItem {
     let item = NSMenuItem()
     let menu = NSMenu(title: "File")
@@ -224,6 +224,11 @@ enum AppMenu {
       commandItem(
         title: "Open Folder…", tag: Tag.openFolder, keyEquivalent: "o",
         target: target, modifiers: [.command, .shift]))
+    let openRemoteFolder = NSMenuItem(
+      title: "Open Remote Folder…",
+      action: #selector(AppDelegate.openRemoteFolderMenuItem(_:)), keyEquivalent: "")
+    openRemoteFolder.target = target
+    menu.addItem(openRemoteFolder)
     menu.addItem(openRecentItem(submenu: openRecent))
     let sessions = NSMenuItem(
       title: "Sessions…", action: #selector(AppDelegate.sessionsMenuItem(_:)), keyEquivalent: "")
@@ -409,8 +414,8 @@ enum AppMenu {
   }
 
   /// Rebuilds the dynamic Window `menu`: Minimize (`⌘m`), a separator, then one
-  /// item per open window titled with that window's full cwd path (fallback
-  /// "Wolf"). Each dynamic item's action raises its window
+  /// item per open window titled with that window's full cwd path, named with its machine for a
+  /// tab of another machine (fallback "Wolf"). Each dynamic item's action raises its window
   /// (`AppDelegate.raiseWindowMenuItem(_:)`), carrying the window's
   /// `windowIndex` in its `tag`. Called by the coordinator on window
   /// open/close/cwd-change.
@@ -425,7 +430,8 @@ enum AppMenu {
     for controller in controllers {
       let cwd = controller.persistedCwd
       let windowItem = NSMenuItem(
-        title: cwd.isEmpty ? "Wolf" : cwd,
+        title: cwd.isEmpty
+          ? "Wolf" : CwdTitleSeam.locatedDirectory(cwd, machine: controller.tabCore.machine),
         action: #selector(AppDelegate.raiseWindowMenuItem(_:)),
         keyEquivalent: "")
       windowItem.target = target
@@ -452,22 +458,23 @@ enum AppMenu {
     return item
   }
 
-  /// Rebuilds the dynamic Open Recent `menu` from the recent-directories MRU
-  /// (newest-first). Empty -> a single disabled "No Recent Folders" placeholder;
-  /// otherwise one item per path, titled with the full path, whose action
-  /// (`AppDelegate.openRecentMenuItem(_:)`) opens that folder as Open Folder does,
-  /// carrying the list index in its `tag`. Called from `menuNeedsUpdate` at menu-open time.
+  /// Rebuilds the dynamic Open Recent `menu` from every machine's recent folders
+  /// (newest-first), each a machine, `""` for this one, and a path. Empty -> a single disabled
+  /// "No Recent Folders" placeholder; otherwise one item per folder, titled with the full path
+  /// and its machine, whose action (`AppDelegate.openRecentMenuItem(_:)`) opens that folder as
+  /// Open Folder or Open Remote Folder does, carrying the list index in its `tag`. Called from
+  /// `menuNeedsUpdate` at menu-open time.
   static func rebuildOpenRecentMenu(
-    _ menu: NSMenu, recentDirs: [String], target: AppDelegate
+    _ menu: NSMenu, folders: [(machine: String, path: String)], target: AppDelegate
   ) {
     menu.removeAllItems()
-    if recentDirs.isEmpty {
+    if folders.isEmpty {
       menu.addItem(placeholderItem())
       return
     }
-    for (index, path) in recentDirs.enumerated() {
+    for (index, folder) in folders.enumerated() {
       let item = NSMenuItem(
-        title: path,
+        title: CwdTitleSeam.locatedDirectory(folder.path, machine: folder.machine),
         action: #selector(AppDelegate.openRecentMenuItem(_:)),
         keyEquivalent: "")
       item.target = target

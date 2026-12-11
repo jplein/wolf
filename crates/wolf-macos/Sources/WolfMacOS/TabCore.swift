@@ -94,6 +94,10 @@ final class TabCore {
   /// The session the tab attached to, `""` for a core in a server of the app's.
   let sessionId: String
 
+  /// The machine of the tab's session, by the name given to `ssh`, `""` for this machine. A tab
+  /// of another machine's directories are that machine's.
+  let machine: String
+
   /// The last `setBackground` value, which a tab replacing this one on its session takes.
   private(set) var dark = true
 
@@ -102,7 +106,7 @@ final class TabCore {
   private var reconnecting = false
 
   /// Set while the overlay offers to start the session again, whose button cold-starts it.
-  private var serverGone = false
+  private var startsAgain = false
 
   /// The tab this core serves. Weak: the tab's controller holds the core strongly.
   weak var view: TabCoreView?
@@ -122,6 +126,7 @@ final class TabCore {
     self.coordinator = coordinator
     self.detaches = handle.detaches()
     self.sessionId = handle.session_id().toString()
+    self.machine = handle.machine().toString()
     self.terminalSessionId = handle.terminal_session_id().toString()
   }
 
@@ -139,11 +144,17 @@ final class TabCore {
     return candidate
   }
 
-  /// Attaches a tab to the running session `session` as tab `tabId`, `""` for a fresh ID. Its
-  /// launch directory is the session's. `nil` when the session does not answer.
-  static func attach(session: String, tabId: String, coordinator: AppDelegate?) -> TabCore? {
+  /// Attaches a tab to the running session `session` on `machine`, `""` for this machine, as tab
+  /// `tabId`, `""` for a fresh ID. Its launch directory is the session's. `nil` when the machine
+  /// or the session does not answer.
+  static func attach(
+    session: String, tabId: String, machine: String = "", coordinator: AppDelegate?
+  ) -> TabCore? {
     setLaunchDefaults()
-    guard let handle = wolf_ffi_attach(session, tabId) else { return nil }
+    let attached =
+      machine.isEmpty
+      ? wolf_ffi_attach(session, tabId) : wolf_ffi_attach_remote(machine, session, tabId)
+    guard let handle = attached else { return nil }
     return register(
       handle, launchCwd: handle.session_dir().toString(), tabId: tabId, coordinator: coordinator)
   }
@@ -312,10 +323,11 @@ final class TabCore {
     respawnNeovim()
   }
 
-  /// The overlay button's action: "Start Again" after the session's server stopped, which
-  /// starts the session again in a tab replacing this one; else "Restart Neovim".
+  /// The overlay button's action: "Start Again" after the session's server stopped or the
+  /// reconnect gave up, which starts the session again in a tab replacing this one; else
+  /// "Restart Neovim".
   func overlayAction() {
-    if serverGone {
+    if startsAgain {
       coordinator?.reattach(self, coldStart: true)
     } else {
       restartNeovim()
@@ -324,8 +336,15 @@ final class TabCore {
 
   /// Shows that the session's server stopped, with the button that starts it again.
   func showServerGone() {
-    serverGone = true
+    startsAgain = true
     view?.showNvimOverlay(.serverGone)
+  }
+
+  /// Shows that the reconnect gave up after `AttachSeam.attemptLimit` attempts, with the button
+  /// that starts the session again, as `showServerGone()` does.
+  func showReconnectFailed() {
+    startsAgain = true
+    view?.showNvimOverlay(.reconnectFailed)
   }
 
   /// Restarts the captive Neovim IN PLACE after a crash/stall, then resets the tab's view.

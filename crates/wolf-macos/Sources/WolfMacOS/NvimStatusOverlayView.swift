@@ -15,6 +15,9 @@ enum NvimStatusMode {
   case reconnecting
   /// The session's server stopped; the button starts the session again.
   case serverGone
+  /// The tab stopped reattaching after `AttachSeam.attemptLimit` attempts; the button starts the
+  /// session again when no server runs it, and attaches.
+  case reconnectFailed
 }
 
 /// A full-bleed opaque overlay on the editor pane with a centered status label
@@ -43,7 +46,10 @@ final class NvimStatusOverlayView: NSView {
   /// The status message shown once the session's server stopped (`.serverGone`).
   private static let serverGoneMessage = "The session's server stopped"
 
-  /// The button's title for `.serverGone`, which starts the session again.
+  /// The status message shown once the tab stopped reattaching (`.reconnectFailed`).
+  private static let reconnectFailedMessage = "Could not reconnect to the session"
+
+  /// The button's title for `.serverGone` and `.reconnectFailed`, which start the session again.
   private static let startAgainTitle = "Start Again"
 
   /// Invoked when the button is clicked. The controller wires this to
@@ -115,6 +121,9 @@ final class NvimStatusOverlayView: NSView {
       restartButton.isHidden = true
     case .serverGone:
       messageLabel.stringValue = Self.serverGoneMessage
+      restartButton.title = Self.startAgainTitle
+    case .reconnectFailed:
+      messageLabel.stringValue = Self.reconnectFailedMessage
       restartButton.title = Self.startAgainTitle
     }
     isHidden = false

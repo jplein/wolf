@@ -83,6 +83,7 @@ swift_library(
         "Sources/WolfKeyMap/PreviewSeam.swift",
         "Sources/WolfKeyMap/PreviewWidthSeam.swift",
         "Sources/WolfKeyMap/RefusalSeam.swift",
+        "Sources/WolfKeyMap/RemoteSeam.swift",
         "Sources/WolfKeyMap/Render/GridDamage.swift",
         "Sources/WolfKeyMap/Render/GridRowPaint.swift",
         "Sources/WolfKeyMap/Render/WakeCoalescer.swift",

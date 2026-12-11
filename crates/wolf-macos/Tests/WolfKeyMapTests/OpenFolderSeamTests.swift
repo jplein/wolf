@@ -134,6 +134,33 @@ final class OpenFolderSeamTests: XCTestCase {
         + ".fill means a non-key window's empty tab was taken for the current one")
   }
 
+  // MARK: - RT3: a tab on another machine counts only for that machine
+
+  /// RT3: a tab on another machine's directory `D` is no tab on this machine's `D`, nor on
+  /// another machine's: only Open Remote Folder on its own machine focuses it.
+  func testATabOnAnotherMachineCountsOnlyForThatMachine() {
+    let window = LiveWindow(
+      tabs: [LiveTab(id: 121, directory: dirD, machine: "devbox")], selected: 121)
+    let stack = stacking(focusing: [121])
+    XCTAssertEqual(
+      OpenFolderSeam.step(directory: dirD, current: nil, windows: [window], stacking: stack),
+      .newWindow,
+      "Open Folder on this machine's D must open a new window, since the only tab on D is on "
+        + "devbox; .focus(tab: 121) means a tab on another machine counted as this machine's")
+    let rows: [(machine: String, want: OpenFolderSeam.Step)] = [
+      ("devbox", .focus(tab: 121)),
+      ("other", .newWindow),
+    ]
+    for row in rows {
+      XCTAssertEqual(
+        OpenFolderSeam.step(
+          directory: dirD, machine: row.machine, current: nil, windows: [window], stacking: stack),
+        row.want,
+        "Open Remote Folder on \(row.machine)'s D, with tab 121 on devbox's D, must answer "
+          + "\(row.want)")
+    }
+  }
+
   // MARK: - M6: canonical directory
 
   func testCanonicalDirectoryResolvesASymlink() throws {

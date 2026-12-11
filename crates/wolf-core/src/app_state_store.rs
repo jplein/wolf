@@ -19,7 +19,9 @@
 //! The store keeps each tab's session: the one its reference was read with, else one it mints the
 //! first time it joins the tab. A tab a session server serves ([`AppStateStore::serve_tab`])
 //! names that server's session, whose row and whose directory's project state the server writes,
-//! so the store writes neither (`specs/application-state.md#4-saving`). A version-1
+//! so the store writes neither (`specs/application-state.md#4-saving`). A tab of another
+//! machine's session ([`AppStateStore::serve_remote_tab`]) is served too, and its reference names
+//! that machine. A version-1
 //! `window_state`, which holds each tab whole, migrates in place to references and rows when the
 //! store opens.
 //!
@@ -89,8 +91,9 @@ struct Posted {
 /// last submitted, the posted tabs, and the joined, sanitized tree with its recency, which the
 /// writer writes. `generation` counts changed trees; `written` is the highest generation whose
 /// write was attempted, failures included, so `flush` cannot hang on a bad disk. `sessions` is
-/// each tab's session, `served` the tabs a session server serves, and `saved_sessions` the
-/// sessions whose rows the last committed write held.
+/// each tab's session, `served` the tabs a session server serves, `machines` the machine of each
+/// tab of another machine's session, and `saved_sessions` the sessions whose rows the last
+/// committed write held.
 struct Cell {
     windows: Vec<WindowEntry>,
     submitted_recency: Vec<Vec<usize>>,
@@ -102,6 +105,7 @@ struct Cell {
     written: u64,
     sessions: HashMap<TabId, SessionId>,
     served: HashSet<TabId>,
+    machines: HashMap<TabId, String>,
     saved_sessions: HashSet<SessionId>,
 }
 
@@ -192,6 +196,7 @@ impl AppStateStore {
                 written: 0,
                 sessions: HashMap::new(),
                 served: HashSet::new(),
+                machines: HashMap::new(),
                 saved_sessions: HashSet::new(),
             }),
             cond: Condvar::new(),
@@ -218,7 +223,8 @@ impl AppStateStore {
     /// A window or tab with no ID, a malformed one, or one an earlier window or tab holds,
     /// reads with a fresh ID. A row written without IDs reads fresh ones at each read until a
     /// write saves them. The store keeps the session each tab's reference names, so the next
-    /// write keeps it.
+    /// write keeps it, and a reference that names a machine reads as a tab on its directory
+    /// served by that machine, as [`serve_remote_tab`](Self::serve_remote_tab) records one.
     #[must_use]
     pub fn window_state(&self) -> Option<WindowState> {
         let table = &self.inner.table;
@@ -242,13 +248,23 @@ impl AppStateStore {
                 Ok(Some((saved, tabs)))
             })
             .flatten()?;
-        let read: Vec<(TabId, SessionId)> = saved
+        let read: Vec<(TabId, SessionId, Option<String>)> = saved
             .windows
             .iter()
             .flat_map(|window| &window.tabs)
-            .filter_map(|reference| Some((reference.id, reference.session?)))
+            .filter_map(|reference| {
+                Some((reference.id, reference.session?, reference.machine.clone()))
+            })
             .collect();
-        self.inner.cell.lock().sessions.extend(read);
+        let mut cell = self.inner.cell.lock();
+        for (tab, session, machine) in read {
+            cell.sessions.insert(tab, session);
+            if let Some(machine) = machine {
+                cell.served.insert(tab);
+                cell.machines.insert(tab, machine);
+            }
+        }
+        drop(cell);
         Some(app_state::resolved_windows(&saved, &tabs))
     }
 
@@ -366,6 +382,27 @@ impl AppStateStore {
         if cell.join() {
             self.inner.cond.notify_all();
         }
+    }
+
+    /// Makes tab `id` name `session`, which a session server on `machine`, the name given to
+    /// `ssh`, serves, and joins as [`serve_tab`](Self::serve_tab) does. The tab's reference names
+    /// `machine` and is titled `<machine>:<directory>`, and the store writes neither the session's
+    /// row nor its directory's project state.
+    pub fn serve_remote_tab(&self, id: TabId, session: SessionId, machine: &str) {
+        self.inner
+            .cell
+            .lock()
+            .machines
+            .insert(id, machine.to_owned());
+        self.serve_tab(id, session);
+    }
+
+    /// The machine of tab `id`'s session: the one its reference was read with by
+    /// [`window_state`](Self::window_state), or the one
+    /// [`serve_remote_tab`](Self::serve_remote_tab) gave it. `None` for a tab of this machine.
+    #[must_use]
+    pub fn tab_machine(&self, id: TabId) -> Option<String> {
+        self.inner.cell.lock().machines.get(&id).cloned()
     }
 
     /// The session tab `id` names: the one its reference was read with by
@@ -588,13 +625,14 @@ fn writer_loop(inner: &Arc<Inner>) {
             }
         }
         std::thread::sleep(WRITE_COALESCE_DELAY);
-        let (state, recency, sessions, served, saved_sessions, target) = {
+        let (state, recency, sessions, served, machines, saved_sessions, target) = {
             let cell = inner.cell.lock();
             (
                 cell.state.clone(),
                 cell.recency.clone(),
                 cell.sessions.clone(),
                 cell.served.clone(),
+                cell.machines.clone(),
                 cell.saved_sessions.clone(),
                 cell.generation,
             )
@@ -606,6 +644,7 @@ fn writer_loop(inner: &Arc<Inner>) {
                 &recency,
                 &sessions,
                 &served,
+                &machines,
                 &saved_sessions,
             )
         });
@@ -645,12 +684,13 @@ fn session_rows(
 }
 
 /// Writes `state` in one immediate transaction: the window state first, as references to the
-/// sessions `sessions` gives its tabs, then each folder tab's `session_state` row, sharing one
-/// fresh `last_used`, then the deletion of the row of each of `saved_sessions` this write does
-/// not hold, then every chosen project state with one fresh `last_used`, then the prune. A tab of
-/// `served` contributes no row and no project state, and its session's row is never deleted. A
-/// table written by a newer build is skipped, and no row is written or deleted while the window
-/// state is, since no reference of this store's would name it.
+/// sessions `sessions` and the machines `machines` give its tabs, then each folder tab's
+/// `session_state` row, sharing one fresh `last_used`, then the deletion of the row of each of
+/// `saved_sessions` this write does not hold, then every chosen project state with one fresh
+/// `last_used`, then the prune. A tab of `served` contributes no row and no project state, and
+/// its session's row is never deleted. A table written by a newer build is skipped, and no row
+/// is written or deleted while the window state is, since no reference of this store's would
+/// name it.
 ///
 /// The JSON is serialized up front, because `with_conn` may run its closure twice.
 /// Returns the sessions whose rows the write held when the transaction committed, and `None`
@@ -661,9 +701,10 @@ fn write(
     recency: &[Vec<usize>],
     sessions: &HashMap<TabId, SessionId>,
     served: &HashSet<TabId>,
+    machines: &HashMap<TabId, String>,
     saved_sessions: &HashSet<SessionId>,
 ) -> Option<HashSet<SessionId>> {
-    let saved = app_state::saved_windows(state, sessions, canonical_home());
+    let saved = app_state::saved_windows(state, sessions, machines, canonical_home());
     let served_sessions: HashSet<SessionId> = served
         .iter()
         .filter_map(|id| sessions.get(id))
@@ -856,7 +897,7 @@ fn window_state_references(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         .flat_map(|window| &window.tabs)
         .map(|tab| (tab.id, SessionId::random()))
         .collect();
-    let saved = app_state::saved_windows(&state, &sessions, canonical_home());
+    let saved = app_state::saved_windows(&state, &sessions, &HashMap::new(), canonical_home());
     let migrated = session_rows(&state, &saved).map_err(sql_error)?;
     let next = next_use(tx)?;
     for (session, directory, json) in &migrated {

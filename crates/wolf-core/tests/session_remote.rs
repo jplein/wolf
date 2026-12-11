@@ -4,7 +4,10 @@
 //! again with its tab; a broker of another version is refused; a client attaches again after its
 //! link drops; `wolf` is found through a bash, and on macOS a zsh, login shell, or run from a
 //! machine's `remote-wolf` path with none; a login profile's output before the ready line is
-//! skipped; and every channel runs `ssh` with Wolf's control socket, `BatchMode` and keep-alives.
+//! skipped; every channel runs `ssh` with Wolf's control socket, `BatchMode` and keep-alives; a
+//! request whose answer does not decode closes the broker's channel, and `Remotes` hands out one
+//! open `Remote` per machine and connects a new one once it closed; and the broker's `ensure`
+//! starts a session no server runs under its ID and leaves a running one alone.
 //!
 //! No `sshd` runs. [`remote_base`] points `WOLF_SSH_BIN`, once per binary, at a stand-in that runs
 //! the remote command on this machine as `sshd` would, in a directory of [`MACHINES`] that is the
@@ -25,9 +28,10 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Instant;
 
 use common::{
@@ -35,10 +39,11 @@ use common::{
     require_nvim_bin, server_cwd, server_init_lua, wake_channel, wolf_bin, write_executable,
     FlushWaiter, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL, SERVER_START_WAIT,
 };
+use rmpv::Value;
 use wolf_core::app_state::{Node, Pane, Tab, TabContent};
 use wolf_core::session::broker::BrokerReply;
 use wolf_core::session::protocol::PROTOCOL_VERSION;
-use wolf_core::session::remote::{Remote, RemoteError, READY, SSH_BIN_ENV};
+use wolf_core::session::remote::{Remote, RemoteError, Remotes, READY, SSH_BIN_ENV};
 use wolf_core::session::{
     end_session, registry, wire, SessionDaemon, SessionListing, SessionStore,
 };
@@ -623,25 +628,43 @@ fn a_server_of_another_version_is_ended_and_restarted_with_its_tab() {
     );
 }
 
+/// `reply` as a broker sends it.
+fn encoded(reply: &BrokerReply) -> Value {
+    reply
+        .encode()
+        .unwrap_or_else(|e| panic!("the broker reply {reply:?} did not encode: {e:?}"))
+}
+
+/// Writes a broker `name` in `machine`'s `bin` that writes its ready line and `frames`, whatever
+/// it is sent, then reads its stdin to the end, and returns its path, for `remote-wolf`.
+fn scripted_broker(machine: &Machine, name: &str, frames: &[Value]) -> String {
+    let mut bytes = Vec::new();
+    for frame in frames {
+        wire::write_frame(&mut bytes, frame)
+            .unwrap_or_else(|e| panic!("failed to frame {frame:?}: {e}"));
+    }
+    let sent = machine.home.join(format!("{name}.frames"));
+    std::fs::write(&sent, bytes)
+        .unwrap_or_else(|e| panic!("failed to write {}: {e}", sent.display()));
+    let broker = machine.home.join("bin").join(name);
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' '{READY}'\ncat {}\nexec cat > /dev/null\n",
+        quoted(&sent)
+    );
+    write_executable(&broker, script.as_bytes());
+    broker.to_string_lossy().into_owned()
+}
+
 /// RM4. A broker that answers a hello of another protocol version is refused.
 #[test]
 fn a_broker_of_another_version_is_refused() {
     let m = machine("rm4-broker-version", Profile::Bare);
     let other = PROTOCOL_VERSION + 1;
-    let value = BrokerReply::Hello { protocol: other }
-        .encode()
-        .unwrap_or_else(|e| panic!("the broker hello did not encode: {e:?}"));
-    let mut frame = Vec::new();
-    wire::write_frame(&mut frame, &value).expect("failed to frame the broker hello");
-    let hello = m.home.join("hello.frame");
-    std::fs::write(&hello, frame).unwrap_or_else(|e| panic!("failed to write the hello: {e}"));
-    let broker = m.home.join("bin").join("versioned-broker");
-    let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' '{READY}'\ncat {}\nexec cat > /dev/null\n",
-        quoted(&hello)
+    let broker = scripted_broker(
+        &m,
+        "versioned-broker",
+        &[encoded(&BrokerReply::Hello { protocol: other })],
     );
-    write_executable(&broker, script.as_bytes());
-    let broker = broker.to_string_lossy().into_owned();
 
     let result = Remote::connect(&local(), &m.name, Some(&broker));
     assert!(
@@ -845,5 +868,143 @@ fn every_channel_runs_ssh_with_the_control_socket_batch_mode_and_keep_alives() {
         (1, 1),
         "one command must run internal-broker and the other {attach:?}, as (broker, attach) \
          counts; the commands were {commands:?}"
+    );
+}
+
+/// What [`scripted_broker`] sends for RM11 and RM12: its hello, a frame that is no broker reply,
+/// then a `listed` answer, which a request that read past the bad frame would take for its own.
+fn hello_bogus_listed() -> Vec<Value> {
+    vec![
+        encoded(&BrokerReply::Hello {
+            protocol: PROTOCOL_VERSION,
+        }),
+        Value::Array(vec![Value::from("bogus"), Value::Nil]),
+        encoded(&BrokerReply::Listed {
+            sessions: Vec::new(),
+        }),
+    ]
+}
+
+/// RM11. A request whose answer does not decode closes the broker's channel: `is_open` reads
+/// false, and the next request fails `Unreachable` rather than read the answer queued behind.
+/// An `Ok` from that request is the queued `listed` frame, and an `Io` error a write to a channel
+/// shut down while `Remote` still counted it open.
+#[test]
+fn a_failed_request_closes_the_brokers_channel() {
+    let m = machine("rm11-closed", Profile::Bare);
+    let broker = scripted_broker(&m, "bogus-broker", &hello_bogus_listed());
+    let remote = Remote::connect(&local(), &m.name, Some(&broker))
+        .unwrap_or_else(|e| panic!("Remote::connect to the scripted broker failed: {e} ({e:?})"));
+    assert!(
+        remote.is_open(),
+        "premise: a Remote whose connect answered must read open"
+    );
+
+    let first = remote.list();
+    assert!(
+        matches!(first, Err(RemoteError::Session(_))),
+        "premise: list must fail Session on a frame that is no broker reply; it got {first:?}"
+    );
+    assert!(
+        !remote.is_open(),
+        "a Remote whose request read an answer that does not decode must read closed; it reads \
+         open"
+    );
+    let second = remote.list();
+    assert!(
+        matches!(second, Err(RemoteError::Unreachable(_))),
+        "a request after the channel closed must fail Unreachable at once; it got {second:?}"
+    );
+}
+
+/// RM12. `Remotes` hands every caller a machine's one `Remote` while it is open, and connects a
+/// new one once its channel closed.
+#[test]
+fn remotes_share_a_machines_remote_until_its_channel_closes() {
+    let m = machine("rm12-remotes", Profile::Bare);
+    let broker = scripted_broker(&m, "bogus-broker", &hello_bogus_listed());
+    let remotes = Remotes::new(local(), BTreeMap::from([(m.name.clone(), broker)]));
+    let get = || {
+        remotes
+            .get(&m.name)
+            .unwrap_or_else(|e| panic!("Remotes::get({}) failed: {e} ({e:?})", m.name))
+    };
+
+    let first = get();
+    let again = get();
+    assert!(
+        Arc::ptr_eq(&first, &again),
+        "two gets of {} while its Remote is open must answer one Remote; they answered two",
+        m.name
+    );
+    let failed = first.list();
+    assert!(
+        matches!(failed, Err(RemoteError::Session(_))) && !first.is_open(),
+        "premise: list must fail Session on the bad frame and close the Remote; it got {failed:?} \
+         and is_open {}",
+        first.is_open()
+    );
+    let next = get();
+    assert_eq!(
+        (Arc::ptr_eq(&first, &next), next.is_open()),
+        (false, true),
+        "a get after the Remote of {} closed must answer a new, open Remote, as (the closed one, \
+         open)",
+        m.name
+    );
+}
+
+/// RM13. The broker's `ensure` leaves a session a server runs alone, answering `false`, and
+/// starts a session no server runs under its ID, answering `true`.
+#[test]
+fn ensure_starts_a_session_no_server_runs_and_leaves_a_running_one() {
+    let m = machine("rm13-ensure", Profile::BashLogin);
+    let mut ends = EndsRemoteSessions::new(&m);
+    let dir = home_dir(&m, PROJECT);
+    let remote = connect(&m, None);
+    let opened = remote
+        .open_dir(&dir)
+        .unwrap_or_else(|e| panic!("open_dir({dir:?}) failed: {e} ({e:?})"));
+    ends.sessions.push(opened.session);
+    let running = opened.session;
+
+    let started = remote
+        .ensure(running, &dir)
+        .unwrap_or_else(|e| panic!("ensure of the running session {running} failed: {e} ({e:?})"));
+    assert!(
+        !started,
+        "ensure of session {running}, which a server runs, must answer false; it answered true"
+    );
+    let listed = remote
+        .list()
+        .unwrap_or_else(|e| panic!("list failed: {e} ({e:?})"));
+    let servers = listed
+        .iter()
+        .filter(|listing| listing.id == running && listing.running)
+        .count();
+    assert_eq!(
+        servers, 1,
+        "the listing must hold session {running} running once after its ensure; it answered \
+         {listed:?}"
+    );
+
+    let fresh = SessionId::random();
+    ends.sessions.push(fresh);
+    let started = remote
+        .ensure(fresh, &dir)
+        .unwrap_or_else(|e| panic!("ensure of session {fresh} failed: {e} ({e:?})"));
+    assert!(
+        started,
+        "ensure of session {fresh}, which no server runs, must answer true; it answered false"
+    );
+    let listed = remote
+        .list()
+        .unwrap_or_else(|e| panic!("list failed: {e} ({e:?})"));
+    assert!(
+        listed
+            .iter()
+            .any(|listing| listing.id == fresh && listing.running),
+        "the listing must hold session {fresh} running once ensure answered true; it answered \
+         {listed:?}"
     );
 }
