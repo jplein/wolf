@@ -66,10 +66,6 @@ The wake a served search hands its core's search holds a `Weak`: a strong one wo
 
 The server's core keeps a client's wait in its wait registry as it keeps a `wolf --wait` command's, so the rules that end a wait run unchanged. The relayed `OpenWait` ends by queueing `wait_ended` for the client, and counts as connected while the client's queue is open, so a client that leaves frees its waits as a command that hangs up does.
 
-## The handshake's read timeout
-
-`connect` reads the answer to its hello and the attach under a read timeout, then clears it for the reader thread. macOS refuses that `setsockopt` with `EINVAL` on a socket whose peer has closed, which `session_sigpipe.rs` meets. The reader then reads the end of the connection, which ends the client as any lost connection does.
-
 ## The hello and attach ahead of a resync
 
 An attaching client's queue is registered before the answer to its hello and its `attach` are queued, so that no record tapped after the attach's states is missed. A record tapped in between can then pass the backlog and mark the queue, and a writer that sent the resync first would put it ahead of the hello's answer, which `SessionClient::connect` refuses. The outbox's head holds those two, and `take` hands it out before anything else, the marked branch included.
@@ -94,7 +90,7 @@ An attach encodes the session's whole fold state and published snapshot, and mar
 
 ## Unattached connections
 
-The `wolf` command asks a session questions and opens files in it, and neither may change the session. An attach would make `wolf` the driver, veiling the tab of the user who typed the command, touch the socket, changing which session Open Folder picks next, and encode the whole fold state and snapshot for a client that reads none of it. So `Unattached` sends the hello of version `0` that [identifying](#identifying-attaches-nothing) sends, and the server answers `describe` and `open` on its mismatched-version path, as it answers `end`.
+The `wolf` command asks a session questions and opens files in it, and neither may change the session. An attach would make `wolf` the driver, taking the session from the tab of the user who typed the command, touch the socket, changing which session Open Folder picks next, and encode the whole fold state and snapshot for a client that reads none of it. So `Unattached` sends the hello of version `0` that [identifying](#identifying-attaches-nothing) sends, and the server answers `describe` and `open` on its mismatched-version path, as it answers `end`.
 
 `describe` and `open` are not frozen, so a server of another build may not know them, and one that does not closes the connection. `wolf` sends them only when the hello's answer names its own `PROTOCOL_VERSION`: otherwise a file goes to the application and `get-session` reports `unsaved` as unknown.
 
@@ -144,15 +140,27 @@ A client whose connection drops cannot tell from the drop whether the session en
 
 ## The driver
 
-The commands a core queues act on a window: Close Tab closes it, Open File puts up a dialog over it. Sent to every client, one `:q` would close the tab in each window showing the session, so the server sends them to one client, the driver, and to every client only while none is attached as one. The driver is the client the user turned to last, by attaching, by `drive`, which a veiled tab's Take Back sends, or by input, so each claim takes a number and a driver's detach hands over to the remaining client with the highest.
+The commands a core queues act on a window: Close Tab closes it, Open File puts up a dialog over it. Sent to every client, one `:q` would close the tab in each window showing the session, so the server sends them to one client, the driver, and to every client only while none is attached as one. The driver is the client the user turned to last, by attaching, by `drive`, which macOS sends as a tab gains focus and a veiled GNOME tab's Take Back sends, or by input, so each claim takes a number and a driver's detach hands over to the remaining client with the highest.
 
-Neovim merges every client's keys into one queue and cannot say whose key raised a command, so the server makes the sender of input the driver before it applies the input, and the command is queued while that client drives. The claim is the server's, so it holds whatever the front-end, and lands ahead of the input. An `end` is not input, so End Session on a tab's own connection claims nothing, and `session::end_session` sends the hello of version `0` that [identifying](#identifying-attaches-nothing) sends, so a connection that only ends a session veils nothing.
+Neovim merges every client's keys into one queue and cannot say whose key raised a command, so the server makes the sender of input the driver before it applies the input, and the command is queued while that client drives. The claim is the server's, so it holds whatever the front-end, and lands ahead of the input. An `end` is not input, so End Session on a tab's own connection claims nothing, and `session::end_session` sends the hello of version `0` that [identifying](#identifying-attaches-nothing) sends, so a connection that only ends a session takes it from no client.
 
-A Neovim UI and a pty each have one size, so the session takes the driver's sizes and appearance. The server drops another client's rather than trusting each client to stop sending, since a size the old driver sent before it read the claim would otherwise land after the new driver's. A client holds the last of each and sends them as it becomes the driver, under the lock it holds them under, so one its front-end gives meanwhile is neither lost nor overtaken, and only then reads itself the driver, so its next call follows them.
+A Neovim UI and a pty each have one size, so the session takes the driver's sizes and appearance, and the pane area every resize is clamped in. The server drops another client's rather than trusting each client to stop sending, since a size the old driver sent before it read the claim would otherwise land after the new driver's. A client holds the last of each and sends them as it becomes the driver, under the lock it holds them under, so one its front-end gives meanwhile is neither lost nor overtaken, and only then reads itself the driver, so its next call follows them.
 
 A terminal's pointer position arrives in pixels, which core reads at the terminal's cell size, the driver's. The input that makes a client the driver applies before the sizes it then sends, so each mouse and scroll event carries its sender's cell size, and core rescales the position to its own.
 
 `drop_conn` hands the driver over even for a connection already removed, as `message`'s fallback arm removes one that sent a message out of turn, so a connection that left that way never stays the driver.
+
+## The layout echo
+
+A divider drag sends a resize at each move of the pointer. As a request it would wait a round trip on the main thread at each move, and an echo applied as it arrived would set the divider back behind the pointer. So the client applies its own `Resize` and `ResizeDrawer` to the layout it presents, through the pane model's own tree and clamp, which need no Neovim, and sends each as a request it does not wait for.
+
+The server sends the `state` a request caused before the request's `reply`, on the one connection that carries both in order, so the last `state` before the reply to the client's latest resize holds that resize. The client cannot tell that `state` from an older one until the reply comes, so until then it takes all of each `state` but the layout. The reply is the acknowledgement, so the protocol gains no sequence number and the server keeps nothing per client for it.
+
+The presented layout changes while the server's does not, and a front-end reads a layout again only when its `version` moves, so the version counts what the client presented. The clamp takes the pane area the client last gave, which is the server's while the client drives; a client that does not drive can clamp otherwise than the server, and the reply sets its layout right.
+
+## Shown while any client shows it
+
+A terminal that is not shown builds no frame for any client. Applied as sent, a word from one client's background tab, which marks its terminals hidden on each pass, would freeze them in another client's window until that client's next pass. So the server keeps each connection's last word on each terminal with the connection, shows a terminal while any attached connection's word shows it, and recomputes the terminals a connection spoke of when it detaches. A terminal no attached connection has a word on keeps its state, so a new one starts shown, as in process.
 
 ## Divergence
 

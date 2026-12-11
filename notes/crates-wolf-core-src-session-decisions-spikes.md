@@ -31,7 +31,7 @@ These are a person's checks, each run with [`remote_probe`](../crates/wolf-core/
 
 ## Checks only a person can run
 
-Session-d task 4's checks of a remote session's tree, searches and images, and task 5's of `wolf --host` (PC4 to PC7), which the stand-in for `ssh` runs on this machine alone and no test drives through a front-end. Record each run's results here.
+Session-d task 4's checks of a remote session's tree, searches and images, task 5's of `wolf --host` (PC4 to PC7), which the stand-in for `ssh` runs on this machine alone and no test drives through a front-end, and session-e task 2's of two clients of one session on macOS (PC8). Record each run's results here.
 
 ### PC1. A Mac as the remote machine
 
@@ -93,3 +93,12 @@ Against a machine `<m>` with `wolf` installed, as PC1's step 2 checks:
 
 1. On macOS, in a build whose bundle has no `bin/wolf`, or after `:cd` out of an empty tab, read that tab's session with `wolf get-tab --tab <its ID>`. Check that `wolf new-tab --session <that session>` exits `1` with `refused` and the message `session <ID> runs inside Wolf, so only the tab it runs in shows it`.
 2. On macOS and on GNOME, check that `printf '{"command":"new-tab","session":"<a fresh UUID>"}\n' | nc -U <state>/wolf.sock` answers `not-found`.
+
+### PC8. Two clients of one session on macOS
+
+1. Open a folder in Wolf, then run `wolf new-tab --session <ID>` from a terminal outside Wolf, with the folder's session ID from `wolf list-sessions`, so a second tab of the app shows the session. Drag that tab into a window of its own, and give the two windows different sizes.
+2. Type in one window. Check that the other paints the same text as it is typed, with no veil, its panes clipped where the typing window's are larger and padded where they are smaller, and that a terminal's output shows in both.
+3. Click the other window. Check that the session takes its sizes, and that a scroll over the window that is not key gives the session to that window too.
+4. Drag a divider in one window. Check that it follows the pointer and never jumps back, and that the other window shows the new proportions.
+5. In one window open the file picker and the palette, expand a tree folder, scroll a preview and change the font size. Check that the other window shows none of them.
+6. Leave a buffer unsaved and choose End Session. Check that the alert names the unsaved changes, and that ending anyway closes the tab in both windows.

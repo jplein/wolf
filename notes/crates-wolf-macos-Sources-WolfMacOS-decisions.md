@@ -18,9 +18,9 @@ It is typed, not pasted. On the pinned Neovim, `nvim_paste` in insert mode skips
 
 Wakes coalesce per core: `WakeBridge` hands each to a [`WakeCoalescer`](../crates/wolf-macos/Sources/WolfKeyMap/Render/WakeCoalescer.swift), which keeps a pending bit per core. A burst before the main thread runs the core's pass runs it once, and a wake after the pass started schedules another, since the pass may have read the snapshot before that wake's change. No time passes before a pass, because this wake is the frame.
 
-`WolfCoreHandle` is not `Send` and is used only on the main thread.
+`WolfCoreHandle` is not `Send` and is used only on the main thread, while the `FfiSessionEnder` it hands out may be used on any.
 
-A call that can wait past a frame on `ssh` or on a wedged server, the [session picker's listing](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md#the-session-picker) and a broker call of a tab of another machine, runs on a global queue and hands its answer to the main thread. Launch makes its broker calls on the main thread, before any window shows ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
+A call that can wait past a frame on `ssh` or on a wedged server, the [session picker's listing](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md#the-session-picker), End Session's end through the tab's `FfiSessionEnder`, which waits up to the client's request timeout, and a broker call of a tab of another machine, runs on a global queue and hands its answer to the main thread. Launch makes its broker calls on the main thread, before any window shows ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
 
 ## One Neovim per tab
 

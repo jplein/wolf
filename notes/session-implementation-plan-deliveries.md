@@ -105,6 +105,10 @@ Session-e task 1 makes a client the driver when it sends input, as well as when 
 
 The same task leaves the front-ends as they were: an attach still claims the driver, since neither claims on activation, and both still veil a tab whose client does not drive. A terminal is shown or hidden by whichever client said so last, so a client whose tab hides a terminal stops its frames for the driver too, which e2 and e3's painting meets.
 
+Session-e task 2 has macOS paint a session its client does not drive at the driver's sizes, clipped or padded, with no veil, and send `drive` as a tab gains focus ([The driver](../specs/sessions.md#the-driver)). Its End Session waits for the server's answer off the main thread, through the handle's `FfiSessionEnder`.
+
+The same task changes the client and the server for both front-ends. A client echoes its own `Resize` and `ResizeDrawer` until the reply to the latest ([The layout echo](../specs/sessions.md#the-layout-echo)) and holds `SetArea` as a size of the driver's, and a server shows a terminal while any attached client shows it. No message changed, so `PROTOCOL_VERSION` stays 6. Two clients of one session on macOS are [PC8](crates-wolf-core-src-session-decisions-spikes.md#pc8-two-clients-of-one-session-on-macos), a person's check.
+
 ### F. The command line
 
 | Id  | Delivery                                                                                                                   | Size   |

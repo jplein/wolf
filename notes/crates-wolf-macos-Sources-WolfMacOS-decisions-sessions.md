@@ -58,8 +58,10 @@ Open Folder reads the directory's project state before `wolf_ffi_session_open`, 
 
 `AppDelegate.openSession(_:from:)` attaches to a session the listing read as running at once, and runs `wolf_ffi_session_ensure` only for a saved one. So the picker opens a running session even when the bundle holds no `wolf` to start one with.
 
-## The veil
+## The driver
 
-The session takes its sizes from its driver ([The driver](../specs/sessions.md#the-driver)), so a tab whose client does not drive would show grids sized for another client's panes. `SessionVeilView` covers its pane container, opaque, and while shown takes the window's first responder and swallows keys, so typing does not reach the session. Hiding it, when the client drives again, resends the view's sizes through `PaneContainerView.resendSizes()`, since another client may have sized the session meanwhile.
+The session takes its sizes from its driver ([The driver](../specs/sessions.md#the-driver)), so a tab whose client does not drive shows grids sized for another client's panes. It paints them as they are: the editor painter clips a grid to its pane's grid rect over the editor's background, and a `TerminalPaneView` clips to its bounds over its frame's default background. So a larger grid is clipped and a smaller one padded with no view of its own, and a key typed there reaches the session, which makes the client the driver.
 
-Menu commands still reach the session from a veiled tab, a present limitation.
+`refreshTabFocus()` has a tab's client claim the driver when `TabFocusSeam.claimant` names the tab: when focus moves to it, its window main in the active application. A picker panel taking key moves no focus, and a refresh that finds the same tab focused names none, so it takes nothing from a client that typed since the tab gained focus. The client sends the sizes it holds as it becomes the driver, the pane area among them, so the view resends none.
+
+AppKit sends a scroll to the window under the pointer, key or not, a premise [PC8](crates-wolf-core-src-session-decisions-spikes.md#pc8-two-clients-of-one-session-on-macos) checks, and a scroll is input, so it gives that window's client the session as typing does. Pointer motion with no button reaches only the key window, whose tracking area is `.activeInKeyWindow`.

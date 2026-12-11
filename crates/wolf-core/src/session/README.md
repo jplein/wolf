@@ -2,7 +2,7 @@
 
 The session protocol, its server and its client, the registry of the servers' sockets, the saved state, and a client's channels to another machine. [Sessions](../../../../specs/sessions.md) is the contract and names the types that carry it.
 
-A `SessionServer` binds nothing: it is handed each connection, as `SessionServer::connect` hands it one end of a socket pair and the daemon's accept thread hands it each one it accepts. `wolf internal-server`, in [`src/bin/wolf/`](../README.md#opening-files-from-outside-wolf), finds the runtime, detaches and runs the daemon; this directory does neither, since a library never forks. Beside it, `wolf internal-broker` runs `broker::serve` on its stdio, and `wolf internal-attach` relays its stdio to a session's socket.
+A `SessionServer` binds nothing: it is handed each connection, as `SessionServer::connect` hands it one end of a socket pair and the daemon's accept thread hands it each one it accepts. `wolf internal-server`, in [`src/bin/wolf/`](../README.md#opening-files-from-outside-wolf), finds the runtime, detaches and runs the daemon; this directory does neither, since a library never forks.
 
 The rationale for the decisions below is in [the session decisions](../../../../notes/crates-wolf-core-src-session-decisions.md).
 
@@ -15,7 +15,6 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 - Every body but a `redraw` record's and an image's goes through `wire::to_value` and `wire::from_value`, by way of `serde_json`'s value tree, and an image's reply carries its bytes as one msgpack binary ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#images-as-a-binary)). An `Arc` field takes one of `wire.rs`'s `#[serde(with)]` helpers, since serde's `rc` feature is off ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#serde-through-serde_jsons-tree)).
 - The `wolf-vt` types a frame carries take serde through `#[serde(remote)]` definitions in `wire.rs`, and `wolf-vt` takes no serde dependency ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#wolf-vts-types)).
-- A type a message or `Snapshot` holds derives serde and `PartialEq`, which the round trips and the replica's comparison with the server's states need.
 
 ## Editor records
 
@@ -49,15 +48,16 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 - Every way the session ends, `end`, `kill` and an end from its Neovim, sends `ended` to each attached client before the connections close ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ended-reaches-every-client)).
 - A message for the window that shows the session, as `commands`, goes to the driver alone ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)).
-- The server makes a client that sends input the driver before it applies the input, and drops each size and the appearance that a client which does not drive sends. A client sends those it holds as it becomes the driver, before it reads itself the driver ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)).
+- The server makes a client that sends input the driver before it applies the input, and drops each size, the pane area among them, and the appearance that a client which does not drive sends. A client sends those it holds as it becomes the driver, before it reads itself the driver ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)).
+- The server keeps each connection's last `set_terminal_shown` of each terminal with the connection, and shows a terminal while any attached connection's shows it ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#shown-while-any-client-shows-it)).
 - The `:qa` family in a server's Neovim reaches the server as the end request `WolfCore::take_end_request` answers on each wake, never as a `Command`, and only a Neovim of `wolf internal-server` sends it, which `WOLF_SESSION_SERVER` in its environment marks ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ending-from-neovim)).
 
 ## The client
 
-- The searches, the recent files and the preview's images are the server's: a client starts a search with an operation and mirrors its server's updates (`searches.rs`), and asks for the rest with a request. The recent folders and commands stay the client's own ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#searches-run-in-the-server)).
+- The searches, the recent files and the preview's images are the server's, which a client mirrors (`searches.rs`) or asks for, and the recent folders and commands stay its own ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#searches-run-in-the-server)).
 - The replica publishes through `SharedSnapshot::write_unparked`, which never parks as a waiting writer, for the reason `SharedSnapshot::write_async`'s doc gives. The reader thread holds the replica's mutex while it waits for that write lock, so a call made under a read guard must not take the replica's mutex, which is why `live_cwd` reads a lock of its own.
 - A wait handed to the client reaches the server's core as an `OpenWait::relayed` ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#relayed-waits)).
-- `SessionClient::connect` ignores the error of clearing its handshake's read timeout ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-handshakes-read-timeout)).
+- A client applies its own `Resize` and `ResizeDrawer` to the layout it presents at once, and sends each as a request it does not wait for, whose reply ends the echo ([The layout echo](../../../../specs/sessions.md#the-layout-echo), [why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-layout-echo)).
 
 ## Remote
 
