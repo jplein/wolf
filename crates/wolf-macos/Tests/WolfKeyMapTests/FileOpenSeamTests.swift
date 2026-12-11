@@ -11,7 +11,9 @@ private typealias LiveWindow = OpenFolderSeam.LiveWindow
 /// `FileOpenSeam` routes a request from outside Wolf, `specs/cli-and-file-open.md` §4 and §5.1:
 /// a `WOLF_SESSION_ID` a live tab shows names the current tab, or the tab a file opens in, the
 /// frontmost window's active tab when it is one of several, and otherwise the current tab is the
-/// frontmost window's active tab and a file goes to its project.
+/// frontmost window's active tab and a file goes to its project. A path of another machine goes
+/// to Open Remote Folder on the nearest directory of that machine's tabs that contains it, else
+/// on its own directory, as `crates/wolf-gnome/tests/open_request.rs`'s RF1 holds it too.
 ///
 /// Every live window list is passed out of stacking order, so only the stacking can put the
 /// current tab right, and tab ids never equal a tab index. Routes are compared through
@@ -196,6 +198,61 @@ final class FileOpenSeamTests: XCTestCase {
         + "won over the frontmost window's active tab")
   }
 
+  // MARK: - RF1: a path of another machine
+
+  /// RF1. Tabs of `m2` and of this machine on a nearer directory do not count, and a folder
+  /// holds a file by whole components.
+  func testAPathOfAnotherMachineRoutesToItsNearestOpenFolder() {
+    let live = [
+      LiveWindow(
+        tabs: [
+          LiveTab(id: 51, directory: "/r/proj", machine: "m1"),
+          LiveTab(id: 52, directory: "/r/proj/docs/sub", machine: "m2"),
+        ], selected: 51),
+      LiveWindow(
+        tabs: [
+          LiveTab(id: 61, directory: "/r/proj/docs", machine: "m1"),
+          LiveTab(id: 62, directory: "/r/pro", machine: "m1"),
+          LiveTab(id: 63, directory: "/r/proj/docs/sub"),
+        ], selected: 62),
+    ]
+    let order = stacking(focusing: [51, 61, 63, 62])
+    let route = { (target: FileOpenSeam.Target) -> String in
+      self.describe(
+        FileOpenSeam.remoteRoute(
+          FileOpenSeam.Request(target: target, sessionId: "", machine: "m1"), windows: live,
+          stacking: order))
+    }
+    let files = [
+      (
+        "/r/proj/docs/sub/a.md", "/r/proj/docs",
+        "m1's nearest folder containing it, past m1's /r/proj; /r/proj/docs/sub means a tab of m2 "
+          + "or of this machine counted, /r/proj that the farthest folder won"
+      ),
+      (
+        "/r/other/b.md", "/r/other",
+        "its own directory, since no m1 tab contains it; the file itself means its directory was "
+          + "not taken"
+      ),
+      (
+        "/r/project/c.md", "/r/project",
+        "its own directory; /r/proj or /r/pro means a folder was matched by a prefix of a "
+          + "component"
+      ),
+    ]
+    for (file, folder, why) in files {
+      XCTAssertEqual(
+        route(.file(file)), "openFile(\(file), \(folder), 62)",
+        "RF1: \(file) on m1 must open in \(folder), \(why); current must be tab 62")
+    }
+    XCTAssertEqual(
+      route(.directory("/r/x")), "openFolder(/r/x, 62)",
+      "RF1: the directory /r/x on m1 must be Open Remote Folder from tab 62, the frontmost "
+        + "window's selected tab; 51 means the first window in list order was taken")
+    XCTAssertEqual(
+      route(.activate), "nil", "RF1: an activate names no path of m1, so it has no remote route")
+  }
+
   // MARK: - Helpers
 
   /// A fresh repository under `TEST_TMPDIR`, canonical as core reports paths: a directory with a
@@ -211,6 +268,17 @@ final class FileOpenSeamTests: XCTestCase {
   /// A current tab's id, or `nil`.
   private func label(_ tab: Int?) -> String {
     tab.map { String($0) } ?? "nil"
+  }
+
+  private func describe(_ route: FileOpenSeam.RemoteRoute?) -> String {
+    switch route {
+    case nil:
+      return "nil"
+    case .openFolder(let directory, let current):
+      return "openFolder(\(directory), \(label(current)))"
+    case .openFile(let file, let folder, let current):
+      return "openFile(\(file), \(folder), \(label(current)))"
+    }
   }
 
   private func describe(_ route: FileOpenSeam.Route) -> String {

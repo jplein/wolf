@@ -1,7 +1,7 @@
 //! Sessions: the session protocol, an in-process server endpoint, [`SessionServer`], the
 //! [`registry`] of the session servers' sockets, [`SessionDaemon`], which serves a session on its
 //! socket, the saved-state store, [`SessionStore`], the listing of running and saved sessions,
-//! [`list_sessions`] and [`find_session`], the client, [`SessionClient`], with its [`Replica`], and
+//! [`list_sessions`] and [`find_session`], [`describe_session`], the client, [`SessionClient`], with its [`Replica`], and
 //! [`Unattached`], a connection that attaches nothing, for the `wolf` command, and [`remote`], a
 //! client's channels to another machine, whose `wolf internal-broker` serves [`broker`].
 //! `specs/sessions.md` is the contract.
@@ -46,7 +46,10 @@ pub use store::{SavedSession, SessionStore};
 pub use unattached::Unattached;
 
 use crate::ids::{SessionId, TabId};
-use protocol::{ClientMessage, End, EndReply, Hello, HelloReply, ServerMessage, PROTOCOL_VERSION};
+use protocol::{
+    ClientInfo, ClientMessage, End, EndReply, Hello, HelloReply, ServerMessage, PROTOCOL_VERSION,
+};
+use registry::RegistryError;
 
 /// How long a client waits for a request's reply by default: past the longest wait any server
 /// call makes by default, a Neovim start.
@@ -201,6 +204,61 @@ pub fn find_session(state_dir: &Path, id: SessionId) -> Option<SessionListing> {
             dir,
             running: false,
         })
+}
+
+/// A session as `get-session` reports it (`specs/wolf-command.md#3-commands`), which
+/// [`describe_session`] reads and the broker's `describe` answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionDescription {
+    /// The session's directory: its server's hello's when one runs it, else its row's.
+    pub dir: String,
+    /// Whether a server runs the session; `false` for a saved session.
+    pub running: bool,
+    /// Whether its Neovim holds a modified buffer: `None` while Neovim gives no answer or when its
+    /// server speaks another protocol version, and `Some(false)` for a saved session.
+    pub unsaved: Option<bool>,
+    /// The program each of its terminals runs other than its shell; none for a saved session.
+    pub programs: Vec<String>,
+    /// The clients attached to it; none for a saved session.
+    pub clients: Vec<ClientInfo>,
+}
+
+/// Session `id` of `state_dir`, as `get-session` reports it: from its server's answer to a hello
+/// over an [`Unattached`] connection when one answers, asked [`Unattached::describe`] only when
+/// it speaks this build's [`PROTOCOL_VERSION`], else from its `session_state` row, else `None`.
+///
+/// # Errors
+///
+/// Those of [`Unattached::connect`], and its `describe`'s as [`RegistryError::Session`].
+pub fn describe_session(
+    state_dir: &Path,
+    id: SessionId,
+) -> Result<Option<SessionDescription>, RegistryError> {
+    let Some(mut unattached) = Unattached::connect(state_dir, id)? else {
+        let rows = SessionStore::open(state_dir).sessions();
+        let saved = rows.into_iter().find(|(saved, _)| *saved == id);
+        return Ok(saved.map(|(_, dir)| SessionDescription {
+            dir,
+            running: false,
+            unsaved: Some(false),
+            programs: Vec::new(),
+            clients: Vec::new(),
+        }));
+    };
+    let speaks_ours = unattached.hello().protocol == PROTOCOL_VERSION;
+    let unsaved = if speaks_ours {
+        unattached.describe()?
+    } else {
+        None
+    };
+    let hello = unattached.hello().clone();
+    Ok(Some(SessionDescription {
+        dir: hello.dir,
+        running: true,
+        unsaved,
+        programs: hello.programs,
+        clients: hello.clients,
+    }))
 }
 
 /// The protocol version of [`identify`]'s hello, which no server speaks, so the server answers

@@ -32,7 +32,7 @@ use crate::terminal::{
 };
 
 /// The protocol version this build speaks, which a hello carries.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

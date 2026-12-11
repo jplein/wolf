@@ -337,6 +337,7 @@ fn plain(path: Option<PathBuf>, session_id: Option<SessionId>) -> OpenRequest {
         path,
         wait: false,
         session_id,
+        ..OpenRequest::default()
     }
 }
 
@@ -702,6 +703,7 @@ fn wait_outcomes_set_the_exit_status() {
                 path: Some(case.work.join("f.md")),
                 wait: true,
                 session_id: None,
+                ..OpenRequest::default()
             },
             "wolf --wait f.md must send its absolute path with wait set."
         );
@@ -803,6 +805,7 @@ fn assert_waits_end(case: &Case, listener: &OpenListener, args: &[&str]) {
                 path: Some(case.work.join("f.md")),
                 wait: true,
                 session_id: None,
+                ..OpenRequest::default()
             },
             "{what} must send its absolute path with wait set."
         );
@@ -1201,9 +1204,9 @@ fn usage_errors_answer_usage_before_connecting() {
         &["open-file", "-o", "json"],
         &["open-file", "-o", "json", "--file"],
         &["new-tab", "-o", "json", "--session", u, "--dir", "proj"],
-        &["-o", "json", "-H", "host", "f.md"],
+        &["-o", "json", "-H", "host"],
         &["list-windows", "-o", "json", "-H", "host"],
-        &["open-file", "-o", "json", "-H", "host", "--file", "f.md"],
+        &["new-tab", "-o", "json", "-H", "host"],
         &["-o", "json", "--wait=yes", "f.md"],
         &["open-file", "-o", "json", "-ff.md"],
         &["get-session", "-o", "json"],
@@ -1388,6 +1391,7 @@ fn failures_carry_the_code_their_exit_status_follows() {
                 path: Some(case.work.join("f.md")),
                 wait: args.contains(&"--wait"),
                 session_id: None,
+                ..OpenRequest::default()
             },
             "{what} must send its absolute path, with wait set only for --wait."
         );
@@ -1890,7 +1894,8 @@ fn only_new_commands_start_the_wolf_gnome_beside_it() {
         taken.command,
         WindowCommand::NewWindow {
             session: None,
-            dir: None
+            dir: None,
+            machine: None,
         },
         "{what} must send new-window to the listener bound after the launch."
     );
@@ -1921,7 +1926,8 @@ fn new_close_and_focus_reach_the_front_end() {
         command,
         WindowCommand::NewWindow {
             session: None,
-            dir: None
+            dir: None,
+            machine: None,
         },
         "wolf {args:?}'s command"
     );
@@ -1946,7 +1952,8 @@ fn new_close_and_focus_reach_the_front_end() {
         WindowCommand::NewTab {
             window: Some(w),
             session: None,
-            dir: None
+            dir: None,
+            machine: None,
         },
         "wolf {args:?} must send new-tab naming its --window."
     );
@@ -2289,6 +2296,7 @@ fn new_tab_carries_its_dir_as_an_absolute_path() {
             window: None,
             session: None,
             dir: Some(case.work.join("sub")),
+            machine: None,
         },
         "wolf {args:?} run in {} must send new-tab with dir {}, absolute, and no session; a \
          relative dir means it was sent unresolved",

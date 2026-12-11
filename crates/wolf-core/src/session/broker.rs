@@ -17,7 +17,8 @@ use crate::session::registry::{self, Opened};
 use crate::session::remote::READY;
 use crate::session::wire::{self, from_value, to_value};
 use crate::session::Unattached;
-use crate::session::{find_session, list_sessions, SessionError, SessionListing, SessionStore};
+use crate::session::{describe_session, find_session, list_sessions, SessionDescription};
+use crate::session::{SessionError, SessionListing, SessionStore};
 
 /// A request a client sends the broker.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +48,11 @@ pub enum BrokerRequest {
         session: SessionId,
         /// Whether to end it whatever it holds.
         force: bool,
+    },
+    /// `describe`: `session`, as [`describe_session`] describes it.
+    Describe {
+        /// The session.
+        session: SessionId,
     },
     /// `ensure`: starts `session`'s server in `dir` under its ID when none runs it, as
     /// [`registry::ensure`] does.
@@ -81,6 +87,9 @@ pub enum BrokerReply {
         /// The path, canonical, when it names a directory.
         dir: Option<String>,
     },
+    /// `described`, the answer to `describe`: `None` when no server runs the session and no row
+    /// saves it.
+    Described(Option<SessionDescription>),
     /// `ensured`, the answer to `ensure`.
     Ensured {
         /// Whether the broker started the session's server.
@@ -116,6 +125,12 @@ struct OpenDirBody {
 struct SessionBody {
     session: SessionId,
     force: bool,
+}
+
+/// The body of `describe`.
+#[derive(Serialize, Deserialize)]
+struct DescribeBody {
+    session: SessionId,
 }
 
 /// The body of `check_dir`.
@@ -176,6 +191,9 @@ impl BrokerRequest {
                     force: *force,
                 })?,
             ),
+            Self::Describe { session } => {
+                ("describe", to_value(&DescribeBody { session: *session })?)
+            }
             Self::Ensure { session, dir } => (
                 "ensure",
                 to_value(&EnsureBody {
@@ -213,6 +231,10 @@ impl BrokerRequest {
                 let SessionBody { session, force } = from_value(body)?;
                 Self::Restart { session, force }
             }
+            "describe" => {
+                let DescribeBody { session } = from_value(body)?;
+                Self::Describe { session }
+            }
             "ensure" => {
                 let EnsureBody { session, dir } = from_value(body)?;
                 Self::Ensure { session, dir }
@@ -248,6 +270,7 @@ impl BrokerReply {
                 "checked_dir",
                 to_value(&CheckedDirBody { dir: dir.clone() })?,
             ),
+            Self::Described(description) => ("described", to_value(description)?),
             Self::Ensured { started } => ("ensured", to_value(&EnsuredBody { started: *started })?),
             Self::Failed { message } => (
                 "failed",
@@ -282,6 +305,7 @@ impl BrokerReply {
                 let CheckedDirBody { dir } = from_value(body)?;
                 Self::CheckedDir { dir }
             }
+            "described" => Self::Described(from_value(body)?),
             "ensured" => {
                 let EnsuredBody { started } = from_value(body)?;
                 Self::Ensured { started }
@@ -360,6 +384,10 @@ fn answer(request: BrokerRequest, state_dir: &Path, wolf: &Path) -> BrokerReply 
                 Err(e) => failed(e),
             }
         }
+        BrokerRequest::Describe { session } => match describe_session(state_dir, session) {
+            Ok(description) => BrokerReply::Described(description),
+            Err(e) => failed(e),
+        },
         BrokerRequest::Ensure { session, dir } => {
             match registry::ensure(state_dir, wolf, session, Path::new(&dir)) {
                 Ok(started) => BrokerReply::Ensured { started },

@@ -77,7 +77,7 @@ use wolf_core::app_state as app;
 use wolf_core::session::protocol::EndReply;
 use wolf_core::session::registry::{self, RegistryError};
 use wolf_core::session::remote::{Remote, RemoteError, Remotes};
-use wolf_core::session::{list_sessions, SessionListing};
+use wolf_core::session::{find_session, list_sessions, SessionListing};
 use wolf_core::{
     project_directory, AppStateStore, BufInfo, ClientOptions, Command, CommandMru, CoreApi,
     CoreConfig, FileSearch, GridFrame, HighlightTable, OpenListener, OpenRequest, OpenTarget,
@@ -222,7 +222,8 @@ mod ffi {
     extern "Rust" {
         type FfiRemoteAnswer;
 
-        // The directory, canonical on the machine; "" unless opened.
+        // The directory, canonical on the machine: the folder opened, or the listed session's; ""
+        // for neither.
         fn dir(&self) -> String;
         // The session, "" when none was opened or started.
         fn session(&self) -> String;
@@ -253,6 +254,9 @@ mod ffi {
         fn wolf_ffi_session_ensure(wolf: String, session: String, dir: String) -> FfiSessionTarget;
         // Whether a server answers on session `session`'s socket.
         fn wolf_ffi_session_running(session: String) -> bool;
+        // Session `session`: running, else saved; None for neither or an ID that does not parse.
+        // Identifies its server, so call it off the main thread when it may be wedged.
+        fn wolf_ffi_find_session(session: String) -> Option<FfiSessionListing>;
         // The running sessions, then the saved ones; identifies each server, so call it off the
         // main thread.
         fn wolf_ffi_list_sessions() -> Vec<FfiSessionListing>;
@@ -1118,6 +1122,9 @@ mod ffi {
         // Makes tab `tab_id` name `session`, a session server's, whose row and project state the
         // store then never writes.
         fn wolf_ffi_app_state_serve_tab(tab_id: String, session: String);
+        // Whether `session` runs inside the app: a folder tab of the shared store holds it, and no
+        // session server serves that tab.
+        fn wolf_ffi_app_state_runs_inside(session: String) -> bool;
     }
 
     extern "Rust" {
@@ -1141,6 +1148,9 @@ mod ffi {
         fn command_session(&self) -> String;
         // The directory a new-window or new-tab opens, absolute; "" when it names none.
         fn command_dir(&self) -> String;
+        // The machine an open request's path, or a new-window's or new-tab's session or directory,
+        // is on; "" for this machine.
+        fn machine(&self) -> String;
         // Whether focus-tab focuses its window; true for every other item.
         fn focus_window(&self) -> bool;
         // Answers the command `done` with the window, tab and attached session it acted on, ""
@@ -1844,8 +1854,7 @@ pub fn wolf_ffi_open_item(path: String) -> FfiOpenItem {
     guarded(None, FfiOpenItem::activate(), || {
         let request = OpenRequest {
             path: (!path.is_empty()).then(|| PathBuf::from(path)),
-            wait: false,
-            session_id: None,
+            ..OpenRequest::default()
         };
         FfiOpenItem::of(&request, None)
     })
@@ -1856,6 +1865,9 @@ pub fn wolf_ffi_open_item(path: String) -> FfiOpenItem {
 pub struct FfiOpenItem {
     target: OpenTarget,
     session_id: Option<SessionId>,
+    /// The machine of the request's path or the command's session or directory, `None` for
+    /// this one.
+    machine: Option<String>,
     /// Taken by [`WolfCoreHandle::wait_on`]; ends with `1` when the item drops holding it.
     wait: RefCell<Option<OpenWait>>,
     /// The window command, `None` for an open request, whose target is then its own.
@@ -2365,6 +2377,16 @@ pub fn wolf_ffi_app_state_serve_tab(tab_id: String, session: String) {
         if let (Some((id, session)), Some(store)) = (ids, shared_app_state()) {
             store.serve_tab(id, session);
         }
+    })
+}
+
+/// Whether `session` runs inside the app, through [`AppStateStore::runs_inside`] on the shared
+/// store. `false` for an ID that does not parse and with no store.
+#[must_use]
+pub fn wolf_ffi_app_state_runs_inside(session: String) -> bool {
+    guarded(None, false, || {
+        let store = SessionId::parse(&session).zip(shared_app_state());
+        store.is_some_and(|(session, store)| store.runs_inside(session))
     })
 }
 
@@ -2948,6 +2970,18 @@ pub fn wolf_ffi_session_ensure(wolf: String, session: String, dir: String) -> Ff
     })
 }
 
+/// Session `session` under the state directory, through [`wolf_core::session::find_session`]:
+/// running when its server answers, else saved when a row holds it. `None` for neither, for an
+/// ID that does not parse and with no state directory. Needs no core.
+#[must_use]
+pub fn wolf_ffi_find_session(session: String) -> Option<FfiSessionListing> {
+    guarded(None, None, || {
+        let id = SessionId::parse(&session)?;
+        let listing = find_session(&wolf_core::state_dir()?, id)?;
+        Some(FfiSessionListing { listing })
+    })
+}
+
 /// Whether a server answers on session `session`'s socket, through [`registry::running`].
 /// `false` for an ID that does not parse. Needs no core.
 #[must_use]
@@ -3074,21 +3108,25 @@ pub fn wolf_ffi_remote_ensure(machine: String, session: String, dir: String) -> 
 }
 
 /// Whether a server runs session `session` on `machine`, through its broker's listing, in
-/// [`FfiRemoteAnswer::running`]. Waits on `ssh` and the broker, and needs no core, so call it
-/// off the main thread once a window shows.
+/// [`FfiRemoteAnswer::running`], with the listed session's directory in
+/// [`FfiRemoteAnswer::dir`], `""` when the machine lists no such session. Waits on `ssh` and the
+/// broker, and needs no core, so call it off the main thread once a window shows.
 #[must_use]
 pub fn wolf_ffi_remote_running(machine: String, session: String) -> FfiRemoteAnswer {
     guarded(None, FfiRemoteAnswer::panicked(), || {
         let id = SessionId::parse(&session);
         let answer = remote_of(&machine)
             .and_then(|remote| remote.list())
-            .map(|sessions| FfiRemoteAnswer {
-                session: id,
-                reached: true,
-                running: sessions
-                    .iter()
-                    .any(|listing| Some(listing.id) == id && listing.running),
-                ..FfiRemoteAnswer::default()
+            .map(|sessions| {
+                let listed = sessions.into_iter().find(|listing| Some(listing.id) == id);
+                let running = listed.as_ref().is_some_and(|row| row.running);
+                FfiRemoteAnswer {
+                    dir: listed.map(|row| row.dir).unwrap_or_default(),
+                    session: id,
+                    reached: true,
+                    running,
+                    ..FfiRemoteAnswer::default()
+                }
             });
         FfiRemoteAnswer::of_result("asking for a remote session", answer)
     })

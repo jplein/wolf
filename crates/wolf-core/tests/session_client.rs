@@ -360,6 +360,7 @@ fn a_wait_handed_to_the_client_ends_when_its_buffer_closes() {
             path: Some(file.clone()),
             wait: true,
             session_id: None,
+            ..OpenRequest::default()
         })
         .expect("sending the waiting request failed");
     let taken = command.read_reply();

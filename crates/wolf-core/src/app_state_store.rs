@@ -413,6 +413,20 @@ impl AppStateStore {
         self.inner.cell.lock().sessions.get(&id).copied()
     }
 
+    /// Whether `session` runs inside the application: a folder tab the windows last submitted
+    /// name holds it, and no session server serves that tab ([`serve_tab`](Self::serve_tab)). Such
+    /// a session lists as saved, and its server takes no other tab.
+    #[must_use]
+    pub fn runs_inside(&self, session: SessionId) -> bool {
+        let cell = self.inner.cell.lock();
+        cell.sessions.keys().any(|&id| {
+            let folder = cell.folder_session(id) == Some(session);
+            let named = cell.names(id);
+            let served = cell.served.contains(&id);
+            folder && named && !served
+        })
+    }
+
     /// The session tab `id` names, as [`tab_session`](Self::tab_session) reads it, minting and
     /// recording one when it has none: the ID a tab whose server runs inside its application gives
     /// its terminals (`specs/cli-and-file-open.md#wolf_session_id`).

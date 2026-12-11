@@ -1,8 +1,9 @@
 //! Headless tests of the open channel of `specs/cli-and-file-open.md` §2 over real Unix-domain
 //! sockets: `open_socket_path` and its 103-byte limit, `OpenListener` answering a request by its
 //! command, taking, refusing and queueing requests and waking the front-end, a wait's `OpenWait`
-//! and the replies it ends with, the activation token a request carries, its socket's lifecycle,
-//! the line `OpenClient` sends, and its connect and connect-or-launch.
+//! and the replies it ends with, the activation token a request carries, a request or command
+//! naming another machine, its socket's lifecycle, the line `OpenClient` sends, and its connect
+//! and connect-or-launch.
 //!
 //! The window queries are answered from an attached `AppStateStore` to which the tests submit
 //! windows of core tabs and post no tab, so only the submitted windows can answer. The window
@@ -42,8 +43,8 @@ use std::time::{Duration, Instant};
 use wolf_core::app_state::{Frame, OpenTab, OpenWindow, TabEntry, WindowEntry};
 use wolf_core::{
     open_socket_path, AppStateStore, ErrorCode, OpenChannelError, OpenClient, OpenListener,
-    OpenReply, OpenRequest, Queued, SessionId, TabId, TabRow, TakenRequest, WakeFn, WindowCommand,
-    WindowId, WindowQuery, WindowRow, OPEN_SOCKET_NAME,
+    OpenReply, OpenRequest, OpenTarget, Queued, SessionId, TabId, TabRow, TakenRequest, WakeFn,
+    WindowCommand, WindowId, WindowQuery, WindowRow, OPEN_SOCKET_NAME,
 };
 
 /// How long a test waits for a reply before failing rather than hanging.
@@ -118,6 +119,7 @@ fn request(path: &str) -> OpenRequest {
         path: Some(PathBuf::from(path)),
         wait: false,
         session_id: Some(SessionId::random()),
+        ..OpenRequest::default()
     }
 }
 
@@ -428,6 +430,7 @@ fn a_wait_without_a_file_is_refused_and_not_queued() {
                 path: Some(directory.clone()),
                 wait: true,
                 session_id: None,
+                ..OpenRequest::default()
             },
         ),
         (
@@ -436,6 +439,7 @@ fn a_wait_without_a_file_is_refused_and_not_queued() {
                 path: None,
                 wait: true,
                 session_id: None,
+                ..OpenRequest::default()
             },
         ),
     ];
@@ -507,6 +511,7 @@ fn a_malformed_request_is_refused() {
             path: Some(PathBuf::from("/abs/raw.md")),
             wait: false,
             session_id: None,
+            ..OpenRequest::default()
         }],
         "a raw line with only a path must queue that path with no wait and no session ID."
     );
@@ -550,6 +555,7 @@ fn a_request_names_its_command() {
             path: Some(PathBuf::from("/abs/a.md")),
             wait: false,
             session_id: None,
+            ..OpenRequest::default()
         }],
         "an open-file request with only a path must queue that path with no wait and no session \
          ID; empty means the listener took it without queueing it."
@@ -1362,6 +1368,7 @@ fn window_commands_are_not_implemented_unless_taken() {
             WindowCommand::NewWindow {
                 session: None,
                 dir: None,
+                machine: None,
             },
             "new-window",
         ),
@@ -1397,6 +1404,7 @@ fn a_taken_command_joins_the_open_requests_in_order() {
         window: Some(w1),
         session: None,
         dir: None,
+        machine: None,
     };
     let (mut client, reply) = send_command(&state, &command);
     assert_taken(
@@ -1504,6 +1512,7 @@ fn drain_taken_answers_a_command_it_drops() {
         &WindowCommand::NewWindow {
             session: None,
             dir: None,
+            machine: None,
         },
     );
     assert_taken(&reply, "a new-window command");
@@ -1680,6 +1689,7 @@ fn done_carries_the_attached_session() {
         window: None,
         session: None,
         dir: Some(PathBuf::from("/abs/project")),
+        machine: None,
     };
     let (mut client, reply) = send_command(&state, &command);
     assert_taken(&reply, "a new-tab --dir command");
@@ -1712,6 +1722,7 @@ fn window_commands_carry_session_and_dir() {
             WindowCommand::NewWindow {
                 session: None,
                 dir: None,
+                machine: None,
             },
             None,
             None,
@@ -1720,6 +1731,7 @@ fn window_commands_carry_session_and_dir() {
             WindowCommand::NewWindow {
                 session: Some(s),
                 dir: None,
+                machine: None,
             },
             Some(s),
             None,
@@ -1728,6 +1740,7 @@ fn window_commands_carry_session_and_dir() {
             WindowCommand::NewWindow {
                 session: None,
                 dir: Some(dir.clone()),
+                machine: None,
             },
             None,
             Some(dir.as_path()),
@@ -1737,6 +1750,7 @@ fn window_commands_carry_session_and_dir() {
                 window: Some(w),
                 session: Some(s),
                 dir: None,
+                machine: None,
             },
             Some(s),
             None,
@@ -1746,6 +1760,7 @@ fn window_commands_carry_session_and_dir() {
                 window: None,
                 session: None,
                 dir: Some(dir.clone()),
+                machine: None,
             },
             None,
             Some(dir.as_path()),
@@ -1773,4 +1788,114 @@ fn window_commands_carry_session_and_dir() {
             "{command:?} must come back from its request line {line} as it was"
         );
     }
+}
+
+/// OC1. An open request naming a machine drains with its path as sent, a `Directory` when it
+/// says so and a `File` otherwise, since this machine cannot read that disk; one naming a machine
+/// and no path, or an empty machine, is a bad request and is not queued.
+#[test]
+fn an_open_request_naming_a_machine_keeps_its_path_and_kind() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    let socket = listener.socket_path().to_owned();
+    let directory = "/wolf-oc-nowhere/d";
+    let file = "/wolf-oc-nowhere/x/a.md";
+    let rows = [
+        (
+            format!(
+                "{{\"command\":\"open-file\",\"path\":\"{directory}\",\"machine\":\"m\",\
+                 \"directory\":true}}\n"
+            ),
+            OpenTarget::Directory(PathBuf::from(directory)),
+        ),
+        (
+            format!(
+                "{{\"command\":\"open-file\",\"path\":\"{file}\",\"machine\":\"m\",\
+                 \"directory\":false}}\n"
+            ),
+            OpenTarget::File(PathBuf::from(file)),
+        ),
+    ];
+    for (line, expected) in rows {
+        assert_taken(&raw_round_trip(&socket, &line), &line);
+        let targets: Vec<OpenTarget> = listener
+            .drain_requests()
+            .iter()
+            .map(OpenRequest::target)
+            .collect();
+        assert_eq!(
+            targets,
+            vec![expected.clone()],
+            "{line:?} must drain as one request whose target is {expected:?}; a File for the \
+             directory means its `directory` was not read, and no target that the request was \
+             not queued"
+        );
+    }
+
+    let refused = [
+        (
+            "a request naming a machine and no path",
+            "{\"command\":\"open-file\",\"machine\":\"m\"}\n".to_owned(),
+        ),
+        (
+            "a request naming an empty machine",
+            format!("{{\"command\":\"open-file\",\"path\":\"{file}\",\"machine\":\"\"}}\n"),
+        ),
+    ];
+    for (what, line) in refused {
+        assert_refused(&raw_round_trip(&socket, &line), what);
+        thread::sleep(ABSENCE_SETTLE);
+        assert_eq!(
+            listener.drain_requests(),
+            Vec::new(),
+            "{what} must not be queued; a queued request means it was taken anyway."
+        );
+    }
+}
+
+/// OC2. A `new-tab` naming a machine and neither a session nor a dir, or naming an empty machine,
+/// is a bad request and is not queued; one naming a machine and an absolute dir is queued, its
+/// `machine()` that machine.
+#[test]
+fn a_new_command_naming_a_machine_names_what_it_attaches() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    listener.take_window_commands();
+    let socket = listener.socket_path().to_owned();
+    let refused = [
+        (
+            "a new-tab naming machine m and neither a session nor a dir",
+            "{\"command\":\"new-tab\",\"machine\":\"m\"}\n",
+        ),
+        (
+            "a new-tab naming an empty machine and an absolute dir",
+            "{\"command\":\"new-tab\",\"machine\":\"\",\"dir\":\"/wolf-oc-nowhere/p\"}\n",
+        ),
+    ];
+    for (what, line) in refused {
+        assert_refused(&raw_round_trip(&socket, line), what);
+        thread::sleep(ABSENCE_SETTLE);
+        let queued = listener.drain_queued();
+        assert!(
+            queued.is_empty(),
+            "{what} must not be queued; the drain holds {queued:?}."
+        );
+    }
+
+    let line = "{\"command\":\"new-tab\",\"machine\":\"m\",\"dir\":\"/wolf-oc-nowhere/p\"}\n";
+    assert_taken(
+        &raw_round_trip(&socket, line),
+        "a new-tab naming machine m and an absolute dir",
+    );
+    let taken = match drain_queued(&listener, 1, "the new-tab naming machine m").pop() {
+        Some(Queued::Command(taken)) => taken,
+        other => panic!("the queue must hold the new-tab command; it holds {other:?}."),
+    };
+    assert_eq!(
+        taken.command.machine(),
+        Some("m"),
+        "a new-tab naming machine m must drain with machine() Some(\"m\"); None means the field \
+         was dropped, so the front-end would open the dir on this machine. It drained as {:?}",
+        taken.command
+    );
 }

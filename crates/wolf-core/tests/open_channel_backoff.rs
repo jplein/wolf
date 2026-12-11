@@ -242,6 +242,7 @@ fn a_full_descriptor_table_does_not_spin_the_open_listener() {
         path: None,
         wait: false,
         session_id: Some(SessionId::random()),
+        ..OpenRequest::default()
     };
     let mut open_client = OpenClient::connect(Path::new(STATE_DIR)).unwrap_or_else(|e| {
         panic!(

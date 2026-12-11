@@ -115,13 +115,24 @@ pub struct OpenRequest {
     pub wait: bool,
     /// The command's `WOLF_SESSION_ID`, when set and well-formed.
     pub session_id: Option<SessionId>,
+    /// The machine `--host` names, by the name given to `ssh`, whose path `path` is; `None` for
+    /// this machine's.
+    pub machine: Option<String>,
+    /// Whether `path` names a directory on `machine`, which that machine's broker told `wolf`;
+    /// read only with a `machine`.
+    pub directory: bool,
 }
 
 impl OpenRequest {
-    /// What the request's path names, decided on the app's side.
+    /// What the request's path names: decided on the app's side for a path of this machine, and
+    /// by [`directory`](Self::directory) for one of another machine, kept as given.
     #[must_use]
     pub fn target(&self) -> OpenTarget {
-        OpenTarget::of(self.path.as_deref())
+        match (&self.machine, &self.path) {
+            (Some(_), Some(path)) if self.directory => OpenTarget::Directory(path.clone()),
+            (Some(_), Some(path)) => OpenTarget::File(path.clone()),
+            _ => OpenTarget::of(self.path.as_deref()),
+        }
     }
 }
 
@@ -131,7 +142,8 @@ impl OpenRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ErrorCode {
-    /// The command line breaks the grammar, or gives `--host`. The command's own.
+    /// The command line breaks the grammar, or gives `--host` to a command that refuses it. The
+    /// command's own.
     Usage,
     /// The request's `command` is not carried out.
     NotImplemented,
@@ -200,6 +212,9 @@ pub enum WindowCommand {
         /// The directory, absolute, to open the tab on as Open Folder does.
         #[serde(default)]
         dir: Option<PathBuf>,
+        /// The machine of `session` or `dir`, by the name given to `ssh`; `None` for this one.
+        #[serde(default)]
+        machine: Option<String>,
     },
     /// `new-tab`: a tab, empty unless `session` or `dir` names what it attaches.
     NewTab {
@@ -212,6 +227,9 @@ pub enum WindowCommand {
         /// The directory, absolute, to open the tab on as Open Folder does.
         #[serde(default)]
         dir: Option<PathBuf>,
+        /// The machine of `session` or `dir`, by the name given to `ssh`; `None` for this one.
+        #[serde(default)]
+        machine: Option<String>,
     },
     /// `close-window`.
     CloseWindow {
@@ -279,18 +297,34 @@ impl WindowCommand {
         }
     }
 
+    /// The machine a `new-window` or `new-tab` names its session or directory on; `None` for this
+    /// machine, and for any other command.
+    #[must_use]
+    pub fn machine(&self) -> Option<&str> {
+        match self {
+            WindowCommand::NewWindow { machine, .. } | WindowCommand::NewTab { machine, .. } => {
+                machine.as_deref()
+            }
+            _ => None,
+        }
+    }
+
     /// Checks what the listener checks of a command before it queues it.
     ///
     /// # Errors
     ///
     /// Why the command breaks the channel's rules, for its `bad-request` answer: it carries both
-    /// `session` and `dir`, or a `dir` that is not absolute.
+    /// `session` and `dir`, a `dir` that is not absolute, or a `machine` that is empty or names
+    /// neither.
     pub fn check(&self) -> Result<(), String> {
-        match (self.session(), self.dir()) {
-            (Some(_), Some(_)) => Err(format!("{} carries both a session and a dir", self.name())),
-            (None, Some(dir)) if !dir.is_absolute() => {
-                Err(format!("{}'s dir is not absolute", self.name()))
+        let name = self.name();
+        match (self.session(), self.dir(), self.machine()) {
+            (_, _, Some("")) => Err(format!("{name}'s machine is empty")),
+            (Some(_), Some(_), _) => Err(format!("{name} carries both a session and a dir")),
+            (None, Some(dir), _) if !dir.is_absolute() => {
+                Err(format!("{name}'s dir is not absolute"))
             }
+            (None, None, Some(_)) => Err(format!("{name} names a machine but no session or dir")),
             _ => Ok(()),
         }
     }
@@ -1091,6 +1125,11 @@ fn read_request(stream: &UnixStream) -> Result<(Read, Option<String>), OpenReply
         .is_some_and(|path| !path.is_absolute())
     {
         return Err(bad("the request's path is not absolute".to_owned()));
+    }
+    match (request.machine.as_deref(), &request.path) {
+        (Some(""), _) => return Err(bad("the request's machine is empty".to_owned())),
+        (Some(_), None) => return Err(bad("the request names a machine but no path".to_owned())),
+        _ => {}
     }
     if request.wait && !matches!(request.target(), OpenTarget::File(_)) {
         return Err(bad("--wait needs a file".to_owned()));

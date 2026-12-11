@@ -1,13 +1,13 @@
 //! The pure, GTK-free routing of a path opened from outside Wolf
 //! (`specs/cli-and-file-open.md` §3, §4 and §5): which tab is current (`current_tab`), whether
-//! a request goes to Open Folder, to a named tab or to a file's project ([`route`]). These are its
-//! pure seams.
+//! a request goes to Open Folder, to a named tab or to a file's project ([`route`]), and where a
+//! path of another machine goes ([`remote_route`]). These are its pure seams.
 //!
 //! The coordinator gathers the live windows and acts on the answer; nothing here touches a
 //! widget, a Neovim or the store.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use wolf_core::OpenTarget;
 
@@ -94,6 +94,59 @@ pub fn route(
             }
         },
     }
+}
+
+/// What the coordinator does with a request whose path is of another machine, from `--host`.
+/// `current` is §4's current tab, `None` with no live window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteRoute {
+    /// Open Remote Folder on `directory` from `current`.
+    OpenFolder {
+        directory: PathBuf,
+        current: Option<TabRef>,
+    },
+    /// Open Remote Folder on `folder` from `current`, then open `file` in the tab that lands.
+    OpenFile {
+        file: PathBuf,
+        folder: PathBuf,
+        current: Option<TabRef>,
+    },
+}
+
+/// The route for a request whose path, `target`, is of `machine`, by the name given to `ssh`;
+/// `None` for an activate, which names no path. A file's folder is the nearest directory of a
+/// live tab of `machine` that contains it, else its own directory: no tab of another machine, or
+/// of this one, counts, and no repository is looked for, since that disk is not this machine's.
+#[must_use]
+pub fn remote_route(
+    target: &OpenTarget,
+    machine: &str,
+    windows: &[LiveWindow],
+    stacking: &StackingOrder,
+) -> Option<RemoteRoute> {
+    let current = current_tab(windows, stacking);
+    let file = match target {
+        OpenTarget::Activate => return None,
+        OpenTarget::Directory(directory) => {
+            let directory = directory.clone();
+            return Some(RemoteRoute::OpenFolder { directory, current });
+        }
+        OpenTarget::File(file) => file,
+    };
+    let of_machine = windows.iter().flat_map(|window| {
+        let tabs = window.tabs.iter();
+        tabs.filter(|(tab, _)| window.machines.get(tab).is_some_and(|m| m == machine))
+    });
+    let open = of_machine.map(|(_, dir)| Path::new(dir.as_str()));
+    let containing = open.filter(|dir| !dir.as_os_str().is_empty() && file.starts_with(dir));
+    let nearest = containing.max_by_key(|dir| dir.components().count());
+    let own = file.parent().unwrap_or(file);
+    let folder = nearest.unwrap_or(own).to_path_buf();
+    Some(RemoteRoute::OpenFile {
+        file: file.clone(),
+        folder,
+        current,
+    })
 }
 
 /// The first tab `shows` holds of, by the stacking order of `windows` and each window's tab-bar

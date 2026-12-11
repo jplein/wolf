@@ -645,6 +645,15 @@ wolf_nvim_test(
     },
 )
 
+# Its cases run `wolf` against machines through a stand-in for `ssh`, and start servers there.
+wolf_nvim_test(
+    name = "session_host",
+    # Medium: each case starts servers of its own, and each `wolf` run a broker.
+    size = "medium",
+    data = [":wolf"],
+    env = {"WOLF_TEST_WOLF_BIN": "$(rootpath :wolf)"},
+)
+
 # Own binary: it sets the process-global `WOLF_START_TIMEOUT_MS`.
 wolf_nvim_test(name = "start_failure")
 

@@ -3,9 +3,10 @@
 //! shows names the current tab, or the tab a file opens in, the frontmost window's active tab
 //! when it is one of several and else the first by stacking and tab-bar order, and otherwise the
 //! current tab is the frontmost window's active tab and a file goes to its project, which no tab
-//! on another machine makes.
+//! on another machine makes. A path of another machine goes to Open Remote Folder on the nearest
+//! directory of that machine's tabs that contains it, else on its own directory.
 //!
-//! The R cases and RT4 are those of
+//! The R cases, RT4 and RF1 are those of
 //! `crates/wolf-macos/Tests/WolfKeyMapTests/FileOpenSeamTests.swift` that a pure seam can hold.
 //! Pure: no display and no Neovim. Window and tab ids equal no index, and every window list is
 //! passed out of stacking order, so only the stacking puts the current tab right. The
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 use wolf_core::{OpenTarget, SessionId};
 use wolf_gnome::coordinator::WindowId;
 use wolf_gnome::open_folder::LiveWindow;
-use wolf_gnome::open_request::{current_tab, route, Route, TabRef};
+use wolf_gnome::open_request::{current_tab, remote_route, route, RemoteRoute, Route, TabRef};
 use wolf_gnome::stacking::{StackingOrder, TabRecency};
 use wolf_gnome::tabs_ui::TabId;
 
@@ -396,5 +397,83 @@ fn a_tab_on_another_machine_is_no_project_for_a_file_from_outside() {
         "with tab 131 on devbox's {A}, the file's project must be /, its nearest existing \
          ancestor, as if no tab of this machine contained it; {A} means a tab on another machine \
          was taken for this machine's"
+    );
+}
+
+/// RF1. A path of machine `m1` routes as Open Remote Folder from the frontmost window's active
+/// tab: a file to the nearest directory of an `m1` tab that contains it, by whole components,
+/// else to its own directory, and a directory to itself. Tabs of `m2` and of this machine on a
+/// nearer directory do not count, and an activate names no route.
+#[test]
+fn a_path_of_another_machine_routes_to_its_nearest_open_folder() {
+    let mut back = live(
+        BACK,
+        &[(51, "/r/proj"), (52, "/r/proj/docs/sub")],
+        Some(51),
+        &[51],
+    );
+    back.machines.insert(TabId(51), "m1".to_owned());
+    back.machines.insert(TabId(52), "m2".to_owned());
+    let mut front = live(
+        FRONT,
+        &[
+            (61, "/r/proj/docs"),
+            (62, "/r/pro"),
+            (63, "/r/proj/docs/sub"),
+        ],
+        Some(62),
+        &[61, 63, 62],
+    );
+    front.machines.insert(TabId(61), "m1".to_owned());
+    front.machines.insert(TabId(62), "m1".to_owned());
+    let windows = [back, front];
+    let order = stacking(&[BACK, FRONT]);
+    let current = Some((FRONT, TabId(62)));
+    let route_of = |target: OpenTarget| remote_route(&target, "m1", &windows, &order);
+
+    let file_rows = [
+        (
+            "/r/proj/docs/sub/a.md",
+            "/r/proj/docs",
+            "m1's nearest folder containing it, past m1's /r/proj; /r/proj/docs/sub means a tab \
+             of m2 or of this machine counted, /r/proj that the farthest folder won",
+        ),
+        (
+            "/r/other/b.md",
+            "/r/other",
+            "its own directory, since no m1 tab contains it; the file itself means its directory \
+             was not taken",
+        ),
+        (
+            "/r/project/c.md",
+            "/r/project",
+            "its own directory; /r/proj or /r/pro means a folder was matched by a prefix of a \
+             component",
+        ),
+    ];
+    for (file, folder, why) in file_rows {
+        assert_eq!(
+            route_of(OpenTarget::File(PathBuf::from(file))),
+            Some(RemoteRoute::OpenFile {
+                file: PathBuf::from(file),
+                folder: PathBuf::from(folder),
+                current,
+            }),
+            "RF1: {file} on m1 must open in {folder}, {why}; current must be tab 62 of window 8"
+        );
+    }
+    assert_eq!(
+        route_of(OpenTarget::Directory(PathBuf::from("/r/x"))),
+        Some(RemoteRoute::OpenFolder {
+            directory: PathBuf::from("/r/x"),
+            current,
+        }),
+        "RF1: the directory /r/x on m1 must be Open Remote Folder from tab 62 of window 8, the \
+         frontmost window's selected tab; tab 51 means the first window in list order was taken"
+    );
+    assert_eq!(
+        route_of(OpenTarget::Activate),
+        None,
+        "RF1: an activate names no path of m1, so it has no remote route"
     );
 }

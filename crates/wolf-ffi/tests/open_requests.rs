@@ -3,7 +3,7 @@
 //! the drained `FfiOpenItem`s with each request resolved as `specs/cli-and-file-open.md` §1 and
 //! §3 say, the wake `wolf_ffi_set_open_wake` registers, and `wolf_ffi_open_item`, Finder's route.
 //! A window command the listener takes drains as an item naming its command and IDs, which
-//! answers the command.
+//! answers the command. Each item names the machine `--host` gave its request or command.
 //!
 //! ## Relative socket paths
 //!
@@ -201,6 +201,7 @@ fn request(path: Option<PathBuf>, session_id: Option<SessionId>) -> OpenRequest 
         path,
         wait: false,
         session_id,
+        ..OpenRequest::default()
     }
 }
 
@@ -459,6 +460,7 @@ fn a_wait_drains_holding_its_wait() {
             path: Some(file.clone()),
             wait: true,
             session_id: None,
+            ..OpenRequest::default()
         })
         .expect("send failed");
     assert_eq!(
@@ -529,6 +531,7 @@ fn a_window_command_drains_with_its_ids_and_is_answered() {
             window: Some(window),
             session: None,
             dir: None,
+            machine: None,
         },
     );
 
@@ -687,6 +690,7 @@ fn a_window_command_item_exposes_its_session_and_dir() {
             window: None,
             session: None,
             dir: Some(dir.clone()),
+            machine: None,
         },
     );
     let by_dir = drain_items(1);
@@ -723,6 +727,7 @@ fn answer_carries_the_session() {
         &WindowCommand::NewWindow {
             session: Some(session),
             dir: None,
+            machine: None,
         },
     );
     let items = drain_items(1);
@@ -744,4 +749,80 @@ fn answer_carries_the_session() {
         "answer({window}, {tab}, {session}) must reach the command as Done naming that session, \
          window and tab; session None means the answer drops the session"
     );
+}
+
+/// FH1: an item names the machine `--host` gave its request or command, `""` for none, and an
+/// open request of another machine keeps its path as sent with the kind the request says.
+#[test]
+fn an_item_names_its_machine() {
+    let _serial = serial();
+    let state = listen();
+    let path = "/wolf-fh-nowhere/d";
+    let dir = PathBuf::from("/wolf-fh-nowhere/p");
+    let open_line = |directory: bool| {
+        format!(
+            "{{\"command\":\"open-file\",\"path\":\"{path}\",\"machine\":\"m\",\
+             \"directory\":{directory}}}"
+        )
+    };
+    send_raw(&state, &open_line(true));
+    let as_directory = drain_items(1);
+    send_raw(&state, &open_line(false));
+    let as_file = drain_items(1);
+    let command_client = send_command(
+        &state,
+        &WindowCommand::NewTab {
+            window: None,
+            session: None,
+            dir: Some(dir.clone()),
+            machine: Some("m".to_owned()),
+        },
+    );
+    let command = drain_items(1);
+    send(&state, &request(Some(project().join("notes.md")), None));
+    let local = drain_items(1);
+    wolf_ffi_open_stop();
+    assert_eq!(
+        (
+            as_directory.len(),
+            as_file.len(),
+            command.len(),
+            local.len()
+        ),
+        (1, 1, 1, 1),
+        "premise: each request and the command must drain as one item, as (directory, file, \
+         new-tab, local)"
+    );
+
+    let read = |item: &FfiOpenItem| (item.kind(), item.path(), item.machine(), item.session_id());
+    assert_eq!(
+        (read(&as_directory[0]), read(&as_file[0])),
+        (
+            (DIRECTORY, path.to_owned(), "m".to_owned(), String::new()),
+            (FILE, path.to_owned(), "m".to_owned(), String::new()),
+        ),
+        "open requests of {path} on machine m with directory true, then false, must drain as \
+         DIRECTORY {DIRECTORY} then FILE {FILE}, each with that path, machine m and no session, \
+         as (kind, path, machine, session_id); machine \"\" means the item drops the request's \
+         machine, so the front-end would open the path on this machine"
+    );
+    assert_eq!(
+        (
+            command[0].command(),
+            command[0].machine(),
+            command[0].command_dir()
+        ),
+        (NEW_TAB, "m".to_owned(), dir.display().to_string()),
+        "a new-tab naming machine m and {} must drain as NEW_TAB {NEW_TAB} with machine m and \
+         that dir, as (command, machine, command_dir); machine \"\" means the item drops the \
+         command's machine",
+        dir.display()
+    );
+    assert_eq!(
+        local[0].machine(),
+        "",
+        "an open request naming no machine must drain with machine \"\", this machine"
+    );
+    drop(command);
+    drop(command_client);
 }

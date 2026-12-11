@@ -207,14 +207,15 @@ Each remote command writes a line ending in `wolf-ready` on stdout before anythi
 
 `wolf internal-broker` answers what a client on the broker's machine finds in its state directory. After its ready line it sends `broker`, whose body holds `protocol`, its `PROTOCOL_VERSION`. That message is frozen, and a client of another version fails with `RemoteError::Version` and closes the channel. The broker then answers each request, which `Remote` sends through the method of its name, in turn until its stdin closes:
 
-| Request     | Body               | Answer                                                                                                                                   |
-| ----------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `list`      | nil                | `listed`: `sessions`, maps of `id`, `dir` and `running`, as `session::list_sessions` lists them                                          |
-| `open_dir`  | `dir`              | `opened_dir`: `session` and `fresh`, as `registry::open_dir` finds or starts the session                                                 |
-| `end`       | `session`, `force` | `ended`, as the session's server answers `end`; of a saved session, `ended` set once its row is deleted                                  |
-| `check_dir` | `path`             | `checked_dir`: `dir`, the path canonical when it names a directory, else nil                                                             |
-| `restart`   | `session`, `force` | `ended`, as `registry::restart` answers ([Versions](#versions))                                                                          |
-| `ensure`    | `session`, `dir`   | `ensured`: `started`, whether it started the session's server, as `registry::ensure` starts one under the session's ID when none runs it |
+| Request     | Body               | Answer                                                                                                                                                             |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list`      | nil                | `listed`: `sessions`, maps of `id`, `dir` and `running`, as `session::list_sessions` lists them                                                                    |
+| `open_dir`  | `dir`              | `opened_dir`: `session` and `fresh`, as `registry::open_dir` finds or starts the session                                                                           |
+| `end`       | `session`, `force` | `ended`, as the session's server answers `end`; of a saved session, `ended` set once its row is deleted                                                            |
+| `check_dir` | `path`             | `checked_dir`: `dir`, the path canonical when it names a directory, else nil                                                                                       |
+| `restart`   | `session`, `force` | `ended`, as `registry::restart` answers ([Versions](#versions))                                                                                                    |
+| `ensure`    | `session`, `dir`   | `ensured`: `started`, whether it started the session's server, as `registry::ensure` starts one under the session's ID when none runs it                           |
+| `describe`  | `session`          | `described`: nil when no server runs the session and no row saves it, else what `get-session` reports of it: `dir`, `running`, `unsaved`, `programs` and `clients` |
 
 A relative `dir` or `path` is relative to the remote account's home directory, where `sshd` starts the command, and `check_dir` takes a leading `~` for that directory. A request that fails, or that names no session, is answered `failed`, whose `message` says why.
 

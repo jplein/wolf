@@ -65,6 +65,12 @@ public enum RefusalSeam {
       ? "Session not opened for \(dir)" : "Session not opened for \(dir): \(error)"
   }
 
+  /// The refusal of a `new-window` or `new-tab` whose `--session` names `session`, which runs
+  /// inside the app and so shows in its own tab alone (`specs/wolf-command.md#3-commands`).
+  public static func sessionRunsInside(_ session: String) -> String {
+    "session \(session) runs inside Wolf, so only the tab it runs in shows it"
+  }
+
   /// Open Remote Folder failed for `path` on `machine`: `error` is why, as `ssh` or the
   /// machine's broker gave it.
   public static func remoteFolderNotOpened(machine: String, path: String, error: String)

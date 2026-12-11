@@ -16,6 +16,7 @@ impl FfiOpenItem {
         Self {
             target: OpenTarget::Activate,
             session_id: None,
+            machine: None,
             wait: RefCell::new(None),
             command: None,
             reply: RefCell::new(None),
@@ -26,6 +27,7 @@ impl FfiOpenItem {
         FfiOpenItem {
             target: request.target(),
             session_id: request.session_id,
+            machine: request.machine.clone(),
             wait: RefCell::new(wait),
             command: None,
             reply: RefCell::new(None),
@@ -35,6 +37,7 @@ impl FfiOpenItem {
     /// The item of a taken window command, which answers it.
     pub(crate) fn of_command(taken: TakenCommand) -> FfiOpenItem {
         FfiOpenItem {
+            machine: taken.command.machine().map(str::to_owned),
             command: Some(taken.command.clone()),
             reply: RefCell::new(Some(taken)),
             ..FfiOpenItem::activate()
@@ -149,6 +152,15 @@ impl FfiOpenItem {
                 .and_then(WindowCommand::dir)
                 .map(|dir| dir.to_string_lossy().into_owned())
                 .unwrap_or_default()
+        })
+    }
+
+    /// The machine the request's path, or the command's session or directory, is on, by the name
+    /// given to `ssh`; `""` for this machine.
+    #[must_use]
+    pub fn machine(&self) -> String {
+        guarded(None, String::new(), || {
+            self.machine.clone().unwrap_or_default()
         })
     }
 

@@ -6,8 +6,9 @@
 //! The registry calls that find or start a session, and the attach itself, block the GTK main
 //! thread: a running session costs a socket connect, and a cold start its server's start. A tab
 //! of another machine attaches through that machine's [`Remote`], whose relay attach and
-//! launch's `ensure` block it too; [`open_remote_folder`], [`remote_running`] and
-//! [`ensure_remote`] wait on `ssh`, so their callers run them off the main thread.
+//! launch's `ensure` block it too; [`open_remote_folder`], [`remote_running`],
+//! [`ensure_remote`] and [`find_remote_session`] wait on `ssh`, so their callers run them off the
+//! main thread.
 
 use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
@@ -339,4 +340,30 @@ pub fn ensure_remote(
         .and_then(|remote| remote.ensure(session, dir))
         .map(|_| ())
         .map_err(|err| err.to_string())
+}
+
+/// The directory of `session` on `machine`, as its broker lists it, starting a saved one there
+/// under its ID through the broker's `ensure`, for a `new-` command's `--host` and `--session`.
+/// `Ok(None)` when the broker lists no such session. Waits on `ssh` and the broker, so call it
+/// off the main thread.
+///
+/// # Errors
+///
+/// What `ssh` or the broker said.
+pub fn find_remote_session(
+    remotes: &Remotes,
+    machine: &str,
+    session: SessionId,
+) -> Result<Option<String>, String> {
+    let remote = remotes.get(machine).map_err(|err| err.to_string())?;
+    let listed = remote.list().map_err(|err| err.to_string())?;
+    let Some(listing) = listed.into_iter().find(|listing| listing.id == session) else {
+        return Ok(None);
+    };
+    if !listing.running {
+        remote
+            .ensure(session, &listing.dir)
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(Some(listing.dir))
 }

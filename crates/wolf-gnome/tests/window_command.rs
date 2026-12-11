@@ -20,6 +20,7 @@ fn new_tab(window: Option<WindowId>) -> WindowCommand {
         window,
         session: None,
         dir: None,
+        machine: None,
     }
 }
 
@@ -63,6 +64,7 @@ fn target_picks_what_each_command_acts_on() {
             WindowCommand::NewWindow {
                 session: None,
                 dir: None,
+                machine: None,
             },
             &windows,
             Some(wa),
@@ -218,6 +220,7 @@ fn new_window_and_new_tab_carry_their_attach() {
             WindowCommand::NewWindow {
                 session: None,
                 dir: Some(dir.clone()),
+                machine: None,
             },
             Attach::Dir(dir.clone()),
             Target::NewWindow(Attach::Dir(dir.clone())),
@@ -228,6 +231,7 @@ fn new_window_and_new_tab_carry_their_attach() {
                 window: None,
                 session: None,
                 dir: Some(dir.clone()),
+                machine: None,
             },
             Attach::Dir(dir.clone()),
             Target::NewTab(wa, Attach::Dir(dir.clone())),
@@ -237,6 +241,7 @@ fn new_window_and_new_tab_carry_their_attach() {
             WindowCommand::NewWindow {
                 session: Some(s),
                 dir: None,
+                machine: None,
             },
             Attach::Session(s),
             Target::NewWindow(Attach::Session(s)),
@@ -247,6 +252,7 @@ fn new_window_and_new_tab_carry_their_attach() {
                 window: Some(wa),
                 session: Some(s),
                 dir: None,
+                machine: None,
             },
             Attach::Session(s),
             Target::NewTab(wa, Attach::Session(s)),
@@ -258,6 +264,59 @@ fn new_window_and_new_tab_carry_their_attach() {
             (attached, expected),
             "SX19 row {row}: the command's (attach, target) is the left value and must be the \
              right; Attach::Empty means the flag is dropped, so the tab opens empty."
+        );
+    }
+}
+
+/// GW1: `attach` of a `new-` command naming a machine is that machine's session or directory,
+/// and one naming no machine stays this machine's.
+#[test]
+fn attach_names_the_machine_of_a_session_or_dir() {
+    let s = SessionId::random();
+    let dir = PathBuf::from("/wolf-window-command-test/remote");
+    let new_tab = |session: Option<SessionId>, dir: Option<PathBuf>, machine: Option<&str>| {
+        WindowCommand::NewTab {
+            window: None,
+            session,
+            dir,
+            machine: machine.map(str::to_owned),
+        }
+    };
+    let rows = [
+        (
+            "new-tab --host m --session",
+            new_tab(Some(s), None, Some("m")),
+            Attach::RemoteSession {
+                machine: "m".to_owned(),
+                session: s,
+            },
+        ),
+        (
+            "new-tab --host m --dir",
+            new_tab(None, Some(dir.clone()), Some("m")),
+            Attach::RemoteDir {
+                machine: "m".to_owned(),
+                dir: dir.clone(),
+            },
+        ),
+        (
+            "new-tab --session",
+            new_tab(Some(s), None, None),
+            Attach::Session(s),
+        ),
+        (
+            "new-tab --dir",
+            new_tab(None, Some(dir.clone()), None),
+            Attach::Dir(dir.clone()),
+        ),
+    ];
+    for (row, command, expected) in rows {
+        assert_eq!(
+            attach(&command),
+            expected,
+            "GW1 row {row}: the command's attach is the left value and must be the right; \
+             Session or Dir for a row naming m means the machine is dropped, so the tab attaches \
+             on this machine."
         );
     }
 }

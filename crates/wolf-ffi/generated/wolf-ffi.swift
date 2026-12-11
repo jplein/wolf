@@ -29,6 +29,9 @@ public func wolf_ffi_session_ensure<GenericIntoRustString: IntoRustString>(_ wol
 public func wolf_ffi_session_running<GenericIntoRustString: IntoRustString>(_ session: GenericIntoRustString) -> Bool {
     __swift_bridge__$wolf_ffi_session_running({ let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
 }
+public func wolf_ffi_find_session<GenericIntoRustString: IntoRustString>(_ session: GenericIntoRustString) -> Optional<FfiSessionListing> {
+    { let val = __swift_bridge__$wolf_ffi_find_session({ let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val != nil { return FfiSessionListing(ptr: val!) } else { return nil } }()
+}
 public func wolf_ffi_list_sessions() -> RustVec<FfiSessionListing> {
     RustVec(ptr: __swift_bridge__$wolf_ffi_list_sessions())
 }
@@ -112,6 +115,9 @@ public func wolf_ffi_app_state_tab_machine<GenericIntoRustString: IntoRustString
 }
 public func wolf_ffi_app_state_serve_tab<GenericIntoRustString: IntoRustString>(_ tab_id: GenericIntoRustString, _ session: GenericIntoRustString) {
     __swift_bridge__$wolf_ffi_app_state_serve_tab({ let rustString = tab_id.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+}
+public func wolf_ffi_app_state_runs_inside<GenericIntoRustString: IntoRustString>(_ session: GenericIntoRustString) -> Bool {
+    __swift_bridge__$wolf_ffi_app_state_runs_inside({ let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
 }
 public func wolf_ffi_open_listen<GenericIntoRustString: IntoRustString>(_ state_dir: GenericIntoRustString) -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_open_listen({ let rustString = state_dir.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
@@ -3635,6 +3641,10 @@ extension FfiOpenItemRef {
 
     public func command_dir() -> RustString {
         RustString(ptr: __swift_bridge__$FfiOpenItem$command_dir(ptr))
+    }
+
+    public func machine() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiOpenItem$machine(ptr))
     }
 
     public func focus_window() -> Bool {

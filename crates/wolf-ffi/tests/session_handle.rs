@@ -111,6 +111,9 @@ const REMOTE_DIR: &str = "/remote/project";
 /// The path F13 types, which its broker answers as [`REMOTE_DIR`].
 const TYPED_PATH: &str = "~/project";
 
+/// The directory F13's broker lists its saved session in, which differs from [`REMOTE_DIR`].
+const SAVED_DIR: &str = "/remote/saved";
+
 /// The machine F14's recorded hello names.
 const RECORDER: &str = "recorder";
 
@@ -778,10 +781,11 @@ fn broker_frames(replies: &[BrokerReply]) -> Vec<u8> {
     frames
 }
 
-/// F13. Open Remote Folder's and the reconnect's broker calls to a machine whose broker answers
-/// carry its answers through the bridge: the directory it checked rather than the typed path,
-/// the session it opened and whether it is fresh, whether its listing runs a session, and the
-/// session `ensure` started.
+/// F13 and FH2. Open Remote Folder's and the reconnect's broker calls to a machine whose broker
+/// answers carry its answers through the bridge: the directory it checked rather than the typed
+/// path, the session it opened and whether it is fresh, whether its listing runs a session and
+/// the directory it lists the session in, none for a session it does not list, and the session
+/// `ensure` started.
 #[test]
 fn a_machine_whose_broker_answers_is_answered_through_the_bridge() {
     if session_env().is_none() {
@@ -798,7 +802,7 @@ fn a_machine_whose_broker_answers_is_answered_through_the_bridge() {
             },
             SessionListing {
                 id: saved,
-                dir: REMOTE_DIR.to_owned(),
+                dir: SAVED_DIR.to_owned(),
                 running: false,
             },
         ],
@@ -814,6 +818,7 @@ fn a_machine_whose_broker_answers_is_answered_through_the_bridge() {
             session: running,
             fresh: true,
         }),
+        listed.clone(),
         listed.clone(),
         listed,
         BrokerReply::Ensured { started: false },
@@ -841,16 +846,31 @@ fn a_machine_whose_broker_answers_is_answered_through_the_bridge() {
          reached, error); \"\" is none"
     );
 
-    for (session, runs) in [(running, true), (saved, false)] {
+    for (session, runs, dir) in [(running, true, REMOTE_DIR), (saved, false, SAVED_DIR)] {
         let checked = wolf_ffi_remote_running(ANSWERING.to_owned(), session.to_string());
         assert_eq!(
-            (checked.running(), checked.reached(), checked.error()),
-            (runs, true, String::new()),
+            (
+                checked.running(),
+                checked.dir(),
+                checked.reached(),
+                checked.error()
+            ),
+            (runs, dir.to_owned(), true, String::new()),
             "wolf_ffi_remote_running of session {session}, which {ANSWERING}'s broker lists with \
-             running {runs}, must answer it so, reached with no error, as (running, reached, \
-             error)"
+             running {runs} in {dir}, must answer it so, reached with no error, as (running, dir, \
+             reached, error); dir \"\" means the listed directory is dropped, and another \
+             listed directory that another row's was taken"
         );
     }
+    let unlisted = SessionId::random();
+    let checked = wolf_ffi_remote_running(ANSWERING.to_owned(), unlisted.to_string());
+    assert_eq!(
+        (checked.running(), checked.dir(), checked.reached()),
+        (false, String::new(), true),
+        "wolf_ffi_remote_running of session {unlisted}, which {ANSWERING}'s broker does not list, \
+         must answer not running with dir \"\", reached, as (running, dir, reached); a dir \
+         means another row's was taken"
+    );
 
     let ensured = wolf_ffi_remote_ensure(
         ANSWERING.to_owned(),

@@ -32,7 +32,8 @@ impl FfiRemoteAnswer {
         }
     }
 
-    /// The directory, canonical on the machine; `""` unless a folder was opened.
+    /// The directory, canonical on the machine: the folder opened, or the session
+    /// [`wolf_ffi_remote_running`](crate::wolf_ffi_remote_running) found listed; `""` for neither.
     #[must_use]
     pub fn dir(&self) -> String {
         guarded(None, String::new(), || self.dir.clone())

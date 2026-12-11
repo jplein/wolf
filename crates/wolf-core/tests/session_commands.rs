@@ -4,8 +4,8 @@
 //! from real session servers and the saved state, with no application; `delete-session` refusing
 //! on an attached tab, an unsaved buffer and a running program, and `--force` ending the session;
 //! `wolf FILE` and `wolf --wait FILE` run with a session's `WOLF_SESSION_ID` reaching that
-//! session's server and not the application; and `new-tab --session` starting a saved session
-//! before it sends the command.
+//! session's server and not the application; and `new-tab --session` of a saved session sending
+//! the command without starting the session, which the front-end starts.
 //!
 //! Every case enters the base its binary entered once ([`enter_server_base`]) and works under a
 //! state dir of its own, relative to it. Each `wolf` is a copy of the built binary in the base
@@ -1017,10 +1017,11 @@ fn cq_through_the_server_ends_the_wait_with_1() {
     server.end();
 }
 
-/// SX14a. `new-tab --session S` of a saved session no server runs starts it first, then sends
-/// `new-tab` naming it, and prints the session the front-end attached.
+/// SX14a. `new-tab --session S` of a saved session no server runs sends `new-tab` naming it
+/// without starting it, since the front-end starts it, and prints the session the front-end
+/// attached.
 #[test]
-fn new_tab_with_a_saved_session_starts_it_first() {
+fn new_tab_with_a_saved_session_sends_it_unstarted() {
     enter_server_base();
     let state = server_state_dir();
     let mut ends = EndsSessions::new(&state);
@@ -1066,9 +1067,9 @@ fn new_tab_with_a_saved_session_starts_it_first() {
         "{what} must send new-tab naming session {session}; it sent {command:?}"
     );
     assert!(
-        running,
-        "{what} must start session {session} before it sends the command; no server ran it when \
-         the command was drained"
+        !running,
+        "{what} must send the command without starting session {session}, which the front-end \
+         starts; a server ran it when the command was drained"
     );
     assert_json(
         &out,

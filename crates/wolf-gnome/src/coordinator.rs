@@ -91,7 +91,7 @@ use crate::actions;
 use crate::app;
 use crate::command_action::{ui_action_for, UiAction};
 use crate::open_folder::{self, Step};
-use crate::open_request::{self, Route, TabRef};
+use crate::open_request::{self, RemoteRoute, Route, TabRef};
 use crate::ready_seam::{self, Blocker, ReadyStep, WindowReadiness};
 use crate::refusal;
 use crate::remote_ui::{self, RemoteFolder};
@@ -299,13 +299,29 @@ pub fn next_free_id(next: WindowId, live: &[WindowId]) -> WindowId {
 
 /// The refusal of a `new-window` or `new-tab` whose tab attaching `attach` did not open:
 /// `empty` for an empty tab, else [`session_ui::session_not_opened`] of the session's ID or the
-/// directory.
-fn not_opened(attach: &Attach, empty: &str) -> String {
-    match attach {
-        Attach::Empty => empty.to_owned(),
-        Attach::Session(id) => session_ui::session_not_opened(&id.to_string(), ""),
-        Attach::Dir(dir) => session_ui::session_not_opened(&dir.to_string_lossy(), ""),
-    }
+/// directory, located on its machine, with `error`, `""` for none.
+fn not_opened(attach: &Attach, empty: &str, error: &str) -> String {
+    let named = match attach {
+        Attach::Empty => return empty.to_owned(),
+        Attach::Session(id) => id.to_string(),
+        Attach::Dir(dir) => dir.to_string_lossy().into_owned(),
+        Attach::RemoteSession { machine, session } => {
+            title::located(&session.to_string(), Some(machine))
+        }
+        Attach::RemoteDir { machine, dir } => title::located(&dir.to_string_lossy(), Some(machine)),
+    };
+    session_ui::session_not_opened(&named, error)
+}
+
+/// A file a request of another machine opens once Open Remote Folder lands its folder, with
+/// the request's wait and activation token ([`Coordinator::open_remote_folder`]).
+pub struct RemoteFile {
+    /// The file, a path of that machine.
+    pub file: PathBuf,
+    /// The request's `wolf --wait`, if any.
+    pub wait: Option<OpenWait>,
+    /// The request's activation token.
+    pub token: Option<String>,
 }
 
 /// Writes this process's pid to `path` through `<path>.tmp` and a rename, so a
@@ -819,7 +835,9 @@ impl Coordinator {
     /// Routes `taken`'s request through [`open_request::route`] over the live windows, the session
     /// each tab's terminals carry and the stacking order, and acts on the route. A wait travels
     /// with its file to the tab that opens it, and is dropped, ending with `1`, when none does.
-    /// Each raise passes on the request's activation token.
+    /// Each raise passes on the request's activation token. A request naming another machine
+    /// routes through [`open_request::remote_route`] and lands as Open Remote Folder does
+    /// ([`Coordinator::open_remote_folder`]).
     fn handle_open_request(&self, app: &gtk::Application, taken: TakenRequest) {
         let TakenRequest {
             request,
@@ -830,6 +848,40 @@ impl Coordinator {
         let target = request.target();
         let handles = self.handles();
         let windows: Vec<_> = handles.iter().map(WindowHandle::live_window).collect();
+        if let Some(machine) = request.machine {
+            let route = {
+                let stacking = self.inner.stacking.borrow();
+                open_request::remote_route(&target, &machine, &windows, &stacking)
+            };
+            let path = |path: PathBuf| path.to_string_lossy().into_owned();
+            match route {
+                None => {}
+                Some(RemoteRoute::OpenFolder { directory, current }) => {
+                    let folder = RemoteFolder {
+                        machine,
+                        path: path(directory),
+                    };
+                    self.open_remote_folder(app, current, folder, None);
+                }
+                Some(RemoteRoute::OpenFile {
+                    file,
+                    folder,
+                    current,
+                }) => {
+                    let folder = RemoteFolder {
+                        machine,
+                        path: path(folder),
+                    };
+                    let file = RemoteFile {
+                        file,
+                        wait,
+                        token: activation_token,
+                    };
+                    self.open_remote_folder(app, current, folder, Some(file));
+                }
+            }
+            return;
+        }
         let sessions: HashMap<TabRef, wolf_core::SessionId> = handles
             .iter()
             .flat_map(|handle| {
@@ -898,7 +950,8 @@ impl Coordinator {
     /// Tab, Close Window, Close Tab and a tab's selection do, and answers it once the windows it
     /// changed are submitted. A new tab with `--session` attaches as the session picker does,
     /// and one with `--dir` opens as Open Folder's steps 2 and 3 do; neither focuses a tab
-    /// already on the session. Each raise passes on the command's activation token.
+    /// already on the session. One naming another machine goes to
+    /// [`Coordinator::carry_out_remote`]. Each raise passes on the command's activation token.
     fn carry_out(&self, app: &gtk::Application, taken: TakenCommand) {
         let token = taken.activation_token.clone();
         let token = token.as_deref();
@@ -910,10 +963,17 @@ impl Coordinator {
         let frontmost = self.stacked().first().map(WindowHandle::wolf_window_id);
         match window_command::target(&taken.command, &windows, frontmost) {
             Target::NotFound(message) => taken.fail(ErrorCode::NotFound, message),
+            Target::NewWindow(
+                attach @ (Attach::RemoteSession { .. } | Attach::RemoteDir { .. }),
+            ) => self.carry_out_remote(app, taken, None, attach),
+            Target::NewTab(
+                window,
+                attach @ (Attach::RemoteSession { .. } | Attach::RemoteDir { .. }),
+            ) => self.carry_out_remote(app, taken, Some(window), attach),
             Target::NewWindow(attach) => {
                 let plan = match self.attach_plan(&attach) {
                     Ok(plan) => plan,
-                    Err(message) => return taken.fail(ErrorCode::NotFound, message),
+                    Err((code, message)) => return taken.fail(code, message),
                 };
                 let opened = match plan {
                     None => self.open_new_window(app),
@@ -930,7 +990,7 @@ impl Coordinator {
                         self.answer_new(taken, handle.wolf_window_id(), &tab);
                     }
                     None => {
-                        let message = not_opened(&attach, NEW_WINDOW_NOT_OPENED);
+                        let message = not_opened(&attach, NEW_WINDOW_NOT_OPENED, "");
                         taken.fail(ErrorCode::Refused, message);
                     }
                 }
@@ -938,7 +998,7 @@ impl Coordinator {
             Target::NewTab(window, attach) => {
                 let plan = match self.attach_plan(&attach) {
                     Ok(plan) => plan,
-                    Err(message) => return taken.fail(ErrorCode::NotFound, message),
+                    Err((code, message)) => return taken.fail(code, message),
                 };
                 let handle = self.wolf_handle(window);
                 let opened = handle.as_ref().and_then(|handle| match &plan {
@@ -953,7 +1013,7 @@ impl Coordinator {
                         self.answer_new(taken, window, &tab);
                     }
                     None => {
-                        let message = not_opened(&attach, NEW_TAB_NOT_OPENED);
+                        let message = not_opened(&attach, NEW_TAB_NOT_OPENED, "");
                         taken.fail(ErrorCode::Refused, message);
                     }
                 }
@@ -988,9 +1048,10 @@ impl Coordinator {
     /// The plan of the window a `new-window` or `new-tab` opens for `attach`, `None` for an empty
     /// tab: a tab attached to the session `attach` names, started when it is saved, as the
     /// session picker plans it, or Open Folder's plan of the directory it names, never its
-    /// focus step. An `Err` holds the `not-found` message of a session that is neither running
-    /// nor saved.
-    fn attach_plan(&self, attach: &Attach) -> Result<Option<RestorePlan>, String> {
+    /// focus step. An `Err` holds the code and message of the answer: `refused` for a session a
+    /// tab runs inside the app, `not-found` for one neither running nor saved, and `refused` for
+    /// an attach of another machine, which [`Coordinator::carry_out_remote`] plans instead.
+    fn attach_plan(&self, attach: &Attach) -> Result<Option<RestorePlan>, (ErrorCode, String)> {
         let tab = match attach {
             Attach::Empty => return Ok(None),
             Attach::Dir(dir) => {
@@ -999,12 +1060,18 @@ impl Coordinator {
                 return Ok(Some(open_folder::plan(&dir, project.as_ref(), None)));
             }
             Attach::Session(id) => {
+                if self.runs_inside(*id) {
+                    return Err((ErrorCode::Refused, window_command::runs_inside(*id)));
+                }
                 let listing = wolf_core::state_dir()
                     .and_then(|state| wolf_core::session::find_session(&state, *id))
-                    .ok_or_else(|| format!("no session has ID {id}"))?;
+                    .ok_or_else(|| (ErrorCode::NotFound, format!("no session has ID {id}")))?;
                 let mut tab = state_seam::fresh_tab_plan(PathBuf::from(&listing.dir), false);
                 tab.session = session_ui::picker_session(&listing);
                 tab
+            }
+            Attach::RemoteSession { .. } | Attach::RemoteDir { .. } => {
+                return Err((ErrorCode::Refused, not_opened(attach, "", "")));
             }
         };
         Ok(Some(RestorePlan {
@@ -1014,6 +1081,110 @@ impl Coordinator {
             minimized: false,
             tabs: vec![tab],
         }))
+    }
+
+    /// Whether `session` runs inside the app, in a folder tab no session server serves
+    /// ([`AppStateStore::runs_inside`]); `false` without a store.
+    fn runs_inside(&self, session: SessionId) -> bool {
+        self.inner
+            .store
+            .as_ref()
+            .is_some_and(|store| store.runs_inside(session))
+    }
+
+    /// A `new-window`, `window` `None`, or a `new-tab` in `window`, whose `attach` is of another
+    /// machine: that machine's broker finds the session, starting a saved one, or checks the
+    /// directory and finds or starts its session, off the main thread
+    /// ([`tab_core::find_remote_session`], [`tab_core::open_remote_folder`]); then
+    /// [`Coordinator::land_remote_command`] opens its tab. Later queued items may run meanwhile.
+    fn carry_out_remote(
+        &self,
+        app: &gtk::Application,
+        taken: TakenCommand,
+        window: Option<wolf_core::WindowId>,
+        attach: Attach,
+    ) {
+        let remotes = self.remotes();
+        let weak = self.weak();
+        let app = app.downgrade();
+        let work = attach.clone();
+        off_main(
+            move || {
+                let remotes = remotes.ok_or_else(|| "no state directory".to_owned())?;
+                match work {
+                    Attach::RemoteSession { machine, session } => {
+                        let found = tab_core::find_remote_session(&remotes, &machine, session)?;
+                        Ok(found.map(|dir| RemoteOpened { dir, session }))
+                    }
+                    Attach::RemoteDir { machine, dir } => {
+                        tab_core::open_remote_folder(&remotes, &machine, &dir.to_string_lossy())
+                            .map(Some)
+                    }
+                    Attach::Empty | Attach::Session(_) | Attach::Dir(_) => {
+                        Err("the command names no other machine".to_owned())
+                    }
+                }
+            },
+            move |found| {
+                if let (Some(coordinator), Some(app)) = (upgrade(&weak), app.upgrade()) {
+                    coordinator.land_remote_command(&app, taken, window, &attach, found);
+                }
+            },
+        );
+    }
+
+    /// Opens the tab of [`Coordinator::carry_out_remote`]'s command once the broker has `found`
+    /// its session and directory, raises it with the command's token and answers the command.
+    /// A broker error, a window gone meanwhile or a tab that did not open answers `refused`;
+    /// a session the broker lists nowhere, `not-found`.
+    fn land_remote_command(
+        &self,
+        app: &gtk::Application,
+        taken: TakenCommand,
+        window: Option<wolf_core::WindowId>,
+        attach: &Attach,
+        found: Result<Option<RemoteOpened>, String>,
+    ) {
+        let empty = match window {
+            None => NEW_WINDOW_NOT_OPENED,
+            Some(_) => NEW_TAB_NOT_OPENED,
+        };
+        let (machine, opened) = match (attach, found) {
+            (_, Err(err)) => {
+                return taken.fail(ErrorCode::Refused, not_opened(attach, empty, &err));
+            }
+            (Attach::RemoteSession { machine, session }, Ok(None)) => {
+                let message = format!("no session has ID {session} on {machine}");
+                return taken.fail(ErrorCode::NotFound, message);
+            }
+            (
+                Attach::RemoteSession { machine, .. } | Attach::RemoteDir { machine, .. },
+                Ok(Some(opened)),
+            ) => (machine, opened),
+            (_, Ok(_)) => return taken.fail(ErrorCode::Refused, not_opened(attach, empty, "")),
+        };
+        let token = taken.activation_token.clone();
+        let token = token.as_deref();
+        let mut plan = open_folder::remote_plan(&opened.dir, machine, opened.session);
+        let landed = match window {
+            None => {
+                plan.window_size =
+                    state_seam::new_window_size(plan.window_size, self.active_size());
+                self.open_window(app, WindowContent::Planned(&plan), true)
+                    .and_then(|handle| Some((handle.selected_tab()?, handle)))
+            }
+            Some(window) => self.wolf_handle(window).and_then(|handle| {
+                let tab = plan.tabs.first().and_then(|tab| handle.open_tab(tab))?;
+                Some((tab, handle))
+            }),
+        };
+        match landed {
+            Some((tab, handle)) => {
+                handle.raise(token);
+                self.answer_new(taken, handle.wolf_window_id(), &tab);
+            }
+            None => taken.fail(ErrorCode::Refused, not_opened(attach, empty, "")),
+        }
     }
 
     /// Answers a `new-window` or `new-tab` whose tab `tab` opened in `window`, once the windows
@@ -1304,12 +1475,14 @@ impl Coordinator {
     /// ([`Coordinator::open_folder`]), over the tabs of that machine alone
     /// ([`open_folder::step`]). A fill or a new window opens a fresh tab
     /// ([`open_folder::remote_plan`]), and a landed tab records the folder in the recent
-    /// folders. A failure is refused in `current`'s tab, else the frontmost.
+    /// folders and opens `file`, a request's, if any. A failure is refused in `current`'s tab,
+    /// else the frontmost, and drops `file`'s wait, which ends with `1`.
     pub fn open_remote_folder(
         &self,
         app: &gtk::Application,
         current: Option<TabRef>,
         folder: RemoteFolder,
+        file: Option<RemoteFile>,
     ) {
         let remotes = self.remotes();
         let weak = self.weak();
@@ -1322,7 +1495,7 @@ impl Coordinator {
             },
             move |opened| {
                 if let (Some(coordinator), Some(app)) = (upgrade(&weak), app.upgrade()) {
-                    coordinator.land_remote_folder(&app, current, &folder, opened);
+                    coordinator.land_remote_folder(&app, current, &folder, opened, file);
                 }
             },
         );
@@ -1336,6 +1509,7 @@ impl Coordinator {
         current: Option<TabRef>,
         folder: &RemoteFolder,
         opened: Result<RemoteOpened, String>,
+        file: Option<RemoteFile>,
     ) {
         let opened = match opened {
             Ok(opened) => opened,
@@ -1371,29 +1545,32 @@ impl Coordinator {
             Step::Focus { window, tab } => handles
                 .iter()
                 .find(|handle| handle.id() == window)
-                .and_then(|handle| handle.focus_tab(tab, None)),
+                .and_then(|handle| Some((window, handle.focus_tab(tab, None)?))),
             Step::FillCurrent => invoking.and_then(|(handle, tab)| {
                 let filled = handle.fill_tab(tab, &plan())?;
                 handle.raise(None);
-                Some(filled)
+                Some((handle.id(), filled))
             }),
             Step::NewWindow => {
                 let mut plan = plan();
                 plan.window_size =
                     state_seam::new_window_size(plan.window_size, self.active_size());
                 self.open_window(app, WindowContent::Planned(&plan), true)
-                    .and_then(|handle| handle.selected_tab())
+                    .and_then(|handle| Some((handle.id(), handle.selected_tab()?)))
             }
         };
-        if landed.is_none() {
+        let Some((window, tab)) = landed else {
             let dir = title::located(&opened.dir, Some(machine));
             refusal::refuse(
                 self.current_core(current).as_ref(),
                 &session_ui::session_not_opened(&dir, ""),
             );
             return;
-        }
+        };
         self.inner.recent.record_remote(machine, &opened.dir);
+        if let Some(RemoteFile { file, wait, token }) = file {
+            self.open_file((window, tab.id()), file, wait, token.as_deref());
+        }
     }
 
     /// The core of the tab `current` names, else the frontmost window's, for a refusal.

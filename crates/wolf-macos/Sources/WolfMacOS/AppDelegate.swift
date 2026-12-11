@@ -816,8 +816,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// since it waits on `ssh`; the rest runs on the main thread. `OpenFolderSeam.step` decides
   /// over the tabs of that machine: a focus raises the tab, else a tab attached to the session
   /// fills the empty current tab or opens in a new window, restoring the session's tab unless it
-  /// is new. The landed tab records the folder, with its machine.
-  func openRemoteFolder(machine: String, path: String, from current: WolfWindowController?) {
+  /// is new. The landed tab records the folder, with its machine, and is handed to `then`.
+  func openRemoteFolder(
+    machine: String, path: String, from current: WolfWindowController?,
+    then: ((WolfWindowController) -> Void)? = nil
+  ) {
     guard metrics != nil, config != nil else { return }
     DispatchQueue.global(qos: .userInitiated).async { [weak self, weak current] in
       let answer = wolf_ffi_remote_open(machine, path)
@@ -825,15 +828,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         dir: answer.dir().toString(), session: answer.session().toString(),
         fresh: answer.fresh(), error: answer.error().toString())
       DispatchQueue.main.async {
-        self?.landRemoteFolder(opened, machine: machine, path: path, from: current)
+        self?.landRemoteFolder(opened, machine: machine, path: path, from: current, then: then)
       }
     }
   }
 
   /// Open Remote Folder's main-thread half: lands `opened`, the folder `path` on `machine`, from
-  /// `current`, or refuses in the toast of `current`, else of the first live tab.
+  /// `current`, and hands the landed tab to `then`, or refuses in the toast of `current`, else of
+  /// the first live tab.
   private func landRemoteFolder(
-    _ opened: RemoteOpened, machine: String, path: String, from current: WolfWindowController?
+    _ opened: RemoteOpened, machine: String, path: String, from current: WolfWindowController?,
+    then: ((WolfWindowController) -> Void)?
   ) {
     let current = current.flatMap { $0.isTornDown ? nil : $0 }
     let toast = current ?? controllers.first { !$0.isTornDown }
@@ -865,6 +870,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     rebuildWindowMenu()
     scheduleStateSnapshot()
     landed.tabCore.handle.record_recent_dir(opened.dir)
+    then?(landed)
   }
 
   /// File > Open Remote Folder…: the key window's dialog, else one run modally, whose folder
@@ -916,16 +922,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
   /// Routes `request` through `FileOpenSeam` over the live tabs, the session each one's
   /// terminals carry and the stacking order, and acts on the route: raise, Open Folder, or a
-  /// file into its tab.
+  /// file into its tab. A request naming another machine routes through
+  /// `FileOpenSeam.remoteRoute` and lands as Open Remote Folder does.
   private func performOpenRequest(_ request: FileOpenSeam.Request) {
     let live = controllers.filter { !$0.isTornDown }
     let windows = liveFolderWindows()
+    func controller(_ tab: Int?) -> WolfWindowController? {
+      tab.flatMap { id in live.first { $0.tabId == id } }
+    }
+    if !request.machine.isEmpty {
+      let machine = request.machine
+      switch FileOpenSeam.remoteRoute(request, windows: windows, stacking: stacking) {
+      case nil:
+        return
+      case .openFolder(let directory, let current)?:
+        openRemoteFolder(machine: machine, path: directory, from: controller(current))
+      case .openFile(let file, let folder, let current)?:
+        let wait = request.wait
+        openRemoteFolder(machine: machine, path: folder, from: controller(current)) { view in
+          view.openFile(file, wait: wait)
+        }
+      }
+      return
+    }
     var sessions: [Int: String] = [:]
     for controller in live where !controller.tabCore.terminalSessionId.isEmpty {
       sessions[controller.tabId] = controller.tabCore.terminalSessionId
-    }
-    func controller(_ tab: Int?) -> WolfWindowController? {
-      tab.flatMap { id in live.first { $0.tabId == id } }
     }
     switch FileOpenSeam.route(request, windows: windows, sessions: sessions, stacking: stacking) {
     case .activate(let current):
@@ -947,9 +969,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
   /// Carries out a window or tab command from `wolf` (`specs/wolf-command.md` §3) and answers it
   /// after a snapshot, so a `list-` or `get-` run after it sees the change. A `close-tab` whose
-  /// Neovim checks the close is answered at that tab's teardown.
+  /// Neovim checks the close is answered at that tab's teardown. A `new-window` or `new-tab`
+  /// naming another machine goes to `performRemoteCommand`.
   private func performWindowCommand(_ item: FfiOpenItem) {
     guard let kind = FileOpenSeam.WindowCommandKind(ffi: item.command()) else { return }
+    if kind == .newWindow || kind == .newTab, !item.machine().toString().isEmpty {
+      performRemoteCommand(item, kind: kind)
+      return
+    }
     let windowId = item.command_window().toString()
     let tabId = item.command_tab().toString()
     let refusal = "a tab has unsaved changes or its Neovim waits on you"
@@ -985,7 +1012,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       case .success(let landing)?:
         opened = addCommandTab(landing, to: from)
       case .failure(let failure)?:
-        item.answer_refused(failure.message)
+        answerFailure(item, failure)
         return
       }
       opened.raise()
@@ -1059,20 +1086,158 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       scheduleStateSnapshot()
       opened = controller
     case .failure(let failure)?:
-      item.answer_refused(failure.message)
+      answerFailure(item, failure)
       return
     }
     opened.raise()
     answerCommand(item, controller: opened, tab: true)
   }
 
+  /// Answers `item` with `failure`: `not-found` when it names nothing, else `refused`.
+  private func answerFailure(_ item: FfiOpenItem, _ failure: FolderFailure) {
+    if failure.notFound {
+      item.answer_not_found(failure.message)
+    } else {
+      item.answer_refused(failure.message)
+    }
+  }
+
+  /// A `new-window` or `new-tab` naming another machine: its broker finds the session `--session`
+  /// names, starting a saved one in its listed directory, or checks `--dir` and finds or starts
+  /// its session, on a global queue, since it waits on `ssh`; `landRemoteCommand` lands the tab
+  /// on the main thread, after later queued items may have run.
+  private func performRemoteCommand(_ item: FfiOpenItem, kind: FileOpenSeam.WindowCommandKind) {
+    let machine = item.machine().toString()
+    let session = item.command_session().toString()
+    let dir = item.command_dir().toString()
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let found = Self.findRemote(machine: machine, session: session, dir: dir)
+      DispatchQueue.main.async {
+        self?.landRemoteCommand(item, kind: kind, machine: machine, found: found)
+      }
+    }
+  }
+
+  /// `performRemoteCommand`'s broker step, off the main thread: the session and directory the
+  /// tab attaches, or why there is none. A session the broker lists nowhere is not found.
+  private static func findRemote(machine: String, session: String, dir: String)
+    -> Result<RemoteOpened, FolderFailure>
+  {
+    guard !session.isEmpty else {
+      let answer = wolf_ffi_remote_open(machine, dir)
+      let opened = RemoteOpened(
+        dir: answer.dir().toString(), session: answer.session().toString(),
+        fresh: answer.fresh(), error: answer.error().toString())
+      guard !opened.session.isEmpty else {
+        return .failure(
+          FolderFailure(
+            message: RefusalSeam.remoteFolderNotOpened(
+              machine: machine, path: dir, error: opened.error)))
+      }
+      return .success(opened)
+    }
+    let located = CwdTitleSeam.locatedDirectory(session, machine: machine)
+    let listed = wolf_ffi_remote_running(machine, session)
+    guard listed.reached() else {
+      let error = listed.error().toString()
+      return .failure(FolderFailure(message: RefusalSeam.sessionNotOpened(located, error: error)))
+    }
+    let listedDir = listed.dir().toString()
+    guard !listedDir.isEmpty else {
+      return .failure(
+        FolderFailure(message: "no session has ID \(session) on \(machine)", notFound: true))
+    }
+    if !listed.running() {
+      let ensured = wolf_ffi_remote_ensure(machine, session, listedDir)
+      guard !ensured.session().toString().isEmpty else {
+        let error = ensured.error().toString()
+        return .failure(
+          FolderFailure(message: RefusalSeam.sessionNotOpened(located, error: error)))
+      }
+    }
+    return .success(RemoteOpened(dir: listedDir, session: session, fresh: false, error: ""))
+  }
+
+  /// `performRemoteCommand`'s main-thread half: attaches a tab to `found`'s session on
+  /// `machine`, restoring the session's tab unless its folder is new, in a new window or beside
+  /// the selected tab of the window the `new-tab` names, else the frontmost, then raises it and
+  /// answers `item`.
+  private func landRemoteCommand(
+    _ item: FfiOpenItem, kind: FileOpenSeam.WindowCommandKind, machine: String,
+    found: Result<RemoteOpened, FolderFailure>
+  ) {
+    let opened: RemoteOpened
+    switch found {
+    case .failure(let failure):
+      answerFailure(item, failure)
+      return
+    case .success(let value):
+      opened = value
+    }
+    guard let tabCore = attachTabCore(session: opened.session, tabId: "", machine: machine) else {
+      let located = CwdTitleSeam.locatedDirectory(opened.dir, machine: machine)
+      item.answer_refused(RefusalSeam.sessionNotOpened(located, error: ""))
+      return
+    }
+    let landing = FolderTab(
+      tabCore: tabCore, restoredTab: opened.fresh ? nil : Self.sessionTab(tabCore), frame: nil)
+    var from: WolfWindowController?
+    if kind == .newTab {
+      let windowId = item.command_window().toString()
+      let groups = liveGroups()
+      let group: LiveGroup?
+      if windowId.isEmpty {
+        group = stacking.order(groups.map { $0.members.map(\.tabId) }).first.map { groups[$0] }
+      } else {
+        guard let named = commandGroup(windowId, in: groups) else {
+          tabCore.shutdown()
+          item.answer_not_found("no window has ID \(windowId)")
+          return
+        }
+        group = named
+      }
+      from = group?.selected ?? group?.members.first
+    }
+    let controller: WolfWindowController
+    if let from {
+      controller = addCommandTab(landing, to: from)
+    } else {
+      guard let opened = openWindow(landing) else {
+        item.answer_refused(RefusalSeam.newWindowNotOpened)
+        return
+      }
+      refreshTabFocus()
+      rebuildWindowMenu()
+      scheduleStateSnapshot()
+      controller = opened
+    }
+    controller.raise()
+    answerCommand(item, controller: controller, tab: true)
+  }
+
   /// The tab a `new-window` or `new-tab` attaches (`specs/wolf-command.md` §3): `nil` for an
-  /// empty tab; else the session `--session` names, which `wolf` started when it was saved, or
-  /// the directory `--dir` names, as Open Folder's steps 2 and 3 land it; or why it did not open.
-  /// Neither focuses a tab already on the session.
+  /// empty tab; else the session `--session` names, started under its ID when it is saved, as
+  /// the session picker starts it, or the directory `--dir` names, as Open Folder's steps 2 and
+  /// 3 land it; or why it did not open. A session a folder tab runs inside the app is refused,
+  /// and one neither running nor saved is not found. Neither focuses a tab already on the
+  /// session.
   private func commandLanding(_ item: FfiOpenItem) -> Result<FolderTab, FolderFailure>? {
     let session = item.command_session().toString()
     if !session.isEmpty {
+      if wolf_ffi_app_state_runs_inside(session) {
+        return .failure(FolderFailure(message: RefusalSeam.sessionRunsInside(session)))
+      }
+      guard let listing = wolf_ffi_find_session(session) else {
+        return .failure(FolderFailure(message: "no session has ID \(session)", notFound: true))
+      }
+      if !listing.running() {
+        let dir = listing.dir().toString()
+        let target = TabCore.wolfBinPath().map { wolf_ffi_session_ensure($0, session, dir) }
+        guard let target, !target.session().toString().isEmpty else {
+          let error = target?.error().toString() ?? ""
+          return .failure(FolderFailure(message: RefusalSeam.sessionNotOpened(dir, error: error)))
+        }
+      }
       guard let tabCore = attachTabCore(session: session, tabId: "") else {
         return .failure(
           FolderFailure(message: RefusalSeam.sessionNotOpened(session, error: "")))
@@ -1243,9 +1408,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     let frame: CGRect?
   }
 
-  /// Why Open Folder landed nothing, as the toast says it.
+  /// Why Open Folder landed nothing, as the toast says it, or why a command's tab did not open.
   private struct FolderFailure: Error {
     let message: String
+    /// Whether the command names nothing there is, which it answers `not-found`.
+    var notFound = false
   }
 
   /// The tab Open Folder lands on `directory` (`specs/application-state.md#6-opening-a-folder`).

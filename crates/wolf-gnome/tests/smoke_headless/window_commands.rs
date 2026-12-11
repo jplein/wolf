@@ -29,9 +29,12 @@
 
 use super::open_folder::{canonical, plant};
 use super::recovery::with_nvim_pid_helper;
+use super::sessions::EndServersOnDrop;
 use super::*;
 use serde_json::{json, Value};
 use wolf_core::app_state::{Frame, Tab, TabContent};
+use wolf_core::session::registry;
+use wolf_gnome::window_command::runs_inside;
 
 /// The planted window's size.
 const WC_WINDOW_SIZE: (f64, f64) = (900.0, 640.0);
@@ -151,6 +154,23 @@ wc_run wc9-list list-tabs -o json
 wait_nvim_count 1 36 "after wolf close-tab --tab T2"
 wc_run wc10-tab close-tab --tab "$WC_STRAY_TAB" -o json
 wc_run wc10-window focus-window --window "$WC_STRAY_WINDOW" -o json
+
+# WC12: T1's session runs inside the app, and list-sessions lists it once the store writes it.
+wc_run wc12-get get-tab --tab "$WC_T1" -o json
+WC_S=$(wc_field "$WC_DIR/wc12-get.json" session)
+_wc_n=0
+while :; do
+    wc_run wc12-sessions list-sessions -o json
+    if [ -z "$WC_S" ] || grep -q "$WC_S" "$WC_DIR/wc12-sessions.json"; then
+        break
+    fi
+    _wc_n=$((_wc_n + 1))
+    if [ "$_wc_n" -ge "$FILE_TRIES" ]; then
+        break
+    fi
+    sleep "$WAIT_INTERVAL"
+done
+wc_run wc12 new-tab --session "$WC_S" -o json
 
 # WC11
 wc_run wc11 close-window --window "$WC_W1" -o json
@@ -278,11 +298,15 @@ fn window_with(run: &Run, window: &str, tabs: &[&str], active: &str) -> Value {
 /// `W1` and a window `W2` with tab `T3`, selects `T1` then `T2`, and focuses `W1` with an
 /// activation token. Typed into `W2`, the newest window, which holds the keys, a line modifies
 /// `T3`, so closing `T3` and `W2` is refused; a second line clears it, and `W2` closes. Then
-/// `T2` closes, two stray IDs are not found, and closing `W1` ends the app.
+/// `T2` closes, two stray IDs are not found, `new-tab --session` of `T1`'s session, whose server
+/// runs inside the app, is refused, and closing `W1` ends the app.
 ///
 /// Premises: keys reach cage's newest window and pass back when it closes, which
 /// `close_window.rs`'s Quit smoke measures. Before WC3, `W1`'s `get-window` must show `T2`
-/// active, which `new-tab` selects, or WC3's selection of `T1` would show nothing.
+/// active, which `new-tab` selects, or WC3's selection of `T1` would show nothing. WC12's,
+/// read from the code and unmeasured: `cage_command` removes `WOLF_INIT_LUA`, so `T1`'s session
+/// runs inside the app, `get-tab` reports that session, and the store writes its row, so
+/// `list-sessions` lists it saved.
 ///
 /// ## Assertions
 ///
@@ -298,6 +322,7 @@ fn window_with(run: &Run, window: &str, tabs: &[&str], active: &str) -> Value {
 /// | WC8 | `close-window --window W2`, clean, exits 0 with `W2`; `list-windows` is `W1` alone at once |
 /// | WC9 | `close-tab --tab T2` exits 0 with `W1`, `T2`; `list-tabs` is `[T1]` at once |
 /// | WC10 | `close-tab` and `focus-window` of stray IDs exit 1 `not-found`, naming the ID |
+/// | WC12 | `get-tab --tab T1` exits 0 with a session `S`, which `list-sessions` lists saved; `new-tab --session S` exits 1 `refused` with `runs_inside(S)`'s message; after the scenario no server runs `S` |
 /// | WC11 | `close-window --window W1` exits 0 with `W1`, and the app then exits 0 |
 #[test]
 fn wolf_window_commands_open_close_and_focus_under_cage() {
@@ -325,6 +350,7 @@ fn wolf_window_commands_open_close_and_focus_under_cage() {
         }],
     };
     let state = smoke_state_dir(&cwd);
+    let _ends = EndServersOnDrop(vec![state.clone()]);
     let socket = wolf_core::open_socket_path(&state);
     assert!(
         socket.is_ok(),
@@ -359,7 +385,21 @@ fn wolf_window_commands_open_close_and_focus_under_cage() {
         .status()
         .expect("failed to spawn `cage` for the window-command scenario");
 
+    let served = read_run(SMOKE, dir, "wc12-get")
+        .and_then(|get| {
+            get.json["session"]
+                .as_str()
+                .and_then(wolf_core::SessionId::parse)
+        })
+        .filter(|&session| registry::running(&state, session));
     assert_legs(SMOKE, dir, w1, t1, stray_window, stray_tab);
+    assert!(
+        served.is_none(),
+        "{SMOKE}: WC12: after the scenario a server answers on the socket of T1's session \
+         {served:?} under the app's state dir {}; the session ran inside the app, which ended \
+         with it, so the server is one the scenario started.",
+        state.display()
+    );
     assert!(
         status.success(),
         "{SMOKE}: the cage window-command scenario exited unsuccessfully ({status}), its own \
@@ -557,6 +597,47 @@ fn assert_legs(
         "not-found",
         Some(&stray_window),
         "focus-window of a stray window",
+    );
+
+    let Some(get) = run("wc12-get") else { return };
+    let ss = get.json["session"].as_str().unwrap_or_default().to_owned();
+    let session = wolf_core::SessionId::parse(&ss);
+    assert!(
+        get.rc == 0 && get.json["id"] == t1s.as_str() && session.is_some(),
+        "{smoke}: WC12: premise: get-tab --tab T1 {t1} must exit 0 naming T1 and a session, its \
+         folder tab's, which runs inside the app; it exited {} printing {}. A null session is \
+         the premise failing.",
+        get.rc,
+        get.json
+    );
+    let Some(sessions) = run("wc12-sessions") else {
+        return;
+    };
+    let rows = sessions.json["sessions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let row = rows.iter().find(|row| row["id"] == ss.as_str());
+    assert!(
+        sessions.rc == 0 && row.is_some_and(|row| row["running"] == false),
+        "{smoke}: WC12: premise: list-sessions must list T1's session {ss} saved, its row being \
+         the app's store's; it exited {} printing {}. No row is the premise failing; running true \
+         means a server process answers as the session.",
+        sessions.rc,
+        sessions.json
+    );
+    let Some(wc12) = run("wc12") else { return };
+    let expected = runs_inside(session.expect("asserted above"));
+    assert!(
+        wc12.rc == 1
+            && wc12.json["error"]["code"] == "refused"
+            && wc12.json["error"]["message"] == expected.as_str(),
+        "{smoke}: WC12: new-tab --session {ss}, which runs inside the app, must exit 1 refused \
+         with the message {expected:?}; it exited {} printing {}. Exit 0: a tab attached to the \
+         session. Exit 1 refused with another message: the refusal is not the one for a session \
+         run inside the app. Exit 1 not-found: the session was not found.",
+        wc12.rc,
+        wc12.json
     );
 
     let Some(wc11) = run("wc11") else { return };

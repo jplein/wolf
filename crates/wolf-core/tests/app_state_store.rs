@@ -47,6 +47,8 @@
 //! - A tab of another machine's session names that machine in its reference and its title, and
 //!   writes no row and no project state; read back, it is a tab on its directory under its ID,
 //!   whose session and machine the store answers, and it writes as it was read.
+//! - `runs_inside` answers true only for the session of a folder tab the submitted windows name
+//!   and no session server serves.
 //!
 //! The tests of everything but the join submit each window with every tab a saved one, through
 //! `WindowEntry::from`, so their trees are written as they were built. Their fixtures' IDs are
@@ -2217,4 +2219,67 @@ fn a_reference_on_another_machine_reads_back_with_its_machine_and_no_row() {
         "the write of the state read must name {MACHINE} in the reference of tab {remote} again \
          and write no row of its session {session}, as (machine, row)"
     );
+}
+
+/// AS1: `runs_inside` answers true for the session of a folder tab the submitted windows name and
+/// no session server serves, and false for a served tab's, an empty tab's, the session of a
+/// folder tab no window names, and a session no tab holds.
+#[test]
+fn runs_inside_names_a_folder_tab_no_server_serves() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let (a, b, c, d) = (
+        TabId::random(),
+        TabId::random(),
+        TabId::random(),
+        TabId::random(),
+    );
+    store.set_tab(a, tab("/inside/a", "a"));
+    store.set_tab(b, tab("/inside/b", "b"));
+    store.set_tab(c, empty_tab());
+    store.set_tab(d, tab("/inside/d", "d"));
+    let (sa, sc, sd) = (
+        store.session_of(a),
+        store.session_of(c),
+        store.session_of(d),
+    );
+    let sb = SessionId::random();
+    store.serve_tab(b, sb);
+    submit_entries(
+        &store,
+        vec![entry(
+            800.0,
+            0,
+            vec![TabEntry::Core(a), TabEntry::Core(b), TabEntry::Core(c)],
+        )],
+        vec![vec![0, 1, 2]],
+    );
+
+    let rows = [
+        (
+            "SA, folder tab A's, named and served by no server",
+            sa,
+            true,
+        ),
+        (
+            "SB, folder tab B's, which a session server serves",
+            sb,
+            false,
+        ),
+        ("SC, empty tab C's", sc, false),
+        (
+            "SD, folder tab D's, which no submitted window names",
+            sd,
+            false,
+        ),
+        ("a fresh ID no tab holds", SessionId::random(), false),
+    ];
+    for (row, session, expected) in rows {
+        assert_eq!(
+            store.runs_inside(session),
+            expected,
+            "runs_inside of {row}, {session}, must answer {expected}; the opposite answer means \
+             it reads the tabs' sessions without that row's distinction"
+        );
+    }
 }

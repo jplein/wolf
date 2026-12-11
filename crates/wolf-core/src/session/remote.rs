@@ -27,7 +27,9 @@ use crate::ids::SessionId;
 use crate::session::broker::{BrokerReply, BrokerRequest};
 use crate::session::protocol::{EndReply, PROTOCOL_VERSION};
 use crate::session::registry::Opened;
-use crate::session::{wire, SessionError, SessionListing, REQUEST_TIMEOUT_DEFAULT};
+use crate::session::{
+    wire, SessionDescription, SessionError, SessionListing, REQUEST_TIMEOUT_DEFAULT,
+};
 use crate::state::{ensure_private_dir, swap_dir_name};
 
 /// What every remote command's first line ends with, once the command runs.
@@ -232,6 +234,19 @@ impl Remote {
         match self.request(&BrokerRequest::End { session, force })? {
             BrokerReply::Ended(reply) => Ok(reply),
             other => Err(out_of_turn("end", &other)),
+        }
+    }
+
+    /// `session` on the machine, as [`describe_session`](crate::session::describe_session)
+    /// describes it there; `None` when no server runs it and no row saves it.
+    ///
+    /// # Errors
+    ///
+    /// As [`request`](Self::request).
+    pub fn describe(&self, session: SessionId) -> Result<Option<SessionDescription>, RemoteError> {
+        match self.request(&BrokerRequest::Describe { session })? {
+            BrokerReply::Described(description) => Ok(description),
+            other => Err(out_of_turn("describe", &other)),
         }
     }
 

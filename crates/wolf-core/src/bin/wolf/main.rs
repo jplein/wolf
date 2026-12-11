@@ -8,7 +8,7 @@
 //! answers as core's [`answer_query`] does over no window, and a `close-` or `focus-` command
 //! fails. The session commands are `wolf`'s own, answered from the sessions' servers and saved
 //! state with no application, and a file opened with a `WOLF_SESSION_ID` whose server answers
-//! goes to that server ([`sessions`]).
+//! goes to that server ([`sessions`]). A command line with `--host` goes through [`host`].
 //! Each request carries the `XDG_ACTIVATION_TOKEN` the command was started with
 //! (`specs/cli-and-file-open.md#2-the-channel`).
 //!
@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+mod host;
 mod remote;
 mod runtime;
 mod server;
@@ -234,7 +235,7 @@ const HOST: Flag = Flag {
     letter: 'H',
     value: Value::Machine,
     global: true,
-    help: "The machine a session is on (not implemented: always refused)",
+    help: "The machine a session or a path is on, by the name given to ssh",
 };
 
 const WAIT: Flag = Flag {
@@ -659,7 +660,11 @@ fn check_value(parsed: &mut Parsed, flag: &Flag, value: &OsString) -> Result<(),
         Value::Path(_) | Value::Machine if value.is_empty() => {
             Err(format!("--{} needs a non-empty value", flag.long))
         }
-        Value::Path(_) | Value::Machine => Ok(()),
+        Value::Path(_) => Ok(()),
+        Value::Machine if value.to_str().is_none() => {
+            Err(format!("--{} takes a UTF-8 machine name", flag.long))
+        }
+        Value::Machine => Ok(()),
         Value::Id(valid) => match value.to_str() {
             Some(text) if valid(text) => Ok(()),
             _ => Err(format!(
@@ -767,18 +772,13 @@ fn answer(parsed: &Parsed) -> Result<Answer, Failure> {
     if let Some(message) = &parsed.error {
         return Err(usage(message.clone()));
     }
-    let request = check(parsed).map_err(usage)?;
-    if parsed.has(&HOST) {
-        return Err(usage(
-            "--host is not implemented: commands reach this machine's Wolf only".to_owned(),
-        ));
+    let machine = parsed.values.get(HOST.long);
+    if let Some(machine) = machine.and_then(|value| value.to_str()) {
+        let request = host::check(parsed).map_err(usage)?;
+        return host::answer(&wolf_state()?, machine, request);
     }
-    let Some(state) = state_dir() else {
-        return Err(Failure::new(
-            ErrorCode::Unreachable,
-            "cannot find Wolf's state directory".to_owned(),
-        ));
-    };
+    let request = check(parsed).map_err(usage)?;
+    let state = wolf_state()?;
     match request {
         Request::Open(request) => {
             if let Some(opened) = sessions::open(&state, &request)? {
@@ -794,7 +794,7 @@ fn answer(parsed: &Parsed) -> Result<Answer, Failure> {
             .map_err(Failure::from),
         Request::Command(action, command) => {
             if let Some(session) = command.session() {
-                sessions::resolve_attach(&state, session)?;
+                sessions::check_attach(&state, session)?;
             }
             let name = command.name();
             let (session, window, tab) = carry_out(&state, action, &command)?;
@@ -814,6 +814,14 @@ fn answer(parsed: &Parsed) -> Result<Answer, Failure> {
     }
 }
 
+/// Wolf's state directory, which holds the channel's socket and the sessions'.
+fn wolf_state() -> Result<PathBuf, Failure> {
+    state_dir().ok_or_else(|| {
+        let message = "cannot find Wolf's state directory".to_owned();
+        Failure::new(ErrorCode::Unreachable, message)
+    })
+}
+
 /// Checks the rules of a command or the first form beyond the grammar, and returns what it
 /// sends.
 fn check(parsed: &Parsed) -> Result<Request, String> {
@@ -825,6 +833,21 @@ fn check(parsed: &Parsed) -> Result<Request, String> {
         let path = parsed.path.clone();
         return build_request(Invocation { wait, path }).map(Request::Open);
     };
+    check_flags(command, parsed)?;
+    match command.action {
+        Action::Session => session_request(command, parsed).map(Request::Session),
+        Action::Open => {
+            let path = parsed.values.get(FILE.long).cloned();
+            build_request(Invocation { wait, path }).map(Request::Open)
+        }
+        Action::Query | Action::Change | Action::Create => window_request(command, parsed),
+    }
+}
+
+/// Checks that `parsed` gives `command` each flag it requires and at most one of its exclusive
+/// ones. With `--host`, `--session` is left to [`required_session`], since `WOLF_SESSION_ID`
+/// names a session of this machine.
+fn check_flags(command: &Command, parsed: &Parsed) -> Result<(), String> {
     for used in command.uses {
         let given = parsed.has(used.flag);
         let long = used.flag.long;
@@ -832,6 +855,7 @@ fn check(parsed: &Parsed) -> Result<Request, String> {
             Need::Optional => {}
             Need::Required if !given => return Err(format!("{} needs --{long}", command.name)),
             Need::Required => {}
+            Need::OrEnv(_) if parsed.has(&HOST) => {}
             Need::OrEnv(env) => {
                 let valid = match used.flag.value {
                     Value::Id(valid) => std::env::var(env).is_ok_and(|text| valid(&text)),
@@ -858,14 +882,7 @@ fn check(parsed: &Parsed) -> Result<Request, String> {
             exclusive.join(" and ")
         ));
     }
-    match command.action {
-        Action::Session => session_request(command, parsed).map(Request::Session),
-        Action::Open => {
-            let path = parsed.values.get(FILE.long).cloned();
-            build_request(Invocation { wait, path }).map(Request::Open)
-        }
-        Action::Query | Action::Create | Action::Change => window_request(command, parsed),
-    }
+    Ok(())
 }
 
 /// The session command `command` asks for, built from its flags.
@@ -886,19 +903,23 @@ fn session_request(command: &Command, parsed: &Parsed) -> Result<SessionRequest,
 }
 
 /// The session `--session` names, else `WOLF_SESSION_ID`'s, for a command that requires one.
+/// With `--host` the variable is not read: it names a session of this machine.
 fn required_session(command: &Command, parsed: &Parsed) -> Result<SessionId, String> {
-    parsed
-        .values
-        .get(SESSION.long)
-        .and_then(|value| value.to_str())
-        .map(str::to_owned)
-        .or_else(|| std::env::var(WOLF_SESSION_ID_ENV).ok())
+    let given = parsed.values.get(SESSION.long);
+    let given = given.and_then(|value| value.to_str()).map(str::to_owned);
+    let inherited = std::env::var(WOLF_SESSION_ID_ENV).ok();
+    let inherited = inherited.filter(|_| !parsed.has(&HOST));
+    let name = command.name;
+    let long = SESSION.long;
+    given
+        .or(inherited)
         .and_then(|text| SessionId::parse(&text))
         .ok_or_else(|| {
-            format!(
-                "{} needs --{}, or {WOLF_SESSION_ID_ENV} set to a valid one",
-                command.name, SESSION.long
-            )
+            if parsed.has(&HOST) {
+                format!("{name} with --host needs --{long}")
+            } else {
+                format!("{name} needs --{long}, or {WOLF_SESSION_ID_ENV} set to a valid one")
+            }
         })
 }
 
@@ -944,6 +965,7 @@ fn window_request(command: &Command, parsed: &Parsed) -> Result<Request, String>
             WindowCommand::NewWindow {
                 session: id(&SESSION).and_then(SessionId::parse),
                 dir: dir_flag(parsed)?,
+                machine: None,
             },
         ),
         "new-tab" => Request::Command(
@@ -952,6 +974,7 @@ fn window_request(command: &Command, parsed: &Parsed) -> Result<Request, String>
                 window,
                 session: id(&SESSION).and_then(SessionId::parse),
                 dir: dir_flag(parsed)?,
+                machine: None,
             },
         ),
         "close-window" => Request::Command(
@@ -1015,6 +1038,7 @@ fn build_request(invocation: Invocation) -> Result<OpenRequest, String> {
         path,
         wait: invocation.wait,
         session_id,
+        ..OpenRequest::default()
     })
 }
 

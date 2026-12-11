@@ -20,7 +20,7 @@ wolf open-file --file PATH [--wait]
 | `wolf help`        | Prints help ([wolf-command.md §2](wolf-command.md#2-global-flags))                                                                                                | `0`                           |
 | anything else      | A usage error ([wolf-command.md §1](wolf-command.md#1-grammar)), such as `--wait` without a file, `--wait DIR`, several paths, an unknown flag or a reserved word | `2`                           |
 
-`wolf open-file --file PATH` does what `wolf PATH` does, with `--wait` as well, and a command line that starts with another command is [wolf-command.md](wolf-command.md#3-commands)'s. A relative `PATH` resolves against the command's working directory. A path that exists as a directory is a directory; any other path is a file, including one that does not exist yet. A command that cannot reach Wolf exits `2`.
+`wolf open-file --file PATH` does what `wolf PATH` does, with `--wait` as well, and a command line that starts with another command is [wolf-command.md](wolf-command.md#3-commands)'s. A relative `PATH` resolves against the command's working directory, and with `--host` against the home directory of that machine's account ([wolf-command.md §1](wolf-command.md#1-grammar)). A path that exists as a directory is a directory; any other path is a file, including one that does not exist yet. A command that cannot reach Wolf exits `2`.
 
 One `wolf` binary, written in Rust, serves both platforms. Wolf terminals set `WOLF_SESSION_ID` ([§3](#wolf_session_id)) and nothing else for it: setting `EDITOR` or `GIT_EDITOR` to `wolf --wait` is left to the user's shell configuration, which would override anything Wolf set.
 
@@ -35,6 +35,8 @@ The running app listens on a Unix-domain socket in `wolf_core::state_dir()`. The
 
 A request is one JSON object on one line. It names its command under `command` and carries that command's fields beside it, and either side ignores a key it does not know. An `open-file` request, which `wolf [--wait] [PATH]` sends too, carries `path`, the absolute path or `null`, `wait`, whether to wait, and `session_id`, the command's `WOLF_SESSION_ID` when that holds a session ID. A window or tab command carries the IDs its flags give as `window`, `tab` and `session`, `new-window` and `new-tab` carry `--dir` as the absolute `dir`, and `focus-tab` carries `focus_window`, `false` under `--no-focus-window`.
 
+With `--host`, an `open-file` request and a `new-window` or `new-tab` carry `machine`, the machine's name, and `path` or `dir` is that machine's, canonical there. An `open-file` request then carries no `session_id`, and carries `directory`, whether `path` names a directory there, which that machine's broker told the command.
+
 A request also carries `activation_token`, the `XDG_ACTIVATION_TOKEN` the command was started with, when that is set and not empty. On Wayland a launcher hands a program the right to take focus this way, and on GNOME Wolf hands the token to the compositor with each raise the request makes.
 
 Each reply is one JSON object on one line, tagged by `reply`:
@@ -43,7 +45,7 @@ Each reply is one JSON object on one line, tagged by `reply`:
 - `wait_ended`, with a `status` that is `0` when the buffer closed: the wait ended (§6). A wait is answered `taken` first, and a connection that closes before `wait_ended` ends the wait as an abnormal close.
 - `windows`, `window`, `tabs` and `tab`: the answer to `list-windows`, `get-window`, `list-tabs` and `get-tab`, with the keys of that command's JSON output ([wolf-command.md §4](wolf-command.md#4-output)).
 - `done`, with `session`, `window` and `tab`: the front-end carried out the command it took. A command is answered `taken` first, and a connection that closes before `done` or `error` is a failure.
-- `error`, with a `code` and a `message`: the request failed, and the command exits with the status [wolf-command.md §5](wolf-command.md#5-exit-statuses-and-error-codes) gives the code. The app answers `bad-request` to a request that does not arrive whole in time, is malformed, names no command, carries a relative path, waits for anything but a file or carries both `session` and `dir`, and `not-implemented` to one whose command it does not carry out. It answers `not-found` to an ID that names no window or tab, `refused` to a refused close or to a new window or tab that could not open, as when its session could not be attached, and `unreachable` to a command it took and ended before carrying out.
+- `error`, with a `code` and a `message`: the request failed, and the command exits with the status [wolf-command.md §5](wolf-command.md#5-exit-statuses-and-error-codes) gives the code. The app answers `bad-request` to a request that does not arrive whole in time, is malformed, names no command, carries a relative path, waits for anything but a file, carries both `session` and `dir`, or carries an empty `machine` or one with neither a path nor a `session` or `dir`, and `not-implemented` to one whose command it does not carry out. It answers `not-found` to an ID that names no window or tab, `refused` to a refused close or to a new window or tab that could not open, as when its session could not be attached, and `unreachable` to a command it took and ended before carrying out.
 
 A socket path is limited to 104 bytes on macOS, the terminating null byte included, so on both platforms a socket path over 103 bytes is an error the command and the app both report, rather than a silent fallback elsewhere.
 
@@ -65,9 +67,13 @@ A tab shows the session its terminals carry the ID of. The application handles a
 
 `wolf DIR` and a folder opened from Finder or GNOME Files are Open Folder ([application-state.md](application-state.md) §6) for `DIR`. "The current tab" there is the tab §5.1's first rule takes when the request's `WOLF_SESSION_ID` names a session a live tab shows, and otherwise the frontmost window's active tab.
 
+`wolf --host MACHINE DIR` is Open Remote Folder ([application-state.md §6](application-state.md#6-opening-a-folder)) for `DIR` on that machine, from the frontmost window's active tab.
+
 ## 5. Opening a file
 
 Opening a file `F` chooses a tab (§5.1), places `F` in a pane of it (§5.2), and activates the tab's window, the tab and that pane. A file opened from Finder or GNOME Files follows the same rules, with no `WOLF_SESSION_ID`. A file that does not exist opens as a new, unsaved buffer for that path.
+
+A file of another machine, from `wolf --host MACHINE FILE`, goes to the tab Open Remote Folder lands from the frontmost window's active tab, on the nearest directory of that machine open in a tab that contains the file, else on the file's own directory, and §5.2 places it there. Neither the session rule nor the repository walk of §5.1 applies to it, since this machine cannot read that machine's disk.
 
 When the command's `WOLF_SESSION_ID` names a session whose server answers on this machine in the command's protocol version, `F` goes to that server rather than to the application, as [an unattached connection's `open`](sessions.md#unattached-connections). The server places it by §5.2 in the session's panes, which every tab on the session shows, raises no window, and holds a wait (§6). `wolf DIR` and a bare `wolf` go to the application, the first rule of §5.1 choosing their current tab (§4).
 

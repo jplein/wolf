@@ -1,8 +1,9 @@
 //! The session commands, `list-sessions`, `new-session`, `get-session` and `delete-session`,
 //! which `wolf` answers itself from the sessions' servers and the saved state, with no
-//! application (`specs/wolf-command.md#3-commands`); the start of a saved session a `new-window`
-//! or `new-tab` attaches; and a file opened in a session's terminal, which goes to the session's
-//! server (`specs/cli-and-file-open.md#5-opening-a-file`).
+//! application (`specs/wolf-command.md#3-commands`), and the answers [`crate::host`] gives them
+//! from another machine's; the check that a `new-window` or `new-tab` names a session; and a file
+//! opened in a session's terminal, which goes to the session's server
+//! (`specs/cli-and-file-open.md#5-opening-a-file`).
 //!
 //! Each talks to a server over a [`Unattached`] connection, which attaches nothing, so neither
 //! asking nor opening makes `wolf` the session's driver or the session the most recently used.
@@ -11,15 +12,18 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::json;
-use wolf_core::session::protocol::{ClientInfo, HelloReply, PROTOCOL_VERSION};
-use wolf_core::session::{find_session, list_sessions, registry, SessionStore, Unattached};
+use wolf_core::session::protocol::{ClientInfo, EndReply, HelloReply, PROTOCOL_VERSION};
+use wolf_core::session::{
+    describe_session, find_session, list_sessions, registry, SessionDescription, SessionListing,
+    SessionStore, Unattached,
+};
 use wolf_core::{ClientOptions, ErrorCode, OpenRequest, OpenTarget, SessionId, TabId};
 
 use crate::{Answer, Failure};
 
 /// One attached client, as `get-session` and a refused `delete-session` list it.
 #[derive(Serialize)]
-struct TabRow {
+pub(crate) struct TabRow {
     /// The client's tab, `None` for a client that shows the session in no tab.
     id: Option<TabId>,
     /// Whether the client is on another machine than this command.
@@ -52,7 +56,7 @@ fn speaks_ours(hello: &HelloReply) -> bool {
 }
 
 /// `clients` as rows, each remote when its machine is not this one.
-fn tab_rows(clients: &[ClientInfo]) -> Vec<TabRow> {
+pub(crate) fn tab_rows(clients: &[ClientInfo]) -> Vec<TabRow> {
     let host = ClientOptions::default().machine;
     clients
         .iter()
@@ -85,7 +89,11 @@ fn own_executable() -> Result<PathBuf, Failure> {
 
 /// `list-sessions`: every running and saved session of `state`.
 pub(crate) fn list(state: &Path) -> Answer {
-    let listed = list_sessions(state);
+    listed(&list_sessions(state))
+}
+
+/// `list-sessions`' answer of `listed`, a machine's running and saved sessions.
+pub(crate) fn listed(listed: &[SessionListing]) -> Answer {
     let rows: Vec<serde_json::Value> = listed
         .iter()
         .map(|row| json!({ "id": row.id, "dir": row.dir, "running": row.running }))
@@ -118,44 +126,47 @@ pub(crate) fn new_session(dir: &Path) -> Result<Answer, Failure> {
 /// `get-session`: session `id`'s directory, whether it runs, and, running, whether its Neovim
 /// holds an unsaved buffer, its programs and its attached clients.
 pub(crate) fn get(state: &Path, id: SessionId) -> Result<Answer, Failure> {
-    let Some(mut unattached) = connect(state, id)? else {
-        let listing = find_session(state, id).ok_or_else(|| not_found(id))?;
-        return Ok(Answer::Session {
+    match describe_session(state, id).map_err(|e| unreachable(id, &e))? {
+        Some(description) => Ok(described(id, &description)),
+        None => Err(not_found(id)),
+    }
+}
+
+/// `get-session`'s answer of session `id`, as `description` describes it.
+pub(crate) fn described(id: SessionId, description: &SessionDescription) -> Answer {
+    let dir = &description.dir;
+    if !description.running {
+        return Answer::Session {
             json: json!({
                 "id": id,
-                "dir": listing.dir,
+                "dir": dir,
                 "running": false,
-                "unsaved": false,
-                "programs": [],
+                "unsaved": description.unsaved,
+                "programs": description.programs,
                 "tabs": [],
             }),
-            lines: vec![format!("{id} saved"), format!("dir {}", listing.dir)],
-        });
-    };
-    let unsaved = if speaks_ours(unattached.hello()) {
-        unattached.describe().map_err(|e| unreachable(id, &e))?
-    } else {
-        None
-    };
-    let hello = unattached.hello();
-    let tabs = tab_rows(&hello.clients);
-    let mut lines = vec![format!("{id} running"), format!("dir {}", hello.dir)];
-    if unsaved == Some(true) {
+            lines: vec![format!("{id} saved"), format!("dir {dir}")],
+        };
+    }
+    let tabs = tab_rows(&description.clients);
+    let mut lines = vec![format!("{id} running"), format!("dir {dir}")];
+    if description.unsaved == Some(true) {
         lines.push("unsaved".to_owned());
     }
-    lines.extend(hello.programs.iter().map(|name| format!("program {name}")));
+    let programs = description.programs.iter();
+    lines.extend(programs.map(|name| format!("program {name}")));
     lines.extend(tabs.iter().map(tab_line));
-    Ok(Answer::Session {
+    Answer::Session {
         json: json!({
             "id": id,
-            "dir": hello.dir,
+            "dir": dir,
             "running": true,
-            "unsaved": unsaved,
-            "programs": hello.programs,
+            "unsaved": description.unsaved,
+            "programs": description.programs,
             "tabs": tabs,
         }),
         lines,
-    })
+    }
 }
 
 /// `delete-session`: ends session `id`'s server, which refuses, unless `force`, on an attached
@@ -173,13 +184,29 @@ pub(crate) fn delete(state: &Path, id: SessionId, force: bool) -> Result<Answer,
 /// Ends the running session `id` over `unattached`, as [`delete`] does.
 fn end_running(unattached: Unattached, id: SessionId, force: bool) -> Result<Answer, Failure> {
     let hello = unattached.hello().clone();
-    if !force && !hello.clients.is_empty() {
-        let tabs = tab_rows(&hello.clients);
-        let message = format!("session {id} has attached clients; --force ends it anyway");
-        return Err(refused(message, &tabs, None, None, &hello.programs));
+    let tabs = tab_rows(&hello.clients);
+    if !force && !tabs.is_empty() {
+        return Err(refused_attached(id, &tabs, &hello.programs));
     }
     let reply = unattached.end(force);
     let reply = reply.map_err(|e| unreachable(id, &e))?;
+    end_answer(id, &reply, &tabs)
+}
+
+/// The refusal of `delete-session` of session `id`, which the clients `tabs` are attached to and
+/// whose terminals run `programs`.
+pub(crate) fn refused_attached(id: SessionId, tabs: &[TabRow], programs: &[String]) -> Failure {
+    let message = format!("session {id} has attached clients; --force ends it anyway");
+    refused(message, tabs, None, None, programs)
+}
+
+/// `delete-session`'s answer of session `id`, whose server answered its `end` with `reply`, the
+/// clients `tabs` attached.
+pub(crate) fn end_answer(
+    id: SessionId,
+    reply: &EndReply,
+    tabs: &[TabRow],
+) -> Result<Answer, Failure> {
     if reply.ended {
         return Ok(Answer::Deleted(id));
     }
@@ -199,7 +226,7 @@ fn end_running(unattached: Unattached, id: SessionId, force: bool) -> Result<Ans
     );
     Err(refused(
         message,
-        &tab_rows(&hello.clients),
+        tabs,
         Some(reply.unsaved),
         Some(reply.waiting),
         &reply.programs,
@@ -222,20 +249,14 @@ fn refused(
     failure
 }
 
-/// Makes sure session `id`, which a `new-window` or `new-tab` attaches, has a running server:
-/// a saved session's is started under its ID in its directory.
-pub(crate) fn resolve_attach(state: &Path, id: SessionId) -> Result<(), Failure> {
-    let listing = find_session(state, id).ok_or_else(|| not_found(id))?;
-    if !listing.running {
-        let wolf = own_executable()?;
-        registry::ensure(state, &wolf, id, Path::new(&listing.dir)).map_err(|e| {
-            Failure::new(
-                ErrorCode::Unreachable,
-                format!("could not start session {id}: {e}"),
-            )
-        })?;
+/// Checks that session `id`, which a `new-window` or `new-tab` attaches, runs or is saved, before
+/// the command launches Wolf. Wolf starts a saved one, since a session whose server runs inside
+/// the application lists as saved and takes no other server.
+pub(crate) fn check_attach(state: &Path, id: SessionId) -> Result<(), Failure> {
+    match find_session(state, id) {
+        Some(_) => Ok(()),
+        None => Err(not_found(id)),
     }
-    Ok(())
 }
 
 /// Opens `request`'s file in the server of the session its `WOLF_SESSION_ID` names, waiting there

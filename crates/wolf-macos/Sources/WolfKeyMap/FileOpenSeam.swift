@@ -24,22 +24,27 @@ public enum FileOpenSeam {
     /// The drained item to hand to `WolfCoreHandle.place_file_waiting` with the file; `nil` when
     /// the request does not wait. Dropping it unhanded ends the command's wait with `1`.
     public let wait: FfiOpenItem?
+    /// The machine `--host` named, whose path `target` is; `""` for this machine's.
+    public let machine: String
 
-    init(target: Target, sessionId: String) {
+    init(target: Target, sessionId: String, machine: String = "") {
       self.target = target
       self.sessionId = sessionId
+      self.machine = machine
       wait = nil
     }
 
     /// Decodes a drained or Finder item. An unknown kind is an activate.
     public init(_ item: FfiOpenItemRef) {
       (target, sessionId) = Self.decode(item)
+      machine = item.machine().toString()
       wait = nil
     }
 
     /// Decodes a drained item, taken from its vec with `pop()`, and keeps it when it waits.
     public init(owning item: FfiOpenItem) {
       (target, sessionId) = Self.decode(item)
+      machine = item.machine().toString()
       wait = item.waits() ? item : nil
     }
 
@@ -140,6 +145,43 @@ public enum FileOpenSeam {
         file: file, project: WindowStateCodec.projectDirectory(file, windows: open),
         current: current)
     }
+  }
+
+  /// What the coordinator does with a request whose path is of another machine, from `--host`.
+  /// `current` is §4's current tab, `nil` with no live window.
+  public enum RemoteRoute {
+    /// Open Remote Folder on `directory` from `current`.
+    case openFolder(directory: String, current: Int?)
+    /// Open Remote Folder on `folder` from `current`, then open `file` in the tab that lands.
+    case openFile(file: String, folder: String, current: Int?)
+  }
+
+  /// The route for `request`, whose path is of `request.machine`; `nil` for an activate. A file's
+  /// folder is the nearest directory of a live tab of that machine that contains it, else its own
+  /// directory: no tab of another machine, or of this one, counts, and no repository is looked
+  /// for, since that disk is not this Mac's.
+  public static func remoteRoute(
+    _ request: Request, windows: [OpenFolderSeam.LiveWindow], stacking: StackingOrder
+  ) -> RemoteRoute? {
+    let current = currentTab(windows: windows, stacking: stacking)
+    switch request.target {
+    case .activate:
+      return nil
+    case .directory(let directory):
+      return .openFolder(directory: directory, current: current)
+    case .file(let file):
+      let open = windows.flatMap(\.tabs).filter { $0.machine == request.machine }
+      let containing = open.map(\.directory).filter { holds($0, file) }
+      let nearest = containing.max { $0.count < $1.count }
+      let own = (file as NSString).deletingLastPathComponent
+      return .openFile(file: file, folder: nearest ?? own, current: current)
+    }
+  }
+
+  /// Whether `directory`, a path, holds `file` at any depth, by its components.
+  static func holds(_ directory: String, _ file: String) -> Bool {
+    guard !directory.isEmpty else { return false }
+    return directory == "/" || file.hasPrefix(directory + "/")
   }
 
   /// §5.1 rule 1's tab for `session`: `front`, the frontmost window's active tab, when it shows

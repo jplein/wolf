@@ -33,21 +33,39 @@ pub struct CommandWindow {
 pub enum Attach {
     /// Nothing: an empty tab.
     Empty,
-    /// The session `--session` names, which `wolf` started when it was saved.
+    /// The session `--session` names, which the coordinator starts when it is saved.
     Session(SessionId),
     /// The directory `--dir` names, absolute, opened as Open Folder's steps 2 and 3 open it.
     Dir(PathBuf),
+    /// The session `--session` names on `machine`, `--host`'s, by the name given to `ssh`.
+    RemoteSession { machine: String, session: SessionId },
+    /// The directory `--dir` names on `machine`, canonical there, opened as Open Remote Folder's
+    /// steps 2 and 3 open it.
+    RemoteDir { machine: String, dir: PathBuf },
 }
 
 /// What the tab `command` opens attaches: [`Attach::Empty`] for a command that names neither a
 /// session nor a directory, and for a command that opens no tab.
 #[must_use]
 pub fn attach(command: &WindowCommand) -> Attach {
-    match (command.session(), command.dir()) {
-        (Some(session), _) => Attach::Session(session),
-        (None, Some(dir)) => Attach::Dir(dir.to_path_buf()),
-        (None, None) => Attach::Empty,
+    let machine = command.machine().map(str::to_owned);
+    match (command.session(), command.dir(), machine) {
+        (Some(session), _, Some(machine)) => Attach::RemoteSession { machine, session },
+        (None, Some(dir), Some(machine)) => Attach::RemoteDir {
+            machine,
+            dir: dir.to_path_buf(),
+        },
+        (Some(session), _, None) => Attach::Session(session),
+        (None, Some(dir), None) => Attach::Dir(dir.to_path_buf()),
+        (None, None, _) => Attach::Empty,
     }
+}
+
+/// The refusal of a `new-window` or `new-tab` whose `--session` names `session`, which runs
+/// inside the app and so shows in its own tab alone (`specs/wolf-command.md#3-commands`).
+#[must_use]
+pub fn runs_inside(session: SessionId) -> String {
+    format!("session {session} runs inside Wolf, so only the tab it runs in shows it")
 }
 
 /// What a drained command acts on.
