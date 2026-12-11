@@ -70,6 +70,8 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 ## Testing
 
-`SessionClient::start_in_process` starts a `SessionServer` and owns it. A test that needs the server itself, or a raw connection, starts one and calls `connect`. `SessionServer::states` and `SessionClient::replica_states` give each side's fold state and published snapshot, for a check that the replica holds the server's, `SessionServer::served_searches` counts the searches a server runs for its clients, and `Replica::new` with `Replica::apply` replays a recorded stream. `ServerOptions::panic_on` makes one call's handling panic, and `ServerOptions::protocol` makes a server speak another protocol version, seams no flag of the binary sets.
+`SessionClient::start_in_process` starts a `SessionServer` and owns it. A test that needs the server itself, or a raw connection, starts one and calls `connect`. `SessionServer::states` and `SessionClient::replica_states` give each side's fold state and published snapshot, for a check that the replica holds the server's, `SessionServer::served_searches` counts the searches a server runs for its clients, and `Replica::new` with `Replica::apply` replays a recorded stream.
+
+`ServerOptions::panic_on` makes one call's handling panic, and `ServerOptions::protocol` makes a server speak another protocol version, seams no flag of the binary sets.
 
 [The tests' README](../../tests/README.md) has the tests, among them the mode that runs core's tests through a server and those that run `wolf internal-server`, the broker and the relay.
