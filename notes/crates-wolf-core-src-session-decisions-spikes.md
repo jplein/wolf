@@ -86,7 +86,8 @@ Against a machine `<m>` with `wolf` installed, as PC1's step 2 checks:
 
 ### PC6. `wolf --host` on GNOME
 
-PC5's steps, with `wolf-gnome`.
+1. Run PC5's steps with `wolf-gnome`.
+2. From a terminal in front of Wolf, run `wolf --host <m> <dir>` for a folder of `<m>` open in a tab of a window behind another, then for one no tab has open. Check that each brings its window forward, as `wolf <dir>` of a folder of this machine does.
 
 ### PC7. The refusals of `--session`
 

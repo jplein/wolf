@@ -78,7 +78,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 - Every Open Folder reaches `AppDelegate.openFolder(_:from:)`, and every Open Remote Folder `openRemoteFolder(machine:path:from:then:)`; a fill replaces the empty tab with a new tab on the folder rather than changing its directory ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder)).
 - A request or window command from `wolf`, or a Finder open, waits in `AppDelegate`'s one queue until the launch restore is in place, then runs in arrival order ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)). A command is answered after a snapshot, and a `close-tab` its Neovim checks at that tab's teardown ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#window-and-tab-commands)). A directory request raises the view its Open Folder lands on.
-- A `new-` command or a request naming another machine lands as Open Remote Folder does once that machine's broker answers, so later items may run first.
+- A `new-` command or a request naming another machine lands as Open Remote Folder does once that machine's broker answers, so later items may run first ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#window-and-tab-commands)).
 - A new window takes its size from the stacking order's first window, never the key window, and cascades from it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#new-windows)).
 
 ## Sessions
