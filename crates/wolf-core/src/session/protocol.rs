@@ -738,12 +738,12 @@ fn decode_record(body: Value) -> Result<EditorRecord, SessionError> {
 }
 
 /// `[name, body]`.
-fn message(name: &str, body: Value) -> Value {
+pub(crate) fn message(name: &str, body: Value) -> Value {
     Value::Array(vec![Value::from(name), body])
 }
 
 /// The name and body of `[name, body]`.
-fn split(value: Value) -> Result<(String, Value), SessionError> {
+pub(crate) fn split(value: Value) -> Result<(String, Value), SessionError> {
     let Value::Array(mut pair) = value else {
         return Err(SessionError::Protocol(
             "a message that is not an array".to_owned(),
@@ -782,6 +782,6 @@ fn take(entries: &mut Vec<(Value, Value)>, key: &str) -> Option<Value> {
 }
 
 /// The error of an unknown message name.
-fn unknown(name: &str) -> SessionError {
+pub(crate) fn unknown(name: &str) -> SessionError {
     SessionError::Protocol(format!("an unknown message {name:?}"))
 }

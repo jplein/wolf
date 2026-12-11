@@ -1,7 +1,7 @@
 //! Headless tests of the session protocol's encoding (`specs/sessions.md`): every message a client
 //! or a server sends survives `encode`, `wire::write_frame`, `wire::read_frame` and `decode`
-//! unchanged; an unattached connection's messages carry their contract names; the frozen messages
-//! are the bytes the contract spells out; a frame's length is
+//! unchanged; an unattached connection's messages carry their contract names; the frozen messages,
+//! the broker's hello among them, are the bytes the contract spells out; a frame's length is
 //! checked before its body is read; and a message of an unknown name is an error.
 //!
 //! No Neovim and no server run: each case builds its messages and reads them back from bytes in
@@ -28,6 +28,7 @@ use wolf_core::app_state::{
 };
 use wolf_core::redraw::{Event, WindowReport, WindowShows};
 use wolf_core::render::ToastDismissal;
+use wolf_core::session::broker::BrokerReply;
 use wolf_core::session::protocol::{
     Attach, Call, ClientInfo, ClientMessage, EditorRecord, End, EndReply, FrameDelta, Hello,
     HelloReply, Published, RecordedEvent, ServerMessage, SessionState, PROTOCOL_VERSION,
@@ -1125,6 +1126,31 @@ fn frozen_messages_are_the_contracts_bytes() {
              key that differs, that a field was renamed"
         );
     }
+}
+
+/// F-a. The broker's hello, which a client of any version reads, is the bytes the contract spells
+/// out.
+#[test]
+fn the_broker_hello_keeps_its_frozen_bytes() {
+    let value = BrokerReply::Hello { protocol: 7 }
+        .encode()
+        .unwrap_or_else(|e| panic!("the broker hello did not encode: {e:?}"));
+    let want = [
+        &[0x00, 0x00, 0x00, 0x13][..],
+        &[0x92, 0xa6],
+        b"broker",
+        &[0x81, 0xa8],
+        b"protocol",
+        &[0x07],
+    ]
+    .concat();
+    assert_eq!(
+        frame_bytes(&value),
+        want,
+        "the broker's hello must encode to the frozen bytes, its 4-byte big-endian length then \
+         the msgpack array of the name broker and the map of protocol; the left is what the \
+         encoder wrote. A name or key that differs means the frozen message was renamed"
+    );
 }
 
 /// `message`'s frame bytes.

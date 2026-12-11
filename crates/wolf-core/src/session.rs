@@ -2,7 +2,8 @@
 //! [`registry`] of the session servers' sockets, [`SessionDaemon`], which serves a session on its
 //! socket, the saved-state store, [`SessionStore`], the listing of running and saved sessions,
 //! [`list_sessions`] and [`find_session`], the client, [`SessionClient`], with its [`Replica`], and
-//! [`Unattached`], a connection that attaches nothing, for the `wolf` command.
+//! [`Unattached`], a connection that attaches nothing, for the `wolf` command, and [`remote`], a
+//! client's channels to another machine, whose `wolf internal-broker` serves [`broker`].
 //! `specs/sessions.md` is the contract.
 //!
 //! A server owns a [`WolfCore`](crate::WolfCore) on a thread of its own and serves it to any
@@ -15,8 +16,10 @@
 //! The crate root re-exports [`SessionClient`], [`SessionServer`], [`ClientOptions`],
 //! [`ServerOptions`] and [`SessionError`]; everything else here is reached by its path.
 
+pub mod broker;
 pub mod protocol;
 pub mod registry;
+pub mod remote;
 pub mod wire;
 
 mod client;
@@ -30,6 +33,8 @@ use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 
 pub use client::SessionClient;
 pub use daemon::{DaemonError, SessionDaemon};
@@ -115,10 +120,14 @@ pub struct ServerOptions {
     /// matched against the leading identifier of the call's `Debug` form. The `wolf` binary
     /// never sets it.
     pub panic_on: Option<String>,
+    /// A test's seam: the protocol version the server speaks, [`PROTOCOL_VERSION`] by default.
+    /// The `wolf` binary never sets another.
+    pub protocol: u32,
 }
 
 impl Default for ServerOptions {
-    /// [`BACKLOG_DEFAULT`], a random ID, and no saved state, socket or panic.
+    /// [`BACKLOG_DEFAULT`], a random ID, no saved state, socket or panic, and
+    /// [`PROTOCOL_VERSION`].
     fn default() -> Self {
         Self {
             backlog: BACKLOG_DEFAULT,
@@ -126,12 +135,13 @@ impl Default for ServerOptions {
             state: None,
             socket: None,
             panic_on: None,
+            protocol: PROTOCOL_VERSION,
         }
     }
 }
 
 /// One session [`list_sessions`] lists.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionListing {
     /// The session's ID.
     pub id: SessionId,

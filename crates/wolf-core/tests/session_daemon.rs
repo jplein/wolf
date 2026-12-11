@@ -3,8 +3,9 @@
 //! starter's process group; `registry::start_server` returns once the daemon listens, whose end
 //! removes its socket and its log, and starts it with the starter's launch record undone;
 //! `registry::open_dir` cold-starts a directory's saved session, then finds it running, and
-//! says whether the session it answers is new; and `registry::ensure` starts a session only
-//! when no server runs it.
+//! says whether the session it answers is new; `registry::ensure` starts a session only when no
+//! server runs it; and a daemon closes every descriptor its starter handed down but, on macOS,
+//! the version lock of `--version-lock`, which it holds while it runs.
 //!
 //! The binary is its own because the daemons take `WOLF_STATE_DIR`, `WOLF_NVIM_BIN` and
 //! `WOLF_INIT_LUA` from the process environment, which [`daemon_env`] sets once, before any case
@@ -20,13 +21,18 @@
 //! - A server's Neovim inherits the server's environment whole, launch record included: only a
 //!   terminal's shell has the record undone, so what Neovim reads of a recorded variable is what
 //!   the server was started with.
+//! - A pipe's reader reads an end of file once every descriptor of its write end is closed, and
+//!   a `flock` lock belongs to the open file, so it stays held while any process keeps a
+//!   descriptor of it.
 
 mod common;
 
+use std::io::Read as _;
+use std::os::fd::{AsRawFd as _, RawFd};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Once;
+use std::sync::{mpsc, Once};
 use std::time::{Duration, Instant};
 
 use common::{
@@ -413,4 +419,127 @@ fn a_started_server_undoes_its_starters_launch_record() {
     drop(client);
     drop(waiter);
     force_end(session);
+}
+
+/// Runs `wolf internal-server --dir <dir>` detached, with `fd` cleared of close-on-exec in the
+/// starter alone and `extra` after `--dir`, waits for the starter to exit, and returns the session
+/// its stdout names.
+fn start_handing_down(dir: &Path, fd: RawFd, extra: &[String]) -> SessionId {
+    let mut cmd = Command::new(wolf_bin());
+    cmd.arg("internal-server")
+        .arg("--dir")
+        .arg(dir)
+        .args(extra)
+        .stdin(Stdio::null());
+    // SAFETY: the closure calls `fcntl` alone, which is async-signal-safe and takes no pointer.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let out = cmd.output().expect("failed to run the starter");
+    assert!(
+        out.status.success(),
+        "the starter must exit 0 once its daemon listens; it exited {} with stderr:\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let line = String::from_utf8_lossy(&out.stdout).into_owned();
+    SessionId::parse(line.trim())
+        .unwrap_or_else(|| panic!("the starter's stdout {line:?} names no session ID"))
+}
+
+/// D-a. A detached daemon closes a descriptor its starter handed down, so a reader of a pipe
+/// whose write end the starter inherited reads its end once the starter and the test close
+/// theirs, while the daemon goes on serving.
+#[test]
+fn a_daemon_closes_the_descriptors_its_starter_passed_down() {
+    daemon_env();
+    let dir = server_cwd();
+    let mut ends = EndsDaemons::new(dir.clone());
+    let (mut reader, writer) = std::io::pipe().expect("failed to make a pipe");
+
+    let session = start_handing_down(&dir, writer.as_raw_fd(), &[]);
+    ends.sessions.push(session);
+    drop(writer);
+    let (read_tx, read) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = read_tx.send(reader.read_to_end(&mut bytes).map(|_| bytes));
+    });
+    let got = read.recv_timeout(FLUSH_TIMEOUT);
+    assert!(
+        matches!(&got, Ok(Ok(bytes)) if bytes.is_empty()),
+        "the pipe must read an end of file, with no bytes, within {FLUSH_TIMEOUT:?} of the starter's \
+         exit and the test's close: a timeout means a process the starter started still holds \
+         its write end; it got {got:?}"
+    );
+    assert_eq!(
+        answering(session),
+        Ok(session),
+        "session {session}'s daemon must still answer once the pipe read its end"
+    );
+}
+
+/// D-b. A detached daemon keeps the version lock it was handed: an exclusive lock on the file
+/// fails while the daemon runs, after the starter and the test closed theirs, and succeeds once
+/// the daemon is ended.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_daemon_keeps_its_version_lock() {
+    daemon_env();
+    let dir = server_cwd();
+    let mut ends = EndsDaemons::new(dir.clone());
+    let lock_path = server_cwd().join("version.lock");
+    let held = std::fs::File::create(&lock_path).expect("failed to create the lock file");
+    // SAFETY: flock takes no pointer; the descriptor is the open file's.
+    let rc = unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_SH) };
+    assert!(
+        rc == 0,
+        "premise: a shared lock on {} must be taken: {}",
+        lock_path.display(),
+        std::io::Error::last_os_error()
+    );
+
+    let fd = held.as_raw_fd();
+    let session = start_handing_down(&dir, fd, &["--version-lock".to_owned(), fd.to_string()]);
+    ends.sessions.push(session);
+    drop(held);
+
+    let probe = std::fs::File::open(&lock_path).expect("failed to open the lock file");
+    let try_exclusive = || {
+        // SAFETY: flock takes no pointer; the descriptor is the open file's.
+        let rc = unsafe { libc::flock(probe.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error().raw_os_error())
+        }
+    };
+    let refused = try_exclusive();
+    assert_eq!(
+        refused,
+        Err(Some(libc::EWOULDBLOCK)),
+        "an exclusive lock must fail EWOULDBLOCK ({}) while session {session}'s daemon holds its \
+         version lock; Ok(()) means no process holds a shared lock on the file",
+        libc::EWOULDBLOCK
+    );
+
+    force_end(session);
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    loop {
+        let got = try_exclusive();
+        if got.is_ok() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "an exclusive lock must succeed within {FLUSH_TIMEOUT:?} of the daemon's forced end; \
+             the last try failed with errno {got:?}"
+        );
+        std::thread::sleep(POLL_INTERVAL);
+    }
 }

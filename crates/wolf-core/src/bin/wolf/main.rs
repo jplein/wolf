@@ -18,7 +18,9 @@
 //! The parser, the help and the reserved words all read one table of flags ([`FLAGS`]) and one
 //! of commands ([`COMMANDS`]), so a command or a flag is added there alone.
 //!
-//! `wolf internal-server` runs a session's server ([`server`]), outside the grammar and its help.
+//! `wolf internal-server` runs a session's server ([`server`]), and `wolf internal-broker` and
+//! `wolf internal-attach` the remote ends of a channel from another machine ([`remote`]), each
+//! outside the grammar and its help.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -28,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+mod remote;
 mod runtime;
 mod server;
 mod sessions;
@@ -35,6 +38,7 @@ mod sessions;
 mod versions;
 
 use serde::Serialize;
+use wolf_core::session::remote::{ATTACH_COMMAND, BROKER_COMMAND};
 use wolf_core::{
     answer_query, state_dir, ErrorCode, OpenChannelError, OpenClient, OpenReply, OpenRequest,
     OpenTarget, SessionId, TabId, WindowCommand, WindowId, WindowQuery, WOLF_SESSION_ID_ENV,
@@ -1458,8 +1462,11 @@ fn print(parsed: &Parsed, outcome: Result<Answer, Failure>) -> u8 {
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    if args.first().is_some_and(|first| first == server::COMMAND) {
-        return server::main(&args[1..]);
+    match args.first().and_then(|first| first.to_str()) {
+        Some(server::COMMAND) => return server::main(&args[1..]),
+        Some(BROKER_COMMAND) => return remote::broker_main(&args[1..]),
+        Some(ATTACH_COMMAND) => return remote::attach_main(&args[1..]),
+        _ => {}
     }
     let parsed = parse(&args);
     let outcome = answer(&parsed);

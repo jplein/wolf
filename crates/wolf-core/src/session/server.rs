@@ -40,7 +40,7 @@ use crate::redraw::{catch_up, RedrawFold};
 use crate::render::{SharedSnapshot, Snapshot};
 use crate::session::protocol::{
     editor_message, Attach, Call, ClientInfo, ClientMessage, EditorRecord, EndReply, FrameDelta,
-    HelloReply, Published, RecordedEvent, ServerMessage, SessionState, PROTOCOL_VERSION,
+    HelloReply, Published, RecordedEvent, ServerMessage, SessionState,
 };
 use crate::session::registry;
 use crate::session::store::{SaveWriter, SessionStore};
@@ -582,6 +582,7 @@ fn serve(
         saver,
         socket: opts.socket,
         panic_on: opts.panic_on,
+        protocol: opts.protocol,
         writers: Vec::new(),
         driver: None,
         claims: 0,
@@ -724,6 +725,8 @@ struct Server {
     socket: Option<PathBuf>,
     /// The call whose handling panics, a test's seam.
     panic_on: Option<String>,
+    /// The protocol version the server speaks, a test's seam.
+    protocol: u32,
     /// The connections' writer threads, each with its stream, pruned as they end.
     writers: Vec<(JoinHandle<()>, UnixStream)>,
     /// The attached connection that drives, `None` while none is attached.
@@ -951,7 +954,7 @@ impl Server {
         match (message, stage) {
             (ClientMessage::Hello(hello), Stage::New) => {
                 let reply = self.hello_reply();
-                if hello.protocol == PROTOCOL_VERSION {
+                if hello.protocol == self.protocol {
                     let info = ClientInfo {
                         machine: hello.machine,
                         tab: hello.tab,
@@ -1036,7 +1039,7 @@ impl Server {
             clients,
             dir: self.shared.dir.clone(),
             programs: self.running_programs(),
-            protocol: PROTOCOL_VERSION,
+            protocol: self.protocol,
             session: self.shared.session,
         }
     }

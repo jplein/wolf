@@ -12,7 +12,7 @@
 use std::ffi::{CString, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd as _};
+use std::os::fd::{AsRawFd, FromRawFd as _, RawFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::os::unix::process::CommandExt as _;
@@ -42,7 +42,14 @@ const FNV_PRIME: u64 = 0x0100_0000_01b3;
 /// The shared lock on the copy a server runs from, held until it is dropped.
 pub struct VersionLock {
     /// The lock file, whose descriptor holds the lock.
-    _file: File,
+    file: File,
+}
+
+impl VersionLock {
+    /// The lock file's descriptor.
+    pub fn fd(&self) -> RawFd {
+        self.file.as_raw_fd()
+    }
 }
 
 /// When `exe` is a bundle's `<X>.app/Contents/Resources/bin/wolf`, makes or finds the copy of
@@ -107,7 +114,7 @@ pub fn take_lock(parsed: &Parsed) -> Result<Option<VersionLock>, String> {
     }
     // SAFETY: the descriptor is open, and the bundle's `wolf` handed it to this process alone.
     let file = unsafe { File::from_raw_fd(fd) };
-    Ok(Some(VersionLock { _file: file }))
+    Ok(Some(VersionLock { file }))
 }
 
 /// Releases `lock` and, when `exe` runs from a copy no other server holds, removes the copy.

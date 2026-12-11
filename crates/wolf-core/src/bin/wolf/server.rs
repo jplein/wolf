@@ -34,6 +34,10 @@ const SERVER_COLS: u16 = 80;
 /// The session's grid height until a client resizes it.
 const SERVER_ROWS: u16 = 24;
 
+/// The most descriptors [`close_inherited`] closes by number when it cannot list them, a bound on
+/// a soft limit that may read as unlimited.
+const CLOSE_FALLBACK_MAX: RawFd = 65_536;
+
 /// The status line the detached server writes once it listens.
 const READY_OK: &str = "ok";
 /// The prefix of the status line the detached server writes when it cannot start.
@@ -119,6 +123,10 @@ fn run(args: &[OsString]) -> Result<ExitCode, String> {
     versions::exec_copy_of_bundle(&exe, args)?;
     #[cfg(target_os = "macos")]
     let version_lock = versions::take_lock(&parsed)?;
+    #[cfg(target_os = "macos")]
+    let keep: Vec<RawFd> = version_lock.iter().map(versions::VersionLock::fd).collect();
+    #[cfg(not(target_os = "macos"))]
+    let keep: Vec<RawFd> = Vec::new();
     let runtime = runtime::resolve(&exe)?;
     runtime::mark_session_server();
     let state = state_dir().ok_or("no state directory: set WOLF_STATE_DIR or HOME")?;
@@ -130,7 +138,7 @@ fn run(args: &[OsString]) -> Result<ExitCode, String> {
         (None, None)
     } else {
         (
-            Some(detach(&state, session)?),
+            Some(detach(&state, session, &keep)?),
             Some(registry::log_path(&state, session)),
         )
     };
@@ -189,7 +197,9 @@ fn report(mut ready: File, status: &str) {
 /// server listens, `2` printing the message otherwise. Its child leaves the starter's session
 /// and process group and forks again, then exits. The grandchild returns the status pipe's write
 /// end, with `/dev/null` as its stdin and stdout and its log, beside the socket, as its stderr.
-fn detach(state: &Path, session: SessionId) -> Result<File, String> {
+/// It keeps that write end and each descriptor of `keep` open, and closes every other descriptor
+/// it inherited ([`redirect`]).
+fn detach(state: &Path, session: SessionId, keep: &[RawFd]) -> Result<File, String> {
     let (mut ready_rx, ready_tx) = status_pipe()?;
     // SAFETY: no other thread exists, so the child may run anything.
     let pid = unsafe { libc::fork() };
@@ -231,7 +241,9 @@ fn detach(state: &Path, session: SessionId) -> Result<File, String> {
         // SAFETY: as above; the grandchild, when there is one, holds its own status pipe.
         unsafe { libc::_exit(if pid < 0 { 2 } else { 0 }) };
     }
-    if let Err(e) = redirect(state, session) {
+    let mut kept = keep.to_vec();
+    kept.push(ready_tx.as_raw_fd());
+    if let Err(e) = redirect(state, session, &kept) {
         let message = format!("cannot redirect the server's output: {e}");
         report(ready_tx, &format!("{READY_ERROR}{message}"));
         return Err(message);
@@ -282,8 +294,12 @@ fn read_ready(ready_rx: &mut File) -> Result<(), String> {
     }
 }
 
-/// Points stdin and stdout at `/dev/null` and stderr at `session`'s log.
-fn redirect(state: &Path, session: SessionId) -> std::io::Result<()> {
+/// Points stdin and stdout at `/dev/null` and stderr at `session`'s log, then closes every
+/// descriptor above the standard three but those of `keep`, so a starter waiting for a pipe it
+/// handed down to close does not wait on the server. Each descriptor of `keep` belongs to a live
+/// `File`, and the two files opened here are dropped before the closing, so nothing a live
+/// object owns is closed under it.
+fn redirect(state: &Path, session: SessionId, keep: &[RawFd]) -> std::io::Result<()> {
     let null = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -299,5 +315,40 @@ fn redirect(state: &Path, session: SessionId) -> std::io::Result<()> {
             return Err(std::io::Error::last_os_error());
         }
     }
+    drop(null);
+    drop(log);
+    close_inherited(keep);
     Ok(())
+}
+
+/// Closes each descriptor above stderr that `/dev/fd` lists and `keep` does not hold, or, when
+/// `/dev/fd` cannot be read, each below the soft `RLIMIT_NOFILE`, up to [`CLOSE_FALLBACK_MAX`].
+fn close_inherited(keep: &[RawFd]) {
+    let open: Vec<RawFd> = match std::fs::read_dir("/dev/fd") {
+        Ok(entries) => entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .collect(),
+        Err(_) => (0..descriptor_limit()).collect(),
+    };
+    for fd in open {
+        if fd > libc::STDERR_FILENO && !keep.contains(&fd) {
+            // SAFETY: no live object owns `fd`: the listing's own descriptor is closed already,
+            // and every descriptor this process means to keep is in `keep`.
+            unsafe { libc::close(fd) };
+        }
+    }
+}
+
+/// The soft `RLIMIT_NOFILE`, at most [`CLOSE_FALLBACK_MAX`].
+fn descriptor_limit() -> RawFd {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `limit` is a valid place for the limits.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return CLOSE_FALLBACK_MAX;
+    }
+    RawFd::try_from(limit.rlim_cur).map_or(CLOSE_FALLBACK_MAX, |soft| soft.min(CLOSE_FALLBACK_MAX))
 }

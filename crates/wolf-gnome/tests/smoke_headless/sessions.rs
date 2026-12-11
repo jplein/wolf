@@ -104,7 +104,7 @@ reap_within() {
     app_pid=
 }
 
-# Marks the scenario's exit for the test, which then ends the servers that hold cage open.
+# Marks the scenario's exit for the test, which then ends the servers left running.
 trap ': > "$SS_DONE"' EXIT
 
 # --- Run 1 ---------------------------------------------------------------------
@@ -162,8 +162,8 @@ exit 0
 "#;
 
 /// Ends every session server left running under each of its state directories: once the
-/// scenario has exited, through [`wait_for_cage`], and again when dropped, red or green. A server
-/// holds `cage`'s primary-client pipe open, so `cage` exits only once every server has
+/// scenario has exited, through [`wait_for_cage`], and again when dropped, red or green, so no
+/// server outlives the smoke
 /// (`notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#launching`).
 pub(super) struct EndServersOnDrop(pub(super) Vec<PathBuf>);
 

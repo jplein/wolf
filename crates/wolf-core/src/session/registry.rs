@@ -16,13 +16,15 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+
+use serde::{Deserialize, Serialize};
 
 use crate::ids::SessionId;
 use crate::open_channel::OPEN_SOCKET_PATH_MAX;
-use crate::session::protocol::HelloReply;
+use crate::session::protocol::{EndReply, HelloReply};
 use crate::session::store::SessionStore;
-use crate::session::{identify, SessionError, REQUEST_TIMEOUT_DEFAULT};
+use crate::session::{identify, SessionError, Unattached, REQUEST_TIMEOUT_DEFAULT};
 use crate::socket::{probe, Probe};
 use crate::state::{ensure_private_dir, swap_dir_name};
 use crate::terminal::launch_env_undo;
@@ -38,6 +40,12 @@ pub const SOCKET_NAME_LEN: usize = 12;
 /// How long a listing waits for each server's answer to its hello, which waits behind any
 /// request the server is carrying out.
 pub const IDENTIFY_TIMEOUT: Duration = REQUEST_TIMEOUT_DEFAULT;
+
+/// How long [`restart`] waits for an ended session's server to stop answering on its socket.
+pub const RESTART_WAIT: Duration = REQUEST_TIMEOUT_DEFAULT;
+
+/// How often [`restart`] probes an ended session's socket.
+const RESTART_POLL: Duration = Duration::from_millis(50);
 
 /// The suffix of a socket's log, beside it.
 const LOG_SUFFIX: &str = ".log";
@@ -89,7 +97,7 @@ pub struct Found {
 }
 
 /// The session [`open_dir`] found or started for a directory.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Opened {
     /// The session.
     pub session: SessionId,
@@ -309,6 +317,71 @@ pub fn ensure(
     }
     start_server(wolf, dir, Some(session))?;
     Ok(true)
+}
+
+/// Ends `session` under `state_dir` and starts it again under its ID with `wolf`, keeping its
+/// saved tab (`specs/sessions.md#versions`), as for a server of another protocol version.
+///
+/// `end` deletes the session's `session_state` row, so the row is read first, the session is
+/// ended through an [`Unattached`] connection, whose `end` a server of any version answers, and
+/// once no server answers on its socket the row is written back and [`ensure`] starts the session
+/// in the directory its server's hello named, restoring the tab with fresh shells. An `end`
+/// refused without `force` is returned as is, and a session no server runs is started from its
+/// row.
+///
+/// # Errors
+///
+/// [`RegistryError::Io`] of kind [`io::ErrorKind::NotFound`] when no server runs the session and
+/// it has no row, [`RegistryError::InUse`] when its server still answers [`RESTART_WAIT`] after it
+/// ended, and those of [`Unattached::connect`], its `end` and [`ensure`].
+pub fn restart(
+    state_dir: &Path,
+    wolf: &Path,
+    session: SessionId,
+    force: bool,
+) -> Result<EndReply, RegistryError> {
+    let store = SessionStore::open(state_dir);
+    let saved = store.read(session);
+    let Some(unattached) = Unattached::connect(state_dir, session)? else {
+        let saved = saved.ok_or_else(|| not_found(session))?;
+        ensure(state_dir, wolf, session, Path::new(&saved.directory))?;
+        return Ok(EndReply {
+            ended: true,
+            ..EndReply::default()
+        });
+    };
+    let dir = unattached.hello().dir.clone();
+    let reply = unattached.end(force)?;
+    if !reply.ended {
+        return Ok(reply);
+    }
+    wait_gone(state_dir, session)?;
+    if let Some(saved) = &saved {
+        store.write(session, &saved.directory, &saved.tab);
+    }
+    ensure(state_dir, wolf, session, Path::new(&dir))?;
+    Ok(reply)
+}
+
+/// The error of a session no server runs and no row holds.
+fn not_found(session: SessionId) -> RegistryError {
+    RegistryError::Io(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("no session {session} is running or saved"),
+    ))
+}
+
+/// Waits until no server answers on `session`'s socket under `state_dir`, probing every
+/// [`RESTART_POLL`] for up to [`RESTART_WAIT`].
+fn wait_gone(state_dir: &Path, session: SessionId) -> Result<(), RegistryError> {
+    let deadline = Instant::now() + RESTART_WAIT;
+    while running(state_dir, session) {
+        if Instant::now() >= deadline {
+            return Err(RegistryError::InUse(socket_path(state_dir, session)?));
+        }
+        std::thread::sleep(RESTART_POLL);
+    }
+    Ok(())
 }
 
 /// Takes `dir`'s find-or-create lock under `state_dir`, creating [`sessions_dir`] private, and

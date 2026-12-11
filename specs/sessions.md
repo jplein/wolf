@@ -4,7 +4,7 @@ A session is everything a tab holds: one Neovim, its terminals, its pane layout 
 
 "Session" also names a terminal session and the snapshot-and-wake pattern elsewhere in this repository. Here it names the tab-level unit alone, and a core terminal is a terminal.
 
-The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; `Unattached`, a connection that attaches nothing, for the `wolf` command; and the client, `SessionClient`. Both `WolfCore` and `SessionClient` satisfy `CoreApi`: a front-end drives a session through its client, and core's tests drive a `WolfCore` through the same calls.
+The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; `Unattached`, a connection that attaches nothing, for the `wolf` command; the client, `SessionClient`; and `remote::Remote`, a client's channels to another machine. Both `WolfCore` and `SessionClient` satisfy `CoreApi`: a front-end drives a session through its client, and core's tests drive a `WolfCore` through the same calls.
 
 ## Why the editor goes through the server
 
@@ -136,7 +136,9 @@ The `:qa` family in a Neovim of `wolf internal-server` notifies `wolf_end_sessio
 
 `wolf internal-server --dir DIR [--session ID] [--foreground]` runs the server of a session in the directory `DIR`, under the session ID given or a fresh one. It is outside [the command line's grammar](wolf-command.md#1-grammar) and its help, since no user runs it.
 
-It sets `WOLF_SESSION_SERVER` to `1` in its environment and names it in `WOLF_LAUNCH_ENV`, so its Neovim's `:q` on the tab's last pane detaches unasked and its `:qa` family ends the session ([Ending from Neovim](#ending-from-neovim)), while no terminal's shell inherits it. It starts the session's core, then binds the session's socket, and prints the session ID on one line of stdout once a client can connect. Without `--foreground` it detaches first, leaving the starter's session and process group, with `/dev/null` as its stdin and stdout and its log as its stderr, and the starter prints the ID and exits `0` once the server listens. A server that cannot start, as when its socket is another live server's, exits `2` with a message on stderr.
+It sets `WOLF_SESSION_SERVER` to `1` in its environment and names it in `WOLF_LAUNCH_ENV`, so its Neovim's `:q` on the tab's last pane detaches unasked and its `:qa` family ends the session ([Ending from Neovim](#ending-from-neovim)), while no terminal's shell inherits it. It starts the session's core, then binds the session's socket, and prints the session ID on one line of stdout once a client can connect. A server that cannot start, as when its socket is another live server's, exits `2` with a message on stderr.
+
+Without `--foreground` it detaches first, leaving the starter's session and process group, and the starter prints the ID and exits `0` once the server listens. The detached server has `/dev/null` as its stdin and stdout and its log as its stderr, and closes every other descriptor it inherited but the lock of [the per-version copy](#the-per-version-copy), so a starter that waits for a pipe it handed down to close, as `cage` waits on its client's, does not wait on the server.
 
 The server exits once its session ends, by `end` or `kill`, removing its socket and its log. A server that dies another way leaves both: the next listing removes the socket as stale, and the log stays for a person to read.
 
@@ -178,3 +180,39 @@ On macOS a server started from an application bundle runs from a copy of the bun
 The bundle's `wolf` makes the copy, or finds it made, and executes the copy's `wolf` with its own arguments, which then finds its runtime beside itself. Each server holds a shared lock on `versions/<fingerprint>.lock` while it runs. The server that ends last removes the copy, and each start from a bundle removes every other copy no server holds.
 
 Linux makes no copy, since a Nix store path never changes.
+
+## Remote
+
+A client reaches a session on another machine through the system `ssh` and the `wolf` on that machine's `PATH`, and uploads nothing. `session::remote::Remote` runs `ssh`, or the program `WOLF_SSH_BIN` names when it is set and not empty, with Wolf's own control socket: `ssh/<name>` under the state directory it is given, in a directory of mode `0700`, where `<name>` is `state::swap_dir_name` of the machine's name.
+
+Every run passes `ControlMaster=auto` and `ControlPersist`, so one authenticated connection per machine carries every channel and the user's `~/.ssh/config` applies, and `BatchMode=yes`, so a connection that would prompt fails with `ssh`'s own message. It also passes `ConnectTimeout`, `ServerAliveInterval` and `ServerAliveCountMax`, so a link that stops answering ends, and `-T`, since no channel needs a terminal.
+
+Each channel runs one remote command, `wolf internal-broker` or `wolf internal-attach --session ID`, which `sshd` hands the remote account's shell. A non-interactive command's `PATH` can lack `wolf`, so the command runs `wolf` through that account's login shell, as `exec "$SHELL" -l -c 'exec wolf …'`, but given the path of the machine's `wolf`, which `wolf-config.yaml`'s `remote-wolf` holds per machine, it runs that path, with no login shell.
+
+The command line holds no text a user typed: a path crosses the link inside a [broker](#the-broker) message, and reaches Neovim as its server's working directory or through [`wolf_path_cmd`](init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods), never as Ex text.
+
+Each remote command writes a line ending in `wolf-ready` on stdout before anything else, and then only frames, as [The connection](#the-connection) has them. A client discards what precedes that line, such as a login profile's output, and a channel that ends first, or sends no such line within `CHANNEL_TIMEOUT`, fails with `RemoteError::Unreachable`, carrying what `ssh` and the remote shell wrote on stderr.
+
+### The broker
+
+`wolf internal-broker` answers what a client on the broker's machine finds in its state directory. After its ready line it sends `broker`, whose body holds `protocol`, its `PROTOCOL_VERSION`. That message is frozen, and a client of another version fails with `RemoteError::Version` and closes the channel. The broker then answers each request, which `Remote` sends through the method of its name, in turn until its stdin closes:
+
+| Request     | Body               | Answer                                                                                                  |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------- |
+| `list`      | nil                | `listed`: `sessions`, maps of `id`, `dir` and `running`, as `session::list_sessions` lists them         |
+| `open_dir`  | `dir`              | `opened_dir`: `session` and `fresh`, as `registry::open_dir` finds or starts the session                |
+| `end`       | `session`, `force` | `ended`, as the session's server answers `end`; of a saved session, `ended` set once its row is deleted |
+| `check_dir` | `path`             | `checked_dir`: `dir`, the path canonical when it names a directory, else nil                            |
+| `restart`   | `session`, `force` | `ended`, as `registry::restart` answers ([Versions](#versions))                                         |
+
+A relative `dir` or `path` is relative to the remote account's home directory, where `sshd` starts the command, and `check_dir` takes a leading `~` for that directory. A request that fails, or that names no session, is answered `failed`, whose `message` says why.
+
+### The relay
+
+`wolf internal-attach --session ID` connects to the session's socket, then relays its stdin to the server and what the server sends to its stdout, so a client attaches over the channel as over the socket: `Remote::attach` returns the channel's local end, which `SessionClient::connect` takes. When its stdin closes it shuts the socket down for writing, which detaches the client, and it exits once the server closes the connection. With no server on the socket it writes no ready line and exits `2` with a message on stderr.
+
+### Versions
+
+A client attaching through the relay meets the server's own protocol version, and `SessionClient::connect` fails with `SessionError::Version` when it is not the client's. `registry::restart`, which the broker's `restart` runs on the server's machine, ends such a session and starts it again under its ID.
+
+It reads the session's saved row, sends `end`, which a server of any version answers ([The frozen messages](#the-frozen-messages)), and waits until no server answers on the socket. It then writes the row back and starts the session with `registry::ensure`, which restores that tab with fresh shells. An `end` refused without `force` is its answer, and a session no server runs is started from its row.

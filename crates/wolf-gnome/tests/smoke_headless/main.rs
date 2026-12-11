@@ -2717,10 +2717,10 @@ fn smoke_gtk_config_dirs(runtime: &Path) -> PathBuf {
 ///   every scenario here, which is what lets no scenario carry its own copy and none
 ///   forget it.
 /// * `WOLF_INIT_LUA` is REMOVED: with it and the `wolf` beside the app, a development app
-///   attaches its folder tabs to session server processes, which would keep its cage from
-///   exiting, holding its state directory and a Neovim. Without it every tab's core runs in a
-///   session server inside the app, which ends with it. A smoke that stages an `init.lua`, or
-///   whose subject is session servers, sets it after this call and ends every server it started.
+///   attaches its folder tabs to session server processes, which outlive its cage, holding its
+///   state directory and a Neovim. Without it every tab's core runs in a session server inside
+///   the app, which ends with it. A smoke that stages an `init.lua`, or whose subject is session
+///   servers, sets it after this call and ends every server it started.
 /// * `WOLF_SESSION_ID` is REMOVED: a suite run from a Wolf terminal inherits that terminal's
 ///   session ID, and a `wolf` command a scenario runs would then name a session of the
 ///   developer's, which the app under `cage` treats as shown by no tab only by luck.
@@ -2869,8 +2869,7 @@ fn cage_command(scenario: &str, cwd: &Path, runtime: &CageRuntime<'_>) -> Comman
         // Where the app writes its pid once it accepts input; `wait_ready` in
         // `READINESS_PRELUDE` reads it.
         .env("WOLF_READY_FILE", runtime.join(READY_FILE_NAME))
-        // A folder tab's server process would keep the cage from exiting; a smoke that wants one
-        // sets it again.
+        // A folder tab's server process would outlive the cage; a smoke that wants one sets it again.
         .env_remove(INIT_LUA_ENV)
         // Removed, never set: a dangling session-bus address kills the app under WebKit's sandbox.
         .env_remove("DBUS_SESSION_BUS_ADDRESS")

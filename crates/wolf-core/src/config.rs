@@ -4,8 +4,9 @@
 //! preferences directory (macOS `~/Library/Preferences/Wolf`, Linux
 //! `~/.config/wolf`), and reads — or creates-with-defaults — a
 //! `wolf-config.yaml` holding `config: { font-family, font-size, line-height,
-//! appearance, macos-option-as-alt, gtk-titlebar-style }`.
+//! appearance, macos-option-as-alt, gtk-titlebar-style, remote-wolf }`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The on-disk config file name read/created in the platform preferences dir.
@@ -104,6 +105,18 @@ pub struct WolfConfig {
     /// Where the tab bar is drawn (`tabs`/`native`); defaults to `tabs`. Read by
     /// the GTK front-end alone, once at launch.
     pub gtk_titlebar_style: GtkTitlebarStyle,
+    /// The remote path of `wolf` per machine name as given to `ssh`, which a remote channel
+    /// runs with no login shell (`specs/sessions.md#remote`); empty by default.
+    pub remote_wolf: BTreeMap<String, String>,
+}
+
+impl WolfConfig {
+    /// The remote path of `wolf` that [`remote_wolf`](Self::remote_wolf) gives `machine`, by
+    /// the name given to `ssh`; `None` when it gives none.
+    #[must_use]
+    pub fn remote_wolf_for(&self, machine: &str) -> Option<&str> {
+        self.remote_wolf.get(machine).map(String::as_str)
+    }
 }
 
 /// The on-disk file shape: a single top-level `config:` key wrapping the section.
@@ -115,8 +128,8 @@ struct ConfigFile {
 /// The `config:` section's kebab-case fields. The three font fields
 /// (`font-family`, `font-size`, `line-height`) are required: a section missing
 /// one deserializes to an error, which [`load_or_create`] treats as "fall back to
-/// defaults" (never a partial merge). `appearance`, `macos-option-as-alt` and
-/// `gtk-titlebar-style` default when absent.
+/// defaults" (never a partial merge). `appearance`, `macos-option-as-alt`,
+/// `gtk-titlebar-style` and `remote-wolf` default when absent.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct ConfigSection {
@@ -135,6 +148,10 @@ struct ConfigSection {
     /// failing the whole section (unlike the required font fields).
     #[serde(default = "default_gtk_titlebar_style")]
     gtk_titlebar_style: GtkTitlebarStyle,
+    /// Back-compat: a config file predating this key parses to an empty map, and the
+    /// defaults file gains no key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    remote_wolf: BTreeMap<String, String>,
 }
 
 /// Resolves the per-platform preferences directory that holds `wolf-config.yaml`.
@@ -175,6 +192,7 @@ pub fn default_config() -> WolfConfig {
         appearance: DEFAULT_APPEARANCE,
         macos_option_as_alt: DEFAULT_MACOS_OPTION_AS_ALT,
         gtk_titlebar_style: DEFAULT_GTK_TITLEBAR_STYLE,
+        remote_wolf: BTreeMap::new(),
     }
 }
 
@@ -201,6 +219,7 @@ pub fn load_or_create(dir: &Path) -> WolfConfig {
                 appearance: file.config.appearance,
                 macos_option_as_alt: file.config.macos_option_as_alt,
                 gtk_titlebar_style: file.config.gtk_titlebar_style,
+                remote_wolf: file.config.remote_wolf,
             },
             Err(e) => {
                 tracing::warn!(
@@ -246,6 +265,7 @@ fn write_defaults(path: &Path, config: &WolfConfig) {
             appearance: config.appearance,
             macos_option_as_alt: config.macos_option_as_alt,
             gtk_titlebar_style: config.gtk_titlebar_style,
+            remote_wolf: config.remote_wolf.clone(),
         },
     };
     match serde_yaml::to_string(&file) {

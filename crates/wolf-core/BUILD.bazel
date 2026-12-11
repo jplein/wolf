@@ -83,6 +83,14 @@ rust_binary(
     deps = [":wolf_core"],
 )
 
+# A person's timed run against a real machine over ssh, for spike 6 and the runs each way.
+rust_binary(
+    name = "remote_probe",
+    srcs = ["examples/remote_probe.rs"],
+    edition = "2021",
+    deps = [":wolf_core"],
+)
+
 # Spike 1's benchmark, staged as grid_dump is, which gates.sh's local-hop step runs at -c opt.
 rust_binary(
     name = "local_hop",
@@ -172,6 +180,15 @@ rust_test(
     name = "gtk_titlebar_style",
     srcs = ["tests/gtk_titlebar_style.rs"],
     crate_root = "tests/gtk_titlebar_style.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "remote_wolf_config",
+    srcs = ["tests/remote_wolf_config.rs"],
+    crate_root = "tests/remote_wolf_config.rs",
     size = "small",
     edition = "2021",
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
@@ -608,6 +625,15 @@ wolf_nvim_test(
 wolf_nvim_test(
     name = "session_commands",
     # Medium: each case starts servers of its own, and some start shells.
+    size = "medium",
+    data = [":wolf"],
+    env = {"WOLF_TEST_WOLF_BIN": "$(rootpath :wolf)"},
+)
+
+# Own binary: it sets the process-global `WOLF_SSH_BIN`. Unsandboxed also for shells and servers.
+wolf_nvim_test(
+    name = "session_remote",
+    # Medium: its cases start servers through the broker and run login shells.
     size = "medium",
     data = [":wolf"],
     env = {"WOLF_TEST_WOLF_BIN": "$(rootpath :wolf)"},
