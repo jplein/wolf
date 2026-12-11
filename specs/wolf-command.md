@@ -63,7 +63,7 @@ An `ID` is written in full, in the `8-4-4-4-12` form with hex digits in either c
 | `focus-tab`      | `--tab`, `--no-focus-window`       | Select the tab and focus its window, unless told not to           |
 | `open-file`      | `--file`, `--wait`                 | What `wolf [--wait] PATH` does                                    |
 
-Without `--session` or `--dir`, `new-window` and `new-tab` open an empty tab, as New Window and New Tab do. The rest of this section is each command's contract.
+Without `--session` or `--dir`, `new-window` and `new-tab` open an empty tab, as New Window and New Tab do. An empty tab has no session: `get-tab` reports none, and `list-sessions` omits its server. The rest of this section is each command's contract.
 
 **Required flags.** `open-file` takes `--file`, and `new-session` `--dir`. `get-session` and `delete-session` take `--session`, which defaults to `WOLF_SESSION_ID` when that holds an `ID` and `--host` is absent, since the variable names a session of the machine that runs the command. A command that acts on an existing window or tab names it, since nothing says which one is meant outside a Wolf terminal: `--window` is required on `get-window`, `close-window` and `focus-window`, and `--tab` on `get-tab`, `close-tab` and `focus-tab`. Nothing defaults to the frontmost window or tab, and `new-window` and `new-tab` take at most one of `--session` and `--dir`.
 
@@ -79,7 +79,7 @@ Without `--session` or `--dir`, `new-window` and `new-tab` open an empty tab, as
 
 **Attaching.** `--session` attaches to that session, which Wolf first starts under its ID when it is saved, and is `not-found` (§5) when it names no session, running or saved. A session whose server runs inside the application, as a folder tab's does when Wolf cannot start a server process, takes no other tab, so `--session` naming it is `refused`. `--dir` attaches to the directory's most recently used session, or cold-starts one, as Open Folder does. Neither focuses a tab already open on the session, since the command asked for a new one, so one application can hold two tabs on a session.
 
-With `--host`, `--session` names a session of that machine and `--dir` a directory there, and the tab attaches through that machine's `wolf` as [Open Remote Folder](application-state.md#6-opening-a-folder)'s steps 2 and 3 attach one. An empty tab has no session: `get-tab` reports none, and `list-sessions` omits its server.
+With `--host`, `--session` names a session of that machine and `--dir` a directory there, and the tab attaches through that machine's `wolf` as [Open Remote Folder](application-state.md#6-opening-a-folder)'s steps 2 and 3 attach one.
 
 **Deleting.** `delete-session` refuses on an attached tab, an unsaved file, a running program or a Neovim that waits on the user, and `--force` overrides them all and closes the attached tabs on every client. `wolf` checks the tabs itself, counting every client attached to the session, and only then asks the server to end it, which [refuses](sessions.md#the-server-endpoint) on the rest. A tab closed a moment ago can still count as attached until its detach arrives, so the refusal names the tabs.
 

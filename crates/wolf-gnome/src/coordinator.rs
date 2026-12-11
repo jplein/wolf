@@ -314,14 +314,12 @@ fn not_opened(attach: &Attach, empty: &str, error: &str) -> String {
 }
 
 /// A file a request of another machine opens once Open Remote Folder lands its folder, with
-/// the request's wait and activation token ([`Coordinator::open_remote_folder`]).
+/// the request's wait ([`Coordinator::open_remote_folder`]).
 pub struct RemoteFile {
     /// The file, a path of that machine.
     pub file: PathBuf,
     /// The request's `wolf --wait`, if any.
     pub wait: Option<OpenWait>,
-    /// The request's activation token.
-    pub token: Option<String>,
 }
 
 /// Writes this process's pid to `path` through `<path>.tmp` and a rename, so a
@@ -861,7 +859,7 @@ impl Coordinator {
                         machine,
                         path: path(directory),
                     };
-                    self.open_remote_folder(app, current, folder, None);
+                    self.open_remote_folder(app, current, folder, None, activation_token);
                 }
                 Some(RemoteRoute::OpenFile {
                     file,
@@ -872,12 +870,8 @@ impl Coordinator {
                         machine,
                         path: path(folder),
                     };
-                    let file = RemoteFile {
-                        file,
-                        wait,
-                        token: activation_token,
-                    };
-                    self.open_remote_folder(app, current, folder, Some(file));
+                    let file = RemoteFile { file, wait };
+                    self.open_remote_folder(app, current, folder, Some(file), activation_token);
                 }
             }
             return;
@@ -1477,12 +1471,16 @@ impl Coordinator {
     /// ([`open_folder::remote_plan`]), and a landed tab records the folder in the recent
     /// folders and opens `file`, a request's, if any. A failure is refused in `current`'s tab,
     /// else the frontmost, and drops `file`'s wait, which ends with `1`.
+    ///
+    /// `token` is a request's activation token, which each raise passes on, `file`'s included
+    /// ([`WindowHandle::raise`]); a new window is raised again only to pass one on.
     pub fn open_remote_folder(
         &self,
         app: &gtk::Application,
         current: Option<TabRef>,
         folder: RemoteFolder,
         file: Option<RemoteFile>,
+        token: Option<String>,
     ) {
         let remotes = self.remotes();
         let weak = self.weak();
@@ -1495,7 +1493,14 @@ impl Coordinator {
             },
             move |opened| {
                 if let (Some(coordinator), Some(app)) = (upgrade(&weak), app.upgrade()) {
-                    coordinator.land_remote_folder(&app, current, &folder, opened, file);
+                    coordinator.land_remote_folder(
+                        &app,
+                        current,
+                        &folder,
+                        opened,
+                        file,
+                        token.as_deref(),
+                    );
                 }
             },
         );
@@ -1510,6 +1515,7 @@ impl Coordinator {
         folder: &RemoteFolder,
         opened: Result<RemoteOpened, String>,
         file: Option<RemoteFile>,
+        token: Option<&str>,
     ) {
         let opened = match opened {
             Ok(opened) => opened,
@@ -1545,10 +1551,10 @@ impl Coordinator {
             Step::Focus { window, tab } => handles
                 .iter()
                 .find(|handle| handle.id() == window)
-                .and_then(|handle| Some((window, handle.focus_tab(tab, None)?))),
+                .and_then(|handle| Some((window, handle.focus_tab(tab, token)?))),
             Step::FillCurrent => invoking.and_then(|(handle, tab)| {
                 let filled = handle.fill_tab(tab, &plan())?;
-                handle.raise(None);
+                handle.raise(token);
                 Some((handle.id(), filled))
             }),
             Step::NewWindow => {
@@ -1556,7 +1562,12 @@ impl Coordinator {
                 plan.window_size =
                     state_seam::new_window_size(plan.window_size, self.active_size());
                 self.open_window(app, WindowContent::Planned(&plan), true)
-                    .and_then(|handle| Some((handle.id(), handle.selected_tab()?)))
+                    .and_then(|handle| {
+                        if token.is_some() {
+                            handle.raise(token);
+                        }
+                        Some((handle.id(), handle.selected_tab()?))
+                    })
             }
         };
         let Some((window, tab)) = landed else {
@@ -1568,8 +1579,8 @@ impl Coordinator {
             return;
         };
         self.inner.recent.record_remote(machine, &opened.dir);
-        if let Some(RemoteFile { file, wait, token }) = file {
-            self.open_file((window, tab.id()), file, wait, token.as_deref());
+        if let Some(RemoteFile { file, wait }) = file {
+            self.open_file((window, tab.id()), file, wait, token);
         }
     }
 

@@ -2567,7 +2567,7 @@ impl AppShell {
             .tabs
             .selected()
             .map(|tab| (self.inner.window_id, tab.id()));
-        coordinator.open_remote_folder(&app, current, folder, None);
+        coordinator.open_remote_folder(&app, current, folder, None, None);
     }
 
     /// Shows the selected tab's recorded search fields in the window's panel, running
