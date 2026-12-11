@@ -83,7 +83,7 @@ The client blocks the calling thread for the reply up to `ClientOptions::request
 
 ### Searches
 
-A client starts a file or content search with an operation of the method's name, carrying an ID it gives the search in place of the wake. The server starts its core's search of that name, rooted at its Neovim's working directory and seeded with its machine's recent files. It sends `file_search` or `search` under the ID at once and each time the search publishes.
+A client starts a file or content search with an operation of the method's name, carrying an ID it gives the search in place of the wake. The server starts its core's search of that name, rooted at its Neovim's working directory, a file search seeded with its machine's recent files. It sends `file_search` or `search` under the ID at once and each time the search publishes.
 
 Each update carries the entries or matches past those last sent, with `complete` and `truncated`, and a content search's `error`. A re-walk that replaces a file search's entries sends them whole, marked `reset`. The client applies each in order, builds a file search's tree index, and fires the wake it was handed. Dropping or cancelling the client's handle sends `end_search`, which ends the server's search, and a connection's end ends each of its searches.
 
