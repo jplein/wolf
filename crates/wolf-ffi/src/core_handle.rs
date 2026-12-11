@@ -28,10 +28,9 @@ use wolf_core::{
 };
 
 impl WolfCoreHandle {
-    /// The per-core wake-routing identity token (minted fresh per
-    /// [`wolf_ffi_start`](crate::wolf_ffi_start)). The front-end registers ONE process-global wake
-    /// callback per channel and looks this token up to route each wake to the
-    /// right window.
+    /// The per-core wake-routing identity token (minted fresh per handle). The front-end
+    /// registers ONE process-global wake callback per channel and looks this token up to route
+    /// each wake to the right window.
     #[must_use]
     pub fn wake_token(&self) -> u64 {
         guarded(Some(self), 0, || self.wake_token)
