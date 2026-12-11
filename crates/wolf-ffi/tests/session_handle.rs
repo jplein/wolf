@@ -6,8 +6,10 @@
 //! as a reference to its server's session; the session ID a handle's terminals carry is its
 //! server's when attached, and in process or served inside the app the one the shared store saves
 //! its tab under; a handle on another machine names it, runs no search of this machine's disk,
-//! is written naming the machine and records its folders with it; and a machine `ssh` cannot
-//! reach answers with what `ssh` said.
+//! is written naming the machine and records its folders with it; Open Remote Folder's and the
+//! reconnect's broker calls answer what a machine's broker says, and a handle attached through
+//! another machine's relay names it; and a machine `ssh` cannot reach answers with what `ssh`
+//! said.
 //!
 //! Each case of an attached handle serves a session from a `SessionDaemon` in process, on a socket
 //! under the state dir [`STATE`], relative to a short base the binary enters once
@@ -18,9 +20,17 @@
 //!
 //! The binary is its own because it sets the process-global `WOLF_STATE_DIR`, once, before any
 //! helper can point it at the hermetic dir, and the shared app-state store opens there. It points
-//! `WOLF_SSH_BIN` there too, at a stand-in that refuses every machine, which only F12's broker
-//! calls run. A handle on another machine is attached over a local socket with the machine named,
-//! so no `ssh` runs.
+//! `WOLF_SSH_BIN` there too, at a stand-in for `ssh` that replays the frames a case wrote for a
+//! machine's broker or relay, and refuses a machine with none written, as F12's.
+//!
+//! The broker calls and the remote attach run over that replay rather than a real broker, since
+//! a real one needs the `wolf` binary, which Cargo builds only for wolf-core's own tests, and a
+//! relay cannot be scripted in `sh` without a socket tool both workers share.
+//! `crates/wolf-core/tests/session_remote.rs` runs the real broker and relay. Each case that
+//! writes frames names a machine of its own, since the process keeps one broker channel per
+//! machine. Every other handle on another machine is attached over a local socket with the
+//! machine named, so no `ssh` runs.
+//!
 //! The cases that commit the shared window state hold [`commits`], since each commit replaces
 //! the windows of the last.
 //!
@@ -30,26 +40,36 @@
 //!   and it fails on the socket of a session that has ended, whose daemon has stopped accepting.
 //! - Typing into the startup buffer leaves it modified and unsaved, as `session_client.rs` in
 //!   wolf-core measures.
+//! - A session server's hello and attach frames, replayed on a connection that then stays open
+//!   and silent, are all a client reads before its handle returns, so F14 needs no live server
+//!   behind the relay. F14 measures it: a relay this does not hold for answers no handle.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use common::{
     char_key, esc_key, frame_text, init_lua_path, poll, poll_until, start_core, type_str,
     wait_for_attach, DEFAULT_COLS, DEFAULT_ROWS,
 };
-use wolf_core::session::protocol::ClientInfo;
-use wolf_core::session::{end_session, identify, registry, SessionDaemon};
+use wolf_core::session::broker::BrokerReply;
+use wolf_core::session::protocol::{
+    ClientInfo, ClientMessage, Hello, ServerMessage, PROTOCOL_VERSION,
+};
+use wolf_core::session::registry::Opened;
+use wolf_core::session::remote::{ATTACH_COMMAND, READY};
+use wolf_core::session::{end_session, identify, registry, wire, SessionDaemon, SessionListing};
 use wolf_core::{AppStateStore, CoreConfig, ServerOptions, SessionId, TabId};
 use wolf_ffi::{
     attach_stream, guarded, wolf_ffi_app_state_add_core_tab, wolf_ffi_app_state_add_window,
     wolf_ffi_app_state_begin, wolf_ffi_app_state_commit, wolf_ffi_app_state_flush,
     wolf_ffi_app_state_push_recency, wolf_ffi_app_state_tab_machine,
-    wolf_ffi_app_state_tab_session, wolf_ffi_attach, wolf_ffi_recent_folders, wolf_ffi_remote_open,
-    wolf_ffi_remote_running, wolf_ffi_session_running, wolf_ffi_start_served, WolfCoreHandle,
+    wolf_ffi_app_state_tab_session, wolf_ffi_attach, wolf_ffi_attach_remote,
+    wolf_ffi_recent_folders, wolf_ffi_remote_ensure, wolf_ffi_remote_open, wolf_ffi_remote_running,
+    wolf_ffi_session_running, wolf_ffi_start_served, WolfCoreHandle,
 };
 use wolf_test_support::write_executable;
 
@@ -76,12 +96,36 @@ const LISTED_FILE: &str = "listed.md";
 const SSH_REFUSED: &str = "ssh: connect to host devbox port 22: Connection refused";
 
 /// The stand-in for `ssh`, under the base.
-const SSH_STAND_IN: &str = "ssh-refused";
+const SSH_STAND_IN: &str = "ssh-replay";
+
+/// The machine of F13, whose broker answers.
+const ANSWERING: &str = "answering";
+
+/// The machine of F14, whose relay replays a session server's attach.
+const RELAYING: &str = "relaying";
+
+/// The directory F13's broker answers for [`TYPED_PATH`], which differs from it.
+const REMOTE_DIR: &str = "/remote/project";
+
+/// The path F13 types, which its broker answers as [`REMOTE_DIR`].
+const TYPED_PATH: &str = "~/project";
+
+/// The machine F14's recorded hello names.
+const RECORDER: &str = "recorder";
+
+/// How long F14 waits for each frame of the attach it records.
+const RECORD_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Points `WOLF_STATE_DIR` at [`STATE`], resolves the pinned Neovim and the captive `init.lua`,
-/// then enters a fresh canonical base dir and points `WOLF_SSH_BIN` at a stand-in there that
-/// writes [`SSH_REFUSED`] and exits 255, once per binary, and returns `init.lua`, canonical.
-/// `None` when no Neovim resolves and the skip is allowed.
+/// then enters a fresh canonical base dir and points `WOLF_SSH_BIN` at a stand-in for `ssh`
+/// there, once per binary, and returns `init.lua`, canonical. `None` when no Neovim resolves and
+/// the skip is allowed.
+///
+/// The stand-in skips every flag up to `--`, then takes the machine and the remote command. Its
+/// frames are the file [`write_frames`] wrote for that machine's relay, for a command that runs
+/// [`ATTACH_COMMAND`], else for its broker. With the file there, it writes a line of [`READY`],
+/// the file, then reads its input to the end; with none, it writes [`SSH_REFUSED`] on stderr and
+/// exits 255, as `ssh` does for a machine that refuses the connection.
 ///
 /// The variable is set first, so the harness leaves it, and the runfiles resolve before the base
 /// is entered, since a runfiles path can be relative to the directory left.
@@ -102,7 +146,28 @@ fn session_env() -> Option<PathBuf> {
             let base = std::fs::canonicalize(&kept).expect("failed to canonicalize the base dir");
             std::env::set_current_dir(&base).expect("failed to enter the base dir");
             let stand_in = base.join(SSH_STAND_IN);
-            let script = format!("#!/bin/sh\nprintf '%s\\n' '{SSH_REFUSED}' >&2\nexit 255\n");
+            let script = format!(
+                "#!/bin/sh\n\
+                 while [ \"$#\" -gt 0 ]; do\n\
+                 case \"$1\" in\n\
+                 -S|-o) shift 2 ;;\n\
+                 --) shift; break ;;\n\
+                 *) shift ;;\n\
+                 esac\n\
+                 done\n\
+                 case \"$2\" in\n\
+                 *{ATTACH_COMMAND}*) frames='{base}/'\"$1\".attach ;;\n\
+                 *) frames='{base}/'\"$1\".broker ;;\n\
+                 esac\n\
+                 if [ -f \"$frames\" ]; then\n\
+                 printf '%s\\n' '{READY}'\n\
+                 cat \"$frames\"\n\
+                 exec cat > /dev/null\n\
+                 fi\n\
+                 printf '%s\\n' '{SSH_REFUSED}' >&2\n\
+                 exit 255\n",
+                base = base.display(),
+            );
             write_executable(&stand_in, script.as_bytes());
             std::env::set_var("WOLF_SSH_BIN", &stand_in);
             Some(init_lua)
@@ -683,4 +748,184 @@ fn a_machine_ssh_cannot_reach_answers_what_ssh_said() {
         "wolf_ffi_remote_running of a machine ssh cannot reach must answer not running, \
          unreached, with what ssh wrote, as (running, reached, holds it); its error is {error:?}"
     );
+}
+
+/// Writes `frames` as what the `ssh` stand-in of [`session_env`] replays on `machine`'s
+/// `channel`, `broker` or `attach`, in the base the binary entered.
+fn write_frames(machine: &str, channel: &str, frames: &[u8]) {
+    let path = format!("{machine}.{channel}");
+    std::fs::write(&path, frames).unwrap_or_else(|e| panic!("failed to write {path}: {e}"));
+}
+
+/// `replies` as the frames a broker sends, in order.
+fn broker_frames(replies: &[BrokerReply]) -> Vec<u8> {
+    let mut frames = Vec::new();
+    for reply in replies {
+        let value = reply
+            .encode()
+            .unwrap_or_else(|e| panic!("the broker reply {reply:?} does not encode: {e:?}"));
+        wire::write_frame(&mut frames, &value).expect("failed to write a frame into memory");
+    }
+    frames
+}
+
+/// F13. Open Remote Folder's and the reconnect's broker calls to a machine whose broker answers
+/// carry its answers through the bridge: the directory it checked rather than the typed path,
+/// the session it opened and whether it is fresh, whether its listing runs a session, and the
+/// session `ensure` started.
+#[test]
+fn a_machine_whose_broker_answers_is_answered_through_the_bridge() {
+    if session_env().is_none() {
+        return;
+    }
+    let running = SessionId::random();
+    let saved = SessionId::random();
+    let listed = BrokerReply::Listed {
+        sessions: vec![
+            SessionListing {
+                id: running,
+                dir: REMOTE_DIR.to_owned(),
+                running: true,
+            },
+            SessionListing {
+                id: saved,
+                dir: REMOTE_DIR.to_owned(),
+                running: false,
+            },
+        ],
+    };
+    let replies = [
+        BrokerReply::Hello {
+            protocol: PROTOCOL_VERSION,
+        },
+        BrokerReply::CheckedDir {
+            dir: Some(REMOTE_DIR.to_owned()),
+        },
+        BrokerReply::OpenedDir(Opened {
+            session: running,
+            fresh: true,
+        }),
+        listed.clone(),
+        listed,
+        BrokerReply::Ensured { started: false },
+    ];
+    write_frames(ANSWERING, "broker", &broker_frames(&replies));
+
+    let opened = wolf_ffi_remote_open(ANSWERING.to_owned(), TYPED_PATH.to_owned());
+    assert_eq!(
+        (
+            opened.dir(),
+            opened.session(),
+            opened.fresh(),
+            opened.reached(),
+            opened.error()
+        ),
+        (
+            REMOTE_DIR.to_owned(),
+            running.to_string(),
+            true,
+            true,
+            String::new()
+        ),
+        "wolf_ffi_remote_open of {TYPED_PATH} on {ANSWERING} must answer the directory its broker \
+         checked, the session it opened, fresh, reached and no error, as (dir, session, fresh, \
+         reached, error); \"\" is none"
+    );
+
+    for (session, runs) in [(running, true), (saved, false)] {
+        let checked = wolf_ffi_remote_running(ANSWERING.to_owned(), session.to_string());
+        assert_eq!(
+            (checked.running(), checked.reached(), checked.error()),
+            (runs, true, String::new()),
+            "wolf_ffi_remote_running of session {session}, which {ANSWERING}'s broker lists with \
+             running {runs}, must answer it so, reached with no error, as (running, reached, \
+             error)"
+        );
+    }
+
+    let ensured = wolf_ffi_remote_ensure(
+        ANSWERING.to_owned(),
+        running.to_string(),
+        REMOTE_DIR.to_owned(),
+    );
+    assert_eq!(
+        (ensured.session(), ensured.reached(), ensured.error()),
+        (running.to_string(), true, String::new()),
+        "wolf_ffi_remote_ensure of session {running} on {ANSWERING}, which its broker ensured, \
+         must answer the session, reached with no error, as (session, reached, error); \"\" is \
+         none"
+    );
+}
+
+/// The frames `session`'s server sends a client that says hello with no tab, its hello then
+/// its attach, as a server writes them.
+fn record_attach(session: SessionId) -> Vec<u8> {
+    let mut stream = registry::connect(Path::new(STATE), session)
+        .unwrap_or_else(|e| panic!("premise: session {session} must answer a connect: {e:?}"));
+    stream
+        .set_read_timeout(Some(RECORD_TIMEOUT))
+        .expect("failed to set the recording's read timeout");
+    let hello = ClientMessage::Hello(Hello {
+        machine: RECORDER.to_owned(),
+        protocol: PROTOCOL_VERSION,
+        tab: None,
+    })
+    .encode()
+    .expect("a client hello must encode");
+    wire::write_frame(&mut stream, &hello).expect("failed to send the recording's hello");
+    let mut frames = Vec::new();
+    let mut decoded = Vec::new();
+    for _ in 0..2 {
+        let frame = wire::read_frame(&mut stream).unwrap_or_else(|e| {
+            panic!("premise: session {session} must answer a hello with two frames: {e}")
+        });
+        decoded.push(ServerMessage::decode(frame.clone()));
+        wire::write_frame(&mut frames, &frame).expect("failed to write a frame into memory");
+    }
+    assert!(
+        matches!(
+            decoded.as_slice(),
+            [Ok(ServerMessage::Hello(_)), Ok(ServerMessage::Attach(_))]
+        ),
+        "premise: session {session} must answer a hello with its hello then its attach; the two \
+         frames decode as hello {} and attach {}",
+        matches!(decoded.first(), Some(Ok(ServerMessage::Hello(_)))),
+        matches!(decoded.get(1), Some(Ok(ServerMessage::Attach(_))))
+    );
+    frames
+}
+
+/// F14. A handle attached through another machine's relay names the machine and detaches from
+/// its session, as one attached over a local socket with the machine named does.
+#[test]
+fn a_handle_attached_through_another_machines_relay_names_it() {
+    let Some(init_lua) = session_env() else {
+        return;
+    };
+    let cwd = tempfile::tempdir().expect("failed to create the session's cwd");
+    let daemon = Daemon::serve(&init_lua, cwd.path());
+    let session = daemon.session;
+    let hello = [BrokerReply::Hello {
+        protocol: PROTOCOL_VERSION,
+    }];
+    write_frames(RELAYING, "broker", &broker_frames(&hello));
+    write_frames(RELAYING, "attach", &record_attach(session));
+
+    let handle = wolf_ffi_attach_remote(
+        RELAYING.to_owned(),
+        session.to_string(),
+        TabId::random().to_string(),
+    )
+    .unwrap_or_else(|| {
+        panic!("wolf_ffi_attach_remote of session {session} on {RELAYING} answered no handle")
+    });
+    assert_eq!(
+        (handle.machine(), handle.detaches()),
+        (RELAYING.to_owned(), true),
+        "the handle attached through {RELAYING}'s relay must name it and detach from its \
+         session, as (machine, detaches); \"\" is no machine"
+    );
+
+    handle.shutdown();
+    daemon.end();
 }

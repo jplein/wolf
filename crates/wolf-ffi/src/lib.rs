@@ -206,14 +206,14 @@ mod ffi {
 
     extern "Rust" {
         // Open Remote Folder: `path` checked on `machine`, then its session found or started
-        // there. Waits on `ssh`; call it off the main thread.
+        // there. Waits on `ssh`; call it off the main thread once a window shows.
         fn wolf_ffi_remote_open(machine: String, path: String) -> FfiRemoteAnswer;
         // Starts session `session` on `machine` in `dir` when no server runs it. Waits on `ssh`;
-        // call it off the main thread.
+        // call it off the main thread once a window shows.
         fn wolf_ffi_remote_ensure(machine: String, session: String, dir: String)
             -> FfiRemoteAnswer;
         // Whether a server runs session `session` on `machine`. Waits on `ssh`; call it off the
-        // main thread.
+        // main thread once a window shows.
         fn wolf_ffi_remote_running(machine: String, session: String) -> FfiRemoteAnswer;
         // Every machine's recent folders, newest first; a vanished one of this machine left out.
         fn wolf_ffi_recent_folders() -> Vec<FfiRecentFolder>;
@@ -3023,7 +3023,7 @@ fn remote_of(machine: &str) -> Result<Arc<Remote>, RemoteError> {
 /// the machine's broker checks that `path` names a directory there, then finds or starts its
 /// session as [`wolf_ffi_session_open`] does here. A path that names no directory answers
 /// reached, with no session. Waits on `ssh` and the broker, up to a connect's and a request's
-/// timeouts, and needs no core, so call it off the main thread.
+/// timeouts, and needs no core, so call it off the main thread once a window shows.
 #[must_use]
 pub fn wolf_ffi_remote_open(machine: String, path: String) -> FfiRemoteAnswer {
     guarded(None, FfiRemoteAnswer::panicked(), || {
@@ -3050,7 +3050,8 @@ pub fn wolf_ffi_remote_open(machine: String, path: String) -> FfiRemoteAnswer {
 
 /// Starts session `session` on `machine` in `dir` when no server runs it there, through its
 /// broker's `ensure`, which restores its saved tab. Answers the session on success, never fresh.
-/// Waits on `ssh` and the broker, and needs no core, so call it off the main thread.
+/// Waits on `ssh` and the broker, and needs no core, so call it off the main thread once a
+/// window shows.
 #[must_use]
 pub fn wolf_ffi_remote_ensure(machine: String, session: String, dir: String) -> FfiRemoteAnswer {
     guarded(None, FfiRemoteAnswer::panicked(), || {
@@ -3074,7 +3075,7 @@ pub fn wolf_ffi_remote_ensure(machine: String, session: String, dir: String) -> 
 
 /// Whether a server runs session `session` on `machine`, through its broker's listing, in
 /// [`FfiRemoteAnswer::running`]. Waits on `ssh` and the broker, and needs no core, so call it
-/// off the main thread.
+/// off the main thread once a window shows.
 #[must_use]
 pub fn wolf_ffi_remote_running(machine: String, session: String) -> FfiRemoteAnswer {
     guarded(None, FfiRemoteAnswer::panicked(), || {

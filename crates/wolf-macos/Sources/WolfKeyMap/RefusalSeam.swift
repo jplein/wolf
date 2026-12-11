@@ -77,6 +77,14 @@ public enum RefusalSeam {
   public static let typedPathRefused =
     "File not opened: type a path from / or from the session's folder"
 
+  /// What launch's toast says when it left out the tabs of `machines`, whose brokers it could not
+  /// reach, keeping their references for the next launch: the machines sorted, `nil` for none.
+  public static func machinesNotReached(_ machines: [String]) -> String? {
+    guard !machines.isEmpty else { return nil }
+    let named = machines.sorted().joined(separator: ", ")
+    return "Tabs not restored: could not reach \(named); the next launch tries again"
+  }
+
   /// End Session got no answer from the session's server.
   public static let sessionNotEnded = "Session not ended: its server gave no answer"
 

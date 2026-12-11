@@ -85,9 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// order.
   private var openQueue: [QueuedRequest] = []
 
-  /// The saved windows, or the saved tabs of a window, that no live view took at
-  /// launch (a failed core start). Never retried, but carried into
-  /// every commit so the next launch can try them again.
+  /// The saved windows, or the saved tabs of a window, that no live view took at launch: a core
+  /// that did not start, or a session that was not reached or did not attach. Never retried, but
+  /// carried into every commit so the next launch can try them again.
   private var orphanWindows: [WindowStateCodec.Window] = []
 
   /// The Window submenu (returned by `AppMenu.install`), rebuilt with the
@@ -104,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   private var recentFolders: [(machine: String, path: String)] = []
 
   /// The machines whose broker launch could not reach, whose later tabs launch leaves out rather
-  /// than wait on `ssh` again.
+  /// than wait on `ssh` again, and which its toast names.
   private var unreachableAtLaunch: Set<String> = []
 
   /// The History submenu (returned by `AppMenu.install`), rebuilt lazily in
@@ -200,10 +200,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     stacking = StackingOrder(seed: restorer.assembleWindows(byGroup, windows: loaded))
     orphanWindows = LaunchRestorer.unmaterializedWindows(byGroup, windows: loaded)
 
-    // Every restored core failed (edge case): quit rather than run windowless.
-    if controllers.isEmpty {
-      presentStartupFailureAndQuit()
-      return
+    // No saved tab opened: the empty state, as on a first run, and only its own failure quits.
+    if RestoreSeam.opensEmptyState(restoredTabs: controllers.count) {
+      guard let controller = startEmptyStateWindow() else {
+        presentStartupFailureAndQuit()
+        return
+      }
+      controllers.append(controller)
+    }
+    if let refusal = RefusalSeam.machinesNotReached(Array(unreachableAtLaunch)) {
+      (controllers.first { $0.owns(effectiveKeyWindow) } ?? controllers.first)?.refuse(refusal)
     }
     refreshTabFocus()
     rebuildWindowMenu()

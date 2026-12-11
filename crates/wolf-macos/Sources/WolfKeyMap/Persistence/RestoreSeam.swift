@@ -176,4 +176,13 @@ public enum RestoreSeam {
   public static func selectedPosition(active: Int, materialized: [Int]) -> Int? {
     materialized.contains(active) ? active : materialized.first
   }
+
+  /// Whether launch opens the empty state in a window of its own, as a first run does, once every
+  /// planned tab has had its try: when `restoredTabs`, the tabs that opened, is none. A tab left
+  /// out, on a machine launch could not reach or of a session that did not attach, keeps its
+  /// reference for the next launch (`specs/application-state.md#5-restoring-at-launch`), so the
+  /// app runs on rather than quit.
+  public static func opensEmptyState(restoredTabs: Int) -> Bool {
+    restoredTabs == 0
+  }
 }

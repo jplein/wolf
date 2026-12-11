@@ -170,4 +170,19 @@ final class RestoreSeamTests: XCTestCase {
       RestoreSeam.selectedPosition(active: 0, materialized: []),
       "a window with no restored tab has nothing to select")
   }
+
+  // MARK: - RT8: a launch that opens no saved tab opens the empty state
+
+  /// RT8: launch opens the empty state when none of its planned tabs opened, and not when one
+  /// did, so the tabs it left out keep their references rather than the app quitting.
+  func testALaunchThatOpensNoSavedTabOpensTheEmptyState() {
+    XCTAssertTrue(
+      RestoreSeam.opensEmptyState(restoredTabs: 0),
+      "a launch that opened no saved tab must open the empty state; false means it runs with "
+        + "no window, or quits, and the tabs it left out are never tried again")
+    XCTAssertFalse(
+      RestoreSeam.opensEmptyState(restoredTabs: 1),
+      "a launch that opened a saved tab must not open the empty state; true means an empty "
+        + "window shows beside the restored one")
+  }
 }

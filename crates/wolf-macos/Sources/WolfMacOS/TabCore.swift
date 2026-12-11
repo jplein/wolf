@@ -94,8 +94,8 @@ final class TabCore {
   /// The session the tab attached to, `""` for a core in a server of the app's.
   let sessionId: String
 
-  /// The machine of the tab's session, by the name given to `ssh`, `""` for this machine. A tab
-  /// of another machine's directories are that machine's.
+  /// The machine of the tab's session, by the name given to `ssh`, `""` for this machine. The
+  /// directories of a tab of another machine are that machine's.
   let machine: String
 
   /// The last `setBackground` value, which a tab replacing this one on its session takes.
