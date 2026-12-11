@@ -4,26 +4,26 @@
 //! A reader thread applies what the server sends: editor records and published changes to the
 //! [`Replica`], the session state, terminal frames, commands, replies and wait ends, and fires
 //! the wake. Everything a front-end reads comes from what it applied; a blocking query is a
-//! request the server runs on its core.
+//! request the server runs on its core. A search is mirrored from the updates its server streams
+//! ([`searches`](crate::session::searches)).
 
 use std::collections::{HashMap, VecDeque};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, RwLock};
 use rmpv::Value;
 use serde::de::DeserializeOwned;
 
 use crate::api::{
-    canonical_home, file_pane_status, open_stores, pane_buffer, preview_asset_of, preview_page_of,
-    preview_source, recent_dirs_in, record_recent_dir_in, start_file_search_in, start_search_in,
-    terminal_pane_status, window_cursor_in, CloseTabAnswer, CoreConfig, CoreError,
-    SnapshotReadGuard, UnsavedAnswer, WindowCursor,
+    canonical_home, file_pane_status, open_stores, pane_buffer, preview_page_of, recent_dirs_in,
+    record_recent_dir_in, terminal_pane_status, window_cursor_in, CloseTabAnswer, CoreConfig,
+    CoreError, SnapshotReadGuard, UnsavedAnswer, WindowCursor,
 };
 use crate::app_state::{Sidebar, Tab, TabContent};
 use crate::app_state_store::AppStateStore;
@@ -31,12 +31,12 @@ use crate::buffer_picker::BufInfo;
 use crate::command::Command;
 use crate::command_mru::CommandMru;
 use crate::core_api::CoreApi;
-use crate::files::{FileSearch, SearchRegistry};
+use crate::files::{EndHook, FileSearch, FileSearchState};
 use crate::ids::{SessionId, TabId};
 use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::Liveness;
-use crate::mru::{FileEntry, MruStore};
+use crate::mru::FileEntry;
 use crate::nav_history::{MenuRow, MAX_MENU_ROWS};
 use crate::open_channel::OpenWait;
 use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneOp};
@@ -45,12 +45,13 @@ use crate::preview::asset::PreviewAsset;
 use crate::recent_dirs::RecentDirs;
 use crate::redraw::Event;
 use crate::render::{PreviewBody, SharedSnapshot, Snapshot, TabFiles};
-use crate::search::{SearchOptions, SearchSession};
+use crate::search::{SearchHandles, SearchOptions, SearchSession, SearchState};
 use crate::session::protocol::{
-    Call, ClientMessage, End, EndReply, FrameDelta, Hello, HelloReply, RecordedEvent,
+    asset_of, Call, ClientMessage, End, EndReply, FrameDelta, Hello, HelloReply, RecordedEvent,
     ServerMessage, SessionState, PROTOCOL_VERSION,
 };
 use crate::session::replica::Replica;
+use crate::session::searches::Mirrors;
 use crate::session::server::SessionServer;
 use crate::session::wire::{self, from_value};
 use crate::session::{ClientOptions, ServerOptions, SessionError};
@@ -63,9 +64,6 @@ use crate::terminal::{
 /// The name of a client's reader thread.
 const READER_THREAD_NAME: &str = "wolf-client-read";
 
-/// The name of every thread of a client's own runtime, which runs its file and content searches.
-const RUNTIME_THREAD_NAME: &str = "wolf-client-rt";
-
 /// A session server's client: a [`CoreApi`] over one connection to it.
 ///
 /// It reads the snapshot from a [`Replica`] of the server's fold, which a reader thread of its
@@ -73,8 +71,8 @@ const RUNTIME_THREAD_NAME: &str = "wolf-client-rt";
 /// across a request holds the replica's publish, and so the reply behind it, until the request's
 /// timeout.
 pub struct SessionClient {
-    /// The connection, for writes.
-    stream: Mutex<UnixStream>,
+    /// The connection, for writes, shared with each search's end hook.
+    stream: Arc<Mutex<UnixStream>>,
     /// What the reader thread shares.
     shared: Arc<ClientShared>,
     /// The replica's published snapshot.
@@ -87,18 +85,14 @@ pub struct SessionClient {
     next_request: AtomicU64,
     /// The next wait's id.
     next_wait: AtomicU64,
+    /// The next search's id.
+    next_search: AtomicU64,
     /// The pane layout version [`sync_panes`](CoreApi::sync_panes) last saw.
     layout_seen: AtomicU64,
-    /// The recent files.
-    mru: MruStore,
     /// The recent folders.
     recent_dirs: RecentDirs,
     /// The command-palette recency.
     command_mru: CommandMru,
-    /// The live file searches, rescanned on a server's filesystem change.
-    search_registry: Arc<SearchRegistry>,
-    /// The runtime the searches run on.
-    runtime: tokio::runtime::Runtime,
     /// The reader thread, until joined.
     reader: Option<JoinHandle<()>>,
     /// The server [`start_in_process`](Self::start_in_process) started, which the client owns.
@@ -137,8 +131,8 @@ struct ClientShared {
     driver: AtomicBool,
     /// The store the session state's tab is posted to, and what was last posted.
     store: Mutex<StorePost>,
-    /// The live file searches.
-    search_registry: Arc<SearchRegistry>,
+    /// The searches the server runs for the client.
+    mirrors: Mutex<Mirrors>,
     /// The front-end's wake.
     wake: WakeFn,
 }
@@ -220,13 +214,7 @@ impl SessionClient {
         // then reads as the connection's end.
         let _ = reader.set_read_timeout(None);
 
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .thread_name(RUNTIME_THREAD_NAME)
-            .enable_all()
-            .build()?;
-        let search_registry = SearchRegistry::new(runtime.handle().clone());
-        let (mru, recent_dirs, command_mru) = open_stores();
+        let (_, recent_dirs, command_mru) = open_stores();
         let state = attach.state.clone();
         let replica = Replica::new(attach);
         let published = replica.shared();
@@ -248,7 +236,7 @@ impl SessionClient {
             end_answered: Condvar::new(),
             driver: AtomicBool::new(true),
             store: Mutex::new(StorePost::default()),
-            search_registry: search_registry.clone(),
+            mirrors: Mutex::new(Mirrors::default()),
             wake,
         });
         let applier = shared.clone();
@@ -256,19 +244,17 @@ impl SessionClient {
             .name(READER_THREAD_NAME.to_owned())
             .spawn(move || applier.read(reader))?;
         Ok(Self {
-            stream: Mutex::new(stream),
+            stream: Arc::new(Mutex::new(stream)),
             shared,
             published,
             hello,
             opts,
             next_request: AtomicU64::new(1),
             next_wait: AtomicU64::new(1),
+            next_search: AtomicU64::new(1),
             layout_seen: AtomicU64::new(u64::MAX),
-            mru,
             recent_dirs,
             command_mru,
-            search_registry,
-            runtime,
             reader: Some(reader),
             server: None,
         })
@@ -381,10 +367,7 @@ impl SessionClient {
 
     /// Sends `message`.
     fn send(&self, message: &ClientMessage) -> Result<(), SessionError> {
-        let value = message.encode()?;
-        let mut stream = self.stream.lock();
-        wire::write_frame(&mut *stream, &value)?;
-        Ok(())
+        send_on(&self.stream, message)
     }
 
     /// Sends `call` as an operation.
@@ -453,10 +436,19 @@ impl SessionClient {
         id
     }
 
-    /// The root a search roots at: the replica's live working directory, else the hello's.
-    fn search_root(&self) -> PathBuf {
-        self.live_cwd()
-            .unwrap_or_else(|| PathBuf::from(&self.hello.dir))
+    /// The next search's ID, and the hook that ends it: it forgets the search's mirror and sends
+    /// `end_search`, a write that fails silently once the client has gone.
+    fn next_search(&self) -> (u64, EndHook) {
+        let search = self.next_search.fetch_add(1, Ordering::SeqCst);
+        let stream = self.stream.clone();
+        let shared: Weak<ClientShared> = Arc::downgrade(&self.shared);
+        let end = EndHook::new(move || {
+            if let Some(shared) = shared.upgrade() {
+                shared.mirrors.lock().remove(search);
+            }
+            let _ = send_on(&stream, &ClientMessage::EndSearch { search });
+        });
+        (search, end)
     }
 
     /// A read of the session state.
@@ -509,9 +501,6 @@ impl ClientShared {
     fn apply(&self, message: ServerMessage) {
         let wake = match message {
             ServerMessage::Editor(record) => {
-                if let RecordedEvent::Decoded(Event::FsChanged { path, force }) = &record.event {
-                    self.search_registry.notify_fs_changed(path.clone(), *force);
-                }
                 if let RecordedEvent::Decoded(Event::Cwd { dir, .. }) = &record.event {
                     *self.cwd.lock() = Some(dir.clone());
                 }
@@ -565,6 +554,20 @@ impl ClientShared {
             ServerMessage::Driver(driver) => {
                 self.driver.store(driver, Ordering::SeqCst);
                 true
+            }
+            ServerMessage::FileSearch(update) => {
+                let search_wake = self.mirrors.lock().apply_file(update);
+                if let Some(search_wake) = search_wake {
+                    search_wake();
+                }
+                false
+            }
+            ServerMessage::Search(update) => {
+                let search_wake = self.mirrors.lock().apply_content(update);
+                if let Some(search_wake) = search_wake {
+                    search_wake();
+                }
+                false
             }
             ServerMessage::Hello(_) | ServerMessage::Described { .. } | ServerMessage::Opened => {
                 false
@@ -629,6 +632,14 @@ impl ClientShared {
             }
         }
     }
+}
+
+/// Encodes `message` and writes it to `stream`.
+fn send_on(stream: &Mutex<UnixStream>, message: &ClientMessage) -> Result<(), SessionError> {
+    let value = message.encode()?;
+    let mut stream = stream.lock();
+    wire::write_frame(&mut *stream, &value)?;
+    Ok(())
 }
 
 /// Reads and decodes the next message, [`SessionError::Closed`] at the end of the stream.
@@ -751,8 +762,17 @@ impl CoreApi for SessionClient {
     }
 
     fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset> {
-        let source = preview_source(&self.published.read(), win)?;
-        preview_asset_of(&source, uri)
+        let call = Call::PreviewAsset {
+            win,
+            uri: uri.to_owned(),
+        };
+        match self.request_value(call) {
+            Ok(value) => asset_of(value),
+            Err(e) => {
+                tracing::warn!("preview_asset failed: {e}");
+                None
+            }
+        }
     }
 
     fn open_preview(&self) -> i64 {
@@ -921,7 +941,7 @@ impl CoreApi for SessionClient {
     }
 
     fn mru_recent(&self) -> Vec<FileEntry> {
-        self.mru.recent(&self.search_root())
+        self.request("mru_recent", Call::MruRecent, Vec::new())
     }
 
     fn recent_dirs(&self) -> Vec<PathBuf> {
@@ -954,17 +974,29 @@ impl CoreApi for SessionClient {
     }
 
     fn start_file_search(&self, wake: WakeFn) -> FileSearch {
-        start_file_search_in(
-            self.search_root(),
-            &self.mru,
-            &self.search_registry,
-            self.runtime.handle(),
-            wake,
-        )
+        let (search, end) = self.next_search();
+        let state = Arc::new(RwLock::new(FileSearchState::seeded(Vec::new())));
+        self.shared
+            .mirrors
+            .lock()
+            .add_file(search, state.clone(), wake);
+        self.op(Call::StartFileSearch { search });
+        FileSearch::with_end(state, Arc::new(AtomicBool::new(false)), end)
     }
 
     fn start_search(&self, opts: SearchOptions, wake: WakeFn) -> SearchSession {
-        start_search_in(|| self.search_root(), opts, self.runtime.handle(), wake)
+        let (search, end) = self.next_search();
+        let handles = SearchHandles {
+            state: Arc::new(RwLock::new(SearchState::new())),
+            cancel: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(None)),
+        };
+        self.shared
+            .mirrors
+            .lock()
+            .add_content(search, handles.state.clone(), wake);
+        self.op(Call::StartSearch { search, opts });
+        SearchSession::with_end(handles, end)
     }
 
     fn resize(&self, cols: u16, rows: u16) {
@@ -1057,9 +1089,6 @@ impl CoreApi for SessionClient {
 
     fn terminal_focus(&self, id: TerminalId, gained: bool) {
         self.op(Call::TerminalFocus { id, gained });
-        if !gained {
-            self.search_registry.notify_fs_changed(PathBuf::new(), true);
-        }
     }
 
     fn set_terminal_shown(&self, id: TerminalId, shown: bool) {

@@ -49,6 +49,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::{ArcRwLockReadGuard, Mutex, RawRwLock, RwLock};
+use serde::{Deserialize, Serialize};
 
 use crate::mru::MruStore;
 use crate::shared::WakeFn;
@@ -213,7 +214,7 @@ impl SearchBounds {
 /// A file known to the picker: an absolute `path` (used to open the file), a
 /// `display` string (the path relative to the search root, what the UI shows and
 /// ranks), and an optional `mru_rank` (`Some(0)` = most recently opened).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEntry {
     /// Absolute path to the file (used to issue `InputEvent::Open`).
     pub path: PathBuf,
@@ -245,6 +246,9 @@ pub struct FileSearchState {
     /// The tree index of `entries`, built on the walk's thread and published
     /// with each `version`, so a tree view never builds one.
     pub tree: Arc<TreeIndex>,
+    /// Bumped by each rescan that replaces `entries`, so a session server knows
+    /// to send them whole rather than those past the count it sent.
+    pub(crate) listing: u64,
     /// Absolute paths already emitted, for dedup across the MRU seed + traversal.
     seen: HashSet<PathBuf>,
 }
@@ -262,6 +266,7 @@ impl FileSearchState {
             truncated: false,
             version: 1,
             tree,
+            listing: 0,
             seen,
         }
     }
@@ -292,13 +297,52 @@ impl std::ops::Deref for FileSearchReadGuard {
 pub struct FileSearch {
     state: Arc<RwLock<FileSearchState>>,
     cancel: Arc<AtomicBool>,
+    end: EndHook,
+}
+
+/// What a search handle runs once, on its first cancel or its drop: a session
+/// client's search ends its server's with it.
+#[derive(Default)]
+pub(crate) struct EndHook {
+    /// The hook, `None` for a search with none.
+    hook: Option<Box<dyn Fn() + Send + Sync>>,
+    /// Whether it has run: a swap of its own, since a walk shares the cancel flag.
+    ran: AtomicBool,
+}
+
+impl EndHook {
+    /// A hook that runs `hook`.
+    pub(crate) fn new(hook: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            hook: Some(Box::new(hook)),
+            ran: AtomicBool::new(false),
+        }
+    }
+
+    /// Runs the hook unless it has run.
+    pub(crate) fn run(&self) {
+        if let Some(hook) = &self.hook {
+            if !self.ran.swap(true, Ordering::SeqCst) {
+                hook();
+            }
+        }
+    }
 }
 
 impl FileSearch {
     /// Assembles a [`FileSearch`] from its shared state and cancel flag (the
     /// traversal having already been spawned against the same handles).
     pub(crate) fn from_parts(state: Arc<RwLock<FileSearchState>>, cancel: Arc<AtomicBool>) -> Self {
-        Self { state, cancel }
+        Self::with_end(state, cancel, EndHook::default())
+    }
+
+    /// [`from_parts`](Self::from_parts) with `end`, run on the first cancel or the drop.
+    pub(crate) fn with_end(
+        state: Arc<RwLock<FileSearchState>>,
+        cancel: Arc<AtomicBool>,
+        end: EndHook,
+    ) -> Self {
+        Self { state, cancel, end }
     }
 
     /// Reads the current search state (entries / complete / version).
@@ -312,12 +356,13 @@ impl FileSearch {
     /// Cancels the background traversal. Idempotent; also fired on `Drop`.
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::SeqCst);
+        self.end.run();
     }
 }
 
 impl Drop for FileSearch {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::SeqCst);
+        self.cancel();
     }
 }
 
@@ -1001,6 +1046,7 @@ fn rescan_session(entry: &SessionEntry) {
             guard.tree = tree;
             guard.truncated = truncated;
             guard.version += 1;
+            guard.listing += 1;
             true
         }
         // Write lock drops here, before the wake.

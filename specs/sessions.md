@@ -44,15 +44,16 @@ A server answers a refused `end` to its sender alone. When the session ends, by 
 
 ## The traffic
 
-| Traffic                     | Direction        | Messages                                  | Delivery                                                         |
-| --------------------------- | ---------------- | ----------------------------------------- | ---------------------------------------------------------------- |
-| Editor events               | server to client | `attach`, `resync`, `editor`, `published` | Every notification the fold applies, in order, as Neovim sent it |
-| Terminal frames             | server to client | `frame`, `frame_gone`                     | The newest frame only, with the rows changed since the last sent |
-| Session state               | server to client | `state`                                   | Replaced whole on each change                                    |
-| Input and layout operations | client to server | `op`                                      | Ordered, fire-and-forget                                         |
-| Requests                    | client to server | `request`, answered by `reply`            | A reply each, with the neutral fallback on timeout               |
+| Traffic                     | Direction        | Messages                                  | Delivery                                                                    |
+| --------------------------- | ---------------- | ----------------------------------------- | --------------------------------------------------------------------------- |
+| Editor events               | server to client | `attach`, `resync`, `editor`, `published` | Every notification the fold applies, in order, as Neovim sent it            |
+| Terminal frames             | server to client | `frame`, `frame_gone`                     | The newest frame only, with the rows changed since the last sent            |
+| Session state               | server to client | `state`                                   | Replaced whole on each change                                               |
+| Input and layout operations | client to server | `op`                                      | Ordered, fire-and-forget                                                    |
+| Requests                    | client to server | `request`, answered by `reply`            | A reply each, with the neutral fallback on timeout                          |
+| Searches                    | server to client | `file_search`, `search`                   | What each search the client started holds past what was last sent, in order |
 
-The server also sends `commands`, the commands its core queues, to the driver alone ([The driver](#the-driver)), `wait_ended`, the end of a wait a client handed it, and `driver`. A client also sends `drive`.
+The server also sends `commands`, the commands its core queues, to the driver alone ([The driver](#the-driver)), `wait_ended`, the end of a wait a client handed it, and `driver`. A client also sends `drive` and `end_search`.
 
 ### Editor events
 
@@ -72,13 +73,19 @@ The pane layout, the liveness and restart generation, the drawer's terminal, the
 
 ### Operations
 
-An `op` is one call of a `CoreApi` method that returns nothing and blocks on nothing: input, focus and resizes, the navigation-history moves, the terminal input, focus, size and visibility calls, the preview scroll and a held view. The server applies operations in the order they arrive, behind every earlier operation and request of the same client.
+An `op` is one call of a `CoreApi` method that returns nothing and blocks on nothing: input, focus and resizes, the navigation-history moves, the terminal input, focus, size and visibility calls, the preview scroll and a held view, and the starts of the file and content searches, which return a handle at once ([Searches](#searches)). The server applies operations in the order they arrive, behind every earlier operation and request of the same client.
 
 ### Requests
 
 A `request` is a call that answers, or one that must be applied before its caller goes on, such as `pane_op`. The server runs the `WolfCore` method of its name, with that method's own budget and fallback, so a wedged Neovim or one waiting on the user answers as it does in process. It then sends the session state if it changed, then the terminal frames newer than those sent, then the `reply`; every record tapped before the call returned precedes the reply.
 
 The client blocks the calling thread for the reply up to `ClientOptions::request_timeout`. A timeout, a lost connection or a value that does not decode answers the fallback the `WolfCore` method gives on an error, and a late reply is dropped. A method that returns nothing returns once the server applied it, and `restart_nvim`'s error is `SessionError::Remote`.
+
+### Searches
+
+A client starts a file or content search with an operation of the method's name, carrying an ID it gives the search in place of the wake. The server starts its core's search of that name, rooted at its Neovim's working directory and seeded with its machine's recent files. It sends `file_search` or `search` under the ID at once and each time the search publishes.
+
+Each update carries the entries or matches past those last sent, with `complete` and `truncated`, and a content search's `error`. A re-walk that replaces a file search's entries sends them whole, marked `reset`. The client applies each in order, builds a file search's tree index, and fires the wake it was handed. Dropping or cancelling the client's handle sends `end_search`, which ends the server's search, and a connection's end ends each of its searches.
 
 ### The driver
 
@@ -88,20 +95,21 @@ The driver is the attached client that attached or sent `drive` last, and when i
 
 `SessionClient::connect` sends the hello, reads the answer and the attach, and starts a reader thread that applies everything the server sends and fires the front-end's wake as an in-process core does. It fails with `SessionError::Version` when the server speaks another version. It ignores `SIGPIPE` for the process, as `WolfCore::start` does, so a write to a server that has gone fails rather than kills the host.
 
-| Route                    | Methods                                                                                                                                                            |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The replica              | `read_snapshot` and the reads of it, `window_cursor`, `open_files`, `preview_body`, `preview_page`, `pane_status`, `display_path`, and `live_cwd` from the records |
-| The session state        | `restart_generation`, `liveness`, `pane_layout`, `sync_panes`, `drawer_terminal`, `live_terminals`, the navigation-history reads, `saved_tab`                      |
-| Terminal frames          | `terminal_frame`                                                                                                                                                   |
-| Queues                   | `drain_commands`; `drain_intents` answers none and `has_pending_intents` `false`, since the server's pane model takes every intent                                 |
-| The client's own machine | `start_file_search`, `start_search`, `mru_recent`, `recent_dirs`, `record_recent_dir`, `command_mru`, `preview_asset`                                              |
-| Operations               | Every method that returns nothing and blocks on nothing                                                                                                            |
-| Requests                 | Every blocking query, the terminal opens and binds, `terminal_list`, the restart calls, the pane-model calls and the saved-tab calls, and `kill`                   |
-| `end`, forced            | `shutdown`, which is `Ok` when the server has already gone                                                                                                         |
+| Route                    | Methods                                                                                                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The replica              | `read_snapshot` and the reads of it, `window_cursor`, `open_files`, `preview_body`, `preview_page`, `pane_status`, `display_path`, and `live_cwd` from the records              |
+| The session state        | `restart_generation`, `liveness`, `pane_layout`, `sync_panes`, `drawer_terminal`, `live_terminals`, the navigation-history reads, `saved_tab`                                   |
+| Terminal frames          | `terminal_frame`                                                                                                                                                                |
+| Queues                   | `drain_commands`; `drain_intents` answers none and `has_pending_intents` `false`, since the server's pane model takes every intent                                              |
+| The client's own machine | `recent_dirs`, `record_recent_dir`, `command_mru`                                                                                                                               |
+| Searches                 | `start_file_search`, `start_search`, an operation each, then the server's updates ([Searches](#searches))                                                                       |
+| Operations               | Every method that returns nothing and blocks on nothing                                                                                                                         |
+| Requests                 | Every blocking query, `mru_recent`, `preview_asset`, the terminal opens and binds, `terminal_list`, the restart calls, the pane-model calls and the saved-tab calls, and `kill` |
+| `end`, forced            | `shutdown`, which is `Ok` when the server has already gone                                                                                                                      |
 
 A terminal pane's `pane_status` names the program its frame reports. `sync_panes` answers whether the session state's layout differs from what its last call saw.
 
-The file and content searches, the recent files, folders and commands, and the preview's images run on the client's own machine, by the functions `WolfCore`'s methods use, rooted at the replica's working directory, else at the hello's `dir`. That is correct only while a client and its server share a machine, so a front-end's tab on another machine's session runs no file or content search and loads no preview image, and records a folder it opens with that machine ([application-state.md §1](application-state.md#1-storage)). A filesystem change a record carries reaches the client's own searches, as a terminal pane's loss of focus does.
+The recent folders and the command palette's recency are the client's own machine's, by the functions `WolfCore`'s methods use, and a front-end's tab on another machine's session records a folder it opens with that machine ([application-state.md §1](application-state.md#1-storage)). The searches, the recent files and the preview's images are the server's machine's. `preview_asset`'s answer carries the image's bytes as one msgpack binary beside its `mime`, not as a serde body.
 
 The client holds each wait it is handed under an id of its own and sends the id; the server holds a wait that ends by sending `wait_ended`, and that counts as connected while the client is attached. `save_tab_to` makes the server's core carry the given tab ID, and the client posts the session state's tab to its own store whenever it changes, under that ID, which it sets as the tab's `id`, since the server's core carries the ID of the client that set it last. It forgets the tab there on `shutdown`, `kill` and `detach`.
 
@@ -221,3 +229,21 @@ A request whose channel fails, or whose answer is late or does not decode, close
 A client attaching through the relay meets the server's own protocol version, and `SessionClient::connect` fails with `SessionError::Version` when it is not the client's. `registry::restart`, which the broker's `restart` runs on the server's machine, ends such a session and starts it again under its ID.
 
 It reads the session's saved row, sends `end`, which a server of any version answers ([The frozen messages](#the-frozen-messages)), and waits until no server answers on the socket. It then writes the row back and starts the session with `registry::ensure`, which restores that tab with fresh shells. An `end` refused without `force` is its answer, and a session no server runs is started from its row.
+
+### What a remote session has
+
+A tab of another machine's session has, through its server and that machine's disk:
+
+- its panes, terminals and Neovim;
+- the file tree, the file picker with that machine's recent files, and content search;
+- the preview with its images;
+- a file `wolf FILE` opens from one of its terminals ([cli-and-file-open.md §5](cli-and-file-open.md#5-opening-a-file));
+- a title naming the machine, and an Open File, and on GNOME a Save As, that take a typed path.
+
+It lacks what needs this machine's desktop or that machine's application:
+
+- a folder browser of that machine: Open Remote Folder takes a typed or pasted path;
+- a request from outside Wolf for a file of this machine, which never opens in it;
+- `wolf DIR`, a bare `wolf` and the window and tab commands typed in its terminals reach the application on that machine, as [wolf-command.md §3](wolf-command.md#3-commands)'s "Where a command goes" sends them, never this one;
+- the recent folders and the command palette's recency are this machine's;
+- on macOS, a server that a login over `ssh` started keeps that login's security context, attached from either machine, so its Neovim and terminals have only what macOS grants a remote login ([the person's checks](../notes/crates-wolf-core-src-session-decisions-spikes.md#checks-only-a-person-can-run)).

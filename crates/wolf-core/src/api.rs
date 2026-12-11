@@ -2312,7 +2312,7 @@ impl WolfCore {
 }
 
 /// [`WolfCore::start_file_search`]'s search, rooted at `root`, seeded from `mru`, registered in
-/// `registry` and walked on `runtime`, for an in-process core and a session client alike.
+/// `registry` and walked on `runtime`.
 pub(crate) fn start_file_search_in(
     root: PathBuf,
     mru: &MruStore,
@@ -2360,7 +2360,7 @@ pub(crate) fn start_file_search_in(
 }
 
 /// [`WolfCore::start_search`]'s search, under the root `root` resolves once `WOLF_RG_BIN` is
-/// found, run on `runtime`, for an in-process core and a session client alike.
+/// found, run on `runtime`.
 pub(crate) fn start_search_in(
     root: impl FnOnce() -> PathBuf,
     opts: SearchOptions,

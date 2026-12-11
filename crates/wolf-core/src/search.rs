@@ -44,9 +44,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use parking_lot::{ArcRwLockReadGuard, Mutex, RawRwLock, RwLock};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::files::EndHook;
 use crate::search_tree::{SearchProjection, SearchProjectionCache};
 use crate::shared::WakeFn;
 
@@ -69,7 +70,7 @@ pub const SEARCH_LINE_CONTEXT: usize = 512;
 
 /// The knobs that shape a single content search, set by the search panel's text
 /// field and its toggle buttons.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchOptions {
     /// The search text (a literal when `use_regex` is `false`, else a regex).
     pub query: String,
@@ -91,7 +92,7 @@ pub struct SearchOptions {
 /// first submatch in the file's line, the matched line (trailing newline stripped,
 /// and cut to a window around the first match when long), and the byte
 /// `[start, end)` ranges of every submatch within that stored `line_text`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchMatch {
     /// Absolute path to the file containing the match (used to issue `open_at`).
     pub abs_path: PathBuf,
@@ -198,15 +199,22 @@ pub(crate) struct SearchHandles {
 pub struct SearchSession {
     handles: SearchHandles,
     projection: Mutex<SearchProjectionCache>,
+    end: EndHook,
 }
 
 impl SearchSession {
     /// Assembles a [`SearchSession`] from its shared [`SearchHandles`] (the
     /// streaming task having already been spawned against the same handles).
     pub(crate) fn from_parts(handles: SearchHandles) -> Self {
+        Self::with_end(handles, EndHook::default())
+    }
+
+    /// [`from_parts`](Self::from_parts) with `end`, run on the first cancel or the drop.
+    pub(crate) fn with_end(handles: SearchHandles, end: EndHook) -> Self {
         Self {
             handles,
             projection: Mutex::new(SearchProjectionCache::new()),
+            end,
         }
     }
 
@@ -237,6 +245,7 @@ impl SearchSession {
         if let Some(child) = self.handles.child.lock().as_mut() {
             let _ = child.kill();
         }
+        self.end.run();
     }
 }
 

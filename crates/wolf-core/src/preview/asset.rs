@@ -61,22 +61,37 @@ pub fn asset_root(source: &Path) -> Option<PathBuf> {
     Some(repository_root(dir).unwrap_or(dir).to_path_buf())
 }
 
+/// Each image extension core serves, lower-case, with its MIME type.
+const IMAGE_TYPES: &[(&str, &str)] = &[
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("svg", "image/svg+xml"),
+    ("webp", "image/webp"),
+    ("bmp", "image/bmp"),
+    ("ico", "image/x-icon"),
+    ("avif", "image/avif"),
+];
+
 /// The MIME type core serves `path` as, from its extension, compared case-insensitively, or
 /// `None` for a file that is no image type core serves.
 #[must_use]
 pub fn asset_mime(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    match ext.as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "svg" => Some("image/svg+xml"),
-        "webp" => Some("image/webp"),
-        "bmp" => Some("image/bmp"),
-        "ico" => Some("image/x-icon"),
-        "avif" => Some("image/avif"),
-        _ => None,
-    }
+    IMAGE_TYPES
+        .iter()
+        .find(|(known, _)| *known == ext)
+        .map(|(_, mime)| *mime)
+}
+
+/// The MIME type `name` when it is one core serves an image as, or `None`.
+#[must_use]
+pub fn image_mime(name: &str) -> Option<&'static str> {
+    IMAGE_TYPES
+        .iter()
+        .find(|(_, mime)| *mime == name)
+        .map(|(_, mime)| *mime)
 }
 
 /// The canonical path of the regular file `request` names under `root`, or `None` when the guard

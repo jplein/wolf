@@ -158,7 +158,9 @@ Field-level detail is in [`render.rs`](../crates/wolf-core/src/render.rs).
 
 ### Output: file-search session (core → front-end)
 
-`start_file_search(wake)` returns a `FileSearch` whose `read()` yields an owned guard over `entries: Vec<FileEntry>`, `complete`, `truncated`, a monotonic `version`, and `tree`, the tree index of `entries`, which core builds with each `version` so a front-end never builds one. The recent-files seed is present synchronously; a background walk streams the rest in, bumping `version` and firing the same wake after each batch. Dropping or cancelling the handle stops the traversal. A `FileEntry` carries an absolute `path`, a root-relative `display`, and an optional `mru_rank`.
+`start_file_search(wake)` returns a `FileSearch` whose `read()` yields an owned guard over `entries: Vec<FileEntry>`, `complete`, `truncated`, a monotonic `version`, and `tree`, the tree index of `entries`, which core builds with each `version` so a front-end never builds one. In process the recent-files seed is present synchronously, and through a session client it arrives with the server's first update ([sessions.md](sessions.md#searches)); a background walk streams the rest in, bumping `version` and firing the same wake after each batch.
+
+Dropping or cancelling the handle stops the traversal. A `FileEntry` carries an absolute `path`, a root-relative `display`, and an optional `mru_rank`.
 
 A live session also tracks the filesystem: a change on disk, which core's filesystem watcher reports, or one made through the captive Neovim re-walks the session and swaps its entry list, bumping `version` and firing the same wake, so a long-lived session — the tree sidebar — follows the project. A change the watcher cannot see waits for the next event that re-walks the session ([`wolf-core/search.md`](../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
 

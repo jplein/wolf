@@ -6,8 +6,10 @@
 //! machine's `remote-wolf` path with none; a login profile's output before the ready line is
 //! skipped; every channel runs `ssh` with Wolf's control socket, `BatchMode` and keep-alives; a
 //! request whose answer does not decode closes the broker's channel, and `Remotes` hands out one
-//! open `Remote` per machine and connects a new one once it closed; and the broker's `ensure`
-//! starts a session no server runs under its ID and leaves a running one alone.
+//! open `Remote` per machine and connects a new one once it closed; the broker's `ensure` starts
+//! a session no server runs under its ID and leaves a running one alone; and a client through the
+//! relay lists the machine's files and tree and follows a write, finds a line by content search,
+//! reads the machine's recent files, and is served a preview's image.
 //!
 //! No `sshd` runs. [`remote_base`] points `WOLF_SSH_BIN`, once per binary, at a stand-in that runs
 //! the remote command on this machine as `sshd` would, in a directory of [`MACHINES`] that is the
@@ -25,6 +27,11 @@
 //!   only a login profile puts the machine's `wolf` on `PATH`.
 //! - Every `exec` from the stand-in to `wolf` keeps the stand-in's pid, so the pid its call file
 //!   is named by is the `wolf` process's.
+//! - The machines share this machine's filesystem, so a client that read its own disk would list,
+//!   search and serve the same files as a server; RM14 to RM16 tell the two apart only by their
+//!   falsifiers. RM17's recent files are the exception, kept in the machine's state directory.
+//! - No directory at or above the base holds a `.git`, which RM16 asserts, so a preview's root is
+//!   its project and a file in the machine's home lies outside it.
 
 mod common;
 
@@ -35,12 +42,14 @@ use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Instant;
 
 use common::{
-    config_in, enter_server_base, hermetic_state_dir, insert_text, poll_until, probe_values,
-    require_nvim_bin, server_cwd, server_init_lua, wake_channel, wolf_bin, write_executable,
-    FlushWaiter, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL, SERVER_START_WAIT,
+    config_in, enter_server_base, ex_command, hermetic_state_dir, insert_text, poll_until,
+    probe_values, require_nvim_bin, rg_bin_or_skip, server_cwd, server_init_lua, wake_channel,
+    wolf_bin, write_executable, FlushWaiter, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
+    POLL_INTERVAL, SERVER_START_WAIT,
 };
 use rmpv::Value;
 use wolf_core::app_state::{Node, Pane, Tab, TabContent};
+use wolf_core::preview::link::base_uri_for;
 use wolf_core::session::broker::BrokerReply;
 use wolf_core::session::protocol::PROTOCOL_VERSION;
 use wolf_core::session::remote::{Remote, RemoteError, Remotes, READY, SSH_BIN_ENV};
@@ -49,7 +58,8 @@ use wolf_core::session::{
 };
 use wolf_core::state::swap_dir_name;
 use wolf_core::{
-    ClientOptions, CoreApi as _, ServerOptions, SessionClient, SessionError, SessionId, TabId,
+    ClientOptions, CoreApi as _, FileSearch, InputEvent, SearchOptions, SearchSession,
+    ServerOptions, SessionClient, SessionError, SessionId, TabId, TreeNode, WakeFn,
 };
 use wolf_test_support::ssh_stand_in;
 
@@ -87,9 +97,10 @@ const PROJECT: &str = "project";
 /// The line a case types into a session's startup buffer.
 const TYPED: &str = "relayed line";
 
-/// The text of the stand-in, with `root` the machines' directory: it records its arguments in the
-/// machine's `call-<pid>` file, one a line, then runs the command as `sshd` would.
-fn stand_in_script(root: &Path) -> String {
+/// The text of the stand-in, with `root` the machines' directory and `rg` the test's ripgrep: it
+/// records its arguments in the machine's `call-<pid>` file, one a line, then runs the command as
+/// `sshd` would, with `WOLF_RG_BIN` naming `rg`, since a built `wolf` finds none beside itself.
+fn stand_in_script(root: &Path, rg: &Path) -> String {
     let before = format!(
         r#"root={root}
 printf '%s\n' "$@" > "$root/call-$$"
@@ -103,11 +114,12 @@ mv "$root/call-$$" "$dir/call-$$"
 cd "$remote_home" || exit 255
 exec /usr/bin/env -i HOME="$remote_home" SHELL="$remote_shell" PATH=/usr/bin:/bin \
   TMPDIR="${{TMPDIR:-/tmp}}" WOLF_STATE_DIR={state} WOLF_NVIM_BIN={nvim} WOLF_INIT_LUA={init} \
-  "$remote_shell" -c "$*"
+  WOLF_RG_BIN={rg} "$remote_shell" -c "$*"
 "#,
         state = REMOTE_STATE,
         nvim = quoted(&require_nvim_bin()),
         init = quoted(&server_init_lua()),
+        rg = quoted(rg),
     );
     ssh_stand_in(&before, &after)
 }
@@ -123,9 +135,18 @@ fn quoted(path: &Path) -> String {
 /// Enters the base, points `WOLF_STATE_DIR` at the binary's throwaway directory, writes the
 /// stand-in and points `WOLF_SSH_BIN` at it, once per binary, and returns the base. Every case
 /// calls it before any other step, through [`machine`].
+///
+/// The test's `rg` resolves first, since under Bazel `WOLF_RG_BIN` is relative to the directory
+/// left. It panics when there is none, since a server's content search would then fail.
 fn remote_base() -> &'static Path {
     static BASE: OnceLock<PathBuf> = OnceLock::new();
     BASE.get_or_init(|| {
+        let rg = rg_bin_or_skip().unwrap_or_else(|| {
+            panic!(
+                "premise: no rg for the machines' servers; WOLF_RG_BIN must name one, as Bazel's \
+                 session_remote target and the dev shell set it"
+            )
+        });
         let base = enter_server_base().to_path_buf();
         hermetic_state_dir();
         for dir in ["/usr/bin", "/bin"] {
@@ -140,7 +161,7 @@ fn remote_base() -> &'static Path {
         std::fs::create_dir(&machines)
             .unwrap_or_else(|e| panic!("failed to create {}: {e}", machines.display()));
         let stand_in = base.join(STAND_IN);
-        write_executable(&stand_in, stand_in_script(&machines).as_bytes());
+        write_executable(&stand_in, stand_in_script(&machines, &rg).as_bytes());
         std::env::set_var(SSH_BIN_ENV, &stand_in);
         base
     })
@@ -355,14 +376,18 @@ fn attached_clients(state: &Path, session: SessionId) -> Option<usize> {
         .map(|found| found.hello.clients.len())
 }
 
-/// Re-runs `observe` every [`POLL_INTERVAL`] until `done` accepts what it returned, panicking with
-/// `desc` and the last value after [`FLUSH_TIMEOUT`].
-fn poll_state<T: std::fmt::Debug>(desc: &str, observe: impl Fn() -> T, done: impl Fn(&T) -> bool) {
+/// Re-runs `observe` every [`POLL_INTERVAL`] until `done` accepts what it returned, and returns
+/// that value, panicking with `desc` and the last value after [`FLUSH_TIMEOUT`].
+fn poll_state<T: std::fmt::Debug>(
+    desc: &str,
+    observe: impl Fn() -> T,
+    done: impl Fn(&T) -> bool,
+) -> T {
     let deadline = Instant::now() + FLUSH_TIMEOUT;
     loop {
         let seen = observe();
         if done(&seen) {
-            return;
+            return seen;
         }
         assert!(
             Instant::now() < deadline,
@@ -1000,5 +1025,307 @@ fn ensure_starts_a_session_no_server_runs_and_leaves_a_running_one() {
             .any(|listing| listing.id == fresh && listing.running),
         "the listing must hold session {fresh} running once ensure answered true; it answered \
          {listed:?}"
+    );
+}
+
+/// A client attached to the session of [`PROJECT`] on a machine, which the case opened through
+/// its broker. The fields drop in order, so the client closes before its channel's `Remote`.
+struct Attached {
+    client: SessionClient,
+    waiter: FlushWaiter,
+    /// The project, absolute and canonical.
+    project: PathBuf,
+    _remote: Remote,
+}
+
+/// Makes [`PROJECT`] under `machine`'s home holding `files`, each a path relative to it and its
+/// text, opens its session through the broker, recording it in `ends`, and attaches a client.
+fn attached_project(
+    machine: &Machine,
+    ends: &mut EndsRemoteSessions,
+    files: &[(&str, &[u8])],
+) -> Attached {
+    let project = PathBuf::from(home_dir(machine, PROJECT));
+    for (name, text) in files {
+        let path = project.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .unwrap_or_else(|e| panic!("failed to create {}: {e}", parent.display()));
+        }
+        std::fs::write(&path, text)
+            .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
+    }
+    let remote = connect(machine, None);
+    let opened = remote
+        .open_dir(PROJECT)
+        .unwrap_or_else(|e| panic!("open_dir({PROJECT:?}) failed: {e} ({e:?})"));
+    ends.sessions.push(opened.session);
+    let (client, waiter) = attached_client(&remote, opened.session);
+    Attached {
+        client,
+        waiter,
+        project,
+        _remote: remote,
+    }
+}
+
+/// A wake that does nothing, for a search whose state a case reads by polling.
+fn no_wake() -> WakeFn {
+    Arc::new(|| {})
+}
+
+/// Whether `search` is complete, and the displays of its entries outside [`REMOTE_STATE`], sorted.
+///
+/// A server hands its relative state directory to Neovim, which resolves the swap directory in
+/// it against the session's directory, so a session's file search lists its swap files there.
+fn listing(search: &FileSearch) -> (bool, Vec<String>) {
+    let state = search.read();
+    let swap = format!("{REMOTE_STATE}/");
+    let mut displays: Vec<String> = state
+        .entries
+        .iter()
+        .map(|e| e.display.clone())
+        .filter(|display| !display.starts_with(&swap))
+        .collect();
+    displays.sort();
+    (state.complete, displays)
+}
+
+/// The children of `dir` in `search`'s tree index but [`REMOTE_STATE`], each as whether it is a
+/// directory and its path relative to the root, for the reason [`listing`] gives.
+fn tree_children(search: &FileSearch, dir: &str) -> Vec<(bool, String)> {
+    search
+        .read()
+        .tree
+        .children_of(dir)
+        .iter()
+        .map(|node| match node {
+            TreeNode::Dir { rel_path, .. } => (true, rel_path.clone()),
+            TreeNode::File { rel_path, .. } => (false, rel_path.clone()),
+        })
+        .filter(|(_, rel_path)| rel_path != REMOTE_STATE)
+        .collect()
+}
+
+/// RM14. A client through the relay lists the machine's files and their tree, and the same
+/// search lists a file the session's Neovim writes, once.
+#[test]
+fn a_client_through_the_relay_lists_the_machines_files_and_follows_a_write() {
+    let m = machine("rm14-files", Profile::BashLogin);
+    let mut ends = EndsRemoteSessions::new(&m);
+    let a = attached_project(
+        &m,
+        &mut ends,
+        &[("top.md", b"# top\n"), ("docs/guide.md", b"# guide\n")],
+    );
+    let search = a.client.start_file_search(no_wake());
+    poll_state(
+        "the file search to complete, as (complete, sorted displays)",
+        || listing(&search),
+        |(complete, _)| *complete,
+    );
+    assert_eq!(
+        listing(&search).1,
+        ["docs/guide.md", "top.md"],
+        "the complete file search must list the project's two files, sorted; the left is what \
+         it lists"
+    );
+    assert_eq!(
+        (tree_children(&search, ""), tree_children(&search, "docs")),
+        (
+            vec![(true, "docs".to_owned()), (false, "top.md".to_owned())],
+            vec![(false, "docs/guide.md".to_owned())],
+        ),
+        "the search's tree must hold docs then top.md at the root and guide.md under docs, each \
+         as (is a directory, path); the left is the tree it holds"
+    );
+
+    ex_command(&a.client, "e fresh.md");
+    insert_text(&a.client, &a.waiter, "fresh line");
+    ex_command(&a.client, "w");
+    poll_state(
+        "the file search to list fresh.md, which the session's Neovim wrote, once among the \
+         project's files, as (complete, sorted displays). The two files alone are a listing that \
+         never followed the write; a display twice, a listing that holds an entry twice",
+        || listing(&search),
+        |(_, displays)| displays == &["docs/guide.md", "fresh.md", "top.md"],
+    );
+}
+
+/// RM15. A client through the relay finds a line by content search on the machine, with the
+/// search's options: a case-sensitive query skips a line that differs only in case.
+#[test]
+fn a_client_through_the_relay_finds_a_line_by_content_search() {
+    let m = machine("rm15-search", Profile::BashLogin);
+    let mut ends = EndsRemoteSessions::new(&m);
+    let a = attached_project(
+        &m,
+        &mut ends,
+        &[
+            ("docs/guide.md", b"# guide\n\nneedle here\n"),
+            ("top.md", b"# top\n\nNEEDLE in capitals\n"),
+        ],
+    );
+    let search: SearchSession = a.client.start_search(
+        SearchOptions {
+            query: "needle".to_owned(),
+            use_regex: false,
+            case_sensitive: true,
+            all_files: true,
+        },
+        no_wake(),
+    );
+    poll_state(
+        "the content search to complete, as (complete, error, matches)",
+        || {
+            let state = search.read();
+            (state.complete, state.error.clone(), state.matches.len())
+        },
+        |(complete, _, _)| *complete,
+    );
+    let state = search.read();
+    let found: Vec<(String, u64)> = state
+        .matches
+        .iter()
+        .map(|found| (found.rel_path.clone(), found.line_number))
+        .collect();
+    assert_eq!(
+        (state.error.clone(), found),
+        (None, vec![("docs/guide.md".to_owned(), 3)]),
+        "the complete search must find needle once, at docs/guide.md line 3, with no error, as \
+         (error, matches as (file, line)). top.md's line too is a search run \
+         case-insensitively"
+    );
+}
+
+/// RM16. A client through the relay is served an image beside a previewed source on the machine,
+/// and refused one in the machine's home, outside the preview's root.
+#[test]
+fn a_client_through_the_relay_is_served_a_previews_image() {
+    const IMG: &[u8] = b"\x89PNG\r\n\x1a\nin the remote project";
+    const SECRET: &[u8] = b"\x89PNG\r\n\x1a\nin the remote home";
+    let m = machine("rm16-image", Profile::BashLogin);
+    let repo = m
+        .home
+        .ancestors()
+        .find(|dir| dir.join(".git").symlink_metadata().is_ok());
+    assert!(
+        repo.is_none(),
+        "premise: no directory at or above {} holds a .git, but {repo:?} does, so the preview's \
+         root would take in the machine's home; run with TMPDIR outside any repository",
+        m.home.display()
+    );
+    let secret = m.home.join("secret.png");
+    write_bytes(&secret, SECRET);
+    let mut ends = EndsRemoteSessions::new(&m);
+    let a = attached_project(
+        &m,
+        &mut ends,
+        &[("doc.md", b"# doc\n\n![](img.png)\n"), ("img.png", IMG)],
+    );
+    let doc = a.project.join("doc.md");
+    let baseline = a.client.read_snapshot().seq;
+    a.client.send_input(InputEvent::Open { path: doc.clone() });
+    a.waiter
+        .wait_for_open(&a.client, &doc, baseline, true, FLUSH_TIMEOUT);
+    let preview = a.client.open_preview();
+    assert!(
+        preview > 0,
+        "premise: open_preview on doc.md answers its preview buffer; it answered {preview}"
+    );
+    let win = poll_state(
+        "a preview window whose source is doc.md in the client's snapshot, as its window",
+        || {
+            a.client
+                .read_snapshot()
+                .previews
+                .iter()
+                .find(|(_, info)| info.source_path == doc)
+                .map(|(win, _)| *win)
+        },
+        Option::is_some,
+    )
+    .expect("poll_state returned only once a preview showed doc.md");
+
+    let img_uri = file_uri(&a.project.join("img.png"));
+    let served = a.client.preview_asset(win, &img_uri);
+    assert_eq!(
+        served
+            .as_ref()
+            .map(|asset| (asset.bytes.as_slice(), asset.mime)),
+        Some((IMG, "image/png")),
+        "{img_uri}, beside the previewed doc.md in the project, must be served for window {win} \
+         as img.png's bytes with image/png, as Some((bytes, mime)); None means no image came \
+         back"
+    );
+    let secret_uri = file_uri(&secret);
+    let refused = a.client.preview_asset(win, &secret_uri);
+    assert!(
+        refused.is_none(),
+        "{secret_uri}, in the machine's home outside the preview's root, must not be served; it \
+         was served as {} bytes with {}",
+        refused.as_ref().map_or(0, |asset| asset.bytes.len()),
+        refused.as_ref().map_or("", |asset| asset.mime)
+    );
+}
+
+/// Writes `bytes` to `path`.
+fn write_bytes(path: &Path, bytes: &[u8]) {
+    std::fs::write(path, bytes)
+        .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
+}
+
+/// The preview URI that names the file at `path`, as a page resolves an image's `src`.
+fn file_uri(path: &Path) -> String {
+    base_uri_for(&path.to_string_lossy())
+        .unwrap_or_else(|| panic!("premise: {} is absolute", path.display()))
+}
+
+/// RM17. A client through the relay reads the machine's recent files, which an open through it
+/// records, and a file search it starts lists the recent file first.
+#[test]
+fn a_client_through_the_relay_reads_the_machines_recent_files() {
+    let m = machine("rm17-recent", Profile::BashLogin);
+    let mut ends = EndsRemoteSessions::new(&m);
+    let a = attached_project(
+        &m,
+        &mut ends,
+        &[("top.md", b"# top\n"), ("other.md", b"# other\n")],
+    );
+    let top = a.project.join("top.md");
+    let baseline = a.client.read_snapshot().seq;
+    a.client.send_input(InputEvent::Open { path: top.clone() });
+    a.waiter
+        .wait_for_open(&a.client, &top, baseline, true, FLUSH_TIMEOUT);
+    poll_state(
+        "premise: the client's recent files to list top.md, as their displays. The server's \
+         core records an open in its own state directory's recent files, as a core's input pump \
+         does (mru_open_records.rs); through a server this poll is the first measurement",
+        || {
+            a.client
+                .mru_recent()
+                .into_iter()
+                .map(|entry| entry.display)
+                .collect::<Vec<_>>()
+        },
+        |displays| displays.iter().any(|display| display == "top.md"),
+    );
+
+    let search = a.client.start_file_search(no_wake());
+    poll_state(
+        "the file search to complete, as (complete, sorted displays)",
+        || listing(&search),
+        |(complete, _)| *complete,
+    );
+    let first = search
+        .read()
+        .entries
+        .first()
+        .map(|entry| (entry.display.clone(), entry.mru_rank));
+    assert_eq!(
+        first,
+        Some(("top.md".to_owned(), Some(0))),
+        "the file search's first entry must be the recent top.md at rank 0, as Some((display, \
+         rank)); other.md first, or a rank of None, is a search seeded with no recent file"
     );
 }

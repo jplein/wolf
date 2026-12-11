@@ -5,8 +5,8 @@
 //! server that stops reads as a lost connection, not an ended session; an attached tab is written
 //! as a reference to its server's session; the session ID a handle's terminals carry is its
 //! server's when attached, and in process or served inside the app the one the shared store saves
-//! its tab under; a handle on another machine names it, runs no search of this machine's disk,
-//! is written naming the machine and records its folders with it; Open Remote Folder's and the
+//! its tab under; a handle on another machine names it, searches its session's files, is
+//! written naming the machine and records its folders with it; Open Remote Folder's and the
 //! reconnect's broker calls answer what a machine's broker says, and a handle attached through
 //! another machine's relay names it; and a machine `ssh` cannot reach answers with what `ssh`
 //! said.
@@ -88,7 +88,8 @@ const WIN_FRAME: (f64, f64, f64, f64) = (100.0, 200.0, 800.0, 600.0);
 /// The machine a handle on another machine names.
 const MACHINE: &str = "devbox";
 
-/// The file in the folder of F9's session, which a search of this machine's disk lists.
+/// The file in the folder of F15's session, which the searches of a handle on another machine
+/// list.
 const LISTED_FILE: &str = "listed.md";
 
 /// What the `ssh` stand-in writes on stderr before it exits 255, as `ssh` does when a machine
@@ -570,16 +571,13 @@ fn an_attached_handles_terminal_session_id_is_its_sessions() {
     daemon.end();
 }
 
-/// F9. A handle attached over a session of another machine names the machine and runs no file,
-/// tree or content search, each of which would read this machine's disk at that machine's
-/// paths, while a handle of this machine over the same session lists the session's file.
+/// F15. A handle attached over a session of another machine names the machine, and its file,
+/// tree and content searches list the session's file, as its server reads it.
 ///
-/// The searches of the handle on the machine start first, so by the time the local handle's
-/// lists the file, a search of the other handle that read this disk would have streamed too. A
-/// search no core backs answers version `0`. The content search runs `rg` only where
-/// `WOLF_RG_BIN` is set, as under Cargo, so the file search is the check on every worker.
+/// The content search runs `rg` only where `WOLF_RG_BIN` is set, as under Cargo, so the file and
+/// tree searches are the check on every worker.
 #[test]
-fn a_handle_on_another_machine_names_it_and_reads_nothing_of_this_disk() {
+fn a_handle_on_another_machine_names_it_and_searches_its_sessions_files() {
     let Some(init_lua) = session_env() else {
         return;
     };
@@ -589,40 +587,59 @@ fn a_handle_on_another_machine_names_it_and_reads_nothing_of_this_disk() {
     let daemon = Daemon::serve(&init_lua, cwd.path());
     let session = daemon.session;
     let remote = attach_over(session, Some(MACHINE), "");
-    let remote_files = remote.start_file_search();
-    let remote_tree = remote.start_tree_search();
-    let remote_content = remote.start_search("listed".to_owned(), false, false, true);
-    let local = attach_over(session, None, "");
     assert_eq!(
-        (remote.machine(), local.machine(), remote.detaches()),
-        (MACHINE.to_owned(), String::new(), true),
-        "the handle attached on {MACHINE} must name it and the local one no machine, and the \
-         first detach from its session, as (machine on {MACHINE}, local machine, detaches)"
+        (remote.machine(), remote.detaches()),
+        (MACHINE.to_owned(), true),
+        "the handle attached on {MACHINE} must name it and detach from its session, as \
+         (machine, detaches)"
     );
 
-    let local_files = local.start_file_search();
+    let files = remote.start_file_search();
+    let tree = remote.start_tree_search();
     poll_until(
-        &format!("premise: the local handle's file search to list {LISTED_FILE}"),
-        || displays(&local_files),
+        &format!(
+            "the file search of the handle on {MACHINE} to list {LISTED_FILE}, as its displays"
+        ),
+        || displays(&files),
         |displays| displays.iter().any(|d| d == LISTED_FILE),
     );
-    assert_eq!(
-        (
-            displays(&remote_files),
-            remote_files.version(),
-            remote_tree.version(),
-            remote_content.version()
+    poll_until(
+        &format!(
+            "the tree search of the handle on {MACHINE} to hold {LISTED_FILE} at its root, as \
+             the root's paths"
         ),
-        (Vec::<String>::new(), 0, 0, 0),
-        "the handle on {MACHINE} must run no search of this disk once the local handle's listed \
-         {LISTED_FILE}, as (its file search's entries, its version, the tree search's version, \
-         the content search's version)"
+        || {
+            tree.children_of(String::new())
+                .iter()
+                .map(|node| node.rel_path())
+                .collect::<Vec<_>>()
+        },
+        |paths| paths.iter().any(|p| p == LISTED_FILE),
     );
+    if std::env::var_os("WOLF_RG_BIN").is_some() {
+        let content = remote.start_search("listed".to_owned(), false, false, true);
+        poll_until(
+            &format!(
+                "the content search of the handle on {MACHINE} to find listed on line 1 of \
+                 {LISTED_FILE}, as (its rows' text holds the file, its line numbers)"
+            ),
+            || {
+                let projection = content.projection(SEARCH_BUDGET);
+                (
+                    projection.text().contains(LISTED_FILE),
+                    projection.line_numbers(),
+                )
+            },
+            |(holds, lines)| *holds && lines == &[1],
+        );
+    }
 
     remote.shutdown();
-    local.shutdown();
     daemon.end();
 }
+
+/// The character budget F15 reads its content search's rows at, past any line it finds.
+const SEARCH_BUDGET: u32 = 200;
 
 /// The most entries [`displays`] asks a search for, past the files any case writes.
 const MAX_RESULTS: usize = 200;

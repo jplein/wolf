@@ -181,6 +181,9 @@ pub fn connect(state_dir: &Path, session: SessionId) -> Result<UnixStream, Regis
 ///
 /// Every entry of [`sessions_dir`] named like a socket is probed. A stale socket is removed; a
 /// connect or identify error, or a file that is not a socket, skips the entry and leaves it.
+///
+/// A server whose session is ending can leave the listing, since it no longer answers the hello,
+/// while its socket still takes a connect, which [`running`] reads.
 #[must_use]
 pub fn list(state_dir: &Path) -> Vec<Found> {
     let Ok(entries) = fs::read_dir(sessions_dir(state_dir)) else {
@@ -291,8 +294,8 @@ fn saved_session(state_dir: &Path, dir: &Path) -> Option<SessionId> {
         .map(|(session, _)| session)
 }
 
-/// Whether a live server answers on `session`'s socket under `state_dir`. A stale socket is
-/// removed, as a listing removes it.
+/// Whether `session`'s socket under `state_dir` takes a connect, which a server that has answered
+/// `end` can still do until it exits. A stale socket is removed, as a listing removes it.
 #[must_use]
 pub fn running(state_dir: &Path, session: SessionId) -> bool {
     socket_path(state_dir, session).is_ok_and(|socket| matches!(probe(&socket), Probe::Live(_)))

@@ -13,14 +13,17 @@ use serde::{Deserialize, Serialize};
 use crate::api::WindowCursor;
 use crate::app_state::{Sidebar, Tab, TabContent};
 use crate::command::Command;
+use crate::files::FileEntry;
 use crate::ids::{SessionId, TabId};
 use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
 use crate::layout::SplitOrientation;
 use crate::liveness::Liveness;
 use crate::nav_history::NavHistory;
 use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneOp};
+use crate::preview::asset::{image_mime, PreviewAsset};
 use crate::redraw::Event;
 use crate::render::{PreviewBody, Rgb, Snapshot, ToastDismissal};
+use crate::search::{SearchMatch, SearchOptions};
 use crate::session::wire::{from_value, to_value};
 use crate::session::SessionError;
 use crate::terminal::{
@@ -29,7 +32,7 @@ use crate::terminal::{
 };
 
 /// The protocol version this build speaks, which a hello carries.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +94,9 @@ pub struct EndReply {
 /// One call of a [`CoreApi`](crate::CoreApi) method the server runs, named for the method, its
 /// fields the method's arguments.
 ///
-/// A wait is the client's own id for it, which the server's `wait_ended` names.
+/// A wait is the client's own id for it, which the server's `wait_ended` names, and a search is
+/// the client's own id for it, which the server's `file_search` and `search` name in place of the
+/// method's wake.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Call {
     SendInput {
@@ -290,6 +295,18 @@ pub enum Call {
     },
     CaptureViews,
     Kill,
+    StartFileSearch {
+        search: u64,
+    },
+    StartSearch {
+        search: u64,
+        opts: SearchOptions,
+    },
+    MruRecent,
+    PreviewAsset {
+        win: i64,
+        uri: String,
+    },
 }
 
 /// A message a client sends.
@@ -321,6 +338,11 @@ pub enum ClientMessage {
         /// The call.
         call: Call,
     },
+    /// `end_search`: ends the search the client started under `search`.
+    EndSearch {
+        /// The client's id for the search.
+        search: u64,
+    },
 }
 
 /// The body of `open`.
@@ -328,6 +350,12 @@ pub enum ClientMessage {
 struct OpenBody {
     path: PathBuf,
     wait: bool,
+}
+
+/// The body of `end_search`.
+#[derive(Serialize, Deserialize)]
+struct EndSearchBody {
+    search: u64,
 }
 
 /// The body of a `request`, as it is sent.
@@ -365,6 +393,9 @@ impl ClientMessage {
             ),
             Self::Op(call) => ("op", to_value(call)?),
             Self::Request { id, call } => ("request", to_value(&RequestOut { id: *id, call })?),
+            Self::EndSearch { search } => {
+                ("end_search", to_value(&EndSearchBody { search: *search })?)
+            }
         };
         Ok(message(name, body))
     }
@@ -390,6 +421,10 @@ impl ClientMessage {
             "request" => {
                 let RequestIn { id, call } = from_value(body)?;
                 Self::Request { id, call }
+            }
+            "end_search" => {
+                let EndSearchBody { search } = from_value(body)?;
+                Self::EndSearch { search }
             }
             other => return Err(unknown(other)),
         })
@@ -527,6 +562,36 @@ pub struct FrameDelta {
     pub changed: Vec<(u16, Vec<TerminalCell>)>,
 }
 
+/// What a file search the client started holds past what was last sent of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FileSearchUpdate {
+    /// The client's id for the search.
+    pub search: u64,
+    /// Whether `entries` replace every entry sent before, as after a re-walk.
+    pub reset: bool,
+    /// The entries past those last sent, or every entry when `reset`.
+    pub entries: Vec<FileEntry>,
+    /// Whether the walk has finished.
+    pub complete: bool,
+    /// Whether the walk stopped at a cap.
+    pub truncated: bool,
+}
+
+/// What a content search the client started holds past what was last sent of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SearchUpdate {
+    /// The client's id for the search.
+    pub search: u64,
+    /// The matches past those last sent.
+    pub matches: Vec<SearchMatch>,
+    /// Whether `rg` has finished.
+    pub complete: bool,
+    /// Whether `rg` was stopped at the match cap.
+    pub truncated: bool,
+    /// The search's error, when it failed.
+    pub error: Option<String>,
+}
+
 /// A message a server sends.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServerMessage {
@@ -574,6 +639,10 @@ pub enum ServerMessage {
         /// The status.
         status: i32,
     },
+    /// `file_search`: what a file search the client started holds past what was last sent.
+    FileSearch(FileSearchUpdate),
+    /// `search`: what a content search the client started holds past what was last sent.
+    Search(SearchUpdate),
 }
 
 /// The body of `described`.
@@ -626,6 +695,8 @@ impl ServerMessage {
                     status: *status,
                 })?,
             ),
+            Self::FileSearch(update) => ("file_search", to_value(update)?),
+            Self::Search(update) => ("search", to_value(update)?),
         };
         Ok(message(name, body))
     }
@@ -667,8 +738,40 @@ impl ServerMessage {
                 let WaitEndedBody { id, status } = from_value(body)?;
                 Self::WaitEnded { id, status }
             }
+            "file_search" => Self::FileSearch(from_value(body)?),
+            "search" => Self::Search(from_value(body)?),
             other => return Err(unknown(other)),
         })
+    }
+}
+
+/// The reply to `preview_asset`: nil for no image, else a map of `bytes`, one msgpack binary,
+/// then `mime`.
+///
+/// Built here rather than through [`to_value`], whose JSON tree holds each byte as a number.
+#[must_use]
+pub fn asset_value(asset: Option<&PreviewAsset>) -> Value {
+    match asset {
+        None => Value::Nil,
+        Some(asset) => Value::Map(vec![
+            (Value::from("bytes"), Value::Binary(asset.bytes.clone())),
+            (Value::from("mime"), Value::from(asset.mime)),
+        ]),
+    }
+}
+
+/// The image an [`asset_value`] reply holds: `None` for nil, and for any value whose `bytes` is
+/// not a binary or whose `mime` names no type a preview serves.
+#[must_use]
+pub fn asset_of(value: Value) -> Option<PreviewAsset> {
+    let Value::Map(mut entries) = value else {
+        return None;
+    };
+    let mime = take(&mut entries, "mime")?;
+    let mime = image_mime(mime.as_str()?)?;
+    match take(&mut entries, "bytes")? {
+        Value::Binary(bytes) => Some(PreviewAsset { mime, bytes }),
+        _ => None,
     }
 }
 

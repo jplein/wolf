@@ -59,3 +59,5 @@ Each front-end registers a handler for the `wolf-preview` scheme on its preview 
 - a file over `PREVIEW_ASSET_MAX_BYTES`.
 
 A refused request is answered as not found.
+
+Through a session client the request goes to the session's server ([sessions.md](sessions.md#the-client)), whose core reads the file on its own machine under these rules.

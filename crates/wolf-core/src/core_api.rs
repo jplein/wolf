@@ -4,8 +4,9 @@
 //! Each method's contract is the `WolfCore` method of its name. Through a client a method takes
 //! one of the routes `specs/sessions.md#the-client` names: the replica's published snapshot or
 //! its records, the session state, the terminal frames, the queues the server forwards, the
-//! client's own machine, an ordered operation, a request with the neutral fallback on the
-//! client's timeout, or the frozen `end`.
+//! client's own machine for the recent folders and commands, the searches its server streams, an
+//! ordered operation, a request with the neutral fallback on the client's timeout, or the frozen
+//! `end`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -99,8 +100,8 @@ pub trait CoreApi {
     #[must_use]
     fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String;
 
-    /// The image `uri` a preview in `win` asked for. Through a client: the client's own
-    /// machine. See [`WolfCore::preview_asset`].
+    /// The image `uri` a preview in `win` asked for. Through a client: a request. See
+    /// [`WolfCore::preview_asset`].
     #[must_use]
     fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset>;
 
@@ -266,8 +267,7 @@ pub trait CoreApi {
     /// Forwards a scroll event. Through a client: an operation. See [`WolfCore::send_scroll`].
     fn send_scroll(&self, ev: ScrollEvent);
 
-    /// The recent files. Through a client: the client's own machine. See
-    /// [`WolfCore::mru_recent`].
+    /// The recent files. Through a client: a request. See [`WolfCore::mru_recent`].
     #[must_use]
     fn mru_recent(&self) -> Vec<FileEntry>;
 
@@ -301,13 +301,13 @@ pub trait CoreApi {
     #[must_use]
     fn display_path(&self, abs_path: &str) -> String;
 
-    /// Starts a file search. Through a client: the client's own machine. See
-    /// [`WolfCore::start_file_search`].
+    /// Starts a file search. Through a client: an operation, then the updates its server streams
+    /// (`specs/sessions.md#searches`). See [`WolfCore::start_file_search`].
     #[must_use]
     fn start_file_search(&self, wake: WakeFn) -> FileSearch;
 
-    /// Starts a content search. Through a client: the client's own machine. See
-    /// [`WolfCore::start_search`].
+    /// Starts a content search. Through a client: an operation, then the updates its server
+    /// streams (`specs/sessions.md#searches`). See [`WolfCore::start_search`].
     #[must_use]
     fn start_search(&self, opts: SearchOptions, wake: WakeFn) -> SearchSession;
 
@@ -389,8 +389,8 @@ pub trait CoreApi {
     /// [`WolfCore::terminal_scroll`].
     fn terminal_scroll(&self, id: TerminalId, event: TerminalScrollEvent);
 
-    /// Terminal `id`'s pane gains or loses focus. Through a client: an operation, a loss also
-    /// rescanning the client's own file searches. See [`WolfCore::terminal_focus`].
+    /// Terminal `id`'s pane gains or loses focus. Through a client: an operation. See
+    /// [`WolfCore::terminal_focus`].
     fn terminal_focus(&self, id: TerminalId, gained: bool);
 
     /// Marks terminal `id` shown or not. Through a client: an operation. See

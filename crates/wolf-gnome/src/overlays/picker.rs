@@ -74,20 +74,17 @@ struct PickerInner {
 
 impl PickerInner {
     /// Opens the picker: starts a file search, then opens the list, whose first
-    /// refresh shows the MRU seed immediately. No-op if already open or if the core
-    /// is gone. A tab of another machine searches nothing of this machine's disk
-    /// ([`crate::tab_core::TabCore::local`]), so its list opens empty.
+    /// refresh shows what the search holds, its recent files once the server sends
+    /// them. No-op if already open or if the core is gone.
     fn open(&self) {
         if self.list.is_open() {
             return;
         }
-        let Some(search) = with_core(&self.core, |core| {
-            core.local()
-                .map(|core| core.start_file_search(self.wake.clone()))
-        }) else {
+        let Some(search) = with_core(&self.core, |core| core.start_file_search(self.wake.clone()))
+        else {
             return;
         };
-        *self.search.borrow_mut() = search;
+        *self.search.borrow_mut() = Some(search);
         self.list.open();
     }
 }

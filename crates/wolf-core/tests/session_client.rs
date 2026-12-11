@@ -1,7 +1,8 @@
 //! Real-Neovim tests of a session server and its clients beyond the replica: what the frozen
 //! hello and `end` answer, how a server answers a client of another protocol version, and the
 //! routes a `SessionClient` takes for commands, waits, the saved tab, a request that changes the
-//! layout, and the working directory.
+//! layout, and the working directory; and that a search a client or a closed connection ends
+//! ends on the server.
 //!
 //! Each case starts a `SessionServer` in process, with a `SessionClient` on it where the case
 //! drives one, and speaks to it on further connections through `session::identify`,
@@ -22,7 +23,7 @@ mod common;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Once;
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
 use common::{
@@ -511,4 +512,73 @@ fn a_typed_cd_moves_the_clients_live_cwd() {
         |dir| dir.as_deref() == Some(sub.as_path()),
     );
     served.end();
+}
+
+/// A wake that does nothing, for a search whose updates a case reads by polling.
+fn no_wake() -> WakeFn {
+    Arc::new(|| {})
+}
+
+/// SX28. A search a client ends, by dropping its handle, ends on its server, and so does every
+/// search of a connection that closes; a handle dropped after its client is gone does not panic.
+#[test]
+fn a_search_a_client_ends_or_a_closed_connection_ends_on_its_server() {
+    enter_base();
+    let served = serve_in(canonical_cwd(), ServerOptions::default());
+    let Served {
+        client,
+        waiter,
+        server,
+    } = served;
+    assert_eq!(
+        server.served_searches(),
+        0,
+        "premise: a server whose client started no search runs none for it"
+    );
+
+    let search = client.start_file_search(no_wake());
+    poll_until(
+        &waiter,
+        "the server to run the one search the client started, as 1",
+        || server.served_searches(),
+        |count| *count == 1,
+    );
+    drop(search);
+    poll_until(
+        &waiter,
+        "the server to run no search once the client dropped its handle, as 0; 1 is the server \
+         still running the dropped search",
+        || server.served_searches(),
+        |count| *count == 0,
+    );
+
+    let held = client.start_file_search(no_wake());
+    poll_until(
+        &waiter,
+        "the server to run the held search, as 1",
+        || server.served_searches(),
+        |count| *count == 1,
+    );
+    drop(client);
+    poll_until(
+        &waiter,
+        "the server to run no search once the client's connection closed, as 0; 1 is the server \
+         still running the closed connection's search",
+        || server.served_searches(),
+        |count| *count == 0,
+    );
+    drop(held);
+
+    let stream = server.connect().expect("SessionServer::connect failed");
+    let ended = end_session(stream, true)
+        .unwrap_or_else(|e| panic!("session::end_session with force failed: {e:?}"));
+    assert!(
+        ended.ended,
+        "end with force must end the session; it answered {ended:?}"
+    );
+    assert!(
+        join_within(server, FLUSH_TIMEOUT),
+        "the server must join within {FLUSH_TIMEOUT:?} of a forced end that answered ended"
+    );
+    drop(waiter);
 }

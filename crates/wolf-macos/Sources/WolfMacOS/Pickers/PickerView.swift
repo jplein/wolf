@@ -86,8 +86,8 @@ final class PickerView: NSView {
   }
 
   /// Opens the picker: starts a file search, then opens the list, whose initial
-  /// `refresh()` shows the empty-query MRU-first result seed immediately
-  /// (mirroring wolf-gnome's `PickerInner::open`). Idempotent.
+  /// `refresh()` shows what the search holds, its MRU-first seed once the server
+  /// sends it (mirroring wolf-gnome's `PickerInner::open`). Idempotent.
   func open() {
     guard !list.isOpen else { return }
     search = handle.start_file_search()

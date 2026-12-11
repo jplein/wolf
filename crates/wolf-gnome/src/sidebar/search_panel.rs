@@ -969,8 +969,7 @@ impl PanelInner {
         };
         let session = {
             let core_ref = cell.borrow();
-            // A tab of another machine runs no search of this machine's disk.
-            let Some(core) = core_ref.as_ref().and_then(|core| core.local()) else {
+            let Some(core) = core_ref.as_ref() else {
                 return;
             };
             core.start_search(search_options_for(&query, toggles), self.wake.clone())

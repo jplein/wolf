@@ -25,6 +25,7 @@ pub mod wire;
 mod client;
 mod daemon;
 mod replica;
+pub(crate) mod searches;
 mod server;
 pub(crate) mod store;
 mod unattached;

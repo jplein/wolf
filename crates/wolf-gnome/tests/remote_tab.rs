@@ -1,9 +1,9 @@
 //! Real-Neovim tests of a tab's core on another machine, `wolf_gnome::tab_core`, against
 //! `specs/sessions.md`, "Remote", and `specs/application-state.md` §6: Open Remote Folder finds
 //! or starts a typed folder's session there and refuses a file and a machine `ssh` cannot reach;
-//! a tab's core attaches through that machine's relay and names the machine, and reads nothing
-//! of this machine's disk; a reconnect reads whether a server still runs the session there; and
-//! a launch's tab and Start Again start a session there under its ID when no server runs it.
+//! a tab's core attaches through that machine's relay and names the machine; a reconnect reads
+//! whether a server still runs the session there; and a launch's tab and Start Again start a
+//! session there under its ID when no server runs it.
 //!
 //! No `sshd` runs. [`remote_base`] points `WOLF_SSH_BIN`, once per binary, at a stand-in written
 //! with `wolf_test_support::ssh_stand_in`, which runs the remote command on this machine in a
@@ -330,10 +330,9 @@ fn a_tab_core_attaches_through_its_machines_relay() {
     let Started { core: served, .. } = start(CoreStart::Served, cfg, wake, TabId::random(), None)
         .unwrap_or_else(|e| panic!("a served core did not start: {e}"));
     assert_eq!(
-        (served.machine(), served.local().is_some()),
-        (None, true),
-        "premise: a core served inside the app is this machine's and reads its disk, as \
-         (machine, local is some)"
+        served.machine(),
+        None,
+        "premise: a core served inside the app is this machine's, naming no machine"
     );
     served.close(false);
 
@@ -359,21 +358,17 @@ fn a_tab_core_attaches_through_its_machines_relay() {
             core.machine(),
             core.session(),
             started.restored,
-            core.local().is_none(),
             core.client.hello().dir.as_str(),
         ),
         (
             Some(m.name.as_str()),
             Some(folder.session),
             true,
-            true,
             folder.dir.as_str()
         ),
         "a core attached to session {} on {} must name the machine and the session, hold the \
-         tab its server has, read nothing of this machine's disk, and be served from the \
-         folder's server, as (machine, session, restored, local is none, hello's dir). No \
-         machine means the tab reads as this machine's; local some that its searches read this \
-         machine's disk",
+         tab its server has, and be served from the folder's server, as (machine, session, \
+         restored, hello's dir). No machine means the tab reads as this machine's",
         folder.session,
         m.name
     );

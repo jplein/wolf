@@ -1,6 +1,7 @@
 //! Tests of the installed `wolf` package, `nix build .#wolf`'s `$out`, for a machine with no
-//! desktop: its closure holds no GTK, and its `bin/wolf` serves a session with no Wolf variable
-//! set, finding its runtime beside itself (`specs/sessions.md#finding-the-runtime`).
+//! desktop: its closure holds no GTK; its `bin/wolf` serves a session with no Wolf variable set,
+//! finding its runtime beside itself (`specs/sessions.md#finding-the-runtime`); and a client
+//! through a stand-in for `ssh` lists, searches and is served an image of its remote session.
 //!
 //! Every test is `#[ignore]`d for the reason `packaged_layout.rs` gives: it reads a built store
 //! path, handed over in `WOLF_PACKAGE_WOLF_OUT`, which no ordinary `cargo test` has. The commands
@@ -23,6 +24,9 @@
 //!   itself included; P1 asserts the second before it relies on the first.
 //! - A store path's name carries its package's name between hyphens, as `-gtk4-` in
 //!   `<hash>-gtk4-<version>`.
+//! - `sshd` runs a command with the account's shell and `-c` in the account's home, with a system
+//!   `PATH`; PW3's stand-in runs it so under `env -i`, so no Wolf runtime variable reaches the
+//!   packaged `wolf` (`notes/crates-wolf-core-tests-decisions.md#a-stand-in-for-ssh`).
 
 use std::io::{BufRead as _, BufReader};
 use std::os::unix::net::UnixStream;
@@ -31,9 +35,17 @@ use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use wolf_core::preview::link::base_uri_for;
+use wolf_core::session::remote::{Remote, SSH_BIN_ENV};
 use wolf_core::session::{end_session, identify, registry};
-use wolf_core::SessionId;
-use wolf_test_support::{fresh_cwd, unique_temp_dir};
+use wolf_core::{
+    ClientOptions, CoreApi as _, FileSearch, InputEvent, SearchOptions, SessionClient, SessionId,
+    WakeFn,
+};
+use wolf_test_support::{
+    fresh_cwd, hermetic_state_dir, ssh_stand_in, unique_temp_dir, wake_channel, write_executable,
+    FLUSH_TIMEOUT,
+};
 
 /// The variable carrying the `wolf` package's store path.
 const OUT_ENV: &str = "WOLF_PACKAGE_WOLF_OUT";
@@ -91,16 +103,16 @@ fn packaged_out(test: &str) -> PathBuf {
     out
 }
 
-/// Makes a canonical temp dir and enters it, once, so the server's state dir is relative and its
-/// socket path short, as wolf-core's session tests do.
-fn enter_base_once() {
+/// Makes a canonical temp dir and enters it, once, and returns it, so the server's state dir is
+/// relative and its socket path short, as wolf-core's session tests do.
+fn enter_base_once() -> &'static Path {
     static BASE: OnceLock<PathBuf> = OnceLock::new();
     BASE.get_or_init(|| {
         let base = std::fs::canonicalize(unique_temp_dir("wolf-pkg"))
             .expect("failed to canonicalize the base dir");
         std::env::set_current_dir(&base).expect("failed to enter the base dir");
         base
-    });
+    })
 }
 
 /// A server child, killed and reaped on drop when it is still running.
@@ -243,5 +255,224 @@ fn the_wolf_package_serves_a_session_with_no_runtime_variables() {
         "{TEST}: the packaged server must exit 0 within {END_WAIT:?} of its end; its status is \
          {status:?} (None is still running), with stderr:\n{}",
         stderr()
+    );
+}
+
+/// The machines' directory under the base, each machine's home a directory in it named for it.
+const MACHINES: &str = "machines";
+
+/// The machine PW3 reaches through the stand-in.
+const MACHINE: &str = "pw3-headless";
+
+/// The local state directory PW3's channel keeps its control socket under, under the base.
+const LOCAL: &str = "local";
+
+/// A machine's state directory, relative to its home, where the stand-in starts the command.
+const REMOTE_STATE: &str = "s";
+
+/// The project PW3 opens, under the machine's home.
+const PROJECT: &str = "project";
+
+/// The bytes of the image PW3's preview is served.
+const IMG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nin the packaged session";
+
+/// Enters the base, points this process's `WOLF_STATE_DIR` at a throwaway directory, writes a
+/// stand-in for `ssh` and points `WOLF_SSH_BIN` at it, once, and returns the base.
+///
+/// The stand-in enters the machine's home and runs the command with `/bin/sh` under `env -i`,
+/// with `HOME`, `/bin/sh` as `SHELL`, a system `PATH`, `TMPDIR` and [`REMOTE_STATE`] as
+/// `WOLF_STATE_DIR`, and no other variable.
+fn ssh_base() -> &'static Path {
+    static BASE: OnceLock<PathBuf> = OnceLock::new();
+    BASE.get_or_init(|| {
+        let base = enter_base_once().to_path_buf();
+        hermetic_state_dir();
+        let machines = base.join(MACHINES);
+        for dir in [&machines, &base.join(LOCAL)] {
+            std::fs::create_dir(dir)
+                .unwrap_or_else(|e| panic!("failed to create {}: {e}", dir.display()));
+        }
+        let before = format!("root='{}'\n", machines.display());
+        let after = format!(
+            r#"dir="$root/$machine"
+cd "$dir" || exit 255
+exec /usr/bin/env -i HOME="$dir" SHELL=/bin/sh PATH=/usr/bin:/bin TMPDIR="${{TMPDIR:-/tmp}}" \
+  WOLF_STATE_DIR={REMOTE_STATE} /bin/sh -c "$*"
+"#
+        );
+        let stand_in = base.join("ssh-stand-in");
+        write_executable(&stand_in, ssh_stand_in(&before, &after).as_bytes());
+        std::env::set_var(SSH_BIN_ENV, &stand_in);
+        base
+    })
+}
+
+/// Force-ends, on drop, the session under `state`, if a server still takes a connect for it.
+struct EndsSession {
+    state: PathBuf,
+    session: SessionId,
+}
+
+impl Drop for EndsSession {
+    fn drop(&mut self) {
+        if let Ok(stream) = registry::connect(&self.state, self.session) {
+            let _ = end_session(stream, true);
+        }
+    }
+}
+
+/// Re-runs `observe` every 25 ms until `done` accepts what it returned, and returns that value,
+/// panicking with `desc` and the last value after [`FLUSH_TIMEOUT`].
+fn poll<T: std::fmt::Debug>(desc: &str, observe: impl Fn() -> T, done: impl Fn(&T) -> bool) -> T {
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    loop {
+        let seen = observe();
+        if done(&seen) {
+            return seen;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out after {FLUSH_TIMEOUT:?} waiting for {desc}; last observed: {seen:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Whether `search` is complete, and the displays of its entries, sorted.
+fn listing(search: &FileSearch) -> (bool, Vec<String>) {
+    let state = search.read();
+    let mut displays: Vec<String> = state.entries.iter().map(|e| e.display.clone()).collect();
+    displays.sort();
+    (state.complete, displays)
+}
+
+/// PW3. A client attached through a stand-in for `ssh` to a session the packaged `wolf` serves,
+/// with no Wolf variable but `WOLF_STATE_DIR`, lists the project's files, finds a line by content
+/// search with no error, and is served a preview's image.
+///
+/// ## Falsifiers
+///
+/// Delete the `libexec/wolf/rg` link line from `wolfRuntimeInstall` (PW3a): the content search
+/// ends with the error `WOLF_RG_BIN unset`. Have the server start no file search (PW3b): the
+/// listing assertion fails.
+#[test]
+#[ignore = "reads the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
+fn the_wolf_package_serves_a_remote_sessions_tree_search_and_images() {
+    const TEST: &str = "the_wolf_package_serves_a_remote_sessions_tree_search_and_images";
+    let out = packaged_out(TEST);
+    let base = ssh_base();
+    let home = base.join(MACHINES).join(MACHINE);
+    let project = home.join(PROJECT);
+    std::fs::create_dir_all(project.join("docs"))
+        .unwrap_or_else(|e| panic!("{TEST}: failed to create {}: {e}", project.display()));
+    for (name, bytes) in [
+        ("docs/guide.md", &b"# guide\n\nneedle here\n"[..]),
+        ("doc.md", &b"# doc\n\n![](img.png)\n"[..]),
+        ("img.png", IMG_BYTES),
+    ] {
+        std::fs::write(project.join(name), bytes)
+            .unwrap_or_else(|e| panic!("{TEST}: failed to write {name}: {e}"));
+    }
+    let wolf = out.join(WOLF_RELATIVE);
+    let wolf = wolf
+        .to_str()
+        .unwrap_or_else(|| panic!("{TEST}: {} is not UTF-8", wolf.display()));
+
+    let remote = Remote::connect(&base.join(LOCAL), MACHINE, Some(wolf))
+        .unwrap_or_else(|e| panic!("{TEST}: Remote::connect to the packaged wolf failed: {e}"));
+    let opened = remote
+        .open_dir(PROJECT)
+        .unwrap_or_else(|e| panic!("{TEST}: open_dir({PROJECT:?}) failed: {e} ({e:?})"));
+    let _ends = EndsSession {
+        state: Path::new(MACHINES).join(MACHINE).join(REMOTE_STATE),
+        session: opened.session,
+    };
+    let stream = remote
+        .attach(opened.session)
+        .unwrap_or_else(|e| panic!("{TEST}: Remote::attach failed: {e} ({e:?})"));
+    let (wake, waiter) = wake_channel();
+    let client = SessionClient::connect(stream, wake, ClientOptions::default())
+        .unwrap_or_else(|e| panic!("{TEST}: SessionClient::connect through the relay: {e:?}"));
+    waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
+    let no_wake: WakeFn = std::sync::Arc::new(|| {});
+
+    let files = client.start_file_search(no_wake.clone());
+    let (_, displays) = poll(
+        "the file search to complete, as (complete, sorted displays)",
+        || listing(&files),
+        |(complete, _)| *complete,
+    );
+    assert!(
+        ["doc.md", "docs/guide.md"]
+            .iter()
+            .all(|name| displays.iter().any(|d| d == name)),
+        "{TEST}: the packaged server's file search must list doc.md and docs/guide.md; it lists \
+         {displays:?}"
+    );
+
+    let search = client.start_search(
+        SearchOptions {
+            query: "needle".to_owned(),
+            use_regex: false,
+            case_sensitive: true,
+            all_files: true,
+        },
+        no_wake,
+    );
+    let found = poll(
+        "the content search to complete, as (complete, error, matches as (file, line))",
+        || {
+            let state = search.read();
+            let matches: Vec<(String, u64)> = state
+                .matches
+                .iter()
+                .map(|found| (found.rel_path.clone(), found.line_number))
+                .collect();
+            (state.complete, state.error.clone(), matches)
+        },
+        |(complete, _, _)| *complete,
+    );
+    assert_eq!(
+        (found.1, found.2),
+        (None, vec![("docs/guide.md".to_owned(), 3)]),
+        "{TEST}: the packaged server's content search must find needle at docs/guide.md line 3 \
+         with no error, as (error, matches); an error naming WOLF_RG_BIN means the packaged \
+         wolf found no rg beside itself"
+    );
+
+    let doc = project.join("doc.md");
+    let baseline = client.read_snapshot().seq;
+    client.send_input(InputEvent::Open { path: doc.clone() });
+    waiter.wait_for_open(&client, &doc, baseline, true, FLUSH_TIMEOUT);
+    let preview = client.open_preview();
+    assert!(
+        preview > 0,
+        "{TEST}: premise: open_preview on doc.md answers its preview buffer; it answered \
+         {preview}"
+    );
+    let win = poll(
+        "a preview window whose source is doc.md, as its window",
+        || {
+            client
+                .read_snapshot()
+                .previews
+                .iter()
+                .find(|(_, info)| info.source_path == doc)
+                .map(|(win, _)| *win)
+        },
+        Option::is_some,
+    )
+    .expect("poll returned only once a preview showed doc.md");
+    let img = project.join("img.png");
+    let uri = base_uri_for(&img.to_string_lossy())
+        .unwrap_or_else(|| panic!("{TEST}: premise: {} is absolute", img.display()));
+    let served = client.preview_asset(win, &uri);
+    assert_eq!(
+        served
+            .as_ref()
+            .map(|asset| (asset.bytes.as_slice(), asset.mime)),
+        Some((IMG_BYTES, "image/png")),
+        "{TEST}: {uri}, beside the previewed doc.md, must be served by the packaged server as \
+         img.png's bytes with image/png, as Some((bytes, mime))"
     );
 }

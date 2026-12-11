@@ -1,7 +1,7 @@
 //! The methods of [`WolfCoreHandle`], and the helpers that map the bridge's input events and
 //! terminal targets into `wolf_core`'s.
 
-use std::cell::{Ref, RefCell};
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 use crate::discriminants::{
@@ -794,15 +794,6 @@ impl WolfCoreHandle {
         })
     }
 
-    /// The core, for a call that reads this machine's disk at the session's paths: `None` for a
-    /// handle on another machine, whose paths are that machine's, and once shut down.
-    fn machine_local_core(&self) -> Option<Ref<'_, HandleCore>> {
-        if self.machine.is_some() {
-            return None;
-        }
-        Ref::filter_map(self.core.borrow(), Option::as_ref).ok()
-    }
-
     /// The directory of the session the handle attached to, as its server's answer to the hello
     /// named it, canonical; `""` for a handle that did not attach to one.
     #[must_use]
@@ -883,16 +874,17 @@ impl WolfCoreHandle {
     /// Starts a streaming file-search session over the core's cwd, fed by the
     /// registered file-search wake.
     ///
-    /// Infallible across the bridge: when the core has already been shut down, or the handle is
-    /// on another machine, it returns an empty-backed [`FfiFileSearch`] (whose
-    /// [`FfiFileSearch::ranked`] yields no entries), mirroring
+    /// Infallible across the bridge: when the core has already been shut down it returns an
+    /// empty-backed [`FfiFileSearch`] (whose [`FfiFileSearch::ranked`] yields no entries),
+    /// mirroring
     /// [`read_frame`](WolfCoreHandle::read_frame)'s empty-frame fallback.
     #[must_use]
     pub fn start_file_search(&self) -> FfiFileSearch {
         guarded(Some(self), FfiFileSearch::empty(), || {
-            let search = self
-                .machine_local_core()
-                .map(|core| core.start_file_search(registered_filesearch_wake(self.wake_token)));
+            let search =
+                self.core.borrow().as_ref().map(|core| {
+                    core.start_file_search(registered_filesearch_wake(self.wake_token))
+                });
             FfiFileSearch { search }
         })
     }
@@ -902,14 +894,16 @@ impl WolfCoreHandle {
     ///
     /// Infallible across the bridge, exactly like
     /// [`start_file_search`](WolfCoreHandle::start_file_search): when the core has
-    /// already been shut down, or the handle is on another machine, it returns an empty-backed
-    /// [`FfiFileSearch`] (whose projection methods yield nothing). The sidebar owns this session
+    /// already been shut down it returns an empty-backed [`FfiFileSearch`] (whose projection
+    /// methods yield nothing). The sidebar owns this session
     /// for its whole lifetime, independent of the transient picker session.
     #[must_use]
     pub fn start_tree_search(&self) -> FfiFileSearch {
         guarded(Some(self), FfiFileSearch::empty(), || {
             let search = self
-                .machine_local_core()
+                .core
+                .borrow()
+                .as_ref()
                 .map(|core| core.start_file_search(registered_tree_wake(self.wake_token)));
             FfiFileSearch { search }
         })
@@ -920,9 +914,8 @@ impl WolfCoreHandle {
     ///
     /// Infallible across the bridge, exactly like
     /// [`start_file_search`](WolfCoreHandle::start_file_search): when the core has
-    /// already been shut down (or `WOLF_RG_BIN` is unset, or the handle is on another
-    /// machine) it returns an empty-backed [`FfiSearch`] (whose [`FfiSearch::projection`] is
-    /// empty).
+    /// already been shut down (or `WOLF_RG_BIN` is unset) it returns an empty-backed
+    /// [`FfiSearch`] (whose [`FfiSearch::projection`] is empty).
     /// Dropping the returned handle cancels the rg subprocess.
     #[must_use]
     pub fn start_search(
@@ -940,7 +933,9 @@ impl WolfCoreHandle {
                 all_files,
             };
             let search = self
-                .machine_local_core()
+                .core
+                .borrow()
+                .as_ref()
                 .map(|core| core.start_search(opts, registered_search_wake(self.wake_token)));
             FfiSearch { search }
         })
@@ -1539,13 +1534,15 @@ impl WolfCoreHandle {
     /// The image `uri`, a `wolf-preview:` URI preview window `win` asked for, under core's guard
     /// ([`wolf_core::WolfCore::preview_asset`]).
     ///
-    /// Reads the file on the caller's thread, with no RPC. Not found on a refusal, once the
-    /// core has been shut down, and for a handle on another machine.
+    /// Runs on the caller's thread: a read of the file, or through a session client a request to
+    /// its server. Not found on a refusal and once the core has been shut down.
     #[must_use]
     pub fn preview_asset(&self, win: i64, uri: String) -> FfiPreviewAsset {
         guarded(Some(self), FfiPreviewAsset::default(), || {
             FfiPreviewAsset::from_asset(
-                self.machine_local_core()
+                self.core
+                    .borrow()
+                    .as_ref()
                     .and_then(|c| c.preview_asset(win, &uri)),
             )
         })

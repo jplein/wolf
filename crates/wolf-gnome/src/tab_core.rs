@@ -80,14 +80,6 @@ impl TabCore {
         self.machine.as_deref()
     }
 
-    /// The core for a call that reads this machine's disk at the session's paths, a file or
-    /// content search, the recent files or a preview's image (`specs/sessions.md#the-client`):
-    /// `None` for a tab of another machine, whose paths are that machine's.
-    #[must_use]
-    pub fn local(&self) -> Option<&dyn CoreApi> {
-        self.machine.is_none().then_some(&**self)
-    }
-
     /// Whether closing the tab detaches from a session that goes on, so it loses nothing and asks
     /// nothing (`specs/application-state.md#9-closing-a-window-and-quitting`).
     #[must_use]

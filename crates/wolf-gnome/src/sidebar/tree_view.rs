@@ -532,20 +532,17 @@ impl TreeInner {
     /// traversal root is resolved by the core from its LIVE cwd, so this must only
     /// run once nvim has reported the cwd the tree is meant to show.
     ///
-    /// A search with no core to start on is marked owed, not dropped. A tab of another machine
-    /// starts none and owes none ([`crate::tab_core::TabCore::local`]), so its tree stays empty
-    /// rather than re-root on every wake.
+    /// A search with no core to start on is marked owed, not dropped.
     fn start_search(&self) {
         let cell = (self.core)();
         let started = cell.as_ref().and_then(|cell| {
-            cell.borrow().as_ref().map(|core| {
-                core.local()
-                    .map(|core| core.start_file_search(self.wake.clone()))
-            })
+            cell.borrow()
+                .as_ref()
+                .map(|core| core.start_file_search(self.wake.clone()))
         });
         self.search_owed.set(started.is_none());
         *self.search_core.borrow_mut() = cell.as_ref().map_or_else(Weak::new, Rc::downgrade);
-        *self.search.borrow_mut() = started.flatten();
+        *self.search.borrow_mut() = started;
     }
 
     /// Drops the search when it runs on `core`, a closing tab's, and marks it owed;
@@ -964,7 +961,7 @@ pub fn build(
         });
     }
 
-    // Show the MRU seed immediately.
+    // Draw what the search holds so far.
     inner.refresh();
 
     TreeHandle { inner }

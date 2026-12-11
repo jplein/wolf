@@ -5,7 +5,9 @@
 //! Each connection has a reader thread, which posts what it decodes to the server thread, and,
 //! once attached, a writer thread, which drains the client's [`Outbox`] and sends terminal
 //! frames. The lock order is the redraw fold, then the published snapshot, then the [`Tap`]'s
-//! registry, then an outbox; nothing holds an outbox while it waits on either snapshot lock.
+//! registry, then an outbox; nothing holds an outbox while it waits on either snapshot lock. A
+//! search the server runs for a client takes its sender's lock, then its state's read lock, then
+//! the client's outbox ([`searches`](crate::session::searches)).
 //!
 //! A server given a state directory posts each changed saved tab to a [`SaveWriter`], whose
 //! thread writes it, so no SQLite commit runs on the server's thread. A panic while the server's
@@ -24,7 +26,7 @@ use std::io::Write as _;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -38,11 +40,13 @@ use crate::ids::SessionId;
 use crate::open_channel::{self, OpenWait};
 use crate::redraw::{catch_up, RedrawFold};
 use crate::render::{SharedSnapshot, Snapshot};
+use crate::search::SearchOptions;
 use crate::session::protocol::{
-    editor_message, Attach, Call, ClientInfo, ClientMessage, EditorRecord, EndReply, FrameDelta,
-    HelloReply, Published, RecordedEvent, ServerMessage, SessionState,
+    asset_value, editor_message, Attach, Call, ClientInfo, ClientMessage, EditorRecord, EndReply,
+    FrameDelta, HelloReply, Published, RecordedEvent, ServerMessage, SessionState,
 };
 use crate::session::registry;
+use crate::session::searches::ServedSearch;
 use crate::session::store::{SaveWriter, SessionStore};
 use crate::session::wire::{self, to_value};
 use crate::session::{ServerOptions, SessionError};
@@ -136,6 +140,13 @@ impl SessionServer {
         self.shared.session
     }
 
+    /// The number of searches the server runs for its clients, for a test that a search a
+    /// client ended, or a closed connection's, ends on the server.
+    #[must_use]
+    pub fn served_searches(&self) -> usize {
+        self.shared.served.load(Ordering::SeqCst)
+    }
+
     /// Gives each terminal the server's core starts after the call `id` as its `WOLF_SESSION_ID`,
     /// in place of the session's own: a client that owns the server gives it the session its tab
     /// is saved under (`specs/sessions.md#the-client`).
@@ -221,6 +232,8 @@ struct Shared {
     tap: Arc<Tap>,
     /// The session state last sent to the clients, which a resync carries.
     state: Mutex<SessionState>,
+    /// The number of live searches the server runs for its clients.
+    served: Arc<AtomicUsize>,
 }
 
 impl Shared {
@@ -570,6 +583,7 @@ fn serve(
         terminals: core.terminal_registry(),
         tap,
         state: Mutex::new(SessionState::default()),
+        served: Arc::new(AtomicUsize::new(0)),
     });
     let mut server = Server {
         core: Some(core),
@@ -678,6 +692,8 @@ enum ConnState {
         info: ClientInfo,
         /// The number of its last claim of the driver, by attaching or by `drive`.
         claim: u64,
+        /// The searches it started, by its ID for each.
+        searches: HashMap<u64, Arc<ServedSearch>>,
     },
 }
 
@@ -995,6 +1011,14 @@ impl Server {
                 true
             }
             (ClientMessage::Drive, Stage::Attached) => self.claim(id),
+            (ClientMessage::EndSearch { search }, Stage::Attached) => {
+                if let Some(ConnState::Attached { searches, .. }) =
+                    self.conns.get_mut(&id).map(|conn| &mut conn.state)
+                {
+                    searches.remove(&search);
+                }
+                true
+            }
             (ClientMessage::Request { id: request, call }, Stage::Attached) => {
                 if matches!(call, Call::Kill) {
                     self.reply_to(
@@ -1114,6 +1138,7 @@ impl Server {
                 outbox,
                 info,
                 claim: 0,
+                searches: HashMap::new(),
             };
         }
         touch_socket(self.socket.as_deref());
@@ -1145,10 +1170,16 @@ impl Server {
         }
     }
 
-    /// Detaches connection `id`, and hands the driver over when it drove.
+    /// Detaches connection `id`, ending its searches, and hands the driver over when it drove.
     fn drop_conn(&mut self, id: u64) {
         match self.conns.remove(&id).map(|conn| (conn.state, conn.stream)) {
-            Some((ConnState::Attached { outbox, .. }, _)) => {
+            Some((
+                ConnState::Attached {
+                    outbox, searches, ..
+                },
+                _,
+            )) => {
+                drop(searches);
                 self.shared.tap.unregister(&outbox);
                 outbox.close();
             }
@@ -1184,6 +1215,7 @@ impl Server {
                 };
             }
         }
+        self.end_searches();
         if let Some(core) = self.core.take() {
             if answer == UnsavedAnswer::NoAnswer {
                 core.kill();
@@ -1253,12 +1285,46 @@ impl Server {
     /// Kills the core, keeping its swap files, which ends the session, and sends every attached
     /// client `ended`.
     fn kill(&mut self) -> bool {
+        self.end_searches();
         if let Some(core) = self.core.take() {
             core.kill();
         }
         self.forget_saved();
         self.announce_end(None);
         false
+    }
+
+    /// Ends every search the server runs for a client, so that no walk or `rg` holds up the
+    /// core's shutdown.
+    fn end_searches(&mut self) {
+        for conn in self.conns.values_mut() {
+            if let ConnState::Attached { searches, .. } = &mut conn.state {
+                searches.clear();
+            }
+        }
+    }
+
+    /// Starts the search `search` of connection `conn` on the core, a content search of `opts`
+    /// or else a file search, replacing any of that ID, and sends what it holds at once.
+    fn start_search(&mut self, conn: u64, search: u64, opts: Option<SearchOptions>) {
+        let Some(core) = &self.core else {
+            return;
+        };
+        let Some(ConnState::Attached {
+            outbox, searches, ..
+        }) = self.conns.get_mut(&conn).map(|c| &mut c.state)
+        else {
+            return;
+        };
+        let outbox = outbox.clone();
+        let push = Box::new(move |bytes| outbox.push_other(bytes));
+        let live = self.shared.served.clone();
+        let served = match opts {
+            Some(opts) => ServedSearch::content(core, search, opts, push, live),
+            None => ServedSearch::file(core, search, push, live),
+        };
+        searches.insert(search, served.clone());
+        served.send();
     }
 
     /// Stops the saved-state writer, dropping what is pending, and deletes the session's row,
@@ -1317,7 +1383,7 @@ impl Server {
     }
 
     /// Runs `call` from connection `conn` on the core and returns what it answers.
-    fn call(&self, conn: u64, call: Call) -> Result<Value, SessionError> {
+    fn call(&mut self, conn: u64, call: Call) -> Result<Value, SessionError> {
         if let Some(name) = &self.panic_on {
             assert!(
                 call_name(&call) != *name,
@@ -1423,6 +1489,12 @@ impl Server {
             Call::SetSidebar { sidebar } => core.set_sidebar(sidebar),
             Call::CaptureViews => core.capture_views(),
             Call::Kill => {}
+            Call::StartFileSearch { search } => self.start_search(conn, search, None),
+            Call::StartSearch { search, opts } => self.start_search(conn, search, Some(opts)),
+            Call::MruRecent => return to_value(&core.mru_recent()),
+            Call::PreviewAsset { win, uri } => {
+                return Ok(asset_value(core.preview_asset(win, &uri).as_ref()))
+            }
         }
         Ok(Value::Nil)
     }

@@ -2,7 +2,8 @@
 //! or a server sends survives `encode`, `wire::write_frame`, `wire::read_frame` and `decode`
 //! unchanged; an unattached connection's messages carry their contract names; the frozen messages,
 //! the broker's hello among them, are the bytes the contract spells out; a frame's length is
-//! checked before its body is read; and a message of an unknown name is an error.
+//! checked before its body is read; a preview image's reply carries its bytes as a binary; and a
+//! message of an unknown name is an error.
 //!
 //! No Neovim and no server run: each case builds its messages and reads them back from bytes in
 //! memory. The values are chosen where a conversion would lose them: a non-ASCII key and path,
@@ -26,23 +27,25 @@ use wolf_core::app_state::{
     Cursor as PaneCursor, Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, Sidebar, Tab,
     TabContent,
 };
+use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::redraw::{Event, WindowReport, WindowShows};
 use wolf_core::render::ToastDismissal;
 use wolf_core::session::broker::BrokerReply;
 use wolf_core::session::protocol::{
-    Attach, Call, ClientInfo, ClientMessage, EditorRecord, End, EndReply, FrameDelta, Hello,
-    HelloReply, Published, RecordedEvent, ServerMessage, SessionState, PROTOCOL_VERSION,
+    asset_of, asset_value, Attach, Call, ClientInfo, ClientMessage, EditorRecord, End, EndReply,
+    FileSearchUpdate, FrameDelta, Hello, HelloReply, Published, RecordedEvent, SearchUpdate,
+    ServerMessage, SessionState, PROTOCOL_VERSION,
 };
 use wolf_core::session::wire;
 use wolf_core::{
-    Cell, Cmdline, CmdlineChunk, Command, Grid, GridFrame, HlAttr, InputEvent, Key, KeyEvent,
-    LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, NavHistory, NavTarget,
-    OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem,
-    RestorePhase, Rgb, ScrollDirection, ScrollEvent, SessionId, Snapshot, SplitOrientation,
-    TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor,
-    TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent,
-    TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor,
-    DRAWER_SHARE,
+    Cell, Cmdline, CmdlineChunk, Command, FileEntry, Grid, GridFrame, HlAttr, InputEvent, Key,
+    KeyEvent, LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, NavHistory,
+    NavTarget, OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem,
+    RestorePhase, Rgb, ScrollDirection, ScrollEvent, SearchMatch, SearchOptions, SessionId,
+    Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand,
+    TerminalCursor, TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind,
+    TerminalScrollEvent, TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo,
+    WindowCursor, DRAWER_SHARE,
 };
 
 /// A path with a space and non-ASCII letters.
@@ -369,6 +372,21 @@ fn every_call() -> Vec<Call> {
         },
         Call::CaptureViews,
         Call::Kill,
+        Call::StartFileSearch { search: u64::MAX },
+        Call::StartSearch {
+            search: 0,
+            opts: SearchOptions {
+                query: "ünï (狼)".to_owned(),
+                use_regex: true,
+                case_sensitive: false,
+                all_files: true,
+            },
+        },
+        Call::MruRecent,
+        Call::PreviewAsset {
+            win: i64::MIN,
+            uri: "wolf-preview:///a%20dir/%C3%BC.png?v=1#top".to_owned(),
+        },
     ]
 }
 
@@ -442,6 +460,10 @@ fn call_name(call: &Call) -> &'static str {
         Call::SetSidebar { .. } => "SetSidebar",
         Call::CaptureViews => "CaptureViews",
         Call::Kill => "Kill",
+        Call::StartFileSearch { .. } => "StartFileSearch",
+        Call::StartSearch { .. } => "StartSearch",
+        Call::MruRecent => "MruRecent",
+        Call::PreviewAsset { .. } => "PreviewAsset",
     }
 }
 
@@ -513,6 +535,10 @@ const CALL_NAMES: &[&str] = &[
     "SetSidebar",
     "CaptureViews",
     "Kill",
+    "StartFileSearch",
+    "StartSearch",
+    "MruRecent",
+    "PreviewAsset",
 ];
 
 /// A preview body, built through `wire::from_value` because its highlight epoch is core's own.
@@ -805,6 +831,7 @@ fn every_client_message_round_trips() {
             id: 0,
             call: Call::HistoryBack { win: i64::MIN },
         },
+        ClientMessage::EndSearch { search: u64::MAX },
     ];
     messages.extend(calls.into_iter().map(ClientMessage::Op));
 
@@ -917,6 +944,52 @@ fn every_server_message_round_trips() {
             id: u64::MAX,
             status: -1,
         },
+        ServerMessage::FileSearch(FileSearchUpdate {
+            search: u64::MAX,
+            reset: true,
+            entries: vec![
+                FileEntry {
+                    path: odd_path(),
+                    display: "a dir/ünïcode 狼.md".to_owned(),
+                    mru_rank: Some(0),
+                },
+                FileEntry {
+                    path: PathBuf::from("/w/top.md"),
+                    display: "top.md".to_owned(),
+                    mru_rank: None,
+                },
+            ],
+            complete: true,
+            truncated: true,
+        }),
+        ServerMessage::FileSearch(FileSearchUpdate {
+            search: 0,
+            reset: false,
+            entries: Vec::new(),
+            complete: false,
+            truncated: false,
+        }),
+        ServerMessage::Search(SearchUpdate {
+            search: 7,
+            matches: vec![SearchMatch {
+                abs_path: odd_path(),
+                rel_path: "a dir/ünïcode 狼.md".to_owned(),
+                line_number: u64::MAX,
+                column: 3,
+                line_text: "a 狼 and a 狼".to_owned(),
+                match_ranges: vec![(2, 5), (12, 15)],
+            }],
+            complete: true,
+            truncated: false,
+            error: Some("rg exited with status 2: ünï".to_owned()),
+        }),
+        ServerMessage::Search(SearchUpdate {
+            search: u64::MAX,
+            matches: Vec::new(),
+            complete: false,
+            truncated: true,
+            error: None,
+        }),
     ];
 
     for message in &messages {
@@ -927,6 +1000,49 @@ fn every_server_message_round_trips() {
              the left is what came back, the right what was sent"
         );
     }
+}
+
+/// SX29. A preview image's reply carries its bytes as one msgpack binary beside its MIME type,
+/// reads back as the same image after a frame, and reads as no image when it is nil or names a
+/// type no preview serves.
+#[test]
+fn an_asset_reply_carries_its_bytes_as_a_binary() {
+    let asset = PreviewAsset {
+        mime: "image/png",
+        bytes: vec![0, 0x7f, 0x80, 0xff],
+    };
+    let value = asset_value(Some(&asset));
+    let expected = Value::Map(vec![
+        (Value::from("bytes"), Value::Binary(asset.bytes.clone())),
+        (Value::from("mime"), Value::from("image/png")),
+    ]);
+    assert_eq!(
+        value, expected,
+        "an image's reply must be a map of bytes, as one binary, then mime; the left is what \
+         asset_value built. An array under bytes is the image encoded a number a byte"
+    );
+    assert_eq!(
+        asset_value(None),
+        Value::Nil,
+        "no image must be answered as nil"
+    );
+
+    assert_eq!(
+        asset_of(through_a_frame(&value)),
+        Some(asset),
+        "the reply read back from a frame must be the image it was built from; the left is what \
+         asset_of read"
+    );
+    let html = Value::Map(vec![
+        (Value::from("bytes"), Value::Binary(b"<p>".to_vec())),
+        (Value::from("mime"), Value::from("text/html")),
+    ]);
+    assert_eq!(
+        (asset_of(Value::Nil), asset_of(html)),
+        (None, None),
+        "nil and a reply naming text/html, a type no preview serves, must read as no image, as \
+         (nil, text/html)"
+    );
 }
 
 /// SX3. The messages of an unattached connection are named as `specs/sessions.md`, "Unattached
@@ -1103,7 +1219,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 3,
+        PROTOCOL_VERSION, 4,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );
