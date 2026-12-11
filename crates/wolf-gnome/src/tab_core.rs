@@ -7,8 +7,8 @@
 //! thread: a running session costs a socket connect, and a cold start its server's start. A tab
 //! of another machine attaches through that machine's [`Remote`], whose relay attach and
 //! launch's `ensure` block it too; [`open_remote_folder`], [`remote_running`],
-//! [`ensure_remote`] and [`find_remote_session`] wait on `ssh`, so their callers run them off the
-//! main thread.
+//! [`ensure_remote`] and [`find_remote_session`] wait on `ssh`, and [`end`] on the session's
+//! server, so their callers run them off the main thread.
 
 use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
@@ -19,6 +19,7 @@ use std::sync::{Arc, OnceLock};
 use wolf_core::session::protocol::EndReply;
 use wolf_core::session::registry;
 use wolf_core::session::remote::{Remote, Remotes};
+use wolf_core::session::SessionEnder;
 use wolf_core::{
     ClientOptions, CoreApi, CoreConfig, CoreError, SessionClient, SessionId, TabId, WakeFn,
 };
@@ -101,27 +102,17 @@ impl TabCore {
         !self.client.connected() && !self.client.ended()
     }
 
-    /// Whether the client drives its session (`specs/sessions.md#the-driver`).
-    #[must_use]
-    pub fn is_driver(&self) -> bool {
-        self.client.is_driver()
-    }
-
-    /// Makes the client its session's driver once the server takes it, which fires a wake.
+    /// Makes the client its session's driver once the server takes it
+    /// (`specs/sessions.md#the-driver`), which fires a wake.
     pub fn take_driver(&self) {
         self.client.take_driver();
     }
 
-    /// Ends the session through the client's own connection
-    /// (`specs/application-state.md#ending-a-session`), refused unless `force` while Neovim waits
-    /// on the user, a buffer is unsaved or a terminal runs a program. The default reply, not ended
-    /// and with no reason, when no answer came, logged.
+    /// An ender of the session through the client's own connection, which [`end`] ends it
+    /// through on any thread.
     #[must_use]
-    pub fn end(&self, force: bool) -> EndReply {
-        self.client.end(force).unwrap_or_else(|err| {
-            stderr_line!("wolf-gnome: ending the session got no answer: {err}");
-            EndReply::default()
-        })
+    pub fn ender(&self) -> SessionEnder {
+        self.client.ender()
     }
 
     /// Closes the core with its tab: detaches from a session that goes on, whether or not
@@ -137,6 +128,19 @@ impl TabCore {
             None => log_shutdown((*client).shutdown()),
         }
     }
+}
+
+/// Ends a tab's session through its client's `ender`
+/// (`specs/application-state.md#ending-a-session`), refused unless `force` while Neovim waits on
+/// the user, a buffer is unsaved or a terminal runs a program. The default reply, not ended and
+/// with no reason, when no answer came, logged. Waits for the server's answer up to the client's
+/// request timeout, so call it off the main thread.
+#[must_use]
+pub fn end(ender: &SessionEnder, force: bool) -> EndReply {
+    ender.end(force).unwrap_or_else(|err| {
+        stderr_line!("wolf-gnome: ending the session got no answer: {err}");
+        EndReply::default()
+    })
 }
 
 /// Logs a shutdown's error.

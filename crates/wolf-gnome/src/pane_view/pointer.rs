@@ -37,8 +37,8 @@
 //! Over a terminal pane all three send to its session instead: the press, drag and
 //! release of the primary, middle and secondary buttons, at the session's cell pixels
 //! ([`crate::terminal::geometry::pointer_pixels`]); one `terminal_scroll` per wheel
-//! event carrying the whole step count; and, while the program tracks the mouse,
-//! buttonless motion. Only the primary press focuses the pane.
+//! event carrying the whole step count; and, while the program tracks the mouse and the
+//! tab holds the focus, buttonless motion. Only the primary press focuses the pane.
 //!
 //! While the picker or the empty state is up, the pointer picks the overlay child
 //! rather than a pane `DrawingArea`, so none of these controllers run — no
@@ -534,7 +534,8 @@ impl PaneInner {
     }
 
     /// Records the last widget-local pointer position for the scroll handler, and over a
-    /// terminal pane whose program tracks the mouse, with no drag pinned, sends the motion.
+    /// terminal pane with no drag pinned sends the motion as [`terminal_input::sends_motion`]
+    /// answers.
     pub(super) fn record_pointer(&self, pane_id: PaneId, x: f64, y: f64, state: gdk::ModifierType) {
         let session = {
             let panes = self.panes.borrow();
@@ -556,7 +557,7 @@ impl PaneInner {
             .as_ref()
             .and_then(|core| core.terminal_frame(session))
             .is_some_and(|frame| frame.mouse_tracking);
-        if tracking {
+        if terminal_input::sends_motion(tracking, self.tab_focused.get()) {
             let kind = TerminalMouseKind::Motion;
             self.send_terminal_mouse(pane_id, session, kind, None, (x, y), state);
         }

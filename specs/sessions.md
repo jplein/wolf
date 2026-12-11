@@ -107,7 +107,7 @@ The server sends `driver` with `true` to a client that becomes the driver and wi
 
 The session takes its sizes and appearance from the driver: the server drops those another client sends, by `resize`, `resize_grid`, `resize_terminal`, `set_background`, a `pane_op` of `SetArea` or the matching `send_input` event. A client keeps the last of each its front-end gave it, sends each while it drives, and sends them again as it becomes the driver, those of closed grids and ended terminals aside, before it reads itself the driver.
 
-A macOS tab whose client does not drive paints the session at the driver's sizes, clipped or padded, and its client sends `drive` when the tab gains focus, its window main in the active application. A GNOME tab whose client does not drive is veiled, with a button that sends `drive`.
+A tab whose client does not drive paints the session at the driver's sizes, clipped or padded, and its client sends `drive` when the tab gains focus, its window main in the active application on macOS and active on GNOME.
 
 ## The client
 

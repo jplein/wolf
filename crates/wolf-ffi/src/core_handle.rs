@@ -828,9 +828,8 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Whether the handle's client drives its session, so its tab shows the session unveiled
-    /// (`specs/sessions.md#the-driver`). `true` for a core in process, for a client no other has
-    /// taken the driver from, and once shut down.
+    /// Whether the handle's client drives its session (`specs/sessions.md#the-driver`). `true` for
+    /// a core in process, for a client no other has taken the driver from, and once shut down.
     #[must_use]
     pub fn is_driver(&self) -> bool {
         guarded(Some(self), true, || match self.core.borrow().as_ref() {

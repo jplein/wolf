@@ -86,8 +86,8 @@ use adw::prelude::*;
 use gtk::glib;
 
 use wolf_core::app_state::Tab;
-use wolf_core::session::protocol::EndReply;
 use wolf_core::session::remote::{Remote, Remotes};
+use wolf_core::session::SessionEnder;
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
@@ -270,9 +270,9 @@ struct TabInner {
     wake_requested: Cell<bool>,
     /// The state of this tab's connection to its session, kept between wakes.
     link: Cell<SessionLink>,
-    /// The veil over a tab whose client does not drive its session, an overlay child above
-    /// every other.
-    veil: gtk::Widget,
+    /// Whether an End Session of this tab waits for its server's answer, so a second does
+    /// nothing.
+    ending: Cell<bool>,
 }
 
 /// A cloneable handle to ONE tab.
@@ -404,42 +404,22 @@ impl TabHandle {
         self.inner.link.set(link);
     }
 
-    /// Whether this tab's client drives its session; `true` with no core.
+    /// The ender an End Session of this tab waits on off the main loop ([`TabCore::ender`]),
+    /// marking that end waiting until [`TabHandle::end_answered`]; `None` while one waits, and
+    /// with no core.
     #[must_use]
-    pub fn is_driver(&self) -> bool {
-        self.inner
-            .core
-            .borrow()
-            .as_ref()
-            .is_none_or(TabCore::is_driver)
-    }
-
-    /// Whether this tab's veil shows.
-    #[must_use]
-    pub fn is_veiled(&self) -> bool {
-        self.inner.veil.is_visible()
-    }
-
-    /// Shows or hides this tab's veil. Hiding it resends every size, which another client may
-    /// have changed meanwhile, and wakes the tab.
-    pub fn show_veil(&self, shown: bool) {
-        if self.is_veiled() == shown {
-            return;
+    pub fn begin_end(&self) -> Option<SessionEnder> {
+        if self.inner.ending.get() {
+            return None;
         }
-        self.inner.veil.set_visible(shown);
-        if !shown {
-            self.inner.panes.resend_sizes();
-            self.wake();
-        }
+        let ender = self.inner.core.borrow().as_ref().map(TabCore::ender)?;
+        self.inner.ending.set(true);
+        Some(ender)
     }
 
-    /// Ends this tab's session through [`TabCore::end`]; the default reply with no core.
-    #[must_use]
-    pub fn end_session(&self, force: bool) -> EndReply {
-        let core_ref = self.inner.core.borrow();
-        core_ref
-            .as_ref()
-            .map_or_else(EndReply::default, |core| core.end(force))
+    /// Marks this tab's End Session answered, so another may begin.
+    pub fn end_answered(&self) {
+        self.inner.ending.set(false);
     }
 
     /// Marks this tab's next close as confirmed, so the `close-page` veto closes it
@@ -1028,8 +1008,6 @@ impl TabsInner {
         overlay.add_overlay(&empty_state);
         overlay.add_overlay(&panes.toast_widget());
         overlay.add_overlay(&panes.pum_widget());
-        let veil = build_veil(Rc::downgrade(&core));
-        overlay.add_overlay(&veil);
 
         let state = persistence::build(StateParts {
             core: &core,
@@ -1067,7 +1045,7 @@ impl TabsInner {
                 painted_generation: Cell::new(None),
                 wake_requested: Cell::new(false),
                 link: Cell::new(SessionLink::Live),
-                veil,
+                ending: Cell::new(false),
             }),
         };
         // The real title arrives with this tab's first refresh; until then the bar
@@ -1295,37 +1273,6 @@ impl TabsInner {
             ),
         }
     }
-}
-
-/// Builds a tab's veil, hidden: an opaque page over the tab with [`session_ui::VEIL_MESSAGE`] and
-/// a [`session_ui::TAKE_BACK_LABEL`] button that makes the tab's client its session's driver.
-fn build_veil(core: Weak<RefCell<Option<TabCore>>>) -> gtk::Widget {
-    let button = gtk::Button::builder()
-        .label(session_ui::TAKE_BACK_LABEL)
-        .halign(gtk::Align::Center)
-        .build();
-    button.add_css_class("suggested-action");
-    button.add_css_class("pill");
-    button.connect_clicked(move |_| {
-        if let Some(core) = core.upgrade() {
-            if let Some(core) = core.borrow().as_ref() {
-                core.take_driver();
-            }
-        }
-    });
-    let status = adw::StatusPage::builder()
-        .title(session_ui::VEIL_MESSAGE)
-        .child(&button)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-    let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    container.add_css_class("background");
-    container.set_hexpand(true);
-    container.set_vexpand(true);
-    container.append(&status);
-    container.set_visible(false);
-    container.upcast::<gtk::Widget>()
 }
 
 /// Spawns one tab's drain: each received wake runs the [`TabsHandle::connect_wake`]
@@ -1774,7 +1721,8 @@ impl TabsHandle {
     /// Reports the UI focus to the tabs' Neovims: the selected tab's holds it while
     /// `window_active`, and no other does ([`crate::tabs_ui::focused_tab`]). Each
     /// edge [`crate::tabs_ui::focus_edges`] answers is sent to its tab's core, so a
-    /// tab gaining the focus runs `:checktime`; an edge for a closed tab is skipped.
+    /// tab gaining the focus runs `:checktime`; an edge for a closed tab is skipped. The tab
+    /// [`crate::tabs_ui::claimant`] names claims its session's driver.
     pub fn sync_ui_focus(&self, window_active: bool) {
         let selected = self.selected().map(|tab| tab.id());
         let next = tabs_ui::focused_tab(window_active, selected);
@@ -1786,6 +1734,13 @@ impl TabsHandle {
             };
             if let Some(core) = tab.core().borrow().as_ref() {
                 core.set_ui_focus(edge.gained);
+            }
+        }
+        let claimant = tabs_ui::claimant(previous, next)
+            .and_then(|claimant| entries.iter().find(|tab| tab.id() == claimant));
+        if let Some(tab) = claimant {
+            if let Some(core) = tab.core().borrow().as_ref() {
+                core.take_driver();
             }
         }
         self.inner.ui_focused.set(next);

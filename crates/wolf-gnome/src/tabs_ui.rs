@@ -10,7 +10,7 @@
 //! `tab_view.rs` and [`crate::shell`].
 //!
 //! Its pure seams are `close_outcome`, `close_page_now`, `tab_label`, `tab_unsaved`,
-//! `window_close`, `quit`, `close_waits_for_move`, `focused_tab`, `focus_edges`,
+//! `window_close`, `quit`, `close_waits_for_move`, `focused_tab`, `focus_edges`, `claimant`,
 //! `page_detached`, `page_attached` and `emptied_window_closes`.
 //!
 //! Every tab runs its own captive Neovim
@@ -56,7 +56,8 @@
 //! or lost the UI focus (`WolfCore::set_ui_focus`). Neovim fires `FocusGained` on
 //! every call, with no de-duplication, so the edges are computed against the last
 //! focus sent: an unchanged focus sends nothing, and a switch sends the loss before
-//! the gain, so two Neovims never both hold it.
+//! the gain, so two Neovims never both hold it. [`claimant`] names the tab whose client
+//! claims its session's driver on the same move (`specs/sessions.md#the-driver`).
 //!
 //! ## A tab moving between windows
 //!
@@ -291,6 +292,14 @@ pub fn focus_edges(previous: Option<TabId>, next: Option<TabId>) -> Vec<FocusEdg
         edges.push(FocusEdge { tab, gained: true });
     }
     edges
+}
+
+/// The tab whose client claims its session's driver on a move of the UI focus from `previous`
+/// to `next`: `next` when the focus moved to it, else none, so a wake that finds the same tab
+/// focused takes the session from no client that typed since.
+#[must_use]
+pub fn claimant(previous: Option<TabId>, next: Option<TabId>) -> Option<TabId> {
+    next.filter(|_| previous != next)
 }
 
 /// What a page's `page-detached` means for its tab.

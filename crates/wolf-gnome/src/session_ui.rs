@@ -30,12 +30,6 @@ pub const MAX_RETRY: Duration = Duration::from_secs(8);
 /// (`specs/sessions.md#the-client`).
 pub const ATTEMPT_LIMIT: u32 = 20;
 
-/// The veil's message over a tab whose client does not drive its session.
-pub const VEIL_MESSAGE: &str = "This session is shown in another window";
-
-/// The veil's button, which makes the tab's client its session's driver.
-pub const TAKE_BACK_LABEL: &str = "Take Back";
-
 /// End Session's dialog buttons, in order: the first cancels, the second ends the session.
 pub const END_SESSION_BUTTONS: [&str; 2] = ["Cancel", "End Session"];
 

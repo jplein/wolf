@@ -191,6 +191,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use wolf_core::session::protocol::EndReply;
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{Command, InputEvent, Liveness, OtherSide, PaneOp, SplitOrientation};
@@ -219,6 +220,7 @@ use crate::session_ui::{self, SessionLink, WakeAction};
 use crate::sidebar::{SidebarHandle, SidebarPage};
 use crate::sidebar_toggles::{self, ToggleClick};
 use crate::state_seam;
+use crate::tab_core;
 use crate::tab_view::{CoreCell, TabHandle, TabParts, TabsHandle};
 use crate::terminal_picker::{self, TerminalPickersHandle};
 use crate::title;
@@ -1596,9 +1598,8 @@ impl AppShell {
     }
 
     /// The wake's session step, by [`TabHandle::session_wake`], before anything else reads the
-    /// tab: an ended session closes the tab, a lost connection shows its overlay and schedules a
-    /// reconnect, and a live one shows the veil while the tab's client does not drive. Answers
-    /// whether the wake goes on.
+    /// tab: an ended session closes the tab, and a lost connection shows its overlay and schedules
+    /// a reconnect. Answers whether the wake goes on.
     fn on_session_wake(&self, tab: &TabHandle) -> bool {
         match tab.session_wake() {
             WakeAction::CloseTab => {
@@ -1624,10 +1625,7 @@ impl AppShell {
                 }
                 false
             }
-            WakeAction::Live => {
-                tab.show_veil(!tab.is_driver());
-                true
-            }
+            WakeAction::Live => true,
         }
     }
 
@@ -2207,9 +2205,8 @@ impl AppShell {
     }
 
     /// End Session on the selected tab (`specs/application-state.md#ending-a-session`). A tab
-    /// whose Neovim ends with it takes Close Tab. An ended session's wake closes the tab, and
-    /// one whose Neovim waits on the user presents the window. A refusal with a reason asks,
-    /// through [`session_ui::end_prompt`], whether to end the session anyway.
+    /// whose Neovim ends with it takes Close Tab. Any other waits for its server's answer off
+    /// the main loop ([`AppShell::end_off_main`]).
     fn end_session(&self) {
         let Some(tab) = self.inner.tabs.selected() else {
             return;
@@ -2218,7 +2215,15 @@ impl AppShell {
             self.close_tab();
             return;
         }
-        let reply = tab.end_session(false);
+        self.end_off_main(&tab, false, |shell, tab, reply| {
+            shell.answer_end(tab, &reply);
+        });
+    }
+
+    /// Acts on the server's answer to an unforced End Session of `tab`. An ended session's wake
+    /// closes the tab, and one whose Neovim waits on the user presents the window. A refusal with
+    /// a reason asks, through [`session_ui::end_prompt`], whether to end the session anyway.
+    fn answer_end(&self, tab: &TabHandle, reply: &EndReply) {
         if reply.ended {
             return;
         }
@@ -2231,7 +2236,7 @@ impl AppShell {
             &self.inner.home,
             tab.machine().as_deref(),
         );
-        let Some(prompt) = session_ui::end_prompt(&reply, &title) else {
+        let Some(prompt) = session_ui::end_prompt(reply, &title) else {
             refusal::refuse(Some(tab.core()), session_ui::SESSION_NOT_ENDED);
             return;
         };
@@ -2243,6 +2248,7 @@ impl AppShell {
             .default_button(0)
             .modal(true)
             .build();
+        let weak = Rc::downgrade(&self.inner);
         let weak_tab = tab.downgrade();
         dialog.choose(
             Some(&self.inner.window),
@@ -2251,11 +2257,41 @@ impl AppShell {
                 if !matches!(choice, Ok(1)) {
                     return;
                 }
+                let (Some(shell), Some(tab)) = (upgrade(&weak), weak_tab.upgrade()) else {
+                    return;
+                };
+                shell.end_off_main(&tab, true, |_, tab, forced| {
+                    if !forced.ended {
+                        refusal::refuse(Some(tab.core()), session_ui::SESSION_NOT_ENDED);
+                    }
+                });
+            },
+        );
+    }
+
+    /// Ends `tab`'s session with `force` on a thread of its own, through the ender
+    /// [`TabHandle::begin_end`] gives, and hands the answer to `then` on the main loop, unless the
+    /// window or the tab has gone. Does nothing while an earlier end of the tab waits.
+    fn end_off_main(
+        &self,
+        tab: &TabHandle,
+        force: bool,
+        then: impl FnOnce(&Self, &TabHandle, EndReply) + 'static,
+    ) {
+        let Some(ender) = tab.begin_end() else {
+            return;
+        };
+        let weak = Rc::downgrade(&self.inner);
+        let weak_tab = tab.downgrade();
+        coordinator::off_main(
+            move || tab_core::end(&ender, force),
+            move |reply| {
                 let Some(tab) = weak_tab.upgrade() else {
                     return;
                 };
-                if !tab.end_session(true).ended {
-                    refusal::refuse(Some(tab.core()), session_ui::SESSION_NOT_ENDED);
+                tab.end_answered();
+                if let Some(shell) = upgrade(&weak) {
+                    then(&shell, &tab, reply);
                 }
             },
         );

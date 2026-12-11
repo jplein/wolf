@@ -1403,20 +1403,6 @@ impl PaneHandle {
         }
     }
 
-    /// Forgets every size this view sent, since another client may have sized the session
-    /// meanwhile: sends the global grid's and the pane area's again at once, and leaves each
-    /// pane's grid and each terminal's size to the next full pass.
-    pub fn resend_sizes(&self) {
-        let inner = &self.inner;
-        inner.sent_global.set(None);
-        inner.sent_area.set(None);
-        inner.sent_terminal_sizes.borrow_mut().clear();
-        for pane in inner.panes.borrow().values() {
-            pane.requested_grid.set(None);
-        }
-        inner.resize_global();
-    }
-
     /// Hands a saved tab, as `wolf_core::app_state::restored_tab` rewrote it, to core's pane
     /// model (`WolfCore::restore_panes`), which rebuilds it on the first sync with one pane
     /// bound, and keeps its root for [`PaneInner::seed_restored_views`].

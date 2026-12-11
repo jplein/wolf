@@ -1025,9 +1025,8 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         });
     }
 
-    // Keys reach no session while an overlay owns the keyboard or the selected tab is veiled.
+    // Keys reach no session while an overlay owns the keyboard.
     let overlay_open: Rc<dyn Fn() -> bool> = {
-        let tabs = tabs.clone();
         let picker = picker.clone();
         let palette = palette.clone();
         let buffers = buffers.clone();
@@ -1041,7 +1040,6 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
                 || terminal_pickers.is_open()
                 || session_picker.is_open()
                 || search.owns_keyboard()
-                || tabs.selected().is_some_and(|tab| tab.is_veiled())
         })
     };
     let im = wire_keys(&window, &tabs, &overlay_open);

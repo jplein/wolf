@@ -24,8 +24,8 @@ use wolf_gnome::scrollbar::terminal_viewport;
 use wolf_gnome::terminal::damage::{effective_painted_version, rows_to_repaint, PaintKey};
 use wolf_gnome::terminal::geometry::{pointer_pixels, size, sizer, TerminalSize};
 use wolf_gnome::terminal::input::{
-    commit_route, focus_reports, mouse_button, pointer_mods, FocusReport, PointerMods,
-    TerminalCommit,
+    commit_route, focus_reports, mouse_button, pointer_mods, sends_motion, FocusReport,
+    PointerMods, TerminalCommit,
 };
 use wolf_gnome::terminal::style::{
     cursor_colors, cursor_span, cursor_style, is_selected, resolve, CellPaint,
@@ -744,6 +744,31 @@ fn mouse_button_maps_the_three_gdk_buttons() {
              (a wheel or side button) sends nothing"
         );
     }
+}
+
+/// HV1. Buttonless motion reaches a terminal's program only while it tracks the mouse and the
+/// pane's tab holds the focus, so a pointer passing over a window that is not active claims no
+/// session.
+#[test]
+fn motion_is_sent_only_while_tracking_in_a_focused_tab() {
+    assert!(
+        sends_motion(true, true),
+        "HV1: a program tracking the mouse in a focused tab must get buttonless motion; false \
+         means hover never reaches a program that asked for every motion"
+    );
+    assert!(
+        !sends_motion(true, false),
+        "HV1: a tab that does not hold the focus must send no motion; true means a pointer \
+         passing over a window that is not active takes its session and sizes from the driver"
+    );
+    assert!(
+        !sends_motion(false, true),
+        "HV1: a program not tracking the mouse must get no motion, focused tab or not"
+    );
+    assert!(
+        !sends_motion(false, false),
+        "HV1: a program not tracking the mouse in a tab without the focus must get no motion"
+    );
 }
 
 #[test]

@@ -60,6 +60,15 @@ pub fn focus_reports(
     loss.into_iter().chain(gain).collect()
 }
 
+/// Whether a terminal pane sends its program the pointer's buttonless motion: only while the
+/// program is `tracking` the mouse and the pane's tab is `focused`, the selected tab of an active
+/// window, so a pointer passing over a window that is not active does not claim the session
+/// (`specs/sessions.md#the-driver`).
+#[must_use]
+pub fn sends_motion(tracking: bool, focused: bool) -> bool {
+    tracking && focused
+}
+
 /// The terminal button for GDK button `button`: primary, middle and secondary; any other
 /// button sends nothing.
 #[must_use]

@@ -333,8 +333,9 @@ fn write_ready_file(path: &Path) -> std::io::Result<()> {
 }
 
 /// Runs `work` on a thread of its own and hands its answer to `then` on the main loop, for a
-/// call that waits on `ssh`, as `AppShell::open_session_picker` lists the sessions.
-fn off_main<T: Send + 'static>(
+/// call that waits on `ssh` or a session's server, as `AppShell::open_session_picker` lists the
+/// sessions.
+pub(crate) fn off_main<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     then: impl FnOnce(T) + 'static,
 ) {
