@@ -28,7 +28,7 @@ A lost tab shows the reconnecting overlay once and, while `wolf_ffi_session_runn
 
 Once `AttachSeam.givesUp(attempt:)` answers true the loop stops, and the overlay says the tab could not reconnect and offers Start Again too. An attach can fail while a server runs, as one of another protocol version does, and a link to another machine can stay down, so without the limit the loop would retry for as long as the tab is open. Start Again starts the session only when no server runs it, so it attaches to a server that still runs.
 
-Reconnecting replaces the tab, rather than its client inside the handle, because the file tree, the content search and the pickers' sessions run on the old client's runtime, and a new tab restarts them all. The new tab keeps the Wolf tab ID, which names the tab in the window state, and takes a new controller ID: the old controller's deferred `removeController` drops the stacking entry of its own controller ID, which would otherwise be the new tab's.
+Reconnecting replaces the tab, rather than its client inside the handle, because the file tree, the content search and the pickers' sessions mirror searches the old client's server streamed over the lost connection, and a new tab restarts them all. The new tab keeps the Wolf tab ID, which names the tab in the window state, and takes a new controller ID: the old controller's deferred `removeController` drops the stacking entry of its own controller ID, which would otherwise be the new tab's.
 
 ## Tabs of another machine
 

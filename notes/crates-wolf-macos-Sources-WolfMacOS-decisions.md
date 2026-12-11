@@ -165,3 +165,4 @@ The Mono face is the one cascaded because it is drawn unscaled, and every Mono g
 - A file opened into an empty tab is not restored at launch: the tab has no folder, so it persists as an empty tab.
 - A crash restart drops every capture with its panes, beyond the movement since the last capture that [§4](../specs/application-state.md#cursor-and-scroll-capture) gives up.
 - Per-pane navigation history is not persisted across launches, and is not cursor-position history — Neovim's own jumplist (`<C-o>` / `<C-i>`) is untouched. Navigating back to a file deleted from disk opens an empty `[New]` buffer, exactly as `:e missing.md` would.
+- A tab of another machine's preview loads each image by a request to its server from `PreviewAssetHandler`'s `webView(_:start:)`, on the main thread, so a large image over a slow link holds the window for its transfer ([Images as a binary](crates-wolf-core-src-session-decisions.md#images-as-a-binary)).

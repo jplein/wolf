@@ -13,7 +13,7 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 ## Encoding
 
-- Every body but a `redraw` record's goes through `wire::to_value` and `wire::from_value`, by way of `serde_json`'s value tree. An `Arc` field takes one of `wire.rs`'s `#[serde(with)]` helpers, since serde's `rc` feature is off ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#serde-through-serde_jsons-tree)).
+- Every body but a `redraw` record's and an image's goes through `wire::to_value` and `wire::from_value`, by way of `serde_json`'s value tree, and an image's reply carries its bytes as one msgpack binary ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#images-as-a-binary)). An `Arc` field takes one of `wire.rs`'s `#[serde(with)]` helpers, since serde's `rc` feature is off ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#serde-through-serde_jsons-tree)).
 - The `wolf-vt` types a frame carries take serde through `#[serde(remote)]` definitions in `wire.rs`, and `wolf-vt` takes no serde dependency ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#wolf-vts-types)).
 - A type a message or `Snapshot` holds derives serde and `PartialEq`, which the round trips and the replica's comparison with the server's states need.
 
@@ -52,7 +52,7 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 ## The client
 
-- The file and content searches, the recency stores and the preview's images run in the client, by the functions `WolfCore`'s methods use ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-clients-own-machine)).
+- The searches, the recent files and the preview's images are the server's: a client starts a search with an operation and mirrors its server's updates (`searches.rs`), and asks for the rest with a request. The recent folders and commands stay the client's own ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#searches-run-in-the-server)).
 - The replica publishes through `SharedSnapshot::write_unparked`, which never parks as a waiting writer, for the reason `SharedSnapshot::write_async`'s doc gives. The reader thread holds the replica's mutex while it waits for that write lock, so a call made under a read guard must not take the replica's mutex, which is why `live_cwd` reads a lock of its own.
 - A wait handed to the client reaches the server's core as an `OpenWait::relayed` ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#relayed-waits)).
 - `SessionClient::connect` ignores the error of clearing its handshake's read timeout ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-handshakes-read-timeout)).
@@ -70,6 +70,6 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 ## Testing
 
-`SessionClient::start_in_process` starts a `SessionServer` and owns it. A test that needs the server itself, or a raw connection, starts one and calls `connect`. `SessionServer::states` and `SessionClient::replica_states` give each side's fold state and published snapshot, for a check that the replica holds the server's, and `Replica::new` with `Replica::apply` replays a recorded stream. `ServerOptions::panic_on` makes one call's handling panic, and `ServerOptions::protocol` makes a server speak another protocol version, seams no flag of the binary sets.
+`SessionClient::start_in_process` starts a `SessionServer` and owns it. A test that needs the server itself, or a raw connection, starts one and calls `connect`. `SessionServer::states` and `SessionClient::replica_states` give each side's fold state and published snapshot, for a check that the replica holds the server's, `SessionServer::served_searches` counts the searches a server runs for its clients, and `Replica::new` with `Replica::apply` replays a recorded stream. `ServerOptions::panic_on` makes one call's handling panic, and `ServerOptions::protocol` makes a server speak another protocol version, seams no flag of the binary sets.
 
-The tests, the mode that runs core's tests through a server, `session_server.rs` and `session_daemon.rs`, which run `wolf internal-server`, and `session_remote.rs`, which runs the broker and the relay through a stand-in for `ssh`, are in [the tests' README](../../tests/README.md).
+[The tests' README](../../tests/README.md) has the tests, among them the mode that runs core's tests through a server and those that run `wolf internal-server`, the broker and the relay.

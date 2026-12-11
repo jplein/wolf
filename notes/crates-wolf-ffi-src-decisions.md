@@ -102,6 +102,6 @@ After a caught panic a detached handle sets `lost`, so `connection_lost()` reads
 
 ## A handle on another machine
 
-The guard against reading this machine's disk at another machine's paths sits in the handle, which knows its machine from its attach, so one helper, `machine_local_core`, covers every machine-local read, and a new one goes through it. `record_recent_dir` records the machine with the folder, so Open Recent reopens it on that machine rather than as a path of this one.
+`record_recent_dir` records the machine with the folder, so Open Recent reopens it on that machine rather than as a path of this one.
 
 `Remotes` is process-wide, so every tab of a machine shares one broker channel, as the core's [One Remote per machine](crates-wolf-core-src-session-decisions-remote.md#one-remote-per-machine) gives. `wolf_ffi_load_config` hands it the configuration's `remote-wolf` paths, rather than `Remotes` reading the preferences itself, so a test that never loads the configuration touches no preferences directory.

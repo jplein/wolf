@@ -48,9 +48,19 @@ A busy terminal publishes a frame every `TERMINAL_PUBLISH_INTERVAL`, and only th
 
 `open_terminal`'s contract holds the terminal's first frame when it returns. A writer sends frames after each pass, so a reply queued plainly would reach the client before the frame its call published, and `poll_frame` right after `open_terminal` would find none. The marker sends the newer frames at the reply's place.
 
-## The client's own machine
+## Searches run in the server
 
-The searches and the recency stores are handles and stores a front-end reads in process, by snapshot and wake, which the protocol does not carry; while a client and its server share a machine, they read the same files. Running them in the client departs from [Where each thing lives](session-implementation-plan.md#where-each-thing-lives), which puts the walk, `rg` and the images in the server. A front-end's tab on another machine's session therefore runs no search and loads no preview image ([The client](../specs/sessions.md#the-client)), and carrying them is the session plan's group D's.
+[Where each thing lives](session-implementation-plan.md#where-each-thing-lives) puts the walk, the watcher, `rg`, the recent files and the images on the server, and [Decisions taken](session-implementation-plan.md#decisions-taken) has a local session use the server path a remote one does. So every client's searches go through its server, not only a remote one's: a flag that routed only remote clients would keep two paths, and the local tests would not cover the remote one. The recent folders and the command palette's recency stay the client's own machine's, as the plan's table gives.
+
+A search starts with an operation, so opening a picker or the tree never waits on a link or on the server's thread, and the handle it returns starts empty. Through a client the recent-files seed therefore arrives with the server's first update, which the server sends as soon as it starts the search, and is not present when the start returns ([architecture](../specs/architecture.md#output-file-search-session-core--front-end)).
+
+One sender per served search, under its own lock, builds and queues every update, so updates reach the client in order and the client applies each with no merge rule. An update carries what is new since the last one sent. A re-walk swaps the listing and bumps the state's `listing`, so the next update carries the whole listing marked `reset`: entries past the count sent say nothing of a swapped listing's earlier ones.
+
+The wake a served search hands its core's search holds a `Weak`: a strong one would make a cycle through the core's search registry, and dropping the server's entry would leave the walk or `rg` running. A handle's end hook decides whether it has run by a swap of its own, not the cancel flag, which the walk shares. `end` and `kill` drop every served search before they take the core down, since dropping the core's runtime waits for its blocking tasks, and a walk or `rg` still running would hold the shutdown up to its budget.
+
+## Images as a binary
+
+`wire::to_value` goes through `serde_json`'s tree, where each byte of an image up to `PREVIEW_ASSET_MAX_BYTES` would be a number node and the frame an array of integers. So `protocol::asset_value` builds the reply's `Value` with the bytes as one `Value::Binary`, and `asset_of` reads it back, taking its `mime` from `preview::asset::image_mime`'s table. The request runs on the front-end's calling thread, its main thread, so a large image over a slow link holds the window for its transfer, a present limitation of both front-ends.
 
 ## Relayed waits
 

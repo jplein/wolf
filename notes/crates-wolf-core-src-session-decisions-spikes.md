@@ -14,7 +14,7 @@ Measured by `session_daemon.rs` and `session_server.rs` on the tree of session-c
 These are a person's checks, unmeasured:
 
 - A server outliving an `ssh` logout, on both platforms, and on a Linux host whose `logind.conf` sets `KillUserProcesses=yes`, where logind ends every process of the login's scope and a server has no scope of its own.
-- Spike 3: which process a macOS privacy prompt names for a server whose directory is under `~/Documents`, started from a terminal, over `ssh`, and from the app once c4 starts servers, and what the `ssh`-started one can read.
+- Spike 3: which process a macOS privacy prompt names for a server whose directory is under `~/Documents`, started from a terminal, over `ssh` and from the app, and what the `ssh`-started one can read, with the steps of [PC2](#pc2-spike-3-a-server-started-over-ssh-on-macos).
 - Reinstalling `Wolf.app` with `bazel run //crates/wolf-macos:InstallWolf` under a running server, and `nix-collect-garbage` under a server running from the `wolf` package with no root left on its store path. Neovim's restart and a new terminal must still work in each.
 - A bundle on a volume that cannot clone, whose server logs the failed clone and runs from the bundle, and whether Gatekeeper blocks a quarantined bundle's copied `wolf`.
 
@@ -27,6 +27,44 @@ These are a person's checks, each run with [`remote_probe`](../crates/wolf-core/
 - Spike 5 for the shells no worker has: fish as the login shell on a Linux host and on a Mac, and zsh on a Linux host, with `wolf` put on `PATH` by the login profile alone (`config.fish` under `status is-login`, `~/.zprofile`).
 - Spike 6: two runs in a row against a host with key or agent authentication. The second run's `connect` and both runs' `attach` time a channel on the control connection the first opened; record them here.
 - A run each way between the Mac and the Linux machine that attaches and detaches, after which `ssh <host> wolf list-sessions` lists the session running. It also checks Linux's OpenSSH against `SSH_OPTIONS`, which only macOS's `ssh -G` has parsed, and that the remote `wolf` finds its own Neovim and `init.lua`, which the stand-in hands it.
-- That an `ssh` started from `Wolf.app` or `wolf-gnome` finds the user's agent through `SSH_AUTH_SOCK`, and that the `ControlPersist` master holds none of the application's pipes once it quits. `wolf-gnome` opens no remote session until delivery d3.
+- That an `ssh` started from `Wolf.app` or `wolf-gnome` finds the user's agent through `SSH_AUTH_SOCK`, and that the `ControlPersist` master holds none of the application's pipes once it quits.
 
 ## Checks only a person can run
+
+Session-d task 4's checks of a remote session's tree, searches and images, which the stand-in for `ssh` runs on this machine alone. Record each run's results here.
+
+### PC1. A Mac as the remote machine
+
+1. On the Mac, turn on System Settings › General › Sharing › Remote Login for the user. Install Wolf with `bazel run //crates/wolf-macos:InstallWolf`, and choose Install `wolf` Command in the app, which links `/usr/local/bin/wolf`.
+2. On the client, a Linux machine running `wolf-gnome` or another Mac running Wolf, check that `ssh -o BatchMode=yes <mac> true` exits `0` and that `ssh <mac> 'exec "$SHELL" -l -c "command -v wolf"'` prints a path. If it prints nothing, add `remote-wolf:` with `<mac>: /usr/local/bin/wolf` under `config:` in the client's `wolf-config.yaml`.
+3. On the Mac, make `~/wolf-d4` holding `docs/guide.md` with the word `needle`, `doc.md` with `![](img.png)`, and a PNG `img.png`.
+4. On the client, Open Remote Folder with machine `<mac>` and path `~/wolf-d4`. Check each of these:
+   - the title names `<mac>`;
+   - the tree lists the three files;
+   - Go to File lists them, and after `doc.md` is opened once, lists it first;
+   - the search panel finds `needle` in `docs/guide.md`;
+   - the preview of `doc.md` shows the image;
+   - `touch new.md` in its terminal, then focusing the editor, adds `new.md` to the tree;
+   - `wolf docs/guide.md` typed in the terminal opens it in the tab.
+5. Close the tab. `ssh <mac> wolf list-sessions` lists the session running, and Open Recent `<mac>:~/wolf-d4` reattaches with its panes. Then End Session, after which `ssh <mac> wolf list-sessions` does not list it running.
+
+### PC2. Spike 3: a server started over `ssh` on macOS
+
+1. On the Mac, make `~/Documents/wolf-spike3`, `~/Desktop/wolf-spike3` and `~/Downloads/wolf-spike3`, each holding `note.md` with `needle`. No server runs for them.
+2. Record whether Remote Login's "Allow full disk access for remote users" is on.
+3. From the client, Open Remote Folder on each folder. Record for each:
+   - whether it opens;
+   - whether the tree lists `note.md`;
+   - whether `:e note.md` shows its text;
+   - whether the search panel finds `needle`;
+   - whether a privacy prompt appears on the Mac's screen, and the process it names.
+4. Repeat step 3 with the setting toggled.
+5. In one session's terminal, run `echo x | pbcopy; pbpaste`, `open -a TextEdit` and `osascript -e 'display dialog "x"'`. Record each one's output or error.
+6. On the Mac itself, Open Folder `~/Documents/wolf-spike3` in Wolf. It attaches the session the `ssh` login started, with the same ID in `wolf list-sessions`. Repeat steps 3 and 5 there.
+7. Quit the client, so its `ssh` master ends. Check on the Mac that `wolf list-sessions` still lists the session running. End the sessions.
+
+### PC3. A Linux machine with no desktop as the remote
+
+Install `packages.wolf` there with `nix profile install <checkout>#wolf`, or set its `remote-wolf` to the package's store `bin/wolf`. Run PC1's steps 3 to 5 from Wolf on macOS and from `wolf-gnome`.
+
+A remote tab's tree, picker, search panel and preview images are drawn on a display only in PC1 and PC3: no smoke reaches another machine.
