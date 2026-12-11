@@ -6,15 +6,15 @@ A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.
 
 ## Modes
 
-`TabCore.attachesSessions`, read once, decides for the whole run: folder tabs attach to session servers when the bundle holds an executable `Contents/Resources/bin/wolf` and `WOLF_IN_PROCESS` is unset or empty, and otherwise every tab runs its core in process through `wolf_ffi_start`. The in-process mode stays beside the servers until the session plan's c7 removes it ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+`TabCore.attachesSessions`, read once, decides for the whole run: folder tabs attach to session servers when the bundle holds an executable `Contents/Resources/bin/wolf`, and otherwise run their core in a session server inside the app through `wolf_ffi_start_served`, as every empty tab does ([the next section](#empty-tabs-keep-a-server-of-the-apps)). No tab runs a core in process, since the applications have no in-process mode ([Decisions taken](session-implementation-plan.md#decisions-taken)). A bundle that cannot start a server process serves its folder tabs rather than refusing them, so that such a build keeps its folder tabs, whose sessions then end with the app.
 
-An xctest bundle has no `bin/wolf`, so `WolfMacOSTests` run in process unless a test asks for a served core, and the app smoke sets `WOLF_IN_PROCESS`, for the reason the docstring of [`tools/wolf-macos-app-smoke.py`](../tools/wolf-macos-app-smoke.py) gives. In attach mode an empty tab's core runs in a server of the app's, as [the next section](#empty-tabs-keep-a-server-of-the-apps) gives.
+An xctest bundle has no `bin/wolf`, so every `WolfMacOSTests` tab is served inside the test process, and so is every `LiveCore` handle. The app smoke's bundle attaches its folder tab, so the smoke kills that session's server after each run, for the reason the docstring of [`tools/wolf-macos-app-smoke.py`](../tools/wolf-macos-app-smoke.py) gives.
 
 ## Empty tabs keep a server of the app's
 
-An empty tab has no session, but its Neovim gives the window its colours, so in attach mode New Tab, New Window, a fresh launch, a restored empty tab and a restored tab whose directory is missing start `wolf_ffi_start_served`: a session server inside the app, which the tab's client owns. It has no socket, so nothing lists it, it writes no saved state, and it ends with the tab, so its close keeps the unsaved check of a tab whose Neovim ends with it.
+An empty tab has no session, but its Neovim gives the window its colours, so New Tab, New Window, a fresh launch, a restored empty tab and a restored tab whose directory is missing start `wolf_ffi_start_served`: a session server inside the app, which the tab's client owns. It has no socket, so nothing lists it, it writes no saved state, and it ends with the tab, so its close keeps the unsaved check of a tab whose Neovim ends with it.
 
-Opening a folder in such a tab replaces it, as a fill always does ([Opening a folder](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder)). A server inside the app cannot become a daemon, so it is never turned into the folder's session. A `:cd` out of an empty tab makes a folder tab whose session stays inside the app, and the store writes its row as for an in-process tab, so its next launch cold-starts that session as a daemon.
+Opening a folder in such a tab replaces it, as a fill always does ([Opening a folder](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder)). A server inside the app cannot become a daemon, so it is never turned into the folder's session. A `:cd` out of an empty tab makes a folder tab whose session stays inside the app, and the store writes its row as for any tab served inside the app, so its next launch cold-starts that session as a daemon.
 
 ## A tab on a session detaches
 
@@ -36,7 +36,7 @@ A tab that cannot attach is an orphan, as a tab whose core failed to start is, a
 
 ## Open Folder reads the project state first
 
-Open Folder reads the directory's project state before `wolf_ffi_session_open`, because a new session's server writes that project state from its own first capture, and a read after it would find the new server's empty tab. A found or started session's tab is its server's, which the view restores only the sidebar of; a new session's tab opens the project state's tab, as in process.
+Open Folder reads the directory's project state before `wolf_ffi_session_open`, because a new session's server writes that project state from its own first capture, and a read after it would find the new server's empty tab. A found or started session's tab is its server's, which the view restores only the sidebar of; a new session's tab opens the project state's tab, as a tab served inside the app does.
 
 ## The session picker attaches without starting a running session
 

@@ -85,7 +85,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 ## Sessions
 
-- Folder tabs attach to session servers unless [`WOLF_IN_PROCESS`](../../README.md#sessions) is set or the bundle has no `bin/wolf`, and an empty tab's core runs in a session server inside the app ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#modes)).
+- Folder tabs attach to session servers unless the bundle has no `bin/wolf`, and every other tab's core runs in a session server inside the app ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#modes)).
 - A wake first acts on `AttachSeam.wakeAction`: an ended session closes its tab unasked, and a lost connection replaces the tab on the same session and Wolf tab ID, or offers Start Again once no server runs it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#ended-or-lost)).
 - Launch attaches folder tabs one at a time before any window shows, each restoring only its sidebar when its server restored it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#launch-reattaches-one-tab-at-a-time)). Open Folder reads the project state before it opens a session ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#open-folder-reads-the-project-state-first)).
 - File > End Session ends the key tab's session as [Ending a session](../../../../specs/application-state.md#ending-a-session) gives.

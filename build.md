@@ -345,7 +345,7 @@ A real-Neovim target runs at most `NVIM_TEST_THREADS` of its tests at once ([tes
 
 Targets tagged `manual` are excluded from wildcard expansion: the optimized `//crates/wolf-macos:WolfRelease` build with `:InstallWolf`, which is built on it, and the `//tools/lint` fix targets. A plain `bazel test //...` therefore never pulls in an opt rebuild or rewrites a file, while it does run every `//tools/lint` check. Run the `manual` targets explicitly.
 
-Tests run in the default configuration, not `-c opt`, deliberately. `bazel test -c opt //crates/wolf-macos:WolfKeyMapTests` fails to build, because `@testable import` requires `-enable-testing`, which rules_swift passes only in non-opt compilation modes. Test in the default configuration and ship the optimized build. `//crates/wolf-macos:bundle_layout_test` runs against `:Wolf` for a related reason: bundle layout is configuration-independent, so a release variant would add a full opt build to every sweep for no added coverage.
+Tests run in the default configuration, not `-c opt`: test there and ship the optimized build ([why](notes/crates-wolf-macos-decisions.md#tests-run-in-the-default-configuration)).
 
 Bazel does not discover test files, or any other file. A new `tests/*.rs` runs only once it is wired into a target in the owning `BUILD.bazel`, and until then it is a silent macOS-only gap that `cargo test` hides. A Swift test file runs from the directory whose `*.swift` its target's `srcs` globs. A non-Rust asset a module `include_str!`s likewise needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
 
@@ -444,7 +444,7 @@ WOLF_FRAME_STATS=1 WOLF_FRAME_STATS_FILE=/tmp/wolf-frame-stats.txt \
 tail -f /tmp/wolf-frame-stats.txt
 ```
 
-**A headless measure.** With `WOLF_FRAME_STATS=1`, [`EditorPaneRepaintTests`](crates/wolf-macos/Tests/WolfMacOSTests/EditorPaneRepaintTests.swift)' `testEveryRowOfATextFullGridInksItsGlyphs` prints a report of its full draws and one of a replaced cell's repaint. Tests run in the default configuration, not `-c opt` ([why](#running-the-tests)), so its numbers compare only with another run of itself. `--nocache_test_results` keeps a cached pass from printing nothing:
+**A headless measure.** With `WOLF_FRAME_STATS=1`, [`EditorPaneRepaintTests`](crates/wolf-macos/Tests/WolfMacOSTests/EditorPaneRepaintTests.swift)' `testEveryRowOfATextFullGridInksItsGlyphs` prints a report of its full draws and one of a replaced cell's repaint. Tests run in the default configuration, not `-c opt` ([why](notes/crates-wolf-macos-decisions.md#tests-run-in-the-default-configuration)), so its numbers compare only with another run of itself. `--nocache_test_results` keeps a cached pass from printing nothing:
 
 ```sh
 bazel test //crates/wolf-macos:WolfMacOSTests --nocache_test_results \
@@ -522,7 +522,9 @@ Outside the dev shell it needs only `nix`, and enters the shell itself. Inside a
 
 With `WOLF_GATES_BASE` naming a commit, as regina's implementation gate sets it, `gates.sh` first runs `tools/lint/markdown_only.sh` on the change since that commit, tracked and untracked files alike. When every changed path is Markdown outside a `testdata/` or `fixtures/` directory, only the steps that read Markdown run: `prettier`, `prettier-claude`, `regina-sections`, `markdown`, `markdown-size` and `doc-lint`. Any other change, and a variable that is unset or names no commit, runs every step ([why](notes/gates.sh.md#markdown-only-changes)).
 
-Its `markdown-size` step judges the working tree against `HEAD`, so it sees a documentation change only before the change is committed, and on a clean tree it checks nothing ([why](notes/gates.sh.md#gate-order)).
+The `local-hop` step runs `local_hop` optimized, on both platforms, and fails when the hop through a session server is over `HOP_LIMIT` in each of its `ATTEMPTS` runs ([why](notes/gates.sh.md#local-hop)).
+
+The `markdown-size` step judges the working tree against `HEAD`, so it sees a documentation change only before the change is committed, and on a clean tree it checks nothing ([why](notes/gates.sh.md#gate-order)).
 
 The gate refuses a lockfile it would rewrite, through Bazel's `--lockfile_mode=error` and cargo's `--locked`. After a dependency change, build once outside the gate and commit the refreshed lockfiles ([why](notes/gates.sh.md#lockfiles)).
 

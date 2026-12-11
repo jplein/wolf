@@ -90,9 +90,9 @@ The `wolf` command asks a session questions and opens files in it, and neither m
 
 ## The session ID a core's terminals carry
 
-A terminal carries its session's ID rather than its tab's, because a shell outlives the tab that started it and a session can show in several tabs or none ([Saved state](session-implementation-plan.md#saved-state)). A server gives its core its own session's ID before it restores, so a terminal the restore starts carries it too. A client's `set_session_id` does nothing, since its terminals are its server's.
+A terminal carries its session's ID rather than its tab's, because a shell outlives the tab that started it and a session can show in several tabs or none ([Saved state](session-implementation-plan.md#saved-state)). A server gives its core its own session's ID before it restores, so a terminal the restore starts carries it too. A daemon's client's `set_session_id` does nothing, since its terminals are its server's.
 
-A core a front-end runs in process has no server, and is given the session its tab is saved under, `AppStateStore::session_of`, minted and recorded when the tab has none. The GNOME smokes run in process, and `file_open.rs` and `tab_move.rs` route by the ID a terminal carries: with none in process, they would need attach mode, which the smokes take on in c7, when the in-process mode goes ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+A client that owns its server, as the client of a tab served inside its application does, gives that server's core the session its tab is saved under, `AppStateStore::session_of`, minted and recorded when the tab has none. Such a tab's session has no server process of its own, and its row is its store's, so the ID its terminals carry must be the one its store saves it under: `file_open.rs` and `tab_move.rs` route by that ID, and the default GNOME smokes serve their tabs inside the app.
 
 ## Recency is the socket's modification time
 
@@ -112,11 +112,11 @@ The server's thread carries every client's traffic, and a commit to the `wolf.sq
 
 The write holds the row and its directory's project state in one transaction, so the project state Open Folder reads is the tab a session wrote last, whether a server or a front-end's store wrote it ([Saved state](session-implementation-plan.md#saved-state)). A frame is a client's, and a server knows no window, so it keeps the frame the project state holds, and writes none when the row held none. `ProjectState.frame` is optional for that, and `project_state` keeps its version: a build that requires a frame reads a frameless row as no project state and opens a fresh tab there, where a new version would freeze the whole table for that build.
 
-A tab a front-end runs in process, as a tab of either under `WOLF_IN_PROCESS` is, has a row its store writes and no server, so `list_sessions` lists its session as saved while the app runs, and `delete-session` deletes that row only until the store's next write. The in-process mode goes in the deliveries' c7 ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+A tab served inside its application has a row its store writes and no server process, so `list_sessions` lists its session as saved while the app runs, and `delete-session` deletes that row only until the store's next write.
 
 ## No cap on saved sessions
 
-`project_state` keeps at most `PROJECT_STATE_LIMIT` rows, and `session_state` keeps every row. A row is a saved session, which the user may attach to again, and [Decisions taken](session-implementation-plan.md#decisions-taken) reaps nothing automatically, so a cap would delete sessions the user never ended. A row goes when its session ends, or, for an in-process tab, when its store's next write no longer holds the tab.
+`project_state` keeps at most `PROJECT_STATE_LIMIT` rows, and `session_state` keeps every row. A row is a saved session, which the user may attach to again, and [Decisions taken](session-implementation-plan.md#decisions-taken) reaps nothing automatically, so a cap would delete sessions the user never ended. A row goes when its session ends, or, for a tab served inside its application, when its store's next write no longer holds the tab.
 
 ## The end drains every writer
 
@@ -161,7 +161,7 @@ An application sets launch defaults in its own environment, such as `WOLF_NVIM_B
 | Linux  | `cargo run --release --locked -p wolf-core --example local_hop` | in process       | 11224  | 11629 |
 | Linux  | same                                                            | through a server | 11801  | 12721 |
 
-The hop, the difference of the medians, is 282 µs on macOS and 576 µs on Linux. The input pump's `INPUT_COALESCE_DELAY` is most of each route's time. c7 makes the benchmark a gate.
+The hop, the difference of the medians, is 282 µs on macOS and 576 µs on Linux. The input pump's `INPUT_COALESCE_DELAY` is most of each route's time. The gates' `local-hop` step runs the benchmark ([why](gates.sh.md#local-hop)).
 
 ## Spikes 2 and 4
 

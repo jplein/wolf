@@ -6,17 +6,17 @@ A part of [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions
 
 ## Modes
 
-`tab_core::attaches_sessions`, read once, decides for the whole run, by `session_ui::attaches_sessions` over the process: folder tabs attach to session servers when `WOLF_IN_PROCESS` is unset or empty, an executable `wolf` sits beside the app's executable, and that `wolf` would find a captive `init.lua` for a server. Otherwise every tab runs a `WolfCore` in the app. The in-process mode stays beside the servers until the session plan's c7 removes it ([C](session-implementation-plan-deliveries.md#c-the-session-server-on-one-machine)).
+`tab_core::attaches_sessions`, read once, decides for the whole run, by `session_ui::attaches_sessions` over the process: folder tabs attach to session servers when an executable `wolf` sits beside the app's executable and that `wolf` would find a captive `init.lua` for a server. Otherwise a folder tab's core runs in a session server inside the app, as an empty tab's always does. No tab runs a `WolfCore` in the app, since the applications have no in-process mode ([Decisions taken](session-implementation-plan.md#decisions-taken)). A build that cannot start a server process serves its folder tabs rather than refusing them, so that a development build and the default smokes keep their folder tabs, whose sessions then end with the app.
 
-The `init.lua` condition is GNOME's own, forced by the build layout rather than by GTK. `registry::start_server` undoes the launch record, and the server resolves `WOLF_INIT_LUA`, else `../share/wolf/nvim/init.lua` beside its `bin/wolf` ([`runtime.rs`](../crates/wolf-core/src/bin/wolf/runtime.rs)). The dev shell exports no `WOLF_INIT_LUA`, and `target/debug/wolf` has no `share/` beside it, so without the condition a `cargo run -p wolf-gnome` after a workspace build would start servers that fail and refuse every folder tab. With it, a development build runs in process, and the package, which installs `share/wolf/nvim/init.lua` and whose wrapper never sets `WOLF_INIT_LUA`, attaches.
+The `init.lua` condition is GNOME's own, forced by the build layout rather than by GTK. `registry::start_server` undoes the launch record, and the server resolves `WOLF_INIT_LUA`, else `../share/wolf/nvim/init.lua` beside its `bin/wolf` ([`runtime.rs`](../crates/wolf-core/src/bin/wolf/runtime.rs)). The dev shell exports no `WOLF_INIT_LUA`, and `target/debug/wolf` has no `share/` beside it, so without the condition a `cargo run -p wolf-gnome` after a workspace build would start servers that fail and refuse every folder tab. With it, a development build serves its folder tabs inside the app, and the package, which installs `share/wolf/nvim/init.lua` and whose wrapper never sets `WOLF_INIT_LUA`, attaches.
 
-In attach mode an empty tab's core is `SessionClient::start_in_process`, a session server inside the app, since its Neovim gives the window its colours. It has no socket, writes no saved state and ends with the tab, so its close keeps the unsaved check of a tab whose Neovim ends with it. Open Folder into it replaces the tab, as a fill always does, so the folder's session takes the place of the app's server.
+An empty tab's core is `SessionClient::start_in_process`, a session server inside the app, in either mode, since its Neovim gives the window its colours. It has no socket, writes no saved state and ends with the tab, so its close keeps the unsaved check of a tab whose Neovim ends with it. Open Folder into it replaces the tab, as a fill always does, so the folder's session takes the place of the app's server.
 
-The GNOME smokes pin `WOLF_IN_PROCESS=1` in `cage_command`, because a server started from a cage would keep it from exiting ([Launching](crates-wolf-gnome-tests-smoke_headless-decisions.md#launching)).
+`cage_command` removes `WOLF_INIT_LUA`, so a default GNOME smoke's development app serves every tab inside itself, because a server process started from a cage would keep it from exiting ([Launching](crates-wolf-gnome-tests-smoke_headless-decisions.md#launching)).
 
 ## Explicit sessions attach in either mode
 
-`session_ui::core_start` attaches a tab that names a session, `TabSession::Start` or `TabSession::Running`, even when the app runs in process, so the session picker opens a running session with no `wolf` beside the app, as it attaches over a socket alone. A saved session needs `wolf` to start it, and its row refuses through `session_ui::session_not_opened` without one. The launch names a reference's session only in attach mode (`session_ui::launch_session`), so `WOLF_IN_PROCESS` keeps every launch tab in process.
+`session_ui::core_start` attaches a tab that names a session, `TabSession::Start` or `TabSession::Running`, even when the app does not attach, so the session picker opens a running session with no `wolf` beside the app, as it attaches over a socket alone. A saved session needs `wolf` to start it, and its row refuses through `session_ui::session_not_opened` without one. The launch names a reference's session only in attach mode (`session_ui::launch_session`), so an app that does not attach serves every launch tab inside itself.
 
 ## Ended or lost
 
@@ -38,7 +38,7 @@ A saved tab that opened no tab, whether its session could be neither reached nor
 
 ## Open Folder reads the project state first
 
-Open Folder reads the directory's project state before its tab attaches to the directory's session, because a new session's server writes that project state from its own first capture, and a read after it would find the new server's empty tab. A found or started session's tab is its server's, of which the tab restores only the sidebar; a new session's tab opens the project state's tab, as in process.
+Open Folder reads the directory's project state before its tab attaches to the directory's session, because a new session's server writes that project state from its own first capture, and a read after it would find the new server's empty tab. A found or started session's tab is its server's, of which the tab restores only the sidebar; a new session's tab opens the project state's tab, as a served tab does.
 
 ## End Session's dialog
 

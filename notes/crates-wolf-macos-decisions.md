@@ -28,6 +28,10 @@ Every decision that can be expressed as a function of values lives in [`Sources/
 
 What it forwards, and why its runfiles merge must stay, is in `release.bzl`'s docstring.
 
+## Tests run in the default configuration
+
+[build.md](../build.md#running-the-tests) runs the tests in the default configuration, not `-c opt`. `bazel test -c opt //crates/wolf-macos:WolfKeyMapTests` fails to build, because `@testable import` requires `-enable-testing`, which rules_swift passes only in non-opt compilation modes. `//crates/wolf-macos:bundle_layout_test` runs against `:Wolf` for a related reason: bundle layout is configuration-independent, so a release variant would add a full opt build to every sweep for no added coverage.
+
 ## The measured penalty
 
 Why a measurement takes `:WolfRelease`: measured on the dev host with [the frame-time capture](../build.md#macos), a steady-state window and typing only, fastbuild against `-c opt`:

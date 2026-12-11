@@ -26,7 +26,7 @@ On regina's Linux worker each command runs in a fresh rootless Podman container.
 
 Every gate runs even after one fails, so one run reports every failure, and they run fast to slow, so a formatting slip shows within seconds. The format and Markdown checks compile nothing, nor do the other `tools/lint/` scripts that run as steps of their own, the tests among them, but for `rustdoc-links-test`, which documents scratch crates and runs after `clippy`, just before the step it tests, and for macOS's `nvim-probe-test`, which runs last ([why](#macos-gates)).
 
-doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses. On macOS `lint-rust` follows `lint`, whose library clippy has compiled most of the graph it needs. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last, but for the [package steps](#package-gates), because they dominate the wall clock.
+doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses. On macOS `lint-rust` follows `lint`, whose library clippy has compiled most of the graph it needs. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last, but for [`local-hop`](#local-hop) and the [package steps](#package-gates), because they dominate the wall clock.
 
 Prettier's scope, on both platforms, is `**/*.md` minus `.prettierignore`. The glob is quoted so prettier expands it rather than the shell, whose `**` without `globstar` descends one directory only. Prettier 3.9.10 follows no symlinked directory while it expands that glob: with the ignore file disabled it reports nothing under `.direnv/` or the `bazel-*` links, whose Markdown it flags when named directly, and the check takes about a second on macOS.
 
@@ -121,6 +121,14 @@ Measured on regina's Linux worker at commit `4a34c92c36c2f0db9395a84bbf0c54d96ef
 The `package-wolf` step's cold build of `.#wolf` took 62 s on that worker for session-c task 2, measured on its tree over commit `f2e6971be2d7118386f3e62d29607611d8fa2293`, and the tests of `package-wolf-tests` finish in under a tenth of a second in the gate's log.
 
 ## Local hop
+
+`local-hop` runs spike 1's benchmark, `crates/wolf-core/examples/local_hop.rs`, so that a change slowing the path from a keystroke through a session server to its flush fails the gate: every tab of either application takes that path. It runs optimized, `--release` on Linux and `-c opt` on macOS, because the budget was measured optimized ([Spike 1](crates-wolf-core-src-session-decisions.md#spike-1-the-local-hop)).
+
+The routes, in process and through a server, take turns key by key with both cores alive, so a load on the worker reaches both alike. `HOP_LIMIT` is `HOP_BUDGET` doubled, for a worker loaded throughout a run, and a run over it is measured again, up to `ATTEMPTS` runs, for a worker loaded during part of one. A real regression, such as a sleep or a round trip per key, is over the limit in every run, and a passing load is not.
+
+Measured for session-c task 7 on its tree over commit `ce3641d03a5fd890f63252b034be320012bf3e2f`, idle, the hop was 341–416 µs on the macOS worker and 504–670 µs on regina's Linux worker, each run within the limit at its first attempt. With a `yes > /dev/null` per CPU running, it was 86, 1070 and 1519 µs on macOS, over `HOP_BUDGET` and under `HOP_LIMIT`, and 96–134 µs on Linux, whose hop shrank under load. A 3 ms sleep before each key's `SendInput` in the client gave 3866–4950 µs, over the limit in every run on both workers.
+
+On macOS the step runs after `test` because a `-c opt` command discards Bazel's analysis cache, as its log's `--compilation_mode has changed` warning says, so a default-configuration build after it configures every target again. It runs before `nvim-probe-test`, which stays last ([why](#macos-gates)), and on Linux before the package steps. It took 12 s in the macOS gate's log.
 
 ## macOS gates
 

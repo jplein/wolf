@@ -39,7 +39,7 @@ An `OffscreenRenderer`'s own window is pinned to Aqua, while a capture of a view
 A helper file holds no `XCTestCase` subclass and asserts nothing, though one fails the calling test when it cannot stage what the test needs. Each helper's doc comments carry its API.
 
 - `OffscreenRenderer` hosts a view in an `OffscreenWindow` pinned to Aqua, renders it and samples what it drew in sRGB. Its `capture(_:)` renders a view in any window, such as a production `MainWindow`.
-- `LiveCore` starts a real core over the staged Neovim. On first use it prepares the process's environment once: fresh state and config directories, `SHELL=/bin/sh`, the pinned `rg`, and the app's fonts registered.
+- `LiveCore` starts a real core over the staged Neovim, in a session server inside the test process. On first use it prepares the process's environment once: fresh state and config directories, `SHELL=/bin/sh`, the pinned `rg`, and the app's fonts registered.
 - `TerminalViewFixture` hosts a `PaneContainerView` over a `LiveCore` with its first pane bound, and drives it with keys, mouse events, `:edit` and render wakes. `PreviewViewFixture` makes a Markdown preview its active pane, and `MainWindowFixture` puts a container and a real sidebar in a production `MainWindow`.
 - `TerminalPaneFixture`, in `TerminalPaneRenderTests.swift`, hosts a container whose current window shows one terminal session, running the command a test passes, and other test files reuse it.
 - `SavedTabLeaves.swift` reads the leaves of the tab a live core last saved, which is how a test checks what a tab's panes hold. `attachSavedTab` gives the core a tab ID first, as `TabCore` does for every tab.

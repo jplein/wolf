@@ -26,7 +26,7 @@ The terminals its tree's panes showed come back as well, through core's pane mod
 
 Core marks a stall from a synchronous call's timeout arm and from its input pump, when one of its calls outlasts the budget with no Neovim prompt showing. The synchronous calls reachable from this crate are core's restore rebuild, which a tab restored at launch or by Open Folder runs on its first sync with a pane, against its own Neovim, and the calls a running window issues, below.
 
-**A restore starts one core per tab** on the main thread before its window is presented. In process that is `WolfCore::start`, a spawn plus its setup calls, and each tab carrying a layout then issues one rebuild. Attached, it is a socket connect, or a server's start for a session no server runs, and a tab its server restored issues no rebuild. No cap bounds the tabs ([why](../crates-wolf-gnome-src-decisions-sessions.md#launch-reattaches-every-tab)). None of these calls is reachable from the restart path.
+**A restore starts one core per tab** on the main thread before its window is presented. Served inside the app that is a session server's start, `SessionClient::start_in_process`, a spawn plus its setup calls and an attach, and each tab carrying a layout then issues one rebuild. Attached, it is a socket connect, or a server's start for a session no server runs, and a tab its server restored issues no rebuild. No cap bounds the tabs ([why](../crates-wolf-gnome-src-decisions-sessions.md#launch-reattaches-every-tab)). None of these calls is reachable from the restart path.
 
 Starting a tab's core stays outside the inventory, at restore, on New Tab, on New Window and on Open Folder alike: no liveness exists to gate it on until the start returns, and a failed start opens no tab.
 
