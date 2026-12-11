@@ -6,7 +6,7 @@ The AppKit application: windows, views, menus, and the coordinator that owns the
 
 ## Layout
 
-The subdirectories are folders of this module, not modules of their own, and this README covers them but `Pickers/`. Each type's doc comment carries its contract.
+The subdirectories are folders of this module, not modules of their own, and this README covers them but `Pickers/`.
 
 - `AppDelegate` is the coordinator: launch and restore, the live tabs, the window state, tab focus, the menus' actions, Open Folder and the files opened from outside Wolf.
 - `WolfWindowController` is a tab's UI stack in its own `NSWindow`, and `TabCore` its captive Neovim.
@@ -18,8 +18,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 ## Tabs and threads
 
 - A tab's teardown shuts its `TabCore`'s core down, or detaches a tab on a session ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-neovim-per-tab)).
-- Everything here runs on the main thread, every `WolfCoreHandle` call included, so `WindowRegistry` and `FrameMetrics` take no lock. A wake callback, the [session picker's listing](Pickers/README.md) and, after launch, a call to another machine's broker run off it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
-- Each `*WakeBridge` registers a process-global `extern "C"` callback at launch, which defers what it triggers to the main queue ([why](../../../wolf-ffi/src/README.md#wakes)).
+- Everything here runs on the main thread, every `WolfCoreHandle` call included, so `WindowRegistry` and `FrameMetrics` take no lock. A wake callback, which [defers](../../../wolf-ffi/src/README.md#wakes) to the main queue, the [session picker's listing](Pickers/README.md) and, after launch, a call to another machine's broker run off it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
 - A per-core wake resolves its token through `WindowRegistry`, and does nothing once its tab has closed; the render wake goes through `WakeBridge`'s `WakeCoalescer` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
 - Tab focus and the stacking order follow the main window, not the key one ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#tab-focus-follows-the-main-window)).
 
@@ -52,7 +51,6 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 - A preview's web view follows [Preview trust](../../../../specs/preview-trust.md), through `PaneContainerView.previewWorld` and `loadPreviewDocument`.
 - `WolfKeyMap`'s `PreviewScrollSeam`, `PaneContainerView+Preview.swift`, `PreviewScrollStateHandler` and `PreviewNavigationDelegate` share a model of how a document reaches its web view; read [it](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view) before changing any of them.
-- `PreviewAssetHandler` answers a page's `wolf-preview:` image requests through core ([Preview trust §5](../../../../specs/preview-trust.md#5-the-image-url-scheme)).
 - A preview's web view is added below `toastView`, as a terminal view is, so the command line and every overlay stay above it.
 - A preview's web view spans its pane below the statusbar strip, and its page caps its own content ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width)).
 - A responder between a preview's web view and the window passes every command it does not handle on to `super` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview)).
@@ -78,8 +76,9 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 ## Opening folders and files
 
-- Every Open Folder reaches `AppDelegate.openFolder(_:from:)`, and every Open Remote Folder `openRemoteFolder(machine:path:from:)`; a fill replaces the empty tab with a new tab on the folder rather than changing its directory ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder)).
+- Every Open Folder reaches `AppDelegate.openFolder(_:from:)`, and every Open Remote Folder `openRemoteFolder(machine:path:from:then:)`; a fill replaces the empty tab with a new tab on the folder rather than changing its directory ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder)).
 - A request or window command from `wolf`, or a Finder open, waits in `AppDelegate`'s one queue until the launch restore is in place, then runs in arrival order ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)). A command is answered after a snapshot, and a `close-tab` its Neovim checks at that tab's teardown ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#window-and-tab-commands)). A directory request raises the view its Open Folder lands on.
+- A `new-` command or a request naming another machine lands as Open Remote Folder does once that machine's broker answers, so later items may run first.
 - A new window takes its size from the stacking order's first window, never the key window, and cascades from it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#new-windows)).
 
 ## Sessions
@@ -87,6 +86,6 @@ The subdirectories are folders of this module, not modules of their own, and thi
 - Folder tabs attach to session servers unless the bundle has no `bin/wolf`, and every other tab's core runs in a session server inside the app ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#modes)).
 - A wake first acts on `AttachSeam.wakeAction`: an ended session closes its tab unasked, and a lost connection replaces the tab on the same session and Wolf tab ID, or offers Start Again once no server runs it or `AttachSeam.givesUp(attempt:)` answers true ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#ended-or-lost)).
 - Launch attaches folder tabs one at a time before any window shows, each restoring only its sidebar when its server restored it, and shows the empty state when no saved tab opens ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#launch-reattaches-one-tab-at-a-time)). Open Folder reads the project state before it opens a session ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#open-folder-reads-the-project-state-first)).
-- A tab of another machine, `TabCore.machine`, names that machine wherever it shows its directory, and its Open File takes a typed path. Open Folder, a request from outside Wolf and the launch's directory check count only the tabs of this machine ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
+- A tab of another machine, `TabCore.machine`, names that machine wherever it shows its directory, and its Open File takes a typed path. Open Folder, a request from outside Wolf and the launch's directory check count only the tabs of the machine their path is on ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
 - File > End Session ends the key tab's session as [Ending a session](../../../../specs/application-state.md#ending-a-session) gives.
 - A tab whose client does not drive its session shows `SessionVeilView`, whose Take Back makes it the driver ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#the-veil)).

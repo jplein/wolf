@@ -86,7 +86,7 @@ A preview reports its scroll to core once its page has loaded and while no saved
 
 [§6](../specs/application-state.md#6-opening-a-folder) is the rule. File > Open Folder…, the empty state's button, File > Open Recent of a folder of this machine and the palette's Open Recent row all reach `AppDelegate.openFolder(_:from:)` with the key window's view, `nil` when no Wolf window is key. It canonicalizes the path and asks [`OpenFolderSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/OpenFolderSeam.swift) for the step over the live tabs of this machine. A focus's `raise()` deminiaturizes a minimized window first, since ordering it front alone leaves it in the Dock.
 
-File > Open Remote Folder… and File > Open Recent of another machine's folder reach `openRemoteFolder(machine:path:from:)`, which steps over that machine's tabs ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
+File > Open Remote Folder…, File > Open Recent of another machine's folder and a request naming another machine reach `openRemoteFolder(machine:path:from:then:)`, whose `then` opens the request's file in the tab that lands, and which steps over that machine's tabs ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
 
 **A fill replaces the empty tab; it never chdirs it.** Core's cwd moves only when Neovim reports `DirChanged`, so a rebuild racing a chdir would start the drawer's shell and a terminal leaf whose saved directory is gone in the old directory. A snapshot between the chdir and the rebuild would also write a one-pane tab over the folder's project state. So a new tab on the folder, its Neovim started there, joins the empty tab's group with `addTabbedWindow(_:ordered: .above)` and becomes key, and only then does the empty window close.
 
@@ -127,6 +127,8 @@ The palette lists every recent directory of this machine, the invoking tab's own
 **A `close-tab` its Neovim checks is answered at the tab's teardown.** `TabCloseGate.closeForCommand` runs Close Tab's check and reports `.closed`, `.closing` or `.kept`. On `.closing` the close arrives later through a drained `close_tab`, so the view holds the command and answers it in `teardown()`, after a snapshot unless the app is terminating, since a snapshot mid-quit would write a tree that shrinks one view at a time. A tab that stays open answers `refused`, as does a Close Window refused through `closeGroup`.
 
 **`new-window` and `new-tab` raise what they open**, as a directory request raises the view its Open Folder lands on. `new-tab` with no `--window` opens in the stacking order's first window, as New Window reads it, and with no window at all opens a window.
+
+**A `new-` command of another machine lands after its broker answers.** `performRemoteCommand` runs the broker step on a global queue, since it can wait on `ssh` up to its connect timeout, and `landRemoteCommand` attaches the tab on the main thread and answers. Later items of `openQueue` may run meanwhile, so such a command can land after an open or a command that arrived behind it, and a named window closed meanwhile answers `not-found`.
 
 **`focus-tab --no-focus-window` sets its group's `selectedWindow`**, which selects the tab and raises nothing. That the front window keeps the keyboard across it is unmeasured: a sandboxed probe ran with the app inactive, whose key and main windows stay `nil`.
 

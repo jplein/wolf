@@ -87,7 +87,11 @@ Session-d task 3 gives GNOME the same: Open Remote Folder… in the primary menu
 
 Session-d task 4 runs every client's file and content searches, recent files and preview images on its server, a local session's too, so a remote tab's tree, file picker, search panel and images show that machine's ([Searches](../specs/sessions.md#searches), [What a remote session has](../specs/sessions.md#what-a-remote-session-has)).
 
-A search starts with an operation, so through a client its recent-files seed arrives with the server's first update. An image's reply carries its bytes as one msgpack binary, and `PROTOCOL_VERSION` is 4. A Mac or a Linux machine with no desktop as the remote, and spike 3, are person's checks, in [the spikes](crates-wolf-core-src-session-decisions-spikes.md#checks-only-a-person-can-run).
+A search starts with an operation, so through a client its recent-files seed arrives with the server's first update. An image's reply carries its bytes as one msgpack binary, and it set `PROTOCOL_VERSION` to 4. A Mac or a Linux machine with no desktop as the remote, and spike 3, are person's checks, in [the spikes](crates-wolf-core-src-session-decisions-spikes.md#checks-only-a-person-can-run).
+
+Session-d task 5 gives the `wolf` command `--host` ([On another machine](../specs/wolf-command.md#3-commands)). The session commands ask the machine's broker, which answers a new `describe` for `get-session` and `delete-session`, and it set `PROTOCOL_VERSION` to 5. `new-window`, `new-tab`, `open-file` and the first form resolve their session or path through the broker, then go to this machine's application naming the machine, which lands them as Open Remote Folder does ([why](wolf-core/opening-files.md#the-session-commands-and-the-in-session-open)).
+
+The same task has the application, not `wolf`, start a saved session that `new-window --session` or `new-tab --session` names, and both front-ends answer `not-found` for an unknown session and `refused` for one a folder tab runs inside the app. The person's checks of `--host` are PC4 to PC7 in [the spikes](crates-wolf-core-src-session-decisions-spikes.md#checks-only-a-person-can-run).
 
 ### E. Live mirror
 

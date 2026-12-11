@@ -45,8 +45,6 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 `//crates/wolf-ffi:commands` drains the `COMMAND_SPECS` rows as the values in order, past the retired ones, and `CommandSeamTests` checks Swift's decode through `wolf_ffi_command_kind_end`, `wolf_ffi_command_kind_retired` and `wolf_ffi_command_kind`, which the app does not call.
 
-`mod flag`, `mod terminal_flag` and `mod terminal_mods` are bitsets, not enums. `mod packed_color`'s `SET` is the is-set bit above an `FfiGridRow` colour's `0x00RRGGBB`.
-
 ## Panes
 
 `sync_panes`, `pane_layout` and the `pane_*` operations bridge core's [pane model](../../../specs/pane-model.md), which says when a front-end calls each. `FfiPaneLayout` crosses the published tree in pre-order, a split before its children, as parallel columns of per-node values, because a recursive tree cannot cross the bridge as one value, and the bound panes as parallel columns of their own.
@@ -61,7 +59,7 @@ Core pushes a preview's body, and `FfiPreview.body_version` moves with each push
 
 `wolf_ffi_open_listen` binds core's listener and has it take the `new-`, `close-` and `focus-` commands, which `wolf_ffi_open_drain` drains with the open requests, in arrival order. Each `FfiOpenItem` is an open request or a command, which `command()`'s `mod window_command` discriminant tells apart.
 
-An open request's `session_id()` is the `WOLF_SESSION_ID` its `wolf` ran with, and a `new-` command's `command_session()` and `command_dir()` are its `--session` and `--dir`. A command's item answers it once, through `answer`, which takes the session of the tab it opened, `answer_not_found` or `answer_refused`, and an item dropped unanswered answers it `unreachable`.
+An open request's `session_id()` is the `WOLF_SESSION_ID` its `wolf` ran with, and a `new-` command's `command_session()` and `command_dir()` are its `--session` and `--dir`. An item's `machine()` is `--host`'s machine, `""` for this one, and an open request's `kind()` and `path()` are then that machine's, as `wolf` resolved them through its broker. A command's item answers it once, through `answer`, which takes the session of the tab it opened, `answer_not_found` or `answer_refused`, and an item dropped unanswered answers it `unreachable`.
 
 `wolf_ffi_open_answer_windows` has the bound listener answer `list-` and `get-` from the shared app-state store, and `wolf_ffi_app_state_set_focused` records the focused window there, saving nothing. Attaching the store is a call of its own, so binding the listener opens no store ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-open-channel)).
 
@@ -83,6 +81,6 @@ A handle from `wolf_ffi_attach_remote` names its machine in `machine()`, which i
 
 On a handle that is not attached, `assign_tab_id` gives the session the store holds for the tab, `AppStateStore::session_of`, as the ID its terminals carry, and `terminal_session_id` reads the ID a handle's terminals carry, an attached handle's being its server's session ([`WOLF_SESSION_ID`](../../../specs/cli-and-file-open.md#wolf_session_id)).
 
-The registry's free functions, `wolf_ffi_session_open`, `wolf_ffi_session_ensure`, `wolf_ffi_session_running` and `wolf_ffi_list_sessions`, block on sockets and on a server's start and touch no handle, so they may run off the main thread, and `wolf_ffi_list_sessions` should, since it waits on a wedged server.
+The registry's free functions, `wolf_ffi_session_open`, `wolf_ffi_session_ensure`, `wolf_ffi_session_running`, `wolf_ffi_find_session` and `wolf_ffi_list_sessions`, block on sockets and on a server's start and touch no handle, so they may run off the main thread, and `wolf_ffi_list_sessions` should, since it waits on a wedged server.
 
 The broker's free functions, `wolf_ffi_remote_open`, `wolf_ffi_remote_ensure` and `wolf_ffi_remote_running`, wait on `ssh` and touch no handle, so a front-end calls them off the main thread once a window shows. They and `wolf_ffi_attach_remote` share one process-wide `Remotes`, built on first use with the `remote-wolf` paths of the configuration `wolf_ffi_load_config` loaded before it. `attach_stream` makes the handle of both attaches, and wolf-ffi's tests call it with a stream of their own.

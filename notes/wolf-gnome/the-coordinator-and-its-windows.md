@@ -60,7 +60,7 @@ A fill gives the window the stored size only when the empty tab was its only tab
 
 Every Open Folder, a focus included, records the folder through `WolfCore::record_recent_dir` on the core of the tab that ends on it. That tab's Neovim starts in the folder, and core records no launch directory. The palette's Open Recent rows read the coordinator's `RecentDirs` over the same `wolf.sqlite`, every machine's folders.
 
-Open Remote Folder's dialog and an Open Recent row of another machine's folder reach `Coordinator::open_remote_folder`. That machine's broker checks the typed path and finds or starts the folder's session off the main thread, then the folder lands as Open Folder's does, over the tabs of that machine alone. A fill or a new window opens a fresh tab on the session, since the folder's project state is that machine's, and every landing, a focus included, records the folder in the coordinator's recent folders.
+Open Remote Folder's dialog, an Open Recent row of another machine's folder and a request naming another machine, with a file to open in the tab that lands, reach `Coordinator::open_remote_folder`. That machine's broker checks the typed path and finds or starts the folder's session off the main thread, then the folder lands as Open Folder's does, over the tabs of that machine alone. A fill or a new window opens a fresh tab on the session, since the folder's project state is that machine's, and every landing, a focus included, records the folder in the coordinator's recent folders.
 
 ## Opening from outside Wolf
 
@@ -83,6 +83,8 @@ Core makes the pane a file lands in active at once, as it does a clicked pane, t
 **The coordinator carries out `new-`, `close-` and `focus-` as the user's own actions.** `listen` attaches the store and calls `take_window_commands`, so the listener answers `list-` and `get-` from the windows last submitted ([why](../wolf-core/opening-files.md#window-and-tab-commands)) and queues every other window command beside the open requests. `Coordinator::carry_out` runs New Window, New Tab, Close Window, Close Tab or a tab's selection on what [`window_command.rs`](../../crates/wolf-gnome/src/window_command.rs) picks, a pure seam like the crate's other rules ([why](../crates-wolf-gnome-decisions.md#the-pure-seams)).
 
 `new-tab` with no window goes to the stacking order's first window, or opens a window when there is none, and an ID no live window or tab holds is `not-found`, worded as core's `answer_query` words it. A `new-` command whose window or tab cannot open answers `refused`, with the seam's messages.
+
+**A `new-` command of another machine lands after its broker answers.** `carry_out_remote` runs the broker step through `off_main`, `tab_core::find_remote_session` for a `--session` and `tab_core::open_remote_folder` for a `--dir`, since either can wait on `ssh` up to its connect timeout, and `land_remote_command` opens the tab on the main loop and answers. Later queued items may run meanwhile, so such a command can land after an open or a command that arrived behind it, and a named window closed meanwhile answers `refused`.
 
 **A command answers after the commit.** Each one that succeeds calls `commit_tree` before `done`, and `AppStateStore::submit` updates `open_windows` synchronously, so a `list-` or `get-` run after it reports the change, as [§3](../../specs/wolf-command.md#3-commands) asks. A tab's wake would commit the change soon after anyway, so no smoke can tell the explicit commit from its absence; it is the guarantee.
 

@@ -31,7 +31,7 @@ These are a person's checks, each run with [`remote_probe`](../crates/wolf-core/
 
 ## Checks only a person can run
 
-Session-d task 4's checks of a remote session's tree, searches and images, which the stand-in for `ssh` runs on this machine alone. Record each run's results here.
+Session-d task 4's checks of a remote session's tree, searches and images, and task 5's of `wolf --host` (PC4 to PC7), which the stand-in for `ssh` runs on this machine alone and no test drives through a front-end. Record each run's results here.
 
 ### PC1. A Mac as the remote machine
 
@@ -68,3 +68,27 @@ Session-d task 4's checks of a remote session's tree, searches and images, which
 Install `packages.wolf` there with `nix profile install <checkout>#wolf`, or set its `remote-wolf` to the package's store `bin/wolf`. Run PC1's steps 3 to 5 from Wolf on macOS and from `wolf-gnome`.
 
 A remote tab's tree, picker, search panel and preview images are drawn on a display only in PC1 and PC3: no smoke reaches another machine.
+
+### PC4. `wolf --host` over a real `ssh`
+
+Against a machine `<m>` with `wolf` installed, as PC1's step 2 checks:
+
+1. Run `wolf list-sessions --host <m>`, `wolf new-session --host <m> --dir <a relative directory of the remote home>`, `wolf get-session --host <m> --session <that ID>` and `wolf delete-session --host <m> --session <that ID>`. Record each output.
+2. With Wolf open on a tab of `<m>`, run `ssh -O check -S <state>/ssh/<name> <m>` before and after step 1, `<name>` the file under `<state>/ssh/`. Check that both report a running master, so the commands used the app's connection.
+3. Check that `$(wolf list-sessions --host <m> -o json)` returns as soon as `wolf` exits, whatever `ControlPersist` keeps in the background.
+
+### PC5. `wolf --host` on macOS
+
+1. Run `wolf new-window --host <m> --dir <a relative directory>`. Check that a window opens on that directory of `<m>`, its title naming `<m>`.
+2. Run `wolf new-tab --host <m> --session <ID>` for a running session, a saved one and an unknown one. Check that the first two open a tab on the session and the third exits `1` with `not-found`.
+3. Run `wolf --host <m> <dir>` and `wolf --host <m> <file>` with a tab of `<m>` open on an ancestor of the file. Check that the directory lands as Open Remote Folder does and the file opens in that tab.
+4. Run `wolf --wait --host <m> <file>`, close the file's buffer, and check that the command exits `0`.
+
+### PC6. `wolf --host` on GNOME
+
+PC5's steps, with `wolf-gnome`.
+
+### PC7. The refusals of `--session`
+
+1. On macOS, in a build whose bundle has no `bin/wolf`, or after `:cd` out of an empty tab, read that tab's session with `wolf get-tab --tab <its ID>`. Check that `wolf new-tab --session <that session>` exits `1` with `refused` and the message `session <ID> runs inside Wolf, so only the tab it runs in shows it`.
+2. On macOS and on GNOME, check that `printf '{"command":"new-tab","session":"<a fresh UUID>"}\n' | nc -U <state>/wolf.sock` answers `not-found`.
