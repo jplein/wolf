@@ -38,7 +38,9 @@ These messages keep their names and bodies across every protocol version, so any
 
 A client's first message is its hello, and the server answers it with its own version, `PROTOCOL_VERSION`. When the versions match, the server goes on to attach the client. When they differ, it attaches nothing, answers `end` as [the server endpoint](#the-server-endpoint) says and the messages of [an unattached connection](#unattached-connections), and closes the connection on any other message. No server speaks version 0, so a hello of version 0 is answered and attaches nothing.
 
-The answer's `dir` is the session's configured working directory, canonical, `clients` the clients attached when it answered, and `programs` the program each terminal runs in its foreground other than its shell. A program is named by the basename of the path its terminal's foreground process group leader was executed by, which Linux cuts to 15 bytes, else by the terminal's own program when that cannot be read. `session::identify` sends a hello of version 0 and returns the answer; `session::end_session` sends a hello and `end`, reads past every other message, and returns `ended`.
+The answer's `dir` is the session's configured working directory, canonical, `clients` the clients attached when it answered, and `programs` the program each terminal runs in its foreground other than its shell. A program is named by the basename of the path its terminal's foreground process group leader was executed by, which Linux cuts to 15 bytes, else by the terminal's own program when that cannot be read.
+
+`session::identify` sends a hello of version 0 and returns the answer. `session::end_session` sends the same hello and `end`, reads past every other message, and returns `ended`, so it attaches nothing and claims no [driver](#the-driver).
 
 A server answers a refused `end` to its sender alone. When the session ends, by `end`, `kill` or a quit in its Neovim ([Ending from Neovim](#ending-from-neovim)), it sends `ended` to every attached client before it closes the connections, so a client tells a session that ended from a connection that dropped.
 
@@ -53,7 +55,7 @@ A server answers a refused `end` to its sender alone. When the session ends, by 
 | Requests                    | client to server | `request`, answered by `reply`            | A reply each, with the neutral fallback on timeout                          |
 | Searches                    | server to client | `file_search`, `search`                   | What each search the client started holds past what was last sent, in order |
 
-The server also sends `commands`, the commands its core queues, to the driver alone ([The driver](#the-driver)), `wait_ended`, the end of a wait a client handed it, and `driver`. A client also sends `drive` and `end_search`.
+The server also sends `commands`, the commands its core queues, to the driver alone ([The driver](#the-driver)), `wait_ended`, the end of a wait a client handed it, `driver`, and `digest` ([Divergence](#divergence)). A client also sends `drive`, `end_search` and `resync`.
 
 ### Editor events
 
@@ -61,7 +63,13 @@ At attach the server sends `attach`: its fold's state and its published snapshot
 
 A change made to the published snapshot outside the fold, a toast dismissal, a respawn reset or a pushed preview body, is sent as `published` under the lock that makes it, so the stream holds the published snapshot's changes in the order they were made. The client folds each record with the same pure fold and publishes with the same code, so its replica's fold state and published snapshot are the server's, `generation` aside.
 
-Editor events cannot be skipped. When the records and published changes queued for a client pass the server's backlog bound, `ServerOptions::backlog`, it drops them and sends a `resync`, `attach`'s body taken anew, ahead of everything else still queued for that client but the answer to its hello and its `attach`, which a resync never precedes. The attach and the resync are one procedure.
+Editor events cannot be skipped. When the records and published changes queued for a client pass the server's backlog bound, `ServerOptions::backlog`, it drops them and sends a `resync`, `attach`'s body taken anew, ahead of everything else still queued for that client but the answer to its hello and its `attach`, which a resync never precedes. The attach and the resync are one procedure. A client that sends `resync` is sent one the same way, and no other client is.
+
+### Divergence
+
+A server sends each attached client `digest` every `ServerOptions::digest`, which is `DIGEST_INTERVAL` by default in a build with debug assertions and unset otherwise. Its body is the 64-bit `FNV-1a` hash of the JSON of the fold state, then of the published snapshot, each without `generation` and with its map keys in order. It is queued under the fold lock and the published snapshot's read guard, as an editor record is, so it follows every record and published change the two hold.
+
+A client hashes its replica's fold state and published snapshot the same way when it takes a `digest`. When the two hashes differ it logs both, counts the divergence in `SessionClient::divergences` and sends `resync`, and it checks no `digest` until a resync arrives.
 
 ### Terminal frames
 
@@ -74,6 +82,8 @@ The pane layout, the liveness and restart generation, the drawer's terminal, the
 ### Operations
 
 An `op` is one call of a `CoreApi` method that returns nothing and blocks on nothing: input, focus and resizes, the navigation-history moves, the terminal input, focus, size and visibility calls, the preview scroll and a held view, and the starts of the file and content searches, which return a handle at once ([Searches](#searches)). The server applies operations in the order they arrive, behind every earlier operation and request of the same client.
+
+A terminal's mouse and scroll operations carry the cell size, in pixels, that the client last gave that terminal through `resize_terminal`, or zero when it gave none. The server's core reads the pointer's position at that cell size, so the event lands on the cell its sender showed under the pointer, whichever client sized the terminal last.
 
 ### Requests
 
@@ -89,7 +99,11 @@ Each update carries the entries or matches past those last sent, with `complete`
 
 ### The driver
 
-The driver is the attached client that attached or sent `drive` last, and when it detaches, the remaining client that did either last becomes the driver. The server sends `driver` with `true` to a client that becomes the driver and with `false` to one that stops being it, and a client reads itself the driver until told otherwise. Each front-end veils the tab of a client that is not the driver, with a button that sends `drive`.
+The driver is the attached client that last attached, sent `drive` or sent input, and when it detaches, the remaining client that did one of these last becomes the driver. Input is a key, text, a paste, or a mouse or scroll event, for Neovim or a terminal. The server makes the sender of input the driver before it applies the input, so a command it raises, such as the file picker's, reaches the client that typed it. An `end` claims nothing, and neither does a connection whose hello attached nothing.
+
+The server sends `driver` with `true` to a client that becomes the driver and with `false` to one that stops being it, and a client reads itself the driver until told otherwise. The session takes its sizes and appearance from the driver: the server drops those another client sends, by `resize`, `resize_grid`, `resize_terminal`, `set_background` or the matching `send_input` event. A client keeps the last of each its front-end gave it, sends each while it drives, and sends them again as it becomes the driver, those of closed grids and ended terminals aside, before it reads itself the driver.
+
+Each front-end veils the tab of a client that is not the driver, with a button that sends `drive`.
 
 ## The client
 

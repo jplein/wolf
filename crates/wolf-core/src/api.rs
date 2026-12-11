@@ -1848,14 +1848,36 @@ impl WolfCore {
     /// A mouse event over session `id`'s pane: reported to a program that tracks the mouse,
     /// unless Shift is held; otherwise a left drag selects and a press clears it.
     pub fn terminal_mouse(&self, id: TerminalId, event: TerminalMouseEvent) {
-        self.terminals.mouse(id, event);
+        self.terminals.mouse(id, event, (0, 0));
+    }
+
+    /// [`terminal_mouse`](Self::terminal_mouse) of a position at cells of `cell_px` pixels,
+    /// which the session reads at its own cell size; a zero size reads that axis as it is.
+    pub(crate) fn terminal_mouse_scaled(
+        &self,
+        id: TerminalId,
+        event: TerminalMouseEvent,
+        cell_px: (u32, u32),
+    ) {
+        self.terminals.mouse(id, event, cell_px);
     }
 
     /// A wheel scroll over session `id`'s pane: reported to a tracking program, arrow keys on
     /// the alternate screen with mode 1007, else a scroll through the scrollback that the
     /// next key, text or paste snaps back.
     pub fn terminal_scroll(&self, id: TerminalId, event: TerminalScrollEvent) {
-        self.terminals.scroll(id, event);
+        self.terminals.scroll(id, event, (0, 0));
+    }
+
+    /// [`terminal_scroll`](Self::terminal_scroll) of a position at cells of `cell_px` pixels,
+    /// which the session reads at its own cell size; a zero size reads that axis as it is.
+    pub(crate) fn terminal_scroll_scaled(
+        &self,
+        id: TerminalId,
+        event: TerminalScrollEvent,
+        cell_px: (u32, u32),
+    ) {
+        self.terminals.scroll(id, event, cell_px);
     }
 
     /// Reports session `id`'s pane gaining or losing focus, or the window's activation. A

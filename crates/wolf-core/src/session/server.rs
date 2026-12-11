@@ -13,8 +13,9 @@
 //! thread writes it, so no SQLite commit runs on the server's thread. A panic while the server's
 //! thread handles an event is caught and logged ([`guarded`]), and the server goes on.
 //!
-//! The core's commands go to the driver alone, the attached client that attached or sent `drive`
-//! last (`specs/sessions.md#the-driver`). When the session ends, every attached client is sent
+//! The core's commands go to the driver alone, the attached client that last attached, sent `drive`
+//! or sent input, and the session's sizes and appearance come from it alone
+//! (`specs/sessions.md#the-driver`). When the session ends, every attached client is sent
 //! `ended`, and a refused `end` answers its sender alone.
 //!
 //! A connection whose hello names another protocol version attaches nothing, and is answered
@@ -27,7 +28,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -42,8 +43,9 @@ use crate::redraw::{catch_up, RedrawFold};
 use crate::render::{SharedSnapshot, Snapshot};
 use crate::search::SearchOptions;
 use crate::session::protocol::{
-    asset_value, editor_message, Attach, Call, ClientInfo, ClientMessage, EditorRecord, EndReply,
-    FrameDelta, HelloReply, Published, RecordedEvent, ServerMessage, SessionState,
+    asset_value, digest, editor_message, Attach, Call, ClientInfo, ClientMessage, DriverRole,
+    EditorRecord, EndReply, FrameDelta, HelloReply, Published, RecordedEvent, ServerMessage,
+    SessionState,
 };
 use crate::session::registry;
 use crate::session::searches::ServedSearch;
@@ -279,6 +281,23 @@ impl Shared {
             state: self.state.lock().clone(),
         }
     }
+
+    /// Queues a `digest` of the fold state and the published snapshot for every attached client,
+    /// under the fold lock and the read guard, as an editor record is queued, so it hashes the
+    /// point of the stream it takes. It brings the fold up to date with nothing.
+    fn send_digest(&self) {
+        if !self.tap.attached() {
+            return;
+        }
+        let fold = self.fold.blocking_lock();
+        let published = self.snapshot.read();
+        match encode(&ServerMessage::Digest(digest(fold.state(), &published))) {
+            Ok(bytes) => self.tap.queue(&Arc::new(bytes)),
+            Err(e) => tracing::warn!("a digest did not encode: {e}"),
+        }
+        drop(published);
+        drop(fold);
+    }
 }
 
 /// The registry of attached clients' outboxes, which every editor record and published change
@@ -375,8 +394,8 @@ struct OutboxState {
     items: VecDeque<Item>,
     /// The bytes of the editor records and published changes in `items`.
     stream_bytes: usize,
-    /// The client passed the backlog: its records were dropped and no new one is queued until a
-    /// resync.
+    /// The client passed the backlog or asked a resync: its records were dropped and no new one
+    /// is queued until a resync.
     marked: bool,
     /// A terminal frame may be newer than the one the client was sent.
     frames_changed: bool,
@@ -488,6 +507,19 @@ impl Outbox {
         self.state.lock().closed
     }
 
+    /// Drops every record queued and marks the client, as passing the backlog does, so its
+    /// writer sends a resync next: for a client that asked one.
+    fn mark(&self) {
+        let mut state = self.state.lock();
+        if state.closed {
+            return;
+        }
+        state.items.retain(|item| !matches!(item, Item::Stream(_)));
+        state.stream_bytes = 0;
+        state.marked = true;
+        self.ready.notify_one();
+    }
+
     /// Clears the mark and drops any record queued, for a resync taken now.
     fn resynced(&self) {
         let mut state = self.state.lock();
@@ -571,6 +603,7 @@ fn serve(
         .as_deref()
         .and_then(|state| SaveWriter::start(SessionStore::open(state), opts.session, dir.clone()));
     restore_saved(&core, saver.as_ref());
+    let digest_every = opts.digest;
     let tap = Arc::new(Tap::new());
     let snapshot = core.snapshot_handle();
     snapshot.set_tap(tap.clone());
@@ -605,7 +638,19 @@ fn serve(
     if ready.send(Ok(shared)).is_err() {
         return;
     }
-    while let Ok(event) = rx.recv() {
+    let mut digest_due = digest_every.map(|every| Instant::now() + every);
+    while let Some(event) = next_event(&rx, digest_due) {
+        if let (Some(every), Some(due)) = (digest_every, digest_due) {
+            if Instant::now() >= due {
+                if server.core.is_some() {
+                    guarded("a digest", || server.shared.send_digest());
+                }
+                digest_due = Some(Instant::now() + every);
+            }
+        }
+        let Some(event) = event else {
+            continue;
+        };
         let go_on = guarded("a session event", || server.handle(event)).unwrap_or(true);
         if server.core.is_some() {
             guarded("the session state", || server.send_state());
@@ -616,6 +661,19 @@ fn serve(
     }
     server.close_all();
     server.join_writers();
+}
+
+/// The server thread's next event, waiting no later than `due` when it is given: `Some(None)`
+/// once `due` has passed, and `None` once every sender has gone.
+fn next_event(rx: &Receiver<ServerEvent>, due: Option<Instant>) -> Option<Option<ServerEvent>> {
+    let Some(due) = due else {
+        return rx.recv().ok().map(Some);
+    };
+    match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+        Ok(event) => Some(Some(event)),
+        Err(RecvTimeoutError::Timeout) => Some(None),
+        Err(RecvTimeoutError::Disconnected) => None,
+    }
 }
 
 /// Runs `f`, and catches and logs a panic in it as the handling of `what`. `None` when it
@@ -690,7 +748,7 @@ enum ConnState {
         outbox: Arc<Outbox>,
         /// The client, as its hello named it.
         info: ClientInfo,
-        /// The number of its last claim of the driver, by attaching or by `drive`.
+        /// The number of its last claim of the driver, by attaching, by `drive` or by input.
         claim: u64,
         /// The searches it started, by its ID for each.
         searches: HashMap<u64, Arc<ServedSearch>>,
@@ -845,6 +903,20 @@ impl Server {
         }
         self.send_to(id, &ServerMessage::Driver(true));
         true
+    }
+
+    /// Whether to apply `call` from connection `id`: from a connection that is not the driver,
+    /// input first makes it the driver, and a size or the appearance is dropped
+    /// (`specs/sessions.md#the-driver`).
+    fn admit(&mut self, id: u64, call: &Call) -> bool {
+        if self.driver == Some(id) {
+            return true;
+        }
+        match call.driver_role() {
+            DriverRole::Input => self.claim(id),
+            DriverRole::DriverOnly => false,
+            DriverRole::Other => true,
+        }
     }
 
     /// When connection `id`, gone, was the driver, makes the remaining attached connection that
@@ -1005,12 +1077,23 @@ impl Server {
                 if matches!(call, Call::Kill) {
                     return self.kill();
                 }
+                if !self.admit(id, &call) {
+                    return true;
+                }
                 if let Some(Err(e)) = guarded("an operation", || self.call(id, call)) {
                     tracing::warn!("a session operation failed: {e}");
                 }
                 true
             }
             (ClientMessage::Drive, Stage::Attached) => self.claim(id),
+            (ClientMessage::Resync, Stage::Attached) => {
+                if let Some(ConnState::Attached { outbox, .. }) =
+                    self.conns.get(&id).map(|conn| &conn.state)
+                {
+                    outbox.mark();
+                }
+                true
+            }
             (ClientMessage::EndSearch { search }, Stage::Attached) => {
                 if let Some(ConnState::Attached { searches, .. }) =
                     self.conns.get_mut(&id).map(|conn| &mut conn.state)
@@ -1029,6 +1112,16 @@ impl Server {
                         },
                     );
                     return self.kill();
+                }
+                if !self.admit(id, &call) {
+                    self.reply_to(
+                        id,
+                        &ServerMessage::Reply {
+                            id: request,
+                            value: Value::Nil,
+                        },
+                    );
+                    return true;
                 }
                 let value = guarded("a request", || self.call(id, call))
                     .unwrap_or(Ok(Value::Nil))
@@ -1431,8 +1524,18 @@ impl Server {
             Call::TerminalKey { id, key } => core.terminal_key(id, key),
             Call::TerminalText { id, text } => core.terminal_text(id, &text),
             Call::TerminalPaste { id, text } => core.terminal_paste(id, &text),
-            Call::TerminalMouse { id, event } => core.terminal_mouse(id, event),
-            Call::TerminalScroll { id, event } => core.terminal_scroll(id, event),
+            Call::TerminalMouse {
+                id,
+                event,
+                cell_w_px,
+                cell_h_px,
+            } => core.terminal_mouse_scaled(id, event, (cell_w_px, cell_h_px)),
+            Call::TerminalScroll {
+                id,
+                event,
+                cell_w_px,
+                cell_h_px,
+            } => core.terminal_scroll_scaled(id, event, (cell_w_px, cell_h_px)),
             Call::TerminalFocus { id, gained } => core.terminal_focus(id, gained),
             Call::SetTerminalShown { id, shown } => core.set_terminal_shown(id, shown),
             Call::ResizeTerminal {

@@ -32,7 +32,7 @@ use crate::terminal::{
 };
 
 /// The protocol version this build speaks, which a hello carries.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +96,8 @@ pub struct EndReply {
 ///
 /// A wait is the client's own id for it, which the server's `wait_ended` names, and a search is
 /// the client's own id for it, which the server's `file_search` and `search` name in place of the
-/// method's wake.
+/// method's wake. A terminal's mouse and scroll calls also carry the cell size, in pixels, the
+/// client holds for that terminal, `0` when it holds none (`specs/sessions.md#operations`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Call {
     SendInput {
@@ -183,10 +184,14 @@ pub enum Call {
     TerminalMouse {
         id: TerminalId,
         event: TerminalMouseEvent,
+        cell_w_px: u32,
+        cell_h_px: u32,
     },
     TerminalScroll {
         id: TerminalId,
         event: TerminalScrollEvent,
+        cell_w_px: u32,
+        cell_h_px: u32,
     },
     TerminalFocus {
         id: TerminalId,
@@ -309,6 +314,143 @@ pub enum Call {
     },
 }
 
+/// How the server takes a [`Call`] from an attached client that is not the driver
+/// (`specs/sessions.md#the-driver`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DriverRole {
+    /// Input: the client becomes the driver before the call applies.
+    Input,
+    /// A size or the appearance: dropped.
+    DriverOnly,
+    /// Anything else: applied, claiming nothing.
+    Other,
+}
+
+impl Call {
+    /// The call's [`DriverRole`]. The match is exhaustive, so a new variant does not compile
+    /// until it is classed.
+    pub(crate) fn driver_role(&self) -> DriverRole {
+        match self {
+            Self::SendInput { event } | Self::SendInputPinned { event, .. } => input_role(event),
+            Self::Paste { .. } => DriverRole::Input,
+            Self::SendMouse { .. } => DriverRole::Input,
+            Self::SendScroll { .. } => DriverRole::Input,
+            Self::TerminalKey { .. } => DriverRole::Input,
+            Self::TerminalText { .. } => DriverRole::Input,
+            Self::TerminalPaste { .. } => DriverRole::Input,
+            Self::TerminalMouse { .. } => DriverRole::Input,
+            Self::TerminalScroll { .. } => DriverRole::Input,
+            Self::Resize { .. } => DriverRole::DriverOnly,
+            Self::ResizeGrid { .. } => DriverRole::DriverOnly,
+            Self::ResizeTerminal { .. } => DriverRole::DriverOnly,
+            Self::SetBackground { .. } => DriverRole::DriverOnly,
+            Self::WaitOn { .. }
+            | Self::EchoError { .. }
+            | Self::OpenAt { .. }
+            | Self::HistoryBack { .. }
+            | Self::HistoryForward { .. }
+            | Self::HistoryJump { .. }
+            | Self::SwitchBuffer { .. }
+            | Self::SplitPane { .. }
+            | Self::ToggleFullWidth
+            | Self::FocusWin { .. }
+            | Self::SetWindowCursor { .. }
+            | Self::SetUiFocus { .. }
+            | Self::NewTerminal
+            | Self::TerminalFocus { .. }
+            | Self::SetTerminalShown { .. }
+            | Self::CloseTerminal { .. }
+            | Self::SetPreviewScroll { .. }
+            | Self::HoldView { .. }
+            | Self::CopyVisualSelection
+            | Self::Ignorecase
+            | Self::ListBuffers
+            | Self::OpenPreview
+            | Self::RequestCloseTab
+            | Self::RequestUnsaved
+            | Self::ShowUnsaved
+            | Self::EditSource
+            | Self::PreviewFile { .. }
+            | Self::PreviewBuffer { .. }
+            | Self::PreviewInOther { .. }
+            | Self::EditInOther { .. }
+            | Self::OpenSplitLeft { .. }
+            | Self::RebuildLayout { .. }
+            | Self::ToggleTerminal
+            | Self::OpenTerminal { .. }
+            | Self::BindTerminal { .. }
+            | Self::QueueBindTerminal { .. }
+            | Self::ShowTerminal { .. }
+            | Self::TerminalList
+            | Self::TerminalCwd { .. }
+            | Self::TerminalSelectionText { .. }
+            | Self::MayAutoRestart
+            | Self::RestartNvim
+            | Self::PaneOp { .. }
+            | Self::RestorePanes { .. }
+            | Self::PlaceFile { .. }
+            | Self::OtherPaneWindow { .. }
+            | Self::SaveTabTo { .. }
+            | Self::SeedTab { .. }
+            | Self::SetHasFolder { .. }
+            | Self::SetSidebar { .. }
+            | Self::CaptureViews
+            | Self::Kill
+            | Self::StartFileSearch { .. }
+            | Self::StartSearch { .. }
+            | Self::MruRecent
+            | Self::PreviewAsset { .. } => DriverRole::Other,
+        }
+    }
+}
+
+/// The [`DriverRole`] of a `send_input` of `event`: typing is input, a resize and the
+/// appearance are the driver's.
+fn input_role(event: &InputEvent) -> DriverRole {
+    if event.is_typing() {
+        return DriverRole::Input;
+    }
+    match event {
+        InputEvent::Resize { .. }
+        | InputEvent::ResizeGrid { .. }
+        | InputEvent::SetBackground { .. } => DriverRole::DriverOnly,
+        _ => DriverRole::Other,
+    }
+}
+
+/// The offset basis of the 64-bit `FNV-1a` hash [`digest`] takes.
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// The prime of the 64-bit `FNV-1a` hash [`digest`] takes.
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// The hash a `digest` carries (`specs/sessions.md#divergence`): the 64-bit `FNV-1a` hash of the
+/// JSON of `fold`, then of `published`, each without `generation`, as one running hash.
+pub(crate) fn digest(fold: &Snapshot, published: &Snapshot) -> u64 {
+    [fold, published]
+        .into_iter()
+        .flat_map(digest_bytes)
+        .fold(FNV_OFFSET, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+        })
+}
+
+/// The JSON [`digest`] hashes of `snapshot`, its map keys in order; empty, logged, when it does
+/// not serialize.
+fn digest_bytes(snapshot: &Snapshot) -> Vec<u8> {
+    let mut value = match serde_json::to_value(snapshot) {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::warn!("a snapshot did not serialize for a digest: {e}");
+            return Vec::new();
+        }
+    };
+    if let serde_json::Value::Object(map) = &mut value {
+        map.remove("generation");
+    }
+    serde_json::to_vec(&value).unwrap_or_default()
+}
+
 /// A message a client sends.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClientMessage {
@@ -343,6 +485,9 @@ pub enum ClientMessage {
         /// The client's id for the search.
         search: u64,
     },
+    /// `resync`: asks a `resync` for this client alone, as one that disagrees with a `digest`
+    /// does.
+    Resync,
 }
 
 /// The body of `open`.
@@ -396,6 +541,7 @@ impl ClientMessage {
             Self::EndSearch { search } => {
                 ("end_search", to_value(&EndSearchBody { search: *search })?)
             }
+            Self::Resync => ("resync", Value::Nil),
         };
         Ok(message(name, body))
     }
@@ -426,6 +572,7 @@ impl ClientMessage {
                 let EndSearchBody { search } = from_value(body)?;
                 Self::EndSearch { search }
             }
+            "resync" => Self::Resync,
             other => return Err(unknown(other)),
         })
     }
@@ -617,6 +764,9 @@ pub enum ServerMessage {
     Commands(Vec<Command>),
     /// `driver`: whether the client is the session's driver.
     Driver(bool),
+    /// `digest`: the hash [`digest`] gives of the server's fold state and published snapshot,
+    /// at this point of the stream (`specs/sessions.md#divergence`).
+    Digest(u64),
     /// `reply`: the answer to the request `id`.
     Reply {
         /// The request's id.
@@ -677,6 +827,7 @@ impl ServerMessage {
             Self::FrameGone(id) => ("frame_gone", to_value(id)?),
             Self::Commands(commands) => ("commands", to_value(commands)?),
             Self::Driver(driver) => ("driver", Value::from(*driver)),
+            Self::Digest(digest) => ("digest", Value::from(*digest)),
             Self::Reply { id, value } => (
                 "reply",
                 Value::Map(vec![
@@ -721,6 +872,7 @@ impl ServerMessage {
             "frame_gone" => Self::FrameGone(from_value(body)?),
             "commands" => Self::Commands(from_value(body)?),
             "driver" => Self::Driver(from_value(body)?),
+            "digest" => Self::Digest(from_value(body)?),
             "reply" => {
                 let mut entries = into_map(body)?;
                 let id = take(&mut entries, "id")

@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use crate::api::SnapshotReadGuard;
 use crate::redraw::{redraw_events, Event, PublishFields, RedrawFold};
 use crate::render::{reset_snapshot, SharedSnapshot, Snapshot, ToastDismissal};
-use crate::session::protocol::{Attach, EditorRecord, Published, RecordedEvent, ServerMessage};
+use crate::session::protocol::{
+    digest, Attach, EditorRecord, Published, RecordedEvent, ServerMessage,
+};
 
 /// A session client's replica of its server's fold and published snapshot.
 ///
@@ -81,6 +83,20 @@ impl Replica {
     #[must_use]
     pub fn live_cwd(&self) -> Option<PathBuf> {
         self.cwd.clone()
+    }
+
+    /// The hash of the fold state and the published snapshot a `digest` carries
+    /// (`specs/sessions.md#divergence`).
+    pub(crate) fn digest(&self) -> u64 {
+        digest(self.fold.state(), &self.published.read())
+    }
+
+    /// Makes the fold disagree with its server's until the next resync, a test's seam: rebuilds
+    /// it from its state with `seq` one higher, which each flush advances from itself.
+    pub(crate) fn diverge(&mut self) {
+        let mut state = self.fold.state().clone();
+        state.seq = state.seq.wrapping_add(1);
+        self.fold = RedrawFold::from_state(state, self.cols, self.rows);
     }
 
     /// Starts over from `attach`, keeping the published snapshot's handle and its `generation`.

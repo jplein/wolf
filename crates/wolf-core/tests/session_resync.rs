@@ -11,16 +11,23 @@
 //!
 //! A second case attaches clients one after another while records pass the bound, and checks that
 //! each reads the answer to its hello and its `attach` first.
+//!
+//! The digest cases run a server that sends a digest every [`DIGEST`], with two `SessionClient`s
+//! and a raw connection on it. One client's replica is made to disagree with the server through
+//! `SessionClient::diverge`: that client counts the divergence and is resynchronized, and no
+//! other connection is. A session edited through both clients counts no divergence.
 
 mod common;
 
+use std::time::Duration;
+
 use common::{
-    config, ex_command, poll_states_match, poll_until, serve, RawConnection, DEFAULT_COLS,
-    DEFAULT_ROWS, FLUSH_TIMEOUT,
+    config, ex_command, insert_text, poll_states_match, poll_until, serve, settle_for,
+    wake_channel, FlushWaiter, RawConnection, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
 };
 use wolf_core::session::protocol::ServerMessage;
 use wolf_core::session::Replica;
-use wolf_core::{CoreApi, ServerOptions, Snapshot};
+use wolf_core::{ClientOptions, CoreApi, ServerOptions, SessionClient, SessionServer, Snapshot};
 
 /// The server's backlog bound, in bytes.
 const BACKLOG: usize = 64 * 1024;
@@ -121,5 +128,169 @@ fn a_resync_never_goes_ahead_of_a_new_clients_hello() {
             RawConnection::attach(&served.server, &format!("attach {attempt}"));
         drop(raw);
     }
+    served.end();
+}
+
+/// The interval at which the digest cases' server sends a digest.
+const DIGEST: Duration = Duration::from_millis(100);
+
+/// How long a digest case watches for something that must not arrive, after what it waits for
+/// arrived.
+const ABSENCE_SETTLE: Duration = Duration::from_millis(1000);
+
+/// The digests the raw connection counts in DG2 once the clients match the server, so each
+/// client has checked several taken at rest.
+const DIGESTS_AT_REST: usize = 5;
+
+/// A server whose digest interval is [`DIGEST`], with a client on its first connection.
+fn serve_digesting() -> common::Served {
+    serve(
+        config(DEFAULT_COLS, DEFAULT_ROWS),
+        ServerOptions {
+            digest: Some(DIGEST),
+            ..ServerOptions::default()
+        },
+    )
+}
+
+/// A client of `server`, with its own waiter, once its replica holds the first flush.
+fn client_of(server: &SessionServer) -> (SessionClient, FlushWaiter) {
+    let (wake, waiter) = wake_channel();
+    let stream = server.connect().expect("SessionServer::connect failed");
+    let client = SessionClient::connect(stream, wake, ClientOptions::default())
+        .unwrap_or_else(|e| panic!("another SessionClient::connect failed: {e:?}"));
+    waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
+    (client, waiter)
+}
+
+/// How many of `messages` are `resync`s.
+fn resyncs(messages: &[ServerMessage]) -> usize {
+    messages
+        .iter()
+        .filter(|m| matches!(m, ServerMessage::Resync(_)))
+        .count()
+}
+
+/// DG1. A client whose replica disagrees with its server counts the divergence and asks a resync,
+/// which brings its replica back to the server's states; no other connection is resynchronized,
+/// and no other client counts a divergence.
+#[test]
+fn a_diverged_client_resyncs_itself_alone() {
+    let served = serve_digesting();
+    let (b, b_waiter) = client_of(&served.server);
+    let (raw, _hello, _attach) = RawConnection::attach(&served.server, "bystander");
+    let bystander = raw.into_reader();
+
+    b.diverge();
+    poll_until(
+        &b_waiter,
+        &format!("B, made to diverge, to count a divergence from a digest sent every {DIGEST:?}"),
+        || b.divergences(),
+        |count| *count >= 1,
+    );
+    poll_states_match(
+        &b_waiter,
+        &served.server,
+        "B's replica, which counted its divergence, to reach the server's states again",
+        || b.replica_states(),
+        |_| true,
+    );
+
+    settle_for(&served.waiter, ABSENCE_SETTLE);
+    let seen = bystander.drain();
+    assert_eq!(
+        resyncs(&seen),
+        0,
+        "the raw connection, which never fell behind, must be sent no resync when B asks one: \
+         the left is the resyncs among the {} messages it read from its attach on",
+        seen.len()
+    );
+    assert_eq!(
+        served.client.divergences(),
+        0,
+        "A, whose replica was never made to diverge, must count no divergence"
+    );
+
+    drop(bystander);
+    drop(b);
+    drop(b_waiter);
+    served.end();
+}
+
+/// DG2. A session edited through two clients, typing in both, a split opened and closed and the
+/// background set light, counts no divergence in either client across the digests sent once both
+/// match the server.
+#[test]
+fn a_healthy_session_shows_no_divergence() {
+    let served = serve_digesting();
+    let (b, b_waiter) = client_of(&served.server);
+    let (raw, _hello, _attach) = RawConnection::attach(&served.server, "digest counter");
+    let counter = raw.into_reader();
+    let a = &served.client;
+
+    insert_text(a, &served.waiter, "alphaedit ");
+    insert_text(&b, &b_waiter, "betaedit ");
+    let windows = b.read_snapshot().win_buffers.len();
+    ex_command(&b, "vsplit");
+    poll_until(
+        &b_waiter,
+        "the :vsplit's second window, as the count of windows with a buffer",
+        || b.read_snapshot().win_buffers.len(),
+        |count| *count == windows + 1,
+    );
+    ex_command(&b, "close");
+    poll_until(
+        &b_waiter,
+        "the :close of the split, as the count of windows with a buffer",
+        || b.read_snapshot().win_buffers.len(),
+        |count| *count == windows,
+    );
+    let dark = b.read_snapshot().highlights.defaults;
+    b.set_background(false);
+
+    let edited = |s: &Snapshot| {
+        let row = s.active_grid().row_text(0);
+        row.contains("alphaedit") && row.contains("betaedit") && s.highlights.defaults != dark
+    };
+    poll_states_match(
+        &served.waiter,
+        &served.server,
+        "A's replica to match the server's states after the edits",
+        || a.replica_states(),
+        edited,
+    );
+    poll_states_match(
+        &b_waiter,
+        &served.server,
+        "B's replica to match the server's states after the edits",
+        || b.replica_states(),
+        edited,
+    );
+
+    let _ = counter.drain();
+    let mut digests = 0usize;
+    poll_until(
+        &served.waiter,
+        &format!("the raw connection to count {DIGESTS_AT_REST} digests sent at rest"),
+        || {
+            digests += counter
+                .drain()
+                .iter()
+                .filter(|m| matches!(m, ServerMessage::Digest(_)))
+                .count();
+            digests
+        },
+        |count| *count >= DIGESTS_AT_REST,
+    );
+    assert_eq!(
+        (a.divergences(), b.divergences()),
+        (0, 0),
+        "neither client of a session edited only through its clients may count a divergence, \
+         as (A, B), after {digests} digests sent at rest"
+    );
+
+    drop(counter);
+    drop(b);
+    drop(b_waiter);
     served.end();
 }

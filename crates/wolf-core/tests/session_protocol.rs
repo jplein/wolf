@@ -253,6 +253,8 @@ fn every_call() -> Vec<Call> {
                 ctrl: true,
                 alt: false,
             },
+            cell_w_px: u32::MAX,
+            cell_h_px: 0,
         },
         Call::TerminalScroll {
             id,
@@ -265,6 +267,8 @@ fn every_call() -> Vec<Call> {
                 ctrl: false,
                 alt: true,
             },
+            cell_w_px: 0,
+            cell_h_px: u32::MAX,
         },
         Call::TerminalFocus { id, gained: true },
         Call::SetTerminalShown { id, shown: false },
@@ -832,6 +836,7 @@ fn every_client_message_round_trips() {
             call: Call::HistoryBack { win: i64::MIN },
         },
         ClientMessage::EndSearch { search: u64::MAX },
+        ClientMessage::Resync,
     ];
     messages.extend(calls.into_iter().map(ClientMessage::Op));
 
@@ -929,6 +934,7 @@ fn every_server_message_round_trips() {
         ServerMessage::Commands(vec![Command::CloseTab, Command::NewWindow]),
         ServerMessage::Driver(true),
         ServerMessage::Driver(false),
+        ServerMessage::Digest(u64::MAX),
         ServerMessage::Reply {
             id: u64::MAX,
             value: Value::Nil,
@@ -1219,7 +1225,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 5,
+        PROTOCOL_VERSION, 6,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

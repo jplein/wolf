@@ -323,10 +323,13 @@ impl Session {
     }
 
     /// Reports a mouse event to a tracking program unless Shift is held; otherwise a
-    /// left-button drag selects and a press clears the selection.
-    pub(super) fn mouse(&self, event: TerminalMouseEvent) {
+    /// left-button drag selects and a press clears the selection. The event's position is at
+    /// cells of `cell_px` pixels, read at the session's own cell size.
+    pub(super) fn mouse(&self, event: TerminalMouseEvent, cell_px: (u32, u32)) {
         let bytes = {
             let mut state = self.state.lock();
+            let (x, y) = rescale((event.x, event.y), cell_px, state.cell_px);
+            let event = TerminalMouseEvent { x, y, ..event };
             if state.vt.mouse_tracking() && !event.shift {
                 let input = MouseInput {
                     action: match event.kind {
@@ -357,8 +360,9 @@ impl Session {
     }
 
     /// Wheel lines: reported to a tracking program, arrows on the alternate screen with mode
-    /// 1007, else a scroll through the scrollback.
-    pub(super) fn scroll(&self, event: TerminalScrollEvent) {
+    /// 1007, else a scroll through the scrollback. The event's position is at cells of
+    /// `cell_px` pixels, as [`mouse`](Self::mouse)'s is.
+    pub(super) fn scroll(&self, event: TerminalScrollEvent, cell_px: (u32, u32)) {
         let (wheel, arrow, delta) = match event.direction {
             ScrollDirection::Up => (wolf_vt::MouseButton::WheelUp, Key::Up, -1),
             ScrollDirection::Down => (wolf_vt::MouseButton::WheelDown, Key::Down, 1),
@@ -368,12 +372,13 @@ impl Session {
             let mut state = self.state.lock();
             let mut bytes = Vec::new();
             if state.vt.mouse_tracking() {
+                let at = rescale((event.x, event.y), cell_px, state.cell_px);
                 let input = MouseInput {
                     action: MouseAction::Press,
                     button: Some(wheel),
                     mods: mods(event.shift, event.ctrl, event.alt),
-                    x: event.x,
-                    y: event.y,
+                    x: at.0,
+                    y: at.1,
                 };
                 for _ in 0..event.lines {
                     bytes.extend(state.vt.encode_mouse(&input));
@@ -1123,6 +1128,19 @@ fn mods(shift: bool, ctrl: bool, alt: bool) -> Mods {
         alt,
         super_key: false,
     }
+}
+
+/// The pixel position `at`, given at cells of `from` pixels, at cells of `to` pixels; an axis
+/// whose either size is zero keeps its coordinate.
+fn rescale(at: (f32, f32), from: (u32, u32), to: (u32, u32)) -> (f32, f32) {
+    let along = |px: f32, from: u32, to: u32| {
+        if from == 0 || to == 0 {
+            px
+        } else {
+            px * to as f32 / from as f32
+        }
+    };
+    (along(at.0, from.0, to.0), along(at.1, from.1, to.1))
 }
 
 fn vt_rgb(colour: Rgb) -> wolf_vt::Rgb {

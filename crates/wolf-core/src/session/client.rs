@@ -6,8 +6,14 @@
 //! the wake. Everything a front-end reads comes from what it applied; a blocking query is a
 //! request the server runs on its core. A search is mirrored from the updates its server streams
 //! ([`searches`](crate::session::searches)).
+//!
+//! The reader thread also writes: the sizes and appearance the client holds as it becomes the
+//! driver, and a `resync` when a `digest` disagrees with its replica
+//! (`specs/sessions.md#the-driver`, `specs/sessions.md#divergence`). The held sizes' lock is taken
+//! before the stream's, and before the replica's and the session state's while a switch reads
+//! which grids and terminals remain; no path takes it under any of those.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -129,6 +135,15 @@ struct ClientShared {
     end_answered: Condvar,
     /// Whether the client is the session's driver, as the server last said.
     driver: AtomicBool,
+    /// The connection, for the reader thread's writes.
+    stream: Arc<Mutex<UnixStream>>,
+    /// The last of each size and the appearance the front-end gave, which the client sends as it
+    /// becomes the driver.
+    sizes: Mutex<Sizes>,
+    /// Whether the client sent `resync` and has yet to be resynced, so no `digest` is checked.
+    resync_asked: AtomicBool,
+    /// The digests that disagreed with the replica.
+    divergences: AtomicU64,
     /// The store the session state's tab is posted to, and what was last posted.
     store: Mutex<StorePost>,
     /// The searches the server runs for the client.
@@ -143,6 +158,46 @@ struct HeldState {
     state: SessionState,
     /// Its pane layout, shared with callers.
     layout: Arc<PaneLayout>,
+}
+
+/// The last of each size and the appearance a client's front-end gave.
+#[derive(Default)]
+struct Sizes {
+    /// The last `resize`.
+    screen: Option<(u16, u16)>,
+    /// Each grid's last `resize_grid`.
+    grids: BTreeMap<u64, (u16, u16)>,
+    /// Each terminal's last `resize_terminal`, its cell size the last nonzero one.
+    terminals: BTreeMap<TerminalId, (u16, u16, u32, u32)>,
+    /// The last `set_background`.
+    dark: Option<bool>,
+}
+
+impl Sizes {
+    /// The calls that give the session every size and the appearance held: the appearance, then
+    /// the screen, then each grid and each terminal.
+    fn calls(&self) -> Vec<Call> {
+        let mut calls = Vec::new();
+        if let Some(dark) = self.dark {
+            calls.push(Call::SetBackground { dark });
+        }
+        if let Some((cols, rows)) = self.screen {
+            calls.push(Call::Resize { cols, rows });
+        }
+        for (&grid, &(cols, rows)) in &self.grids {
+            calls.push(Call::ResizeGrid { grid, cols, rows });
+        }
+        for (&id, &(cols, rows, cell_w_px, cell_h_px)) in &self.terminals {
+            calls.push(Call::ResizeTerminal {
+                id,
+                cols,
+                rows,
+                cell_w_px,
+                cell_h_px,
+            });
+        }
+        calls
+    }
 }
 
 /// The requests waiting for a reply.
@@ -218,6 +273,7 @@ impl SessionClient {
         let state = attach.state.clone();
         let replica = Replica::new(attach);
         let published = replica.shared();
+        let stream = Arc::new(Mutex::new(stream));
         let shared = Arc::new(ClientShared {
             cwd: Mutex::new(replica.live_cwd()),
             replica: Mutex::new(replica),
@@ -235,6 +291,10 @@ impl SessionClient {
             end_reply: Mutex::new(None),
             end_answered: Condvar::new(),
             driver: AtomicBool::new(true),
+            stream: stream.clone(),
+            sizes: Mutex::new(Sizes::default()),
+            resync_asked: AtomicBool::new(false),
+            divergences: AtomicU64::new(0),
             store: Mutex::new(StorePost::default()),
             mirrors: Mutex::new(Mirrors::default()),
             wake,
@@ -244,7 +304,7 @@ impl SessionClient {
             .name(READER_THREAD_NAME.to_owned())
             .spawn(move || applier.read(reader))?;
         Ok(Self {
-            stream: Arc::new(Mutex::new(stream)),
+            stream,
             shared,
             published,
             hello,
@@ -363,6 +423,39 @@ impl SessionClient {
         if let Err(e) = self.send(&ClientMessage::Drive) {
             tracing::debug!("a session's drive was not sent: {e}");
         }
+    }
+
+    /// How many `digest`s disagreed with the replica, each of which sent `resync`
+    /// (`specs/sessions.md#divergence`).
+    #[must_use]
+    pub fn divergences(&self) -> u64 {
+        self.shared.divergences.load(Ordering::SeqCst)
+    }
+
+    /// A test's seam: makes the replica's fold disagree with the server's until the next resync,
+    /// which the next `digest` finds. No front-end calls it.
+    pub fn diverge(&self) {
+        self.shared.replica.lock().diverge();
+    }
+
+    /// Holds a size or the appearance with `hold`, and sends `call` while the client drives;
+    /// under the held sizes' lock, so a switch's replay neither loses it nor follows it.
+    fn hold_size(&self, hold: impl FnOnce(&mut Sizes), call: Call) {
+        let mut sizes = self.shared.sizes.lock();
+        hold(&mut sizes);
+        if self.shared.driver.load(Ordering::SeqCst) {
+            self.op(call);
+        }
+    }
+
+    /// The cell size, in pixels, the client holds for terminal `id`; `(0, 0)` for none.
+    fn cell_px(&self, id: TerminalId) -> (u32, u32) {
+        self.shared
+            .sizes
+            .lock()
+            .terminals
+            .get(&id)
+            .map_or((0, 0), |&(_, _, w, h)| (w, h))
     }
 
     /// Sends `message`.
@@ -510,7 +603,9 @@ impl ClientShared {
             ServerMessage::Resync(attach) | ServerMessage::Attach(attach) => {
                 self.set_state(attach.state.clone());
                 (*self.cwd.lock()).clone_from(&attach.cwd);
-                self.replica.lock().apply(ServerMessage::Resync(attach))
+                let wake = self.replica.lock().apply(ServerMessage::Resync(attach));
+                self.resync_asked.store(false, Ordering::SeqCst);
+                wake
             }
             ServerMessage::State(state) => {
                 self.set_state(*state);
@@ -552,8 +647,12 @@ impl ClientShared {
                 true
             }
             ServerMessage::Driver(driver) => {
-                self.driver.store(driver, Ordering::SeqCst);
+                self.set_driver(driver);
                 true
+            }
+            ServerMessage::Digest(digest) => {
+                self.check_digest(digest);
+                false
             }
             ServerMessage::FileSearch(update) => {
                 let search_wake = self.mirrors.lock().apply_file(update);
@@ -575,6 +674,55 @@ impl ClientShared {
         };
         if wake {
             (self.wake)();
+        }
+    }
+
+    /// Takes the server's `driver`. A client that becomes the driver first sends every size and
+    /// the appearance it holds, forgetting those of grids its replica no longer publishes and of
+    /// terminals the session no longer runs, so its next call follows them.
+    fn set_driver(&self, driver: bool) {
+        let mut sizes = self.sizes.lock();
+        if driver && !self.driver.load(Ordering::SeqCst) {
+            {
+                let replica = self.replica.lock();
+                let published = replica.published();
+                sizes
+                    .grids
+                    .retain(|grid, _| published.grids.contains_key(grid));
+            }
+            {
+                let held = self.state.lock();
+                let live = &held.state.live_terminals;
+                sizes.terminals.retain(|id, _| live.contains(id));
+            }
+            for call in sizes.calls() {
+                if let Err(e) = send_on(&self.stream, &ClientMessage::Op(call)) {
+                    tracing::debug!("a held size was not sent: {e}");
+                    break;
+                }
+            }
+        }
+        self.driver.store(driver, Ordering::SeqCst);
+    }
+
+    /// Checks the server's `digest` against the replica, unless a resync is already asked; on a
+    /// difference it logs both, counts it and asks a resync.
+    fn check_digest(&self, server: u64) {
+        if self.resync_asked.load(Ordering::SeqCst) {
+            return;
+        }
+        let ours = self.replica.lock().digest();
+        if ours == server {
+            return;
+        }
+        tracing::warn!(
+            "the session's replica diverged from its server: digest {ours:#018x}, the server's \
+             {server:#018x}; resynchronizing"
+        );
+        self.divergences.fetch_add(1, Ordering::SeqCst);
+        self.resync_asked.store(true, Ordering::SeqCst);
+        if let Err(e) = send_on(&self.stream, &ClientMessage::Resync) {
+            tracing::debug!("a session's resync was not sent: {e}");
         }
     }
 
@@ -742,7 +890,10 @@ impl CoreApi for SessionClient {
     }
 
     fn set_background(&self, dark: bool) {
-        self.op(Call::SetBackground { dark });
+        self.hold_size(
+            |sizes| sizes.dark = Some(dark),
+            Call::SetBackground { dark },
+        );
     }
 
     fn list_buffers(&self) -> Vec<BufInfo> {
@@ -1000,11 +1151,15 @@ impl CoreApi for SessionClient {
     }
 
     fn resize(&self, cols: u16, rows: u16) {
-        self.op(Call::Resize { cols, rows });
+        let hold = |sizes: &mut Sizes| sizes.screen = Some((cols, rows));
+        self.hold_size(hold, Call::Resize { cols, rows });
     }
 
     fn resize_grid(&self, grid: u64, cols: u16, rows: u16) {
-        self.op(Call::ResizeGrid { grid, cols, rows });
+        let hold = |sizes: &mut Sizes| {
+            sizes.grids.insert(grid, (cols, rows));
+        };
+        self.hold_size(hold, Call::ResizeGrid { grid, cols, rows });
     }
 
     fn open_terminal(
@@ -1080,11 +1235,23 @@ impl CoreApi for SessionClient {
     }
 
     fn terminal_mouse(&self, id: TerminalId, event: TerminalMouseEvent) {
-        self.op(Call::TerminalMouse { id, event });
+        let (cell_w_px, cell_h_px) = self.cell_px(id);
+        self.op(Call::TerminalMouse {
+            id,
+            event,
+            cell_w_px,
+            cell_h_px,
+        });
     }
 
     fn terminal_scroll(&self, id: TerminalId, event: TerminalScrollEvent) {
-        self.op(Call::TerminalScroll { id, event });
+        let cell = self.cell_px(id);
+        self.op(Call::TerminalScroll {
+            id,
+            event,
+            cell_w_px: cell.0,
+            cell_h_px: cell.1,
+        });
     }
 
     fn terminal_focus(&self, id: TerminalId, gained: bool) {
@@ -1103,13 +1270,27 @@ impl CoreApi for SessionClient {
         cell_w_px: u32,
         cell_h_px: u32,
     ) {
-        self.op(Call::ResizeTerminal {
+        // As core does: a zero size is ignored, and a zero cell size keeps the previous one.
+        let hold = |sizes: &mut Sizes| {
+            if cols == 0 || rows == 0 {
+                return;
+            }
+            let mut cell = (cell_w_px, cell_h_px);
+            if cell_w_px == 0 || cell_h_px == 0 {
+                if let Some(&(_, _, w, h)) = sizes.terminals.get(&id) {
+                    cell = (w, h);
+                }
+            }
+            sizes.terminals.insert(id, (cols, rows, cell.0, cell.1));
+        };
+        let call = Call::ResizeTerminal {
             id,
             cols,
             rows,
             cell_w_px,
             cell_h_px,
-        });
+        };
+        self.hold_size(hold, call);
     }
 
     fn close_terminal(&self, id: TerminalId) {

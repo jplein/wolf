@@ -583,19 +583,21 @@ impl TerminalRegistry {
         }
     }
 
-    pub(crate) fn mouse(&self, id: TerminalId, event: TerminalMouseEvent) {
+    /// `event` at cells of `cell_px` pixels, which the session reads at its own cell size.
+    pub(crate) fn mouse(&self, id: TerminalId, event: TerminalMouseEvent, cell_px: (u32, u32)) {
         if let Some(session) = self.get(id) {
             if event.kind == TerminalMouseKind::Press {
                 self.dismiss_toast();
             }
-            session.mouse(event);
+            session.mouse(event, cell_px);
         }
     }
 
-    pub(crate) fn scroll(&self, id: TerminalId, event: TerminalScrollEvent) {
+    /// `event` at cells of `cell_px` pixels, which the session reads at its own cell size.
+    pub(crate) fn scroll(&self, id: TerminalId, event: TerminalScrollEvent, cell_px: (u32, u32)) {
         if let Some(session) = self.get(id) {
             self.dismiss_toast();
-            session.scroll(event);
+            session.scroll(event, cell_px);
         }
     }
 

@@ -59,6 +59,10 @@ pub const REQUEST_TIMEOUT_DEFAULT: Duration = Duration::from_secs(30);
 /// default before it resynchronizes the client instead.
 pub const BACKLOG_DEFAULT: usize = 16 * 1024 * 1024;
 
+/// How often a server built with debug assertions sends each attached client a `digest` by
+/// default (`specs/sessions.md#divergence`).
+pub const DIGEST_INTERVAL: Duration = Duration::from_secs(2);
+
 /// Errors of the session protocol and its connections.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -127,11 +131,15 @@ pub struct ServerOptions {
     /// A test's seam: the protocol version the server speaks, [`PROTOCOL_VERSION`] by default.
     /// The `wolf` binary never sets another.
     pub protocol: u32,
+    /// How often the server sends each attached client a `digest` of its fold state and
+    /// published snapshot, which a client that disagrees resynchronizes on
+    /// (`specs/sessions.md#divergence`). `None` sends none.
+    pub digest: Option<Duration>,
 }
 
 impl Default for ServerOptions {
-    /// [`BACKLOG_DEFAULT`], a random ID, no saved state, socket or panic, and
-    /// [`PROTOCOL_VERSION`].
+    /// [`BACKLOG_DEFAULT`], a random ID, no saved state, socket or panic, [`PROTOCOL_VERSION`],
+    /// and a digest every [`DIGEST_INTERVAL`] in a build with debug assertions, none otherwise.
     fn default() -> Self {
         Self {
             backlog: BACKLOG_DEFAULT,
@@ -140,6 +148,7 @@ impl Default for ServerOptions {
             socket: None,
             panic_on: None,
             protocol: PROTOCOL_VERSION,
+            digest: cfg!(debug_assertions).then_some(DIGEST_INTERVAL),
         }
     }
 }
@@ -283,15 +292,20 @@ pub fn identify(mut stream: UnixStream) -> Result<HelloReply, SessionError> {
     }
 }
 
-/// Sends a hello and `end` on `stream`, reads past every other message, and returns the server's
-/// `ended` answer, whatever its version.
+/// Sends [`identify`]'s hello and `end` on `stream`, reads past every other message, and returns
+/// the server's `ended` answer, whatever its version. The hello attaches nothing, so ending a
+/// session this way claims no driver.
 ///
 /// # Errors
 ///
 /// As [`identify`].
 pub fn end_session(mut stream: UnixStream, force: bool) -> Result<EndReply, SessionError> {
-    send(&mut stream, &hello(PROTOCOL_VERSION, None))?;
-    send(&mut stream, &ClientMessage::End(End { force }))?;
+    for message in [
+        hello(IDENTIFY_PROTOCOL, None),
+        ClientMessage::End(End { force }),
+    ] {
+        send(&mut stream, &message)?;
+    }
     loop {
         if let ServerMessage::Ended(reply) = receive(&mut stream)? {
             return Ok(reply);

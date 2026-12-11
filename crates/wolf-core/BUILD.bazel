@@ -583,6 +583,13 @@ wolf_nvim_test(
     size = "medium",
 )
 
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "session_driver",
+    # Medium: each case starts a server of its own with two clients, and some start shells.
+    size = "medium",
+)
+
 wolf_nvim_test(
     name = "session_resync",
     # Medium: the case redraws Neovim thousands of times.
