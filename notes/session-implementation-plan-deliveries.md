@@ -75,9 +75,13 @@ In the GNOME smokes, `cage_command` removes `WOLF_INIT_LUA`, and the smokes that
 | d4  | Parity checks: tree, search and preview images on a machine with no desktop, and a manual run with a Mac as the remote | Small  |
 | d5  | `--host` on the command line, for session commands and for the commands that open                                      | Small  |
 
-Session-d task 1 adds `Remote`, the broker and the relay ([Remote](../specs/sessions.md#remote)). A machine's `remote-wolf` path in `wolf-config.yaml` runs with no login shell. The end and restart that an incompatible client is to offer is `registry::restart`, which the broker's `restart` runs, and neither front-end offers it until d2 and d3 add their dialogs. `remote_probe` is the tool for spike 6 and the runs each way between the Mac and the Linux machine.
+Session-d task 1 adds `Remote`, the broker and the relay ([Remote](../specs/sessions.md#remote)). A machine's `remote-wolf` path in `wolf-config.yaml` runs with no login shell. The end and restart that an incompatible client is to offer is `registry::restart`, which the broker's `restart` runs, and neither front-end offers it: an attach to a server of another version fails as any failed attach does. `remote_probe` is the tool for spike 6 and the runs each way between the Mac and the Linux machine.
 
 The same task closes every descriptor a detached `wolf internal-server` inherits but its standard three and, on macOS, its version lock, so a server process does not keep `cage`, which waits on a pipe it hands its client, from exiting.
+
+Session-d task 2 gives macOS Open Remote Folder, recent folders and window-state references that name their machine, and a remote tab's typed Open File; macOS has no Save As, and `:saveas` takes a typed path. The broker answers `ensure`, a failed request closes `Remote`'s channel, and `Remotes` keeps one `Remote` per machine ([why](crates-wolf-core-src-session-decisions-remote.md#a-failed-request-closes-the-channel)).
+
+The same task stops macOS's reconnect after `AttachSeam.attemptLimit` attempts, which [the client](../specs/sessions.md#the-client) has every front-end do, and leaves GNOME's to d3. A remote tab's file tree, searches and preview images are empty until d4 carries them.
 
 ### E. Live mirror
 
@@ -155,7 +159,7 @@ Each is a measurement to take before the delivery that depends on it.
 6. **Channel reuse.** The time to open a second channel on the control connection. Before d1.
 7. **Focus on Wayland.** What `is-active` reads, and whether a requested focus arrives, on Mutter, niri and sway, with the command run from a compositor key binding. The cases are Wolf focused, another application focused, Wolf on another workspace, a launcher holding the keyboard, and a Wolf popover open. It is a check a person runs, and f4 is implemented ahead of it, on a reading of GTK's source.
 
-Session-c task 2 measured what a worker can of spikes 2 and 4, and records them, with the checks left to a person and spike 3, in [the session decisions](crates-wolf-core-src-session-decisions.md#spikes-2-and-4). Session-d task 1 measured spike 5 for bash on both workers and zsh on macOS, and records it, with the shells no worker has and spike 6 left to a person, in [the session decisions](crates-wolf-core-src-session-decisions.md#spikes-5-and-6).
+Session-c task 2 measured what a worker can of spikes 2 and 4, and records them, with the checks left to a person and spike 3, in [the session decisions](crates-wolf-core-src-session-decisions-spikes.md#spikes-2-and-4). Session-d task 1 measured spike 5 for bash on both workers and zsh on macOS, and records it, with the shells no worker has and spike 6 left to a person, in [the session decisions](crates-wolf-core-src-session-decisions-spikes.md#spikes-5-and-6).
 
 ## Open questions
 

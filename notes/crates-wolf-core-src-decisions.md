@@ -42,7 +42,7 @@ On macOS an upgrade replaces the bundle a running server reads Neovim's runtime 
 - **The last server removes the copy.** At its end a server drops its lock and takes `LOCK_EX|LOCK_NB` on a fresh open of the lock file, which succeeds only when no server holds it. Each start also sweeps every other copy whose lock it can take, so a copy whose last server died goes at the next start.
 - **Lock files stay.** A process may hold a lock on a file a remover just unlinked, and a later starter would then lock a different file, so two servers would hold one copy under two locks.
 
-Linux makes no copy: a store path never changes. That a Nix garbage collection leaves the store path of a running server alone is a person's check, unmeasured ([Spikes 2 and 4](crates-wolf-core-src-session-decisions.md#spikes-2-and-4)).
+Linux makes no copy: a store path never changes. That a Nix garbage collection leaves the store path of a running server alone is a person's check, unmeasured ([Spikes 2 and 4](crates-wolf-core-src-session-decisions-spikes.md#spikes-2-and-4)).
 
 ## The bundle is Wolf's; `state_dir()` is the user's
 

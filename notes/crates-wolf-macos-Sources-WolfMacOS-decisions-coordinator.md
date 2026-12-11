@@ -84,7 +84,9 @@ A preview reports its scroll to core once its page has loaded and while no saved
 
 ## Opening a folder
 
-[§6](../specs/application-state.md#6-opening-a-folder) is the rule. File > Open Folder…, the empty state's button, File > Open Recent and the palette's Open Recent row all reach `AppDelegate.openFolder(_:from:)` with the key window's view, `nil` when no Wolf window is key. It canonicalizes the path and asks [`OpenFolderSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/OpenFolderSeam.swift) for the step over every live tab's directory. A focus's `raise()` deminiaturizes a minimized window first, since ordering it front alone leaves it in the Dock.
+[§6](../specs/application-state.md#6-opening-a-folder) is the rule. File > Open Folder…, the empty state's button, File > Open Recent of a folder of this machine and the palette's Open Recent row all reach `AppDelegate.openFolder(_:from:)` with the key window's view, `nil` when no Wolf window is key. It canonicalizes the path and asks [`OpenFolderSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/OpenFolderSeam.swift) for the step over the live tabs of this machine. A focus's `raise()` deminiaturizes a minimized window first, since ordering it front alone leaves it in the Dock.
+
+File > Open Remote Folder… and File > Open Recent of another machine's folder reach `openRemoteFolder(machine:path:from:)`, which steps over that machine's tabs ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
 
 **A fill replaces the empty tab; it never chdirs it.** Core's cwd moves only when Neovim reports `DirChanged`, so a rebuild racing a chdir would start the drawer's shell and a terminal leaf whose saved directory is gone in the old directory. A snapshot between the chdir and the rebuild would also write a one-pane tab over the folder's project state. So a new tab on the folder, its Neovim started there, joins the empty tab's group with `addTabbedWindow(_:ordered: .above)` and becomes key, and only then does the empty window close.
 
@@ -96,7 +98,7 @@ A tab Open Folder opens is a folder tab whatever `StateSeam.launchDecision` woul
 
 Every Open Folder, a focus included, records the folder through `record_recent_dir` on the core of the tab that lands on it. That tab's Neovim starts in the folder, and core never records a launch directory.
 
-The palette lists every recent directory, the invoking tab's own included, whose row focuses that tab harmlessly. An Open Recent row for a folder open elsewhere focuses §4's tab, which can be a background tab, while a Switch to Window row raises a window as it stands.
+The palette lists every recent directory of this machine, the invoking tab's own included, whose row focuses that tab harmlessly. An Open Recent row for a folder open elsewhere focuses §4's tab, which can be a background tab, while a Switch to Window row raises a window as it stands.
 
 ## Opening files from outside Wolf
 

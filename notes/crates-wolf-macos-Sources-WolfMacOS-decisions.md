@@ -20,6 +20,8 @@ Wakes coalesce per core: `WakeBridge` hands each to a [`WakeCoalescer`](../crate
 
 `WolfCoreHandle` is not `Send` and is used only on the main thread.
 
+A call that can wait past a frame on `ssh` or on a wedged server, the [session picker's listing](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md#the-session-picker) and a broker call of a tab of another machine, runs on a global queue and hands its answer to the main thread. Launch makes its broker calls on the main thread, before any window shows ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
+
 ## One Neovim per tab
 
 [The model and its cost](../specs/application-state.md#8-one-neovim-per-tab) are the spec's, and so is why tabs on one directory never share a Neovim. On macOS every tab owns a `TabCore`: one captive Neovim, its wake token and its crash restart, serving that tab's view alone. When tabs attach to sessions, a folder tab's Neovim is its session's: it runs in a session server and outlives the tab, which detaches from it at teardown. Any other tab's core is shut down there ([Modes](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#modes)).
@@ -158,6 +160,7 @@ The Mono face is the one cascaded because it is drawn unscaled, and every Mono g
 - A Neovim crash restart reopens the tab's open files into one pane, so its splits collapse and its zoom is dropped, and the next commit records that. Restoring the pane topology across a restart would change the restart model.
 - Only what a pane shows persists: the window state carries buffer paths only as panes, so a file the user switched away from in its pane is not reopened at launch.
 - The toolbar's search segment seeds the search toggles from Neovim each time it shows the search panel, replacing restored or user-set toggles, while the sidebar commands do not seed. Seeding once would save a never-seeded panel's all-off toggles as if chosen, which needs a design of its own.
+- The command palette's Open Recent rows are this machine's folders, while File > Open Recent lists another machine's too.
 - A fill discards an unsaved buffer typed into the empty tab.
 - A file opened into an empty tab is not restored at launch: the tab has no folder, so it persists as an empty tab.
 - A crash restart drops every capture with its panes, beyond the movement since the last capture that [§4](../specs/application-state.md#cursor-and-scroll-capture) gives up.

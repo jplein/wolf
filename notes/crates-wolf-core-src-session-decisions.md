@@ -2,7 +2,7 @@
 
 Last verified at commit `832ce9bd249f5e317aa5bb053690e4f51fe61b10`.
 
-The rationale behind the decisions of [`crates/wolf-core/src/session/README.md`](../crates/wolf-core/src/session/README.md). [Sessions](../specs/sessions.md) gives the reasons for the contract itself, such as why a `redraw` record carries Neovim's arguments untouched.
+The rationale behind the decisions of [`crates/wolf-core/src/session/README.md`](../crates/wolf-core/src/session/README.md). [Sessions](../specs/sessions.md) gives the reasons for the contract itself, such as why a `redraw` record carries Neovim's arguments untouched. Two parts hold sections of their own: [the remote decisions](crates-wolf-core-src-session-decisions-remote.md), on `Remote`, the broker and the relay; and [the spikes](crates-wolf-core-src-session-decisions-spikes.md), on what the session plan's spikes measured and what only a person checks.
 
 ## Inherent methods beside the trait
 
@@ -50,7 +50,7 @@ A busy terminal publishes a frame every `TERMINAL_PUBLISH_INTERVAL`, and only th
 
 ## The client's own machine
 
-The searches and the recency stores are handles and stores a front-end reads in process, by snapshot and wake, which the protocol does not carry; while a client and its server share a machine, they read the same files. Running them in the client departs from [Where each thing lives](session-implementation-plan.md#where-each-thing-lives), which puts the walk, `rg` and the images in the server. A remote session needs them carried, which the session plan's group D owns.
+The searches and the recency stores are handles and stores a front-end reads in process, by snapshot and wake, which the protocol does not carry; while a client and its server share a machine, they read the same files. Running them in the client departs from [Where each thing lives](session-implementation-plan.md#where-each-thing-lives), which puts the walk, `rg` and the images in the server. A front-end's tab on another machine's session therefore runs no search and loads no preview image ([The client](../specs/sessions.md#the-client)), and carrying them is the session plan's group D's.
 
 ## Relayed waits
 
@@ -150,40 +150,6 @@ An application sets launch defaults in its own environment, such as `WOLF_NVIM_B
 
 `open_dir` and `ensure` take the directory's find-or-create lock, so two clients opening a folder, or a launch's cold start racing an Open Folder, start one server, and `ensure` probes the socket again under it.
 
-## The system ssh
-
-`Remote` runs the system `ssh` rather than an ssh library for the reason core runs `rg` as a subprocess ([The one hard rule](crates-wolf-core-decisions.md#the-one-hard-rule)), and because the system client is the one that reads the user's `~/.ssh/config`, keys and agent ([Remote](session-implementation-plan.md#remote)). A channel relays stdio through `wolf internal-attach` rather than forwarding the session's socket, which a hardened `sshd` may refuse.
-
-Wolf's own control socket, rather than the user's `ControlPath`, makes every channel to a machine ride one authenticated connection whether or not the user's configuration multiplexes, so attaching a second session does not authenticate again. It is named by `swap_dir_name` of the machine's name, so a name of any length, or one holding a `/`, names one file of a fixed length in the private `ssh` directory.
-
-`BatchMode` makes a connection that would prompt fail with `ssh`'s own message, since no channel has a terminal to prompt on. The keep-alives end a link that stops answering, which a client then reads as a dropped connection rather than a session that hangs.
-
-## No typed text on the command line
-
-`sshd` hands the command line to the remote account's shell, which parses it, so a typed path on it would be shell text, and a quote or a `$` in it would change the command. The command line holds fixed words and a session ID, and a path crosses inside a broker message, which no shell parses. A server takes it as its working directory, and Neovim takes a path through `wolf_path_cmd` as an argument, never as Ex text ([Remote](session-implementation-plan.md#remote)'s trust paragraph). `session_remote.rs` opens a directory named `it's $HOME` to hold the broker to it.
-
-## The login shell and the override
-
-A non-interactive ssh command gets a minimal `PATH`, which on macOS lacks `/usr/local/bin` and on a Nix machine can lack the user's profile, so the command runs `wolf` through the account's login shell. Under `env -i` with only `HOME`, `SHELL` and `PATH=/usr/bin:/bin`, macOS's `/bin/zsh` and `/bin/bash` 3.2 found a `wolf` that `~/.zprofile` and `~/.bash_profile` put on `PATH` with `-l` and not without it, and so did the Linux worker's bash 5.3; [Spikes 5 and 6](#spikes-5-and-6) has the tests that hold it.
-
-The `remote-wolf` path skips the login shell rather than running the path through it. macOS's `/bin/tcsh -l -c 'echo login-ok'` printed ``Unknown option: `-l'``, while `/bin/tcsh -c "exec '/bin/echo' via-path"` ran, and a broken profile is the other reason to override, so the override is a whole escape hatch. The path is quoted in POSIX single quotes, a `'` as `'\''`.
-
-## The ready line
-
-A login profile may write to stdout before `wolf` runs, and those bytes would read as the start of a frame. So every remote command writes a line ending in `READY` first, and the client discards what precedes the first such line, up to `PREAMBLE_MAX` bytes. A line that ends in it, rather than one that equals it, takes a profile's last output written with no newline: with an exact match, `session_remote.rs`'s `a_login_profiles_output_before_the_ready_line_is_skipped` failed after `CHANNEL_TIMEOUT`.
-
-The client writes nothing before the ready line, so a profile that reads stdin takes none of its frames. Stdout is the protocol from the ready line on, so the broker and the relay write every diagnostic to stderr, which `ssh` carries back, and `RemoteError::Unreachable` reports its tail.
-
-## A channel is a socket pair
-
-With one end of a socket pair as `ssh`'s stdin and stdout, `Remote::attach` returns a `UnixStream` that `SessionClient::connect` takes as it takes a session's socket, so a client has one transport. A `Command` holds the `Stdio` it was given until it is dropped, so a `Command` kept alive holds a second copy of `ssh`'s end, and a channel whose `ssh` died would never read an end of file. With the `Command` kept by `std::mem::forget`, `a_client_reattaches_after_the_link_drops` timed out waiting for the client's `connected()` to read false once the broker and the relay were killed.
-
-## A restart keeps the saved tab
-
-A client cannot attach to a server of another protocol version. Ending the session and starting it again under its ID gives it a server of the broker's own version, and keeps every tab's reference to the session valid. `end` deletes the session's `session_state` row, so `restart` reads the row first and writes it back before `ensure` starts the session, which then restores the tab with fresh shells. It ends the session through `Unattached`, since `end` is frozen and a server of any version answers it.
-
-It waits until no server answers on the socket before it starts the session, since `ensure` starts nothing while a server answers there, and the ending server would then exit and take the session with it.
-
 ## Spike 1: the local hop
 
 `local_hop` times keystroke to flush in process and through a server on one machine. At commit `fadb191c11952ffcadeb513ae1cf76a08eafd55c` plus session-c task 1, optimized, with 400 timed keys after 50 warm-up keys per route, in microseconds:
@@ -196,28 +162,3 @@ It waits until no server answers on the socket before it starts the session, sin
 | Linux  | same                                                            | through a server | 11801  | 12721 |
 
 The hop, the difference of the medians, is 282 µs on macOS and 576 µs on Linux. The input pump's `INPUT_COALESCE_DELAY` is most of each route's time. The gates' `local-hop` step runs the benchmark ([why](gates.sh.md#local-hop)).
-
-## Spikes 2 and 4
-
-Measured by `session_daemon.rs` and `session_server.rs` on the tree of session-c task 2 over commit `f2e6971be2d7118386f3e62d29607611d8fa2293`:
-
-- **Spike 2**, on both workers. A daemon started by `wolf internal-server` from a `/bin/sh` in its own process group answers `identify` after that group is sent `SIGHUP`, `SIGTERM` and `SIGKILL` and the shell is reaped. Without its `setsid`, it dies with the group.
-- **Spike 4**, on macOS. Two servers started from one bundle run from one per-version copy. After the bundle is removed and replaced by one whose Neovim exits at once, a Neovim restart in the first server succeeds and its liveness returns to `Alive`. Ending the first server keeps the copy, and ending the second removes it.
-
-These are a person's checks, unmeasured:
-
-- A server outliving an `ssh` logout, on both platforms, and on a Linux host whose `logind.conf` sets `KillUserProcesses=yes`, where logind ends every process of the login's scope and a server has no scope of its own.
-- Spike 3: which process a macOS privacy prompt names for a server whose directory is under `~/Documents`, started from a terminal, over `ssh`, and from the app once c4 starts servers, and what the `ssh`-started one can read.
-- Reinstalling `Wolf.app` with `bazel run //crates/wolf-macos:InstallWolf` under a running server, and `nix-collect-garbage` under a server running from the `wolf` package with no root left on its store path. Neovim's restart and a new terminal must still work in each.
-- A bundle on a volume that cannot clone, whose server logs the failed clone and runs from the bundle, and whether Gatekeeper blocks a quarantined bundle's copied `wolf`.
-
-## Spikes 5 and 6
-
-Spike 5 is measured by `session_remote.rs`, through its stand-in for `ssh` ([why](crates-wolf-core-tests-decisions.md#a-stand-in-for-ssh)). A login `/bin/bash` 3.2 and `/bin/zsh` on macOS, and the dev shell's bash 5.3 on Linux, each find `wolf` through the login profile alone: with `-l` removed, `wolf_is_found_through_a_bash_login_shell` failed `exec: wolf: not found` on both workers, and `wolf_is_found_through_a_zsh_login_shell` failed `command not found: wolf`.
-
-These are a person's checks, each run with [`remote_probe`](../crates/wolf-core/examples/remote_probe.rs), whose doc gives its commands, unmeasured:
-
-- Spike 5 for the shells no worker has: fish as the login shell on a Linux host and on a Mac, and zsh on a Linux host, with `wolf` put on `PATH` by the login profile alone (`config.fish` under `status is-login`, `~/.zprofile`).
-- Spike 6: two runs in a row against a host with key or agent authentication. The second run's `connect` and both runs' `attach` time a channel on the control connection the first opened; record them here.
-- A run each way between the Mac and the Linux machine that attaches and detaches, after which `ssh <host> wolf list-sessions` lists the session running. It also checks Linux's OpenSSH against `SSH_OPTIONS`, which only macOS's `ssh -G` has parsed, and that the remote `wolf` finds its own Neovim and `init.lua`, which the stand-in hands it.
-- That an `ssh` started from `Wolf.app` or `wolf-gnome` finds the user's agent through `SSH_AUTH_SOCK`, and that the `ControlPersist` master holds none of the application's pipes once it quits. No front-end opens a remote session before deliveries d2 and d3.

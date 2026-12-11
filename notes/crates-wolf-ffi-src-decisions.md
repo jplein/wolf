@@ -99,3 +99,9 @@ A client of a daemon's session `detaches`, so its `shutdown`, its `kill` and a c
 The bridge does not declare `wolf_ffi_start`, so no Swift code, the app's or a test's, can run a core in process, which the applications never do ([application-state §8](../specs/application-state.md#8-one-neovim-per-tab)). The Rust function stays for wolf-ffi's own tests, which test the handle's conversions over a `WolfCore` as core's tests drive one: a `WolfCore` and a client reach those alike through `HandleCore`'s `Deref` to `dyn CoreApi`, and `session_handle.rs` covers the served handle.
 
 After a caught panic a detached handle sets `lost`, so `connection_lost()` reads true although its client was dropped cleanly, and the front-end reconnects the tab as it does after a dropped connection. `connection_lost()` is false once `session_ended()` is true, because a client whose server announced the end also loses its connection, and the tab must close rather than reconnect.
+
+## A handle on another machine
+
+The guard against reading this machine's disk at another machine's paths sits in the handle, which knows its machine from its attach, so one helper, `machine_local_core`, covers every machine-local read, and a new one goes through it. `record_recent_dir` records the machine with the folder, so Open Recent reopens it on that machine rather than as a path of this one.
+
+`Remotes` is process-wide, so every tab of a machine shares one broker channel, as the core's [One Remote per machine](crates-wolf-core-src-session-decisions-remote.md#one-remote-per-machine) gives. `wolf_ffi_load_config` hands it the configuration's `remote-wolf` paths, rather than `Remotes` reading the preferences itself, so a test that never loads the configuration touches no preferences directory.

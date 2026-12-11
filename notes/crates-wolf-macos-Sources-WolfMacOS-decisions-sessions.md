@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS decisions: sessions
 
-Last verified at commit `a48c7d39c631c39ea47214d513dc9f533939aa57`.
+Last verified at commit `1bdfd7e2ad71f0976e3e7eb7c56c725837690c60`.
 
 A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.md), the rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md) that concern tabs attached to session servers. [Sessions](../specs/sessions.md) owns the protocol, and [application-state §8](../specs/application-state.md#8-one-neovim-per-tab) and [§9](../specs/application-state.md#9-closing-a-window-and-quitting) what a tab's session means to the user.
 
@@ -26,7 +26,19 @@ A client reads `ended` only from the server's `ended` message, which every attac
 
 A lost tab shows the reconnecting overlay once and, while `wolf_ffi_session_running` reads the session's socket live, `AppDelegate.reconnect(_:attempt:)` attaches a new tab in its place, retrying after `AttachSeam.retryDelay(attempt:)`. Once no server answers, the overlay offers Start Again, which starts the session under its ID and attaches to it. A tab whose server was the app's has no session to reach, so its overlay offers Start Again at once, which opens a fresh empty tab in its place.
 
+Once `AttachSeam.givesUp(attempt:)` answers true the loop stops, and the overlay says the tab could not reconnect and offers Start Again too. An attach can fail while a server runs, as one of another protocol version does, and a link to another machine can stay down, so without the limit the loop would retry for as long as the tab is open. Start Again starts the session only when no server runs it, so it attaches to a server that still runs.
+
 Reconnecting replaces the tab, rather than its client inside the handle, because the file tree, the content search and the pickers' sessions run on the old client's runtime, and a new tab restarts them all. The new tab keeps the Wolf tab ID, which names the tab in the window state, and takes a new controller ID: the old controller's deferred `removeController` drops the stacking entry of its own controller ID, which would otherwise be the new tab's.
+
+## Tabs of another machine
+
+A tab of another machine is a client of its session there, over the broker channel wolf-ffi keeps for that machine in a `Remotes` ([Remote](../specs/sessions.md#remote)). `TabCore.machine` names the machine, and is `""` for this one.
+
+A broker call can wait on `ssh` up to its connect timeout while the link is down, so Open Remote Folder's `wolf_ffi_remote_open`, a reconnect's `wolf_ffi_remote_running` and Start Again's `wolf_ffi_remote_ensure` run on a global queue and hand their answers to the main thread. The attach, `wolf_ffi_attach_remote`, runs on the main thread, as a local attach does, so the tab registers its wake token before any of its wakes reaches the main queue. Launch makes the calls on the main thread before any window shows, as it attaches a local tab, and a machine it could not reach leaves its later tabs out rather than wait on `ssh` again.
+
+Its directories are the other machine's, so nothing that reads this machine's disk counts them: Open Folder, a request from outside Wolf and the launch's directory check pass it over, and its window has no `representedURL`. No view of a tab registers for a dropped file, and a preview's web view cancels every load its container did not issue, so a file dropped from this machine reaches a tab only as a request from outside Wolf.
+
+Open File in such a tab takes a typed path, since an open panel browses this machine: an absolute path, or one relative to the session's directory, which `wolf_path_cmd` resolves in the session's Neovim. A leading `~` is refused, since nothing expands it to the other machine's home. macOS has no Save As; `:saveas` takes a typed path in the session's Neovim.
 
 ## Launch reattaches, one tab at a time
 
