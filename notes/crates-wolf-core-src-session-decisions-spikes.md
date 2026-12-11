@@ -31,7 +31,7 @@ These are a person's checks, each run with [`remote_probe`](../crates/wolf-core/
 
 ## Checks only a person can run
 
-Session-d task 4's checks of a remote session's tree, searches and images, task 5's of `wolf --host` (PC4 to PC7), which the stand-in for `ssh` runs on this machine alone and no test drives through a front-end, and session-e task 2's of two clients of one session on macOS (PC8). Record each run's results here.
+Session-d task 4's checks of a remote session's tree, searches and images, task 5's of `wolf --host` (PC4 to PC7), which the stand-in for `ssh` runs on this machine alone and no test drives through a front-end, and session-e tasks 2's and 3's of two clients of one session, on macOS (PC8) and on GNOME (PC9). Record each run's results here.
 
 ### PC1. A Mac as the remote machine
 
@@ -102,3 +102,15 @@ Against a machine `<m>` with `wolf` installed, as PC1's step 2 checks:
 4. Drag a divider in one window. Check that it follows the pointer and never jumps back, and that the other window shows the new proportions.
 5. In one window open the file picker and the palette, expand a tree folder, scroll a preview and change the font size. Check that the other window shows none of them.
 6. Leave a buffer unsaved and choose End Session. Check that the alert names the unsaved changes, and that ending anyway closes the tab in both windows. Then choose End Session on a tab of another machine over a slow link, and check that the window keeps answering clicks and typing while End Session waits for its server.
+
+### PC9. Two clients of one session on GNOME
+
+Under Mutter, niri and sway, with the installed package, which attaches its folder tabs to session servers:
+
+1. Open a folder in `wolf-gnome`, then run `wolf new-tab --session <ID>` from a terminal outside Wolf, with the folder's session ID from `wolf list-sessions`, so a second tab of the app shows the session. Drag that tab out of the tab bar into a window of its own, and give the two windows different sizes.
+2. Type in one window. Check that the other paints the same text as it is typed, with no veil, its panes clipped where the typing window's are larger and padded where they are smaller, and that a terminal's output shows in both.
+3. Click the other window. Check that the session takes its sizes. Then scroll over the first window, now not active, and check that the session takes its sizes back.
+4. In a terminal pane run `printf '\033[?1003h'; cat -v`, so the terminal reports every motion. Move the pointer over that pane in the window that is not active, and check that `cat -v` prints nothing more and the session keeps the active window's sizes.
+5. Drag a divider in one window. Check that it follows the pointer and never jumps back, and that the other window shows the new proportions.
+6. In one window open the file picker and the palette, expand a tree folder and scroll a preview. Check that the other window shows none of them.
+7. Leave a buffer unsaved and choose End Session. Check that the dialog names the unsaved changes, and that ending anyway closes the tab in both windows. Then choose End Session on a tab of another machine over a slow link, and check that the window keeps answering clicks and typing while End Session waits for its server.

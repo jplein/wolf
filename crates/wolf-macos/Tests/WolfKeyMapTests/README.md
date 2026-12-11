@@ -48,6 +48,7 @@ Each of these files shares its cases with a wolf-gnome test, in one vocabulary o
 - `CwdTitleSeamTests.swift`'s RT2, with [`tab_titles.rs`](../../../wolf-gnome/tests/tab_titles.rs).
 - `RestoreSeamTests.swift`'s RT5 and RT8, with [`app_state_seam.rs`](../../../wolf-gnome/tests/app_state_seam.rs).
 - `RemoteSeamTests.swift`'s RT6 and RT7 and `RefusalSeamTests.swift`'s RT9, with [`remote_ui.rs`](../../../wolf-gnome/tests/remote_ui.rs).
+- `TabFocusSeamTests.swift`'s CL1, with CL1 in [`tab_focus.rs`](../../../wolf-gnome/tests/tab_focus.rs).
 
 ## What only a person checks
 

@@ -64,10 +64,16 @@ Open Folder reads the directory's project state before its tab attaches to the d
 
 ## End Session's dialog
 
+End Session waits for its server's answer on a thread of its own, through the `SessionEnder` of the tab's client, and acts on it on the main loop, since a server on another machine can take up to the client's request timeout to answer. A second End Session of the tab does nothing while one waits.
+
 End Session's refusal asks through a `gtk::AlertDialog`, a toplevel of its own, rather than an `adw::AlertDialog`, which libadwaita draws inside the window. A dialog inside the window would fall under [window structure](wolf-gnome/window-structure.md)'s focus regime, which `about.rs` avoids by the same choice of a toplevel, so this differs from macOS's sheet. Its second button ends the session forced, after re-resolving the tab, which may have closed while the dialog was open.
 
-## The veil
+## The driver
 
-The session takes its sizes from its driver ([The driver](../specs/sessions.md#the-driver)), so a tab whose client does not drive would show grids sized for another client's panes. The veil covers the tab, opaque, as the overlay child above every other, and a veiled selected tab counts as an open overlay in `window::wire_keys`, so no key or input-method commit reaches its session. Hiding it, when the client drives again, resends every size through `PaneHandle::resend_sizes`, since another client may have sized the session meanwhile.
+The session takes its sizes from its driver ([The driver](../specs/sessions.md#the-driver)), so a tab whose client does not drive shows grids sized for another client's panes. It paints them as they are: `draw_pane` fills the pane with the editor's background and clips the grid to its grid rectangle, and `TerminalCanvas::paint` clips a terminal's frame to that rectangle over the frame's default background. So a larger grid is clipped and a smaller one padded with no widget of its own, and a key typed there reaches the session, which makes the client the driver.
 
-Primary-menu, chord and palette commands still reach the session from a veiled tab, [a present limitation](wolf-gnome/present-limitations.md).
+`TabsHandle::sync_ui_focus` has a tab's client claim the driver when `tabs_ui::claimant` names the tab: when the UI focus moves to it, the selected tab of an active window. A wake that finds the same tab focused names none, so it takes nothing from a client that typed since the tab gained focus. The client sends the sizes it holds as it becomes the driver, the pane area among them, so the pane view resends none.
+
+GTK hands a scroll to the window under the pointer, active or not, a premise [PC9](crates-wolf-core-src-session-decisions-spikes.md#pc9-two-clients-of-one-session-on-gnome) checks, and a scroll is input, so it gives that window's client the session as typing does.
+
+Buttonless motion over a terminal pane whose program tracks the mouse is input too, so the pane sends it only while its tab holds the focus (`terminal::input::sends_motion`): a pointer passing over a window that is not active would otherwise take the session and its sizes. macOS gets the same from a tracking area that reports motion in the key window alone.

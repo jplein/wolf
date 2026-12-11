@@ -35,7 +35,9 @@ Every tab refreshes on its own wakes that move its generation or force the full 
 
 Each tab's refresh titles it from its own Neovim's cwd, so a background `:cd` retitles that tab alone. The refresh runs before the shell's settle, so the settle retitles a tab it takes out of the empty state, which would otherwise lag its window's title until its next wake.
 
-A tab's core is not `Send`. Each lives only on the main thread in its tab's `Rc<RefCell<Option<_>>>`, and the wake closure is the only thing that crosses a thread boundary. The window-level widgets, the header bar, the overlays and the sidebar, hold no cell: they resolve the selected tab's at call time, so a switch retargets them with no setter to forget. Every core borrow is taken and dropped in its own statement, because closing a tab takes its core out and the window's close-request handler takes every tab's, each with a `borrow_mut().take()`, and an outstanding borrow on either path is a panic rather than a warning.
+A tab's core is not `Send`. Each lives only on the main thread in its tab's `Rc<RefCell<Option<_>>>`, and of a core only its wake closure and the `SessionEnder` that End Session waits on cross a thread boundary.
+
+The window-level widgets, the header bar, the overlays and the sidebar, hold no cell: they resolve the selected tab's at call time, so a switch retargets them with no setter to forget. Every core borrow is taken and dropped in its own statement, because closing a tab takes its core out and the window's close-request handler takes every tab's, each with a `borrow_mut().take()`, and an outstanding borrow on either path is a panic rather than a warning.
 
 Nothing polls but a reconnecting tab. No timer is periodic and no timer drives a read but its retry: neither a redraw, a liveness read, nor a state snapshot is scheduled by the clock. A periodic liveness poll in particular is rejected — it would let a lossy wake transport still raise the crash overlay eventually, buying insurance by destroying the evidence the crash smoke exists to gather.
 

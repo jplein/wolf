@@ -9,7 +9,7 @@ Each file here has a macOS counterpart, so a change to a shared rule changes bot
 - `style.rs` ports [`TerminalCellStyle`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalCellStyle.swift), but blends a faint foreground toward the background through `statusbar_layout`'s `blend`, keeping the paint opaque, where macOS uses an alpha.
 - `damage.rs` ports [`TerminalDamage`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalDamage.swift) with no `cursorRows`, because the canvas draws the cursor over the blit, never into the surface.
 - `geometry.rs` ports [`TerminalGeometry`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalGeometry.swift), but `size` takes no backing scale, so the cell goes in logical pixels: this crate measures its cells at 96 dpi.
-- `input.rs` ports [`TerminalInputSeam`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalInputSeam.swift) less its key routing, with no counterpart to `routesThroughInputContext`: every press is offered to the window's input context, whose declining does the bypass, and a declined press reaches `terminal_key` through `gdk_key`.
+- `input.rs` ports [`TerminalInputSeam`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalInputSeam.swift) less its key routing, with no counterpart to `routesThroughInputContext`: every press is offered to the window's input context, whose declining does the bypass, and a declined press reaches `terminal_key` through `gdk_key`. Its `sends_motion` has no counterpart there either, since a tracking area that reports motion in the key window alone decides it on macOS.
 - `canvas.rs` is the counterpart of [`TerminalPaneView`](../../../wolf-macos/Sources/WolfMacOS/Terminal/TerminalPaneView.swift).
 
 ## Decisions

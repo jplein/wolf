@@ -109,6 +109,10 @@ Session-e task 2 has macOS paint a session its client does not drive at the driv
 
 The same task changes the client and the server for both front-ends. A client echoes its own `Resize` and `ResizeDrawer` until the reply to the latest ([The layout echo](../specs/sessions.md#the-layout-echo)) and holds `SetArea` as a size of the driver's, and a server shows a terminal while any attached client shows it. No message changed, so `PROTOCOL_VERSION` stays 6. Two clients of one session on macOS are [PC8](crates-wolf-core-src-session-decisions-spikes.md#pc8-two-clients-of-one-session-on-macos), a person's check.
 
+Session-e task 3 has GNOME paint a session its client does not drive at the driver's sizes, clipped or padded, with no veil, and send `drive` as a tab gains focus, the selected tab of an active window ([The driver](../specs/sessions.md#the-driver)). A terminal pane sends buttonless motion only while its tab holds the focus, and End Session waits for the server's answer off the main loop.
+
+GNOME's divider takes the layout echo `SessionClient` gives both front-ends, and no message changed, so `PROTOCOL_VERSION` stays 6. Two clients of one session on GNOME are [PC9](crates-wolf-core-src-session-decisions-spikes.md#pc9-two-clients-of-one-session-on-gnome), a person's check.
+
 ### F. The command line
 
 | Id  | Delivery                                                                                                                   | Size   |
