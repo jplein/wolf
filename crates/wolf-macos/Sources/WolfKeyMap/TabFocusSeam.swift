@@ -40,4 +40,10 @@ public enum TabFocusSeam {
     }
     return result
   }
+
+  /// The tab whose client claims its session's driver on a move of focus from `previous` to
+  /// `next`: `next` when focus moved to it, else none.
+  public static func claimant(from previous: Int?, to next: Int?) -> Int? {
+    previous == next ? nil : next
+  }
 }

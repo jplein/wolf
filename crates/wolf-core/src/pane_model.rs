@@ -145,6 +145,47 @@ impl PaneLayout {
             None => self.panes.iter().filter_map(|p| p.terminal).collect(),
         }
     }
+
+    /// Applies a `Resize` or `ResizeDrawer` as [`PaneModel::op`] would over the pane area `area`,
+    /// `(cols, rows)`, the version untouched. Answers whether it applied: `false`, with nothing
+    /// changed, for any other operation or one that does not apply.
+    pub(crate) fn apply_resize(&mut self, op: &PaneOp, area: (u16, u16)) -> bool {
+        match op {
+            PaneOp::Resize {
+                path,
+                boundary,
+                fraction,
+            } => {
+                let Some(mut tree) = self.root.as_ref().and_then(PaneTree::from_layout) else {
+                    return false;
+                };
+                if !tree.resize(path, *boundary, *fraction, area) {
+                    return false;
+                }
+                self.root = Some(tree.layout());
+                true
+            }
+            PaneOp::ResizeDrawer(share) => match drawer_share(*share, area.1) {
+                Some(share) => {
+                    self.drawer_share = share;
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+}
+
+/// The drawer's share `share` gives over a pane area `rows` tall, its editor side kept at least
+/// [`MIN_PANE_ROWS`] rows; `None` for a share that is not finite.
+fn drawer_share(share: f64, rows: u16) -> Option<f64> {
+    if !share.is_finite() {
+        return None;
+    }
+    let editor = clamp_to_smallest(1.0 - share, f64::from(rows), MIN_PANE_ROWS)
+        .clamp(MIN_SHARE, 1.0 - MIN_SHARE);
+    Some(1.0 - editor)
 }
 
 /// A node of the published tree.
@@ -504,11 +545,8 @@ impl PaneModel {
                 }
             }
             PaneOp::ResizeDrawer(share) => {
-                if share.is_finite() {
-                    let editor =
-                        clamp_to_smallest(1.0 - share, f64::from(self.area.1), MIN_PANE_ROWS)
-                            .clamp(MIN_SHARE, 1.0 - MIN_SHARE);
-                    self.drawer_share = 1.0 - editor;
+                if let Some(share) = drawer_share(share, self.area.1) {
+                    self.drawer_share = share;
                 }
             }
             PaneOp::Focus(pane) => self.focus_pane(pane, None, view, &mut fx),

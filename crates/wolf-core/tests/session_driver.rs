@@ -1,9 +1,11 @@
 //! Real-Neovim tests of the session's driver with two clients on one server
 //! (`specs/sessions.md`, "The driver"): input making its sender the driver while a call that is
 //! not input claims nothing, the session's sizes and appearance following the driver and dropped
-//! from a client that does not drive, a command reaching the client that typed it, a terminal's
-//! mouse and scroll events read at their sender's cell size, and an `end` that claims nothing,
-//! whether a client's own or one from a connection that only ends the session.
+//! from a client that does not drive, the pane area a client that does not drive gives dropped,
+//! a command reaching the client that typed it, a terminal's mouse and scroll events read at their
+//! sender's cell size, an `end` that claims nothing, whether a client's own or one from a
+//! connection that only ends the session, and a terminal shown while either client shows it
+//! (`specs/sessions.md`, "Operations").
 //!
 //! Each case runs a `SessionServer` in process with a `SessionClient` A on its first connection,
 //! and a second `SessionClient` B or a [`RawConnection`] R. R reads its messages in order and
@@ -23,6 +25,13 @@
 //!   the client that already drives.
 //! - Typing into the startup buffer leaves it modified and unsaved, as `session_client.rs`
 //!   measures.
+//! - A resize of a root pair spanning the pane area keeps each side at least `MIN_PANE_COLS`
+//!   wide, so in 100 columns a resize to 0.0 gives the left side `MIN_PANE_COLS / 100`, as
+//!   wolf-ffi's `pane_layout.rs` F2 asserts; 20 columns hold no two such sides, which gives 0.5.
+//! - A hidden terminal builds no frame, as wolf-ffi's `terminal_bridge.rs` asserts, but goes on
+//!   taking its program's output, and showing it again publishes a frame at once
+//!   (`crates/wolf-core/src/terminal/session.rs`, `set_shown`).
+//! - `session::identify` attaches nothing, so asking the server who is attached changes nothing.
 
 mod common;
 
@@ -31,15 +40,16 @@ use std::time::Duration;
 
 use common::{
     cat_output, config, ex_command, frame_of, insert_text, interactive_sh, key, open_cat,
-    open_session, poll_frame, poll_until, probe_values, serve, settle_for, term_key, wake_channel,
-    FlushWaiter, RawConnection, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
+    open_session, poll_frame, poll_until, probe_values, serve, settle_for, split_by_op, term_key,
+    wait_first_pane, wake_channel, FlushWaiter, RawConnection, DEFAULT_COLS, DEFAULT_ROWS,
+    FLUSH_TIMEOUT,
 };
-use wolf_core::session::end_session;
 use wolf_core::session::protocol::{Call, ClientMessage, ServerMessage};
+use wolf_core::session::{end_session, identify};
 use wolf_core::{
-    ClientOptions, Command, CoreApi, Key, MouseButton, ScrollDirection, ServerOptions,
-    SessionClient, SessionServer, TerminalId, TerminalMouseEvent, TerminalMouseKind,
-    TerminalScrollEvent, TerminalTarget,
+    ClientOptions, Command, CoreApi, Key, LayoutNode, MouseButton, PaneLayout, PaneOp,
+    ScrollDirection, ServerOptions, SessionClient, SessionServer, SplitOrientation, TerminalId,
+    TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalTarget, MIN_PANE_COLS,
 };
 
 /// How long a case watches for something that must not arrive, after what it waits for arrived.
@@ -60,6 +70,24 @@ const TRACKING: &str = "\\033[?1000h\\033[?1006h";
 
 /// The pixel position, in B's 20 by 40 cells, of the centre of cell (2, 3).
 const AT_B_CELL: (f32, f32) = (50.0, 140.0);
+
+/// The pane area the driver gives in DR9, as (cols, rows).
+const DRIVER_AREA: (u16, u16) = (100, 30);
+
+/// The pane area a client that does not drive gives in DR9: too narrow for two panes.
+const OTHER_AREA: (u16, u16) = (20, 30);
+
+/// The tolerance on a weight.
+const EPS: f64 = 1e-9;
+
+/// Text typed into SH1's cat session, which one client shows and the other hides.
+const SHOWN_TEXT: &str = "QXSHOWNQX";
+
+/// Text typed into SH2's cat session while the client that showed it is still attached.
+const BEFORE_DROP: &str = "QXBEFOREQX";
+
+/// Text typed into SH2's cat session once the client that showed it has gone.
+const AFTER_DROP: &str = "QXAFTERQX";
 
 /// A client of `server`, with its own waiter, once its replica holds the first flush.
 fn client_of(server: &SessionServer) -> (SessionClient, FlushWaiter) {
@@ -510,5 +538,172 @@ fn a_clients_own_end_claims_nothing() {
 
     drop(b);
     drop(b_waiter);
+    served.end();
+}
+
+/// The left child's weight of the root split, `None` when the root is no split.
+fn left_weight(layout: &PaneLayout) -> Option<f64> {
+    match &layout.root {
+        Some(LayoutNode::Split { weights, .. }) => weights.first().copied(),
+        _ => None,
+    }
+}
+
+/// How many clients the server lists as attached, by `session::identify`.
+fn attached_count(server: &SessionServer) -> usize {
+    let stream = server.connect().expect("SessionServer::connect failed");
+    identify(stream)
+        .unwrap_or_else(|e| panic!("session::identify failed: {e:?}"))
+        .clients
+        .len()
+}
+
+/// DR9. The pane area is a size the session takes from the driver: one a client that does not
+/// drive gives is dropped, so a resize keeps the smallest pane in the driver's area.
+#[test]
+fn the_pane_area_follows_the_driver() {
+    let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
+    let a = &served.client;
+    wait_first_pane(a, &served.waiter);
+    let (mut raw, _hello, _attach) = RawConnection::attach(&served.server, "R");
+    poll_until(
+        &served.waiter,
+        "premise: A not to drive once R attached after it",
+        || a.is_driver(),
+        |driver| !*driver,
+    );
+    a.take_driver();
+    poll_until(
+        &served.waiter,
+        "premise: A to drive after its take_driver",
+        || a.is_driver(),
+        |driver| *driver,
+    );
+
+    a.pane_op(PaneOp::SetArea {
+        cols: DRIVER_AREA.0,
+        rows: DRIVER_AREA.1,
+    });
+    let _ = a.ignorecase();
+    raw.send(&ClientMessage::Op(Call::PaneOp {
+        op: PaneOp::SetArea {
+            cols: OTHER_AREA.0,
+            rows: OTHER_AREA.1,
+        },
+    }));
+    round_trip(&mut raw, 1);
+    split_by_op(a, &served.waiter, SplitOrientation::Vertical);
+    a.pane_op(PaneOp::Resize {
+        path: Vec::new(),
+        boundary: 0,
+        fraction: 0.0,
+    });
+    let _ = a.ignorecase();
+
+    let floor = f64::from(MIN_PANE_COLS) / f64::from(DRIVER_AREA.0);
+    let left = left_weight(&a.pane_layout());
+    assert!(
+        left.is_some_and(|left| (left - floor).abs() < EPS),
+        "A, the driver, gave a {}x{} pane area, then R, which does not drive, a {}x{} one; once \
+         the server answered A's resize to 0.0, A's left weight must be {floor}, MIN_PANE_COLS \
+         of A's {} columns. It read {left:?}; 0.5 is what R's {} columns give, as is a resize \
+         that did not apply",
+        DRIVER_AREA.0,
+        DRIVER_AREA.1,
+        OTHER_AREA.0,
+        OTHER_AREA.1,
+        DRIVER_AREA.0,
+        OTHER_AREA.0
+    );
+
+    drop(raw);
+    served.end();
+}
+
+/// SH1. A terminal one client shows goes on sending frames though another client hides it
+/// after.
+#[test]
+fn a_terminal_one_client_shows_stays_shown() {
+    let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
+    let (b, b_waiter) = client_of(&served.server);
+    let a = &served.client;
+    let id = open_cat(a, &served.waiter, TerminalTarget::Window(0), "");
+
+    a.set_terminal_shown(id, true);
+    let _ = a.ignorecase();
+    b.set_terminal_shown(id, false);
+    let _ = b.ignorecase();
+    a.terminal_text(id, SHOWN_TEXT);
+    poll_frame(
+        a,
+        &served.waiter,
+        id,
+        &format!(
+            "the {SHOWN_TEXT} A typed into the cat session to show in A's frame, A having shown \
+             the session and B, after it, hidden it"
+        ),
+        |frame| cat_output(frame).contains(SHOWN_TEXT),
+    );
+
+    drop(b);
+    drop(b_waiter);
+    served.end();
+}
+
+/// SH2. A client's word that it shows a terminal goes with its detach: the terminal another
+/// client hides stops sending frames, and sends them again once that client shows it.
+#[test]
+fn a_detached_clients_shown_word_goes_with_it() {
+    let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
+    let (b, b_waiter) = client_of(&served.server);
+    let a = &served.client;
+    let id = open_cat(a, &served.waiter, TerminalTarget::Window(0), "");
+
+    a.set_terminal_shown(id, false);
+    let _ = a.ignorecase();
+    b.set_terminal_shown(id, true);
+    let _ = b.ignorecase();
+    a.terminal_text(id, BEFORE_DROP);
+    poll_frame(
+        a,
+        &served.waiter,
+        id,
+        &format!(
+            "premise: the {BEFORE_DROP} A typed to show in A's frame, A having hidden the cat \
+             session and B, after it, shown it"
+        ),
+        |frame| cat_output(frame).contains(BEFORE_DROP),
+    );
+
+    drop(b);
+    drop(b_waiter);
+    poll_until(
+        &served.waiter,
+        "premise: the server to list one attached client once B dropped",
+        || attached_count(&served.server),
+        |count| *count == 1,
+    );
+    a.terminal_text(id, AFTER_DROP);
+    settle_for(&served.waiter, ABSENCE_SETTLE);
+    let shown = cat_output(&frame_of(a, id));
+    assert!(
+        !shown.contains(AFTER_DROP),
+        "with B, which showed the cat session, detached and A hiding it, the {AFTER_DROP} A typed \
+         must be absent from A's frame {ABSENCE_SETTLE:?} later; the frame's output reads \
+         {shown:?}"
+    );
+
+    a.set_terminal_shown(id, true);
+    poll_frame(
+        a,
+        &served.waiter,
+        id,
+        &format!(
+            "the {AFTER_DROP} A typed while the cat session was hidden to show once A shows it, \
+             which proves the text reached the session"
+        ),
+        |frame| cat_output(frame).contains(AFTER_DROP),
+    );
+
     served.end();
 }

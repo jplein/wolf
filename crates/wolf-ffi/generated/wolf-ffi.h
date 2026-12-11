@@ -75,6 +75,18 @@ void* __swift_bridge__$Vec_FfiEndReply$get_mut(void* vec_ptr, uintptr_t index);
 uintptr_t __swift_bridge__$Vec_FfiEndReply$len(void* vec_ptr);
 void* __swift_bridge__$Vec_FfiEndReply$as_ptr(void* vec_ptr);
 
+typedef struct FfiSessionEnder FfiSessionEnder;
+void __swift_bridge__$FfiSessionEnder$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiSessionEnder$new(void);
+void __swift_bridge__$Vec_FfiSessionEnder$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiSessionEnder$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiSessionEnder$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiSessionEnder$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiSessionEnder$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiSessionEnder$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiSessionEnder$as_ptr(void* vec_ptr);
+
 typedef struct WolfCoreHandle WolfCoreHandle;
 void __swift_bridge__$WolfCoreHandle$_free(void* self);
 
@@ -609,6 +621,7 @@ bool __swift_bridge__$FfiEndReply$ended(void* self);
 bool __swift_bridge__$FfiEndReply$unsaved(void* self);
 bool __swift_bridge__$FfiEndReply$waiting(void* self);
 void* __swift_bridge__$FfiEndReply$programs(void* self);
+void* __swift_bridge__$FfiSessionEnder$end_session(void* self, bool force);
 uint64_t __swift_bridge__$WolfCoreHandle$wake_token(void* self);
 void* __swift_bridge__$WolfCoreHandle$read_frame(void* self);
 void* __swift_bridge__$WolfCoreHandle$read_frame_for_grid(void* self, uint64_t grid);
@@ -669,6 +682,7 @@ bool __swift_bridge__$WolfCoreHandle$connection_lost(void* self);
 bool __swift_bridge__$WolfCoreHandle$is_driver(void* self);
 void __swift_bridge__$WolfCoreHandle$take_driver(void* self);
 void* __swift_bridge__$WolfCoreHandle$end_session(void* self, bool force);
+void* __swift_bridge__$WolfCoreHandle$session_ender(void* self);
 void* __swift_bridge__$WolfCoreHandle$start_file_search(void* self);
 void* __swift_bridge__$WolfCoreHandle$start_tree_search(void* self);
 void* __swift_bridge__$WolfCoreHandle$start_search(void* self, void* query, bool use_regex, bool case_sensitive, bool all_files);

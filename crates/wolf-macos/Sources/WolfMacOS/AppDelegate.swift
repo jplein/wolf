@@ -426,6 +426,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// schedules a snapshot when it changes the order. When the main window's tab changes,
   /// the tab switched away from captures its panes' cursors and scroll first (§4); the
   /// app resigning active leaves the main tab as it is, so it captures nothing.
+  ///
+  /// The tab focus moves to claims its session's driver (`TabFocusSeam.claimant`).
   func refreshTabFocus() {
     let mainTab = controllers.first { !$0.isTornDown && $0.owns(NSApp.mainWindow) }?.tabId
     if let mainTab {
@@ -438,9 +440,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       if stacking != before { scheduleStateSnapshot() }
     }
     let next = TabFocusSeam.focusedTab(appActive: NSApp.isActive, mainTab: mainTab)
+    let claimant = TabFocusSeam.claimant(from: focusedTabId, to: next)
     for edge in TabFocusSeam.edges(from: focusedTabId, to: next) {
       let tab = controllers.first { $0.tabId == edge.tab && !$0.isTornDown }
       tab?.tabCore.setUiFocus(gained: edge.gained)
+    }
+    if let claimant {
+      controllers.first { $0.tabId == claimant && !$0.isTornDown }?.tabCore.claimDriver()
     }
     focusedTabId = next
     reportFocusedWindow()

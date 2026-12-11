@@ -77,19 +77,21 @@ The server keeps the version of each terminal's frame it last sent each client. 
 
 ### Session state
 
-The pane layout, the liveness and restart generation, the drawer's terminal, the running terminals, every pane's navigation history and the saved tab are sent whole as `state` whenever they differ from what was last sent. The client answers its accessors of each from the last state it took.
+The pane layout, the liveness and restart generation, the drawer's terminal, the running terminals, every pane's navigation history and the saved tab are sent whole as `state` whenever they differ from what was last sent. The client answers its accessors of each from the last state it took, and its layout as [the layout echo](#the-layout-echo) says.
 
 ### Operations
 
-An `op` is one call of a `CoreApi` method that returns nothing and blocks on nothing: input, focus and resizes, the navigation-history moves, the terminal input, focus, size and visibility calls, the preview scroll and a held view, and the starts of the file and content searches, which return a handle at once ([Searches](#searches)). The server applies operations in the order they arrive, behind every earlier operation and request of the same client.
+An `op` is one call of a `CoreApi` method that returns nothing and blocks on nothing: input, focus and resizes, a `pane_op` of `SetArea`, the navigation-history moves, the terminal input, focus, size and visibility calls, the preview scroll and a held view, and the starts of the file and content searches, which return a handle at once ([Searches](#searches)). The server applies operations in the order they arrive, behind every earlier operation and request of the same client.
 
 A terminal's mouse and scroll operations carry the cell size, in pixels, that the client last gave that terminal through `resize_terminal`, or zero when it gave none. The server's core reads the pointer's position at that cell size, so the event lands on the cell its sender showed under the pointer, whichever client sized the terminal last.
 
+The server keeps each attached client's last `set_terminal_shown` of each terminal and shows the terminal while any of them shows it. It leaves a terminal that no attached client has sent one of as it is, and drops a client's at its detach, so a client whose tab hides a terminal stops no other client's frames.
+
 ### Requests
 
-A `request` is a call that answers, or one that must be applied before its caller goes on, such as `pane_op`. The server runs the `WolfCore` method of its name, with that method's own budget and fallback, so a wedged Neovim or one waiting on the user answers as it does in process. It then sends the session state if it changed, then the terminal frames newer than those sent, then the `reply`; every record tapped before the call returned precedes the reply.
+A `request` is a call that answers, or one that must be applied before its caller goes on, such as a `pane_op` other than `SetArea`. The server runs the `WolfCore` method of its name, with that method's own budget and fallback, so a wedged Neovim or one waiting on the user answers as it does in process. It then sends the session state if it changed, then the terminal frames newer than those sent, then the `reply`; every record tapped before the call returned precedes the reply.
 
-The client blocks the calling thread for the reply up to `ClientOptions::request_timeout`. A timeout, a lost connection or a value that does not decode answers the fallback the `WolfCore` method gives on an error, and a late reply is dropped. A method that returns nothing returns once the server applied it, and `restart_nvim`'s error is `SessionError::Remote`.
+The client blocks the calling thread for the reply up to `ClientOptions::request_timeout`, but for a resize it echoes ([The layout echo](#the-layout-echo)). A timeout, a lost connection or a value that does not decode answers the fallback the `WolfCore` method gives on an error, and a late reply is dropped. A method that returns nothing returns once the server applied it, and `restart_nvim`'s error is `SessionError::Remote`.
 
 ### Searches
 
@@ -101,27 +103,29 @@ Each update carries the entries or matches past those last sent, with `complete`
 
 The driver is the attached client that last attached, sent `drive` or sent input, and when it detaches, the remaining client that did one of these last becomes the driver. Input is a key, text, a paste, or a mouse or scroll event, for Neovim or a terminal. The server makes the sender of input the driver before it applies the input, so a command it raises, such as the file picker's, reaches the client that typed it. An `end` claims nothing, and neither does a connection whose hello attached nothing.
 
-The server sends `driver` with `true` to a client that becomes the driver and with `false` to one that stops being it, and a client reads itself the driver until told otherwise. The session takes its sizes and appearance from the driver: the server drops those another client sends, by `resize`, `resize_grid`, `resize_terminal`, `set_background` or the matching `send_input` event. A client keeps the last of each its front-end gave it, sends each while it drives, and sends them again as it becomes the driver, those of closed grids and ended terminals aside, before it reads itself the driver.
+The server sends `driver` with `true` to a client that becomes the driver and with `false` to one that stops being it, and a client reads itself the driver until told otherwise.
 
-Each front-end veils the tab of a client that is not the driver, with a button that sends `drive`.
+The session takes its sizes and appearance from the driver: the server drops those another client sends, by `resize`, `resize_grid`, `resize_terminal`, `set_background`, a `pane_op` of `SetArea` or the matching `send_input` event. A client keeps the last of each its front-end gave it, sends each while it drives, and sends them again as it becomes the driver, those of closed grids and ended terminals aside, before it reads itself the driver.
+
+A macOS tab whose client does not drive paints the session at the driver's sizes, clipped or padded, and its client sends `drive` when the tab gains focus, its window main in the active application. A GNOME tab whose client does not drive is veiled, with a button that sends `drive`.
 
 ## The client
 
 `SessionClient::connect` sends the hello, reads the answer and the attach, and starts a reader thread that applies everything the server sends and fires the front-end's wake as an in-process core does. It fails with `SessionError::Version` when the server speaks another version. It ignores `SIGPIPE` for the process, as `WolfCore::start` does, so a write to a server that has gone fails rather than kills the host.
 
-| Route                    | Methods                                                                                                                                                                         |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The replica              | `read_snapshot` and the reads of it, `window_cursor`, `open_files`, `preview_body`, `preview_page`, `pane_status`, `display_path`, and `live_cwd` from the records              |
-| The session state        | `restart_generation`, `liveness`, `pane_layout`, `sync_panes`, `drawer_terminal`, `live_terminals`, the navigation-history reads, `saved_tab`                                   |
-| Terminal frames          | `terminal_frame`                                                                                                                                                                |
-| Queues                   | `drain_commands`; `drain_intents` answers none and `has_pending_intents` `false`, since the server's pane model takes every intent                                              |
-| The client's own machine | `recent_dirs`, `record_recent_dir`, `command_mru`                                                                                                                               |
-| Searches                 | `start_file_search`, `start_search`, an operation each, then the server's updates ([Searches](#searches))                                                                       |
-| Operations               | Every method that returns nothing and blocks on nothing                                                                                                                         |
-| Requests                 | Every blocking query, `mru_recent`, `preview_asset`, the terminal opens and binds, `terminal_list`, the restart calls, the pane-model calls and the saved-tab calls, and `kill` |
-| `end`, forced            | `shutdown`, which is `Ok` when the server has already gone                                                                                                                      |
+| Route                    | Methods                                                                                                                                                                                       |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The replica              | `read_snapshot` and the reads of it, `window_cursor`, `open_files`, `preview_body`, `preview_page`, `pane_status`, `display_path`, and `live_cwd` from the records                            |
+| The session state        | `restart_generation`, `liveness`, `pane_layout`, `sync_panes`, `drawer_terminal`, `live_terminals`, the navigation-history reads, `saved_tab`                                                 |
+| Terminal frames          | `terminal_frame`                                                                                                                                                                              |
+| Queues                   | `drain_commands`; `drain_intents` answers none and `has_pending_intents` `false`, since the server's pane model takes every intent                                                            |
+| The client's own machine | `recent_dirs`, `record_recent_dir`, `command_mru`                                                                                                                                             |
+| Searches                 | `start_file_search`, `start_search`, an operation each, then the server's updates ([Searches](#searches))                                                                                     |
+| Operations               | Every method that returns nothing and blocks on nothing                                                                                                                                       |
+| Requests                 | Every blocking query, `mru_recent`, `preview_asset`, the terminal opens and binds, `terminal_list`, the restart calls, the pane-model calls but `SetArea` and the saved-tab calls, and `kill` |
+| `end`, forced            | `shutdown`, which is `Ok` when the server has already gone                                                                                                                                    |
 
-A terminal pane's `pane_status` names the program its frame reports. `sync_panes` answers whether the session state's layout differs from what its last call saw.
+A terminal pane's `pane_status` names the program its frame reports. `sync_panes` answers whether the layout the client presents differs from what its last call saw.
 
 The recent folders and the command palette's recency are the client's own machine's, by the functions `WolfCore`'s methods use, and a front-end's tab on another machine's session records a folder it opens with that machine ([application-state.md §1](application-state.md#1-storage)). The searches, the recent files and the preview's images are the server's machine's. `preview_asset`'s answer carries the image's bytes as one msgpack binary beside its `mime`, not as a serde body.
 
@@ -129,11 +133,17 @@ The client holds each wait it is handed under an id of its own and sends the id;
 
 For a client of a server it does not own, a daemon's, `set_session_id` does nothing, and `session_id` answers the hello's `session`, since the client's terminals are its server's, which carry their session's ID. A client that `start_in_process` started owns its server, so its `set_session_id` gives that server's core the ID, which its `session_id` then answers: the terminals of a tab whose server runs inside its application carry the session the tab is saved under ([cli-and-file-open.md §3](cli-and-file-open.md#wolf_session_id)).
 
-`SessionClient::end` sends `end` on the client's own connection and returns the server's `ended`, and `detach` closes the connection, which leaves the session running. `ended` reads whether the server sent `ended` with `ended` true, and `connected` whether the connection stands. `is_driver` reads the last `driver` the server sent, and `take_driver` sends `drive`.
+`SessionClient::end` sends `end` on the client's own connection and returns the server's `ended`, and `detach` closes the connection, which leaves the session running. `ender` returns a `SessionEnder`, which does what `end` does from any thread, so a front-end can wait for the answer off its main thread. `ended` reads whether the server sent `ended` with `ended` true, and `connected` whether the connection stands. `is_driver` reads the last `driver` the server sent, and `take_driver` sends `drive`.
 
 When the connection ends, the client's liveness is `Dead`, every pending request answers its fallback at once, every held wait answers `1`, and the front-end wakes. A read guard held across a request holds the replica's publish, and so the reply behind it, until the request times out.
 
 A front-end closes the tab of a session that ended, and reattaches the tab of a connection that dropped to its session under the same tab ID, showing an overlay meanwhile and waiting before each attempt a delay that doubles up to a cap. It stops once no server runs the session, or after a bounded number of failed attempts, each front-end's own, and then offers Start Again, which starts the session under its ID when no server runs it and attaches the tab. A tab on another machine's session asks that machine's broker whether a server runs it, and a machine that cannot be reached fails the attempt.
+
+### The layout echo
+
+A `pane_op` of `Resize` or `ResizeDrawer` changes the layout the client presents at once, as the pane model would over the pane area the client last gave, and goes to the server as a request the client does not wait for. Until the reply to its latest such request, the client keeps presenting its own layout and takes the rest of each `state`. At that reply, which follows the `state` the request caused, it presents the server's layout again, so a divider drag never fights its own echo, and another client's change shows once the drag's last resize is answered.
+
+The layout's `version` rises by one from the attach's with each layout the client presents, its own resizes among them, so it is the client's own and not the server's.
 
 ## Unattached connections
 

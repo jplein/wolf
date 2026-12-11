@@ -17,8 +17,6 @@ private final class RecordingTabCoreView: TabCoreView {
   private(set) var flashes = 0
   /// How many times the view was told its session ended.
   private(set) var sessionEnds = 0
-  /// Every veil state shown, in order.
-  private(set) var veils: [Bool] = []
 
   func onRenderWake() {}
   func drainAndDispatchCommands() {}
@@ -30,7 +28,6 @@ private final class RecordingTabCoreView: TabCoreView {
   func flashRestartNotice() { flashes += 1 }
   func resetAfterRestart() { resets += 1 }
   func sessionEnded() { sessionEnds += 1 }
-  func showVeil(_ shown: Bool) { veils.append(shown) }
 
   /// Whether any overlay shown was the crash overlay.
   var showedCrash: Bool {

@@ -167,8 +167,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// answered at teardown.
   private var closeCommands: [(item: FfiOpenItem, window: String)] = []
 
-  /// The veil over a tab whose client does not drive its session; `nil` before `build()`.
-  private var veil: SessionVeilView?
+  /// Whether an End Session waits for its server's answer, so a second one does nothing.
+  private var endingSession = false
 
   /// The session picker (File > Sessions…) and the panel host owning its child window, `nil`
   /// until first opened and after `teardown()`.
@@ -272,10 +272,6 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
 
     // The overlay's button restarts this tab's Neovim, or starts its stopped session again.
     paneContainer.onRestart = { [weak self] in self?.tabCore.overlayAction() }
-
-    let veil = SessionVeilView()
-    veil.onTakeBack = { [weak self] in self?.handle?.take_driver() }
-    self.veil = veil
 
     // Hosted in a child panel in front of this window, so it renders above the preview
     // `WKWebView`. The host is held strongly; resign-key dismisses through a weak capture.
@@ -490,42 +486,62 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     window?.close()
   }
 
-  /// Shows or hides the veil over a tab whose client does not drive its session. Hiding it, as
-  /// the client drives again, sends the session this view's sizes again.
-  func showVeil(_ shown: Bool) {
-    guard let veil, let paneContainer, veil.isHidden == shown else { return }
-    if shown {
-      veil.removeFromSuperview()
-      paneContainer.addSubview(veil)
-      veil.show()
-    } else {
-      veil.hide()
-      paneContainer.resendSizes()
-      window?.makeFirstResponder(paneContainer)
-    }
-  }
-
   /// File > End Session (`specs/application-state.md#ending-a-session`). A tab whose Neovim
   /// ends with it closes as Close Tab does. A tab on a session asks its server to end it: an
   /// end closes the tab through its wake, a Neovim waiting on the user raises the tab, an
   /// unsaved buffer or a running program asks whether to end the session anyway, and an
-  /// answer with no reason is refused in the toast.
+  /// answer with no reason is refused in the toast. The end waits for its server's answer off
+  /// the main thread.
   func endSession() {
-    guard !isTornDown, let handle, let window else { return }
+    guard !isTornDown, let window else { return }
     guard tabCore.detaches else {
       window.performClose(nil)
       return
     }
-    let reply = handle.end_session(false)
-    guard !reply.ended() else { return }
-    if reply.waiting() {
+    endOffMain(force: false) { [weak self] reply in
+      self?.answerEnd(reply)
+    }
+  }
+
+  /// A server's answer to End Session, read off the main thread.
+  private struct EndAnswer {
+    let ended: Bool
+    let unsaved: Bool
+    let waiting: Bool
+    let programs: [String]
+  }
+
+  /// Ends the session with `force` on a global queue, through the handle's ender, and hands the
+  /// answer to `then` on the main queue, unless the controller is gone or torn down. Does
+  /// nothing while an earlier end waits.
+  private func endOffMain(force: Bool, then: @escaping (EndAnswer) -> Void) {
+    guard !endingSession, let handle else { return }
+    endingSession = true
+    let ender = handle.session_ender()
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let reply = ender.end_session(force)
+      let answer = EndAnswer(
+        ended: reply.ended(), unsaved: reply.unsaved(), waiting: reply.waiting(),
+        programs: reply.programs().map { $0.as_str().toString() })
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.endingSession = false
+        guard !self.isTornDown else { return }
+        then(answer)
+      }
+    }
+  }
+
+  /// Acts on the server's answer to an unforced End Session.
+  private func answerEnd(_ reply: EndAnswer) {
+    guard !reply.ended, let window else { return }
+    if reply.waiting {
       raise()
       return
     }
-    let programs = reply.programs().map { $0.as_str().toString() }
     guard
       let prompt = EndSessionSeam.prompt(
-        ended: false, unsaved: reply.unsaved(), waiting: false, programs: programs,
+        ended: false, unsaved: reply.unsaved, waiting: false, programs: reply.programs,
         title: CwdTitleSeam.windowTitle(
           cwd: persistedCwd, home: Self.home, machine: tabCore.machine))
     else {
@@ -540,9 +556,11 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     alert.addButton(withTitle: "End Session")
     alert.addButton(withTitle: "Cancel")
     alert.beginSheetModal(for: window) { [weak self] response in
-      guard response == .alertFirstButtonReturn, let self, let handle = self.handle else { return }
-      if !handle.end_session(true).ended() {
-        self.refuse(RefusalSeam.sessionNotEnded)
+      guard response == .alertFirstButtonReturn, let self else { return }
+      self.endOffMain(force: true) { [weak self] forced in
+        if !forced.ended {
+          self?.refuse(RefusalSeam.sessionNotEnded)
+        }
       }
     }
   }

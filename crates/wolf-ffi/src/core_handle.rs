@@ -13,7 +13,7 @@ use crate::{
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiEndReply, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize,
     FfiHistoryEntry, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem, FfiPaneLayout,
-    FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch,
+    FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch, FfiSessionEnder,
     FfiTerminalFrame, FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer, FfiWinInfo,
     FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
@@ -868,6 +868,20 @@ impl WolfCoreHandle {
                     FfiEndReply::default()
                 }
             }
+        })
+    }
+
+    /// An ender of the attached session, which may end it from any thread; the default, which
+    /// answers the default end reply, for a handle that is not on a server.
+    #[must_use]
+    pub fn session_ender(&self) -> FfiSessionEnder {
+        guarded(Some(self), FfiSessionEnder::default(), || {
+            let core = self.core.borrow();
+            let ender = match core.as_ref() {
+                Some(HandleCore::Session { client, .. }) => Some(client.ender()),
+                _ => None,
+            };
+            FfiSessionEnder { ender }
         })
     }
 

@@ -1,7 +1,7 @@
 //! Sessions: the session protocol, an in-process server endpoint, [`SessionServer`], the
 //! [`registry`] of the session servers' sockets, [`SessionDaemon`], which serves a session on its
 //! socket, the saved-state store, [`SessionStore`], the listing of running and saved sessions,
-//! [`list_sessions`] and [`find_session`], [`describe_session`], the client, [`SessionClient`], with its [`Replica`], and
+//! [`list_sessions`] and [`find_session`], [`describe_session`], the client, [`SessionClient`], with its [`Replica`] and its [`SessionEnder`], and
 //! [`Unattached`], a connection that attaches nothing, for the `wolf` command, and [`remote`], a
 //! client's channels to another machine, whose `wolf internal-broker` serves [`broker`].
 //! `specs/sessions.md` is the contract.
@@ -37,7 +37,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-pub use client::SessionClient;
+pub use client::{SessionClient, SessionEnder};
 pub use daemon::{DaemonError, SessionDaemon};
 pub use replica::Replica;
 pub use server::SessionServer;

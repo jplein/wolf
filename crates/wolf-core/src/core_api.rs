@@ -454,15 +454,17 @@ pub trait CoreApi {
     /// As [`WolfCore::restart_nvim`].
     fn restart_nvim(&self) -> Result<bool, CoreError>;
 
-    /// Advances the pane model. Through a client: whether the session state's layout differs
-    /// from what the last call saw. See [`WolfCore::sync_panes`].
+    /// Advances the pane model. Through a client: whether the layout it presents differs from
+    /// what the last call saw. See [`WolfCore::sync_panes`].
     fn sync_panes(&self) -> bool;
 
-    /// The pane layout. Through a client: the session state. See [`WolfCore::pane_layout`].
+    /// The pane layout. Through a client: the layout it presents,
+    /// `specs/sessions.md#the-layout-echo`. See [`WolfCore::pane_layout`].
     #[must_use]
     fn pane_layout(&self) -> Arc<PaneLayout>;
 
-    /// Applies a layout operation. Through a client: a request. See [`WolfCore::pane_op`].
+    /// Applies a layout operation. Through a client: a request, which a resize does not wait for,
+    /// and `SetArea` an operation while it drives. See [`WolfCore::pane_op`].
     fn pane_op(&self, op: PaneOp);
 
     /// Restores a saved tab. Through a client: a request. See [`WolfCore::restore_panes`].

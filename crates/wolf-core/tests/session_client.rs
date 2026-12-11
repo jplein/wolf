@@ -470,8 +470,8 @@ fn the_client_saves_its_tab_to_the_store_it_is_handed() {
     served.end();
 }
 
-/// C8. A pane operation through the client returns once the server applied it, so the layout
-/// read right after it holds its effect.
+/// C8. A pane operation the client sends as a request, as Toggle Zoom, returns once the server
+/// applied it, so the layout read right after it holds its effect.
 #[test]
 fn a_pane_op_through_the_client_is_in_the_layout_when_it_returns() {
     enter_base();

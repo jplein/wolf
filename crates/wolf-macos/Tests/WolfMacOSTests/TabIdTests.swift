@@ -21,7 +21,6 @@ private final class RestartCountingView: TabCoreView {
   func flashRestartNotice() { flashes += 1 }
   func resetAfterRestart() {}
   func sessionEnded() {}
-  func showVeil(_ shown: Bool) {}
 }
 
 /// The tab IDs and `WOLF_SESSION_ID` of `specs/cli-and-file-open.md` §3 over real cores from

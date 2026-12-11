@@ -933,6 +933,86 @@ extension FfiEndReply: Vectorizable {
 }
 
 
+public class FfiSessionEnder: FfiSessionEnderRefMut {
+    var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$FfiSessionEnder$_free(ptr)
+        }
+    }
+}
+public class FfiSessionEnderRefMut: FfiSessionEnderRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class FfiSessionEnderRef {
+    var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension FfiSessionEnderRef {
+    public func end_session(_ force: Bool) -> FfiEndReply {
+        FfiEndReply(ptr: __swift_bridge__$FfiSessionEnder$end_session(ptr, force))
+    }
+}
+extension FfiSessionEnder: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_FfiSessionEnder$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_FfiSessionEnder$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiSessionEnder) {
+        __swift_bridge__$Vec_FfiSessionEnder$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_FfiSessionEnder$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (FfiSessionEnder(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiSessionEnderRef> {
+        let pointer = __swift_bridge__$Vec_FfiSessionEnder$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiSessionEnderRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiSessionEnderRefMut> {
+        let pointer = __swift_bridge__$Vec_FfiSessionEnder$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiSessionEnderRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiSessionEnderRef> {
+        UnsafePointer<FfiSessionEnderRef>(OpaquePointer(__swift_bridge__$Vec_FfiSessionEnder$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_FfiSessionEnder$len(vecPtr)
+    }
+}
+
+
 public class WolfCoreHandle: WolfCoreHandleRefMut {
     var isOwned: Bool = true
 
@@ -1197,6 +1277,10 @@ extension WolfCoreHandleRef {
 
     public func end_session(_ force: Bool) -> FfiEndReply {
         FfiEndReply(ptr: __swift_bridge__$WolfCoreHandle$end_session(ptr, force))
+    }
+
+    public func session_ender() -> FfiSessionEnder {
+        FfiSessionEnder(ptr: __swift_bridge__$WolfCoreHandle$session_ender(ptr))
     }
 
     public func start_file_search() -> FfiFileSearch {

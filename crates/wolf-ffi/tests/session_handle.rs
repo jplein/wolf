@@ -1,8 +1,9 @@
 //! Real-Neovim tests of a handle attached to a session server through `wolf_ffi_attach`, against
 //! `specs/application-state.md` §9 and `specs/sessions.md`, "The client": the handle's `shutdown`,
 //! its `kill` and a caught panic in one of its calls detach it and leave the session running;
-//! `end_session` refuses an unsaved buffer unless forced, and a forced one ends the session; a
-//! server that stops reads as a lost connection, not an ended session; an attached tab is written
+//! `end_session` refuses an unsaved buffer unless forced, and a forced one ends the session, as
+//! does the ender `session_ender` gives, used on another thread; a server that stops reads as a
+//! lost connection, not an ended session; an attached tab is written
 //! as a reference to its server's session; the session ID a handle's terminals carry is its
 //! server's when attached, and in process or served inside the app the one the shared store saves
 //! its tab under; a handle on another machine names it, searches its session's files, is
@@ -387,6 +388,69 @@ fn end_session_refuses_unsaved_then_ends_forced() {
     );
     poll(
         &format!("session {session} to stop running once end_session(true) answered ended"),
+        || !wolf_ffi_session_running(session.to_string()),
+    );
+    handle.shutdown();
+    daemon.end();
+}
+
+/// F16. The ender a handle gives answers `end_session` on another thread as the handle's own
+/// does: without force it refuses an unsaved buffer, and with force it ends the session.
+#[test]
+fn a_session_ender_ends_from_another_thread() {
+    let Some(init_lua) = session_env() else {
+        return;
+    };
+    let cwd = tempfile::tempdir().expect("failed to create the session's cwd");
+    let daemon = Daemon::serve(&init_lua, cwd.path());
+    let session = daemon.session;
+    let handle = attach_handle(session, "");
+    handle.send_key(char_key('i'));
+    type_str(&handle, UNSAVED);
+    handle.send_key(esc_key());
+    poll_until(
+        &format!("premise: the typed {UNSAVED} to show in the handle's frame"),
+        || frame_text(&handle.read_frame()),
+        |text| text.contains(UNSAVED),
+    );
+
+    let ender = handle.session_ender();
+    let (ended, unsaved) = std::thread::spawn(move || {
+        let reply = ender.end_session(false);
+        (reply.ended(), reply.unsaved())
+    })
+    .join()
+    .expect("the thread of the unforced end panicked");
+    assert!(
+        !ended && unsaved,
+        "an ender's end_session(false) on another thread, with an unsaved buffer, must answer \
+         unsaved and not ended; it answered ended {ended} and unsaved {unsaved}. Both false is \
+         FfiEndReply's default"
+    );
+    assert!(
+        wolf_ffi_session_running(session.to_string()),
+        "session {session} must still run after an ender's refused end"
+    );
+
+    let ender = handle.session_ender();
+    let (ended, unsaved, waiting, programs) = std::thread::spawn(move || {
+        let reply = ender.end_session(true);
+        (
+            reply.ended(),
+            reply.unsaved(),
+            reply.waiting(),
+            reply.programs(),
+        )
+    })
+    .join()
+    .expect("the thread of the forced end panicked");
+    assert!(
+        ended,
+        "a second ender's end_session(true) on another thread must end the session; it \
+         answered ended false, unsaved {unsaved}, waiting {waiting} and programs {programs:?}"
+    );
+    poll(
+        &format!("session {session} to stop running once an ender's end_session(true) answered"),
         || !wolf_ffi_session_running(session.to_string()),
     );
     handle.shutdown();

@@ -12,6 +12,9 @@
 //! (`specs/sessions.md#the-driver`, `specs/sessions.md#divergence`). The held sizes' lock is taken
 //! before the stream's, and before the replica's and the session state's while a switch reads
 //! which grids and terminals remain; no path takes it under any of those.
+//!
+//! A resize is presented at once and sent as a request the caller does not wait for; until its
+//! reply, each `state`'s layout is ignored (`specs/sessions.md#the-layout-echo`).
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::os::unix::net::UnixStream;
@@ -156,8 +159,24 @@ struct ClientShared {
 struct HeldState {
     /// The state.
     state: SessionState,
-    /// Its pane layout, shared with callers.
+    /// The pane layout the client presents, shared with callers: the state's, or its own echo.
     layout: Arc<PaneLayout>,
+    /// The request ID of the client's latest resize, until its reply.
+    echo: Option<u64>,
+}
+
+impl HeldState {
+    /// Presents `layout` when it differs from the presented one but for its version, under the
+    /// version one past the presented one; answers whether it did.
+    fn present(&mut self, mut layout: PaneLayout) -> bool {
+        layout.version = self.layout.version;
+        if layout == *self.layout {
+            return false;
+        }
+        layout.version = self.layout.version.wrapping_add(1);
+        self.layout = Arc::new(layout);
+        true
+    }
 }
 
 /// The last of each size and the appearance a client's front-end gave.
@@ -171,11 +190,13 @@ struct Sizes {
     terminals: BTreeMap<TerminalId, (u16, u16, u32, u32)>,
     /// The last `set_background`.
     dark: Option<bool>,
+    /// The last `pane_op` of `SetArea`.
+    area: Option<(u16, u16)>,
 }
 
 impl Sizes {
     /// The calls that give the session every size and the appearance held: the appearance, then
-    /// the screen, then each grid and each terminal.
+    /// the screen, then the pane area, then each grid and each terminal.
     fn calls(&self) -> Vec<Call> {
         let mut calls = Vec::new();
         if let Some(dark) = self.dark {
@@ -183,6 +204,11 @@ impl Sizes {
         }
         if let Some((cols, rows)) = self.screen {
             calls.push(Call::Resize { cols, rows });
+        }
+        if let Some((cols, rows)) = self.area {
+            calls.push(Call::PaneOp {
+                op: PaneOp::SetArea { cols, rows },
+            });
         }
         for (&grid, &(cols, rows)) in &self.grids {
             calls.push(Call::ResizeGrid { grid, cols, rows });
@@ -280,6 +306,7 @@ impl SessionClient {
             state: Mutex::new(HeldState {
                 layout: Arc::new(state.pane_layout.clone()),
                 state,
+                echo: None,
             }),
             frames: Mutex::new(HashMap::new()),
             commands: Mutex::new(VecDeque::new()),
@@ -365,28 +392,16 @@ impl SessionClient {
     /// [`SessionError::Io`] when none arrives within the request timeout, and any error of the
     /// send.
     pub fn end(&self, force: bool) -> Result<EndReply, SessionError> {
-        self.shared.end_reply.lock().take();
-        self.send(&ClientMessage::End(End { force }))?;
-        let deadline = Instant::now() + self.opts.request_timeout;
-        let mut slot = self.shared.end_reply.lock();
-        loop {
-            if let Some(reply) = slot.take() {
-                return Ok(reply);
-            }
-            if *self.shared.dead.lock() {
-                return Err(SessionError::Closed);
-            }
-            if self
-                .shared
-                .end_answered
-                .wait_until(&mut slot, deadline)
-                .timed_out()
-            {
-                return Err(SessionError::Io(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "the end timed out",
-                )));
-            }
+        self.ender().end(force)
+    }
+
+    /// A [`SessionEnder`] of this connection, which may end the session from any thread.
+    #[must_use]
+    pub fn ender(&self) -> SessionEnder {
+        SessionEnder {
+            stream: self.stream.clone(),
+            shared: self.shared.clone(),
+            timeout: self.opts.request_timeout,
         }
     }
 
@@ -510,6 +525,26 @@ impl SessionClient {
         }
     }
 
+    /// Presents `op`, a resize, over the pane area held, and sends it as a request whose reply
+    /// ends the echo (`specs/sessions.md#the-layout-echo`).
+    fn echo(&self, op: PaneOp) {
+        let area = self.shared.sizes.lock().area.unwrap_or((0, 0));
+        let id = self.next_request.fetch_add(1, Ordering::SeqCst);
+        {
+            let mut held = self.shared.state.lock();
+            let mut layout = PaneLayout::clone(&held.layout);
+            if layout.apply_resize(&op, area) {
+                held.present(layout);
+            }
+            held.echo = Some(id);
+        }
+        let call = Call::PaneOp { op };
+        if let Err(e) = self.send(&ClientMessage::Request { id, call }) {
+            tracing::warn!("pane_op failed: {e}");
+            self.shared.end_echo(id);
+        }
+    }
+
     /// Sends `call` as a request whose method returns nothing, and returns once the server
     /// applied it.
     fn request_unit(&self, what: &str, call: Call) {
@@ -559,6 +594,54 @@ impl SessionClient {
         self.shared.wait_dead(self.opts.request_timeout);
         if let Some(server) = self.server.take() {
             server.join();
+        }
+    }
+}
+
+/// Ends a [`SessionClient`]'s session from any thread, as [`SessionClient::end`] does, so a
+/// front-end can wait for the server's answer off its main thread.
+#[derive(Clone)]
+pub struct SessionEnder {
+    /// The client's connection.
+    stream: Arc<Mutex<UnixStream>>,
+    /// What the client's reader thread shares.
+    shared: Arc<ClientShared>,
+    /// The client's request timeout.
+    timeout: Duration,
+}
+
+impl SessionEnder {
+    /// Sends `end` on the client's connection and returns the server's `ended`: the session
+    /// ended, or the reasons it refused, which only this client is sent.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Closed`] when the connection ends before an answer, a timed-out
+    /// [`SessionError::Io`] when none arrives within the request timeout, and any error of the
+    /// send.
+    pub fn end(&self, force: bool) -> Result<EndReply, SessionError> {
+        self.shared.end_reply.lock().take();
+        send_on(&self.stream, &ClientMessage::End(End { force }))?;
+        let deadline = Instant::now() + self.timeout;
+        let mut slot = self.shared.end_reply.lock();
+        loop {
+            if let Some(reply) = slot.take() {
+                return Ok(reply);
+            }
+            if *self.shared.dead.lock() {
+                return Err(SessionError::Closed);
+            }
+            if self
+                .shared
+                .end_answered
+                .wait_until(&mut slot, deadline)
+                .timed_out()
+            {
+                return Err(SessionError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the end timed out",
+                )));
+            }
         }
     }
 }
@@ -629,7 +712,7 @@ impl ClientShared {
                 if let Some(reply) = self.pending.lock().replies.remove(&id) {
                     let _ = reply.send(value);
                 }
-                false
+                self.end_echo(id)
             }
             ServerMessage::WaitEnded { id, status } => {
                 let wait = self.waits.lock().remove(&id);
@@ -726,7 +809,8 @@ impl ClientShared {
         }
     }
 
-    /// Takes `state`, and posts its tab to an attached store when it differs from the last.
+    /// Takes `state`, presenting its layout unless an echo stands, and posts its tab to an
+    /// attached store when it differs from the last.
     fn set_state(&self, state: SessionState) {
         {
             let mut store = self.store.lock();
@@ -744,10 +828,22 @@ impl ClientShared {
             }
         }
         let mut held = self.state.lock();
-        if held.state.pane_layout != state.pane_layout {
-            held.layout = Arc::new(state.pane_layout.clone());
+        if held.echo.is_none() {
+            held.present(state.pane_layout.clone());
         }
         held.state = state;
+    }
+
+    /// Ends the echo of request `id` when it is the latest resize's, presenting the session
+    /// state's layout; answers whether that presented a new layout.
+    fn end_echo(&self, id: u64) -> bool {
+        let mut held = self.state.lock();
+        if held.echo != Some(id) {
+            return false;
+        }
+        held.echo = None;
+        let layout = held.state.pane_layout.clone();
+        held.present(layout)
     }
 
     /// Marks the connection dead: every pending request answers its fallback at once, every held
@@ -1346,7 +1442,7 @@ impl CoreApi for SessionClient {
     }
 
     fn sync_panes(&self) -> bool {
-        let version = self.state(|s| s.pane_layout.version);
+        let version = self.shared.state.lock().layout.version;
         self.layout_seen.swap(version, Ordering::SeqCst) != version
     }
 
@@ -1355,7 +1451,13 @@ impl CoreApi for SessionClient {
     }
 
     fn pane_op(&self, op: PaneOp) {
-        self.request_unit("pane_op", Call::PaneOp { op });
+        match op {
+            PaneOp::SetArea { cols, rows } => {
+                self.hold_size(|sizes| sizes.area = Some((cols, rows)), Call::PaneOp { op })
+            }
+            PaneOp::Resize { .. } | PaneOp::ResizeDrawer(_) => self.echo(op),
+            op => self.request_unit("pane_op", Call::PaneOp { op }),
+        }
     }
 
     fn restore_panes(&self, content: &TabContent) {

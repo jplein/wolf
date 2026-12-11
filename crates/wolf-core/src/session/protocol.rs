@@ -344,6 +344,9 @@ impl Call {
             Self::ResizeGrid { .. } => DriverRole::DriverOnly,
             Self::ResizeTerminal { .. } => DriverRole::DriverOnly,
             Self::SetBackground { .. } => DriverRole::DriverOnly,
+            Self::PaneOp {
+                op: PaneOp::SetArea { .. },
+            } => DriverRole::DriverOnly,
             Self::WaitOn { .. }
             | Self::EchoError { .. }
             | Self::OpenAt { .. }

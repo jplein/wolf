@@ -352,8 +352,8 @@ fn a_resize_sets_the_weights_and_keeps_the_smallest_pane() {
     a_resize_sets_the_weights_case(start_panes());
 }
 
-/// L7 through a session server, where each operation is a request that returns once the server
-/// applied it.
+/// L7 through a session server, where a resize is in the layout the client presents when the
+/// call returns (`specs/sessions.md#the-layout-echo`).
 #[test]
 fn a_resize_sets_the_weights_and_keeps_the_smallest_pane_through_server() {
     a_resize_sets_the_weights_case(start_served_panes());

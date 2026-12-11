@@ -752,6 +752,8 @@ enum ConnState {
         claim: u64,
         /// The searches it started, by its ID for each.
         searches: HashMap<u64, Arc<ServedSearch>>,
+        /// Its last `set_terminal_shown` of each terminal.
+        shown: HashMap<TerminalId, bool>,
     },
 }
 
@@ -1232,6 +1234,7 @@ impl Server {
                 info,
                 claim: 0,
                 searches: HashMap::new(),
+                shown: HashMap::new(),
             };
         }
         touch_socket(self.socket.as_deref());
@@ -1263,18 +1266,25 @@ impl Server {
         }
     }
 
-    /// Detaches connection `id`, ending its searches, and hands the driver over when it drove.
+    /// Detaches connection `id`, ending its searches, shows each terminal it spoke of as the
+    /// remaining connections do, and hands the driver over when it drove.
     fn drop_conn(&mut self, id: u64) {
         match self.conns.remove(&id).map(|conn| (conn.state, conn.stream)) {
             Some((
                 ConnState::Attached {
-                    outbox, searches, ..
+                    outbox,
+                    searches,
+                    shown,
+                    ..
                 },
                 _,
             )) => {
                 drop(searches);
                 self.shared.tap.unregister(&outbox);
                 outbox.close();
+                for terminal in shown.into_keys() {
+                    self.apply_shown(terminal);
+                }
             }
             Some((_, stream)) => {
                 let _ = stream.shutdown(Shutdown::Both);
@@ -1282,6 +1292,26 @@ impl Server {
             None => {}
         }
         self.hand_over(id);
+    }
+
+    /// Whether terminal `id` is shown by any attached connection's last word on it; `None` while
+    /// none has one (`specs/sessions.md#operations`).
+    fn shown_by_any(&self, id: TerminalId) -> Option<bool> {
+        self.conns
+            .values()
+            .filter_map(|conn| match &conn.state {
+                ConnState::Attached { shown, .. } => shown.get(&id).copied(),
+                _ => None,
+            })
+            .reduce(|any, shown| any || shown)
+    }
+
+    /// Shows or hides terminal `id` as [`shown_by_any`](Self::shown_by_any) says, and leaves it
+    /// as it is while no attached connection has a word on it.
+    fn apply_shown(&self, id: TerminalId) {
+        if let (Some(core), Some(shown)) = (&self.core, self.shown_by_any(id)) {
+            core.set_terminal_shown(id, shown);
+        }
     }
 
     /// Answers `end`: refuses, unless `force`, a Neovim waiting on the user, an unsaved buffer
@@ -1537,7 +1567,14 @@ impl Server {
                 cell_h_px,
             } => core.terminal_scroll_scaled(id, event, (cell_w_px, cell_h_px)),
             Call::TerminalFocus { id, gained } => core.terminal_focus(id, gained),
-            Call::SetTerminalShown { id, shown } => core.set_terminal_shown(id, shown),
+            Call::SetTerminalShown { id, shown } => {
+                if let Some(ConnState::Attached { shown: words, .. }) =
+                    self.conns.get_mut(&conn).map(|c| &mut c.state)
+                {
+                    words.insert(id, shown);
+                }
+                self.apply_shown(id);
+            }
             Call::ResizeTerminal {
                 id,
                 cols,

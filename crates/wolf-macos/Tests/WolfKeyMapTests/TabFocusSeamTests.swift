@@ -57,4 +57,24 @@ final class TabFocusSeamTests: XCTestCase {
       TabFocusSeam.focusedTab(appActive: true, mainTab: nil),
       "an active app with no main tab, such as only a panel open, focuses no tab")
   }
+
+  /// CL1: the tab focus moves to claims its session's driver, and a refresh that finds the same
+  /// tab focused claims nothing, so it takes the session from no client that typed since.
+  func testTheTabFocusMovesToClaimsItsSession() {
+    XCTAssertEqual(
+      TabFocusSeam.claimant(from: 1, to: 2), 2,
+      "CL1: focus moving from tab 1 to tab 2 must claim tab 2's session; nil leaves the tab"
+        + " switched to unclaimed until its first input, and 1 claims for the tab focus left")
+    XCTAssertEqual(
+      TabFocusSeam.claimant(from: nil, to: 3), 3,
+      "CL1: the app activating onto tab 3 must claim tab 3's session; nil leaves it unclaimed")
+    XCTAssertNil(
+      TabFocusSeam.claimant(from: 3, to: nil),
+      "CL1: the app resigning from tab 3 must claim nothing; 3 means a tab the user left takes"
+        + " the session back from the client they went on to type in")
+    XCTAssertNil(
+      TabFocusSeam.claimant(from: 2, to: 2),
+      "CL1: tab 2 staying focused must claim nothing; 2 means every refresh, such as a picker"
+        + " closing, takes the session from another client that typed since")
+  }
 }

@@ -557,6 +557,19 @@ rust_test(
     ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+# A session client's layout echo against a scripted server on a socket pair: no Neovim.
+rust_test(
+    name = "session_echo",
+    srcs = ["tests/session_echo.rs"],
+    crate_root = "tests/session_echo.rs",
+    size = "small",
+    edition = "2021",
+    deps = [
+        ":wolf_core",
+        "//crates/wolf-test-support:wolf_test_support",
+    ] + all_crate_deps(normal = True, normal_dev = True),
+)
+
 # Own binary: it sets the process-wide `SIGPIPE` disposition, which every test thread shares.
 rust_test(
     name = "session_sigpipe",

@@ -29,8 +29,6 @@ protocol TabCoreView: AnyObject {
   func resetAfterRestart()
   /// Closes the tab unasked: its session ended, here or in another client.
   func sessionEnded()
-  /// Shows or hides the veil of a tab whose client does not drive its session.
-  func showVeil(_ shown: Bool)
 }
 
 /// One tab's captive Neovim. Every tab has one of its own, which no other tab shares, so a
@@ -220,12 +218,18 @@ final class TabCore {
     handle.set_ui_focus(gained)
   }
 
+  /// Makes this tab's client its session's driver once the server takes it. Called by
+  /// `AppDelegate.refreshTabFocus()` for the tab `TabFocusSeam.claimant` names.
+  func claimDriver() {
+    handle.take_driver()
+  }
+
   /// Handles one render-wake pass for this tab, which `WakeBridge` runs once per burst of
   /// this core's wakes.
   ///
   /// A tab on a session first acts on `AttachSeam.wakeAction`: an ended session closes the tab,
   /// and a lost connection shows the reconnecting overlay once and schedules the coordinator's
-  /// reconnect. Otherwise the veil follows whether the client drives its session.
+  /// reconnect.
   ///
   /// It then reads the captive nvim's LIVENESS and acts on `LivenessSeam`'s decision: it
   /// shows the overlay on this tab, renders only for an `Alive` core, schedules at
@@ -252,7 +256,6 @@ final class TabCore {
     case .live:
       break
     }
-    view?.showVeil(!handle.is_driver())
 
     let liveness = currentLiveness()
     // Asked only of a dead Neovim: through a client it is a request on every wake otherwise.

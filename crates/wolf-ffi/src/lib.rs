@@ -77,7 +77,7 @@ use wolf_core::app_state as app;
 use wolf_core::session::protocol::EndReply;
 use wolf_core::session::registry::{self, RegistryError};
 use wolf_core::session::remote::{Remote, RemoteError, Remotes};
-use wolf_core::session::{find_session, list_sessions, SessionListing};
+use wolf_core::session::{find_session, list_sessions, SessionEnder, SessionListing};
 use wolf_core::{
     project_directory, AppStateStore, BufInfo, ClientOptions, Command, CommandMru, CoreApi,
     CoreConfig, FileSearch, GridFrame, HighlightTable, OpenListener, OpenRequest, OpenTarget,
@@ -296,6 +296,13 @@ mod ffi {
     }
 
     extern "Rust" {
+        type FfiSessionEnder;
+
+        // As the handle's `end_session`, from any thread.
+        fn end_session(&self, force: bool) -> FfiEndReply;
+    }
+
+    extern "Rust" {
         type WolfCoreHandle;
 
         // This core's wake-routing token, minted per handle and passed to every wake
@@ -448,6 +455,9 @@ mod ffi {
         // Ends the session, refusing an unsaved buffer, a waiting Neovim or a running program
         // unless `force`. The default, not ended, for a handle that is not on a server.
         fn end_session(&self, force: bool) -> FfiEndReply;
+        // An ender of the attached session, which may be used on any thread; one that answers
+        // the default for a handle that is not on a server.
+        fn session_ender(&self) -> FfiSessionEnder;
         // A streaming file search over the core's cwd, fed by the file-search wake. Infallible:
         // empty-backed when the core is gone.
         fn start_file_search(&self) -> FfiFileSearch;
@@ -2909,6 +2919,33 @@ pub struct FfiEndReply {
 impl From<EndReply> for FfiEndReply {
     fn from(reply: EndReply) -> Self {
         Self { reply }
+    }
+}
+
+/// Ends a handle's session from any thread, from [`WolfCoreHandle::session_ender`] (opaque to
+/// Swift). The default, for a handle that is not on a server, answers the default end reply.
+#[derive(Default)]
+pub struct FfiSessionEnder {
+    ender: Option<SessionEnder>,
+}
+
+impl FfiSessionEnder {
+    /// As [`WolfCoreHandle::end_session`]: ends the session, refusing an unsaved buffer, a
+    /// waiting Neovim or a running program unless `force`.
+    #[must_use]
+    pub fn end_session(&self, force: bool) -> FfiEndReply {
+        guarded(None, FfiEndReply::default(), || {
+            let Some(ender) = &self.ender else {
+                return FfiEndReply::default();
+            };
+            match ender.end(force) {
+                Ok(reply) => FfiEndReply::from(reply),
+                Err(e) => {
+                    tracing::warn!("wolf-ffi: ending the session got no answer: {e}");
+                    FfiEndReply::default()
+                }
+            }
+        })
     }
 }
 
