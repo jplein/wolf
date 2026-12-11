@@ -172,6 +172,15 @@ pub const ACTION_TABLE: &[ActionBinding] = &[
         note: "menu-only; reached from the primary menu",
     },
     ActionBinding {
+        action: "win.open-remote-folder",
+        accel: None,
+        ctrl_fold: None,
+        command: None,
+        status: BindingStatus::MenuOnly,
+        note: "no registry command; Open Remote Folder is this front-end's own surface, \
+               reached from the primary menu alone",
+    },
+    ActionBinding {
         action: "win.sessions",
         accel: None,
         ctrl_fold: None,
@@ -449,6 +458,10 @@ pub const MENU_SECTIONS: &[MenuSection] = &[
             MenuItemSpec {
                 label: "Open Folder…",
                 action: "win.open-folder",
+            },
+            MenuItemSpec {
+                label: "Open Remote Folder…",
+                action: "win.open-remote-folder",
             },
             MenuItemSpec {
                 label: "Sessions…",

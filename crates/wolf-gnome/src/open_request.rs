@@ -48,7 +48,8 @@ pub enum Route {
 /// stacking order of windows and each window's tab-bar order. Only a tab `windows` holds counts,
 /// so a tab that has closed or moved since `sessions` was read shows nothing, and a request
 /// whose session no live tab shows is handled as if it had none (§3). A file's project is
-/// [`wolf_core::project_directory`] over every live tab's non-empty directory.
+/// [`wolf_core::project_directory`] over the non-empty directory of every live tab of this
+/// machine, since a tab of another machine's directory is that machine's.
 #[must_use]
 pub fn route(
     target: &OpenTarget,
@@ -77,7 +78,11 @@ pub fn route(
             None => {
                 let open: Vec<PathBuf> = windows
                     .iter()
-                    .flat_map(|w| &w.tabs)
+                    .flat_map(|w| {
+                        w.tabs
+                            .iter()
+                            .filter(|(tab, _)| !w.machines.contains_key(tab))
+                    })
                     .filter(|(_, dir)| !dir.is_empty())
                     .map(|(_, dir)| PathBuf::from(dir))
                     .collect();

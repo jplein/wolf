@@ -51,6 +51,7 @@ fn served(
     let core = TabCore {
         client: Box::new(a),
         session,
+        machine: None,
     };
     let (b, b_waiter) = attach(&server);
     assert_eq!(

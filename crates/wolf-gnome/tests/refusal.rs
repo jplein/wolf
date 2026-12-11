@@ -110,6 +110,7 @@ fn a_refusal_reaches_an_alive_cores_toast() {
     let cell: CoreCell = Rc::new(RefCell::new(Some(TabCore {
         client: Box::new(client),
         session: None,
+        machine: None,
     })));
     let before = toast_text(&cell);
     assert!(

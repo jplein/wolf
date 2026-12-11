@@ -5,7 +5,11 @@
 //! `present_after` gives a restore's presents, and the size a new window takes (§7). The per-tab
 //! extras are here too: the sidebar and drawer share each tab plans and hands its core, and when a
 //! restored search runs. So are the launch's lack of a cap, and the saved tabs that opened no tab,
-//! which `unopened_window` carries and `with_orphans` writes with the live windows (§5).
+//! which `unopened_window` carries and `with_orphans` writes with the live windows (§5). So are a
+//! saved tab on another machine, planned at its directory with no check of this machine's disk,
+//! the tabs a launch leaves out when their machine cannot be reached, and when a launch that
+//! opened no window opens the empty state; RT5 and RT8 share their ids with the Swift tests of
+//! `RestoreSeam`.
 //!
 //! Pure: no display, no Neovim and no filesystem. `is_dir` answers from a fixed list, so a
 //! directory is "missing" by not being on it, and every expected value is written out by hand.
@@ -13,22 +17,24 @@
 //! feeds these functions the live windows, and restores what they plan, is the two-window
 //! restore smoke's question, in `smoke_headless/restore.rs`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use wolf_core::app_state::{
     Drawer, Frame, Node, Pane, Sidebar, SidebarMode, Tab, TabContent, TabEntry, Window,
     WindowEntry, WindowState,
 };
-use wolf_core::{TabId as CoreTabId, WindowId as CoreWindowId};
+use wolf_core::{SessionId, TabId as CoreTabId, WindowId as CoreWindowId};
 use wolf_gnome::coordinator::WindowId;
 use wolf_gnome::drawer::DrawerShare;
 use wolf_gnome::search_panel::{SearchFields, SearchToggles};
+use wolf_gnome::session_ui::TabSession;
 use wolf_gnome::sidebar::SidebarPage;
 use wolf_gnome::stacking::{StackingOrder, TabRecency};
 use wolf_gnome::state_seam::{
-    active_size, new_window_size, present_after, restore_plans, restore_runs_search,
-    restored_sidebar, sidebar_entry, unopened_window, window_entry, window_state, with_orphans,
-    RestorePlan,
+    active_size, new_window_size, on_machine, opens_empty_state, plan_machines, present_after,
+    restore_plans, restore_runs_search, restored_sidebar, sidebar_entry, unopened_window,
+    window_entry, window_state, with_orphans, without_machines, RestorePlan,
 };
 use wolf_gnome::tabs_ui::TabId;
 
@@ -1083,4 +1089,170 @@ fn orphans_merge_after_the_live_windows_of_their_minimized_flag() {
         "each live window's recency must move with it, and each orphan's must list its tabs in \
          order; a list in the wrong place means the recency no longer matches its window"
     );
+}
+
+/// RT5.
+#[test]
+fn a_saved_tab_on_another_machine_plans_a_folder_there() {
+    let window = saved_window(
+        1000.0,
+        0,
+        false,
+        vec![
+            saved_tab(GONE, "remote", true),
+            saved_tab("", "blank", true),
+        ],
+    );
+    let plans = plans_of(vec![window]);
+    let planned = plans[0].tabs[0].clone();
+    assert!(
+        planned.empty && planned.cwd == Path::new(HOME),
+        "premise: a saved tab on {GONE}, which this machine's is_dir refuses, must plan the empty \
+         state at {HOME}; it plans {:?} (empty: {})",
+        planned.cwd,
+        planned.empty
+    );
+    let blank = plans[0].tabs[1].clone();
+    assert_eq!(
+        blank.saved.as_ref().map(|saved| saved.directory.as_str()),
+        Some(""),
+        "premise: the tab saved with no directory must keep its saved tab, so only its empty \
+         directory can leave it as planned"
+    );
+
+    let x = SessionId::random();
+    let mut remote = planned.clone();
+    on_machine(&mut remote, "devbox", Some(x));
+    assert_eq!(
+        (
+            remote.cwd.as_path(),
+            remote.empty,
+            remote.session,
+            remote.machine.as_deref()
+        ),
+        (Path::new(GONE), false, TabSession::Start(x), Some("devbox")),
+        "a saved tab whose reference names devbox and session {x} must plan a folder at its \
+         saved {GONE}, which this machine need not hold, started there under its ID, as (cwd, \
+         empty, session, machine). Empty or {HOME} means this machine's disk decided a path of \
+         devbox; Running means a session no server may run is attached to; no machine that the \
+         tab attaches on this machine"
+    );
+
+    let mut unsessioned = planned.clone();
+    on_machine(&mut unsessioned, "devbox", None);
+    assert_eq!(
+        unsessioned, planned,
+        "a reference that names no session must leave the planned tab as it was"
+    );
+    let mut blank_remote = blank.clone();
+    on_machine(&mut blank_remote, "devbox", Some(x));
+    assert_eq!(
+        blank_remote, blank,
+        "a tab saved with no directory must be left as planned; a change means devbox's tab was \
+         planned at an empty path"
+    );
+}
+
+/// RT8.
+#[test]
+fn launch_opens_the_empty_state_when_no_saved_window_opened() {
+    let saved = plans_of(vec![saved_window(
+        1000.0,
+        0,
+        false,
+        vec![saved_tab(DIR_A, "one", true)],
+    )]);
+    assert_eq!(
+        (opens_empty_state(&saved, 0), opens_empty_state(&saved, 1)),
+        (true, false),
+        "a launch of a saved window must open the empty state when no window opened and not when \
+         one did, as (0 opened, 1 opened). false at 0 means the app is left with no window and \
+         the tabs it left out are never tried again; true at 1 that an empty window shows beside \
+         the restored one"
+    );
+    let fresh = restore_plans(None, None, Some(Path::new(HOME)), is_dir);
+    assert_eq!(
+        fresh.iter().map(|plan| plan.saved_id).collect::<Vec<_>>(),
+        [None],
+        "premise: a launch with nothing saved plans one window, with no saved ID"
+    );
+    assert!(
+        !opens_empty_state(&fresh, 0),
+        "a launch whose only plan is the empty state must not open it again when it failed; true \
+         means a second try of the window that just failed"
+    );
+}
+
+/// A saved window's plan of a tab on each of `tabs`, a directory and its machine, `None` for this
+/// machine's, with `active_tab` active.
+fn machine_plan(tabs: &[(&str, Option<&str>)], active_tab: usize) -> RestorePlan {
+    let window = Window {
+        id: CoreWindowId::random(),
+        frame: frame(900.0, 600.0),
+        active_tab,
+        tabs: tabs
+            .iter()
+            .map(|(directory, _)| saved_tab(directory, "note", true))
+            .collect(),
+        minimized: false,
+    };
+    let mut plans = restore_plans(
+        Some(&WindowState {
+            windows: vec![window],
+        }),
+        None,
+        Some(Path::new(HOME)),
+        |_: &Path| true,
+    );
+    assert_eq!(plans.len(), 1, "premise: one saved window must plan one");
+    let mut plan = plans.remove(0);
+    for (tab, (_, machine)) in plan.tabs.iter_mut().zip(tabs) {
+        tab.machine = machine.map(str::to_owned);
+    }
+    plan
+}
+
+/// The directory of each tab of `plan`, and its active tab.
+fn cwds_and_active(plan: &RestorePlan) -> (Vec<&Path>, usize) {
+    let cwds = plan.tabs.iter().map(|tab| tab.cwd.as_path()).collect();
+    (cwds, plan.active_tab)
+}
+
+/// RG6.
+#[test]
+fn launch_leaves_out_the_tabs_of_a_machine_it_could_not_reach() {
+    let [a, b, c, d] = ["/r/a", "/r/b", "/r/c", "/r/d"];
+    let p1 = machine_plan(&[(a, None), (b, Some("devbox")), (c, Some("zeta"))], 1);
+    let p2 = machine_plan(&[(d, Some("devbox"))], 0);
+    let p3 = machine_plan(&[(b, Some("devbox")), (a, None), (c, None)], 1);
+    assert_eq!(
+        plan_machines(&[p1.clone(), p2.clone()]),
+        ["devbox", "zeta"],
+        "the machines a launch asks must be each machine of the plans' tabs once, in plan order; \
+         devbox twice means one broker is asked once per tab"
+    );
+
+    let unreached = |machine: &str| BTreeSet::from([machine.to_owned()]);
+    let rows = [
+        ("P1 without zeta", &p1, "zeta", Some((vec![a, b], 1))),
+        ("P1 without devbox", &p1, "devbox", Some((vec![a, c], 0))),
+        ("P3 without devbox", &p3, "devbox", Some((vec![a, c], 0))),
+        ("P2 without devbox", &p2, "devbox", None),
+    ];
+    for (case, plan, machine, want) in rows {
+        let got = without_machines(plan, &unreached(machine));
+        let got = got.as_ref().map(cwds_and_active);
+        let want = want.map(|(cwds, active)| {
+            let cwds: Vec<&Path> = cwds.into_iter().map(Path::new).collect();
+            (cwds, active)
+        });
+        assert_eq!(
+            got, want,
+            "{case} must keep the tabs of every other machine and select the saved active tab \
+             where it stays, else the first, as (cwds, active_tab), and plan no window when no \
+             tab is left. A tab of {machine} kept means a launch opens a tab it could not reach; \
+             an active tab off by one that the left-out tabs before it were counted; Some with no \
+             tab a window with nothing in it"
+        );
+    }
 }

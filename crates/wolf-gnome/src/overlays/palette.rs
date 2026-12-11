@@ -27,8 +27,9 @@
 //! ## Which row kinds are reachable
 //!
 //! All THREE core row kinds are produced. `rank_palette` is fed a real
-//! recent-directories slice — [`WolfCore::recent_dirs`] put through
-//! [`open_recent_candidates`] — and a real window slice, the coordinator's
+//! recent-folders slice — the coordinator's recent folders of every machine
+//! ([`FolderSource`]) put through [`open_recent_folders`], each as its [`recent_key`] — and a
+//! real window slice, the coordinator's
 //! [`crate::coordinator::Coordinator::palette_windows`] for every window EXCEPT
 //! the one this palette belongs to. So [`PaletteRowKind::Static`],
 //! [`PaletteRowKind::SwitchWindow`] and [`PaletteRowKind::OpenRecent`] rows all
@@ -58,7 +59,7 @@
 //! ellipsis, exactly as [`crate::search_panel`] pays it.
 //!
 //! Opening costs two synchronous SQLite reads (the command MRU and the recent
-//! directories), one `live_cwd` lock read, one `stat` per recorded directory
+//! folders), one `live_cwd` lock read, one `stat` per recorded folder of this machine
 //! through [`open_recent_candidates`]' injected predicate — bounded by the store's
 //! own cap — and one walk of the coordinator's window registry. All of it happens
 //! at open, never per keystroke, and none of it is an RPC to Neovim, so this
@@ -70,8 +71,8 @@
 //! The widget is a [`crate::overlay_list::OverlayList`], which draws each row's
 //! label, ellipsized, and owns the keys, the selection and the scrolling, so every
 //! overlay in this crate navigates identically. This module's pure, display-free
-//! seams are [`open_recent_candidates`], [`palette_rows`] and
-//! [`palette_action_for`], unit-tested below.
+//! seams are [`open_recent_candidates`], [`open_recent_folders`], [`recent_key`],
+//! [`recent_action`], [`palette_rows`] and [`palette_action_for`], unit-tested below.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -79,7 +80,7 @@ use std::rc::Rc;
 
 #[cfg(doc)]
 use wolf_core::WolfCore;
-use wolf_core::{rank_palette, Command, PaletteRow, PaletteRowKind, PaletteWindow};
+use wolf_core::{rank_palette, Command, PaletteRow, PaletteRowKind, PaletteWindow, RecentFolder};
 
 use crate::command_action::{ui_action_for, UiAction};
 use crate::overlay_list::{top_row, Activation, FocusTarget, ListHeight, ListParts, OverlayList};
@@ -105,6 +106,10 @@ type ActivateHandler = Rc<dyn Fn(PaletteAction)>;
 /// the palette is closed.
 pub type WindowSource = Rc<dyn Fn() -> Vec<PaletteWindow>>;
 
+/// Where a palette's Open Recent rows come from: every machine's recent folders, newest first,
+/// from the coordinator's store, taken fresh at each open as [`WindowSource`]'s windows are.
+pub type FolderSource = Rc<dyn Fn() -> Vec<RecentFolder>>;
+
 /// What activating one palette row does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteAction {
@@ -123,6 +128,10 @@ pub enum PaletteAction {
     /// `crate::open_folder::step`'s decision. `shell::AppShell::on_palette_activation`
     /// is the one place that directory becomes a window action.
     OpenRecentFolder(PathBuf),
+    /// Open Remote Folder on this recent folder of another machine, from THIS window, which
+    /// [`recent_action`] makes of an [`Self::OpenRecentFolder`] whose path is its
+    /// [`recent_key`].
+    OpenRemoteRecent(RecentFolder),
     /// `wolf-gnome` cannot perform this row; the string names why, as a
     /// mid-sentence clause (matching [`crate::command_action`]'s convention).
     Unsupported(&'static str),
@@ -131,7 +140,8 @@ pub enum PaletteAction {
 /// The recent directories this palette offers, keeping `recorded`'s newest-first
 /// order among the survivors.
 ///
-/// `recorded` is [`WolfCore::recent_dirs`] verbatim. `live_cwd` is the window's selected
+/// `recorded` is this machine's recent folders, as [`open_recent_folders`] hands them over one
+/// at a time. `live_cwd` is the window's selected
 /// tab's working directory ([`WolfCore::live_cwd`]), and `is_dir` is injected rather than
 /// called, in the house style of [`crate::workspace::launch_decision`], so the whole
 /// rule is decidable with no temp directory and no filesystem race. Production
@@ -152,7 +162,7 @@ pub enum PaletteAction {
 ///   process's working directory rather than Neovim's, so one could only be a
 ///   corrupt store row.
 ///
-/// What the store keeps and prunes is core's concern ([`WolfCore::recent_dirs`]);
+/// What the store keeps and prunes is core's concern ([`wolf_core::RecentDirs::folders`]);
 /// this seam prunes nothing. The `is_dir` conjunct stays because this seam is
 /// correct for any slice it is given.
 ///
@@ -172,6 +182,59 @@ pub fn open_recent_candidates(
         })
         .cloned()
         .collect()
+}
+
+/// The recent folders this palette offers, keeping `recorded`'s newest-first order: a folder of
+/// this machine by [`open_recent_candidates`]' rule, against `live_cwd` only when the invoking
+/// tab is this machine's, and a folder of another machine unless it is the invoking tab's own,
+/// `live_cwd` on `live_machine`. Another machine's folder is never checked, since `is_dir` reads
+/// this machine's disk.
+#[must_use]
+pub fn open_recent_folders(
+    recorded: &[RecentFolder],
+    live_cwd: Option<&Path>,
+    live_machine: Option<&str>,
+    is_dir: impl Fn(&Path) -> bool,
+) -> Vec<RecentFolder> {
+    let local_live = live_cwd.filter(|_| live_machine.is_none());
+    recorded
+        .iter()
+        .filter(|folder| match folder.machine.as_deref() {
+            None => {
+                let path = [PathBuf::from(&folder.path)];
+                !open_recent_candidates(&path, local_live, &is_dir).is_empty()
+            }
+            Some(machine) => {
+                live_machine != Some(machine) || live_cwd != Some(Path::new(&folder.path))
+            }
+        })
+        .cloned()
+        .collect()
+}
+
+/// The path [`rank_palette`] takes for `folder`, which its row's label shows: the folder's
+/// path on this machine, and `<machine>:<path>` on another ([`crate::title::located`]), which
+/// is relative, so no folder of this machine, always absolute, takes it.
+#[must_use]
+pub fn recent_key(folder: &RecentFolder) -> PathBuf {
+    PathBuf::from(crate::title::located(
+        &folder.path,
+        folder.machine.as_deref(),
+    ))
+}
+
+/// `action`, with an [`PaletteAction::OpenRecentFolder`] whose path is the [`recent_key`] of a
+/// folder of another machine in `folders` made [`PaletteAction::OpenRemoteRecent`] of it.
+#[must_use]
+pub fn recent_action(action: PaletteAction, folders: &[RecentFolder]) -> PaletteAction {
+    let PaletteAction::OpenRecentFolder(key) = &action else {
+        return action;
+    };
+    let remote = folders
+        .iter()
+        .find(|folder| folder.machine.is_some() && recent_key(folder) == *key)
+        .cloned();
+    remote.map_or(action, PaletteAction::OpenRemoteRecent)
 }
 
 /// Classifies one palette row into the action this front-end performs for it.
@@ -275,11 +338,14 @@ struct Snapshot {
     /// re-reading it per keystroke would put a SQLite query on the typing path for
     /// nothing.
     mru_recent: Vec<String>,
-    /// The recent directories offered as Open Recent rows, through
-    /// [`open_recent_candidates`], for the same reason [`Self::mru_recent`] is. The
+    /// The recent folders offered as Open Recent rows, through
+    /// [`open_recent_folders`], for the same reason [`Self::mru_recent`] is. The
     /// folder MRU is a GLOBAL store: a second Wolf process can write it while the
     /// palette is up, and the list keeps showing the snapshot it opened with until the
     /// next open.
+    folders: Vec<RecentFolder>,
+    /// The [`recent_key`] of each of [`Self::folders`], which `rank_palette` ranks and an
+    /// activation maps back through [`recent_action`].
     recent_dirs: Vec<PathBuf>,
     /// The OTHER live windows offered as Switch to Window rows, from
     /// [`PaletteInner::window_source`]. Taken at open for the same reason the two
@@ -299,8 +365,10 @@ struct PaletteInner {
     /// Where [`Snapshot::windows`] comes from: the coordinator's registry minus this
     /// window.
     window_source: WindowSource,
-    /// Resolves the SELECTED tab's core, read for the command MRU and the recent
-    /// directories.
+    /// Where [`Snapshot::folders`] comes from: the coordinator's recent folders.
+    folder_source: FolderSource,
+    /// Resolves the SELECTED tab's core, read for the command MRU, its working directory
+    /// and its machine.
     core: CoreSource,
     /// The shell's activation handler, installed by
     /// [`PaletteHandle::connect_activate`] and run by [`activate_row`].
@@ -308,7 +376,7 @@ struct PaletteInner {
 }
 
 impl PaletteInner {
-    /// Opens the palette: snapshots the command MRU, the recent directories and the
+    /// Opens the palette: snapshots the command MRU, the recent folders and the
     /// other live windows, then opens the list, whose first refresh shows the
     /// MRU-first list immediately. No-op if already open.
     ///
@@ -320,20 +388,25 @@ impl PaletteInner {
         if self.list.is_open() {
             return;
         }
-        // One short core borrow for both snapshots. `recent_dirs` (a SQLite SELECT plus a stat per row)
-        // runs inside it: it cannot re-enter the `RefCell`; splitting it out costs a second borrow.
-        let (mru, recorded, live) = with_core(&self.core, |core| {
+        // One short core borrow for the core's three reads.
+        let (mru, live, machine) = with_core(&self.core, |core| {
             (
                 Some(core.command_mru()),
-                core.recent_dirs(),
                 core.live_cwd(),
+                core.machine().map(str::to_owned),
             )
         })
-        .unwrap_or((None, Vec::new(), None));
+        .unwrap_or((None, None, None));
         let recent = mru.map(|mru| mru.recent()).unwrap_or_default();
         self.snapshot.borrow_mut().mru_recent = recent;
-        self.snapshot.borrow_mut().recent_dirs =
-            open_recent_candidates(&recorded, live.as_deref(), Path::is_dir);
+        // A SQLite SELECT plus a stat per folder of this machine, with no borrow of this cell live.
+        let recorded = (self.folder_source)();
+        let folders =
+            open_recent_folders(&recorded, live.as_deref(), machine.as_deref(), Path::is_dir);
+        let mut snapshot = self.snapshot.borrow_mut();
+        snapshot.recent_dirs = folders.iter().map(recent_key).collect();
+        snapshot.folders = folders;
+        drop(snapshot);
         // The window snapshot: a walk of cached window entries, taken with no borrow of this cell live,
         // because it re-enters the coordinator.
         let windows = (self.window_source)();
@@ -353,12 +426,19 @@ impl PaletteInner {
 /// palette widgets afterwards: [`Activation::CloseThen`] closes the list first and runs
 /// the dispatch last. The handler `Rc` is cloned OUT of its `RefCell` for the same
 /// reason: no borrow may be live across a call that can re-enter this widget.
+///
+/// `folders` is the snapshot's recent folders, through which [`recent_action`] makes an Open
+/// Recent row of another machine's folder Open Remote Folder.
 fn activate_row(
     core: &CoreSource,
     handler: &RefCell<Option<ActivateHandler>>,
     row: &PaletteRow,
+    folders: &[RecentFolder],
 ) -> Activation {
-    let action = palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref());
+    let action = recent_action(
+        palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref()),
+        folders,
+    );
     let mru_key = &row.mru_key;
 
     // Unreachable while `palette_rows`' filter stands, but never silent — and
@@ -431,12 +511,16 @@ impl PaletteHandle {
 /// windows, and it must hold the coordinator only WEAKLY: the coordinator owns
 /// every window, a window owns its overlays, and an overlay owning the coordinator
 /// back would leak the entire graph.
+///
+/// `folders` is asked for the recent folders on each open, and holds the coordinator weakly
+/// for the same reason.
 #[must_use]
 pub fn build(
     overlay: &gtk::Overlay,
     area: FocusTarget,
     core: CoreSource,
     windows: WindowSource,
+    folders: FolderSource,
 ) -> PaletteHandle {
     let snapshot = Rc::new(RefCell::new(Snapshot::default()));
     let on_activate: Rc<RefCell<Option<ActivateHandler>>> = Rc::new(RefCell::new(None));
@@ -458,7 +542,12 @@ pub fn build(
     let activate = {
         let core = core.clone();
         let on_activate = Rc::clone(&on_activate);
-        Box::new(move |row: PaletteRow| activate_row(&core, &on_activate, &row))
+        let snapshot = Rc::clone(&snapshot);
+        Box::new(move |row: PaletteRow| {
+            // Cloned out, so no borrow of the snapshot is live across the activation.
+            let folders = snapshot.borrow().folders.clone();
+            activate_row(&core, &on_activate, &row, &folders)
+        })
     };
     let list = OverlayList::build(
         overlay,
@@ -479,6 +568,7 @@ pub fn build(
             list,
             snapshot,
             window_source: windows,
+            folder_source: folders,
             core,
             on_activate,
         }),

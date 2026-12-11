@@ -8,7 +8,8 @@
 //! rulebook is unit-testable headlessly with no temp dirs and no window, exactly
 //! like [`crate::layout`] and [`crate::workspace`].
 //!
-//! Its pure seams are `restore_plans`, `sidebar_entry`, `ordered_tab_states`,
+//! Its pure seams are `restore_plans`, `on_machine`, `plan_machines`, `without_machines`,
+//! `opens_empty_state`, `sidebar_entry`, `ordered_tab_states`,
 //! `window_entry`, `window_state`, `unopened_window`, `with_orphans`, `close_commit`,
 //! `TabPlan`, `present_after`,
 //! `new_window_size`, `active_size`, `restored_window_size`, `sidebar_is_shown`,
@@ -24,11 +25,13 @@
 //!   [`restore_plans`] plans every tab at its own saved directory, sidebar and share,
 //!   and each tab's core writes them.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use wolf_core::app_state::{
     Frame, Sidebar, SidebarMode, Tab, TabEntry, Window, WindowEntry, WindowState,
 };
+use wolf_core::SessionId;
 
 use crate::coordinator::WindowId;
 use crate::drawer::DrawerShare;
@@ -66,6 +69,9 @@ pub struct TabPlan {
     /// The session a folder tab attaches to when the app attaches tabs to session servers
     /// ([`crate::session_ui::core_start`]): its directory's, unless the coordinator names one.
     pub session: TabSession,
+    /// The machine of the session the tab attaches to, by the name given to `ssh`, whose broker
+    /// it reaches it through; `None` for this machine.
+    pub machine: Option<String>,
 }
 
 /// Everything the launch path needs to decide about one window before any widget
@@ -223,6 +229,7 @@ pub(crate) fn saved_tab_plan(tab: &Tab, cwd: PathBuf, empty: bool) -> TabPlan {
         search,
         drawer_share,
         session: TabSession::OfDirectory,
+        machine: None,
     }
 }
 
@@ -237,7 +244,94 @@ pub(crate) fn fresh_tab_plan(cwd: PathBuf, empty: bool) -> TabPlan {
         search: SearchFields::default(),
         drawer_share: DrawerShare::new(),
         session: TabSession::OfDirectory,
+        machine: None,
     }
+}
+
+/// Makes `tab`, planned from a saved tab whose reference names `machine` and `session`, a tab of
+/// that machine: a folder tab at its saved directory, a path of that machine, which no check of
+/// this machine's disk or home applies to, attached to `session`, which its server starts under
+/// its ID when none runs it there. A tab saved with no directory, or whose reference names no
+/// session, is left as planned.
+pub fn on_machine(tab: &mut TabPlan, machine: &str, session: Option<SessionId>) {
+    let Some(session) = session else {
+        return;
+    };
+    let Some(directory) = tab
+        .saved
+        .as_ref()
+        .map(|saved| saved.directory.clone())
+        .filter(|directory| !directory.is_empty())
+    else {
+        return;
+    };
+    tab.cwd = PathBuf::from(directory);
+    tab.empty = false;
+    tab.session = TabSession::Start(session);
+    tab.machine = Some(machine.to_owned());
+}
+
+/// The machines of `plans`' tabs of another machine, each once, in plan order, which a launch
+/// asks its brokers before any window opens.
+#[must_use]
+pub fn plan_machines(plans: &[RestorePlan]) -> Vec<String> {
+    let mut machines: Vec<String> = Vec::new();
+    for machine in plans
+        .iter()
+        .flat_map(|plan| &plan.tabs)
+        .filter_map(|tab| tab.machine.as_ref())
+    {
+        if !machines.contains(machine) {
+            machines.push(machine.clone());
+        }
+    }
+    machines
+}
+
+/// `plan` without its tabs of a machine in `unreached`, whose brokers a launch could not reach,
+/// with its active tab kept when it stays and the first tab left active otherwise. `None` when
+/// no tab is left, so no window opens for it. Every tab left out stays in `plan`, which
+/// [`unopened_window`] carries.
+#[must_use]
+pub fn without_machines(plan: &RestorePlan, unreached: &BTreeSet<String>) -> Option<RestorePlan> {
+    let kept: Vec<TabPlan> = plan
+        .tabs
+        .iter()
+        .filter(|tab| is_reached(tab, unreached))
+        .cloned()
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
+    let active_tab = match plan.tabs.get(plan.active_tab) {
+        Some(active) if is_reached(active, unreached) => plan.tabs[..plan.active_tab]
+            .iter()
+            .filter(|before| is_reached(before, unreached))
+            .count(),
+        _ => 0,
+    };
+    Some(RestorePlan {
+        tabs: kept,
+        active_tab,
+        ..plan.clone()
+    })
+}
+
+/// Whether `tab` is of this machine or of one not in `unreached`.
+fn is_reached(tab: &TabPlan, unreached: &BTreeSet<String>) -> bool {
+    tab.machine
+        .as_ref()
+        .is_none_or(|machine| !unreached.contains(machine))
+}
+
+/// Whether a launch opens the empty state in a window of its own, once every plan has had its
+/// try: when `opened`, the windows that opened, is none and one of `plans` restores a saved
+/// window, so the empty state is not already among what failed. A tab left out keeps its
+/// reference for the next launch (`specs/application-state.md#5-restoring-at-launch`), so the
+/// application runs on rather than exit.
+#[must_use]
+pub fn opens_empty_state(plans: &[RestorePlan], opened: usize) -> bool {
+    opened == 0 && plans.iter().any(|plan| plan.saved_id.is_some())
 }
 
 /// Whether the file-tree sidebar is SHOWN: the user wants it AND a project is open.

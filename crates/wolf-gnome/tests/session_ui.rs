@@ -1,15 +1,16 @@
 //! Tests for the pure rules of a tab on a session server, in `wolf_gnome::session_ui`: whether
 //! the app attaches its tabs to session servers, how a tab's core starts and which session a launch
-//! names, what a wake of an attached tab does and how long a reconnect waits, End Session's prompt
-//! and refusals, and the session picker's rows and activation. Also the overlays a lost
-//! connection shows, in `wolf_gnome::liveness_ui`, and the primary menu's Sessions… and End
-//! Session rows.
+//! names, what a wake of an attached tab does, how long a reconnect waits and the attempt it
+//! gives up at, End Session's prompt and refusals, and the session picker's rows and activation.
+//! Also the overlays a lost connection shows, in `wolf_gnome::liveness_ui`, `ReconnectFailed`'s
+//! once the reconnect gave up included, and the primary menu's Open Remote Folder…, Sessions…
+//! and End Session rows.
 //!
 //! Pure: no display, no Neovim and no compositor. Every expected value is written out by hand,
-//! from the constants each case names. The M cases share their ids and bounds with the Swift
-//! tests of `AttachSeam`, `EndSessionSeam` and `SessionPickerSeam`. Whether a wake, a reconnect,
-//! the picker and End Session's dialog call these rules is the question of the person's checks
-//! and of `smoke_headless/sessions.rs`.
+//! from the constants each case names. The M and RT cases share their ids and bounds with the
+//! Swift tests of `AttachSeam`, `EndSessionSeam` and `SessionPickerSeam`. Whether a wake, a
+//! reconnect, the picker and End Session's dialog call these rules is the question of the
+//! person's checks and of `smoke_headless/sessions.rs`.
 
 use std::time::Duration;
 
@@ -20,10 +21,10 @@ use wolf_gnome::actions::{binding_for_action, BindingStatus, MenuItemSpec, MENU_
 use wolf_gnome::command_action::{ui_action_for_front_end_action, UiAction};
 use wolf_gnome::liveness_ui::{link_ui, overlay_button, overlay_message, LivenessUi, OverlayMode};
 use wolf_gnome::session_ui::{
-    attaches_sessions, core_start, end_prompt, launch_session, picker_activation, picker_rows,
-    picker_session, retry_delay, session_not_opened, wake_action, CoreStart, EndPrompt,
-    PickerActivation, PickerRow, SessionLink, TabSession, WakeAction, FIRST_RETRY, MAX_RETRY,
-    SESSION_NOT_ENDED,
+    attaches_sessions, core_start, end_prompt, gives_up, launch_session, picker_activation,
+    picker_rows, picker_session, retry_delay, session_not_opened, wake_action, CoreStart,
+    EndPrompt, PickerActivation, PickerRow, SessionLink, TabSession, WakeAction, ATTEMPT_LIMIT,
+    FIRST_RETRY, MAX_RETRY, SESSION_NOT_ENDED,
 };
 
 /// M3.
@@ -91,6 +92,24 @@ fn the_retry_delay_doubles_to_its_cap() {
              capped"
         );
     }
+}
+
+/// RT1.
+#[test]
+fn the_reconnect_gives_up_at_its_limit() {
+    assert_eq!(
+        ATTEMPT_LIMIT, 20,
+        "the reconnect must give up after 20 attempts, macOS's AttachSeam.attemptLimit, so both \
+         front-ends give up alike"
+    );
+    let got = [0, 19, 20].map(gives_up);
+    assert_eq!(
+        got,
+        [false, false, true],
+        "gives_up at attempts [0, 19, 20] must be [false, false, true]: the reconnect goes on \
+         below the limit of 20 and stops at it. true at 19 means it stops one attempt early, and \
+         false at 20 that it makes one attempt past the limit"
+    );
 }
 
 /// The session's title every End Session case passes.
@@ -350,19 +369,24 @@ fn the_session_overlays_carry_their_message_and_button() {
     assert_eq!(
         (
             overlay_message(OverlayMode::Reconnecting),
-            overlay_message(OverlayMode::ServerGone)
+            overlay_message(OverlayMode::ServerGone),
+            overlay_message(OverlayMode::ReconnectFailed)
         ),
         (
             Some("Reconnecting to the session…"),
-            Some("The session's server stopped")
+            Some("The session's server stopped"),
+            Some("Could not reconnect to the session")
         ),
-        "the reconnecting and server-gone overlays must carry their own messages, as (reconnecting, \
-         server gone); a crash's or a stall's message there misnames what happened"
+        "the reconnecting, server-gone and reconnect-failed overlays must carry their own \
+         messages, as (reconnecting, server gone, reconnect failed); a crash's or a stall's \
+         message there misnames what happened, and the server-gone one after the reconnect gave \
+         up says a server stopped that may still run"
     );
     let rows = [
         (OverlayMode::Hidden, None),
         (OverlayMode::Reconnecting, None),
         (OverlayMode::ServerGone, Some("Start Again")),
+        (OverlayMode::ReconnectFailed, Some("Start Again")),
         (OverlayMode::Stalled, Some("Restart Neovim")),
         (
             OverlayMode::Crashed { retrying: true },
@@ -379,7 +403,8 @@ fn the_session_overlays_carry_their_message_and_button() {
             want,
             "the overlay's button in {mode:?} must read {want:?}. A button while reconnecting \
              offers a restart the reconnect makes needless; Restart Neovim on a gone server \
-             restarts a Neovim no server runs"
+             restarts a Neovim no server runs; None once the reconnect gave up leaves the tab \
+             with no way back"
         );
     }
 }
@@ -396,6 +421,7 @@ fn a_lost_link_shows_its_overlay_and_paints_nothing() {
     for (link, overlay) in [
         (SessionLink::Reconnecting, OverlayMode::Reconnecting),
         (SessionLink::ServerGone, OverlayMode::ServerGone),
+        (SessionLink::ReconnectFailed, OverlayMode::ReconnectFailed),
     ] {
         assert_eq!(
             link_ui(link),
@@ -455,11 +481,20 @@ fn session_refusals_name_the_directory_and_the_reason() {
 fn the_sessions_and_end_session_rows_are_menu_only_and_listed() {
     for (action, label, after, want) in [
         (
-            "win.sessions",
-            "Sessions…",
+            "win.open-remote-folder",
+            "Open Remote Folder…",
             MenuItemSpec {
                 label: "Open Folder…",
                 action: "win.open-folder",
+            },
+            UiAction::OpenRemoteFolderDialog,
+        ),
+        (
+            "win.sessions",
+            "Sessions…",
+            MenuItemSpec {
+                label: "Open Remote Folder…",
+                action: "win.open-remote-folder",
             },
             UiAction::OpenSessionPicker,
         ),

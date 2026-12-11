@@ -231,7 +231,7 @@ Open Folder, Open Recent included, is the only reader of `project_state`. For a 
 
 The tab of step 2 or 3 fills the current tab when that is empty, and otherwise opens in a new window, at `D`'s stored frame when the project state has one. A filled tab's window takes that frame only when the tab is its window's only tab. When `D` has no project state, step 3 uses a fresh tab on `D`. A new window with no stored frame is sized by §7.
 
-Open Folder counts only the tabs of this machine. Open Remote Folder takes a machine, by the name given to `ssh`, and a path typed or pasted, which that machine's broker checks names a directory there, `D` being that directory canonical ([sessions.md](sessions.md#the-broker)). It runs steps 1 and 2 over the tabs of that machine and its sessions, and in step 3 opens a fresh tab on `D` in a new session there, since `D`'s project state is that machine's. Open Recent opens a folder of another machine as Open Remote Folder does.
+Open Folder counts only the tabs of this machine. Open Remote Folder takes a machine, by the name given to `ssh`, and a path typed or pasted, which that machine's broker checks names a directory there, `D` being that directory canonical ([sessions.md](sessions.md#the-broker)). It runs steps 1 and 2 over the tabs of that machine and its sessions, and in step 3 opens a fresh tab on `D` in a new session there, since `D`'s project state is that machine's. Open Recent names a folder of another machine `<machine>:<path>` and opens it as Open Remote Folder does.
 
 Opening a folder never replaces a tab that has a directory. `:cd` inside Neovim is not Open Folder and reads no project state.
 

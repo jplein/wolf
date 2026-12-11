@@ -424,23 +424,32 @@ impl WindowHandle {
     /// Read out of the saved tab rather than recomputed, so the palette and the saved
     /// window state cannot disagree about a window's directory. An empty-state window
     /// yields `""`, which `wolf_core::rank_palette` renders as "Untitled"; so does a
-    /// window whose core has saved nothing yet, which has nothing to be offered under.
+    /// window whose core has saved nothing yet, which has nothing to be offered under. A
+    /// directory of another machine is named with it ([`crate::title::located`]).
     #[must_use]
     pub fn display_cwd(&self) -> String {
-        self.inner
-            .tabs
-            .selected()
-            .and_then(|tab| {
-                let core_ref = tab.core().borrow();
-                core_ref.as_ref().and_then(|core| core.saved_tab())
-            })
-            .map(|tab| tab.directory)
-            .unwrap_or_default()
+        let Some(tab) = self.inner.tabs.selected() else {
+            return String::new();
+        };
+        let (directory, machine) = {
+            let core_ref = tab.core().borrow();
+            let core = core_ref.as_ref();
+            (
+                core.and_then(|core| core.saved_tab())
+                    .map(|tab| tab.directory)
+                    .unwrap_or_default(),
+                core.and_then(|core| core.machine().map(str::to_owned)),
+            )
+        };
+        if directory.is_empty() {
+            return directory;
+        }
+        crate::title::located(&directory, machine.as_deref())
     }
 
     /// This window as Open Folder's step reads it: its tabs in page order, each with
-    /// its live directory ([`TabHandle::live_directory`]), the selected tab and the
-    /// tab recency.
+    /// its live directory ([`TabHandle::live_directory`]), the selected tab, the
+    /// tab recency and the machine of each tab of another machine.
     #[must_use]
     pub fn live_window(&self) -> open_folder::LiveWindow {
         let mut entries: Vec<(i32, TabHandle)> = self
@@ -459,6 +468,10 @@ impl WindowHandle {
                 .collect(),
             selected: self.inner.tabs.selected().map(|tab| tab.id()),
             recency: self.inner.tabs.recency(),
+            machines: entries
+                .iter()
+                .filter_map(|(_, tab)| tab.machine().map(|machine| (tab.id(), machine)))
+                .collect(),
         }
     }
 
@@ -732,6 +745,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         config,
         shared: &coordinator.shared_tabs(),
         store: coordinator.store(),
+        remotes: coordinator.remotes(),
     });
     let wolf_window_id = match &content {
         WindowContent::Planned(plan) => plan.saved_id.unwrap_or_else(wolf_core::WindowId::random),
@@ -809,11 +823,21 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
                 .unwrap_or_default()
         })
     };
+    // Open Recent rows, from the coordinator's recent folders per open, held weakly as above.
+    let palette_folders: palette::FolderSource = {
+        let weak = coordinator.weak();
+        Rc::new(move || {
+            coordinator::upgrade(&weak)
+                .map(|coordinator| coordinator.recent_folders())
+                .unwrap_or_default()
+        })
+    };
     let palette = palette::build(
         &overlay,
         focus_target.clone(),
         tabs.core_source(),
         palette_windows,
+        palette_folders,
     );
     let buffers = buffer_picker::build(&overlay, focus_target.clone(), tabs.core_source());
     let terminal_pickers =
@@ -1105,6 +1129,7 @@ pub(crate) fn tab_parts(tab: &TabPlan) -> TabParts {
         new_tab_sidebar: None,
         session: tab.session,
         tab_id: None,
+        machine: tab.machine.clone(),
     }
 }
 

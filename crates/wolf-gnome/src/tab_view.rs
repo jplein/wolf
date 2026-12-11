@@ -87,6 +87,7 @@ use gtk::glib;
 
 use wolf_core::app_state::Tab;
 use wolf_core::session::protocol::EndReply;
+use wolf_core::session::remote::{Remote, Remotes};
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
@@ -163,6 +164,9 @@ pub struct TabsParts<'a> {
     /// The process's application-state store, which the coordinator owns, and which each tab's
     /// core posts its tab to; `None` with no state directory.
     pub store: Option<AppStateStore>,
+    /// The process's channels to other machines, which the coordinator owns and a tab of another
+    /// machine attaches through; `None` with no state directory.
+    pub remotes: Option<Arc<Remotes>>,
 }
 
 /// What [`TabsHandle::open_tab`] needs for ONE tab.
@@ -199,6 +203,9 @@ pub struct TabParts {
     /// The tab's ID when it replaces a tab on the same session, which keeps that tab's; `None`
     /// takes the saved tab's, else a fresh one.
     pub tab_id: Option<wolf_core::TabId>,
+    /// The machine of the session the tab attaches to, by the name given to `ssh`; `None` for
+    /// this machine ([`crate::state_seam::TabPlan::machine`]).
+    pub machine: Option<String>,
 }
 
 /// One tab's restart state, read and written by [`crate::shell`]'s restart path.
@@ -341,6 +348,17 @@ impl TabHandle {
     #[must_use]
     pub fn session(&self) -> Option<SessionId> {
         self.inner.core.borrow().as_ref().and_then(TabCore::session)
+    }
+
+    /// The machine of this tab's session, by the name given to `ssh`: `None` for this machine,
+    /// and once the core has been taken out.
+    #[must_use]
+    pub fn machine(&self) -> Option<String> {
+        self.inner
+            .core
+            .borrow()
+            .as_ref()
+            .and_then(|core| core.machine().map(str::to_owned))
     }
 
     /// The session ID this tab's terminals carry in `WOLF_SESSION_ID`: its server's when it is
@@ -725,11 +743,15 @@ impl TabHandle {
     /// [`crate::shell::AppShell`] caches the window title.
     pub fn refresh_label(&self, home: &str) {
         // Own statement: the cell borrow drops before the widget calls; `live_cwd` is no RPC.
-        let live = {
+        let (live, machine) = {
             let core_ref = self.inner.core.borrow();
-            core_ref.as_ref().and_then(|core| core.live_cwd())
+            let core = core_ref.as_ref();
+            (
+                core.and_then(|core| core.live_cwd()),
+                core.and_then(|core| core.machine().map(str::to_owned)),
+            )
         };
-        let label = tabs_ui::tab_label(self.is_empty(), live.as_deref(), home);
+        let label = tabs_ui::tab_label(self.is_empty(), live.as_deref(), home, machine.as_deref());
         let page = &self.inner.page;
         if page.title() != label.title {
             page.set_title(&label.title);
@@ -838,6 +860,8 @@ struct TabsInner {
     shared: Rc<SharedTabs>,
     /// The store each new tab's core posts its tab to.
     store: Option<AppStateStore>,
+    /// The channels a new tab of another machine attaches through.
+    remotes: Option<Arc<Remotes>>,
     /// Set by [`TabsHandle::shutdown_all`]: the window is closing, and no tab may
     /// open over it.
     closing: Cell<bool>,
@@ -884,6 +908,19 @@ impl TabsInner {
             .retain(|entry| &entry.inner.page != page);
     }
 
+    /// The open channel to `machine`, connecting one when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Why there is none: no state directory, or what `ssh` or the machine's broker said.
+    fn remote(&self, machine: &str) -> Result<Arc<Remote>, String> {
+        let remotes = self
+            .remotes
+            .as_ref()
+            .ok_or_else(|| "no state directory for the channel to the machine".to_owned())?;
+        remotes.get(machine).map_err(|err| err.to_string())
+    }
+
     /// Opens one tab at page `position`, appended when `None`; see [`TabsHandle::open_tab`].
     fn open_tab(self: &Rc<Self>, mut parts: TabParts, position: Option<i32>) -> Option<TabHandle> {
         if self.closing.get() {
@@ -911,8 +948,22 @@ impl TabsInner {
             .tab_id
             .or_else(|| parts.saved.as_ref().map(|saved| saved.id))
             .unwrap_or_else(wolf_core::TabId::random);
+        let remote = match &parts.machine {
+            Some(machine) => match self.remote(machine) {
+                Ok(remote) => Some(remote),
+                Err(err) => {
+                    let dir = crate::title::located(&parts.cwd.to_string_lossy(), Some(machine));
+                    refusal::refuse(
+                        self.selected().map(|tab| tab.core().clone()).as_ref(),
+                        &session_ui::session_not_opened(&dir, &err),
+                    );
+                    return None;
+                }
+            },
+            None => None,
+        };
         let how = session_ui::core_start(tab_core::attaches_sessions(), parts.empty, parts.session);
-        let started = match tab_core::start(how, config, wake, wolf_tab_id) {
+        let started = match tab_core::start(how, config, wake, wolf_tab_id, remote) {
             Ok(started) => started,
             Err(message) => {
                 refusal::refuse(
@@ -932,8 +983,12 @@ impl TabsInner {
             });
         core.set_session_id(session);
         if let Some(store) = &self.store {
-            if let Some(session) = core.session() {
-                store.serve_tab(wolf_tab_id, session);
+            match (core.session(), core.machine()) {
+                (Some(session), Some(machine)) => {
+                    store.serve_remote_tab(wolf_tab_id, session, machine);
+                }
+                (Some(session), None) => store.serve_tab(wolf_tab_id, session),
+                (None, _) => {}
             }
             core.save_tab_to(store.clone(), wolf_tab_id);
         }
@@ -1333,6 +1388,7 @@ pub fn build(parts: TabsParts<'_>) -> TabsHandle {
             entries: RefCell::new(Vec::new()),
             shared: parts.shared.clone(),
             store: parts.store,
+            remotes: parts.remotes,
             closing: Cell::new(false),
             ui_focused: Cell::new(None),
             shown: Cell::new(None),

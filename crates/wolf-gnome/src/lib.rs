@@ -46,6 +46,8 @@
 //!   and `Normal`, and an empty tab's view's, from `Normal`.
 //! - [`mod@open_folder`]: Open Folder's step for a directory, and the plan of the tab it opens.
 //! - [`mod@open_request`]: where a path opened from outside Wolf goes: its tab.
+//! - [`mod@remote_ui`]: what Open Remote Folder takes from its fields, what a typed path in a tab
+//!   of another machine opens, and their refusals.
 //! - [`mod@window_command`]: what a `wolf` command's `new-`, `close-` or `focus-` acts on, and
 //!   what a `close-tab` answers.
 //! - [`restore_plans`]: one launch plan per saved window, and the windows a commit names
@@ -180,6 +182,8 @@ pub mod preview_width;
 pub mod ready_seam;
 pub mod refresh_coalescer;
 pub mod refusal;
+pub mod remote_dialogs;
+pub mod remote_ui;
 pub mod render;
 pub mod save_ui;
 pub mod scrollbar;

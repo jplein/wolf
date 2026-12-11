@@ -752,7 +752,7 @@ sleep "$SETTLE"
 # Fire the command-palette accelerator Ctrl+Shift+P. The capture-phase chord
 # controller resolves it through `actions::action_for_key`, activates
 # `win.command-palette`, and the shell performs UiAction::OpenCommandPalette --
-# which snapshots the recent-directories store through `open_recent_candidates`.
+# which snapshots the coordinator's recent folders through `open_recent_folders`.
 wtype -M ctrl -M shift -k p -m shift -m ctrl
 
 # Let the palette map and grab keyboard focus on its search entry.
@@ -2081,8 +2081,8 @@ fn window_title_shows_the_working_directory_under_cage() {
 /// ## What it covers that no other smoke does
 ///
 /// The end-to-end path from the recent-directories store to a window opened on a folder
-/// with no project state. `PaletteInner::open` reads `WolfCore::recent_dirs()` and
-/// filters it through `palette::open_recent_candidates`; `rank_palette` builds an
+/// with no project state. `PaletteInner::open` reads the coordinator's recent folders and
+/// filters them through `palette::open_recent_folders`; `rank_palette` builds an
 /// `OpenRecent` row from what survives; `palette_action_for` classifies it as
 /// `PaletteAction::OpenRecentFolder`; and `shell::on_palette_activation` hands it to
 /// `AppShell::open_folder`, the route the native Open Folder dialog takes too. The

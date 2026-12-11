@@ -210,6 +210,8 @@ use crate::palette::{PaletteAction, PaletteHandle};
 use crate::picker::PickerHandle;
 use crate::preview_ui::{self, EditPress, PreviewPress};
 use crate::refusal;
+use crate::remote_dialogs;
+use crate::remote_ui::{self, RemoteFolder};
 use crate::save_ui::{self, SaveAsPress, SavePress, SaveTarget};
 use crate::search_panel::{self, SearchPanelHandle, ShowDecision};
 use crate::session_picker::SessionPickerHandle;
@@ -581,7 +583,10 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
     shell.inner.crash_overlay.connect_restart(move || {
         if let Some(shell) = upgrade(&weak) {
             if let Some(tab) = shell.inner.tabs.selected() {
-                if tab.link() == SessionLink::ServerGone {
+                if matches!(
+                    tab.link(),
+                    SessionLink::ServerGone | SessionLink::ReconnectFailed
+                ) {
                     if let Some(coordinator) = coordinator::upgrade(&shell.inner.coordinator) {
                         coordinator.reattach(&tab, true);
                     }
@@ -1443,7 +1448,15 @@ impl AppShell {
     /// closed writes nothing. The save is sent through `WolfCore::send_input_pinned`,
     /// so an answer after a Neovim restart writes nothing too, and core's message toast
     /// says so.
+    ///
+    /// In a tab of another machine it asks for a typed path instead
+    /// ([`remote_dialogs::ask_path`]), refuses one [`remote_ui::typed_path`] refuses, and never
+    /// forces the write, since no chooser asked whether to replace a file.
     fn open_save_dialog(&self, shape: Option<&SaveShape>) {
+        if self.selected_machine().is_some() {
+            self.ask_save_path(shape);
+            return;
+        }
         // Cloned out in its own statement, the borrow discipline the rest of this
         // module follows; it needs no core borrow at all and follows every re-root.
         let rooted = self.inner.rooted_cwd.borrow().clone();
@@ -1494,6 +1507,39 @@ impl AppShell {
                 }
             },
         );
+    }
+
+    /// [`AppShell::open_save_dialog`] in a tab of another machine, pinned as that pins.
+    fn ask_save_path(&self, shape: Option<&SaveShape>) {
+        let pinned_core = Rc::downgrade(&self.selected_core());
+        let pinned_buf = shape.map_or(0, |s| s.bufnr);
+        let pinned_generation = shape.map_or(0, |s| s.generation);
+        remote_dialogs::ask_path(&self.inner.window, SAVE_DIALOG_TITLE, move |typed| {
+            let Some(cell) = pinned_core.upgrade() else {
+                return;
+            };
+            let Some(path) = typed.map(PathBuf::from) else {
+                refusal::refuse(Some(&cell), remote_ui::TYPED_PATH_REFUSED);
+                return;
+            };
+            let core_ref = cell.borrow();
+            if let Some(core) = core_ref.as_ref() {
+                core.send_input_pinned(
+                    pinned_generation,
+                    InputEvent::SaveBufferAs {
+                        buf: pinned_buf,
+                        path,
+                        // No overwrite was confirmed, so Neovim's E13 refuses an existing file.
+                        force: false,
+                    },
+                );
+            }
+        });
+    }
+
+    /// The machine of the selected tab's session, `None` for this machine or no tab.
+    fn selected_machine(&self) -> Option<String> {
+        self.inner.tabs.selected().and_then(|tab| tab.machine())
     }
 
     /// The body of one tab's drain: runs once per wake that tab's core fires,
@@ -1808,9 +1854,9 @@ impl AppShell {
     }
 
     /// Sets the window title from `live` — the selected tab's Neovim's working directory,
-    /// read once per wake by [`AppShell::on_render_wake`] — through the pure
-    /// [`title::window_title`] seam. `live` is `None` for an empty tab, whose Neovim
-    /// runs at the home directory without it being a folder, so its window is titled
+    /// read once per wake by [`AppShell::on_render_wake`] — and the selected tab's machine
+    /// through the pure [`title::machine_title`] seam. `live` is `None` for an empty tab, whose
+    /// Neovim runs at the home directory without it being a folder, so its window is titled
     /// [`title::WINDOW_TITLE_FALLBACK`].
     ///
     /// The cwd is passed IN rather than read here, so the re-root settle and the
@@ -1823,7 +1869,12 @@ impl AppShell {
     /// has to be the only place a title is ever pushed.
     fn refresh_title(&self, live: Option<&std::path::Path>) {
         let cwd = live.map(|cwd| cwd.to_string_lossy().into_owned());
-        let title = title::window_title(cwd.as_deref().unwrap_or_default(), &self.inner.home);
+        let machine = self.inner.tabs.selected().and_then(|tab| tab.machine());
+        let title = title::machine_title(
+            cwd.as_deref().unwrap_or_default(),
+            &self.inner.home,
+            machine.as_deref(),
+        );
         // Bound to a local so the `RefCell` borrow cannot still be alive when the
         // `borrow_mut()` below runs.
         let unchanged = *self.inner.last_title.borrow() == title;
@@ -1904,6 +1955,11 @@ impl AppShell {
         match action {
             PaletteAction::Dispatch(command) => self.dispatch_command(command),
             PaletteAction::OpenRecentFolder(path) => self.open_folder(path),
+            // `recent_action` makes this variant only of a folder with a machine.
+            PaletteAction::OpenRemoteRecent(recent) => self.open_remote_folder(RemoteFolder {
+                machine: recent.machine.unwrap_or_default(),
+                path: recent.path,
+            }),
             PaletteAction::SwitchWindow(index) => self.raise_window(index),
             PaletteAction::Unsupported(reason) => {
                 stderr_line!("wolf-gnome: palette activation not performed: {reason}");
@@ -2012,6 +2068,7 @@ impl AppShell {
             UiAction::ShowAbout => about::present(&self.inner.window),
             UiAction::OpenFileDialog => self.open_file_dialog(),
             UiAction::OpenFolderDialog => self.open_folder_dialog(),
+            UiAction::OpenRemoteFolderDialog => self.open_remote_folder_dialog(),
             UiAction::SaveBuffer => self.save_buffer(),
             UiAction::SaveBufferAs => self.save_buffer_as(),
             UiAction::NewUntitledBuffer => self.send_input(InputEvent::NewBuffer),
@@ -2169,7 +2226,11 @@ impl AppShell {
             self.inner.window.present();
             return;
         }
-        let title = title::window_title(&tab.live_directory(), &self.inner.home);
+        let title = title::machine_title(
+            &tab.live_directory(),
+            &self.inner.home,
+            tab.machine().as_deref(),
+        );
         let Some(prompt) = session_ui::end_prompt(&reply, &title) else {
             refusal::refuse(Some(tab.core()), session_ui::SESSION_NOT_ENDED);
             return;
@@ -2406,8 +2467,26 @@ impl AppShell {
     }
 
     /// Opens a native file chooser; on success hands the file to the tabs' drawer opener, or
-    /// else asks the selected tab's core to `:e` it.
+    /// else asks the selected tab's core to `:e` it. In a tab of another machine, whose files
+    /// no chooser of this machine shows, it asks for a typed path instead
+    /// ([`remote_dialogs::ask_path`]), and refuses one [`remote_ui::typed_path`] refuses.
     fn open_file_dialog(&self) {
+        if self.selected_machine().is_some() {
+            let weak = Rc::downgrade(&self.inner);
+            remote_dialogs::ask_path(&self.inner.window, OPEN_FILE_DIALOG_TITLE, move |typed| {
+                let Some(shell) = upgrade(&weak) else {
+                    return;
+                };
+                let Some(path) = typed.map(PathBuf::from) else {
+                    refusal::refuse(Some(&shell.selected_core()), remote_ui::TYPED_PATH_REFUSED);
+                    return;
+                };
+                if !shell.inner.tabs.drawer_opener()(&path, None) {
+                    shell.send_input(InputEvent::Open { path });
+                }
+            });
+            return;
+        }
         let dialog = gtk::FileDialog::builder()
             .title(OPEN_FILE_DIALOG_TITLE)
             .modal(true)
@@ -2435,7 +2514,7 @@ impl AppShell {
     /// Open Folder from this window: canonicalizes `path`, falling back to it as
     /// given, and hands it to [`crate::coordinator::Coordinator::open_folder`], which
     /// spans windows. Reached from the native Open Folder dialog, the empty state's
-    /// button through it, and an Open Recent palette row.
+    /// button through it, and an Open Recent palette row of a folder of this machine.
     ///
     /// Canonicalized here, against the process cwd, so it must be absolute:
     /// [`crate::palette::open_recent_candidates`] refuses a relative path.
@@ -2455,6 +2534,40 @@ impl AppShell {
             .selected()
             .map(|tab| (self.inner.window_id, tab.id()));
         coordinator.open_folder(&app, current, path, None);
+    }
+
+    /// Asks for a folder on another machine ([`remote_dialogs::ask_folder`]) and opens it through
+    /// [`AppShell::open_remote_folder`].
+    fn open_remote_folder_dialog(&self) {
+        let weak = Rc::downgrade(&self.inner);
+        remote_dialogs::ask_folder(&self.inner.window, move |folder| {
+            if let Some(shell) = upgrade(&weak) {
+                shell.open_remote_folder(folder);
+            }
+        });
+    }
+
+    /// Open Remote Folder from this window: hands `folder` to
+    /// [`crate::coordinator::Coordinator::open_remote_folder`], which spans windows. Reached
+    /// from Open Remote Folder's dialog and an Open Recent palette row of a folder of another
+    /// machine.
+    fn open_remote_folder(&self, folder: RemoteFolder) {
+        let Some(app) = self.inner.window.application() else {
+            stderr_line!(
+                "wolf-gnome: Open Remote Folder not performed: the window has no application"
+            );
+            return;
+        };
+        let Some(coordinator) = coordinator::upgrade(&self.inner.coordinator) else {
+            stderr_line!("wolf-gnome: Open Remote Folder not performed: the coordinator is gone");
+            return;
+        };
+        let current = self
+            .inner
+            .tabs
+            .selected()
+            .map(|tab| (self.inner.window_id, tab.id()));
+        coordinator.open_remote_folder(&app, current, folder);
     }
 
     /// Shows the selected tab's recorded search fields in the window's panel, running

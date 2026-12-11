@@ -1,15 +1,19 @@
 //! The pure, GTK-free Open Folder seam of `specs/application-state.md` §6: which
 //! step opening a directory takes ([`step`]), the plan of the tab it fills or
-//! opens ([`plan`]), and the size a fill applies ([`fill_size`]).
+//! opens ([`plan`], and Open Remote Folder's [`remote_plan`]), and the size a fill applies
+//! ([`fill_size`]).
 //!
 //! The coordinator gathers the live windows and acts on the answer; nothing here
 //! touches a widget, a Neovim or the store.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use wolf_core::app_state::{self, Frame, ProjectState, Tab, TabContent, Window, WindowState};
+use wolf_core::SessionId;
 
 use crate::coordinator::WindowId;
+use crate::session_ui::TabSession;
 use crate::stacking::{StackingOrder, TabRecency};
 use crate::state_seam::{self, RestorePlan};
 use crate::tabs_ui::TabId;
@@ -22,6 +26,9 @@ pub struct LiveWindow {
     pub tabs: Vec<(TabId, String)>,
     pub selected: Option<TabId>,
     pub recency: TabRecency,
+    /// The machine of each tab on another machine's session, by the name given to `ssh`; a tab
+    /// with none is this machine's.
+    pub machines: HashMap<TabId, String>,
 }
 
 /// The step Open Folder takes for a directory.
@@ -35,8 +42,8 @@ pub enum Step {
     NewWindow,
 }
 
-/// The step for `directory`, which is already canonical, from a tab that is empty
-/// when `current_empty`.
+/// The step for `directory` on `machine`, `None` for this machine, which is already canonical,
+/// from a tab that is empty when `current_empty`. Only the tabs of that machine count.
 ///
 /// The windows are put in `stacking` order, each with its selected tab as the active one
 /// (its most recent tab when none is selected) and its tab recency, and handed,
@@ -46,6 +53,7 @@ pub enum Step {
 #[must_use]
 pub fn step(
     directory: &str,
+    machine: Option<&str>,
     windows: &[LiveWindow],
     stacking: &StackingOrder,
     current_empty: bool,
@@ -79,9 +87,13 @@ pub fn step(
             tabs: window
                 .tabs
                 .iter()
-                .map(|(_, directory)| Tab {
+                .map(|(id, directory)| Tab {
                     id: wolf_core::TabId::random(),
-                    directory: directory.clone(),
+                    directory: if window.machines.get(id).map(String::as_str) == machine {
+                        directory.clone()
+                    } else {
+                        String::new()
+                    },
                     content: TabContent::default(),
                 })
                 .collect(),
@@ -145,6 +157,23 @@ pub fn plan(
         tabs: vec![tab],
         active_tab: 0,
         window_size,
+        minimized: false,
+        saved_id: None,
+    }
+}
+
+/// Open Remote Folder's plan of the one tab it opens on `dir`, canonical on `machine`, attached
+/// to `session`, which that machine's broker found or started: a fresh tab with no stored size,
+/// since `dir`'s project state is that machine's.
+#[must_use]
+pub fn remote_plan(dir: &str, machine: &str, session: SessionId) -> RestorePlan {
+    let mut tab = state_seam::fresh_tab_plan(PathBuf::from(dir), false);
+    tab.machine = Some(machine.to_owned());
+    tab.session = TabSession::Running(session);
+    RestorePlan {
+        tabs: vec![tab],
+        active_tab: 0,
+        window_size: None,
         minimized: false,
         saved_id: None,
     }

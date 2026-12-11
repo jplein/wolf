@@ -1,13 +1,13 @@
 //! The pure, GTK-free rulebook of a tab on a session server
 //! (`specs/application-state.md#8-one-neovim-per-tab`): whether the app attaches its tabs to
 //! session servers, how a tab's core starts, what a wake of an attached tab does, how long a
-//! reconnect waits, what a refused End Session asks, and the session picker's rows and
-//! activation. The widget work lives in [`crate::tab_core`], [`crate::tab_view`],
+//! reconnect waits and when it stops, what a refused End Session asks, and the session picker's
+//! rows and activation. The widget work lives in [`crate::tab_core`], [`crate::tab_view`],
 //! [`crate::shell`] and [`crate::coordinator`].
 //!
 //! Its pure seams are `attaches_sessions`, `core_start`, `launch_session`, `wake_action`,
-//! `retry_delay`, `end_prompt`, `picker_rows`, `picker_activation`, `picker_session` and
-//! `session_not_opened`.
+//! `retry_delay`, `gives_up`, `end_prompt`, `picker_rows`, `picker_activation`, `picker_session`
+//! and `session_not_opened`.
 
 use std::time::Duration;
 
@@ -25,6 +25,10 @@ pub const FIRST_RETRY: Duration = Duration::from_millis(500);
 
 /// The longest delay between attempts to reattach.
 pub const MAX_RETRY: Duration = Duration::from_secs(8);
+
+/// How many attempts to reattach a tab makes before it stops and offers Start Again
+/// (`specs/sessions.md#the-client`).
+pub const ATTEMPT_LIMIT: u32 = 20;
 
 /// The veil's message over a tab whose client does not drive its session.
 pub const VEIL_MESSAGE: &str = "This session is shown in another window";
@@ -84,6 +88,9 @@ pub enum SessionLink {
     Reconnecting,
     /// Lost, and no server runs the session: the overlay offers to start it again.
     ServerGone,
+    /// Lost, and the reconnect stopped after [`ATTEMPT_LIMIT`] attempts: the overlay offers to
+    /// start the session again, which attaches to a server that still runs it.
+    ReconnectFailed,
 }
 
 /// End Session's prompt to end a session anyway.
@@ -172,6 +179,13 @@ pub fn wake_action(ended: bool, lost: bool) -> WakeAction {
 pub fn retry_delay(attempt: u32) -> Duration {
     let factor = 1u32.checked_shl(attempt).unwrap_or(u32::MAX);
     FIRST_RETRY.saturating_mul(factor).min(MAX_RETRY)
+}
+
+/// Whether the reconnect stops before attempt `attempt`, from 0: once [`ATTEMPT_LIMIT`] attempts
+/// failed.
+#[must_use]
+pub fn gives_up(attempt: u32) -> bool {
+    attempt >= ATTEMPT_LIMIT
 }
 
 /// End Session's prompt for the server's `reply` to an end that was not forced: `None` for an

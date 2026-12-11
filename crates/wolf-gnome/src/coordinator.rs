@@ -38,6 +38,12 @@
 //! - **The tab ids and the tabs in transit** ([`SharedTabs`]). A moved tab keeps its id in
 //!   the window it joins, so ids minted per window could collide there; and a tab between
 //!   two windows mid-drag belongs to neither, so the process holds it.
+//! - **The channels to other machines** ([`Remotes`]). Open Remote Folder, a reconnect and
+//!   Start Again span windows, and every caller shares a machine's one broker channel
+//!   (`specs/sessions.md#the-broker`): a second `Remotes` would open a second channel to a
+//!   machine, whose failure the first never sees.
+//! - **The recent folders** ([`RecentDirs`]), every machine's, which the palette's Open Recent
+//!   rows read and Open Remote Folder records.
 //!
 //! ## Ownership, and why the direction is forced
 //!
@@ -64,7 +70,7 @@
 //! good save with an empty one.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
@@ -74,10 +80,11 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use wolf_core::app_state::{ProjectState, TabEntry, WindowEntry};
+use wolf_core::session::remote::Remotes;
 use wolf_core::session::{registry, SessionListing};
 use wolf_core::{
-    AppStateStore, ErrorCode, OpenListener, OpenWait, PaletteWindow, Queued, TakenCommand,
-    TakenRequest, WakeFn, WolfConfig,
+    AppStateStore, ErrorCode, OpenListener, OpenWait, PaletteWindow, Queued, RecentDirs,
+    RecentFolder, SessionId, TakenCommand, TakenRequest, WakeFn, WolfConfig,
 };
 
 use crate::actions;
@@ -87,12 +94,14 @@ use crate::open_folder::{self, Step};
 use crate::open_request::{self, Route, TabRef};
 use crate::ready_seam::{self, Blocker, ReadyStep, WindowReadiness};
 use crate::refusal;
+use crate::remote_ui::{self, RemoteFolder};
 use crate::session_ui::{self, PickerActivation, PickerRow, SessionLink, TabSession};
 use crate::stacking::StackingOrder;
 use crate::state_seam::{self, CloseCommit, RestorePlan};
-use crate::tab_core;
+use crate::tab_core::{self, RemoteOpened};
 use crate::tab_view::{CoreCell, SharedTabs, TabHandle, TabParts};
 use crate::tabs_ui;
+use crate::title;
 use crate::window::{self, WindowContent, WindowHandle, WindowParts};
 use crate::window_command::{
     self, Attach, CloseTabReply, CommandWindow, Target, CLOSE_REFUSED, NEW_TAB_NOT_OPENED,
@@ -182,6 +191,10 @@ pub struct CoordinatorInner {
     /// The saved tabs the launch could not open, one window per restored window, which every
     /// commit submits with the live windows ([`state_seam::unopened_window`]).
     orphans: RefCell<Vec<WindowEntry>>,
+    /// The channels to other machines, one per machine, or `None` with no state directory.
+    remotes: Option<Arc<Remotes>>,
+    /// The recent folders of every machine, disabled with no state directory.
+    recent: RecentDirs,
 }
 
 /// A `close-tab` command whose tab's Neovim answered Close Tab's ask with `Closing`, held until
@@ -228,6 +241,11 @@ pub fn build() -> Coordinator {
     let config = app::load_config();
     // Measured once and shared by `Rc`, so a resize that fires before the first draw still has it.
     let metrics = Rc::new(app::measure_metrics(&config));
+    let state = wolf_core::state_dir();
+    let remotes = state
+        .clone()
+        .map(|dir| Arc::new(Remotes::new(dir, config.remote_wolf.clone())));
+    let recent = state.map_or_else(RecentDirs::disabled, |dir| RecentDirs::open(&dir));
     Coordinator {
         inner: Rc::new(CoordinatorInner {
             store: app::open_state_store(),
@@ -248,6 +266,8 @@ pub fn build() -> Coordinator {
             shared_tabs: Rc::new(SharedTabs::default()),
             held_closes: RefCell::new(Vec::new()),
             orphans: RefCell::new(Vec::new()),
+            remotes,
+            recent,
         }),
     }
 }
@@ -296,6 +316,23 @@ fn write_ready_file(path: &Path) -> std::io::Result<()> {
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, ready_seam::ready_file_contents(std::process::id()))?;
     std::fs::rename(&tmp, path)
+}
+
+/// Runs `work` on a thread of its own and hands its answer to `then` on the main loop, for a
+/// call that waits on `ssh`, as `AppShell::open_session_picker` lists the sessions.
+fn off_main<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(T) + 'static,
+) {
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let _ = tx.send_blocking(work());
+    });
+    glib::spawn_future_local(async move {
+        if let Ok(answer) = rx.recv().await {
+            then(answer);
+        }
+    });
 }
 
 /// Upgrades a closure's `Weak<CoordinatorInner>` back into a [`Coordinator`].
@@ -438,8 +475,13 @@ impl Coordinator {
     /// Minimized windows are presented at once, outside the chain.
     ///
     /// A window opens when at least one of its tabs' cores starts; one where none
-    /// does is skipped and does not abort the others. If none opens at all the
-    /// application has no window and exits.
+    /// does is skipped and does not abort the others. A saved tab of another machine attaches to
+    /// its session there ([`state_seam::on_machine`]). Each machine's broker is reached once,
+    /// on the main thread, before any window is built: the tabs of a machine it cannot reach
+    /// are left out and carried with their references for the next launch, and a toast names
+    /// the machine. When no window opens and a saved window was planned, the empty state opens
+    /// in a window of its own ([`state_seam::opens_empty_state`]); only when that fails too
+    /// does the application have no window and exit.
     pub fn restore_session(&self, app: &adw::Application) {
         // Canonicalized so `launch_decision`'s comparisons hold: `Path` equality resolves no symlinks.
         let process_cwd = std::env::current_dir()
@@ -461,17 +503,33 @@ impl Coordinator {
         let attaches = tab_core::attaches_sessions();
         if let Some(store) = &self.inner.store {
             for tab in plans.iter_mut().flat_map(|plan| &mut plan.tabs) {
-                if let Some(saved) = tab.saved.as_ref().filter(|_| !tab.empty) {
-                    tab.session = session_ui::launch_session(attaches, store.tab_session(saved.id));
+                let Some(saved) = tab.saved.as_ref().map(|saved| saved.id) else {
+                    continue;
+                };
+                if let Some(machine) = store.tab_machine(saved) {
+                    state_seam::on_machine(tab, &machine, store.tab_session(saved));
+                } else if !tab.empty {
+                    tab.session = session_ui::launch_session(attaches, store.tab_session(saved));
                 }
             }
         }
+        let unreached: BTreeSet<String> = state_seam::plan_machines(&plans)
+            .into_iter()
+            .filter(|machine| {
+                self.inner
+                    .remotes
+                    .as_ref()
+                    .is_none_or(|remotes| remotes.get(machine).is_err())
+            })
+            .collect();
 
         // Backmost first; the frontmost plan, index 0, is built last.
         let mut built: Vec<(WindowHandle, bool)> = Vec::new();
         let mut orphans = Vec::new();
         for plan in plans.iter().rev() {
-            let handle = self.open_window(app.upcast_ref(), WindowContent::Planned(plan), false);
+            let handle = state_seam::without_machines(plan, &unreached).and_then(|reached| {
+                self.open_window(app.upcast_ref(), WindowContent::Planned(&reached), false)
+            });
             let opened: Vec<wolf_core::TabId> = handle
                 .as_ref()
                 .map(|handle| {
@@ -502,6 +560,14 @@ impl Coordinator {
             }
         }
         *self.inner.orphans.borrow_mut() = orphans;
+        if built.is_empty() && state_seam::opens_empty_state(&plans, 0) {
+            let empty = state_seam::restore_plans(None, None, home.as_deref(), Path::is_dir);
+            if let Some(plan) = empty.first() {
+                let handle =
+                    self.open_window(app.upcast_ref(), WindowContent::Planned(plan), false);
+                built.extend(handle.map(|handle| (handle, false)));
+            }
+        }
         let seeded: Vec<(WindowId, bool)> = built
             .iter()
             .rev()
@@ -514,6 +580,10 @@ impl Coordinator {
                 None => handle.show_after(&[]),
                 Some(behind) => handle.show_after(&[built[behind].0.clone()]),
             }
+        }
+        let unreached: Vec<String> = unreached.into_iter().collect();
+        if let Some(toast) = remote_ui::machines_not_reached(&unreached) {
+            refusal::refuse(self.frontmost_core().as_ref(), &toast);
         }
         let opened: Vec<WindowId> = seeded.iter().map(|(id, _)| *id).collect();
         if opened.is_empty() {
@@ -609,6 +679,7 @@ impl Coordinator {
             let stacking = self.inner.stacking.borrow();
             open_folder::step(
                 &directory.to_string_lossy(),
+                None,
                 &windows,
                 &stacking,
                 current_empty,
@@ -1071,12 +1142,46 @@ impl Coordinator {
             .map(|(handle, _)| handle)
     }
 
-    /// Reattaches `tab`, whose connection was lost, for attempt `attempt`: shows the server
-    /// gone when no server runs its session, else replaces it with a tab attached to the
-    /// running one, and tries again after [`session_ui::retry_delay`] when that fails. Nothing
-    /// once no window holds the tab.
+    /// Reattaches `tab`, whose connection was lost, for attempt `attempt`, from 0: shows the
+    /// server gone when no server runs its session, else replaces it with a tab attached to the
+    /// running one, and tries again after [`session_ui::retry_delay`] when that fails. It stops
+    /// at [`session_ui::ATTEMPT_LIMIT`] attempts and shows the reconnect failed, which offers
+    /// Start Again. A tab of another machine asks that machine's broker off the main thread,
+    /// and tries again while the machine cannot be reached. Nothing once no window holds the
+    /// tab.
     pub fn reconnect(&self, tab: &TabHandle, attempt: u32) {
         if self.window_of(tab).is_none() {
+            return;
+        }
+        if session_ui::gives_up(attempt) {
+            tab.set_link(SessionLink::ReconnectFailed);
+            tab.wake();
+            return;
+        }
+        if let (Some(machine), Some(session)) = (tab.machine(), tab.session()) {
+            let remotes = self.remotes();
+            let weak = self.weak();
+            let weak_tab = tab.downgrade();
+            off_main(
+                move || {
+                    remotes
+                        .and_then(|remotes| tab_core::remote_running(&remotes, &machine, session))
+                },
+                move |running| {
+                    let (Some(coordinator), Some(tab)) = (upgrade(&weak), weak_tab.upgrade())
+                    else {
+                        return;
+                    };
+                    match running {
+                        Some(false) => {
+                            tab.set_link(SessionLink::ServerGone);
+                            tab.wake();
+                        }
+                        Some(true) if coordinator.reattach(&tab, false) => {}
+                        _ => coordinator.retry_reconnect(&tab, attempt),
+                    }
+                },
+            );
             return;
         }
         let running = tab.session().is_some_and(|session| {
@@ -1090,6 +1195,12 @@ impl Coordinator {
         if self.reattach(tab, false) {
             return;
         }
+        self.retry_reconnect(tab, attempt);
+    }
+
+    /// Runs [`Coordinator::reconnect`]'s next attempt after `attempt` once
+    /// [`session_ui::retry_delay`] has passed, while the coordinator and `tab` live.
+    fn retry_reconnect(&self, tab: &TabHandle, attempt: u32) {
         let weak = self.weak();
         let weak_tab = tab.downgrade();
         glib::timeout_add_local_once(session_ui::retry_delay(attempt + 1), move || {
@@ -1103,10 +1214,20 @@ impl Coordinator {
     /// tab ID: attached to the running server, or, when `cold_start`, to one started
     /// under the session's ID. A tab with no session takes a fresh empty tab. Answers whether a
     /// tab replaced it. The searches and pickers that ran on the old client start again.
+    ///
+    /// A cold start of a tab of another machine has that machine's broker start the session
+    /// off the main thread, answers `false`, and replaces the tab once the broker answers, or
+    /// refuses with the broker's or `ssh`'s words.
     pub fn reattach(&self, tab: &TabHandle, cold_start: bool) -> bool {
         let Some(handle) = self.window_of(tab) else {
             return false;
         };
+        if cold_start {
+            if let (Some(machine), Some(session)) = (tab.machine(), tab.session()) {
+                self.start_again_remote(tab, machine, session);
+                return false;
+            }
+        }
         let parts = match tab.session() {
             Some(id) => TabParts {
                 cwd: tab.launch_cwd(),
@@ -1123,6 +1244,7 @@ impl Coordinator {
                     TabSession::Running(id)
                 },
                 tab_id: Some(tab.wolf_tab_id()),
+                machine: tab.machine(),
             },
             None => {
                 let home = workspace::home_dir();
@@ -1140,6 +1262,151 @@ impl Coordinator {
             }
         };
         handle.replace_tab(tab.id(), parts).is_some()
+    }
+
+    /// Start Again on `tab`, of `machine`, whose session is `session`: the machine's broker
+    /// starts the session in the tab's folder when no server runs it there, off the main
+    /// thread, and the tab then reattaches to it.
+    fn start_again_remote(&self, tab: &TabHandle, machine: String, session: SessionId) {
+        let dir = tab.launch_cwd().to_string_lossy().into_owned();
+        let remotes = self.remotes();
+        let weak = self.weak();
+        let weak_tab = tab.downgrade();
+        let (work_machine, work_dir) = (machine.clone(), dir.clone());
+        off_main(
+            move || {
+                let remotes = remotes.ok_or_else(|| "no state directory".to_owned())?;
+                tab_core::ensure_remote(&remotes, &work_machine, session, &work_dir)
+            },
+            move |ensured| {
+                let (Some(coordinator), Some(tab)) = (upgrade(&weak), weak_tab.upgrade()) else {
+                    return;
+                };
+                match ensured {
+                    Ok(()) => {
+                        coordinator.reattach(&tab, false);
+                    }
+                    Err(err) => refusal::refuse(
+                        Some(tab.core()),
+                        &session_ui::session_not_opened(
+                            &title::located(&dir, Some(&machine)),
+                            &err,
+                        ),
+                    ),
+                }
+            },
+        );
+    }
+
+    /// Open Remote Folder from the `current` tab: `folder`'s machine's broker checks its path
+    /// and finds or starts its session off the main thread
+    /// ([`tab_core::open_remote_folder`]), then the folder lands as Open Folder's does
+    /// ([`Coordinator::open_folder`]), over the tabs of that machine alone
+    /// ([`open_folder::step`]). A fill or a new window opens a fresh tab
+    /// ([`open_folder::remote_plan`]), and a landed tab records the folder in the recent
+    /// folders. A failure is refused in `current`'s tab, else the frontmost.
+    pub fn open_remote_folder(
+        &self,
+        app: &gtk::Application,
+        current: Option<TabRef>,
+        folder: RemoteFolder,
+    ) {
+        let remotes = self.remotes();
+        let weak = self.weak();
+        let app = app.downgrade();
+        let (machine, path) = (folder.machine.clone(), folder.path.clone());
+        off_main(
+            move || {
+                let remotes = remotes.ok_or_else(|| "no state directory".to_owned())?;
+                tab_core::open_remote_folder(&remotes, &machine, &path)
+            },
+            move |opened| {
+                if let (Some(coordinator), Some(app)) = (upgrade(&weak), app.upgrade()) {
+                    coordinator.land_remote_folder(&app, current, &folder, opened);
+                }
+            },
+        );
+    }
+
+    /// Lands what Open Remote Folder `opened` for `folder`; see
+    /// [`Coordinator::open_remote_folder`].
+    fn land_remote_folder(
+        &self,
+        app: &gtk::Application,
+        current: Option<TabRef>,
+        folder: &RemoteFolder,
+        opened: Result<RemoteOpened, String>,
+    ) {
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(err) => {
+                let message =
+                    remote_ui::remote_folder_not_opened(&folder.machine, &folder.path, &err);
+                refusal::refuse(self.current_core(current).as_ref(), &message);
+                return;
+            }
+        };
+        let machine = folder.machine.as_str();
+        let handles = self.handles();
+        let windows: Vec<_> = handles.iter().map(WindowHandle::live_window).collect();
+        let invoking = current.and_then(|(window, tab)| {
+            handles
+                .iter()
+                .find(|handle| handle.id() == window)
+                .map(|handle| (handle, tab))
+        });
+        let current_empty = invoking.is_some_and(|(handle, tab)| handle.tab_is_empty(tab));
+        let step = {
+            let stacking = self.inner.stacking.borrow();
+            open_folder::step(
+                &opened.dir,
+                Some(machine),
+                &windows,
+                &stacking,
+                current_empty,
+            )
+        };
+        let plan = || open_folder::remote_plan(&opened.dir, machine, opened.session);
+        let landed = match step {
+            Step::Focus { window, tab } => handles
+                .iter()
+                .find(|handle| handle.id() == window)
+                .and_then(|handle| handle.focus_tab(tab, None)),
+            Step::FillCurrent => invoking.and_then(|(handle, tab)| {
+                let filled = handle.fill_tab(tab, &plan())?;
+                handle.raise(None);
+                Some(filled)
+            }),
+            Step::NewWindow => {
+                let mut plan = plan();
+                plan.window_size =
+                    state_seam::new_window_size(plan.window_size, self.active_size());
+                self.open_window(app, WindowContent::Planned(&plan), true)
+                    .and_then(|handle| handle.selected_tab())
+            }
+        };
+        if landed.is_none() {
+            let dir = title::located(&opened.dir, Some(machine));
+            refusal::refuse(
+                self.current_core(current).as_ref(),
+                &session_ui::session_not_opened(&dir, ""),
+            );
+            return;
+        }
+        self.inner.recent.record_remote(machine, &opened.dir);
+    }
+
+    /// The core of the tab `current` names, else the frontmost window's, for a refusal.
+    fn current_core(&self, current: Option<TabRef>) -> Option<CoreCell> {
+        current
+            .and_then(|(window, tab)| {
+                self.handle(window)?
+                    .tabs_in_page_order()
+                    .into_iter()
+                    .find(|candidate| candidate.id() == tab)
+            })
+            .map(|tab| tab.core().clone())
+            .or_else(|| self.frontmost_core())
     }
 
     /// The picker's choice of `row` from the window `current` names, with its selected tab:
@@ -1224,6 +1491,20 @@ impl Coordinator {
     #[must_use]
     pub fn store(&self) -> Option<AppStateStore> {
         self.inner.store.clone()
+    }
+
+    /// The channels to other machines, which a tab of another machine attaches through; `None`
+    /// with no state directory.
+    #[must_use]
+    pub fn remotes(&self) -> Option<Arc<Remotes>> {
+        self.inner.remotes.clone()
+    }
+
+    /// The recent folders of every machine, newest first, which the palette's Open Recent rows
+    /// offer.
+    #[must_use]
+    pub fn recent_folders(&self) -> Vec<RecentFolder> {
+        self.inner.recent.folders()
     }
 
     /// Builds one window holding `content` and registers it, presenting it when `present`

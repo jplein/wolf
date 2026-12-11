@@ -9,9 +9,9 @@
 #![allow(unused_imports)] // Not every helper is used by every test binary.
 
 pub use wolf_test_support::{
-    assert_child_passed, config, config_in, frame_of, frame_text, list_tree, open_session,
-    plant_home, planted_home_or_return, poll_frame, require_nvim_bin, run_child, sh_script,
-    start_core_sized, start_served_sized, unique_temp_dir, wait_for_text, wake_channel,
-    FlushWaiter, ScratchDir, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, PLANT_BODY, PLANT_ENV,
-    PLATFORM_STATE_REL,
+    assert_child_passed, config, config_in, frame_of, frame_text, init_lua_path, list_tree,
+    open_session, plant_home, planted_home_or_return, poll_frame, require_nvim_bin, run_child,
+    sh_script, start_core_sized, start_served_sized, unique_temp_dir, wait_for_text, wake_channel,
+    write_executable, FlushWaiter, ScratchDir, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
+    PLANT_BODY, PLANT_ENV, PLATFORM_STATE_REL,
 };

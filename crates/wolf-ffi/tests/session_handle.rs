@@ -71,7 +71,7 @@ use wolf_ffi::{
     wolf_ffi_recent_folders, wolf_ffi_remote_ensure, wolf_ffi_remote_open, wolf_ffi_remote_running,
     wolf_ffi_session_running, wolf_ffi_start_served, WolfCoreHandle,
 };
-use wolf_test_support::write_executable;
+use wolf_test_support::{ssh_stand_in, write_executable};
 
 /// The state dir, relative to the base [`session_env`] enters.
 const STATE: &str = "s";
@@ -121,7 +121,7 @@ const RECORD_TIMEOUT: Duration = Duration::from_secs(30);
 /// there, once per binary, and returns `init.lua`, canonical. `None` when no Neovim resolves and
 /// the skip is allowed.
 ///
-/// The stand-in skips every flag up to `--`, then takes the machine and the remote command. Its
+/// The stand-in, written with [`ssh_stand_in`], takes the machine and the remote command. Its
 /// frames are the file [`write_frames`] wrote for that machine's relay, for a command that runs
 /// [`ATTACH_COMMAND`], else for its broker. With the file there, it writes a line of [`READY`],
 /// the file, then reads its input to the end; with none, it writes [`SSH_REFUSED`] on stderr and
@@ -146,18 +146,10 @@ fn session_env() -> Option<PathBuf> {
             let base = std::fs::canonicalize(&kept).expect("failed to canonicalize the base dir");
             std::env::set_current_dir(&base).expect("failed to enter the base dir");
             let stand_in = base.join(SSH_STAND_IN);
-            let script = format!(
-                "#!/bin/sh\n\
-                 while [ \"$#\" -gt 0 ]; do\n\
-                 case \"$1\" in\n\
-                 -S|-o) shift 2 ;;\n\
-                 --) shift; break ;;\n\
-                 *) shift ;;\n\
-                 esac\n\
-                 done\n\
-                 case \"$2\" in\n\
-                 *{ATTACH_COMMAND}*) frames='{base}/'\"$1\".attach ;;\n\
-                 *) frames='{base}/'\"$1\".broker ;;\n\
+            let after = format!(
+                "case \"$1\" in\n\
+                 *{ATTACH_COMMAND}*) frames='{base}/'\"$machine\".attach ;;\n\
+                 *) frames='{base}/'\"$machine\".broker ;;\n\
                  esac\n\
                  if [ -f \"$frames\" ]; then\n\
                  printf '%s\\n' '{READY}'\n\
@@ -168,7 +160,7 @@ fn session_env() -> Option<PathBuf> {
                  exit 255\n",
                 base = base.display(),
             );
-            write_executable(&stand_in, script.as_bytes());
+            write_executable(&stand_in, ssh_stand_in("", &after).as_bytes());
             std::env::set_var("WOLF_SSH_BIN", &stand_in);
             Some(init_lua)
         })

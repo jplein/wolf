@@ -236,7 +236,8 @@ impl PaneInner {
     }
 
     /// The image `uri` core serves to pane `pane_id`'s preview, or `None` when it serves
-    /// none or the pane or core is gone.
+    /// none, the pane or core is gone, or the tab is of another machine, whose images are that
+    /// machine's ([`crate::tab_core::TabCore::local`]).
     fn preview_asset(
         &self,
         pane_id: PaneId,
@@ -244,7 +245,7 @@ impl PaneInner {
     ) -> Option<wolf_core::preview::asset::PreviewAsset> {
         let win = self.panes.borrow().get(&pane_id).map(|p| p.win)?;
         let core_ref = self.core.borrow();
-        core_ref.as_ref()?.preview_asset(win, uri)
+        core_ref.as_ref()?.local()?.preview_asset(win, uri)
     }
 
     /// Creates pane `pane_id`'s web view when it becomes a preview, and removes and

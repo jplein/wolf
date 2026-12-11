@@ -2,14 +2,16 @@
 //! outside Wolf (`specs/cli-and-file-open.md` §3, §4 and §5.1): a `WOLF_SESSION_ID` a live tab
 //! shows names the current tab, or the tab a file opens in, the frontmost window's active tab
 //! when it is one of several and else the first by stacking and tab-bar order, and otherwise the
-//! current tab is the frontmost window's active tab and a file goes to its project.
+//! current tab is the frontmost window's active tab and a file goes to its project, which no tab
+//! on another machine makes.
 //!
-//! The R cases are those of `crates/wolf-macos/Tests/WolfKeyMapTests/FileOpenSeamTests.swift`
-//! that a pure seam can hold. Pure: no display and no Neovim. Window and tab ids equal no
-//! index, and every window list is passed out of stacking order, so only the stacking puts the
-//! current tab right. The directories exist on no host and no `.git` lies above them, so
-//! `project_directory` answers from the open directories alone. Whether the coordinator feeds
-//! the seam its live tabs and acts on the route is `smoke_headless/file_open.rs`'s question.
+//! The R cases and RT4 are those of
+//! `crates/wolf-macos/Tests/WolfKeyMapTests/FileOpenSeamTests.swift` that a pure seam can hold.
+//! Pure: no display and no Neovim. Window and tab ids equal no index, and every window list is
+//! passed out of stacking order, so only the stacking puts the current tab right. The
+//! directories exist on no host and no `.git` lies above them, so `project_directory` answers
+//! from the open directories alone. Whether the coordinator feeds the seam its live tabs and acts
+//! on the route is `smoke_headless/file_open.rs`'s question.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -53,6 +55,7 @@ fn live(
             .collect(),
         selected: selected.map(TabId),
         recency,
+        machines: HashMap::new(),
     }
 }
 
@@ -351,5 +354,47 @@ fn a_session_no_tab_shows_is_as_if_unset() {
         },
         "a file sent with a session no tab shows goes to its project B with tab 22 of window 8 \
          current. OpenFile means a tab was taken as showing a session it does not show"
+    );
+}
+
+/// RT4. The same tab of this machine makes its directory the file's project, so that directory
+/// is the answer were the machine ignored, and `/`, the file's nearest existing ancestor, the
+/// answer with it counted.
+#[test]
+fn a_tab_on_another_machine_is_no_project_for_a_file_from_outside() {
+    let file = PathBuf::from(format!("{A}/sub/f.md"));
+    let route_with = |machine: Option<&str>| {
+        let mut back = live(BACK, &[(131, A)], Some(131), &[131]);
+        if let Some(machine) = machine {
+            back.machines.insert(TabId(131), machine.to_owned());
+        }
+        let front = live(FRONT, &[(141, E)], Some(141), &[141]);
+        route(
+            &OpenTarget::File(file.clone()),
+            None,
+            &[back, front],
+            &HashMap::new(),
+            &stacking(&[BACK, FRONT]),
+        )
+    };
+    assert_eq!(
+        route_with(None),
+        Route::OpenFileInProject {
+            file: file.clone(),
+            project: PathBuf::from(A),
+            current: Some((FRONT, TabId(141))),
+        },
+        "premise: a tab of this machine on {A} makes it the project of a file under it"
+    );
+    assert_eq!(
+        route_with(Some("devbox")),
+        Route::OpenFileInProject {
+            file: file.clone(),
+            project: PathBuf::from("/"),
+            current: Some((FRONT, TabId(141))),
+        },
+        "with tab 131 on devbox's {A}, the file's project must be /, its nearest existing \
+         ancestor, as if no tab of this machine contained it; {A} means a tab on another machine \
+         was taken for this machine's"
     );
 }

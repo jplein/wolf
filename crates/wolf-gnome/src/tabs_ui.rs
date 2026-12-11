@@ -361,19 +361,21 @@ pub struct TabLabel {
     pub tooltip: Option<String>,
 }
 
-/// The title and tooltip of a tab whose Neovim's working directory is `cwd`.
+/// The title and tooltip of a tab whose Neovim's working directory is `cwd`, on `machine`, by the
+/// name given to `ssh`, or this machine for `None`.
 ///
-/// The title is [`crate::title::window_title`] of `cwd` against the injected `home`, so
+/// The title is [`crate::title::machine_title`] of `cwd` against the injected `home`, so
 /// the selected tab's title always equals its window's. An `empty` tab is titled
 /// [`crate::title::WINDOW_TITLE_FALLBACK`], as its window is
 /// (`specs/application-state.md#7-new-windows-and-tabs`), whatever its Neovim's cwd.
 /// The title is never shortened here: libadwaita fades one too long for its tab.
 ///
-/// The tooltip is `cwd` as a full absolute path, escaped because `AdwTabPage:tooltip`
-/// is Pango markup, so a `&` or `<` in a directory name shows literally. An empty tab,
-/// or one whose cwd is not known yet, has none, and libadwaita then shows the title.
+/// The tooltip is `cwd` as a full absolute path, named with its machine on another
+/// ([`crate::title::located`]), escaped because `AdwTabPage:tooltip` is Pango markup, so a `&`
+/// or `<` in a directory name shows literally. An empty tab, or one whose cwd is not known yet,
+/// has none, and libadwaita then shows the title.
 #[must_use]
-pub fn tab_label(empty: bool, cwd: Option<&Path>, home: &str) -> TabLabel {
+pub fn tab_label(empty: bool, cwd: Option<&Path>, home: &str, machine: Option<&str>) -> TabLabel {
     if empty {
         return TabLabel {
             title: crate::title::WINDOW_TITLE_FALLBACK.to_owned(),
@@ -383,9 +385,9 @@ pub fn tab_label(empty: bool, cwd: Option<&Path>, home: &str) -> TabLabel {
     let cwd = cwd.map(|cwd| cwd.to_string_lossy());
     let cwd = cwd.as_deref().unwrap_or_default();
     let tooltip = (!crate::title::display_title(cwd, home).is_empty())
-        .then(|| gtk::glib::markup_escape_text(cwd).to_string());
+        .then(|| gtk::glib::markup_escape_text(&crate::title::located(cwd, machine)).to_string());
     TabLabel {
-        title: crate::title::window_title(cwd, home),
+        title: crate::title::machine_title(cwd, home, machine),
         tooltip,
     }
 }

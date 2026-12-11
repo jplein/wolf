@@ -1,7 +1,10 @@
 //! Tests for `wolf_gnome::tabs_ui::tab_label`, the title and tooltip one tab shows: a folder tab
 //! is titled by its working directory as the window title renders it, `~/…` under home and the
 //! absolute path elsewhere, with the absolute path, Pango-escaped, as its tooltip; an empty tab, or
-//! a folder tab whose Neovim has reported no directory yet, is titled "Wolf" with no tooltip.
+//! a folder tab whose Neovim has reported no directory yet, is titled "Wolf" with no tooltip. A
+//! tab on another machine is titled, and its tooltip named, `<machine>:<directory>` with the
+//! directory in full, through `wolf_gnome::title::machine_title`; RT2 shares its id and rows
+//! with the Swift test of `CwdTitleSeam`.
 //!
 //! Pure: no display, no Neovim and no compositor. Every expected value is written out by hand.
 //! Whether `TabHandle::refresh_label` passes the tab's own emptiness is the New Tab smoke's
@@ -11,14 +14,15 @@
 use std::path::Path;
 
 use wolf_gnome::tabs_ui::{tab_label, TabLabel};
+use wolf_gnome::title::machine_title;
 use wolf_gnome::WINDOW_TITLE_FALLBACK;
 
 /// The home directory every row is abbreviated against, injected as the shell injects its own.
 const HOME: &str = "/home/jane";
 
-/// One row's call, `tab_label(empty, cwd, HOME)`.
+/// One row's call, `tab_label(empty, cwd, HOME, None)`, a tab of this machine.
 fn label(empty: bool, cwd: Option<&str>) -> TabLabel {
-    tab_label(empty, cwd.map(Path::new), HOME)
+    tab_label(empty, cwd.map(Path::new), HOME, None)
 }
 
 /// TL1.
@@ -125,4 +129,59 @@ fn markup_is_escaped_in_the_tooltip_and_not_in_the_title() {
              `&amp;` or `&lt;` in it means the title was escaped too and draws the entities"
         );
     }
+}
+
+/// RT2.
+#[test]
+fn a_title_on_another_machine_names_it_with_the_whole_path() {
+    let home = "/Users/jane";
+    let rows = [
+        (
+            "/Users/jane/p",
+            Some("devbox"),
+            "devbox:/Users/jane/p",
+            "a directory on devbox, in full: `devbox:~/p` means this machine's home was \
+             abbreviated in another machine's path, and `~/p` that the machine was dropped",
+        ),
+        (
+            "",
+            Some("devbox"),
+            "Wolf",
+            "no directory, on devbox: `devbox:` means an unknown directory was named",
+        ),
+        (
+            "/Users/jane/p",
+            None,
+            "~/p",
+            "a directory of this machine, under its home: a machine in it means one was made up",
+        ),
+    ];
+    for (cwd, machine, want, why) in rows {
+        assert_eq!(
+            machine_title(cwd, home, machine),
+            want,
+            "machine_title({cwd:?}, {home:?}, {machine:?}) must be {want:?}; {why}"
+        );
+    }
+}
+
+/// RG1.
+#[test]
+fn a_tab_on_another_machine_names_it_in_its_tooltip() {
+    let got = tab_label(
+        false,
+        Some(Path::new("/Users/jane/a&b")),
+        HOME,
+        Some("devbox"),
+    );
+    assert_eq!(
+        got,
+        TabLabel {
+            title: "devbox:/Users/jane/a&b".to_owned(),
+            tooltip: Some("devbox:/Users/jane/a&amp;b".to_owned()),
+        },
+        "a folder tab on devbox is titled `devbox:<directory>` in plain text, and its tooltip \
+         is the same name Pango-escaped. A title or tooltip with no `devbox:` means the machine \
+         was dropped from it, and a raw `&` in the tooltip that it was not escaped"
+    );
 }

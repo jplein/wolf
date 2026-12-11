@@ -51,6 +51,7 @@ use wolf_core::state::swap_dir_name;
 use wolf_core::{
     ClientOptions, CoreApi as _, ServerOptions, SessionClient, SessionError, SessionId, TabId,
 };
+use wolf_test_support::ssh_stand_in;
 
 /// The machines' directory under the base, each machine's home a directory in it named for it.
 const MACHINES: &str = "machines";
@@ -89,21 +90,14 @@ const TYPED: &str = "relayed line";
 /// The text of the stand-in, with `root` the machines' directory: it records its arguments in the
 /// machine's `call-<pid>` file, one a line, then runs the command as `sshd` would.
 fn stand_in_script(root: &Path) -> String {
-    format!(
-        r#"#!/bin/sh
-root={root}
+    let before = format!(
+        r#"root={root}
 printf '%s\n' "$@" > "$root/call-$$"
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --) shift; break ;;
-    -S|-o) shift 2 ;;
-    -*) shift ;;
-    *) break ;;
-  esac
-done
-machine=$1
-shift
-dir="$root/$machine"
+"#,
+        root = quoted(root),
+    );
+    let after = format!(
+        r#"dir="$root/$machine"
 mv "$root/call-$$" "$dir/call-$$"
 . "$dir/remote.env"
 cd "$remote_home" || exit 255
@@ -111,11 +105,11 @@ exec /usr/bin/env -i HOME="$remote_home" SHELL="$remote_shell" PATH=/usr/bin:/bi
   TMPDIR="${{TMPDIR:-/tmp}}" WOLF_STATE_DIR={state} WOLF_NVIM_BIN={nvim} WOLF_INIT_LUA={init} \
   "$remote_shell" -c "$*"
 "#,
-        root = quoted(root),
         state = REMOTE_STATE,
         nvim = quoted(&require_nvim_bin()),
         init = quoted(&server_init_lua()),
-    )
+    );
+    ssh_stand_in(&before, &after)
 }
 
 /// `path` in POSIX single quotes.

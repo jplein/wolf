@@ -1,7 +1,9 @@
 //! Table-driven tests for `wolf_gnome::open_folder`, the seam of `specs/application-state.md` §6:
 //! which step Open Folder takes for a directory `D` over the live windows (`step`), the plan of
 //! the tab it fills or opens (`plan`), with the sidebar New Tab captured for a tab it made, and
-//! the size a fill applies (`fill_size`).
+//! the size a fill applies (`fill_size`). Open Remote Folder's step counts only the tabs of its
+//! machine, and its plan (`remote_plan`) attaches one fresh tab to the session it found; RT3
+//! shares its id with the Swift test of `OpenFolderSeam`.
 //!
 //! Pure: no display, no Neovim and no filesystem. Window ids and tab ids are chosen so no id
 //! equals an index of the lists asserted on, and every live window list is passed out of
@@ -10,16 +12,19 @@
 //! the coordinator feeds `step` the live windows and acts on its answer is the Open Folder
 //! smokes' question, in `smoke_headless/open_folder.rs` and `smoke_headless/sidebar.rs`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use wolf_core::app_state::{
     Drawer, Frame, Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, Sidebar,
     SidebarMode, TabContent,
 };
+use wolf_core::SessionId;
 use wolf_gnome::coordinator::WindowId;
 use wolf_gnome::drawer::DrawerShare;
-use wolf_gnome::open_folder::{fill_size, plan, step, LiveWindow, Step};
+use wolf_gnome::open_folder::{fill_size, plan, remote_plan, step, LiveWindow, Step};
 use wolf_gnome::search_panel::{SearchFields, SearchToggles};
+use wolf_gnome::session_ui::TabSession;
 use wolf_gnome::sidebar::SidebarPage;
 use wolf_gnome::stacking::{StackingOrder, TabRecency};
 use wolf_gnome::tabs_ui::TabId;
@@ -55,6 +60,7 @@ fn live(id: WindowId, tabs: &[(u64, &str)], selected: u64, selections: &[u64]) -
             .collect(),
         selected: Some(TabId(selected)),
         recency,
+        machines: HashMap::new(),
     }
 }
 
@@ -73,7 +79,7 @@ fn a_tab_on_the_directory_in_a_back_window_is_focused() {
     let front = live(W7, &[(11, E)], 11, &[11]);
     let back = live(W8, &[(21, C), (22, D)], 21, &[22, 21]);
     assert_eq!(
-        step(D, &[back, front], &stacking(&[W8, W7]), false),
+        step(D, None, &[back, front], &stacking(&[W8, W7]), false),
         Step::Focus {
             window: W8,
             tab: TabId(22)
@@ -93,6 +99,7 @@ fn the_frontmost_window_whose_selected_tab_is_on_the_directory_wins() {
     assert_eq!(
         step(
             D,
+            None,
             &[behind, ahead, invoking],
             &stacking(&[W7, W8, W9]),
             false
@@ -112,7 +119,7 @@ fn the_frontmost_window_whose_selected_tab_is_on_the_directory_wins() {
 fn the_more_recent_of_two_background_tabs_on_the_directory_wins() {
     let window = live(W7, &[(61, E), (62, D), (63, D)], 61, &[62, 63, 61]);
     assert_eq!(
-        step(D, &[window], &stacking(&[W7]), false),
+        step(D, None, &[window], &stacking(&[W7]), false),
         Step::Focus {
             window: W7,
             tab: TabId(63)
@@ -128,7 +135,7 @@ fn an_empty_current_tab_is_filled_when_no_tab_is_on_the_directory() {
     let other = live(W7, &[(81, E)], 81, &[81]);
     let invoking = live(W8, &[(71, "")], 71, &[71]);
     assert_eq!(
-        step(D, &[other, invoking], &stacking(&[W7, W8]), true),
+        step(D, None, &[other, invoking], &stacking(&[W7, W8]), true),
         Step::FillCurrent,
         "no tab is on D and the current tab is empty, so §6 step 2 must fill it. NewWindow means \
          current_empty was ignored; Focus means the empty tab's \"\" matched D"
@@ -141,7 +148,7 @@ fn a_current_tab_with_a_directory_opens_a_new_window() {
     let other = live(W7, &[(101, "")], 101, &[101]);
     let invoking = live(W8, &[(91, E)], 91, &[91]);
     assert_eq!(
-        step(D, &[other, invoking], &stacking(&[W7, W8]), false),
+        step(D, None, &[other, invoking], &stacking(&[W7, W8]), false),
         Step::NewWindow,
         "no tab is on D and the current tab has a directory, so §6 step 3 must open a new window, \
          though window 7 holds an empty tab. FillCurrent means a tab with a directory would be \
@@ -357,5 +364,87 @@ fn with_nothing_captured_a_fresh_tab_shows_the_sidebar() {
         planned.tabs[0].sidebar_visible,
         "a fill of an empty tab New Tab did not make, or a new window, with no project state \
          keeps the fresh tab's default, shown. false means a missing capture was read as hidden"
+    );
+}
+
+/// RT3.
+#[test]
+fn a_tab_on_another_machine_counts_only_for_that_machine() {
+    let mut window = live(W7, &[(121, D)], 121, &[121]);
+    window.machines.insert(TabId(121), "devbox".to_owned());
+    let windows = [window];
+    let order = stacking(&[W7]);
+    assert_eq!(
+        step(D, None, &windows, &order, false),
+        Step::NewWindow,
+        "Open Folder on this machine's D must open a new window, since the only tab on D is on \
+         devbox; Focus on tab 121 means a tab on another machine counted as this machine's"
+    );
+    let rows = [
+        (
+            "devbox",
+            Step::Focus {
+                window: W7,
+                tab: TabId(121),
+            },
+        ),
+        ("other", Step::NewWindow),
+    ];
+    for (machine, want) in rows {
+        assert_eq!(
+            step(D, Some(machine), &windows, &order, false),
+            want,
+            "Open Remote Folder on {machine}'s D, with tab 121 of window 7 on devbox's D, must \
+             answer {want:?}. NewWindow on devbox means the tab's own machine was not matched; \
+             Focus on other that a tab of one machine counted for another"
+        );
+    }
+}
+
+/// RG5.
+#[test]
+fn open_remote_folder_plans_a_fresh_tab_attached_there() {
+    let x = SessionId::random();
+    let planned = remote_plan("/srv/p", "devbox", x);
+    assert_eq!(
+        planned.tabs.len(),
+        1,
+        "Open Remote Folder opens one tab; the plan holds {}",
+        planned.tabs.len()
+    );
+    let tab = &planned.tabs[0];
+    assert_eq!(
+        (
+            tab.cwd.as_path(),
+            tab.empty,
+            tab.machine.as_deref(),
+            tab.session,
+        ),
+        (
+            Path::new("/srv/p"),
+            false,
+            Some("devbox"),
+            TabSession::Running(x)
+        ),
+        "the tab must be a folder tab on /srv/p of devbox, attached to the session devbox's \
+         broker found, as (cwd, empty, machine, session). Empty means /srv/p was checked on this \
+         machine's disk; no machine that the tab attaches here; Start or OfDirectory that a \
+         second session is found or started for a folder whose session runs"
+    );
+    assert_eq!(
+        tab.saved, None,
+        "the tab is fresh, since the folder's project state is devbox's; a saved tab means one \
+         of this machine's was taken"
+    );
+    assert_eq!(
+        (
+            planned.window_size,
+            planned.active_tab,
+            planned.minimized,
+            planned.saved_id
+        ),
+        (None, 0, false, None),
+        "the plan must carry no stored size, select its one tab, open shown and name no saved \
+         window, as (window_size, active_tab, minimized, saved_id)"
     );
 }

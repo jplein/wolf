@@ -21,7 +21,9 @@
 //! 6. otherwise → `cwd` verbatim.
 //!
 //! [`window_title`] is [`display_title`] with the empty result replaced by
-//! [`WINDOW_TITLE_FALLBACK`], so the widget layer has nothing left to decide.
+//! [`WINDOW_TITLE_FALLBACK`], so the widget layer has nothing left to decide. [`machine_title`]
+//! is the title of a tab that may be on another machine, whose directory [`located`] names with
+//! that machine, in full, since this machine's `home` says nothing of that machine's paths.
 
 /// The window title shown when the working directory is unknown — i.e. whenever
 /// [`display_title`] returns `""`.
@@ -82,6 +84,27 @@ pub fn window_title(cwd: &str, home: &str) -> String {
         WINDOW_TITLE_FALLBACK.to_string()
     } else {
         title
+    }
+}
+
+/// `directory` named with its `machine`, by the name given to `ssh`, as `<machine>:<directory>`,
+/// or as given for this machine, `None`.
+#[must_use]
+pub fn located(directory: &str, machine: Option<&str>) -> String {
+    match machine {
+        Some(machine) => format!("{machine}:{directory}"),
+        None => directory.to_owned(),
+    }
+}
+
+/// The title for `cwd` on `machine`: [`window_title`] for this machine, `None`; on another,
+/// [`located`] with the directory in full, or [`WINDOW_TITLE_FALLBACK`] when `cwd` is unknown.
+#[must_use]
+pub fn machine_title(cwd: &str, home: &str, machine: Option<&str>) -> String {
+    match machine {
+        Some(_) if !cwd.trim().is_empty() => located(cwd, machine),
+        Some(_) => WINDOW_TITLE_FALLBACK.to_string(),
+        None => window_title(cwd, home),
     }
 }
 
