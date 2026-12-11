@@ -91,7 +91,7 @@ The server keeps each attached client's last `set_terminal_shown` of each termin
 
 A `request` is a call that answers, or one that must be applied before its caller goes on, such as a `pane_op` other than `SetArea`. The server runs the `WolfCore` method of its name, with that method's own budget and fallback, so a wedged Neovim or one waiting on the user answers as it does in process. It then sends the session state if it changed, then the terminal frames newer than those sent, then the `reply`; every record tapped before the call returned precedes the reply.
 
-The client blocks the calling thread for the reply up to `ClientOptions::request_timeout`, but for a resize it echoes ([The layout echo](#the-layout-echo)). A timeout, a lost connection or a value that does not decode answers the fallback the `WolfCore` method gives on an error, and a late reply is dropped. A method that returns nothing returns once the server applied it, and `restart_nvim`'s error is `SessionError::Remote`.
+The client blocks the calling thread for the reply up to `ClientOptions::request_timeout`, but for a resize it echoes ([The layout echo](#the-layout-echo)). A timeout, a lost connection or a value that does not decode answers the fallback the `WolfCore` method gives on an error, and a late reply is dropped. A method that returns nothing returns once the server applied it, but for a resize, which returns at once, and `restart_nvim`'s error is `SessionError::Remote`.
 
 ### Searches
 
