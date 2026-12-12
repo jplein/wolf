@@ -32,7 +32,7 @@ Reconnecting replaces the tab through `WindowHandle::replace_tab`, rather than i
 
 ## A session of another version
 
-A route attaches on the main thread as before, since `TabsInner::open_tab` builds the tab's widgets around the core it starts, and tab opening hands its `tab_core::NotStarted` back to the route rather than refusing itself, because only the route knows whether to refuse, answer a command `refused` or restart. `Coordinator::restart_session` runs the restart off the main thread, since it waits for the old server to end, up to `registry::RESTART_WAIT`, and then for a new one to start. Its prompt is a `gtk::AlertDialog`, as [End Session's](#end-sessions-dialog) is, modal to the route's window, else the frontmost.
+A route attaches on the main thread, since `TabsInner::open_tab` builds the tab's widgets around the core it starts, and tab opening hands its `tab_core::NotStarted` back to the route rather than refusing itself, because only the route knows whether to refuse, answer a command `refused` or restart. `Coordinator::restart_session` runs the restart off the main thread, since it waits for the old server to end, up to `registry::RESTART_WAIT`, and then for a new one to start. Its prompt is a `gtk::AlertDialog`, as [End Session's](#end-sessions-dialog) is, modal to the route's window, else the frontmost.
 
 Once the session restarted, the route runs again from the top with `restarted` set, rather than resuming a stored continuation, so it re-resolves a target that changed while the restart ran, such as a current tab that closed. `restarted` makes a route restart a session at most once, so a server that comes back on another version still refuses rather than looping.
 

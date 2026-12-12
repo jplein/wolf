@@ -32,7 +32,7 @@ Reconnecting replaces the tab, rather than its client inside the handle, because
 
 ## A session of another version
 
-A route attaches through `attachTabCore` on the main thread as before, so the tab registers its wake token before any of its wakes reaches the main queue ([Tabs of another machine](#tabs-of-another-machine)). `restartSession` runs the restart on a global queue, as End Session's wait is, since it waits for the old server to end, up to `RESTART_WAIT` in wolf-core's registry, and then for a new one to start. Its prompt is a sheet on the route's window, else app-modal, as for launch and a `new-window`.
+A route attaches through `attachTabCore` on the main thread, so the tab registers its wake token before any of its wakes reaches the main queue ([Tabs of another machine](#tabs-of-another-machine)). `restartSession` runs the restart on a global queue, as End Session's wait is, since it waits for the old server to end, up to `RESTART_WAIT` in wolf-core's registry, and then for a new one to start. Its prompt is a sheet on the route's window, else app-modal, as for launch and a `new-window`.
 
 Once the session restarted, the route runs again from the top with `restarted` set, rather than resuming a stored continuation, so it re-resolves a target that changed while the restart ran: `openSession`, whose view was torn down, opens a new window. `restarted` makes a route restart a session at most once, so a server that comes back on another version refuses rather than looping.
 
