@@ -1,4 +1,4 @@
-// The AppKit session picker overlay, which File > Sessions… opens.
+// The AppKit session picker overlay, which Sessions… opens.
 
 import AppKit
 import WolfKeyMap

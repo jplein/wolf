@@ -123,6 +123,41 @@ fn command_palette_ranks_static_dynamic_and_mru_rows() {
         "ranked(\"\") must EXCLUDE the CommandPalette row (command_kind {palette_kind})"
     );
 
+    // Open Remote Folder…, Sessions… and End Session are palette rows under their menu titles.
+    for (id, query, title) in [
+        (
+            "open_remote_folder",
+            "remote folder",
+            "Open Remote Folder\u{2026}",
+        ),
+        ("sessions", "sessions", "Sessions\u{2026}"),
+        ("end_session", "end session", "End Session"),
+    ] {
+        let kind = wolf_ffi_command_kind(id.to_string());
+        assert!(
+            kind < kind_end,
+            "wolf_ffi_command_kind({id:?}) is {kind}, not a command_kind below the end of the \
+             values, {kind_end}: the id is unknown, so the row check below would be vacuous"
+        );
+        let rows = session.ranked(query.to_string(), RANKED_MAX);
+        let row = rows
+            .iter()
+            .find(|r| r.row_kind() == ROW_KIND_STATIC && r.command_kind() == kind)
+            .unwrap_or_else(|| {
+                let shown: Vec<String> = rows.iter().map(|r| r.display()).collect();
+                panic!(
+                    "ranked({query:?}) must hold a STATIC row of command_kind {kind} ({id}); it \
+                     holds {shown:?}"
+                )
+            });
+        assert_eq!(
+            row.display(),
+            title,
+            "the STATIC row of {id} (command_kind {kind}) must show the menu item's title; \
+             another means the palette and the menu name the command differently"
+        );
+    }
+
     // --- 3. add_window -> a SWITCH_WINDOW row with the given index, empty path
     session.add_window(WINDOW_INDEX, WINDOW_CWD.to_string());
     let rows = session.ranked(String::new(), RANKED_MAX);

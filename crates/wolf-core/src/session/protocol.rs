@@ -32,7 +32,10 @@ use crate::terminal::{
 };
 
 /// The protocol version this build speaks, which a hello carries.
-pub const PROTOCOL_VERSION: u32 = 6;
+///
+/// A new [`Command`] variant raises it: `commands` carries each command by its variant name, and
+/// a client ends its connection at a message it cannot decode.
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

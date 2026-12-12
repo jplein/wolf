@@ -175,19 +175,19 @@ pub const ACTION_TABLE: &[ActionBinding] = &[
         action: "win.open-remote-folder",
         accel: None,
         ctrl_fold: None,
-        command: None,
+        command: Some(Command::OpenRemoteFolder),
         status: BindingStatus::MenuOnly,
-        note: "no registry command; Open Remote Folder is this front-end's own surface, \
-               reached from the primary menu alone",
+        note: "menu-only, as win.open-folder is, so the primary menu, the palette and \
+               :WolfOpenRemoteFolder are its routes",
     },
     ActionBinding {
         action: "win.sessions",
         accel: None,
         ctrl_fold: None,
-        command: None,
+        command: Some(Command::Sessions),
         status: BindingStatus::MenuOnly,
-        note: "no registry command; the session picker is this front-end's own surface, \
-               reached from the primary menu alone",
+        note: "menu-only because no Ctrl+Shift+<letter> is free, the app.new-window \
+               precedent, so the primary menu, the palette and :WolfSessions are its routes",
     },
     ActionBinding {
         action: "win.new-buffer",
@@ -267,10 +267,10 @@ pub const ACTION_TABLE: &[ActionBinding] = &[
         action: "win.end-session",
         accel: None,
         ctrl_fold: None,
-        command: None,
+        command: Some(Command::EndSession),
         status: BindingStatus::MenuOnly,
-        note: "no registry command; ending a session can discard what it holds, so it spends \
-               no chord and is reached from the primary menu alone",
+        note: "ending a session can discard what it holds, so it spends no chord, and the \
+               primary menu, the palette and :WolfEndSession are its routes",
     },
     ActionBinding {
         action: "win.minimize-window",

@@ -4,7 +4,7 @@
 //! gives up at, End Session's prompt and refusals, and the session picker's rows and activation.
 //! Also the overlays a lost connection shows, in `wolf_gnome::liveness_ui`, `ReconnectFailed`'s
 //! once the reconnect gave up included, and the primary menu's Open Remote Folder…, Sessions…
-//! and End Session rows.
+//! and End Session rows, with the commands they carry and those commands' palette rows.
 //!
 //! Pure: no display, no Neovim and no compositor. Every expected value is written out by hand,
 //! from the constants each case names. The M and RT cases share their ids and bounds with the
@@ -16,10 +16,13 @@ use std::time::Duration;
 
 use wolf_core::session::protocol::EndReply;
 use wolf_core::session::SessionListing;
-use wolf_core::SessionId;
-use wolf_gnome::actions::{binding_for_action, BindingStatus, MenuItemSpec, MENU_SECTIONS};
-use wolf_gnome::command_action::{ui_action_for_front_end_action, UiAction};
+use wolf_core::{Command, PaletteRowKind, SessionId};
+use wolf_gnome::actions::{
+    action_for_command, binding_for_action, BindingStatus, MenuItemSpec, MENU_SECTIONS,
+};
+use wolf_gnome::command_action::{ui_action_for, ui_action_for_front_end_action, UiAction};
 use wolf_gnome::liveness_ui::{link_ui, overlay_button, overlay_message, LivenessUi, OverlayMode};
+use wolf_gnome::palette::{palette_action_for, palette_rows, PaletteAction};
 use wolf_gnome::session_ui::{
     attaches_sessions, core_start, end_prompt, gives_up, launch_session, picker_activation,
     picker_rows, picker_session, retry_delay, session_not_opened, wake_action, CoreStart,
@@ -478,10 +481,11 @@ fn session_refusals_name_the_directory_and_the_reason() {
 
 /// S7.
 #[test]
-fn the_sessions_and_end_session_rows_are_menu_only_and_listed() {
-    for (action, label, after, want) in [
+fn the_session_rows_carry_their_commands_and_are_listed() {
+    for (action, command, label, after, want) in [
         (
             "win.open-remote-folder",
+            Command::OpenRemoteFolder,
             "Open Remote Folder…",
             MenuItemSpec {
                 label: "Open Folder…",
@@ -491,6 +495,7 @@ fn the_sessions_and_end_session_rows_are_menu_only_and_listed() {
         ),
         (
             "win.sessions",
+            Command::Sessions,
             "Sessions…",
             MenuItemSpec {
                 label: "Open Remote Folder…",
@@ -500,6 +505,7 @@ fn the_sessions_and_end_session_rows_are_menu_only_and_listed() {
         ),
         (
             "win.end-session",
+            Command::EndSession,
             "End Session",
             MenuItemSpec {
                 label: "Close Window",
@@ -518,9 +524,16 @@ fn the_sessions_and_end_session_rows_are_menu_only_and_listed() {
                 binding.ctrl_fold,
                 binding.status
             ),
-            (None, None, None, BindingStatus::MenuOnly),
-            "{action} must be a menu-only row with no command and no chord: (command, accel, \
-             ctrl_fold, status). Reserved hides it from the menu, and an accel takes a chord"
+            (Some(command), None, None, BindingStatus::MenuOnly),
+            "{action} must be a menu-only row carrying {command:?} and no chord: (command, \
+             accel, ctrl_fold, status). No command leaves the menu item off the path the palette \
+             and the Ex-command take, Reserved hides it from the menu, and an accel takes a chord"
+        );
+        assert_eq!(
+            action_for_command(command),
+            Some(action),
+            "{command:?} must be dispatched by {action}; another action means a second row \
+             claims the command, and None that no row does"
         );
         let item = MenuItemSpec { label, action };
         let listed = MENU_SECTIONS
@@ -533,10 +546,62 @@ fn the_sessions_and_end_session_rows_are_menu_only_and_listed() {
              {MENU_SECTIONS:#?}"
         );
         assert_eq!(
+            ui_action_for(command),
+            want,
+            "{command:?} must resolve to {want:?}, the action {label} ran as a command-less row; \
+             another runs something else from the menu, the palette and the Ex-command"
+        );
+        assert_eq!(
             ui_action_for_front_end_action(action),
-            Some(want),
-            "{action} must resolve to {want:?}; None skips the row, and another action runs \
-             something else from {label}"
+            None,
+            "{action} carries a command, so it must not resolve as a command-less row as well; \
+             Some means the menu item can run another action than the palette and the \
+             Ex-command"
+        );
+    }
+}
+
+/// S9.
+#[test]
+fn the_session_commands_have_palette_rows() {
+    for (command, query, display, mru_key) in [
+        (
+            Command::OpenRemoteFolder,
+            "remote folder",
+            "Open Remote Folder…",
+            "open_remote_folder",
+        ),
+        (Command::Sessions, "sessions", "Sessions…", "sessions"),
+        (
+            Command::EndSession,
+            "end session",
+            "End Session",
+            "end_session",
+        ),
+    ] {
+        let rows = palette_rows(&[], &[], &[], query, usize::MAX);
+        let row = rows
+            .iter()
+            .find(|row| row.command == Some(command))
+            .unwrap_or_else(|| {
+                panic!(
+                    "palette_rows for {query:?} must hold a row of {command:?}; it holds {:?}, \
+                     so the palette filtered the command out or ranks it under another title",
+                    rows.iter().map(|row| &row.display).collect::<Vec<_>>()
+                )
+            });
+        assert_eq!(
+            (row.kind, row.display.as_str(), row.mru_key.as_str()),
+            (PaletteRowKind::Static, display, mru_key),
+            "{command:?}'s palette row must read (kind, display, mru_key) as the right side; \
+             another display names it unlike the menu item, and another mru_key records it \
+             under another id"
+        );
+        assert_eq!(
+            palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref()),
+            PaletteAction::Dispatch(command),
+            "activating {command:?}'s palette row must dispatch it; Unsupported means the row \
+             does nothing"
         );
     }
 }

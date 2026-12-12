@@ -39,6 +39,9 @@ enum AppMenu {
     static let newTerminal = Int(CommandKind.newTerminal.ffi)
     static let showTerminal = Int(CommandKind.showTerminal.ffi)
     static let killTerminal = Int(CommandKind.killTerminal.ffi)
+    static let openRemoteFolder = Int(CommandKind.openRemoteFolder.ffi)
+    static let sessions = Int(CommandKind.sessions.ffi)
+    static let endSession = Int(CommandKind.endSession.ffi)
   }
 
   /// The dynamic submenus `install` hands back to the coordinator: the Window
@@ -197,8 +200,7 @@ enum AppMenu {
   /// `⌘w` / Close Tab / Close Window `⇧⌘w` / End Session).
   ///
   /// The tagged item titles mirror `wolf_core::COMMAND_SPECS` (the canonical registry);
-  /// the ellipsis characters are single U+2026, matching those specs. Open Remote Folder…,
-  /// Sessions… and End Session are front-end-only items, with no tag and no key equivalent.
+  /// the ellipsis characters are single U+2026, matching those specs.
   private static func fileMenuItem(target: AppDelegate, openRecent: NSMenu) -> NSMenuItem {
     let item = NSMenuItem()
     let menu = NSMenu(title: "File")
@@ -224,16 +226,14 @@ enum AppMenu {
       commandItem(
         title: "Open Folder…", tag: Tag.openFolder, keyEquivalent: "o",
         target: target, modifiers: [.command, .shift]))
-    let openRemoteFolder = NSMenuItem(
-      title: "Open Remote Folder…",
-      action: #selector(AppDelegate.openRemoteFolderMenuItem(_:)), keyEquivalent: "")
-    openRemoteFolder.target = target
-    menu.addItem(openRemoteFolder)
+    menu.addItem(
+      commandItem(
+        title: "Open Remote Folder…", tag: Tag.openRemoteFolder, keyEquivalent: "",
+        target: target))
     menu.addItem(openRecentItem(submenu: openRecent))
-    let sessions = NSMenuItem(
-      title: "Sessions…", action: #selector(AppDelegate.sessionsMenuItem(_:)), keyEquivalent: "")
-    sessions.target = target
-    menu.addItem(sessions)
+    menu.addItem(
+      commandItem(
+        title: "Sessions…", tag: Tag.sessions, keyEquivalent: "", target: target))
     menu.addItem(.separator())
     menu.addItem(
       commandItem(
@@ -246,11 +246,9 @@ enum AppMenu {
         title: "Close Window", tag: Tag.closeWindow, keyEquivalent: "w",
         target: target, modifiers: [.command, .shift]))
     menu.addItem(.separator())
-    let endSession = NSMenuItem(
-      title: "End Session", action: #selector(AppDelegate.endSessionMenuItem(_:)),
-      keyEquivalent: "")
-    endSession.target = target
-    menu.addItem(endSession)
+    menu.addItem(
+      commandItem(
+        title: "End Session", tag: Tag.endSession, keyEquivalent: "", target: target))
 
     item.submenu = menu
     return item

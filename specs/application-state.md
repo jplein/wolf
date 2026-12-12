@@ -288,6 +288,6 @@ A tab whose Neovim has crashed, is restarting or gives no answer within core's R
 
 ### Ending a session
 
-End Session, in the macOS File menu and the GNOME primary menu, and the `:qa` family in a session server's Neovim end the session, and every tab that shows it, in any client, closes without asking. On a tab whose Neovim ends with it, End Session is Close Tab.
+End Session, from the macOS File menu, the GNOME primary menu, the command palette or `:WolfEndSession`, and the `:qa` family in a session server's Neovim end the session, and every tab that shows it, in any client, closes without asking. `:WolfEndSession` runs End Session in the front-end of the session's driver ([sessions.md](sessions.md#ending-from-neovim)). On a tab whose Neovim ends with it, End Session is Close Tab.
 
 An end refuses while a buffer is unsaved or a terminal runs a program, and kills a Neovim that gives no answer, so its swap files survive, as [the server endpoint](sessions.md#the-server-endpoint) gives for `end`. A refused `:qa` shows E37 or E162, or names the running programs. A refused End Session offers to end the session anyway, which ends it as `:qa!` does, unasked, and one whose Neovim waits on the user refuses with no offer, since the user must answer it first.

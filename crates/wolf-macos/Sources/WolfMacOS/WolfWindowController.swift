@@ -170,7 +170,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// Whether an End Session waits for its server's answer, so a second one does nothing.
   private var endingSession = false
 
-  /// The session picker (File > Sessions…) and the panel host owning its child window, `nil`
+  /// The session picker (Sessions…) and the panel host owning its child window, `nil`
   /// until first opened and after `teardown()`.
   private var sessionPicker: SessionPickerView?
   private var sessionPickerHost: PickerPanelHost?
@@ -486,7 +486,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     window?.close()
   }
 
-  /// File > End Session (`specs/application-state.md#ending-a-session`). A tab whose Neovim
+  /// End Session (`specs/application-state.md#ending-a-session`). A tab whose Neovim
   /// ends with it closes as Close Tab does. A tab on a session asks its server to end it: an
   /// end closes the tab through its wake, a Neovim waiting on the user raises the tab, an
   /// unsaved buffer or a running program asks whether to end the session anyway, and an
@@ -565,7 +565,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     }
   }
 
-  /// File > Sessions…: lists the running and saved sessions off the main queue, since a wedged
+  /// Sessions…: lists the running and saved sessions off the main queue, since a wedged
   /// server costs up to the registry's identify timeout, then opens the session picker over them.
   func openSessionPicker() {
     guard !isTornDown, let window, let paneContainer else { return }
@@ -790,7 +790,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     }
   }
 
-  /// File > Open Remote Folder… from this view: asks for a machine and a path on it as a sheet
+  /// Open Remote Folder… from this view: asks for a machine and a path on it as a sheet
   /// on this window, and hands them to `AppDelegate.openRemoteFolder(machine:path:from:)`.
   func presentOpenRemoteFolderDialog() {
     guard let window else { return }

@@ -166,6 +166,8 @@ A panic while the server handles a message is caught and logged, and the server 
 
 The `:qa` family in a Neovim of `wolf internal-server` notifies `wolf_end_session` with whether it was forced ([the contract](init-lua-contract.md#wolf_setup_layoutchan)), which the server's core queues for the server. The server ends the session as an `end` with that `force` does, and echoes a refusal in Neovim as an error that names the programs that refused it.
 
+`:WolfEndSession` is no quit of that family. It queues a command, which the server sends its driver as it sends every command, and that client's front-end runs End Session as [Ending a session](application-state.md#ending-a-session) gives.
+
 ## The server process
 
 `wolf internal-server --dir DIR [--session ID] [--foreground]` runs the server of a session in the directory `DIR`, under the session ID given or a fresh one. It is outside [the command line's grammar](wolf-command.md#1-grammar) and its help, since no user runs it.

@@ -53,6 +53,9 @@ impl FfiCommand {
             Command::NewTerminal => command_kind::NEW_TERMINAL,
             Command::ShowTerminal => command_kind::SHOW_TERMINAL,
             Command::KillTerminal => command_kind::KILL_TERMINAL,
+            Command::OpenRemoteFolder => command_kind::OPEN_REMOTE_FOLDER,
+            Command::Sessions => command_kind::SESSIONS,
+            Command::EndSession => command_kind::END_SESSION,
         };
         Self { kind }
     }

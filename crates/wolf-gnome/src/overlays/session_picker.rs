@@ -1,6 +1,7 @@
 //! The GNOME SESSION-PICKER overlay for `wolf-gnome`: Sessions….
 //!
-//! Trigger: the primary menu's Sessions…, which [`crate::shell`] dispatches as
+//! Trigger: Sessions… in the primary menu and the palette, and `:WolfSessions`, which
+//! [`crate::shell`] dispatches as
 //! [`UiAction::OpenSessionPicker`](crate::UiAction::OpenSessionPicker).
 //!
 //! The picker is a search entry over the running and saved sessions, as

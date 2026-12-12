@@ -879,11 +879,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     then?(landed)
   }
 
-  /// File > Open Remote Folder…: the key window's dialog, else one run modally, whose folder
-  /// Open Remote Folder opens with no current tab.
-  @objc func openRemoteFolderMenuItem(_ sender: NSMenuItem) {
-    if let key = controllers.first(where: { $0.owns(effectiveKeyWindow) }) {
-      key.presentOpenRemoteFolderDialog()
+  /// Open Remote Folder…: `controller`'s dialog, else one run modally, whose folder Open Remote
+  /// Folder opens with no current tab.
+  func presentOpenRemoteFolder(from controller: WolfWindowController?) {
+    if let controller {
+      controller.presentOpenRemoteFolderDialog()
       return
     }
     RemoteDialogs.askFolder(on: nil) { [weak self] folder in
@@ -1638,15 +1638,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     return true
   }
 
-  /// File > Sessions…: the key window's session picker.
-  @objc func sessionsMenuItem(_ sender: NSMenuItem) {
-    let target = controllers.first { $0.owns(effectiveKeyWindow) } ?? controllers.first
-    target?.openSessionPicker()
-  }
-
-  /// File > End Session: ends the key window's tab's session (`WolfWindowController.endSession`).
-  @objc func endSessionMenuItem(_ sender: NSMenuItem) {
-    controllers.first { $0.owns(effectiveKeyWindow) }?.endSession()
+  /// Sessions…: `controller`'s session picker, else the first tab's.
+  func presentSessionPicker(from controller: WolfWindowController?) {
+    (controller ?? controllers.first)?.openSessionPicker()
   }
 
   /// Raises the tab whose `tabId` equals `tabId` (the palette's "Switch to

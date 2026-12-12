@@ -11,7 +11,8 @@ enum CommandDispatcher {
   /// `window` is the command's target window (the menu path passes
   /// `NSApp.keyWindow`; the nvim-drained path passes the originating controller's
   /// own window, so a command from window A acts on window A). `coordinator`
-  /// opens new windows. `originatingCwd` is the originating window's LIVE working
+  /// opens new windows, and Open Remote Folder's dialog and the session picker for
+  /// `controller`. `originatingCwd` is the originating window's LIVE working
   /// directory, inherited by `.newWindow` so a drained `:WolfNewWindow` / the New
   /// Window menu item root the new window at the same place Cmd-N does (empty
   /// falls back to the home dir in `makeNewWindow`). It is ignored by the other
@@ -91,6 +92,12 @@ enum CommandDispatcher {
       controller?.openTerminalPicker(.show)
     case .killTerminal:
       controller?.openTerminalPicker(.kill)
+    case .openRemoteFolder:
+      coordinator?.presentOpenRemoteFolder(from: controller)
+    case .sessions:
+      coordinator?.presentSessionPicker(from: controller)
+    case .endSession:
+      controller?.endSession()
     case .closeTab:
       // windowShouldClose decides whether to ask the tab's Neovim; a drained close_tab arrives
       // confirmed, so it is let through unasked.

@@ -89,6 +89,15 @@ public enum CommandKind: CaseIterable {
   case showTerminal
   /// Open the terminal picker to hang one of the tab's terminals up.
   case killTerminal
+  /// Show Open Remote Folder's dialog, which asks for a machine and a path there and opens that
+  /// folder.
+  case openRemoteFolder
+  /// Open the session picker over the running and saved sessions.
+  case sessions
+  /// End the tab's session, offering to end it anyway when its server refuses for an unsaved
+  /// buffer or a running program, or close the tab as Close Tab does when its Neovim ends with
+  /// it (`specs/application-state.md#ending-a-session`).
+  case endSession
 
   /// Maps an FFI command-kind discriminant to its case, or `nil` for any value no case
   /// holds, a retired one included, which is reported, so no command runs. Guards the
@@ -129,6 +138,9 @@ public enum CommandKind: CaseIterable {
     case 32: self = .newTerminal
     case 33: self = .showTerminal
     case 34: self = .killTerminal
+    case 35: self = .openRemoteFolder
+    case 36: self = .sessions
+    case 37: self = .endSession
     default:
       UnknownDiscriminant.report(UInt64(ffi), table: "command_kind")
       return nil
@@ -173,6 +185,9 @@ public enum CommandKind: CaseIterable {
     case .newTerminal: 32
     case .showTerminal: 33
     case .killTerminal: 34
+    case .openRemoteFolder: 35
+    case .sessions: 36
+    case .endSession: 37
     }
   }
 }

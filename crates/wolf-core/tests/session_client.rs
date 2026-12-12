@@ -515,6 +515,39 @@ fn a_typed_cd_moves_the_clients_live_cwd() {
     served.end();
 }
 
+/// C10. `:WolfOpenRemoteFolder`, `:WolfSessions` and `:WolfEndSession` typed in a session's
+/// Neovim each reach the client's command queue as their own command, so the client's front-end
+/// runs them.
+#[test]
+fn the_session_commands_typed_in_neovim_reach_the_client() {
+    enter_base();
+    let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
+    for (ex, expected) in [
+        ("WolfOpenRemoteFolder", Command::OpenRemoteFolder),
+        ("WolfSessions", Command::Sessions),
+        ("WolfEndSession", Command::EndSession),
+    ] {
+        ex_command(&served.client, ex);
+        let mut drained: Vec<Command> = Vec::new();
+        let drained = poll_until(
+            &served.waiter,
+            &format!("the {expected:?} command :{ex} queues to reach the client's drain_commands"),
+            || {
+                drained.extend(served.client.drain_commands());
+                drained.clone()
+            },
+            |drained| drained.contains(&expected),
+        );
+        assert_eq!(
+            drained,
+            vec![expected],
+            "the client must drain exactly [{expected:?}] after :{ex}; it drained {drained:?} \
+             (an extra command means the server sent one this case did not type)"
+        );
+    }
+    served.end();
+}
+
 /// A wake that does nothing, for a search whose updates a case reads by polling.
 fn no_wake() -> WakeFn {
     Arc::new(|| {})

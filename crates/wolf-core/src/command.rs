@@ -154,6 +154,15 @@ declare_commands! {
         ShowTerminal,
         /// Open the terminal picker to hang one of the tab's terminals up.
         KillTerminal,
+        /// Show Open Remote Folder's dialog, which asks for a machine and a path there and
+        /// opens that folder.
+        OpenRemoteFolder,
+        /// Open the session picker over the running and saved sessions.
+        Sessions,
+        /// End the tab's session, offering to end it anyway when its server refuses for an
+        /// unsaved buffer or a running program, or close the tab as Close Tab does when its
+        /// Neovim ends with it (`specs/application-state.md#ending-a-session`).
+        EndSession,
     }
 }
 
@@ -442,6 +451,27 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         ex_command: "WolfKillTerminal",
         title: "Kill Terminal…",
         menu: MenuGroup::View,
+    },
+    CommandSpec {
+        command: Command::OpenRemoteFolder,
+        id: "open_remote_folder",
+        ex_command: "WolfOpenRemoteFolder",
+        title: "Open Remote Folder…",
+        menu: MenuGroup::File,
+    },
+    CommandSpec {
+        command: Command::Sessions,
+        id: "sessions",
+        ex_command: "WolfSessions",
+        title: "Sessions…",
+        menu: MenuGroup::File,
+    },
+    CommandSpec {
+        command: Command::EndSession,
+        id: "end_session",
+        ex_command: "WolfEndSession",
+        title: "End Session",
+        menu: MenuGroup::File,
     },
 ];
 

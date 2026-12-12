@@ -129,17 +129,19 @@ Everything in (a), plus the round trip of §7, as `Terminal` and the split comma
 4. Point the dispatcher arm at the controller method that calls the handle.
 5. **Regenerate the swift-bridge bindings** with `bazel run //crates/wolf-ffi:gen_bindings`, and commit `crates/wolf-ffi/generated/`.
 
-### (c) Front-end overlay
+### (c) Front-end action
 
-Everything in (a); the dispatcher arm opens a Swift overlay (`openCommandPalette()`, `openBufferPicker()`, `openFilePicker()`) instead of changing editor state, so there is no `InputEvent`. `CommandPalette` is excluded from the palette's own candidate list — a palette cannot dispatch itself — so it is the one command with no palette row.
+Everything in (a); the dispatcher arm opens a Swift overlay or a dialog, as Command Palette, Sessions and Open Remote Folder do, or ends the tab's session, as End Session does, instead of changing editor state, so there is no `InputEvent`. `CommandPalette` is excluded from the palette's own candidate list — a palette cannot dispatch itself — so it is the one command with no palette row.
 
 ### Shared steps (every flavor)
 
 - **Append** the `Command` variant last, inside `declare_commands!`, and never reorder: the discriminant contract is append-only.
 - Append its `COMMAND_SPECS` row: id, ex_command, title, menu group. The table test in `command.rs` checks that every variant has one row at its discriminant and that its id round-trips, so nothing is bumped.
 - Add the `command_kind` constant, at the value after the highest one held or retired, and its `FfiCommand::from_command` arm. `//crates/wolf-ffi:commands` drains every row and requires each row's value in order, past the retired ones, so a moved value fails it.
+- Raise `PROTOCOL_VERSION` in `crates/wolf-core/src/session/protocol.rs`. A session server sends its driver the commands its core queues, each by its variant name ([sessions.md](sessions.md#the-traffic)), and a client ends its connection at a message it cannot decode, so a server that knows the command must attach no client that does not.
 - Add the Swift `CommandKind` case, named the lowerCamelCase of the id, its `init?(ffi:)` arm, and its arm of `CommandKind.ffi`, the discriminant `AppMenu`'s `Tag` reads. `CommandSeamTests` reads the end of `command_kind`'s values, its retired values and each id's `command_kind` over the FFI, so a missing case or a wrong `init?(ffi:)` arm fails it, and `BridgeDiscriminantTests` checks `ffi` against `mod command_kind`.
 - Add the `wolf_gnome::command_action::ui_action_for` arm. That match has no catch-all, so a new variant fails to compile in `wolf-gnome` until it is classified as a dispatched action, deferred, or without a GNOME equivalent. A dispatched command also joins `EXPECTED_DISPATCHED_IDS` in that file's tests, and becomes a row in the GTK command palette; a deferred one, or one with no GNOME equivalent, does neither. To reach it from the primary menu or an accelerator, add its row in `crates/wolf-gnome/src/actions.rs` — see [The accelerator namespace](../notes/wolf-gnome/the-accelerator-namespace.md) for the invariant that `parse_accel` enforces.
 - Give the command its row in the `CASES` table of `crates/wolf-gnome/src/command_action.rs`'s tests, which pins its classification. `ui_action_table` requires one row per `COMMAND_SPECS` row, and `every_registered_command_maps` requires each command in exactly one row.
 - If the command needs a tagged menu item, add an `AppMenu` `Tag` value and the item itself, with any accelerator. To enable it only in some states, add a case to `AppDelegate.validateMenuItem` backed by a `Snapshot` predicate bridged onto `WolfCoreHandle` — the `is_visual_mode` / `is_markdown_active` / `is_preview_active` precedent. A case may also fold in view-local state the core cannot see, as Copy's does with a preview pane's cached selection. A command with no such case, `Terminal` among them, is always enabled.
+- A `validateMenuItem` case gates the menu item alone. The palette row and the Ex-command reach the same dispatcher arm in every state, so where a case disables the item, the arm does nothing or refuses saying why, as Copy's and Preview's do.
 - Update the affected directory READMEs and this document, then run `prettier --write` on every edited Markdown file.

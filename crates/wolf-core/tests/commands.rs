@@ -184,6 +184,39 @@ fn ex_and_lua_faces_emit_commands() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// `:WolfOpenRemoteFolder`, `:WolfSessions` and `:WolfEndSession` each queue their own command
+/// and nothing else, so the front-end runs the menu item's action for each.
+#[test]
+fn the_session_ex_commands_queue_their_commands() {
+    let (core, waiter, _file) = common::start_core_with_temp_md(DOC);
+    wait_for_initial_window(&core, &waiter);
+    let queued = core.drain_commands();
+    assert!(
+        queued.is_empty(),
+        "a freshly attached core must have no queued command, so each drain below is the \
+         Ex-command's own; queued at startup: {queued:?}"
+    );
+
+    for (ex, expected) in [
+        ("WolfOpenRemoteFolder", Command::OpenRemoteFolder),
+        ("WolfSessions", Command::Sessions),
+        ("WolfEndSession", Command::EndSession),
+    ] {
+        ex_command(&core, ex);
+        let commands =
+            drain_until_command(&core, FLUSH_TIMEOUT, &format!("{expected:?} from :{ex}"));
+        assert_eq!(
+            commands,
+            vec![expected],
+            ":{ex} must queue exactly [{expected:?}]; the first non-empty drain is {commands:?} \
+             (another command means its registry row names another Ex-command, and two mean \
+             one typed command queued more than one)"
+        );
+    }
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// The second file's contents in the tests that hide a modified buffer behind the first.
 const SECOND_DOC: &str = "# Second\nother body\n";
 
@@ -1651,6 +1684,51 @@ fn close_pane_is_registered_in_the_file_group() {
          \"Close\" means the menus and the palette still show the old title, and another id or \
          ex_command means the front-ends' and Neovim's names for it no longer match"
     );
+}
+
+/// Open Remote Folder…, Sessions… and End Session are registered under File with the menu
+/// items' titles, each ellipsis a single U+2026, and their `:Wolf…` faces.
+#[test]
+fn the_session_commands_are_registered_in_the_file_group() {
+    let expected = [
+        (
+            Command::OpenRemoteFolder,
+            (
+                "open_remote_folder",
+                "WolfOpenRemoteFolder",
+                "Open Remote Folder\u{2026}",
+                MenuGroup::File,
+            ),
+        ),
+        (
+            Command::Sessions,
+            (
+                "sessions",
+                "WolfSessions",
+                "Sessions\u{2026}",
+                MenuGroup::File,
+            ),
+        ),
+        (
+            Command::EndSession,
+            (
+                "end_session",
+                "WolfEndSession",
+                "End Session",
+                MenuGroup::File,
+            ),
+        ),
+    ];
+    for (command, row) in expected {
+        let spec = command.spec();
+        assert_eq!(
+            (spec.id, spec.ex_command, spec.title, spec.menu),
+            row,
+            "{command:?}'s registry row must read (id, ex_command, title, menu) as the right \
+             side; another title shows the palette row unlike the menu item, and another id or \
+             ex_command means the front-ends' and Neovim's names for it no longer match"
+        );
+    }
 }
 
 /// Pins each command's `menu` group to the intended macOS menu-bar convention,

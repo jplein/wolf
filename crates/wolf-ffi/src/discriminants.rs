@@ -220,6 +220,12 @@ pub(crate) mod command_kind {
         SHOW_TERMINAL = 33,
         /// Open the terminal picker to hang a terminal up.
         KILL_TERMINAL = 34,
+        /// Show Open Remote Folder's dialog, for a machine and a path there.
+        OPEN_REMOTE_FOLDER = 35,
+        /// Open the session picker over the running and saved sessions.
+        SESSIONS = 36,
+        /// End the tab's session, or close the tab as Close Tab does when its Neovim ends with it.
+        END_SESSION = 37,
     }
 
     /// The values no command holds: a removed command's, never reused. Swift decodes each as

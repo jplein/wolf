@@ -210,6 +210,9 @@ pub fn ui_action_for(command: Command) -> UiAction {
         Command::NewTerminal => UiAction::NewTerminal,
         Command::ShowTerminal => UiAction::ShowTerminalPicker,
         Command::KillTerminal => UiAction::KillTerminalPicker,
+        Command::OpenRemoteFolder => UiAction::OpenRemoteFolderDialog,
+        Command::Sessions => UiAction::OpenSessionPicker,
+        Command::EndSession => UiAction::EndSession,
     }
 }
 
@@ -220,10 +223,8 @@ pub fn ui_action_for(command: Command) -> UiAction {
 /// None of these rows has a [`wolf_core::Command`] variant, so
 /// [`crate::shell::AppShell::install_actions`] cannot reach them through
 /// [`ui_action_for`]. The navigation rows have none because a pane's visit log is
-/// the front end's own view of the core; About, Open Remote Folder, the session picker and End
-/// Session have none because the registry carries no command for them and each is this
-/// front-end's own surface;
-/// Save and Save As have none for the reason the module docs give. A row
+/// the front end's own view of the core; About has none because the registry carries no
+/// command for it; Save and Save As have none for the reason the module docs give. A row
 /// that resolves in NEITHER place is skipped with a printed reason while its
 /// accelerator is still registered, which swallows the chord and does nothing at
 /// all — strictly worse than not binding it.
@@ -237,9 +238,6 @@ pub fn ui_action_for_front_end_action(action: &str) -> Option<UiAction> {
         "win.history-back" => Some(UiAction::HistoryBack),
         "win.history-forward" => Some(UiAction::HistoryForward),
         "win.about" => Some(UiAction::ShowAbout),
-        "win.open-remote-folder" => Some(UiAction::OpenRemoteFolderDialog),
-        "win.sessions" => Some(UiAction::OpenSessionPicker),
-        "win.end-session" => Some(UiAction::EndSession),
         "win.save" => Some(UiAction::SaveBuffer),
         "win.save-as" => Some(UiAction::SaveBufferAs),
         _ => None,
@@ -266,6 +264,7 @@ mod tests {
         "copy",
         "edit",
         "edit_in_other_pane",
+        "end_session",
         "full_width",
         "go_to_file",
         "kill_terminal",
@@ -276,11 +275,13 @@ mod tests {
         "new_window",
         "open_file",
         "open_folder",
+        "open_remote_folder",
         "paste",
         "preview",
         "preview_in_other_pane",
         "quit_application",
         "search_in_project",
+        "sessions",
         "show_terminal",
         "sidebar_show_project",
         "split_horizontal",
@@ -493,6 +494,22 @@ mod tests {
             desc: "33 KillTerminal: opens the Kill Terminal picker",
             command: Command::KillTerminal,
             want: Want::Exact(UiAction::KillTerminalPicker),
+        },
+        Case {
+            desc: "34 OpenRemoteFolder: opens Open Remote Folder's dialog",
+            command: Command::OpenRemoteFolder,
+            want: Want::Exact(UiAction::OpenRemoteFolderDialog),
+        },
+        Case {
+            desc: "35 Sessions: opens the session picker",
+            command: Command::Sessions,
+            want: Want::Exact(UiAction::OpenSessionPicker),
+        },
+        Case {
+            desc: "36 EndSession: ends the selected tab's session, or closes the tab when its \
+                   Neovim ends with it",
+            command: Command::EndSession,
+            want: Want::Exact(UiAction::EndSession),
         },
     ];
 
