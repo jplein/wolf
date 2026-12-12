@@ -1,6 +1,6 @@
 # wolf-core/src/session decisions: remote
 
-Last verified at commit `1bdfd7e2ad71f0976e3e7eb7c56c725837690c60`.
+Last verified at commit `d5264a1c281c2b5e13e489c622180c2f8461eab9`.
 
 A part of [the session decisions](crates-wolf-core-src-session-decisions.md), the rationale behind the decisions of [`crates/wolf-core/src/session/README.md`](../crates/wolf-core/src/session/README.md) that concern `Remote`, the broker and the relay.
 
@@ -38,6 +38,8 @@ A client cannot attach to a server of another protocol version. Ending the sessi
 
 It waits until no server answers on the socket before it starts the session, since `ensure` starts nothing while a server answers there, and the ending server would then exit and take the session with it.
 
+Both front-ends attach and restart through `attach::Host`, whose `Local` and `Remote` hide which of `registry::restart` and the broker's `restart` runs, and whose `AttachError::other_version` tells a mismatch from every other failure. So a route of either platform, of either machine, meets another version the same way, and wolf-ffi and wolf-gnome keep no attach code of their own to drift apart.
+
 ## A failed request closes the channel
 
 The broker answers its requests in turn on one channel, so a late answer to a request that timed out would be read as the answer to the next one. A request ID would change every later frame of the broker's protocol. Closing the channel instead makes the `Remote` read unreachable, and its caller connects a new one through `Remotes`. A `failed` answer is a whole answer read in turn, so it keeps the channel in step and leaves it open.
@@ -55,3 +57,5 @@ A front-end's Start Again and its launch start a tab's session under its ID with
 `wolf get-session --host` and `delete-session --host` report a session's clients, programs and `unsaved`, which only its server's hello and an unattached `describe` give, and `list` carries none of them. The broker answers `describe` with what `session::describe_session` reads on its machine, and the local `get-session` reads the same function, so the two report a session alike. A relay through `internal-attach` would open a channel of its own for each such command.
 
 `describe` is a broker request the version 4 broker does not know, and that broker answers an unknown request `failed` with a decoding error. So a broker that knows `describe` speaks a later `PROTOCOL_VERSION` than one that does not, and a `wolf` that meets an older broker fails at its `broker` message with `RemoteError::Version`, which names the mismatch.
+
+A body that changes takes a new version too. `described` carries `protocol`, which no broker before version 8 sends, so a `wolf` that meets such a broker fails at its `broker` message rather than reading `null` for a running session.

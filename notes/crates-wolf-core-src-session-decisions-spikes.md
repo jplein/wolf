@@ -31,7 +31,7 @@ These are a person's checks, each run with [`remote_probe`](../crates/wolf-core/
 
 ## Checks only a person can run
 
-Session-d task 4's checks of a remote session's tree, searches and images, task 5's of `wolf --host` (PC4 to PC7), which the stand-in for `ssh` runs on this machine alone and no test drives through a front-end, and session-e tasks 2's and 3's of two clients of one session, on macOS (PC8) and on GNOME (PC9). Record each run's results here.
+Session-d task 4's checks of a remote session's tree, searches and images, task 5's of `wolf --host` (PC4 to PC7), which the stand-in for `ssh` runs on this machine alone and no test drives through a front-end, session-e tasks 2's and 3's of two clients of one session, on macOS (PC8) and on GNOME (PC9), and the restart of a session of another version, on macOS (PC10) and on GNOME (PC11). Record each run's results here.
 
 ### PC1. A Mac as the remote machine
 
@@ -114,3 +114,21 @@ Under Mutter, niri and sway, with the installed package, which attaches its fold
 5. Drag a divider in one window. Check that it follows the pointer and never jumps back, and that the other window shows the new proportions.
 6. In one window open the file picker and the palette, expand a tree folder and scroll a preview. Check that the other window shows none of them.
 7. Leave a buffer unsaved, choose End Session in one window and cancel its dialog, then type `:WolfEndSession` in the other. Check that each dialog shows over its own window alone and names the unsaved changes, and that ending anyway closes the tab in both windows. Then choose End Session on a tab of another machine over a slow link, and check that the window keeps answering clicks and typing while End Session waits for its server.
+
+### PC10. A session of another version on macOS
+
+With `Wolf.app` built from a commit whose `PROTOCOL_VERSION` is another, such as `05c4e393` (version 7), and this build's bundle:
+
+1. In the other build, open folders A and B. Leave B's buffer unsaved and run `sleep 600` in its terminal, then quit.
+2. Install this build and launch it. Check that A's tab restores without a prompt and with fresh shells, and that one prompt names B, says another version of Wolf started it, warns that its unsaved changes will be lost and names `sleep`.
+3. Choose Cancel. Check that no tab of B opens and that the toast reads `Session not opened for <B>: it runs another version of Wolf`. Relaunch and choose Restart Session: check that B's tab opens with its saved tab.
+4. With sessions of the other build running for folders C, left with unsaved work, and D, clean: open C from Open Recent in an empty tab and choose Cancel, and check that the toast shows in that empty tab. Open D from the palette's Open Recent row in a folder tab, and check that it opens without asking.
+5. Run `wolf new-tab --session <C's ID>` with C still unsaved and choose Cancel. Check that it exits `1` with `refused` and a message naming the other version.
+6. In one shell line, kill a tab's server and start its session with the other build's `wolf internal-server --dir <dir> --session <ID>`. Check that the tab's reconnect restarts it once, with no retry loop, and reattaches.
+7. Kill it again and wait for Start Again, then start it with the other build as in step 6 and press Start Again. Check that the tab restarts the session and reattaches.
+
+The `.otherVersion` overlay of a restart that opened nothing is not staged by these steps: `TabCoreTests.swift`'s MT2 covers its routing.
+
+### PC11. A session of another version on GNOME
+
+Run PC10's steps with the installed package of each build, under Mutter, and check the prompt as a dialog of its own whose buttons are Cancel and Restart Session. `session_ui.rs`'s S3 and S4 cover the `OtherVersion` overlay, which the steps do not stage.

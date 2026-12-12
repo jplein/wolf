@@ -10,7 +10,9 @@ Core reports each tab's captive Neovim's health as `Alive`, `NotResponding`, or 
 
 The overlay is opaque because its job is to hide the frozen last frame, so a user can tell "Neovim died" from "Neovim is idle". Its restart button is present in both modes and drives the same function the automatic path does, on the selected tab.
 
-A tab on a session shows the modes of its link too, read from its connection ahead of its liveness, and paints nothing under any: `Reconnecting`, with no button, while the tab reattaches by itself, `ServerGone`, whose Start Again starts the session again under its ID, and `ReconnectFailed`, once the reconnect gave up, whose Start Again starts the session when no server runs it and attaches ([why](../crates-wolf-gnome-src-decisions-sessions.md#ended-or-lost)). `liveness_ui::overlay_button` gives each mode's button.
+A tab on a session shows the modes of its link too, read from its connection ahead of its liveness, and paints nothing under any: `Reconnecting`, with no button, while the tab reattaches by itself, `ServerGone`, whose Start Again starts the session again under its ID, and `ReconnectFailed`, once the reconnect gave up, whose Start Again starts the session when no server runs it and attaches ([why](../crates-wolf-gnome-src-decisions-sessions.md#ended-or-lost)).
+
+`OtherVersion` shows once the restart of a session of another version opened no tab, and its Start Again does as `ReconnectFailed`'s, restarting a server of another version on the way ([why](../crates-wolf-gnome-src-decisions-sessions.md#a-session-of-another-version)). `liveness_ui::overlay_button` gives each mode's button.
 
 **Liveness, the restart and its limit are per tab, while the overlay is per window.** The overlay shows the selected tab's reading, and a switch re-applies it for the tab coming on screen. So a background tab's crash restarts that tab with no overlay and no banner, and no other tab is touched: the banner flashes only when the restarted tab is the selected one. The restart limit lives in each tab's own core, so one tab's refused restarts never refuse another tab's first automatic one.
 

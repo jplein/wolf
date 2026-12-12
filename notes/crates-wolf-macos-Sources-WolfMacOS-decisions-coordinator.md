@@ -84,7 +84,7 @@ A preview reports its scroll to core once its page has loaded and while no saved
 
 ## Opening a folder
 
-[§6](../specs/application-state.md#6-opening-a-folder) is the rule. File > Open Folder…, the empty state's button, and File > Open Recent and the palette's Open Recent row of a folder of this machine all reach `AppDelegate.openFolder(_:from:)` with the key window's view, `nil` when no Wolf window is key. It canonicalizes the path and asks [`OpenFolderSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/OpenFolderSeam.swift) for the step over the live tabs of this machine. A focus's `raise()` deminiaturizes a minimized window first, since ordering it front alone leaves it in the Dock.
+[§6](../specs/application-state.md#6-opening-a-folder) is the rule. File > Open Folder…, the empty state's button, and File > Open Recent and the palette's Open Recent row of a folder of this machine all reach `AppDelegate.openFolder(_:from:restarted:then:)` with the key window's view, `nil` when no Wolf window is key. It canonicalizes the path and asks [`OpenFolderSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/OpenFolderSeam.swift) for the step over the live tabs of this machine. A focus's `raise()` deminiaturizes a minimized window first, since ordering it front alone leaves it in the Dock.
 
 Open Remote Folder's dialog, File > Open Recent and the palette's Open Recent row of another machine's folder, and a request naming another machine reach `openRemoteFolder(machine:path:from:then:)`, whose `then` opens the request's file in the tab that lands, and which steps over that machine's tabs ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
 
@@ -108,7 +108,7 @@ The palette's Open Recent rows are the folders File > Open Recent lists, the inv
 
 **The socket and Finder share one queue.** `application(_:open:)` resolves each URL as a request with no `WOLF_SESSION_ID` ([§7](../specs/cli-and-file-open.md#7-finder-and-gnome-files)) and appends it to `openQueue`, so both sources take one path in arrival order. AppKit can deliver the URLs of a launch from Finder before `applicationDidFinishLaunching`, and the queue holds them through the restore.
 
-**A file's project opens through Open Folder in full.** A file with no live named tab goes to `openFolder(_:from:)` on its project directory `P`, then into the tab that lands. When `P` is open, that is [Opening a folder](#opening-a-folder)'s focus by §4's rule, which is exactly [§5.1](../specs/cli-and-file-open.md#51-choosing-the-tab) step 3, and otherwise a fill or a new window. Like any Open Folder, it records `P` in the recent directories.
+**A file's project opens through Open Folder in full.** A file with no live named tab goes to `openFolder(_:from:restarted:then:)` on its project directory `P`, then into the tab that lands. When `P` is open, that is [Opening a folder](#opening-a-folder)'s focus by §4's rule, which is exactly [§5.1](../specs/cli-and-file-open.md#51-choosing-the-tab) step 3, and otherwise a fill or a new window. Like any Open Folder, it records `P` in the recent directories.
 
 **A folder tab counts as on its launch directory until Neovim reports one.** `persistedCwd` falls back to `TabCore.launchCwd` through `OpenFolderSeam.liveDirectory`. Without it, two files of one new project opened together, as Finder does for a multi-selection, would open the project twice, because the first file's new tab has not reported its cwd when the second routes.
 

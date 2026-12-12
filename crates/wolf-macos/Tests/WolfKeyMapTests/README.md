@@ -42,7 +42,8 @@ Each of these files shares its cases with a wolf-gnome test, in one vocabulary o
 - `WakePassTests.swift`, with [`wake_pass.rs`](../../../wolf-gnome/tests/wake_pass.rs).
 - `WindowCloseSeamTests.swift`, with [`tab_close.rs`](../../../wolf-gnome/tests/tab_close.rs).
 - `CloseTabSeamTests.swift`'s M1, with M1 in [`tab_close.rs`](../../../wolf-gnome/tests/tab_close.rs).
-- `AttachSeamTests.swift`'s M3, M4 and RT1, `EndSessionSeamTests.swift` and `SessionPickerSeamTests.swift`, with [`session_ui.rs`](../../../wolf-gnome/tests/session_ui.rs).
+- `AttachSeamTests.swift`'s M3, M4 and RT1, `EndSessionSeamTests.swift`, `SessionPickerSeamTests.swift` and `RestartSeamTests.swift`, with [`session_ui.rs`](../../../wolf-gnome/tests/session_ui.rs).
+- `SessionSeamTests.swift`'s LR1, with LR1 in [`app_state_seam.rs`](../../../wolf-gnome/tests/app_state_seam.rs).
 - `OpenFolderSeamTests.swift`, with [`open_folder.rs`](../../../wolf-gnome/tests/open_folder.rs).
 - `FileOpenSeamTests.swift`, with [`open_request.rs`](../../../wolf-gnome/tests/open_request.rs).
 - `CwdTitleSeamTests.swift`'s RT2, with [`tab_titles.rs`](../../../wolf-gnome/tests/tab_titles.rs).

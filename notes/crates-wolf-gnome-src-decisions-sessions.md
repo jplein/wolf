@@ -24,11 +24,19 @@ A client reads `ended` only from the server's `ended` message, which every attac
 
 A lost tab shows the reconnecting overlay, and `Coordinator::reconnect` replaces it with a tab attached to its running session, retrying after `session_ui::retry_delay`. Once `registry::running` reads no server, or a tab of another machine's broker lists none, the overlay offers Start Again, which starts the session under its ID and attaches to it. A tab whose server was the app's has no session to reach, so its overlay offers Start Again at once, which opens a fresh empty tab in its place.
 
-Once `session_ui::gives_up` answers true, after `session_ui::ATTEMPT_LIMIT` attempts as on macOS, the loop stops, and the overlay says the tab could not reconnect and offers Start Again too. An attach can fail while a server runs, as one of another protocol version does, and a link to another machine can stay down, so without the limit the loop would retry for as long as the tab is open. Start Again starts the session only when no server runs it, so it attaches to a server that still runs.
+Once `session_ui::gives_up` answers true, after `session_ui::ATTEMPT_LIMIT` attempts as on macOS, the loop stops, and the overlay says the tab could not reconnect and offers Start Again too. An attach can fail while a server runs, and a link to another machine can stay down, so without the limit the loop would retry for as long as the tab is open. Start Again starts the session only when no server runs it, so it attaches to a server that still runs.
 
 Reconnecting replaces the tab through `WindowHandle::replace_tab`, rather than its client inside the core cell, because the file tree, the content search and the pickers' sessions mirror searches the old client's server streamed over the lost connection, and a new tab restarts them all. The new tab keeps the Wolf tab ID, which names the tab in the window state.
 
 `liveness_ui_of` asks `may_auto_restart` only of a dead Neovim: through a client it is a request, and on every wake, while its answer decides nothing for a live or stalled one.
+
+## A session of another version
+
+A route attaches on the main thread as before, since `TabsInner::open_tab` builds the tab's widgets around the core it starts, and tab opening hands its `tab_core::NotStarted` back to the route rather than refusing itself, because only the route knows whether to refuse, answer a command `refused` or restart. `Coordinator::restart_session` runs the restart off the main thread, since it waits for the old server to end, up to `registry::RESTART_WAIT`, and then for a new one to start. Its prompt is a `gtk::AlertDialog`, as [End Session's](#end-sessions-dialog) is, modal to the route's window, else the frontmost.
+
+Once the session restarted, the route runs again from the top with `restarted` set, rather than resuming a stored continuation, so it re-resolves a target that changed while the restart ran, such as a current tab that closed. `restarted` makes a route restart a session at most once, so a server that comes back on another version still refuses rather than looping.
+
+The reconnect stops retrying at a version mismatch, since every attempt would fail the same way, and `reattach` restarts the session once. It then reattaches with `cold_start` false: the restart left a server running, and a cold start of a tab of another machine goes through `start_again_remote`, which would lose `restarted`. A restart that opens no tab sets `SessionLink::OtherVersion`, whose overlay offers Start Again, and logs the refusal through `refusal::refuse`, whose toast a lost tab does not show, since its overlay says why.
 
 ## Tabs of another machine
 
@@ -55,6 +63,10 @@ No cap bounds a launch. Each tab's Neovim lives in its own server, whose cost a 
 A saved tab that opened no tab, whether its session could be neither reached nor started or its window failed, is carried: `state_seam::unopened_window` keeps it as `TabEntry::Saved` in a window of its own, which `state_seam::with_orphans` adds to every commit, so every save keeps its reference ([application-state §5](../specs/application-state.md#5-restoring-at-launch)). The coordinator marks each carried tab's session served through `AppStateStore::serve_tab`, so the store writes no row over the one its server writes.
 
 A saved tab whose reference names another machine is planned a folder tab at its saved directory, started there under its ID (`state_seam::on_machine`). Launch reaches each machine's broker once before any window is built, and leaves out the tabs of a machine it cannot reach (`state_seam::without_machines`) rather than wait on `ssh` again for each, and a toast names those machines. The tabs left out are carried as above, so the next launch tries them again.
+
+A tab whose session's server speaks another version is carried as above, and once the windows show, `Coordinator::restart_launch_tabs` restarts each such session in turn, so each prompt names one folder and launch keeps no main-thread wait for a restart.
+
+A restarted tab opens in the window of its saved window's ID while one is open, and leaves the carried orphans through `state_seam::without_tab`, so the next commit names it once. A new window opened for it takes a fresh ID, because `state_seam::unopened_window` keeps the saved ID on the orphan of a window none of whose tabs opened, and two windows of one ID would be written; the restarts of that saved window's other tabs find the new window through the map the chain carries.
 
 When no saved window opens, launch opens the empty state in a window of its own, as a first run does (`state_seam::opens_empty_state`), and the app exits only when that window fails too. Exiting at once would commit nothing, so every launch would exit again while a saved tab's machine is down.
 

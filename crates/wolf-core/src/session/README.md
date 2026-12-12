@@ -20,7 +20,7 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 - The redraw handler takes the fold lock before it checks for an attached client and decodes (`redraw.rs`'s `handle_notify`), so no attach falls between the check and the record ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-redraw-handlers-records)).
 - A record carries the reset and the dismissals the server's fold took from outside it, and the replica takes none of its own ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-redraw-handlers-records)).
-- Every change to the published snapshot made outside the fold goes to the `Tap` under the write guard that makes it, as `SharedSnapshot`'s toast dismissals and respawn reset and `PreviewRenderer::publish` do. A new such change taps too ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#taps-under-their-guards)).
+- Every change to the published snapshot made outside the fold goes to the `Tap` under the write guard that makes it,. A new such change taps too ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#taps-under-their-guards)).
 - An attach and a resync are one procedure, under the fold lock and the published snapshot's read guard, in the lock order `server.rs`'s module doc gives ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#attach-and-resync)).
 - An attach queues the answer to its hello and its `attach` in the outbox's head, which `Outbox::take` hands out first and a resync never precedes ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-hello-and-attach-ahead-of-a-resync)).
 - When an attach, a resync or `SessionServer::states` brings the fold up to date and that takes a reset or a dismissal, the server taps a record of an empty `redraw` carrying it ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-catch-up-record)).
@@ -55,7 +55,7 @@ The rationale for the decisions below is in [the session decisions](../../../../
 ## The client
 
 - The searches, the recent files and the preview's images are the server's, which a client mirrors (`searches.rs`) or asks for, and the recent folders and commands stay its own ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#searches-run-in-the-server)).
-- The replica publishes through `SharedSnapshot::write_unparked`, which never parks as a waiting writer, for the reason `SharedSnapshot::write_async`'s doc gives. The reader thread holds the replica's mutex while it waits for that write lock, so a call made under a read guard must not take the replica's mutex, which is why `live_cwd` reads a lock of its own.
+- The replica publishes through `SharedSnapshot::write_unparked`, which never parks as a waiting writer. The reader thread holds the replica's mutex while it waits for that write lock, so a call made under a read guard must not take the replica's mutex, which is why `live_cwd` reads a lock of its own.
 - A wait handed to the client reaches the server's core as an `OpenWait::relayed` ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#relayed-waits)).
 - A client applies its own `Resize` and `ResizeDrawer` to the layout it presents at once, and sends each as a request it does not wait for, whose reply ends the echo ([The layout echo](../../../../specs/sessions.md#the-layout-echo), [why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-layout-echo)).
 
@@ -66,7 +66,7 @@ The rationale for the decisions below is in [the session decisions](../../../../
 - The remote command runs `wolf` through the remote account's login shell, or, given the machine's `remote-wolf` path, runs that path with no login shell ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#the-login-shell-and-the-override)).
 - Every remote command writes its ready line, ending in `READY`, before anything else, and the client writes nothing before it. `wolf internal-broker` and `wolf internal-attach` own their stdout, the ready line then frames alone, and write every diagnostic to stderr ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#the-ready-line)).
 - A channel is this process's end of a `UnixStream::pair()`, whose other end is `ssh`'s stdin and stdout, and the `Command` is dropped right after the spawn ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#a-channel-is-a-socket-pair)).
-- `registry::restart` reads the session's saved row before it ends the session and writes it back before it starts the session again under its ID ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#a-restart-keeps-the-saved-tab)).
+- A front-end attaches a tab and restarts a session through `attach::Host` alone ([Versions](../../../../specs/sessions.md#versions)). `registry::restart` reads the session's saved row before it ends the session and writes it back before it starts the session again under its ID ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#a-restart-keeps-the-saved-tab)).
 - A broker request whose channel fails, or whose answer is late or does not decode, closes `Remote`'s channel, and `Remotes::get` connects a new `Remote` in place of a closed one ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#a-failed-request-closes-the-channel), [one per machine](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#one-remote-per-machine)).
 - The broker's `ensure` starts a session under its ID only when no server runs it, as `registry::ensure` does, and leaves a running one alone ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#ensure)).
 
@@ -74,6 +74,6 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 `SessionClient::start_in_process` starts a `SessionServer` and owns it. A test that needs the server itself, or a raw connection, starts one and calls `connect`. `SessionServer::states` and `SessionClient::replica_states` give each side's fold state and published snapshot, for a check that the replica holds the server's, `SessionServer::served_searches` counts the searches a server runs for its clients, and `Replica::new` with `Replica::apply` replays a recorded stream.
 
-`ServerOptions::panic_on` makes one call's handling panic, and `ServerOptions::protocol` makes a server speak another protocol version, seams no flag of the binary sets. `SessionClient::diverge` makes a replica disagree with its server, a seam no front-end calls.
+`ServerOptions::panic_on` makes one call's handling panic, and `ServerOptions::protocol` and `ClientOptions::protocol` make a server or a client speak another protocol version, seams no flag of the binary or front-end sets. `SessionClient::diverge` makes a replica disagree with its server, a seam no front-end calls.
 
 [The tests' README](../../tests/README.md) has the tests.

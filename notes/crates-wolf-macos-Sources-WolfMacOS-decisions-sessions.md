@@ -26,9 +26,17 @@ A client reads `ended` only from the server's `ended` message, which every attac
 
 A lost tab shows the reconnecting overlay once and, while `wolf_ffi_session_running` reads the session's socket live, `AppDelegate.reconnect(_:attempt:)` attaches a new tab in its place, retrying after `AttachSeam.retryDelay(attempt:)`. Once no server answers, the overlay offers Start Again, which starts the session under its ID and attaches to it. A tab whose server was the app's has no session to reach, so its overlay offers Start Again at once, which opens a fresh empty tab in its place.
 
-Once `AttachSeam.givesUp(attempt:)` answers true the loop stops, and the overlay says the tab could not reconnect and offers Start Again too. An attach can fail while a server runs, as one of another protocol version does, and a link to another machine can stay down, so without the limit the loop would retry for as long as the tab is open. Start Again starts the session only when no server runs it, so it attaches to a server that still runs.
+Once `AttachSeam.givesUp(attempt:)` answers true the loop stops, and the overlay says the tab could not reconnect and offers Start Again too. An attach can fail while a server runs, and a link to another machine can stay down, so without the limit the loop would retry for as long as the tab is open. Start Again starts the session only when no server runs it, so it attaches to a server that still runs.
 
 Reconnecting replaces the tab, rather than its client inside the handle, because the file tree, the content search and the pickers' sessions mirror searches the old client's server streamed over the lost connection, and a new tab restarts them all. The new tab keeps the Wolf tab ID, which names the tab in the window state, and takes a new controller ID: the old controller's deferred `removeController` drops the stacking entry of its own controller ID, which would otherwise be the new tab's.
+
+## A session of another version
+
+A route attaches through `attachTabCore` on the main thread as before, so the tab registers its wake token before any of its wakes reaches the main queue ([Tabs of another machine](#tabs-of-another-machine)). `restartSession` runs the restart on a global queue, as End Session's wait is, since it waits for the old server to end, up to `RESTART_WAIT` in wolf-core's registry, and then for a new one to start. Its prompt is a sheet on the route's window, else app-modal, as for launch and a `new-window`.
+
+Once the session restarted, the route runs again from the top with `restarted` set, rather than resuming a stored continuation, so it re-resolves a target that changed while the restart ran: `openSession`, whose view was torn down, opens a new window. `restarted` makes a route restart a session at most once, so a server that comes back on another version refuses rather than looping.
+
+The reconnect stops retrying at a version mismatch, since every attempt would fail the same way, and `reattach` restarts the session once. It then reattaches with `coldStart` false: the restart left a server running, and a cold start of a tab of another machine asks its broker again and drops `restarted`. A restart that opens no tab shows `.otherVersion`, whose Start Again goes through the same path, and refuses in the lost tab, whose toast its overlay hides.
 
 ## Tabs of another machine
 
@@ -50,13 +58,15 @@ A tab that cannot attach is an orphan, as a tab whose core failed to start is, a
 
 When no saved tab opens, launch opens the empty state in a window of its own, as a first run does (`RestoreSeam.opensEmptyState`), and quits only when that tab's core fails to start too. The tabs left out stay orphans, which every commit carries, so the next launch tries them again, and the toast names each machine launch could not reach. Quitting at once would commit nothing, so every launch would quit again until their sessions answered, as while their machine is offline.
 
+A tab whose session's server speaks another version is left out as an orphan too, and recorded in `launchRestarts`. After `handleOpenRequests()`, `restartLaunchTabs` restarts each such session in turn, so each prompt names one folder and launch keeps no main-thread wait for a restart. A restarted tab lands in the window of its saved window's ID while that is open, else beside the tab an earlier restart of that window opened, else in a new window at the saved frame, and leaves `orphanWindows` through `SessionSeam.orphans(_:without:)`, so the next commit names it once.
+
 ## Open Folder reads the project state first
 
 Open Folder reads the directory's project state before `wolf_ffi_session_open`, because a new session's server writes that project state from its own first capture, and a read after it would find the new server's empty tab. A found or started session's tab is its server's, which the view restores only the sidebar of; a new session's tab opens the project state's tab, as a tab served inside the app does.
 
 ## The session picker attaches without starting a running session
 
-`AppDelegate.openSession(_:from:)` attaches to a session the listing read as running at once, and runs `wolf_ffi_session_ensure` only for a saved one. So the picker opens a running session even when the bundle holds no `wolf` to start one with.
+`AppDelegate.openSession(_:from:restarted:)` attaches to a session the listing read as running at once, and runs `wolf_ffi_session_ensure` only for a saved one. So the picker opens a running session even when the bundle holds no `wolf` to start one with.
 
 ## The driver
 

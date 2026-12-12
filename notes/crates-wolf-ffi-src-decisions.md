@@ -107,3 +107,9 @@ After a caught panic a detached handle sets `lost`, so `connection_lost()` reads
 `command_palette` reads its Open Recent rows from the process-wide store `wolf_ffi_recent_folders` reads, not from the core's `recent_dirs`, which lists this machine's folders alone, so the palette's Open Recent rows are the folders File > Open Recent lists.
 
 `Remotes` is process-wide, so every tab of a machine shares one broker channel, as the core's [One Remote per machine](crates-wolf-core-src-session-decisions-remote.md#one-remote-per-machine) gives. `wolf_ffi_load_config` hands it the configuration's `remote-wolf` paths, rather than `Remotes` reading the preferences itself, so a test that never loads the configuration touches no preferences directory.
+
+## An attach says why
+
+`wolf_ffi_attach` and `wolf_ffi_attach_remote` answer an `FfiAttach` rather than an optional handle, because a front-end must tell a server of another protocol version, which a restart mends, from every other failure, and must refuse with the error's text ([Versions](../specs/sessions.md#versions)). An optional handle carries neither. `take_handle()` hands the handle out once, so the `FfiAttach` that Swift drops afterwards owns nothing, and its `error()` and `other_version()` stay readable after the take.
+
+`FfiEndReply::error` says why `wolf_ffi_session_restart` got no answer, since a restart that fails to reach or start the session is a refusal whose reason the person sees, and the default reply, not ended with no reason, would read as a refused `end` with nothing to prompt for.

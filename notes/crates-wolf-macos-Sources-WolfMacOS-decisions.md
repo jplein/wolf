@@ -144,6 +144,12 @@ The symbols face sits behind the configured face, not ahead of it, so a family t
 
 The Mono face is the one cascaded because it is drawn unscaled, and every Mono glyph advances one em, where the proportional face's advances vary and run wider ([measurements](bazel-nerd-fonts-symbols-decisions.md#the-mono-face)). One em is still wider than a text cell, which is why both painters fill a row's backgrounds before its glyphs ([`GlyphPainter`](../crates/wolf-macos/Sources/WolfMacOS/Terminal/GlyphPainter.swift)).
 
+## The empty state below the toast
+
+An empty tab's empty state covers the whole editor area, and a refusal of a route that acted in that tab, such as Open Recent whose session cannot be opened, shows in that tab's toast. So `PaneContainerView.addEmptyState(_:)` inserts the empty state below `toastView`, and the stacking runs panes, terminal and web views, empty state, toast, command line, completion popup, crash overlay, as GNOME's does.
+
+Terminal and preview web views then go below `overlayFloor`, the empty state when there is one, and not below the toast. AppKit puts a view inserted below a sibling directly under it: in a scratch program, after the toast, the empty state below it, a terminal below the empty state and a web view below the toast, `subviews` read `terminal, empty, web, toast`, a web view over the empty state.
+
 ## Present limitations
 
 - Only windows Wolf opens itself become panes, as [Split panes — present limitations](../specs/architecture.md#split-panes--present-limitations) says.
