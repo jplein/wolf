@@ -160,7 +160,6 @@ The Mono face is the one cascaded because it is drawn unscaled, and every Mono g
 - A Neovim crash restart reopens the tab's open files into one pane, so its splits collapse and its zoom is dropped, and the next commit records that. Restoring the pane topology across a restart would change the restart model.
 - Only what a pane shows persists: the window state carries buffer paths only as panes, so a file the user switched away from in its pane is not reopened at launch.
 - The toolbar's search segment seeds the search toggles from Neovim each time it shows the search panel, replacing restored or user-set toggles, while the sidebar commands do not seed. Seeding once would save a never-seeded panel's all-off toggles as if chosen, which needs a design of its own.
-- The command palette's Open Recent rows are this machine's folders, while File > Open Recent lists another machine's too.
 - A fill discards an unsaved buffer typed into the empty tab.
 - A file opened into an empty tab is not restored at launch: the tab has no folder, so it persists as an empty tab.
 - A crash restart drops every capture with its panes, beyond the movement since the last capture that [§4](../specs/application-state.md#cursor-and-scroll-capture) gives up.

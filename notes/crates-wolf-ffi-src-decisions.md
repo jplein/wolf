@@ -104,4 +104,6 @@ After a caught panic a detached handle sets `lost`, so `connection_lost()` reads
 
 `record_recent_dir` records the machine with the folder, so Open Recent reopens it on that machine rather than as a path of this one.
 
+`command_palette` reads its Open Recent rows from the process-wide store `wolf_ffi_recent_folders` reads, not from the core's `recent_dirs`, which lists this machine's folders alone, so the palette's Open Recent rows are the folders File > Open Recent lists.
+
 `Remotes` is process-wide, so every tab of a machine shares one broker channel, as the core's [One Remote per machine](crates-wolf-core-src-session-decisions-remote.md#one-remote-per-machine) gives. `wolf_ffi_load_config` hands it the configuration's `remote-wolf` paths, rather than `Remotes` reading the preferences itself, so a test that never loads the configuration touches no preferences directory.

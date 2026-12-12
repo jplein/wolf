@@ -42,7 +42,7 @@ Its directories are the other machine's, so nothing that reads this machine's di
 
 Its tree, searches, file picker and preview images are its server's, as [the client](../specs/sessions.md#the-client) has them, so they list and show that machine's files. No widget registers a drop target, and a preview's web view cancels every load its pane did not issue, so a file dropped from this machine reaches a tab only as a request from outside Wolf.
 
-The palette's Open Recent rows read the coordinator's recent folders of every machine, not a tab's core, which knows this machine's alone. A folder of another machine is never checked on this disk, and its row reads `<machine>:<path>`, a relative path no folder of this machine takes, which `palette::recent_action` turns back into an Open Remote Folder of it.
+The palette's Open Recent rows read the coordinator's recent folders of every machine, not a tab's core, which knows this machine's alone. A folder of another machine is never checked on this disk. Its row reads `<machine>:<path>` and carries its machine, which `palette::palette_action_for` makes an Open Remote Folder of that folder.
 
 Open File and Save As in such a tab take a typed path, since a file chooser browses this machine: an absolute path, or one relative to the session's folder. A leading `~` is refused, since the session's Neovim takes it as a file named `~` under its folder. Save As sends no `force`, because no chooser asked whether to replace a file, so Neovim's `E13` refuses an existing one rather than overwrite what nobody confirmed.
 
