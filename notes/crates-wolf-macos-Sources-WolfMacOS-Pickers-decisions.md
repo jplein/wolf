@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS/Pickers decisions
 
-Last verified at commit `a48c7d39c631c39ea47214d513dc9f533939aa57`.
+Last verified at commit `fc54a14746a9cc8f01248904bd12896f4e781a0c`.
 
 The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/Pickers/README.md`](../crates/wolf-macos/Sources/WolfMacOS/Pickers/README.md). Those of `WolfMacOS` itself are in [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.md).
 
@@ -22,9 +22,11 @@ A Finder icon follows the file's type, so [`PickerIconCache`](../crates/wolf-mac
 
 ## The terminal pickers
 
-Kill Terminal is its own picker rather than a second action in Show Terminal's. `PickerListView` has one activation, Enter or a double click, shared by every overlay, and a second action key would be new list behaviour for each of them and for the GTK overlay list. Kill Terminal is a command with its own menu item and palette row in any case, and a destructive choice behind its own placeholder means Enter in Show Terminal never hangs a shell up. One `TerminalPickerView` class serves both, its `mode` fixed at construction.
+Kill Terminal is its own picker rather than a second action in Show Terminal's. `PickerListView` has one activation, Enter or a double click, shared by every overlay, and a second action key would be new list behaviour for each of them and for the GTK overlay list. Kill Terminal is a command with its own menu item and palette row in any case, and a destructive choice behind its own placeholder means Enter in Show Terminal never hangs a shell up. Rename Terminal is a picker of its own too, since the list has one activation and Rename Terminal is a command of its own. One `TerminalPickerView` class serves them all, its `mode` fixed at construction.
 
-Each picker lists `terminal_list()` once, at open, as the buffer picker takes its rows, and filters that list per keystroke with no wake bridge. A terminal that exits while the picker is open stays listed: Show Terminal refuses it with `RefusalSeam.terminalNotShown`, since `show_terminal` answers `false`, and Kill Terminal's `close_terminal` forgets it. A tab with no terminal refuses through the toast and opens nothing, because an empty list would say nothing the refusal does not.
+Rename Terminal's choice begins its name sheet on the next turn of the main queue. `PickerListView.activateSelection` calls the activation and then `close()`, whose focus return to the editor would land after a sheet begun inside the activation and could take the keyboard from its field.
+
+Each picker lists `terminal_list()` once, at open, as the buffer picker takes its rows, and filters that list per keystroke with no wake bridge. A terminal that exits while the picker is open stays listed: Show Terminal refuses it with `RefusalSeam.terminalNotShown`, since `show_terminal` answers `false`, Rename Terminal with `RefusalSeam.terminalNotRenamed`, and Kill Terminal's `close_terminal` forgets it. A tab with no terminal refuses through the toast and opens nothing, because an empty list would say nothing the refusal does not.
 
 Show Terminal's choice and New Terminal's terminal go where core binds them, Neovim's current window, which is the active pane on both front-ends, the drawer included ([The drawer](../specs/terminal-panes.md#the-drawer)). So `showTerminal(_:)` and `newTerminal()` send `focus_win` for the active pane's window first, as core's pane model does for Close Pane and the splits, and the terminal lands in the pane the view shows active even while a focus move is in flight. macOS makes no routing decision of its own, which is why no `WolfKeyMap` seam holds one: `WolfMacOSTests` tests the routing over a real core.
 

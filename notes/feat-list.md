@@ -243,12 +243,15 @@ The treesitter trees arrive by a third route: the same gate falls back to two pa
 | A terminal shows in one pane at a time  | `ed235197`                             | [x]   | [x]   |
 | Show Terminal and Kill Terminal pickers | `46d62ab9` (macOS), `3c1cfdbf` (Linux) | [x]   | [x]   |
 | New Terminal opens in the active pane   | `46d62ab9` (macOS), `3c1cfdbf` (Linux) | [x]   | [x]   |
+| Terminal names and Rename Terminal…     | `fc54a147`                             | [ ]   | [ ]   |
 
 Every terminal is a `wolf-core` session over libghostty-vt, shown in a Neovim placeholder window that the front-end paints from the session's frame; [Terminal panes](../specs/terminal-panes.md) owns the contract. A typed `:terminal`, or any shorter form down to `:te`, opens one in the current window. A terminal pane persists as a terminal leaf and starts a new shell in its directory at the next launch, and after a Neovim restart the terminals the panes showed come back as new splits, while a hidden one stays hidden.
 
 Closing a pane hides its terminal, which keeps running until its shell exits, it is killed or its core shuts down, and `:buffer` with its placeholder's number shows it again. A terminal shows in one pane at a time: showing it in a window moves it there, and the window it left falls back to its alternate buffer.
 
-Show Terminal and Kill Terminal each open a picker of the tab's terminals, which lists each by program, directory and whether a program runs in it. Show Terminal's choice and New Terminal's new terminal go into the active pane, the drawer included.
+Show Terminal and Kill Terminal each open a picker of the tab's terminals, which lists each by name, directory and whether a program runs in it. Show Terminal's choice and New Terminal's new terminal go into the active pane, the drawer included.
+
+A terminal's name, numbered within its session as [Terminal names](../specs/terminal-panes.md#terminal-names) gives, shows in those pickers and its pane's status bar, and Rename Terminal… changes it. Its boxes stay open until a person types a name on each platform, through the field from a terminal pane and from the Rename picker.
 
 The drawer is a slot in each core that shows whichever terminal was put in it. `WolfCore::toggle_terminal` picks the terminal before `init.lua`'s `wolf_toggle_terminal` shows its placeholder in a bottom split: the one the drawer last showed while it is alive and no pane shows it, else a new one. Hiding the drawer keeps its terminal.
 

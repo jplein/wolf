@@ -23,7 +23,7 @@ Each tab's core fires its own wake closure when a frame is ready: a `WolfCore` f
 
 The single slot is deliberate. It coalesces a burst of flushes into one queued redraw, and a dropped send on a full channel is correct because a redraw is already pending. Sends ignore errors, so a late wake arriving after the channel closes is harmless.
 
-A terminal session's publish fires the same wake. It advances no `Snapshot.generation`, so the tab's [`wake_pass`](../crates/wolf-gnome/src/wake_pass.rs) skips the editor pass and redraws only the terminal panes whose frame moved, and the terminal pane repaints only the rows its frame damaged ([Terminal panes](wolf-gnome/terminal-panes.md)). A `TabHandle::wake` or a layout change `sync_panes` reports forces the full pass, since neither moves the generation.
+A terminal session's publish fires the same wake. It advances no `Snapshot.generation`, so the tab's [`wake_pass`](../crates/wolf-gnome/src/wake_pass.rs) skips the editor pass and redraws only the terminal panes whose frame or status moved, and the terminal pane repaints only the rows its frame damaged ([Terminal panes](wolf-gnome/terminal-panes.md)). That pass also re-reads each terminal pane's status, because a rename moves no generation and only the full pass reads it otherwise. A `TabHandle::wake` or a layout change `sync_panes` reports forces the full pass, since neither moves the generation.
 
 Coalescing is safe even for a signal that fires exactly once, such as a death. `async-channel` reports the channel full only while an item is queued, and the receiver frees the slot before its future resolves, so a dropped send always implies a later full handler run — and liveness is a level-triggered atomic read rather than a message, so that later run observes the death.
 
@@ -88,7 +88,7 @@ The widget tree, the pane area while a tab is zoomed, the overlay stacking order
 
 ## Terminal panes
 
-Each terminal pane paints through a backing surface of its own, and its input, sizing and session focus follow the selected tab's active pane, as Show Terminal's and New Terminal's binds do with no `focus_win` first. The terminal pickers are two lists behind one handle. [Terminal panes](wolf-gnome/terminal-panes.md) records the GTK glue's choices behind the spec.
+Each terminal pane paints through a backing surface of its own, and its input, sizing and session focus follow the selected tab's active pane, as Show Terminal's and New Terminal's binds do with no `focus_win` first. The terminal pickers are lists of their own behind one handle. [Terminal panes](wolf-gnome/terminal-panes.md) records the GTK glue's choices behind the spec.
 
 ## Pane weights and dividers
 

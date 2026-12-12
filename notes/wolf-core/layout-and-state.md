@@ -6,9 +6,9 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 
 ## The rebuild-layout wire format
 
-`app_state::tab_rebuild_spec` renders a saved tab into the JSON `_G.wolf_rebuild_layout` decodes, and the shared `runtime/nvim/init.lua` is its one decoder, so a change to the shape lands in `app_state.rs` and `init.lua` only. Both front-ends hand the saved tab to core's `restore_panes`, whose restore renders it with `tab_rebuild_spec`, and wolf-ffi's `WolfCoreHandle::rebuild_tab` renders it in Rust for its FFI callers, so no front-end renders the document itself. The shape is documented once, in [`runtime/nvim/README.md`](../../runtime/nvim/README.md).
+`app_state::tab_rebuild_spec` renders a saved tab into the JSON `_G.wolf_rebuild_layout` decodes, and the shared `runtime/nvim/init.lua` is its one decoder, so a change to the shape lands in `app_state.rs` and `init.lua` only. Both front-ends hand the saved tab to core's `restore_panes`, whose restore renders it with `tab_rebuild_spec`, and wolf-ffi's `WolfCoreHandle::rebuild_tab` renders it in Rust for its FFI callers, so no front-end renders the document itself. The shape is documented once, in [`wolf_rebuild_layout`'s contract](../../specs/init-lua-contract.md#wolf_rebuild_layoutspec_json).
 
-The document keeps `preview` and `terminal` booleans rather than the model's `kind`, because that is the shape `init.lua` decodes. An edit leaf's `cursor` and `top_line` are emitted only when set, and `"focused": true` only on the tab's focused leaf.
+The document keeps `preview` and `terminal` booleans rather than the model's `kind`, because that is the shape `init.lua` decodes. An edit leaf's `cursor` and `top_line` and a terminal leaf's `number` and `name` are emitted only when set, and `"focused": true` only on the tab's focused leaf. `init.lua` ignores a terminal leaf's `number` and `name`, which core reads back from the document to start the terminal under them.
 
 The wire document is deliberately not the model's serde shape, so nothing can be shared by serializing the type directly. A leaf path is arbitrary filesystem text, and one unescaped quote makes the Lua side's `pcall(vim.json.decode, …)` fail and abort the whole restore with no window handles at all — which is why the renderer does not hand-roll the JSON, and why it lives in core rather than once per front-end.
 

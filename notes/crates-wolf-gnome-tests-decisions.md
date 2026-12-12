@@ -16,6 +16,8 @@ No portal backend exists under `cage`, so neither the Open File nor the Open Fol
 
 Open Remote Folder's dialog and the typed-path dialogs need another machine, which no smoke has, and their bodies hand a field's text to a pure seam and its answer to the coordinator. The seams and the broker calls are tested, and the dialogs are a person's check ([What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-session-servers.md)).
 
+Rename Terminal's dialog hands its field's text to `rename_terminal`, which wolf-core's `terminal_names.rs` tests against a real session server, and what it renames is `terminal_picker::rename_target`'s, a pure seam. A smoke would add only the dialog's widgets, so typing a name is a person's check ([What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-panes-and-terminals.md)).
+
 wolf-core's `swap_recovery.rs` covers unsaved-edit recovery headlessly and deterministically, so a compositor scenario of its own would duplicate it more flakily. The crash smoke already makes an unsaved edit and kills Neovim, and its check adds the one thing a core test cannot have: the front-end driving the reopen itself.
 
 ## A stand-in for ssh
