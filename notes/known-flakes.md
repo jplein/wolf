@@ -59,3 +59,10 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Signature: `quit_beside_the_drawer`'s assertion that the quit drains `Command::CloseTab` fails with `left: (false, "1") right: (true, "1")`; the failing binary ran 24.58 s.
 - Rate: they failed once under a fail-fast `cargo test --locked -p wolf-core` in session-c task 3 on 2026-12-10, a task that touched neither the tests nor a quit beside the drawer, then one run of the binary alone passed, 31 of 31, and every wolf-core binary passed under `--no-fail-fast`.
 - Cause: unknown. A guess, not measured: the whole crate's load delayed the drained `CloseTab` past the test's wait, as for `commands` above.
+
+## `close_tab`: `a_drained_close_tab_closes_the_tab_that_queued_it_under_cage`
+
+- Target: `cargo test -p wolf-gnome --test smoke_headless`, Linux.
+- Signature: the assertion at `close_tab.rs:652` that the cage Close Tab batch scenario did not exit with one of its own codes fails; which code it exited with was not recorded.
+- Rate: it failed once under a whole `cargo test --locked -p wolf-gnome --no-fail-fast` in version-restart task 3 on 2026-12-12, a task whose change reaches the scenario only through cell painting, which none of its assertions reads. It then passed 3 of 3 runs alone, and the Linux gate's `test` step after it.
+- Cause: unknown. A guess, not measured: the whole crate's load delayed the scenario's timer-driven tab-bar clicks, as for `commands` above.

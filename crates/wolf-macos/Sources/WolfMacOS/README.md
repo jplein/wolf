@@ -12,7 +12,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 - `WolfWindowController` is a tab's UI stack, and `TabCore` its captive Neovim.
 - `AppMenu` and `CommandDispatcher` follow [the command lifecycle](../../../../specs/command-lifecycle.md).
 - [`Pickers/`](Pickers/README.md) holds the overlays a tab opens over its editor.
-- `Sidebar/` holds the file tree and the content search, `Preview/` a preview web view's handlers, and `Terminal/` the terminal pane view and its glyph painter.
+- `Sidebar/` holds the file tree and the content search, `Preview/` a preview web view's handlers, and `Terminal/` the terminal pane view and its glyph and cell-shape painters.
 
 ## Tabs and threads
 
@@ -30,7 +30,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 ## The editor area
 
 - `PaneContainerView` is a flat view that paints every pane itself, never a tree of nested split views ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-flat-pane-view-not-nested-split-views)).
-- The view paints the layout core's [pane model](../../../../specs/pane-model.md) publishes and sends core every layout operation, keeping no tree, binding, focus, zoom or restore state of its own; an operation outside a render wake reads the layout again through `applyLayout()` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
+- The view paints the layout core's [pane model](../../../../specs/pane-model.md) publishes and sends core every layout operation, keeping no pane state of its own; an operation outside a render wake reads the layout again through `applyLayout()` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
 - A divider or drawer-edge drag floors each side by `DividerDragSeam` and `DrawerLayout.draggedWeight` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
 - A stored property of `PaneContainerView` that another file reads is internal, or `private(set)` when only `PaneContainerView.swift` writes it, and a static constant read only within an extension is declared in it.
 - A per-window map survives a crash-restart unless `resetAfterRestart()` clears it, by name or, for a preview's, through `removePreviewWebView`, so a new map is cleared in one of them.
@@ -63,11 +63,12 @@ The subdirectories are folders of this module, not modules of their own, and thi
 ## Fonts and colours
 
 - Every grid face falls back to the bundled symbols face, which `FontRegistration` registers at launch and `CellMetrics` puts in each face's cascade list ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)).
+- `GlyphPainter` draws a character drawn from code through `CellShapePainter`, never from the font, but in the command line, toast and completion popup, which draw their text as one run ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#cells-drawn-from-code)).
 - Colours arrive resolved in Rust ([wolf-ffi](../../../wolf-ffi/src/README.md#crossing-the-boundary)), and `Color.swift` builds them in sRGB ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-titlebar)).
 
 ## The window state
 
-- `StatePersistence` writes no state: it asks for the coordinator's coalesced commit, which submits the live windows naming their tabs by tab ID, while each tab's core posts its own tab ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#state-is-a-tree-and-the-coordinator-submits-its-windows)).
+- `StatePersistence` writes no state: it asks for the coordinator's coalesced commit, which submits the live windows, while each tab's core posts its own tab ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#state-is-a-tree-and-the-coordinator-submits-its-windows)).
 - Core captures the pane focus leaves, `WolfWindowController.captureViewports()` every pane at [§4](../../../../specs/application-state.md#cursor-and-scroll-capture)'s other moments, and a preview reports its scroll through `set_preview_scroll` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
 - The coordinator gives the store the focused window, `TabFocusSeam`'s focused tab's group, at each focus refresh and snapshot ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-focused-window)).
 - A window's ID is its native tab group's, which `TabGroupIds` keeps by the group object ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#a-windows-id-is-its-tab-groups)).
@@ -86,6 +87,5 @@ The subdirectories are folders of this module, not modules of their own, and thi
 - A wake first acts on `AttachSeam.wakeAction`: an ended session closes its tab unasked, and a lost connection replaces the tab on the same session and Wolf tab ID, or offers Start Again once no server runs it or `AttachSeam.givesUp(attempt:)` answers true, but restarts a session of another version once ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#ended-or-lost)).
 - Launch attaches folder tabs one at a time before any window shows, each restoring only its sidebar when its server restored it, restarts those of another version one at a time once the windows show, and shows the empty state when no saved tab opens ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#launch-reattaches-one-tab-at-a-time)). Open Folder reads the project state before it opens a session ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#open-folder-reads-the-project-state-first)).
 - A route whose attach meets a session of another version restarts it through `restartSession` and runs again once ([Versions](../../../../specs/sessions.md#versions), [why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#a-session-of-another-version)).
-- A tab of another machine, `TabCore.machine`, names that machine wherever it shows its directory, and its Open File takes a typed path. Open Folder, a request from outside Wolf and the launch's directory check count only the tabs of their path's machine ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
-- End Session ends its tab's session as [Ending a session](../../../../specs/application-state.md#ending-a-session) gives.
+- Open Folder, a request from outside Wolf and the launch's directory check count only the tabs of their path's machine, `TabCore.machine` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
 - A tab paints its session at the driver's sizes, clipped or padded, and claims the driver as `TabFocusSeam.claimant` gives ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#the-driver)).

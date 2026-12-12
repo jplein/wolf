@@ -144,6 +144,16 @@ The symbols face sits behind the configured face, not ahead of it, so a family t
 
 The Mono face is the one cascaded because it is drawn unscaled, and every Mono glyph advances one em, where the proportional face's advances vary and run wider ([measurements](bazel-nerd-fonts-symbols-decisions.md#the-mono-face)). One em is still wider than a text cell, which is why both painters fill a row's backgrounds before its glyphs ([`GlyphPainter`](../crates/wolf-macos/Sources/WolfMacOS/Terminal/GlyphPainter.swift)).
 
+## Cells drawn from code
+
+The hook for [the characters drawn from code](../specs/architecture.md#cells-drawn-from-code) is at the top of `GlyphPainter.drawGlyph`, because every cell of the editor grid and of a terminal pane passes there, and so does the glyph redrawn under a block cursor. Core's rationale for drawing them at all is [its own](crates-wolf-core-src-decisions.md#cells-drawn-from-code).
+
+The command line, the toast and the completion popup draw their text as one `NSString` run (`CmdlineView.draw`), not cell by cell, so they never reach `GlyphPainter` and keep the font's glyphs for these characters. Drawing them from shapes there means painting those overlays cell by cell first.
+
+`CellShapePainter` caches each answer by scalar and device-pixel cell size, "the font draws it" included, so a frame crosses the bridge only for a character or size it has not met. A scalar below `wolf_ffi_cell_shapes_first()` never reaches the cache, but every other scalar a session paints adds an entry per cell size, and nothing evicts one.
+
+The painter reads the device scale from the context, as `abs(convertToDeviceSpace(CGSize(width: 1, height: 1)).width)`. Measured on macOS: inside `cacheDisplay` it gives `(1, 1)` at backing scale 1 and `(2, 2)` at 2, and `(1, -1)` in a window's own context, hence the `abs`. Shades fill snapped and unantialiased like rects, so neighbouring shaded cells show no seam; an offscreen capture blends white at alpha 0.25, 0.5 and 0.75 over black to sRGB 0.251, 0.502 and 0.749 at both scales.
+
 ## The empty state below the toast
 
 An empty tab's empty state covers the whole editor area, and a refusal of a route that acted in that tab, such as Open Recent whose session cannot be opened, shows in that tab's toast. So `PaneContainerView.addEmptyState(_:)` inserts the empty state below `toastView`, and the stacking runs panes, terminal and web views, empty state, toast, command line, completion popup, crash overlay, as GNOME's does.

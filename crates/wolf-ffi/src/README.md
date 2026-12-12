@@ -11,7 +11,7 @@ The rationale for these conventions is in [the bridge's decisions](../../../note
 ## Crossing the boundary
 
 - Anything returned inside a `Vec`, or carrying an owned `String`, is an opaque `extern "Rust"` type read through accessors. The transparent `swift_repr = "struct"` structs carry scalars and are re-exported at the crate root, so rlib consumers can name them ([why](../../../notes/crates-wolf-ffi-src-decisions.md#opaque-types-and-transparent-structs)).
-- A bridged `String` return reaches Swift as `RustString`, which `toString()` turns into a Swift `String`. The Swift signatures are in [`generated/wolf-ffi.swift`](../generated/wolf-ffi.swift).
+- The Swift signatures are in [`generated/wolf-ffi.swift`](../generated/wolf-ffi.swift).
 - Every entry point is infallible across the boundary. A shut-down core yields an empty-backed value — a `0x0` frame, an empty `Vec`, `""`, `false`, `0`.
 - Every function `mod ffi` declares, and every `extern "C"` function in `src/`, is one call of `guarded`, which catches a panic, logs it and returns the call's neutral value: what the call returns when it has nothing to give, as for a shut-down core. A `WolfCoreHandle` method passes it `Some(self)`, so a panic there also takes the core out and fires its wake. It kills the core as `kill` does, so `liveness` reads `DEAD` and `restart` answers `false`, or detaches a handle from a daemon's session, which then reads `connection_lost` ([Sessions](#sessions)). `//crates/wolf-ffi:guard_rule` checks both over every `.rs` file in `src/` ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-bridged-call-is-guarded)).
 - Colours reach Swift resolved in Rust against the snapshot's `HighlightTable`; Swift never re-resolves a highlight id.
@@ -35,6 +35,8 @@ A new `WolfCoreHandle` method rides an existing wake. Only a new streaming chann
 
 A site that needs only a grid's size, the default colours, the cursor's grid or a viewport reads `grid_size`, `default_fg` and `default_bg`, `cursor_grid` or `grid_viewport`, never `read_frame_for_grid`, which resolves and copies every cell.
 
+`wolf_ffi_cell_shapes` gives core's cell shapes for one code point and cell size, one column per kind, which a front-end caches rather than asking per cell ([why](../../../notes/crates-wolf-ffi-src-decisions.md#cell-shapes-cross-as-columns)).
+
 ## Discriminants
 
 The constants of the discriminant modules in `discriminants.rs`, such as `mod kind` and `mod command_kind`, are the ABI: Swift decodes raw integers and mirrors each table by value. Values are appended, never renumbered or reused, and each module's doc comment says what it packs or mirrors ([why](../../../notes/crates-wolf-ffi-src-decisions.md#discriminant-tables-are-append-only)).
@@ -47,7 +49,7 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 ## Panes
 
-`sync_panes`, `pane_layout` and the `pane_*` operations bridge core's [pane model](../../../specs/pane-model.md), which says when a front-end calls each. `FfiPaneLayout` crosses the published tree in pre-order, a split before its children, as parallel columns of per-node values, because a recursive tree cannot cross the bridge as one value, and the bound panes as parallel columns of their own.
+`sync_panes`, `pane_layout` and the `pane_*` operations bridge core's [pane model](../../../specs/pane-model.md), which says when a front-end calls each. `FfiPaneLayout` crosses the published tree in pre-order as parallel columns of per-node values, and the bound panes as parallel columns of their own.
 
 ## Preview
 
@@ -71,7 +73,7 @@ Every window shares one process-wide store, and `shutdown` does not flush it: th
 
 ## Sessions
 
-A `WolfCoreHandle` drives a `HandleCore`: the client of a session server the handle owns, from `wolf_ffi_start_served`, whose session ends with the handle; the client of a daemon's [session](../../../specs/sessions.md), from `wolf_ffi_attach`'s `FfiAttach`, or of one on another machine, from `wolf_ffi_attach_remote`'s, each of which `detaches()`; or a `WolfCore` in process, from `wolf_ffi_start`, which only wolf-ffi's own tests call, since the bridge does not declare it. Every core method reaches each alike through `CoreApi`. `shutdown`, `kill` and a caught panic end an owned server's session or an in-process core with the handle, and detach a daemon's client, leaving its session running ([why](../../../notes/crates-wolf-ffi-src-decisions.md#a-handles-core)).
+A `WolfCoreHandle` drives a `HandleCore`: the client of a session server the handle owns, from `wolf_ffi_start_served`, whose session ends with the handle; the client of a daemon's [session](../../../specs/sessions.md), from `wolf_ffi_attach`'s `FfiAttach`, or of one on another machine, from `wolf_ffi_attach_remote`'s, each of which `detaches()`; or a `WolfCore` in process, from `wolf_ffi_start`, which only wolf-ffi's tests call. Every core method reaches each alike through `CoreApi`. `shutdown`, `kill` and a caught panic end an owned server's session or an in-process core with the handle, and detach a daemon's client, leaving its session running ([why](../../../notes/crates-wolf-ffi-src-decisions.md#a-handles-core)).
 
 An `FfiAttach` gives its handle once through `take_handle()`, else says why in `error()` and, in `other_version()`, whether the session's server speaks another protocol version, which `wolf_ffi_session_restart` mends on either machine ([Versions](../../../specs/sessions.md#versions), [why](../../../notes/crates-wolf-ffi-src-decisions.md#an-attach-says-why)).
 

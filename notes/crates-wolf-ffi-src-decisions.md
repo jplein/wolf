@@ -80,6 +80,12 @@ The cursor crosses on the frame as `FfiGridFrame::cursor`, read from the same sn
 
 A site that needs only a grid's size, the default colours, the cursor's grid or a viewport reads that accessor, because `read_frame_for_grid` resolves and copies every cell.
 
+## Cell shapes cross as columns
+
+`FfiCellShapes` carries one `Vec<f64>` column per primitive kind, with `polygon_ends` closing each polygon, rather than one list of tagged primitives. A cell's primitives all draw in its one foreground colour, so their order across kinds does not matter, and with no tag there is no discriminant table for Swift to mirror. `Vec<f64>` crosses as swift-bridge's `Vectorizable` `Double`.
+
+A cell is drawn many times per frame, so the front-end caches each answer by code point and device-pixel cell size, rather than crossing once per cell. `wolf_ffi_cell_shapes_first` lets it skip the crossing for ordinary text below `wolf_core::FIRST_SHAPED_CHAR`.
+
 ## The open channel
 
 `wolf_ffi_open_answer_windows` attaches the store to the listener as a call of its own, after `wolf_ffi_open_listen`, rather than inside it. The shared store opens at its first use, in whatever `state_dir()` then names, so a listen that attached it would open the store in the user's own state directory for any test that binds the listener without setting `WOLF_STATE_DIR`, and that store would then stay the process's.

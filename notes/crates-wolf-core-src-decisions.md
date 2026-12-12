@@ -122,6 +122,18 @@ So [`tests/lua_contract.rs`](../crates/wolf-core/tests/lua_contract.rs) checks b
 
 The test reads the sends from `init.lua`'s source rather than recording them as Neovim sends them, so a send that only a rare path takes is checked too, and a send whose name it cannot read fails it.
 
+## Cells drawn from code
+
+A font draws `│`, `█` or a braille pattern within its own ascent and descent, which `DEFAULT_LINE_HEIGHT` centres in a much taller cell, so a box's lines and a logo's blocks break between rows. Where the configured face lacks a quadrant, a fallback face with other metrics draws it, offset sideways too. Ghostty draws these characters itself, and libghostty-vt leaves that renderer out, so Wolf draws [them](../specs/architecture.md#cells-drawn-from-code) as Ghostty does.
+
+`cell_shapes` is pure and in core so that both front-ends draw from one definition. It takes and returns pixels because a stroke's width rounds to whole pixels and a rounded corner's radius depends on the cell's shape. It does not snap: snapping depends on the cell's absolute position, which only the front-end knows.
+
+A light stroke is the font's underline thickness, rounded so that neighbouring cells' strokes are equally wide. The junction rules, the dashes and the diagonals follow Ghostty's `box.zig`, whose notice `LIBRARY_LICENSES` already ships for libghostty-vt.
+
+The shades are the foreground at partial opacity, as in Ghostty, not a pattern. A pattern's phase restarts at each cell's origin, which is fractional on GNOME, so neighbouring shaded cells would show seams, and a pattern shimmers when a scaled window moves. Opacity reads alike on both platforms at any backing scale.
+
+The sextant and octant tables are transcribed from the characters' Unicode names, never computed from the code point, because each block omits the combinations that exist elsewhere, such as the space, `█` and the halves. [`tests/cell_shapes.rs`](../crates/wolf-core/tests/cell_shapes.rs) checks every entry against the names in Unicode 16.0.0's character database. The wedges and the rest of Symbols for Legacy Computing stay with the font.
+
 ## Present limitations
 
 - Content search skips a non-UTF-8 path or line, because `rg --json` sends those as a `bytes` payload and decoding it would add a base64 dependency.

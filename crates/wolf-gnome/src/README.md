@@ -19,8 +19,8 @@ The rationale for the decisions below is in [the decisions of wolf-gnome's `src/
 - Every core borrow is taken and dropped in its own statement, so none is live across `TabsHandle`'s `replace`, `close` or `move_tab`: closing a tab or a window takes cores out with `borrow_mut().take()`, and a borrow still live there panics ([why](../../../notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake)).
 - The window-level widgets resolve the selected tab's core at each use, and commands drain from the selected tab alone ([why](../../../notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake)).
 - A refused or failed user action reports through `refusal::refuse`, which logs it and shows it in the toast of the tab the user acted in; a programming error or a developer diagnostic writes stderr alone.
-- No file here prints through `eprintln!` or `println!`, which panic when the write fails: a line goes through `lib.rs`'s `stderr_line!` or a `write_all` whose result is discarded. ([why](../../../notes/crates-wolf-gnome-src-decisions.md#stderr-writes)).
-- Every painted text, a terminal pane's included, goes through `render.rs`'s `pub(crate)` painter, `GlyphPainter` and the helpers beside it, so it takes one Pango path and both canvases size their surfaces alike; a copy drifts from the grid paint.
+- No file here prints through `eprintln!` or `println!`, which panic when the write fails: a line goes through `lib.rs`'s `stderr_line!` or a `write_all` whose result is discarded ([why](../../../notes/crates-wolf-gnome-src-decisions.md#stderr-writes)).
+- Every painted text, a terminal pane's included, goes through `render.rs`'s `GlyphPainter` and the helpers beside it, so both canvases size their surfaces alike; a copy drifts from the grid paint. `GlyphPainter` paints a character drawn from code through `shape_paint.rs`, snapped to device pixels, and every other through Pango ([why](../../../notes/crates-wolf-gnome-src-decisions.md#cells-drawn-from-code)).
 
 ## Ports of WolfKeyMap seams
 
@@ -53,8 +53,8 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 
 ## Panes and input
 
-- Every live terminal session's shown flag is set from `wake_pass::shown_sessions` after each full pass, after each `rebuild_pane_area`, which a pane operation sent outside a wake runs, and when `set_tab_selected` changes. `tab_selected` starts true, so nothing hides before a tab's first refresh.
-- The pane view paints the layout core publishes, which `TabHandle::wake_pass` advances once per wake through `sync_panes`, and sends every split, close, focus, zoom, drawer toggle, divider drag and placed file to core ([Pane model](../../../specs/pane-model.md)). A divider drag sends its adjacent pair's fraction, and every paned re-derives its position from the published weights ([why](../../../notes/wolf-gnome/pane-weights-and-dividers.md)).
+- Every live terminal session's shown flag is set from `wake_pass::shown_sessions` after each full pass, after each `rebuild_pane_area` and when `set_tab_selected` changes. `tab_selected` starts true, so nothing hides before a tab's first refresh.
+- The pane view paints the layout core publishes, which `TabHandle::wake_pass` advances once per wake through `sync_panes`, and sends every pane operation and placed file to core ([Pane model](../../../specs/pane-model.md)). A divider drag sends its adjacent pair's fraction, and every paned re-derives its position from the published weights ([why](../../../notes/wolf-gnome/pane-weights-and-dividers.md)).
 - Show Terminal's choice and New Terminal's terminal go to core with no `focus_win` first and land in the active pane, the drawer included, while Close Pane and the split commands go through core's operations, which focus the active pane's window first ([why](../../../notes/wolf-gnome/terminal-panes.md)).
 - `shell.rs`'s chord controller sits on the window ahead of any overlay's, with no open-overlay guard, since no overlay key is a bound chord.
 - `input.rs` maps the keypad keyvals onto the main cluster's named keys rather than Neovim's `<kHome>` family, so one `<Home>` mapping serves both.

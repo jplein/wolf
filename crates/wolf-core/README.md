@@ -33,6 +33,8 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 
 `OpenListener` and `OpenClient` are the `wolf` command's channel. `SessionDaemon` serves a session on its socket for `wolf internal-server`, and `session::registry` lists, finds and starts the session servers. `session::remote::Remote` reaches the sessions of another machine through `ssh` ([Remote](../../specs/sessions.md#remote)).
 
+`cell_shapes` defines the shapes both front-ends draw in place of the font for [the characters drawn from code](../../specs/architecture.md#cells-drawn-from-code).
+
 ## Building and testing
 
 [`build.md`](../../build.md) has every command: [Building and testing](../../build.md#building-and-testing) on Linux, [Building](../../build.md#building) on macOS, and [The `wolf` command](../../build.md#the-wolf-command) on both.
