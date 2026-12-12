@@ -5,8 +5,9 @@ import AppKit
 import WolfKeyMap
 
 /// Open Remote Folder's machine and path, Open File's typed path in a tab on another machine, and
-/// Rename Terminal's name. Each is an `NSAlert` whose accessory view holds labelled text fields, run as a sheet
-/// on the given window, or modally with none. A namespace (`enum` with only static members).
+/// Rename Terminal's name. Each is an `NSAlert` whose accessory view holds labelled text fields,
+/// run as a sheet on the given window, or modally with none. A namespace (`enum` with only
+/// static members).
 enum TextDialogs {
   /// The width of each text field.
   private static let fieldWidth: CGFloat = 280

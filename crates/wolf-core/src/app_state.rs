@@ -9,11 +9,12 @@
 //! [`TabContent::zoomed`]. These are optional when read, an absent one meaning
 //! "nothing to restore", and are not written when `None`: a pane's `cursor`,
 //! `top_line` and `scroll`, a terminal pane's `number` and `name`, a tab's `focused`,
-//! `drawer` and `terminals`, and the sidebar's `mode`, `query` and three toggles. [`Window::minimized`] is written only when
-//! `true`, and an absent one reads `false`. A window's and a tab's `id` are always
-//! written, and one absent or malformed when read reads as a fresh random ID. A
-//! [`TabReference`]'s `machine` and `session` are always written, and its `sidebar`
-//! only for an empty tab (`specs/application-state.md#tab-reference`).
+//! `drawer` and `terminals`, and the sidebar's `mode`, `query` and three toggles.
+//! [`Window::minimized`] is written only when `true`, and an absent one reads `false`.
+//! A window's and a tab's `id` are always written, and one absent or malformed when
+//! read reads as a fresh random ID. A [`TabReference`]'s `machine` and `session` are
+//! always written, and its `sidebar` only for an empty tab
+//! (`specs/application-state.md#tab-reference`).
 //!
 //! A [`PaneRef`] names a pane by its index among the root's panes in depth-first
 //! order, or the drawer. That is safe across a restore because [`restored_tab`]

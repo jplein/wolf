@@ -17,7 +17,7 @@
 //! [`text_dialogs::ask_terminal_name`], whose Rename calls [`WolfCore::rename_terminal`]. Each
 //! then closes.
 //!
-//! **The three pickers are three lists behind one handle, never one list with other actions.**
+//! **Each picker is a list of its own behind one handle, never one list with other actions.**
 //! Each list's [`Mode`] and placeholder are fixed when it is built, and
 //! [`TerminalPickersHandle`] opens one by closing the others.
 //!
@@ -28,7 +28,8 @@
 //!
 //! Its pure, display-free seams are [`title`], [`rows`], [`Mode::placeholder`],
 //! [`open_refusal`] and [`rename_target`], tested in `tests/terminal_picker.rs`. The widgets are
-//! three [`crate::overlay_list::OverlayList`]s, which own the keys, the selection and the scrolling.
+//! [`crate::overlay_list::OverlayList`]s, one per picker, which own the keys, the selection and
+//! the scrolling.
 
 use std::cell::RefCell;
 use std::rc::Rc;

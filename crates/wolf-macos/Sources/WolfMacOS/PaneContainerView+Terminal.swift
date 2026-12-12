@@ -39,8 +39,10 @@ extension PaneContainerView {
   /// (`specs/terminal-panes.md#terminal-names`). It refuses when core no longer lists the
   /// terminal, or answers `false`.
   func renameTerminal(_ id: UInt64) {
-    guard let current = handle.terminal_list().first(where: { $0.id() == id })?.name().toString()
-    else {
+    // Copies the rows out in the call, since dropping the vec frees every row still in it.
+    // See crates/wolf-ffi/src/README.md#crossing-the-boundary
+    let listed = handle.terminal_list().map { TerminalPickerSeam.Terminal($0) }
+    guard let current = listed.first(where: { $0.id == id })?.name else {
       refuse(RefusalSeam.terminalNotRenamed)
       return
     }

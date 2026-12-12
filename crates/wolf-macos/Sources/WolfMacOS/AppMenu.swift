@@ -280,8 +280,8 @@ enum AppMenu {
   /// Decrease Font Size `⌘-` / a separator / Command Palette… `⌘p` / Buffer
   /// Picker… `⌘e` / Preview / Edit / Preview in Another Pane / Edit in Another
   /// Pane / Terminal `` ⌃` `` / New Terminal / Show Terminal… / Kill Terminal… / Rename
-  /// Terminal… / a separator / Enter Full Screen `⌃⌘f`). The font-size, palette, preview and terminal titles mirror
-  /// `wolf_core::COMMAND_SPECS`.
+  /// Terminal… / a separator / Enter Full Screen `⌃⌘f`). The font-size, palette, preview
+  /// and terminal titles mirror `wolf_core::COMMAND_SPECS`.
   ///
   /// Project / Search are AppDelegate-targeted view-state items
   /// (`showProjectTreeMenuItem`/`showSearchMenuItem`): each reveals the sidebar
