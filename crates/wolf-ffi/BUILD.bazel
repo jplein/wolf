@@ -386,7 +386,11 @@ wolf_nvim_test(name = "no_nvim")
 
 wolf_nvim_test(name = "recent_dirs")
 
-wolf_nvim_test(name = "command_palette")
+# Real nvim. wolf-core is a direct dep so the test can record a folder of another machine.
+wolf_nvim_test(
+    name = "command_palette",
+    deps = ["//crates/wolf-core:wolf_core"],
+)
 
 wolf_nvim_test(name = "buffer_picker")
 

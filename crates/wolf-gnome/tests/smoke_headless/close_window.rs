@@ -156,7 +156,11 @@ exit 0
 /// Premise: `query` ranks `command` first in the palette, whose other rows here are the
 /// registry's commands and an Open Recent row for `project`.
 fn assert_query_ranks_first(smoke: &str, project: &str, query: &str, command: wolf_core::Command) {
-    let rows = wolf_core::rank_palette(&[PathBuf::from(project)], &[], &[], query, 3);
+    let folder = wolf_core::RecentFolder {
+        machine: None,
+        path: project.to_owned(),
+    };
+    let rows = wolf_core::rank_palette(&[folder], &[], &[], query, 3);
     let first = rows.first().map(|row| (row.kind, row.command));
     assert_eq!(
         first,

@@ -28,7 +28,7 @@
 //!
 //! All THREE core row kinds are produced. `rank_palette` is fed a real
 //! recent-folders slice — the coordinator's recent folders of every machine
-//! ([`FolderSource`]) put through [`open_recent_folders`], each as its [`recent_key`] — and a
+//! ([`FolderSource`]) put through [`open_recent_folders`] — and a
 //! real window slice, the coordinator's
 //! [`crate::coordinator::Coordinator::palette_windows`] for every window EXCEPT
 //! the one this palette belongs to. So [`PaletteRowKind::Static`],
@@ -50,7 +50,8 @@
 //! ## The Open Recent label is the ranked string
 //!
 //! An Open Recent row is shown as [`wolf_core::PaletteRow::display`] gives it —
-//! the full absolute path, verbatim — so the string ranked against the query and
+//! the folder's full path, verbatim, after `<machine>:` for a folder of another
+//! machine — so the string ranked against the query and
 //! the string on screen are one by construction. [`crate::title`]'s home
 //! abbreviation is deliberately NOT applied here: `rank_matches` is a subsequence
 //! matcher over `display`, so a `~/…` label over a `/home/…` ranked string returns
@@ -71,8 +72,8 @@
 //! The widget is a [`crate::overlay_list::OverlayList`], which draws each row's
 //! label, ellipsized, and owns the keys, the selection and the scrolling, so every
 //! overlay in this crate navigates identically. This module's pure, display-free
-//! seams are [`open_recent_candidates`], [`open_recent_folders`], [`recent_key`],
-//! [`recent_action`], [`palette_rows`] and [`palette_action_for`], unit-tested below.
+//! seams are [`open_recent_candidates`], [`open_recent_folders`], [`palette_rows`] and
+//! [`palette_action_for`], unit-tested below.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -128,9 +129,8 @@ pub enum PaletteAction {
     /// `crate::open_folder::step`'s decision. `shell::AppShell::on_palette_activation`
     /// is the one place that directory becomes a window action.
     OpenRecentFolder(PathBuf),
-    /// Open Remote Folder on this recent folder of another machine, from THIS window, which
-    /// [`recent_action`] makes of an [`Self::OpenRecentFolder`] whose path is its
-    /// [`recent_key`].
+    /// Open Remote Folder on this recent folder of another machine, from THIS window: an Open
+    /// Recent row that names a machine.
     OpenRemoteRecent(RecentFolder),
     /// `wolf-gnome` cannot perform this row; the string names why, as a
     /// mid-sentence clause (matching [`crate::command_action`]'s convention).
@@ -212,31 +212,6 @@ pub fn open_recent_folders(
         .collect()
 }
 
-/// The path [`rank_palette`] takes for `folder`, which its row's label shows: the folder's
-/// path on this machine, and `<machine>:<path>` on another ([`crate::title::located`]), which
-/// is relative, so no folder of this machine, always absolute, takes it.
-#[must_use]
-pub fn recent_key(folder: &RecentFolder) -> PathBuf {
-    PathBuf::from(crate::title::located(
-        &folder.path,
-        folder.machine.as_deref(),
-    ))
-}
-
-/// `action`, with an [`PaletteAction::OpenRecentFolder`] whose path is the [`recent_key`] of a
-/// folder of another machine in `folders` made [`PaletteAction::OpenRemoteRecent`] of it.
-#[must_use]
-pub fn recent_action(action: PaletteAction, folders: &[RecentFolder]) -> PaletteAction {
-    let PaletteAction::OpenRecentFolder(key) = &action else {
-        return action;
-    };
-    let remote = folders
-        .iter()
-        .find(|folder| folder.machine.is_some() && recent_key(folder) == *key)
-        .cloned();
-    remote.map_or(action, PaletteAction::OpenRemoteRecent)
-}
-
 /// Classifies one palette row into the action this front-end performs for it.
 ///
 /// TOTAL by construction: the implementation is a `match` over
@@ -249,17 +224,20 @@ pub fn recent_action(action: PaletteAction, folders: &[RecentFolder]) -> Palette
 /// that lists a no-op, the same rule `actions::MENU_SECTIONS` and
 /// `shell::AppShell::install_actions` already hold to.
 ///
-/// `window_index` is [`PaletteRow::window_index`] and `path` is
-/// [`PaletteRow::path`], each of which core sets on exactly one row kind. A kind
-/// that does not read one IGNORES it rather than refusing it, so the
-/// classification never depends on a field its rows do not carry — the arguments
-/// are a projection of the row, in the row's own field order.
+/// `window_index`, `path` and `machine` are [`PaletteRow::window_index`],
+/// [`PaletteRow::path`] and [`PaletteRow::machine`], each of which core sets on exactly
+/// one row kind. A kind that does not read one IGNORES it rather than refusing it, so
+/// the classification never depends on a field its rows do not carry — the arguments
+/// are a projection of the row, in the row's own field order. An `OpenRecent` row
+/// that names a machine is [`PaletteAction::OpenRemoteRecent`], never Open Folder on
+/// its path.
 #[must_use]
 pub fn palette_action_for(
     kind: PaletteRowKind,
     command: Option<Command>,
     window_index: Option<u16>,
     path: Option<&Path>,
+    machine: Option<&str>,
 ) -> PaletteAction {
     match kind {
         PaletteRowKind::Static => match command {
@@ -286,9 +264,13 @@ pub fn palette_action_for(
                 "a switch-window palette row carrying no window index has no window to raise",
             ),
         },
-        PaletteRowKind::OpenRecent => match path {
-            Some(path) => PaletteAction::OpenRecentFolder(path.to_path_buf()),
-            None => PaletteAction::Unsupported(
+        PaletteRowKind::OpenRecent => match (path, machine) {
+            (Some(path), None) => PaletteAction::OpenRecentFolder(path.to_path_buf()),
+            (Some(path), Some(machine)) => PaletteAction::OpenRemoteRecent(RecentFolder {
+                machine: Some(machine.to_owned()),
+                path: path.to_string_lossy().into_owned(),
+            }),
+            (None, _) => PaletteAction::Unsupported(
                 "an open-recent palette row carrying no folder path has nothing to change the \
                  working directory to",
             ),
@@ -299,7 +281,7 @@ pub fn palette_action_for(
 /// The palette's candidate rows for `query`, ranked best-first and filtered to the
 /// rows this front-end can actually perform, capped at `max`.
 ///
-/// `recent_dirs` is [`open_recent_candidates`]' output, so every folder row offered
+/// `recent_dirs` is [`open_recent_folders`]' output, so every folder row offered
 /// here is one an activation can act on. `windows` is every OTHER live window (the
 /// caller excludes its own), so every switch row offered here has a window to
 /// raise. `rank_palette` excludes [`Command::CommandPalette`] itself, so the
@@ -311,7 +293,7 @@ pub fn palette_action_for(
 /// and hand the user a short — or empty — list.
 #[must_use]
 pub fn palette_rows(
-    recent_dirs: &[PathBuf],
+    recent_dirs: &[RecentFolder],
     windows: &[PaletteWindow],
     command_mru_recent: &[String],
     query: &str,
@@ -321,7 +303,13 @@ pub fn palette_rows(
         .into_iter()
         .filter(|row| {
             !matches!(
-                palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref()),
+                palette_action_for(
+                    row.kind,
+                    row.command,
+                    row.window_index,
+                    row.path.as_deref(),
+                    row.machine.as_deref()
+                ),
                 PaletteAction::Unsupported(_)
             )
         })
@@ -344,9 +332,6 @@ struct Snapshot {
     /// palette is up, and the list keeps showing the snapshot it opened with until the
     /// next open.
     folders: Vec<RecentFolder>,
-    /// The [`recent_key`] of each of [`Self::folders`], which `rank_palette` ranks and an
-    /// activation maps back through [`recent_action`].
-    recent_dirs: Vec<PathBuf>,
     /// The OTHER live windows offered as Switch to Window rows, from
     /// [`PaletteInner::window_source`]. Taken at open for the same reason the two
     /// above are: a window opened or closed while this palette is up is not worth a
@@ -403,10 +388,7 @@ impl PaletteInner {
         let recorded = (self.folder_source)();
         let folders =
             open_recent_folders(&recorded, live.as_deref(), machine.as_deref(), Path::is_dir);
-        let mut snapshot = self.snapshot.borrow_mut();
-        snapshot.recent_dirs = folders.iter().map(recent_key).collect();
-        snapshot.folders = folders;
-        drop(snapshot);
+        self.snapshot.borrow_mut().folders = folders;
         // The window snapshot: a walk of cached window entries, taken with no borrow of this cell live,
         // because it re-enters the coordinator.
         let windows = (self.window_source)();
@@ -426,18 +408,17 @@ impl PaletteInner {
 /// palette widgets afterwards: [`Activation::CloseThen`] closes the list first and runs
 /// the dispatch last. The handler `Rc` is cloned OUT of its `RefCell` for the same
 /// reason: no borrow may be live across a call that can re-enter this widget.
-///
-/// `folders` is the snapshot's recent folders, through which [`recent_action`] makes an Open
-/// Recent row of another machine's folder Open Remote Folder.
 fn activate_row(
     core: &CoreSource,
     handler: &RefCell<Option<ActivateHandler>>,
     row: &PaletteRow,
-    folders: &[RecentFolder],
 ) -> Activation {
-    let action = recent_action(
-        palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref()),
-        folders,
+    let action = palette_action_for(
+        row.kind,
+        row.command,
+        row.window_index,
+        row.path.as_deref(),
+        row.machine.as_deref(),
     );
     let mru_key = &row.mru_key;
 
@@ -531,7 +512,7 @@ pub fn build(
             // The snapshot borrow is held for the ranking call and nothing else.
             let snapshot = snapshot.borrow();
             palette_rows(
-                &snapshot.recent_dirs,
+                &snapshot.folders,
                 &snapshot.windows,
                 &snapshot.mru_recent,
                 query,
@@ -542,12 +523,7 @@ pub fn build(
     let activate = {
         let core = core.clone();
         let on_activate = Rc::clone(&on_activate);
-        let snapshot = Rc::clone(&snapshot);
-        Box::new(move |row: PaletteRow| {
-            // Cloned out, so no borrow of the snapshot is live across the activation.
-            let folders = snapshot.borrow().folders.clone();
-            activate_row(&core, &on_activate, &row, &folders)
-        })
+        Box::new(move |row: PaletteRow| activate_row(&core, &on_activate, &row))
     };
     let list = OverlayList::build(
         overlay,
@@ -585,6 +561,16 @@ mod tests {
     use wolf_core::{rank_palette, Command, CommandSpec, PaletteRowKind, COMMAND_SPECS};
 
     use crate::command_action::{ui_action_for, UiAction};
+
+    /// `dirs` as folders of this machine, as [`palette_rows`] takes them.
+    fn local(dirs: &[PathBuf]) -> Vec<RecentFolder> {
+        dirs.iter()
+            .map(|dir| RecentFolder {
+                machine: None,
+                path: dir.to_string_lossy().into_owned(),
+            })
+            .collect()
+    }
 
     /// The query the cage smoke `command_palette_chord_runs_the_selected_command_under_cage`
     /// types into the palette's search entry (its `PALETTE_QUERY`).
@@ -1010,6 +996,7 @@ mod tests {
             None,
             None,
             Some(other.as_path()),
+            None,
         );
         let PaletteAction::OpenRecentFolder(target) = &action else {
             panic!(
@@ -1033,7 +1020,7 @@ mod tests {
             index: OTHER_WINDOW,
             cwd: other.to_string_lossy().into_owned(),
         }];
-        let rows = palette_rows(&offered, &windows, &[], "", PALETTE_MAX_ROWS);
+        let rows = palette_rows(&local(&offered), &windows, &[], "", PALETTE_MAX_ROWS);
 
         let switch_row = rows
             .iter()
@@ -1064,7 +1051,8 @@ mod tests {
                 switch_row.kind,
                 switch_row.command,
                 switch_row.window_index,
-                switch_row.path.as_deref()
+                switch_row.path.as_deref(),
+                switch_row.machine.as_deref()
             ),
             PaletteAction::SwitchWindow(OTHER_WINDOW),
             "the Switch to Window row {:?} does not classify to SwitchWindow({OTHER_WINDOW}). An \
@@ -1249,7 +1237,7 @@ mod tests {
 
         for case in &cases {
             let path = case.path.map(Path::new);
-            let got = palette_action_for(case.kind, case.command, case.window_index, path);
+            let got = palette_action_for(case.kind, case.command, case.window_index, path, None);
             match case.want {
                 WantAction::Dispatch(expected) => assert_eq!(
                     got,
@@ -1333,7 +1321,8 @@ mod tests {
         let mut unsupported = 0usize;
 
         for spec in COMMAND_SPECS {
-            let got = palette_action_for(PaletteRowKind::Static, Some(spec.command), None, None);
+            let got =
+                palette_action_for(PaletteRowKind::Static, Some(spec.command), None, None, None);
             if is_dispatched(spec.command) {
                 dispatched += 1;
                 assert_eq!(
@@ -1396,19 +1385,20 @@ mod tests {
                     Some(undispatched_probe()),
                     None,
                     None,
+                    None,
                 ),
             ),
             (
                 "a Static row carrying no command at all",
-                palette_action_for(PaletteRowKind::Static, None, None, None),
+                palette_action_for(PaletteRowKind::Static, None, None, None, None),
             ),
             (
                 "a SwitchWindow row carrying no window index",
-                palette_action_for(PaletteRowKind::SwitchWindow, None, None, None),
+                palette_action_for(PaletteRowKind::SwitchWindow, None, None, None, None),
             ),
             (
                 "an OpenRecent row carrying no folder path",
-                palette_action_for(PaletteRowKind::OpenRecent, None, None, None),
+                palette_action_for(PaletteRowKind::OpenRecent, None, None, None, None),
             ),
         ];
 
@@ -1509,7 +1499,13 @@ mod tests {
                 )
             };
             assert_eq!(
-                palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref()),
+                palette_action_for(
+                    row.kind,
+                    row.command,
+                    row.window_index,
+                    row.path.as_deref(),
+                    row.machine.as_deref()
+                ),
                 PaletteAction::Dispatch(command),
                 "palette row {:?} ({command:?}) does not classify as Dispatch, so it is a row \
                  the user can select and activate to no effect. That is the one thing the \
@@ -2078,7 +2074,8 @@ mod tests {
                         row.kind,
                         row.command,
                         row.window_index,
-                        row.path.as_deref()
+                        row.path.as_deref(),
+                        row.machine.as_deref()
                     ),
                     PaletteAction::Unsupported(_)
                 )
@@ -2148,7 +2145,13 @@ mod tests {
         let dir_text = dir.to_string_lossy().into_owned();
         let actionable = actionable_specs();
 
-        let rows = palette_rows(std::slice::from_ref(&dir), &[], &[], "", PALETTE_MAX_ROWS);
+        let rows = palette_rows(
+            &local(std::slice::from_ref(&dir)),
+            &[],
+            &[],
+            "",
+            PALETTE_MAX_ROWS,
+        );
 
         assert_eq!(
             rows.len(),
@@ -2215,7 +2218,13 @@ mod tests {
     fn palette_rows_open_recent_row_is_activatable() {
         let dir = PathBuf::from("/proj/alpha");
 
-        let rows = palette_rows(std::slice::from_ref(&dir), &[], &[], "", PALETTE_MAX_ROWS);
+        let rows = palette_rows(
+            &local(std::slice::from_ref(&dir)),
+            &[],
+            &[],
+            "",
+            PALETTE_MAX_ROWS,
+        );
 
         let row = rows
             .iter()
@@ -2232,7 +2241,13 @@ mod tests {
             });
 
         assert_eq!(
-            palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref()),
+            palette_action_for(
+                row.kind,
+                row.command,
+                row.window_index,
+                row.path.as_deref(),
+                row.machine.as_deref()
+            ),
             PaletteAction::OpenRecentFolder(dir.clone()),
             "the surviving Open Recent row {:?} does not classify to \
              OpenRecentFolder({dir:?}). `activate_row` performs whatever this \
@@ -2352,7 +2367,13 @@ mod tests {
             row.display
         );
         assert_eq!(
-            palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref()),
+            palette_action_for(
+                row.kind,
+                row.command,
+                row.window_index,
+                row.path.as_deref(),
+                row.machine.as_deref()
+            ),
             PaletteAction::SwitchWindow(BETA_INDEX),
             "the surviving Switch to Window row {:?} does not classify to \
              SwitchWindow({BETA_INDEX}). `activate_row` performs whatever \
@@ -2466,7 +2487,7 @@ mod tests {
         );
 
         let rows = palette_rows(
-            std::slice::from_ref(&dir),
+            &local(std::slice::from_ref(&dir)),
             &[],
             &[],
             DISTINCTIVE,
@@ -2555,7 +2576,7 @@ mod tests {
         // Assertion 2: with the store holding exactly the seeded directory, the
         // query yields exactly its row.
         let rows = palette_rows(
-            std::slice::from_ref(&dir),
+            &local(std::slice::from_ref(&dir)),
             &[],
             &[],
             SMOKE_RECENT_QUERY,

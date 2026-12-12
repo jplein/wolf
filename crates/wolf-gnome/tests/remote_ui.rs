@@ -11,8 +11,8 @@
 
 use std::path::{Path, PathBuf};
 
-use wolf_core::RecentFolder;
-use wolf_gnome::palette::{open_recent_folders, recent_action, recent_key, PaletteAction};
+use wolf_core::{PaletteRowKind, RecentFolder};
+use wolf_gnome::palette::{open_recent_folders, palette_action_for, palette_rows, PaletteAction};
 use wolf_gnome::remote_ui::{
     machines_not_reached, remote_folder, remote_folder_not_opened, typed_path, RemoteFolder,
     TYPED_PATH_REFUSED,
@@ -178,38 +178,58 @@ fn open_recent_offers_every_machines_folders_but_the_tabs_own() {
 /// RG4.
 #[test]
 fn a_remote_recent_row_opens_its_folder_on_its_machine() {
-    let local = folder(None, "/w/a");
     let devbox = folder(Some("devbox"), "/w/a");
+    let zeta = folder(Some("zeta"), "/w/a");
+    let folders = [folder(None, "/w/a"), devbox.clone(), zeta.clone()];
+    let rows: Vec<_> = palette_rows(&folders, &[], &[], "", usize::MAX)
+        .into_iter()
+        .filter(|row| row.kind == PaletteRowKind::OpenRecent)
+        .collect();
+    let labels: Vec<&str> = rows.iter().map(|row| row.display.as_str()).collect();
     assert_eq!(
-        (recent_key(&local), recent_key(&devbox)),
-        (PathBuf::from("/w/a"), PathBuf::from("devbox:/w/a")),
-        "a row's path must be the folder's path on this machine and `<machine>:<path>` on \
-         another, as (this machine's, devbox's); /w/a for devbox's means two machines' rows \
-         read alike"
+        labels,
+        [
+            "Open Recent Folder: /w/a",
+            "Open Recent Folder: devbox:/w/a",
+            "Open Recent Folder: zeta:/w/a",
+        ],
+        "a row must show the folder's path on this machine and `<machine>:<path>` on another; \
+         /w/a for devbox's means two machines' rows read alike"
     );
-    let folders = [local, devbox.clone(), folder(Some("zeta"), "/w/a")];
-    let rows = [
-        (
-            PaletteAction::OpenRecentFolder(PathBuf::from("devbox:/w/a")),
+    let actions: Vec<PaletteAction> = rows
+        .iter()
+        .map(|row| {
+            palette_action_for(
+                row.kind,
+                row.command,
+                row.window_index,
+                row.path.as_deref(),
+                row.machine.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            PaletteAction::OpenRecentFolder(PathBuf::from("/w/a")),
             PaletteAction::OpenRemoteRecent(devbox),
+            PaletteAction::OpenRemoteRecent(zeta),
+        ],
+        "this machine's /w/a must open as Open Folder and each other machine's as Open Remote \
+         Folder of its own folder. OpenRecentFolder(\"/w/a\") for devbox's opens a folder of \
+         this machine; OpenRemoteRecent of this machine's opens it over ssh; zeta's as \
+         devbox's opens the wrong machine"
+    );
+    assert_eq!(
+        palette_action_for(
+            PaletteRowKind::SwitchWindow,
+            None,
+            Some(3),
+            None,
+            Some("devbox")
         ),
-        (
-            PaletteAction::OpenRecentFolder(PathBuf::from("/w/a")),
-            PaletteAction::OpenRecentFolder(PathBuf::from("/w/a")),
-        ),
-        (
-            PaletteAction::SwitchWindow(3),
-            PaletteAction::SwitchWindow(3),
-        ),
-    ];
-    for (action, want) in rows {
-        assert_eq!(
-            recent_action(action.clone(), &folders),
-            want,
-            "{action:?} must become {want:?}. OpenRecentFolder(\"devbox:/w/a\") left as it is \
-             opens a folder of this machine by that name; OpenRemoteRecent of this machine's \
-             /w/a opens it over ssh; another action changed means a row that is no recent \
-             folder was rewritten"
-        );
-    }
+        PaletteAction::SwitchWindow(3),
+        "a Switch to Window row must raise its window whatever machine it is handed; another \
+         action means a row that is no recent folder was rewritten"
+    );
 }

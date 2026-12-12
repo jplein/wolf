@@ -62,7 +62,7 @@ impl FfiCommand {
 }
 
 impl FfiCommandPalette {
-    /// The palette of a gone core: no recent directories and a disabled MRU.
+    /// The palette of a gone core: no recent folders and a disabled MRU.
     pub(crate) fn empty() -> Self {
         Self {
             recent_dirs: Vec::new(),
@@ -86,7 +86,7 @@ impl FfiCommandPalette {
     /// Clones the appended window list out of the `RefCell` before delegating to
     /// [`wolf_core::rank_palette`] (so the borrow is not held across the call),
     /// which assembles the static registry commands (minus CommandPalette) + the
-    /// windows + the recent dirs and ranks them MRU-first.
+    /// windows + the recent folders and ranks them MRU-first.
     #[must_use]
     pub fn ranked(&self, query: String, max: usize) -> Vec<FfiCommandRow> {
         guarded(None, Vec::new(), || {
@@ -132,10 +132,18 @@ impl FfiCommandRow {
         guarded(None, 0, || self.window_index)
     }
 
-    /// For an OPEN_RECENT row: the recent-folder path; `""` otherwise.
+    /// For an OPEN_RECENT row: the folder's path on its machine; `""` otherwise.
     #[must_use]
     pub fn path(&self) -> String {
         guarded(None, String::new(), || self.path.clone())
+    }
+
+    /// For an OPEN_RECENT row: the folder's machine, by the name given to `ssh`; `""` for
+    /// one of this machine and for every other row. A front-end opens a row with a machine
+    /// as Open Remote Folder, never as Open Folder on its path.
+    #[must_use]
+    pub fn machine(&self) -> String {
+        guarded(None, String::new(), || self.machine.clone())
     }
 
     /// The opaque MRU key handed back to [`FfiCommandPalette::record`] on
@@ -148,7 +156,7 @@ impl FfiCommandRow {
     /// Projects a [`wolf_core::PaletteRow`] into the bridge-friendly flat row,
     /// packing the discriminants from the [`palette_row_kind`] / [`command_kind`]
     /// modules (the latter reused via [`FfiCommand::from_command`] for a single
-    /// source of truth). Dynamic rows carry `command_kind == 0` and a `""` path.
+    /// source of truth). A row carries 0 / `""` in the fields its kind does not use.
     fn from_row(row: PaletteRow) -> Self {
         let row_kind = match row.kind {
             PaletteRowKind::Static => palette_row_kind::STATIC_COMMAND,
@@ -168,6 +176,7 @@ impl FfiCommandRow {
             command_kind,
             window_index: row.window_index.unwrap_or(0),
             path,
+            machine: row.machine.unwrap_or_default(),
             mru_key: row.mru_key,
         }
     }

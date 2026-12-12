@@ -1026,6 +1026,7 @@ uint8_t __swift_bridge__$FfiCommandRow$row_kind(void* self);
 uint8_t __swift_bridge__$FfiCommandRow$command_kind(void* self);
 uint16_t __swift_bridge__$FfiCommandRow$window_index(void* self);
 void* __swift_bridge__$FfiCommandRow$path(void* self);
+void* __swift_bridge__$FfiCommandRow$machine(void* self);
 void* __swift_bridge__$FfiCommandRow$mru_key(void* self);
 void* __swift_bridge__$FfiBufferPicker$ranked(void* self, void* query, uintptr_t max);
 int64_t __swift_bridge__$FfiBufferRow$bufnr(void* self);

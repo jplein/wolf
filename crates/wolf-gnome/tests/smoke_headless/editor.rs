@@ -4041,7 +4041,11 @@ fn picker_top(names: &[&str], cwd: &Path, query: &str) -> Option<String> {
 
 /// The top row the palette gives `query` with `project` as its one recent folder.
 fn palette_top(project: &Path, query: &str) -> Option<wolf_core::Command> {
-    wolf_core::rank_palette(&[project.to_path_buf()], &[], &[], query, 3)
+    let folder = wolf_core::RecentFolder {
+        machine: None,
+        path: project.to_string_lossy().into_owned(),
+    };
+    wolf_core::rank_palette(&[folder], &[], &[], query, 3)
         .first()
         .and_then(|row| row.command)
 }

@@ -936,8 +936,12 @@ fn the_open_folder_queries_select_exactly_their_folder_row() {
             registry.iter().map(|row| &row.display).collect::<Vec<_>>()
         );
         let dir = PathBuf::from(format!("/proj/{query}"));
+        let folder = wolf_core::RecentFolder {
+            machine: None,
+            path: dir.to_string_lossy().into_owned(),
+        };
         let rows = wolf_gnome::palette::palette_rows(
-            std::slice::from_ref(&dir),
+            std::slice::from_ref(&folder),
             windows,
             &[],
             query,

@@ -340,7 +340,11 @@ fn close_button_x() -> i64 {
 /// Premise: [`CT_QUERY`] ranks Close Tab first in the palette, whose other rows here are the
 /// registry's commands and an Open Recent row for `project`.
 fn assert_close_tab_query_selects_close_tab(smoke: &str, project: &str) {
-    let rows = wolf_core::rank_palette(&[PathBuf::from(project)], &[], &[], CT_QUERY, 3);
+    let folder = wolf_core::RecentFolder {
+        machine: None,
+        path: project.to_owned(),
+    };
+    let rows = wolf_core::rank_palette(&[folder], &[], &[], CT_QUERY, 3);
     let first = rows.first().map(|row| (row.kind, row.command));
     assert_eq!(
         first,

@@ -598,7 +598,13 @@ fn the_session_commands_have_palette_rows() {
              under another id"
         );
         assert_eq!(
-            palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref()),
+            palette_action_for(
+                row.kind,
+                row.command,
+                row.window_index,
+                row.path.as_deref(),
+                row.machine.as_deref()
+            ),
             PaletteAction::Dispatch(command),
             "activating {command:?}'s palette row must dispatch it; Unsupported means the row \
              does nothing"

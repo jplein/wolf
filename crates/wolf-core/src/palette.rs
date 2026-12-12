@@ -1,7 +1,7 @@
 //! Pure candidate assembly + ranking for the command palette.
 //!
-//! This module is deliberately IO-free: given the recent directories, the OTHER
-//! open windows, the command MRU, and the user's query, it assembles the palette
+//! This module is deliberately IO-free: given every machine's recent folders, the
+//! OTHER open windows, the command MRU, and the user's query, it assembles the palette
 //! candidate rows and ranks them best-first. That purity is what lets it be
 //! unit-tested headlessly (no filesystem, no Neovim, no GUI), exactly like
 //! [`crate::rank`], whose [`rank_matches`](crate::rank::rank_matches) it REUSES
@@ -14,7 +14,9 @@
 //!    a [`PaletteRowKind::Static`] row (the palette cannot dispatch itself).
 //! 2. Each [`PaletteWindow`] becomes a [`PaletteRowKind::SwitchWindow`] row
 //!    (labeled by its cwd, or `"Untitled"` when empty).
-//! 3. Each recent directory becomes a [`PaletteRowKind::OpenRecent`] row.
+//! 3. Each [`RecentFolder`] becomes a [`PaletteRowKind::OpenRecent`] row carrying
+//!    its machine, labeled by its path, or by `<machine>:<path>` for a folder of
+//!    another machine.
 //!
 //! Each candidate's MRU rank is the index of its `mru_key` in
 //! `command_mru_recent` (or `None`). The candidates are projected into a parallel
@@ -28,6 +30,7 @@ use std::path::PathBuf;
 use crate::command::{Command, COMMAND_SPECS};
 use crate::files::FileEntry;
 use crate::rank::rank_matches;
+use crate::recent_dirs::RecentFolder;
 
 /// The kind of a [`PaletteRow`] — which of the three palette actions it performs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +39,8 @@ pub enum PaletteRowKind {
     Static,
     /// A "switch to window" row (raises the window at `window_index`).
     SwitchWindow,
-    /// An "open recent folder" row (runs Open Folder on the recent dir at `path`).
+    /// An "open recent folder" row: Open Folder on the folder at `path`, or Open
+    /// Remote Folder on it when the row names a `machine`.
     OpenRecent,
 }
 
@@ -54,12 +58,15 @@ pub struct PaletteWindow {
 ///
 /// Carries the display label, the opaque MRU `mru_key`, the row `kind`, and the
 /// kind-specific payload (`command` for a static row, `window_index` for a
-/// switch-window row, `path` for an open-recent row).
+/// switch-window row, `path` and `machine` for an open-recent row).
 #[derive(Debug, Clone)]
 pub struct PaletteRow {
     /// The label shown in the palette (and the string ranked against the query).
     pub display: String,
-    /// The opaque key recorded in the command MRU on activation.
+    /// The opaque key recorded in the command MRU on activation. An open-recent row's
+    /// is `open_recent:` before the folder its label names, `<machine>:<path>` for one
+    /// of another machine, which no folder of this machine takes, its paths being
+    /// absolute.
     pub mru_key: String,
     /// Which of the three palette actions this row performs.
     pub kind: PaletteRowKind,
@@ -68,8 +75,12 @@ pub struct PaletteRow {
     /// The raise-target window index (only for a [`PaletteRowKind::SwitchWindow`]
     /// row).
     pub window_index: Option<u16>,
-    /// The recent-folder path (only for a [`PaletteRowKind::OpenRecent`] row).
+    /// The recent folder's path on its machine (only for a
+    /// [`PaletteRowKind::OpenRecent`] row).
     pub path: Option<PathBuf>,
+    /// The recent folder's machine, by the name given to `ssh`, or `None` for this
+    /// machine's (only for a [`PaletteRowKind::OpenRecent`] row).
+    pub machine: Option<String>,
 }
 
 /// Assembles the palette candidate rows and ranks them best-first for `query`.
@@ -80,7 +91,7 @@ pub struct PaletteRow {
 /// the result is truncated to at most `max` rows.
 #[must_use]
 pub fn rank_palette(
-    recent_dirs: &[PathBuf],
+    recent_dirs: &[RecentFolder],
     windows: &[PaletteWindow],
     command_mru_recent: &[String],
     query: &str,
@@ -99,6 +110,7 @@ pub fn rank_palette(
             command: Some(spec.command),
             window_index: None,
             path: None,
+            machine: None,
         });
     }
 
@@ -116,19 +128,24 @@ pub fn rank_palette(
             command: None,
             window_index: Some(window.index),
             path: None,
+            machine: None,
         });
     }
 
-    // (3) One "Open Recent Folder" row per recent dir.
-    for dir in recent_dirs {
-        let path_str = dir.to_string_lossy();
+    // (3) One "Open Recent Folder" row per recent folder.
+    for folder in recent_dirs {
+        let located = match &folder.machine {
+            Some(machine) => format!("{machine}:{}", folder.path),
+            None => folder.path.clone(),
+        };
         rows.push(PaletteRow {
-            display: format!("Open Recent Folder: {path_str}"),
-            mru_key: format!("open_recent:{path_str}"),
+            display: format!("Open Recent Folder: {located}"),
+            mru_key: format!("open_recent:{located}"),
             kind: PaletteRowKind::OpenRecent,
             command: None,
             window_index: None,
-            path: Some(dir.clone()),
+            path: Some(PathBuf::from(&folder.path)),
+            machine: folder.machine.clone(),
         });
     }
 

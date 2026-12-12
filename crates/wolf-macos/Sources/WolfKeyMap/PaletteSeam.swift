@@ -13,7 +13,7 @@ public enum PaletteSeam {
     case staticCommand = 0
     /// A "Switch to Window" row (raises the window at its window index).
     case switchWindow = 1
-    /// An "Open Recent Folder" row (runs Open Folder on the recent dir at its path).
+    /// An "Open Recent Folder" row (opens its folder as `recentOpen(machine:path:)` gives).
     case openRecent = 2
 
     public static let bridgeTable = "palette_row_kind"
@@ -24,6 +24,22 @@ public enum PaletteSeam {
       guard let kind = Self.decoding(ffi) else { return nil }
       self = kind
     }
+  }
+
+  /// What choosing a recent folder runs, from the palette or File > Open Recent.
+  public enum RecentOpen: Equatable {
+    /// Open Folder on `path`, a folder of this machine.
+    case folder(path: String)
+    /// Open Remote Folder on `path` on `machine`, by the name given to `ssh`.
+    case remoteFolder(machine: String, path: String)
+  }
+
+  /// The open that choosing the recent folder at `path` on `machine` runs: Open Folder for this
+  /// machine's, `machine` `""`, else Open Remote Folder on that machine
+  /// (`specs/application-state.md#6-opening-a-folder`). wolf-gnome's
+  /// `palette::palette_action_for` keeps the same rule for its Open Recent rows.
+  public static func recentOpen(machine: String, path: String) -> RecentOpen {
+    machine.isEmpty ? .folder(path: path) : .remoteFolder(machine: machine, path: path)
   }
 
   /// Returns `true` iff the keypress is the palette trigger chord **Command+P**.

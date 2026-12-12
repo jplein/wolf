@@ -50,4 +50,22 @@ final class PaletteSeamTests: XCTestCase {
       XCTAssertEqual(got, c.expected, "case: \(c.desc)")
     }
   }
+
+  // MARK: - recentOpen
+
+  /// A recent folder of this machine is Open Folder on its path, and one of another machine,
+  /// which the palette's Open Recent rows and File > Open Recent name alike, is Open Remote
+  /// Folder on that machine, never Open Folder on its path here.
+  func testRecentOpenTable() {
+    let cases: [(machine: String, path: String, expected: PaletteSeam.RecentOpen)] = [
+      ("", "/w/a", .folder(path: "/w/a")),
+      ("devbox", "/w/a", .remoteFolder(machine: "devbox", path: "/w/a")),
+    ]
+    for c in cases {
+      XCTAssertEqual(
+        PaletteSeam.recentOpen(machine: c.machine, path: c.path), c.expected,
+        "the recent folder \(c.path) on machine \"\(c.machine)\" must open as \(c.expected): "
+          + "Open Folder for this machine's, \"\", and Open Remote Folder for another's")
+    }
+  }
 }

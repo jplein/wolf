@@ -668,7 +668,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
 
   /// Opens the command-palette overlay (the `Command Palette…` command / ⌘P),
   /// seeded with the OTHER open windows (from the coordinator, excluding this
-  /// window) plus this window's recent dirs + command MRU (assembled core-side).
+  /// window) plus every machine's recent folders + the command MRU (assembled in Rust).
   func openCommandPalette() {
     let others = coordinator?.otherWindows(excluding: self) ?? []
     palette?.open(otherWindows: others)
@@ -710,8 +710,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// - `.staticCommand`: decode the FFI `command_kind` and funnel through
   ///   `CommandDispatcher` (the SAME funnel every other command uses).
   /// - `.switchWindow`: raise the window at `windowIndex` (a no-op if it closed).
-  /// - `.openRecent`: Open Folder on that folder from this view
-  ///   (`AppDelegate.openFolder(_:from:)`), as File > Open Recent does.
+  /// - `.openRecent`: Open Folder, or Open Remote Folder for another machine's folder, from this
+  ///   view, by `PaletteSeam.recentOpen(machine:path:)`, as File > Open Recent does.
   private func activatePaletteRow(_ row: CommandPaletteRow) {
     switch row.kind {
     case .staticCommand:
@@ -722,7 +722,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     case .switchWindow:
       coordinator?.raiseWindow(tabId: Int(row.windowIndex))
     case .openRecent:
-      coordinator?.openFolder(row.path, from: self)
+      switch PaletteSeam.recentOpen(machine: row.machine, path: row.path) {
+      case .folder(let path):
+        coordinator?.openFolder(path, from: self)
+      case .remoteFolder(let machine, let path):
+        coordinator?.openRemoteFolder(machine: machine, path: path, from: self)
+      }
     }
   }
 

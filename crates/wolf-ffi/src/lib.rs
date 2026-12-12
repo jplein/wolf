@@ -479,8 +479,8 @@ mod ffi {
         // Opens `path` at `line` (1-based) and `col` (0-based byte offset) via `InputEvent::OpenAt`;
         // the input pump records the MRU. A no-op when the core is gone.
         fn open_at(&self, path: String, line: u64, col: u64);
-        // A fresh palette session seeded with recent dirs + the command MRU; the front-end adds each
-        // other window via `add_window`, then calls `ranked`. Empty-backed when the core is gone.
+        // A fresh palette session over every machine's recent folders and the command MRU; the front-end
+        // adds each other window via `add_window`, then calls `ranked`. Empty-backed once the core is gone.
         fn command_palette(&self) -> FfiCommandPalette;
         // The absolute path of the buffer currently being edited (canonicalized
         // by core), or the empty string for an unnamed buffer / shut-down core.
@@ -1369,7 +1369,7 @@ mod ffi {
         // target, `cwd` its working directory ("" for an empty-state window, shown as "Untitled").
         fn add_window(&self, index: u16, cwd: String);
         // The top `max` rows for `query`: static commands (minus CommandPalette), added windows and
-        // recent dirs, ranked MRU-first via `wolf_core::rank_palette`.
+        // recent folders, ranked MRU-first via `wolf_core::rank_palette`.
         fn ranked(&self, query: String, max: usize) -> Vec<FfiCommandRow>;
         // Records `key` (a row's `mru_key`) into the global command MRU on
         // activation, so it floats to the top of a later `ranked("")`.
@@ -1389,8 +1389,11 @@ mod ffi {
         fn command_kind(&self) -> u8;
         // For a SWITCH_WINDOW row: the raise-target window index; 0 otherwise.
         fn window_index(&self) -> u16;
-        // For an OPEN_RECENT row: the recent-folder path; `""` otherwise.
+        // For an OPEN_RECENT row: the folder's path on its machine; `""` otherwise.
         fn path(&self) -> String;
+        // For an OPEN_RECENT row: the folder's machine, by the name given to `ssh`; `""` for one of
+        // this machine and for every other row.
+        fn machine(&self) -> String;
         // The opaque MRU key handed back to `record` on activation.
         fn mru_key(&self) -> String;
     }
@@ -3450,17 +3453,17 @@ fn discriminant_constants(table: &str) -> &'static [(&'static str, u32)] {
 
 /// A command-palette session (opaque to Swift).
 ///
-/// Assembled at [`WolfCoreHandle::command_palette`] from the core's recent dirs +
-/// global command MRU; the front-end appends each OTHER open window via
+/// Assembled at [`WolfCoreHandle::command_palette`] from every machine's recent
+/// folders + the global command MRU; the front-end appends each OTHER open window via
 /// [`add_window`](Self::add_window) and filters per keystroke via
 /// [`ranked`](Self::ranked). Like [`WolfCoreHandle`] this is a MAIN-THREAD-ONLY
 /// handle: the `RefCell<Vec<PaletteWindow>>` gives interior mutability for
 /// `add_window` behind the bridge's `&self`, and is only ever touched on the
 /// AppKit main thread.
 pub struct FfiCommandPalette {
-    /// The core's recent directories at construction (the "Open Recent Folder"
-    /// candidate source).
-    recent_dirs: Vec<PathBuf>,
+    /// Every machine's recent folders at construction, as [`wolf_ffi_recent_folders`]
+    /// lists them (the "Open Recent Folder" candidate source).
+    recent_dirs: Vec<RecentFolder>,
     /// The OTHER open windows the front-end has appended (the "Switch to Window"
     /// candidate source).
     windows: RefCell<Vec<PaletteWindow>>,
@@ -3474,14 +3477,15 @@ pub struct FfiCommandPalette {
 ///
 /// A projection of [`wolf_core::PaletteRow`]: the kind-specific payload is
 /// flattened into scalar/String accessors (`command_kind` for a static row,
-/// `window_index` for a switch-window row, `path` for an open-recent row; the
-/// unused fields are 0 / `""`).
+/// `window_index` for a switch-window row, `path` and `machine` for an open-recent
+/// row; the unused fields are 0 / `""`).
 pub struct FfiCommandRow {
     display: String,
     row_kind: u8,
     command_kind: u8,
     window_index: u16,
     path: String,
+    machine: String,
     mru_key: String,
 }
 

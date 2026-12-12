@@ -1833,17 +1833,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   }
 
   /// The dynamic Open Recent item action: Open Folder (`openFolder(_:from:)`), or Open Remote
-  /// Folder for another machine's, on the recent folder at the item's `tag` (an index into the
-  /// `recentFolders` snapshot captured in `menuNeedsUpdate`), from the key window's view.
-  /// Out-of-range tags are ignored.
+  /// Folder for another machine's, by `PaletteSeam.recentOpen(machine:path:)`, on the recent
+  /// folder at the item's `tag` (an index into the `recentFolders` snapshot captured in
+  /// `menuNeedsUpdate`), from the key window's view. Out-of-range tags are ignored.
   @objc func openRecentMenuItem(_ sender: NSMenuItem) {
     guard sender.tag >= 0, sender.tag < recentFolders.count else { return }
     let folder = recentFolders[sender.tag]
     let key = controllers.first { $0.owns(effectiveKeyWindow) }
-    if folder.machine.isEmpty {
-      openFolder(folder.path, from: key)
-    } else {
-      openRemoteFolder(machine: folder.machine, path: folder.path, from: key)
+    switch PaletteSeam.recentOpen(machine: folder.machine, path: folder.path) {
+    case .folder(let path):
+      openFolder(path, from: key)
+    case .remoteFolder(let machine, let path):
+      openRemoteFolder(machine: machine, path: path, from: key)
     }
   }
 

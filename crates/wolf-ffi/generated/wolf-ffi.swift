@@ -4683,6 +4683,10 @@ extension FfiCommandRowRef {
         RustString(ptr: __swift_bridge__$FfiCommandRow$path(ptr))
     }
 
+    public func machine() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiCommandRow$machine(ptr))
+    }
+
     public func mru_key() -> RustString {
         RustString(ptr: __swift_bridge__$FfiCommandRow$mru_key(ptr))
     }

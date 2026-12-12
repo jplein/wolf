@@ -979,14 +979,15 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Builds a fresh command-palette session seeded with the core's recent
-    /// directories + the global command MRU.
+    /// Builds a fresh command-palette session seeded with every machine's recent
+    /// folders, as [`wolf_ffi_recent_folders`](crate::wolf_ffi_recent_folders) lists them
+    /// for File > Open Recent, + the global command MRU.
     ///
     /// The front-end feeds each OTHER open window via
     /// [`FfiCommandPalette::add_window`], then filters per keystroke via
     /// [`FfiCommandPalette::ranked`]. Infallible across the bridge: when the core
     /// has already been shut down it returns an empty-backed session (no recent
-    /// dirs and a disabled MRU), mirroring
+    /// folders and a disabled MRU), mirroring
     /// [`start_file_search`](WolfCoreHandle::start_file_search)'s empty-frame
     /// fallback.
     #[must_use]
@@ -995,7 +996,7 @@ impl WolfCoreHandle {
             let borrow = self.core.borrow();
             let (recent_dirs, command_mru) = borrow.as_ref().map_or_else(
                 || (Vec::new(), CommandMru::disabled()),
-                |core| (core.recent_dirs(), core.command_mru()),
+                |core| (crate::shared_recent_dirs().folders(), core.command_mru()),
             );
             FfiCommandPalette {
                 recent_dirs,
@@ -1049,9 +1050,6 @@ impl WolfCoreHandle {
     /// [`WolfCore::recent_dirs`], each `PathBuf` mapped via
     /// `to_string_lossy().into_owned()`; an empty `Vec` once the core has been shut
     /// down.
-    ///
-    /// Read lazily at Open-Recent-menu open time by the macOS shell to build the
-    /// File > Open Recent submenu.
     #[must_use]
     pub fn recent_dirs(&self) -> Vec<String> {
         guarded(Some(self), Vec::new(), || {

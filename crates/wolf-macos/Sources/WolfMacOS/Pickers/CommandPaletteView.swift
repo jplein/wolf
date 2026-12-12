@@ -17,8 +17,10 @@ struct CommandPaletteRow {
   let commandKind: UInt8
   /// For a `.switchWindow` row: the raise-target window index; 0 otherwise.
   let windowIndex: UInt16
-  /// For an `.openRecent` row: the recent-folder path; `""` otherwise.
+  /// For an `.openRecent` row: the folder's path on its machine; `""` otherwise.
   let path: String
+  /// For an `.openRecent` row: the folder's machine, `""` for this one; `""` otherwise.
+  let machine: String
   /// The opaque MRU key recorded on activation.
   let mruKey: String
 }
@@ -75,8 +77,8 @@ final class CommandPaletteView: NSView {
     fatalError("CommandPaletteView is not constructed from a nib")
   }
 
-  /// Opens the palette: creates a fresh session seeded with the core's recent
-  /// dirs + command MRU, feeds each OTHER window, then opens the list, whose
+  /// Opens the palette: creates a fresh session seeded with every machine's recent
+  /// folders + command MRU, feeds each OTHER window, then opens the list, whose
   /// initial `refresh()` shows the empty-query MRU-first seed immediately.
   /// Idempotent.
   ///
@@ -114,6 +116,7 @@ final class CommandPaletteView: NSView {
           commandKind: row.command_kind(),
           windowIndex: row.window_index(),
           path: row.path().toString(),
+          machine: row.machine().toString(),
           mruKey: row.mru_key().toString()))
     }
     return rows

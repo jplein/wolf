@@ -1953,7 +1953,7 @@ impl AppShell {
         match action {
             PaletteAction::Dispatch(command) => self.dispatch_command(command),
             PaletteAction::OpenRecentFolder(path) => self.open_folder(path),
-            // `recent_action` makes this variant only of a folder with a machine.
+            // `palette::palette_action_for` makes this variant only of a row with a machine.
             PaletteAction::OpenRemoteRecent(recent) => self.open_remote_folder(RemoteFolder {
                 machine: recent.machine.unwrap_or_default(),
                 path: recent.path,

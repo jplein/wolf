@@ -245,7 +245,8 @@ pub(crate) mod palette_row_kind {
         STATIC_COMMAND = 0,
         /// A "Switch to Window" row (raises the window at `window_index`).
         SWITCH_WINDOW = 1,
-        /// An "Open Recent Folder" row (runs Open Folder on the recent dir at `path`).
+        /// An "Open Recent Folder" row: Open Folder on the folder at `path`, or Open Remote
+        /// Folder on it when `machine` is not `""`.
         OPEN_RECENT = 2,
     }
 }

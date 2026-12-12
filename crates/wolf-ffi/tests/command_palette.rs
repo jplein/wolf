@@ -16,7 +16,10 @@
 //!   * `FfiCommandPalette::ranked(&self, query: String, max: usize) -> Vec<FfiCommandRow>`
 //!   * `FfiCommandRow`: `display() -> String`, `row_kind() -> u8`,
 //!     `command_kind() -> u8`, `window_index() -> u16`, `path() -> String`,
-//!     `mru_key() -> String`
+//!     `machine() -> String`, `mru_key() -> String`
+//!
+//! Another machine's folder is recorded straight into the folder MRU through
+//! `wolf_core::RecentDirs::record_remote`, since a handle on another machine needs `ssh`.
 //!
 //! ## SINGLE #[test]
 //!
@@ -53,6 +56,11 @@ const ROW_KIND_STATIC: u8 = 0;
 const ROW_KIND_SWITCH_WINDOW: u8 = 1;
 /// `FfiCommandRow::row_kind()` for an "Open Recent Folder" row.
 const ROW_KIND_OPEN_RECENT: u8 = 2;
+
+/// The machine of the recorded folder of another machine, by the name given to `ssh`.
+const REMOTE_MACHINE: &str = "devbox";
+/// That folder's path on [`REMOTE_MACHINE`], which no check reads on this machine.
+const REMOTE_PATH: &str = "/w/remote";
 
 /// The registry `id` of the palette's own invoking command, which must not appear as a row.
 const COMMAND_PALETTE_ID: &str = "command_palette";
@@ -198,6 +206,49 @@ fn command_palette_ranks_static_dynamic_and_mru_rows() {
         open_recent.display().starts_with("Open Recent Folder: "),
         "open-recent display should be labeled, got {:?}",
         open_recent.display()
+    );
+    assert_eq!(
+        open_recent.machine(),
+        "",
+        "a folder of this machine's OPEN_RECENT row names no machine"
+    );
+
+    // --- 4b. Another machine's folder: an OPEN_RECENT row naming its machine, the rows in
+    // File > Open Recent's order.
+    wolf_core::RecentDirs::open(state_dir.path()).record_remote(REMOTE_MACHINE, REMOTE_PATH);
+    let menu: Vec<(String, String)> = wolf_ffi::wolf_ffi_recent_folders()
+        .iter()
+        .map(|folder| (folder.machine(), folder.path()))
+        .collect();
+    assert_eq!(
+        menu.first(),
+        Some(&(REMOTE_MACHINE.to_string(), REMOTE_PATH.to_string())),
+        "File > Open Recent must list the folder just recorded on {REMOTE_MACHINE} first, as \
+         (machine, path); it lists {menu:?}"
+    );
+    let rows_remote = handle.command_palette().ranked(String::new(), RANKED_MAX);
+    let recent: Vec<(String, String)> = rows_remote
+        .iter()
+        .filter(|r| r.row_kind() == ROW_KIND_OPEN_RECENT)
+        .map(|r| (r.machine(), r.path()))
+        .collect();
+    assert_eq!(
+        recent, menu,
+        "the palette's OPEN_RECENT rows, as (machine, path), must be File > Open Recent's \
+         folders in its order. Only this machine's means the palette reads this machine's \
+         folders alone; a machine of \"\" on the remote row that the row lost it"
+    );
+    let remote = rows_remote
+        .iter()
+        .find(|r| r.row_kind() == ROW_KIND_OPEN_RECENT && r.machine() == REMOTE_MACHINE)
+        .expect("an OPEN_RECENT row naming the remote machine must be present");
+    assert_eq!(
+        (remote.display(), remote.mru_key()),
+        (
+            format!("Open Recent Folder: {REMOTE_MACHINE}:{REMOTE_PATH}"),
+            format!("open_recent:{REMOTE_MACHINE}:{REMOTE_PATH}")
+        ),
+        "the remote row must read and record <machine>:<path>, as (display, mru_key)"
     );
 
     // --- 5. MRU round-trip: the MRU starts empty here, so one recorded key ranks first.

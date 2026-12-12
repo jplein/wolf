@@ -15,17 +15,21 @@
 //!
 //! - `pub struct PaletteRow { pub display: String, pub mru_key: String,
 //!   pub kind: PaletteRowKind, pub command: Option<Command>,
-//!   pub window_index: Option<u16>, pub path: Option<PathBuf> }`
+//!   pub window_index: Option<u16>, pub path: Option<PathBuf>,
+//!   pub machine: Option<String> }`
 //!   (derives `Debug` for the panic messages here)
 //! - `pub enum PaletteRowKind { Static, SwitchWindow, OpenRecent }`
 //!   (derives `Debug, PartialEq, Eq`)
 //! - `pub struct PaletteWindow { pub index: u16, pub cwd: String }`
-//! - `pub fn rank_palette(recent_dirs: &[PathBuf], windows: &[PaletteWindow],
+//! - `pub fn rank_palette(recent_dirs: &[RecentFolder], windows: &[PaletteWindow],
 //!   command_mru_recent: &[String], query: &str, max: usize) -> Vec<PaletteRow>`
+//! - `pub struct RecentFolder { pub machine: Option<String>, pub path: String }`
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use wolf_core::{rank_palette, Command, PaletteRow, PaletteRowKind, PaletteWindow, COMMAND_SPECS};
+use wolf_core::{
+    rank_palette, Command, PaletteRow, PaletteRowKind, PaletteWindow, RecentFolder, COMMAND_SPECS,
+};
 
 /// The number of STATIC rows the palette assembles: every `COMMAND_SPECS` row
 /// except `Command::CommandPalette`, which is excluded from its own list.
@@ -55,6 +59,29 @@ fn pos_of_command(rows: &[PaletteRow], cmd: Command) -> Option<usize> {
 /// The first row of the given `kind`, or `None`.
 fn first_of_kind(rows: &[PaletteRow], kind: PaletteRowKind) -> Option<&PaletteRow> {
     rows.iter().find(|r| r.kind == kind)
+}
+
+/// A recent folder at `path` on `machine`, `None` for this machine.
+fn folder(machine: Option<&str>, path: &str) -> RecentFolder {
+    RecentFolder {
+        machine: machine.map(str::to_owned),
+        path: path.to_owned(),
+    }
+}
+
+/// Each `OpenRecent` row of `rows`, in order, as (display, mru_key, path, machine).
+fn open_recent_fields(rows: &[PaletteRow]) -> Vec<(&str, &str, Option<&Path>, Option<&str>)> {
+    rows.iter()
+        .filter(|r| r.kind == PaletteRowKind::OpenRecent)
+        .map(|r| {
+            (
+                r.display.as_str(),
+                r.mru_key.as_str(),
+                r.path.as_deref(),
+                r.machine.as_deref(),
+            )
+        })
+        .collect()
 }
 
 /// (a) `Command::CommandPalette` is EXCLUDED from the assembled candidate list,
@@ -150,7 +177,7 @@ fn switch_window_row_fields_are_correct() {
 /// label/mru_key are built from the recent-dir path.
 #[test]
 fn open_recent_row_fields_are_correct() {
-    let recent = [PathBuf::from("/home/proj")];
+    let recent = [folder(None, "/home/proj")];
 
     let rows = rank_palette(&recent, &[], &[], "", A_LARGE_MAX);
 
@@ -164,6 +191,83 @@ fn open_recent_row_fields_are_correct() {
         "open-recent row has no window index"
     );
     assert_eq!(row.command, None, "open-recent row has no static command");
+    assert_eq!(
+        row.machine, None,
+        "a folder of this machine's row names no machine"
+    );
+}
+
+/// (h) A folder of another machine is an OPEN_RECENT row beside this machine's, in the order
+/// given: it carries its machine and its path there, and its label and mru_key name it
+/// `<machine>:<path>`, so it reads and ranks apart from this machine's folder at that path.
+#[test]
+fn open_recent_rows_carry_another_machines_folder() {
+    let recent = [
+        folder(Some("devbox"), "/w/a"),
+        folder(None, "/w/a"),
+        folder(Some("zeta"), "/srv/x"),
+    ];
+
+    let rows = rank_palette(&recent, &[], &[], "", A_LARGE_MAX);
+
+    assert_eq!(
+        open_recent_fields(&rows),
+        [
+            (
+                "Open Recent Folder: devbox:/w/a",
+                "open_recent:devbox:/w/a",
+                Some(Path::new("/w/a")),
+                Some("devbox"),
+            ),
+            (
+                "Open Recent Folder: /w/a",
+                "open_recent:/w/a",
+                Some(Path::new("/w/a")),
+                None,
+            ),
+            (
+                "Open Recent Folder: zeta:/srv/x",
+                "open_recent:zeta:/srv/x",
+                Some(Path::new("/srv/x")),
+                Some("zeta"),
+            ),
+        ],
+        "the Open Recent rows must be devbox's /w/a, this machine's /w/a and zeta's /srv/x, in \
+         the order given, as (display, mru_key, path, machine). A label without its machine \
+         reads as this machine's folder; a path with the machine in it is no path on that \
+         machine; a None machine makes a front-end open the path on this machine; another \
+         order is not the recency order File > Open Recent lists"
+    );
+}
+
+/// (i) A recorded mru_key floats its own folder's row alone: this machine's `/w/a` recorded,
+/// devbox's `/w/a` keeps its place after every other row.
+#[test]
+fn a_local_folders_mru_key_does_not_rank_another_machines() {
+    let recent = [folder(None, "/w/a"), folder(Some("devbox"), "/w/a")];
+    let mru = ["open_recent:/w/a".to_string()];
+
+    let rows = rank_palette(&recent, &[], &mru, "", A_LARGE_MAX);
+
+    let ends = |row: Option<&PaletteRow>| row.map(|r| (r.kind, r.path.clone(), r.machine.clone()));
+    assert_eq!(
+        (ends(rows.first()), ends(rows.last())),
+        (
+            Some((
+                PaletteRowKind::OpenRecent,
+                Some(PathBuf::from("/w/a")),
+                None
+            )),
+            Some((
+                PaletteRowKind::OpenRecent,
+                Some(PathBuf::from("/w/a")),
+                Some("devbox".to_string())
+            )),
+        ),
+        "with open_recent:/w/a recorded, this machine's /w/a must rank first and devbox's /w/a \
+         last, as (first, last) of (kind, path, machine). devbox's first or second means its \
+         mru_key is this machine's, so recording one folder ranks the other"
+    );
 }
 
 /// (c) A window with an EMPTY cwd is labeled "Untitled" and its mru_key collapses

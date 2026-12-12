@@ -838,8 +838,12 @@ fn the_new_tab_queries_select_exactly_their_rows() {
         let dir = PathBuf::from(format!(
             "/tmp/nix-shell.abcdef/{TEMP_CWD_PREFIX}1-2-0/{query}"
         ));
+        let folder = wolf_core::RecentFolder {
+            machine: None,
+            path: dir.to_string_lossy().into_owned(),
+        };
         let rows = wolf_gnome::palette::palette_rows(
-            std::slice::from_ref(&dir),
+            std::slice::from_ref(&folder),
             std::slice::from_ref(&other),
             &[],
             query,
@@ -862,8 +866,12 @@ fn the_new_tab_queries_select_exactly_their_rows() {
     let dir = PathBuf::from(format!(
         "/tmp/nix-shell.abcdef/{TEMP_CWD_PREFIX}1-2-0/{NT_WINDOW_DIR}"
     ));
+    let folder = wolf_core::RecentFolder {
+        machine: None,
+        path: dir.to_string_lossy().into_owned(),
+    };
     let rows = wolf_gnome::palette::palette_rows(
-        std::slice::from_ref(&dir),
+        std::slice::from_ref(&folder),
         &[],
         &[],
         TWOWIN_NEW_WINDOW_QUERY,
