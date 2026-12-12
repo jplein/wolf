@@ -8,8 +8,8 @@
 //! `null` when unset: [`Frame::x`], [`Frame::y`], [`TabContent::root`] and
 //! [`TabContent::zoomed`]. These are optional when read, an absent one meaning
 //! "nothing to restore", and are not written when `None`: a pane's `cursor`,
-//! `top_line` and `scroll`, a tab's `focused` and `drawer`, and the sidebar's
-//! `mode`, `query` and three toggles. [`Window::minimized`] is written only when
+//! `top_line` and `scroll`, a terminal pane's `number` and `name`, a tab's `focused`,
+//! `drawer` and `terminals`, and the sidebar's `mode`, `query` and three toggles. [`Window::minimized`] is written only when
 //! `true`, and an absent one reads `false`. A window's and a tab's `id` are always
 //! written, and one absent or malformed when read reads as a fresh random ID. A
 //! [`TabReference`]'s `machine` and `session` are always written, and its `sidebar`
@@ -24,7 +24,9 @@
 //! wire format of its own, separate from this model, and [`tab_rebuild_spec`] is its
 //! producer. It keeps `preview` and `terminal` booleans rather than `kind`, because
 //! that is the shape `init.lua` decodes, and marks the focused leaf with
-//! `"focused": true` so the rebuild leaves Neovim on it.
+//! `"focused": true` so the rebuild leaves Neovim on it. A terminal leaf carries its pane's
+//! `number` and `name` when it holds them, for core, which starts its terminal; `init.lua`
+//! ignores them.
 //!
 //! See `specs/application-state.md#2-the-state-model`,
 //! `specs/application-state.md#which-tab-becomes-a-directorys-project-state` and
@@ -250,6 +252,9 @@ pub fn resolved_windows(saved: &SavedWindowState, tabs: &HashMap<SessionId, Tab>
 }
 
 /// One tab of a [`WindowEntry`]: the tab a core posts, or a saved tab no core holds.
+// Boxing `Saved` would change a public variant both front-ends build; a window's few
+// entries make the size moot.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum TabEntry {
     /// The tab the core with this ID posts to the store.
@@ -466,6 +471,10 @@ pub struct TabContent {
     /// The terminal drawer; `None` when there is nothing to restore.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawer: Option<Drawer>,
+    /// The session's count of started terminals and the open drawer's terminal; `None` when
+    /// it has started none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminals: Option<TabTerminals>,
 }
 
 /// A node of a tab's tree, tagged by `"type"`.
@@ -515,10 +524,17 @@ pub enum Pane {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scroll: Option<f64>,
     },
-    /// A terminal pane, which restores as a fresh shell.
+    /// A terminal pane, which restores as a fresh shell with its number and name.
     Terminal {
         /// The directory the shell starts in.
         path: String,
+        /// The terminal's number among those its session started; `None` from a build that
+        /// saved none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u64>,
+        /// The name a person gave the terminal; `None` for its default name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
 }
 
@@ -527,7 +543,9 @@ impl Pane {
     #[must_use]
     pub fn path(&self) -> &str {
         match self {
-            Pane::Edit { path, .. } | Pane::Preview { path, .. } | Pane::Terminal { path } => path,
+            Pane::Edit { path, .. } | Pane::Preview { path, .. } | Pane::Terminal { path, .. } => {
+                path
+            }
         }
     }
 }
@@ -674,6 +692,27 @@ pub struct Drawer {
     pub open: bool,
     /// The fraction of the pane area's height the drawer takes.
     pub share: f64,
+}
+
+/// A terminal's number among those its session started, and the name a person gave it, `None`
+/// for its default name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalLabel {
+    /// The terminal's number, from 1.
+    pub number: u64,
+    /// The name a person gave the terminal; `None` for its default name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// A tab's terminals: its session's count of started terminals and the open drawer's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabTerminals {
+    /// How many terminals the session had started, which a restored session counts on from.
+    pub started: u64,
+    /// The number and name of the terminal an open drawer shows; `None` when it shows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawer: Option<TerminalLabel>,
 }
 
 /// What Open Folder restores for one directory: one window holding one tab.
@@ -893,10 +932,20 @@ fn node_spec(node: &Node, marks: LeafMarks, next: &mut usize) -> serde_json::Val
                     top_line,
                 } => leaf_spec(path, false, false, z, *cursor, *top_line),
                 Pane::Preview { path, .. } => leaf_spec(path, true, false, z, None, None),
-                Pane::Terminal { path } => leaf_spec(path, false, true, z, None, None),
+                Pane::Terminal { path, .. } => leaf_spec(path, false, true, z, None, None),
             };
-            if let (true, Some(map)) = (focused, leaf.as_object_mut()) {
-                map.insert("focused".to_owned(), serde_json::Value::Bool(true));
+            if let Some(map) = leaf.as_object_mut() {
+                if focused {
+                    map.insert("focused".to_owned(), serde_json::Value::Bool(true));
+                }
+                if let Pane::Terminal { number, name, .. } = pane {
+                    if let Some(number) = number {
+                        map.insert("number".to_owned(), serde_json::Value::from(*number));
+                    }
+                    if let Some(name) = name {
+                        map.insert("name".to_owned(), serde_json::Value::from(name.as_str()));
+                    }
+                }
             }
             leaf
         }

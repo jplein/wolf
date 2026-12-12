@@ -182,7 +182,6 @@ pub mod preview_width;
 pub mod ready_seam;
 pub mod refresh_coalescer;
 pub mod refusal;
-pub mod remote_dialogs;
 pub mod remote_ui;
 pub mod render;
 pub mod save_ui;
@@ -207,6 +206,7 @@ pub mod tabs_ui;
 pub mod terminal;
 #[path = "overlays/terminal_picker.rs"]
 pub mod terminal_picker;
+pub mod text_dialogs;
 pub mod title;
 pub mod titlebar_background;
 #[path = "sidebar/tree.rs"]

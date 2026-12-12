@@ -122,6 +122,8 @@ fn edit_pane(path: &str) -> Node {
 fn terminal_pane(path: &str) -> Node {
     Node::Pane(Pane::Terminal {
         path: path.to_owned(),
+        number: None,
+        name: None,
     })
 }
 
@@ -923,7 +925,7 @@ fn a_cold_start_restores_visible_terminals_and_not_hidden_ones() {
 /// Appends the path of each terminal leaf under `node`, in leaf order.
 fn collect_terminal_leaves<'a>(node: &'a Node, out: &mut Vec<&'a str>) {
     match node {
-        Node::Pane(Pane::Terminal { path }) => out.push(path.as_str()),
+        Node::Pane(Pane::Terminal { path, .. }) => out.push(path.as_str()),
         Node::Pane(_) => {}
         Node::Layout(layout) => {
             for child in &layout.children {

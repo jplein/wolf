@@ -211,7 +211,6 @@ use crate::palette::{PaletteAction, PaletteHandle};
 use crate::picker::PickerHandle;
 use crate::preview_ui::{self, EditPress, PreviewPress};
 use crate::refusal;
-use crate::remote_dialogs;
 use crate::remote_ui::{self, RemoteFolder};
 use crate::save_ui::{self, SaveAsPress, SavePress, SaveTarget};
 use crate::search_panel::{self, SearchPanelHandle, ShowDecision};
@@ -223,6 +222,7 @@ use crate::state_seam;
 use crate::tab_core;
 use crate::tab_view::{CoreCell, TabHandle, TabParts, TabsHandle};
 use crate::terminal_picker::{self, TerminalPickersHandle};
+use crate::text_dialogs;
 use crate::title;
 use crate::titlebar_background::{titlebar_background, TitlebarStyle};
 use crate::tree_view::TreeHandle;
@@ -352,7 +352,7 @@ pub struct ShellParts<'a> {
     pub palette: &'a PaletteHandle,
     /// The buffer picker, opened by `win.buffer-picker`.
     pub buffers: &'a BufferPickerHandle,
-    /// The Show Terminal and Kill Terminal pickers.
+    /// The Show, Kill and Rename Terminal pickers.
     pub terminal_pickers: &'a TerminalPickersHandle,
     /// The session picker, opened by `win.sessions`.
     pub session_picker: &'a SessionPickerHandle,
@@ -405,7 +405,7 @@ struct ShellInner {
     palette: PaletteHandle,
     /// The buffer picker opened by `win.buffer-picker`.
     buffers: BufferPickerHandle,
-    /// The Show Terminal and Kill Terminal pickers.
+    /// The Show, Kill and Rename Terminal pickers.
     terminal_pickers: TerminalPickersHandle,
     /// The session picker opened by `win.sessions`.
     session_picker: SessionPickerHandle,
@@ -1454,7 +1454,7 @@ impl AppShell {
     /// says so.
     ///
     /// In a tab of another machine it asks for a typed path instead
-    /// ([`remote_dialogs::ask_path`]), refuses one [`remote_ui::typed_path`] refuses, and never
+    /// ([`text_dialogs::ask_path`]), refuses one [`remote_ui::typed_path`] refuses, and never
     /// forces the write, since no chooser asked whether to replace a file.
     fn open_save_dialog(&self, shape: Option<&SaveShape>) {
         if self.selected_machine().is_some() {
@@ -1518,7 +1518,7 @@ impl AppShell {
         let pinned_core = Rc::downgrade(&self.selected_core());
         let pinned_buf = shape.map_or(0, |s| s.bufnr);
         let pinned_generation = shape.map_or(0, |s| s.generation);
-        remote_dialogs::ask_path(&self.inner.window, SAVE_DIALOG_TITLE, move |typed| {
+        text_dialogs::ask_path(&self.inner.window, SAVE_DIALOG_TITLE, move |typed| {
             let Some(cell) = pinned_core.upgrade() else {
                 return;
             };
@@ -2056,6 +2056,22 @@ impl AppShell {
                     .terminal_pickers
                     .open(terminal_picker::Mode::Kill);
             }
+            UiAction::RenameTerminal => {
+                self.inner.picker.close();
+                self.inner.palette.close();
+                self.inner.buffers.close();
+                self.inner.session_picker.close();
+                match terminal_picker::rename_target(self.inner.tabs.active_terminal()) {
+                    terminal_picker::RenameTarget::Terminal(id) => {
+                        self.inner.terminal_pickers.close();
+                        self.inner.terminal_pickers.rename(id);
+                    }
+                    terminal_picker::RenameTarget::Picker => self
+                        .inner
+                        .terminal_pickers
+                        .open(terminal_picker::Mode::Rename),
+                }
+            }
             UiAction::OpenSessionPicker => self.open_session_picker(),
             UiAction::EndSession => self.end_session(),
             UiAction::ShowSearchPanel => self.show_search_panel(),
@@ -2513,11 +2529,11 @@ impl AppShell {
     /// Opens a native file chooser; on success hands the file to the tabs' drawer opener, or
     /// else asks the selected tab's core to `:e` it. In a tab of another machine, whose files
     /// no chooser of this machine shows, it asks for a typed path instead
-    /// ([`remote_dialogs::ask_path`]), and refuses one [`remote_ui::typed_path`] refuses.
+    /// ([`text_dialogs::ask_path`]), and refuses one [`remote_ui::typed_path`] refuses.
     fn open_file_dialog(&self) {
         if self.selected_machine().is_some() {
             let weak = Rc::downgrade(&self.inner);
-            remote_dialogs::ask_path(&self.inner.window, OPEN_FILE_DIALOG_TITLE, move |typed| {
+            text_dialogs::ask_path(&self.inner.window, OPEN_FILE_DIALOG_TITLE, move |typed| {
                 let Some(shell) = upgrade(&weak) else {
                     return;
                 };
@@ -2580,11 +2596,11 @@ impl AppShell {
         coordinator.open_folder(&app, current, path, Landing::default());
     }
 
-    /// Asks for a folder on another machine ([`remote_dialogs::ask_folder`]) and opens it through
+    /// Asks for a folder on another machine ([`text_dialogs::ask_folder`]) and opens it through
     /// [`AppShell::open_remote_folder`].
     fn open_remote_folder_dialog(&self) {
         let weak = Rc::downgrade(&self.inner);
-        remote_dialogs::ask_folder(&self.inner.window, move |folder| {
+        text_dialogs::ask_folder(&self.inner.window, move |folder| {
             if let Some(shell) = upgrade(&weak) {
                 shell.open_remote_folder(folder);
             }

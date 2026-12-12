@@ -56,6 +56,7 @@ impl FfiCommand {
             Command::OpenRemoteFolder => command_kind::OPEN_REMOTE_FOLDER,
             Command::Sessions => command_kind::SESSIONS,
             Command::EndSession => command_kind::END_SESSION,
+            Command::RenameTerminal => command_kind::RENAME_TERMINAL,
         };
         Self { kind }
     }

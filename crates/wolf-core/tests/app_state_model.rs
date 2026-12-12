@@ -11,6 +11,8 @@
 //!   written back as `null`.
 //! - `frame.x` and `frame.y`, a tab's `root` and its `zoomed` are always written, `null` when
 //!   unset, as the spec writes them.
+//! - A terminal pane's `number` and `name` are written under those keys when set, and neither
+//!   is written when unset, as a pane an older build saved holds them.
 //! - A window's `minimized` is written only when `true`, and reads `false` when absent.
 //! - Every window and tab writes its `id`, and one read with an `id` absent or malformed takes a
 //!   fresh one, so the row still parses.
@@ -26,7 +28,8 @@ use std::collections::HashSet;
 use serde_json::Value;
 use wolf_core::app_state::{
     Cursor, Drawer, Frame, Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, SavedWindow,
-    SavedWindowState, Sidebar, SidebarMode, Tab, TabContent, TabReference, Window, WindowState,
+    SavedWindowState, Sidebar, SidebarMode, Tab, TabContent, TabReference, TabTerminals,
+    TerminalLabel, Window, WindowState,
 };
 use wolf_core::{SessionId, TabId, WindowId};
 
@@ -94,7 +97,8 @@ const TAB_EXAMPLE: &str = r#"{
     "use_regex": false,
     "all_files": false
   },
-  "drawer": { "open": true, "share": 0.33 }
+  "drawer": { "open": true, "share": 0.33 },
+  "terminals": { "started": 1, "drawer": { "number": 1 } }
 }"#;
 
 /// A window state whose tab omits every field that is optional when read: an edit pane with no
@@ -284,6 +288,13 @@ fn the_spec_example_parses_to_its_meaning() {
             drawer: Some(Drawer {
                 open: true,
                 share: 0.33,
+            }),
+            terminals: Some(TabTerminals {
+                started: 1,
+                drawer: Some(TerminalLabel {
+                    number: 1,
+                    name: None,
+                }),
             }),
         },
     };
@@ -516,6 +527,58 @@ fn pane_references_are_an_index_or_drawer() {
     );
 }
 
+/// K2. A terminal pane reads and writes its `number` and `name`; one saved without them, as by a
+/// build that saved none, reads both as `None` and writes neither back.
+#[test]
+fn a_terminal_pane_writes_its_number_and_name() {
+    let named = r#"{"type":"pane","kind":"terminal","path":"/p","number":3,"name":"build"}"#;
+    let node: Node = serde_json::from_str(named)
+        .unwrap_or_else(|err| panic!("a terminal pane with a number and a name must parse: {err}"));
+    assert_eq!(
+        node,
+        Node::Pane(Pane::Terminal {
+            path: "/p".to_owned(),
+            number: Some(3),
+            name: Some("build".to_owned()),
+        }),
+        "a terminal pane must read \"number\": 3 and \"name\": \"build\" as Some of each; a None \
+         means that key is read under another name"
+    );
+    let expected: Value = serde_json::from_str(named).expect("the named pane is JSON");
+    let written = to_value(&node, "a named terminal pane");
+    if let Err(diff) = same_json(&written, &expected, "$") {
+        panic!(
+            "a named terminal pane must write back its number and name under those keys. {diff}\n\
+             Written: {written:#}"
+        );
+    }
+
+    let bare = r#"{"type":"pane","kind":"terminal","path":"/p"}"#;
+    let node: Node = serde_json::from_str(bare).unwrap_or_else(|err| {
+        panic!(
+            "a terminal pane without a number or a name, as an older build saved, must parse: \
+             {err}"
+        )
+    });
+    assert_eq!(
+        node,
+        Node::Pane(Pane::Terminal {
+            path: "/p".to_owned(),
+            number: None,
+            name: None,
+        }),
+        "a terminal pane without number and name must read both as None"
+    );
+    let expected: Value = serde_json::from_str(bare).expect("the bare pane is JSON");
+    let written = to_value(&node, "a terminal pane without a number or a name");
+    if let Err(diff) = same_json(&written, &expected, "$") {
+        panic!(
+            "a terminal pane without a number or a name must write neither back; an extra key \
+             holding null means one is written when None. {diff}\nWritten: {written:#}"
+        );
+    }
+}
+
 /// Whether `value` holds a `directory` key at any depth.
 fn has_directory_key(value: &Value) -> bool {
     match value {
@@ -548,6 +611,7 @@ fn a_project_state_is_a_frame_and_a_tab_without_a_directory() {
                 open: false,
                 share: 0.25,
             }),
+            terminals: None,
         },
     };
 

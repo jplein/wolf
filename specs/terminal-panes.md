@@ -111,6 +111,18 @@ A file the file picker, the sidebar or the Open dialog opens while the drawer is
 
 The drawer opens at a third of the pane area. Dragging its top edge resizes it, and neither the drawer nor the editor tree goes below one pane's minimum height while the pane area holds two. The dragged share is remembered per tab: closing and reopening the drawer, a tab switch, a window resize and a Neovim restart keep it, a new tab starts at a third, and a relaunch restores the tab's saved share ([application-state.md](application-state.md#tab)).
 
+## Terminal names
+
+Every terminal has a name, which Show Terminal…, Kill Terminal… and Rename Terminal… list it by and a terminal pane's status bar shows, the drawer's included. `terminal_list` reports it, and the session state carries every running terminal's, so every client of a session shows the same names ([sessions.md](sessions.md#session-state)).
+
+A session's core numbers the terminals it starts 1, 2, 3 and on, the drawer's like any other, from a count of the terminals it has started. The count belongs to the session, so another session's first terminal is 1 again, and it only rises: the number of a terminal that exits or is killed is never handed out again.
+
+A terminal's default name is its program's basename, such as `zsh` for a shell, when its number is 1, and that basename with its number in parentheses otherwise, such as `zsh (2)`, or `fish (4)` for a fourth terminal that runs `fish`.
+
+Rename Terminal… (`:WolfRenameTerminal`) renames the focused pane's terminal, the drawer's included. When the focused pane is no terminal, it first shows the list of the session's terminals Show Terminal… shows, and renames the one picked. The name is typed into a field holding the current one, in the dialog each front-end uses for its other text entry, where Enter applies it and Escape cancels. The front-end sends it through `rename_terminal`, a request to the session's server.
+
+Core stores a name as typed, trimmed of leading and trailing whitespace. A name that trims to nothing returns the terminal to its default name, which keeps its number. Two terminals may have the same name, and nothing warns about it.
+
 ## The render contract
 
 Each session publishes a lock-guarded `TerminalFrame` under [the snapshot-and-wake session pattern](../notes/crates-wolf-core-src-decisions.md#the-snapshot-and-wake-session-pattern). `WolfCore::terminal_frame(id)` returns an owned read. The frame carries:
@@ -128,7 +140,7 @@ Damage comes from libghostty-vt's render-state dirty tracking, which feeds `row_
 
 A publish fires the core's existing wake, routed by its core's token on macOS, and advances neither `Snapshot.seq`, which only a redraw flush advances, nor `Snapshot.generation`, since it changes nothing the snapshot holds. Publishing is coalesced to at most one per named interval per session, about 8 ms. Synchronized output (mode 2026, through `RENDER_HOLD`) defers it until released or until a named maximum passes.
 
-On a wake that leaves `generation` where a tab's last full pass read it and changes no layout, which each front-end reads from `sync_panes`, a front-end skips the editor pass unless work of its own waits on it. The tab its window shows then repaints only the terminal panes whose frame `version` moved, and a background tab runs nothing.
+On a wake that leaves `generation` where a tab's last full pass read it and changes no layout, which each front-end reads from `sync_panes`, a front-end skips the editor pass unless work of its own waits on it. The tab its window shows then repaints only the terminal panes whose frame `version` or name moved, and a background tab runs nothing.
 
 A session is shown while a pane on screen displays it: a pane of the tab its window shows, which no zoom hides. So a closed drawer's session is not shown, nor is a zoomed-away pane's or a background tab's. Each front-end sets the flag through `set_terminal_shown` for every live session on each full pass, on a zoom and on a tab switch, and a session starts shown.
 
@@ -187,7 +199,7 @@ The bind is queued rather than blocking because a blocking bind reaches Neovim a
 
 ## The pane status bar
 
-For a terminal pane, `pane_status` reports `filename` as the basename of the session's program, such as `zsh`, and `display_path` and `abs_path` as `""`. It reads these from the session, never from a buffer name.
+For a terminal pane, `pane_status` reports `filename` as the terminal's name ([Terminal names](#terminal-names)), and `display_path` and `abs_path` as `""`. It reads the name from core's terminals, or through a client from the session state, never from a buffer name.
 
 ## The file-tree rescan
 
@@ -199,7 +211,9 @@ Shells never survive their session, so a cold start restores the visible termina
 
 A terminal pane persists as a pane of kind `terminal` ([application-state.md](application-state.md#pane)), whose `path` holds the directory to start in, chosen by the cwd rule under [Terminal panes in the pane tree](#terminal-panes-in-the-pane-tree). Its `abs_path` is `""`, so no file path is persisted for it. A zoomed terminal pane keeps its zoom at restore whether or not its directory exists, since the leaf restores either way, and a zoomed drawer restores zoomed when it restores open.
 
-The rebuild-layout document gains `{ leaf = true, terminal = true }`, for which `init.lua` opens nothing in the window. Once `rebuild_layout` returns the window handles, core starts a terminal per terminal leaf and binds it into that window. The terminal starts in `path` when it is an existing directory, else in the window's tabpage cwd. A front-end reads the cwd it persists through `terminal_cwd(id)`.
+The rebuild-layout document gains `{ leaf = true, terminal = true }`, with the pane's saved `number` and `name` when it holds them, for which `init.lua` opens nothing in the window. Once `rebuild_layout` returns the window handles, core starts a terminal per terminal leaf, numbered and named as the leaf says, and binds it into that window. The terminal starts in `path` when it is an existing directory, else in the window's tabpage cwd. A front-end reads the cwd it persists through `terminal_cwd(id)`.
+
+A restored terminal pane, and an open drawer's terminal, keep the number and name they were saved with, and a restore raises the session's count to the count its saved tab holds ([application-state.md](application-state.md#tab)), so no number a saved terminal took is handed out again. A terminal saved with no number, by a build that saved none, takes the session's next.
 
 ## What goes away
 

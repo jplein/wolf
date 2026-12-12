@@ -824,6 +824,7 @@ mod tests {
                     open: false,
                     share: DrawerShare::new().get(),
                 }),
+                terminals: None,
             },
         }
     }

@@ -1210,8 +1210,14 @@ impl CoreApi for SessionClient {
     fn pane_status(&self, grid: u64) -> PaneStatus {
         let (buf, terminal) = pane_buffer(&self.read_snapshot(), grid);
         if let Some(id) = terminal {
-            let shell = self.terminal_frame(id).map(|frame| frame.shell.clone());
-            return terminal_pane_status(shell);
+            let named = self.state(|s| {
+                s.terminal_names
+                    .iter()
+                    .find(|(terminal, _)| *terminal == id)
+                    .map(|(_, name)| name.clone())
+            });
+            let name = named.or_else(|| self.terminal_frame(id).map(|frame| frame.shell.clone()));
+            return terminal_pane_status(name);
         }
         file_pane_status(&buf, self.live_cwd().as_deref())
     }
@@ -1281,6 +1287,17 @@ impl CoreApi for SessionClient {
 
     fn show_terminal(&self, id: TerminalId) -> bool {
         self.request("show_terminal", Call::ShowTerminal { id }, false)
+    }
+
+    fn rename_terminal(&self, id: TerminalId, name: &str) -> bool {
+        self.request(
+            "rename_terminal",
+            Call::RenameTerminal {
+                id,
+                name: name.to_owned(),
+            },
+            false,
+        )
     }
 
     fn new_terminal(&self) {

@@ -34,6 +34,24 @@ extension PaneContainerView {
     }
   }
 
+  /// Rename Terminal's choice: asks for terminal `id`'s new name in a sheet on this view's
+  /// window, its field holding the current name, and renames it through `rename_terminal`
+  /// (`specs/terminal-panes.md#terminal-names`). It refuses when core no longer lists the
+  /// terminal, or answers `false`.
+  func renameTerminal(_ id: UInt64) {
+    guard let current = handle.terminal_list().first(where: { $0.id() == id })?.name().toString()
+    else {
+      refuse(RefusalSeam.terminalNotRenamed)
+      return
+    }
+    TextDialogs.askTerminalName(on: window, current: current) { [weak self] name in
+      guard let self else { return }
+      if !handle.rename_terminal(id, name) {
+        refuse(RefusalSeam.terminalNotRenamed)
+      }
+    }
+  }
+
   /// New Terminal: opens a new terminal in the active pane, the drawer included
   /// (`specs/terminal-panes.md#the-drawer`), as `:terminal` does there. It focuses the active
   /// pane's window first, as core's pane model does for a close, because core opens the
@@ -104,8 +122,8 @@ extension PaneContainerView {
 
   /// A render wake that changed nothing the snapshot holds and queued no intent, in a tab its
   /// window shows: the terminal views take their sessions' frames and the container repaints
-  /// what it paints of their panes (their scrollbars). An editor pane's sample is unchanged,
-  /// so it repaints nothing.
+  /// what it paints of their panes (their scrollbars and statusbars, whose name a rename moves).
+  /// An editor pane's sample is unchanged, so it repaints nothing.
   func onTerminalWake() {
     syncTerminalViews()
     invalidateDamage()

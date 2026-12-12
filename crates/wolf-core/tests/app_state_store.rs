@@ -206,6 +206,8 @@ fn full_state() -> WindowState {
                         }),
                         Node::Pane(Pane::Terminal {
                             path: "/full/one/shell".to_owned(),
+                            number: None,
+                            name: None,
                         }),
                     ],
                 }),
@@ -225,6 +227,7 @@ fn full_state() -> WindowState {
             open: true,
             share: 0.375,
         }),
+        terminals: None,
     };
     let back = TabContent {
         root: Some(pane("/full/two/b.md", 40)),
@@ -239,6 +242,7 @@ fn full_state() -> WindowState {
             open: true,
             share: 0.5,
         }),
+        terminals: None,
     };
     WindowState {
         windows: vec![

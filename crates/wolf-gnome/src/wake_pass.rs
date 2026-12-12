@@ -14,7 +14,7 @@ use crate::layout::{self, PaneId};
 pub enum WakePass {
     /// The tab's whole refresh: the editor pass, then every pane whose sample moved.
     Full,
-    /// Only the terminal panes whose frame moved.
+    /// Only the terminal panes whose frame or status moved.
     Terminals,
     /// Nothing: a background tab's wake that changed nothing it shows.
     Skip,

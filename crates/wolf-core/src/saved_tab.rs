@@ -36,8 +36,16 @@ pub enum LeafContent {
     Edit(String),
     /// A Markdown preview of the source at this absolute path.
     Preview(String),
-    /// A terminal pane whose shell is in this directory, `""` when it cannot be read.
-    Terminal(String),
+    /// A terminal pane whose shell is in `path`, `""` when it cannot be read, with the
+    /// terminal's number and the name a person gave it.
+    Terminal {
+        /// The shell's directory.
+        path: String,
+        /// The terminal's number among those its session started.
+        number: Option<u64>,
+        /// The name a person gave the terminal; `None` for its default name.
+        name: Option<String>,
+    },
 }
 
 /// The last captured view of one tree leaf, which [`captured_tab`] writes into its pane.
@@ -118,6 +126,7 @@ pub fn captured_tab(
             zoomed: None,
             sidebar,
             drawer: None,
+            terminals: None,
         }
     } else {
         TabContent {
@@ -129,6 +138,7 @@ pub fn captured_tab(
                 open: layout.drawer.is_some(),
                 share: layout.drawer_share,
             }),
+            terminals: None,
         }
     };
     Some(Tab {
@@ -148,7 +158,11 @@ fn saved_node(
         LayoutNode::Leaf(id) => {
             let view = views.get(id).copied();
             let pane = match contents.get(id)? {
-                LeafContent::Terminal(path) => Pane::Terminal { path: path.clone() },
+                LeafContent::Terminal { path, number, name } => Pane::Terminal {
+                    path: path.clone(),
+                    number: *number,
+                    name: name.clone(),
+                },
                 LeafContent::Preview(path) => Pane::Preview {
                     path: path.clone(),
                     scroll: match view {

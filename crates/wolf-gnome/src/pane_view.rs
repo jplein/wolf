@@ -195,7 +195,8 @@ struct PaneWidgets {
     /// carries no coordinates of its own.
     pointer: Cell<(f64, f64)>,
     /// This pane's statusbar strings, read from `WolfCore::pane_status` once per
-    /// wake by [`PaneInner::refresh_pane_state`].
+    /// full pass by [`PaneInner::refresh_pane_state`], and for a terminal pane once per
+    /// terminal pass by [`PaneInner::refresh_terminal_status`].
     ///
     /// Cached rather than read at paint time: [`PaneInner::read_pane`] holds a snapshot
     /// read guard while `pane_status` takes `read_snapshot()` again internally, and
@@ -527,13 +528,49 @@ impl PaneInner {
     }
 
     /// A wake that moved no snapshot generation and asked for no full pass, in the selected
-    /// tab: sizes the sessions and queues a redraw of each terminal pane whose frame moved.
+    /// tab: sizes the sessions, re-reads the terminal panes' statusbars, and queues a redraw of
+    /// each terminal pane whose frame or status moved.
     fn on_terminal_wake(&self) {
         if self.core.borrow().is_none() {
             return;
         }
         self.sync_terminal_sizes();
+        self.refresh_terminal_status();
         self.queue_damaged(true);
+    }
+
+    /// Re-reads each bound terminal pane's statusbar strings into its cache, for the terminal
+    /// pass: a rename moves no snapshot generation, so no full pass would read the new name.
+    /// The `panes` borrow is dropped before the core borrow, as in
+    /// [`Self::refresh_pane_state`], and no snapshot guard is held across `pane_status`.
+    fn refresh_terminal_status(&self) {
+        let targets: Vec<(PaneId, u64)> = {
+            let panes = self.panes.borrow();
+            panes
+                .iter()
+                .filter(|(_, p)| p.terminal.get().is_some())
+                .filter_map(|(id, p)| p.grid.get().map(|grid| (*id, grid)))
+                .collect()
+        };
+        if targets.is_empty() {
+            return;
+        }
+        let statuses: Vec<(PaneId, PaneStatus)> = {
+            let core_ref = self.core.borrow();
+            let Some(core) = core_ref.as_ref() else {
+                return;
+            };
+            targets
+                .into_iter()
+                .map(|(id, grid)| (id, core.pane_status(grid)))
+                .collect()
+        };
+        let panes = self.panes.borrow();
+        for (id, status) in statuses {
+            if let Some(p) = panes.get(&id) {
+                *p.status.borrow_mut() = status;
+            }
+        }
     }
 
     /// Reads the layout core last published and, when its version moved, makes it this view's:
@@ -685,7 +722,8 @@ impl PaneInner {
     /// all of them on the pane.
     ///
     /// **This is the only place `WolfCore::pane_status`, `full_width_for_win` and
-    /// `display_path` are called**, and the cache is what makes that possible:
+    /// `display_path` are called**, but for the terminal pass's `pane_status` of a terminal
+    /// pane in [`Self::refresh_terminal_status`], and the cache is what makes that possible:
     /// [`Self::read_pane`] holds a snapshot read guard while all
     /// three take `read_snapshot()` or `live_cwd()` again internally, and
     /// `shell.rs`'s borrow-discipline section records that a re-entrant read can
@@ -1389,8 +1427,9 @@ impl PaneHandle {
     }
 
     /// Reacts to a wake that runs only the terminal panes
-    /// ([`crate::wake_pass::WakePass::Terminals`]): sizes the sessions and redraws each
-    /// terminal pane whose frame moved, and nothing else.
+    /// ([`crate::wake_pass::WakePass::Terminals`]): sizes the sessions, re-reads the terminal
+    /// panes' statusbars, and redraws each terminal pane whose frame or status moved, and
+    /// nothing else.
     pub fn on_terminal_wake(&self) {
         self.inner.on_terminal_wake();
     }

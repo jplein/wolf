@@ -44,6 +44,8 @@ fn v(path: &str) -> Node {
 fn t() -> Node {
     Node::Pane(Pane::Terminal {
         path: TERM_DIR.to_owned(),
+        number: None,
+        name: None,
     })
 }
 

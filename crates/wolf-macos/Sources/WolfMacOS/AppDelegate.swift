@@ -1148,7 +1148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       controller.presentOpenRemoteFolderDialog()
       return
     }
-    RemoteDialogs.askFolder(on: nil) { [weak self] folder in
+    TextDialogs.askFolder(on: nil) { [weak self] folder in
       self?.openRemoteFolder(machine: folder.machine, path: folder.path, from: nil)
     }
   }

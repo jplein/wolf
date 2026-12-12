@@ -1,6 +1,6 @@
 //! The pure, GTK-free rules of a tab on another machine (`specs/application-state.md` §6): what
 //! Open Remote Folder takes from its fields, what Open File and Save As take from a typed path,
-//! and the refusals of each. The dialogs are `remote_dialogs.rs`'s, and the broker calls
+//! and the refusals of each. The dialogs are `text_dialogs.rs`'s, and the broker calls
 //! [`crate::tab_core`]'s.
 //!
 //! Its pure seams are `remote_folder`, `typed_path`, `remote_folder_not_opened` and

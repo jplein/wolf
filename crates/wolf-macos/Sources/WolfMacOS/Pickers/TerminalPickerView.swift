@@ -1,4 +1,4 @@
-// The AppKit terminal picker overlay, which Show Terminal and Kill Terminal open.
+// The AppKit terminal picker overlay, which Show, Kill and Rename Terminal open.
 
 import AppKit
 import WolfFFI
@@ -10,7 +10,8 @@ import WolfKeyMap
 ///
 /// All state is plain main-thread properties (every method runs on the AppKit main thread).
 final class TerminalPickerView: NSView {
-  /// What choosing a row does: show the terminal in the active pane, or hang it up.
+  /// What choosing a row does: show the terminal in the active pane, hang it up, or ask for its
+  /// new name.
   let mode: TerminalPickerSeam.Mode
 
   private let handle: WolfCoreHandle
@@ -67,6 +68,7 @@ final class TerminalPickerView: NSView {
       switch mode {
       case .show: paneContainer?.refuse(RefusalSeam.noTerminalToShow)
       case .kill: paneContainer?.refuse(RefusalSeam.noTerminalToKill)
+      case .rename: paneContainer?.refuse(RefusalSeam.noTerminalToRename)
       }
       return
     }
@@ -79,11 +81,14 @@ final class TerminalPickerView: NSView {
     list.close()
   }
 
-  /// Acts on the chosen row by `mode`.
+  /// Acts on the chosen row by `mode`. Rename's sheet begins on the next turn of the main queue,
+  /// after the list's `close()` has returned focus to the editor.
   private func activate(_ row: TerminalPickerSeam.Row) {
     switch mode {
     case .show: paneContainer?.showTerminal(row.id)
     case .kill: handle.close_terminal(row.id)
+    case .rename:
+      DispatchQueue.main.async { [weak paneContainer] in paneContainer?.renameTerminal(row.id) }
     }
   }
 }

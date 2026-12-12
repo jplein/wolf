@@ -446,6 +446,8 @@ fn split(orientation: PaneOrientation, weights: Vec<f64>, children: Vec<Node>) -
 fn terminal(directory: &str) -> Node {
     Node::Pane(Pane::Terminal {
         path: directory.to_owned(),
+        number: None,
+        name: None,
     })
 }
 

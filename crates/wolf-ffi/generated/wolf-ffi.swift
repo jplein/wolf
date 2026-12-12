@@ -1674,6 +1674,10 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$show_terminal(ptr, id)
     }
 
+    public func rename_terminal<GenericIntoRustString: IntoRustString>(_ id: UInt64, _ name: GenericIntoRustString) -> Bool {
+        __swift_bridge__$WolfCoreHandle$rename_terminal(ptr, id, { let rustString = name.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+    }
+
     public func new_terminal() {
         __swift_bridge__$WolfCoreHandle$new_terminal(ptr)
     }
@@ -1948,6 +1952,10 @@ extension FfiTerminalInfoRef {
 
     public func program() -> RustString {
         RustString(ptr: __swift_bridge__$FfiTerminalInfo$program(ptr))
+    }
+
+    public func name() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiTerminalInfo$name(ptr))
     }
 
     public func cwd() -> RustString {

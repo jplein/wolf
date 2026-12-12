@@ -127,6 +127,9 @@ pub enum UiAction {
     ShowTerminalPicker,
     /// Open the Kill Terminal picker over the selected tab's running terminals.
     KillTerminalPicker,
+    /// Rename the focused pane's terminal, or open the Rename Terminal picker when the focused
+    /// pane is no terminal.
+    RenameTerminal,
     /// Bind the Markdown preview for the focused buffer into its own pane, at the
     /// gate [`crate::preview_ui::preview_press`] gives.
     OpenPreview,
@@ -213,6 +216,7 @@ pub fn ui_action_for(command: Command) -> UiAction {
         Command::OpenRemoteFolder => UiAction::OpenRemoteFolderDialog,
         Command::Sessions => UiAction::OpenSessionPicker,
         Command::EndSession => UiAction::EndSession,
+        Command::RenameTerminal => UiAction::RenameTerminal,
     }
 }
 
@@ -280,6 +284,7 @@ mod tests {
         "preview",
         "preview_in_other_pane",
         "quit_application",
+        "rename_terminal",
         "search_in_project",
         "sessions",
         "show_terminal",
@@ -510,6 +515,12 @@ mod tests {
                    Neovim ends with it",
             command: Command::EndSession,
             want: Want::Exact(UiAction::EndSession),
+        },
+        Case {
+            desc: "37 RenameTerminal: renames the focused terminal, or opens the Rename \
+                   Terminal picker",
+            command: Command::RenameTerminal,
+            want: Want::Exact(UiAction::RenameTerminal),
         },
     ];
 

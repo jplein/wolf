@@ -28,6 +28,8 @@ Each table carries its own version in `schema`, so one table's schema change nev
 - A state table at an older version is migrated in place.
 - A state table at a newer version, written by a newer build, is neither read nor written by this build for the rest of the process. The launch behaves as if nothing were saved, and the newer build's rows survive.
 
+A table's version follows its columns, not the trees its JSON columns hold. A key added to a tree changes no version: a row written before it lacks the key, which a reader takes as unset, and an older build reads past a key it does not know.
+
 Only a database that is unusable as a file, `SQLITE_CORRUPT` or `SQLITE_NOTADB`, is deleted, together with its `-wal` and `-shm` sidecars, and recreated. A busy or locked database is never deleted: the read degrades to empty and the write is dropped, because deleting it would unlink the file from under every other live connection.
 
 Before each read or write, a connection checks that the path still names the file it opened, and reopens when it does not, as after a heal through another connection, in this process or another, deleted that file. So no connection goes on reading or writing a deleted file.
@@ -107,7 +109,8 @@ The saved tab the reference's session holds:
     "use_regex": false,
     "all_files": false
   },
-  "drawer": { "open": true, "share": 0.33 }
+  "drawer": { "open": true, "share": 0.33 },
+  "terminals": { "started": 1, "drawer": { "number": 1 } }
 }
 ```
 
@@ -117,7 +120,7 @@ A pane is one leaf of a tab's tree. `kind` is exactly one of `edit`, `preview` o
 
 - `edit` — the buffer's absolute file path, or `""` for a buffer that is not a file, such as an unnamed buffer, help or quickfix. It carries `cursor`, with `line` 1-based and `col` a 0-based byte column as `nvim_win_get_cursor` reports them, and `top_line`, the 1-based first visible line.
 - `preview` — the absolute path of the Markdown source. It carries `scroll`, the fraction of the page's scrollable height above the viewport, from `0` to `1`.
-- `terminal` — the directory the shell starts in. A shell process cannot be restored, so it carries nothing else.
+- `terminal` — the directory the shell starts in, the terminal's `number`, and the `name` a person gave it, which is absent while it has its default name ([terminal-panes.md](terminal-panes.md#terminal-names)). A shell process cannot be restored, so it carries nothing else.
 
 ### Layout
 
@@ -132,6 +135,7 @@ A saved tab holds one root node, a layout or a lone pane, plus:
 - `focused` and `zoomed` — pane references. A reference is a pane's index among the root's panes in depth-first order, or `"drawer"`. A reference names a position rather than a path because the same file can be open in two panes. `zoomed` is `null` when nothing is zoomed.
 - `sidebar` — whether the sidebar is visible, which mode it shows (`tree` or `search`), and the search panel's query and its three toggles, which mirror `SearchOptions`. Expanded tree folders are not stored.
 - `drawer` — whether the terminal drawer is open, and `share`, the fraction of the pane area's height it takes.
+- `terminals` — `started`, how many terminals the session has started, and `drawer`, the `number` and `name` of the terminal an open drawer shows, as a terminal pane holds them. A tab whose session has started no terminal has none, and so does an empty tab.
 
 ### Tab reference
 
@@ -170,7 +174,9 @@ Each window also keeps its tabs in order of recency, most recently selected firs
 
 ## 4. Saving
 
-Core captures each tab: its directory, its pane tree with each pane's kind and path, the weights, the focus, the zoom, the drawer, and the tab's ID, its sidebar and whether it has a folder, which its front-end hands it. The front-end submits only its windows: each one's ID and frame, its tabs in tab-bar order, the selected one, whether it is minimized, and its tabs' selection recency. It submits after each change of a window, a tab or the stacking order, and reports the window holding the keyboard after each change of focus, which is not saved; the `wolf` command's `list-` and `get-` read both ([wolf-command.md §3](wolf-command.md#3-commands)).
+Core captures each tab: its directory, its pane tree with each pane's kind and path and each terminal's number and name, the weights, the focus, the zoom, the drawer, how many terminals its session has started, and the tab's ID, its sidebar and whether it has a folder, which its front-end hands it.
+
+The front-end submits only its windows: each one's ID and frame, its tabs in tab-bar order, the selected one, whether it is minimized, and its tabs' selection recency. It submits after each change of a window, a tab or the stacking order, and reports the window holding the keyboard after each change of focus, which is not saved; the `wolf` command's `list-` and `get-` read both ([wolf-command.md §3](wolf-command.md#3-commands)).
 
 The front-end's store joins the two, and writes the join whenever it changes through a writer that throttles and coalesces: the window state, and each folder tab's saved tab as its session's `session_state` row. An unchanged join writes nothing. After a write fails, the next join is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
 
@@ -218,7 +224,7 @@ A tab whose session's server speaks another version of Wolf is left out of the w
 - A frame that intersects no screen is discarded on macOS, and the window is placed as a new one (§7). GNOME applies the size alone.
 - A tab of this machine whose directory is missing restores as an empty tab.
 - An `edit` pane whose file is missing, or a `preview` pane whose source is missing, restores as an empty pane in the same position.
-- A `terminal` pane, and an open drawer, start a fresh shell in the saved directory, falling back to the tab's directory when it is gone.
+- A `terminal` pane, and an open drawer, start a fresh shell in the saved directory, falling back to the tab's directory when it is gone. The terminal keeps its saved number and name, and the session counts on from the saved `started`, so no saved number is handed out again.
 - A cursor beyond the end of its file is clamped. A preview's `scroll` applies once the page has rendered.
 - `focused` and `zoomed` restore with their panes. A zoomed pane that restored empty, or whose zoom would hide nothing, restores unzoomed.
 - A window whose saved JSON does not parse is skipped, and the other windows restore.

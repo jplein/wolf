@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::api::WolfCore;
-use crate::app_state::{Node, Sidebar, Tab};
+use crate::app_state::{Node, Sidebar, Tab, TabTerminals, TerminalLabel};
 use crate::app_state_store::AppStateStore;
 use crate::ids::TabId;
 use crate::liveness::Liveness;
@@ -294,12 +294,17 @@ impl WolfCore {
             } else {
                 String::new()
             };
+            let started = self.terminals.started();
+            let drawer = self.drawer_label(&layout);
             let mut saved = self.saved.borrow_mut();
             let sidebar = saved.sidebar.clone();
             let id = saved.id;
-            if let Some(tab) =
+            if let Some(mut tab) =
                 captured_tab(id, directory, sidebar, &layout, &contents, &saved.views)
             {
+                if tab.content.root.is_some() && started > 0 {
+                    tab.content.terminals = Some(TabTerminals { started, drawer });
+                }
                 saved.captured = Some(tab);
             }
         }
@@ -359,9 +364,25 @@ impl WolfCore {
                 .terminal_cwd(session)
                 .map(|cwd| cwd.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            contents.insert(id, LeafContent::Terminal(directory));
+            let label = self.terminals.label(session);
+            contents.insert(
+                id,
+                LeafContent::Terminal {
+                    path: directory,
+                    number: label.as_ref().map(|label| label.number),
+                    name: label.and_then(|label| label.name),
+                },
+            );
         }
         contents
+    }
+
+    /// The number and name of the terminal the open drawer's pane shows, by the snapshot; `None`
+    /// while the drawer is closed or shows no terminal.
+    fn drawer_label(&self, layout: &PaneLayout) -> Option<TerminalLabel> {
+        let win = layout.pane(layout.drawer?)?.win;
+        let session = self.snapshot.read().win_buffers.get(&win)?.terminal?;
+        self.terminals.label(session)
     }
 
     /// A folder tab's directory: Neovim's live working directory, else the configured one,

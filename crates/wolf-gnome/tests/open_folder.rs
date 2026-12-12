@@ -198,6 +198,7 @@ fn project() -> ProjectState {
                 open: true,
                 share: 0.3,
             }),
+            terminals: None,
         },
     }
 }

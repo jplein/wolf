@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::app_state::{self, Node, Pane, PaneOrientation, PaneRef, TabContent};
+use crate::app_state::{self, Node, Pane, PaneOrientation, PaneRef, TabContent, TerminalLabel};
 use crate::file_open::{choose_pane, PanePlacement};
 use crate::input::InputEvent;
 use crate::layout::{LayoutIntent, SplitOrientation};
@@ -356,6 +356,8 @@ pub(crate) enum PaneEffect {
     ReopenDrawer {
         /// The focused leaf's window.
         focus_win: Option<i64>,
+        /// The number and name the drawer's terminal was saved with.
+        label: Option<TerminalLabel>,
     },
     /// The whole-tab split's blocking call; its window goes back through
     /// [`PaneModel::split_left_done`].
@@ -899,6 +901,8 @@ impl PaneModel {
         if buffer.is_some_and(|b| b.terminal.is_some()) {
             return Pane::Terminal {
                 path: String::new(),
+                number: None,
+                name: None,
             };
         }
         if let Some(source) = view.previews.get(&win) {

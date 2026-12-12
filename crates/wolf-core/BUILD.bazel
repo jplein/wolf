@@ -616,6 +616,13 @@ wolf_nvim_test(
     size = "medium",
 )
 
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "terminal_names",
+    # Medium: each case starts a server of its own, and starts shells.
+    size = "medium",
+)
+
 # Unsandboxed also for the real `wolf` servers, their sockets and the shells in their ptys.
 wolf_nvim_test(
     name = "session_server",

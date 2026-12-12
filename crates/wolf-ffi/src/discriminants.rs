@@ -226,6 +226,8 @@ pub(crate) mod command_kind {
         SESSIONS = 36,
         /// End the tab's session, or close the tab as Close Tab does when its Neovim ends with it.
         END_SESSION = 37,
+        /// Rename the focused pane's terminal, or open the terminal picker to rename one.
+        RENAME_TERMINAL = 38,
     }
 
     /// The values no command holds: a removed command's, never reused. Swift decodes each as

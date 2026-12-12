@@ -87,6 +87,11 @@ impl WolfCore {
     /// The restored leaves start with the views `content` saved, once the rebuild is done. It
     /// fires the wake, so the sync that rebuilds comes even when Neovim has nothing to flush.
     pub fn restore_panes(&self, content: &TabContent) {
+        let started = content
+            .terminals
+            .as_ref()
+            .map_or(0, |terminals| terminals.started);
+        self.terminals.restore_started(started);
         {
             let mut model = self.pane_model.borrow_mut();
             model.check_restart(self.restart_generation());
@@ -211,8 +216,8 @@ impl WolfCore {
                     let view = self.pane_view_now();
                     self.pane_model.borrow_mut().rebuilt(&handles, &view)
                 }
-                PaneEffect::ReopenDrawer { focus_win } => {
-                    let started = self.toggle_terminal();
+                PaneEffect::ReopenDrawer { focus_win, label } => {
+                    let started = self.toggle_drawer(label);
                     let ticket = focus_win
                         .filter(|_| started)
                         .and_then(|win| self.queue_focus_win(win, true));

@@ -131,10 +131,11 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// candidates are snapshotted at open and re-filtered synchronously per
   /// keystroke.
   private(set) var bufferPicker: BufferPickerView?
-  /// The terminal-picker overlays of Show Terminal and Kill Terminal, one per mode. No wake bridge:
-  /// their terminals are listed at open and re-filtered synchronously per keystroke.
+  /// The terminal-picker overlays of Show, Kill and Rename Terminal, each a picker of its own. No
+  /// wake bridge: their terminals are listed at open and re-filtered synchronously per keystroke.
   private(set) var showTerminalPicker: TerminalPickerView?
   private(set) var killTerminalPicker: TerminalPickerView?
+  private(set) var renameTerminalPicker: TerminalPickerView?
   /// The panel hosts owning each picker's borderless child window (strong; the
   /// panel owns its picker view as `contentView`). Nulled in `teardown()` after
   /// each picker's `close()` dismisses its panel.
@@ -143,6 +144,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   private var bufferPickerHost: PickerPanelHost?
   private var showTerminalPickerHost: PickerPanelHost?
   private var killTerminalPickerHost: PickerPanelHost?
+  private var renameTerminalPickerHost: PickerPanelHost?
   /// The centered "Open folder…" overlay, present only while `hasFolder == false`;
   /// hidden by `didOpenFolder()` on the empty-state → open-project transition.
   private var emptyState: EmptyStateView?
@@ -320,6 +322,14 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     killTerminalPicker.host = killTerminalPickerHost
     self.killTerminalPickerHost = killTerminalPickerHost
     self.killTerminalPicker = killTerminalPicker
+    let renameTerminalPicker = TerminalPickerView(
+      handle: handle, paneContainer: paneContainer, mode: .rename)
+    let renameTerminalPickerHost = PickerPanelHost(
+      parentWindow: window, paneContainer: paneContainer, contentView: renameTerminalPicker,
+      onResignKey: { [weak renameTerminalPicker] in renameTerminalPicker?.close() })
+    renameTerminalPicker.host = renameTerminalPickerHost
+    self.renameTerminalPickerHost = renameTerminalPickerHost
+    self.renameTerminalPicker = renameTerminalPicker
 
     switch placement {
     case .system: break
@@ -679,12 +689,22 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     bufferPicker?.open()
   }
 
-  /// Opens the terminal picker of `mode` (Show Terminal… or Kill Terminal…) over this tab's
-  /// running terminals.
+  /// Opens the terminal picker of `mode` (Show Terminal…, Kill Terminal… or Rename Terminal…)
+  /// over this tab's running terminals.
   func openTerminalPicker(_ mode: TerminalPickerSeam.Mode) {
     switch mode {
     case .show: showTerminalPicker?.open()
     case .kill: killTerminalPicker?.open()
+    case .rename: renameTerminalPicker?.open()
+    }
+  }
+
+  /// Rename Terminal…: renames the active pane's terminal, the drawer's included, or opens the
+  /// Rename Terminal picker when the active pane shows none.
+  func renameTerminal() {
+    switch TerminalPickerSeam.renameTarget(activeTerminal: paneContainer?.activeTerminal) {
+    case .terminal(let id): paneContainer?.renameTerminal(id)
+    case .picker: openTerminalPicker(.rename)
     }
   }
 
@@ -733,12 +753,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// Presents a native `NSOpenPanel` (files only) as a sheet on this window and,
   /// on confirmation, opens the chosen file in this window's Neovim through
   /// `openChosenFile`. Then returns first responder to the editor pane. A tab on another machine
-  /// asks for a typed path instead (`RemoteDialogs.askPath`), since the panel browses this Mac,
+  /// asks for a typed path instead (`TextDialogs.askPath`), since the panel browses this Mac,
   /// and refuses one `RemoteSeam.typedPath` refuses in the toast.
   func presentOpenFileDialog() {
     guard let window else { return }
     guard tabCore.machine.isEmpty else {
-      RemoteDialogs.askPath(on: window) { [weak self] path in
+      TextDialogs.askPath(on: window) { [weak self] path in
         guard let self else { return }
         if let path {
           self.openChosenFile(path)
@@ -798,7 +818,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// on this window, and hands them to `AppDelegate.openRemoteFolder(machine:path:from:)`.
   func presentOpenRemoteFolderDialog() {
     guard let window else { return }
-    RemoteDialogs.askFolder(on: window) { [weak self] folder in
+    TextDialogs.askFolder(on: window) { [weak self] folder in
       guard let self else { return }
       self.coordinator?.openRemoteFolder(machine: folder.machine, path: folder.path, from: self)
     }
@@ -1312,6 +1332,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     showTerminalPicker = nil
     killTerminalPicker?.close()
     killTerminalPicker = nil
+    renameTerminalPicker?.close()
+    renameTerminalPicker = nil
     sessionPicker?.close()
     sessionPicker = nil
     // Each `close()` above already dismissed its panel (removing the child
@@ -1321,6 +1343,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     bufferPickerHost = nil
     showTerminalPickerHost = nil
     killTerminalPickerHost = nil
+    renameTerminalPickerHost = nil
     sessionPickerHost = nil
 
     if closeGate.closeUnchecked {

@@ -131,7 +131,8 @@ fn command_palette_ranks_static_dynamic_and_mru_rows() {
         "ranked(\"\") must EXCLUDE the CommandPalette row (command_kind {palette_kind})"
     );
 
-    // Open Remote Folder…, Sessions… and End Session are palette rows under their menu titles.
+    // Open Remote Folder…, Sessions…, End Session and Rename Terminal… are palette rows under
+    // their menu titles.
     for (id, query, title) in [
         (
             "open_remote_folder",
@@ -140,6 +141,11 @@ fn command_palette_ranks_static_dynamic_and_mru_rows() {
         ),
         ("sessions", "sessions", "Sessions\u{2026}"),
         ("end_session", "end session", "End Session"),
+        (
+            "rename_terminal",
+            "rename terminal",
+            "Rename Terminal\u{2026}",
+        ),
     ] {
         let kind = wolf_ffi_command_kind(id.to_string());
         assert!(

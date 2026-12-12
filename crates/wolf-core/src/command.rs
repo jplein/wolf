@@ -163,6 +163,9 @@ declare_commands! {
         /// unsaved buffer or a running program, or close the tab as Close Tab does when its
         /// Neovim ends with it (`specs/application-state.md#ending-a-session`).
         EndSession,
+        /// Rename the focused pane's terminal, the drawer's included, or open the terminal
+        /// picker to rename one of the tab's terminals when the focused pane is no terminal.
+        RenameTerminal,
     }
 }
 
@@ -472,6 +475,13 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         ex_command: "WolfEndSession",
         title: "End Session",
         menu: MenuGroup::File,
+    },
+    CommandSpec {
+        command: Command::RenameTerminal,
+        id: "rename_terminal",
+        ex_command: "WolfRenameTerminal",
+        title: "Rename Terminal…",
+        menu: MenuGroup::View,
     },
 ];
 

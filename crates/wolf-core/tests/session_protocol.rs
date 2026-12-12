@@ -25,7 +25,7 @@ use std::sync::Arc;
 use rmpv::Value;
 use wolf_core::app_state::{
     Cursor as PaneCursor, Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, Sidebar, Tab,
-    TabContent,
+    TabContent, TabTerminals, TerminalLabel,
 };
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::redraw::{Event, WindowReport, WindowShows};
@@ -102,13 +102,14 @@ fn press(key: Key) -> KeyEvent {
     }
 }
 
-/// A tab's content with a vertical split of an edit pane and a preview pane, a focused pane, a
-/// sidebar and a drawer, every optional field set.
+/// A tab's content with a vertical split of an edit pane, a preview pane and a named terminal
+/// pane, a focused pane, a sidebar, a drawer and the session's terminals, every optional field
+/// set.
 fn split_content() -> TabContent {
     TabContent {
         root: Some(Node::Layout(Layout {
             orientation: PaneOrientation::Vertical,
-            weights: vec![0.25, 0.75],
+            weights: vec![0.25, 0.5, 0.25],
             children: vec![
                 Node::Pane(Pane::Edit {
                     path: ODD_PATH.to_owned(),
@@ -118,6 +119,11 @@ fn split_content() -> TabContent {
                 Node::Pane(Pane::Preview {
                     path: ODD_PATH.to_owned(),
                     scroll: Some(0.25),
+                }),
+                Node::Pane(Pane::Terminal {
+                    path: ODD_PATH.to_owned(),
+                    number: Some(u64::MAX),
+                    name: Some(" ünï code 狼 ".to_owned()),
                 }),
             ],
         })),
@@ -130,6 +136,13 @@ fn split_content() -> TabContent {
         drawer: Some(Drawer {
             open: true,
             share: 0.25,
+        }),
+        terminals: Some(TabTerminals {
+            started: u64::MAX,
+            drawer: Some(TerminalLabel {
+                number: 2,
+                name: Some("狼 drawer".to_owned()),
+            }),
         }),
     }
 }
@@ -331,6 +344,10 @@ fn every_call() -> Vec<Call> {
             target: TerminalTarget::Window(1003),
         },
         Call::ShowTerminal { id },
+        Call::RenameTerminal {
+            id: TerminalId(u64::MAX),
+            name: " ünï code 狼 ".to_owned(),
+        },
         Call::TerminalList,
         Call::TerminalCwd { id },
         Call::TerminalSelectionText { id },
@@ -449,6 +466,7 @@ fn call_name(call: &Call) -> &'static str {
         Call::BindTerminal { .. } => "BindTerminal",
         Call::QueueBindTerminal { .. } => "QueueBindTerminal",
         Call::ShowTerminal { .. } => "ShowTerminal",
+        Call::RenameTerminal { .. } => "RenameTerminal",
         Call::TerminalList => "TerminalList",
         Call::TerminalCwd { .. } => "TerminalCwd",
         Call::TerminalSelectionText { .. } => "TerminalSelectionText",
@@ -524,6 +542,7 @@ const CALL_NAMES: &[&str] = &[
     "BindTerminal",
     "QueueBindTerminal",
     "ShowTerminal",
+    "RenameTerminal",
     "TerminalList",
     "TerminalCwd",
     "TerminalSelectionText",
@@ -715,6 +734,10 @@ fn session_state() -> SessionState {
         pane_layout: two_panes(),
         drawer_terminal: Some(TerminalId(3)),
         live_terminals: vec![TerminalId(3), TerminalId(u64::MAX)],
+        terminal_names: vec![
+            (TerminalId(3), "sh (3)".to_owned()),
+            (TerminalId(u64::MAX), " ünï code 狼 ".to_owned()),
+        ],
         nav_history,
         saved_tab: Some(split_tab()),
     }
@@ -1225,7 +1248,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 8,
+        PROTOCOL_VERSION, 9,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

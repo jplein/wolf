@@ -217,6 +217,35 @@ fn the_session_ex_commands_queue_their_commands() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// R2. `:WolfRenameTerminal` queues Rename Terminal… and nothing else, so the front-end runs it.
+#[test]
+fn the_rename_terminal_ex_command_queues_its_command() {
+    let (core, waiter, _file) = common::start_core_with_temp_md(DOC);
+    wait_for_initial_window(&core, &waiter);
+    let queued = core.drain_commands();
+    assert!(
+        queued.is_empty(),
+        "a freshly attached core must have no queued command, so the drain below is the \
+         Ex-command's own; queued at startup: {queued:?}"
+    );
+
+    ex_command(&core, "WolfRenameTerminal");
+    let commands = drain_until_command(
+        &core,
+        FLUSH_TIMEOUT,
+        "RenameTerminal from :WolfRenameTerminal",
+    );
+    assert_eq!(
+        commands,
+        vec![Command::RenameTerminal],
+        ":WolfRenameTerminal must queue exactly [RenameTerminal]; the first non-empty drain is \
+         {commands:?} (another command means its registry row names another Ex-command, and two \
+         mean one typed command queued more than one)"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// The second file's contents in the tests that hide a modified buffer behind the first.
 const SECOND_DOC: &str = "# Second\nother body\n";
 
@@ -1729,6 +1758,25 @@ fn the_session_commands_are_registered_in_the_file_group() {
              ex_command means the front-ends' and Neovim's names for it no longer match"
         );
     }
+}
+
+/// R1. Rename Terminal… is registered under View, beside Show Terminal… and Kill Terminal…, with
+/// the menu item's title, its ellipsis a single U+2026, and its `:Wolf…` face.
+#[test]
+fn the_rename_terminal_command_is_registered_in_the_view_group() {
+    let spec = Command::RenameTerminal.spec();
+    assert_eq!(
+        (spec.id, spec.ex_command, spec.title, spec.menu),
+        (
+            "rename_terminal",
+            "WolfRenameTerminal",
+            "Rename Terminal\u{2026}",
+            MenuGroup::View,
+        ),
+        "Command::RenameTerminal's registry row must read (id, ex_command, title, menu) as the \
+         right side; another title shows the palette row unlike the menu item, and another id or \
+         ex_command means the front-ends' and Neovim's names for it no longer match"
+    );
 }
 
 /// Pins each command's `menu` group to the intended macOS menu-bar convention,

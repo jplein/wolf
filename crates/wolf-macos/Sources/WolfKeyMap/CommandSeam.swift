@@ -98,6 +98,9 @@ public enum CommandKind: CaseIterable {
   /// buffer or a running program, or close the tab as Close Tab does when its Neovim ends with
   /// it (`specs/application-state.md#ending-a-session`).
   case endSession
+  /// Rename the focused pane's terminal, the drawer's included, or open the terminal picker to
+  /// rename one of the tab's terminals when the focused pane is no terminal.
+  case renameTerminal
 
   /// Maps an FFI command-kind discriminant to its case, or `nil` for any value no case
   /// holds, a retired one included, which is reported, so no command runs. Guards the
@@ -141,6 +144,7 @@ public enum CommandKind: CaseIterable {
     case 35: self = .openRemoteFolder
     case 36: self = .sessions
     case 37: self = .endSession
+    case 38: self = .renameTerminal
     default:
       UnknownDiscriminant.report(UInt64(ffi), table: "command_kind")
       return nil
@@ -188,6 +192,7 @@ public enum CommandKind: CaseIterable {
     case .openRemoteFolder: 35
     case .sessions: 36
     case .endSession: 37
+    case .renameTerminal: 38
     }
   }
 }

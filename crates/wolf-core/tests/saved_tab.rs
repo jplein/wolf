@@ -303,6 +303,7 @@ fn a_lone_pane_writes_its_file_and_extras() {
             zoomed: None,
             sidebar: live_sidebar(),
             drawer: closed_drawer(),
+            terminals: None,
         },
     };
     s.poll_written(
@@ -434,7 +435,7 @@ fn kind_of(pane: &Pane) -> (&'static str, String, Option<f64>) {
     match pane {
         Pane::Edit { path, .. } => ("edit", path.clone(), None),
         Pane::Preview { path, scroll } => ("preview", path.clone(), *scroll),
-        Pane::Terminal { path } => ("terminal", path.clone(), None),
+        Pane::Terminal { path, .. } => ("terminal", path.clone(), None),
     }
 }
 
@@ -679,6 +680,7 @@ fn an_empty_tab_writes_its_sidebar_and_no_layout() {
             zoomed: None,
             sidebar: live_sidebar(),
             drawer: None,
+            terminals: None,
         },
     };
     s.poll_written(
@@ -777,6 +779,7 @@ fn seed_in(directory: &Path) -> Tab {
                 ..Sidebar::default()
             },
             drawer: closed_drawer(),
+            terminals: None,
         },
     }
 }
@@ -862,6 +865,7 @@ fn a_failed_restore_writes_its_saved_tab() {
             zoomed: None,
             sidebar: Sidebar::default(),
             drawer: closed_drawer(),
+            terminals: None,
         },
     };
     core.seed_tab(seed.clone());

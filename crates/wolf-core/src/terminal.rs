@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
 
+use crate::app_state::TerminalLabel;
 use crate::files::SearchRegistry;
 use crate::ids::SessionId;
 use crate::input::{Key, KeyEvent, MouseButton, Nvim, ScrollDirection};
@@ -116,6 +117,8 @@ pub struct TerminalInfo {
     pub id: TerminalId,
     /// The basename of the terminal's program, as [`TerminalFrame::shell`].
     pub program: String,
+    /// The terminal's name, the one a person gave it else its default.
+    pub name: String,
     /// The directory its shell is in, as [`crate::WolfCore::terminal_cwd`] answers.
     pub cwd: Option<PathBuf>,
     /// Whether a program other than the shell holds the pty's foreground.
@@ -291,6 +294,10 @@ pub(crate) struct TerminalColours {
 pub(crate) struct TerminalRegistry {
     me: Weak<TerminalRegistry>,
     sessions: Mutex<BTreeMap<TerminalId, Arc<Session>>>,
+    /// Each registered session's number and the name a person gave it.
+    labels: Mutex<BTreeMap<TerminalId, TerminalLabel>>,
+    /// How many terminals this core has started, which a restore raises.
+    started: AtomicU64,
     /// The terminal the drawer shows or last showed, which may have exited or moved to a pane;
     /// see [`drawer`](Self::drawer).
     drawer: Mutex<Option<TerminalId>>,
@@ -328,6 +335,8 @@ impl TerminalRegistry {
         Arc::new_cyclic(|me| TerminalRegistry {
             me: me.clone(),
             sessions: Mutex::new(BTreeMap::new()),
+            labels: Mutex::new(BTreeMap::new()),
+            started: AtomicU64::new(0),
             drawer: Mutex::new(None),
             next_id: AtomicU64::new(1),
             colours: Mutex::new(TerminalColours::default()),
@@ -376,11 +385,13 @@ impl TerminalRegistry {
 
     /// Spawns `command` (the user's shell for `None`) in `cwd` and registers the session,
     /// its first frame published, with the terminfo directory and session ID the registry holds.
-    /// Fails when the pty or the program cannot be started.
+    /// It takes `saved`'s number and name, raising the count to that number, else the next
+    /// number. Fails when the pty or the program cannot be started.
     pub(crate) fn spawn(
         &self,
         command: Option<TerminalCommand>,
         cwd: &Path,
+        saved: Option<TerminalLabel>,
     ) -> std::io::Result<TerminalId> {
         let id = TerminalId(self.next_id.fetch_add(1, Ordering::SeqCst));
         let command = command.unwrap_or_else(pty::default_command);
@@ -397,13 +408,25 @@ impl TerminalRegistry {
             self.wake.clone(),
             self.me.clone(),
         )?;
-        self.register(session, colours);
+        let label = match saved {
+            Some(label) => {
+                self.started.fetch_max(label.number, Ordering::SeqCst);
+                label
+            }
+            None => TerminalLabel {
+                number: self.started.fetch_add(1, Ordering::SeqCst) + 1,
+                name: None,
+            },
+        };
+        self.register(session, label, colours);
         Ok(id)
     }
 
-    /// Inserts a started session, then gives it the current colours when they changed since
-    /// `started`, under the colours lock, so a change made during the start is never lost.
-    fn register(&self, session: Arc<Session>, started: TerminalColours) {
+    /// Inserts a started session's label, then the session, then gives it the current colours
+    /// when they changed since `started`, under the colours lock, so a change made during the
+    /// start is never lost.
+    fn register(&self, session: Arc<Session>, label: TerminalLabel, started: TerminalColours) {
+        self.labels.lock().insert(session.id, label);
         self.sessions.lock().insert(session.id, session.clone());
         let colours = self.colours.lock();
         if *colours != started {
@@ -412,14 +435,14 @@ impl TerminalRegistry {
     }
 
     /// The terminal Toggle Terminal shows: the drawer's, while it runs and no pane shows it,
-    /// else a new one of the user's shell in the tab's cwd, which becomes the drawer's.
-    /// Spawning opens a pty and forks and execs, never an RPC.
-    pub(crate) fn drawer_pick(&self) -> std::io::Result<TerminalId> {
+    /// else a new one of the user's shell in the tab's cwd, which becomes the drawer's and takes
+    /// `saved`'s number and name. Spawning opens a pty and forks and execs, never an RPC.
+    pub(crate) fn drawer_pick(&self, saved: Option<TerminalLabel>) -> std::io::Result<TerminalId> {
         let mut drawer = self.drawer.lock();
         if let Some(id) = drawer.filter(|id| self.is_live(*id) && !self.in_pane(*id)) {
             return Ok(id);
         }
-        let id = self.spawn(None, &self.tab_cwd())?;
+        let id = self.spawn(None, &self.tab_cwd(), saved)?;
         *drawer = Some(id);
         Ok(id)
     }
@@ -497,9 +520,11 @@ impl TerminalRegistry {
             .map(|session| {
                 let win = self.placeholder_win(session.id);
                 let in_drawer = win.is_some_and(|win| self.is_drawer_win(win));
+                let name = self.session_name(&session);
                 TerminalInfo {
                     id: session.id,
                     program: session.shell.clone(),
+                    name,
                     cwd: session.shell_cwd(),
                     running: session.runs_program(),
                     win,
@@ -529,9 +554,68 @@ impl TerminalRegistry {
             .is_some_and(|buffer| buffer.is_drawer)
     }
 
-    /// The session's shell name, for a terminal pane's status bar.
-    pub(crate) fn shell_name(&self, id: TerminalId) -> Option<String> {
-        self.get(id).map(|session| session.shell.clone())
+    /// Terminal `id`'s name, for a terminal pane's status bar; `None` for an unknown session.
+    pub(crate) fn name(&self, id: TerminalId) -> Option<String> {
+        let session = self.get(id)?;
+        Some(self.session_name(&session))
+    }
+
+    /// `session`'s name, its default while it has no label.
+    fn session_name(&self, session: &Session) -> String {
+        let label = self.labels.lock().get(&session.id).cloned();
+        match label {
+            Some(label) => display_name(&session.shell, &label),
+            None => session.shell.clone(),
+        }
+    }
+
+    /// Each running terminal's name, ascending by id. Brief locks and no syscall, since a
+    /// server reads it on every wake.
+    pub(crate) fn names(&self) -> Vec<(TerminalId, String)> {
+        let sessions: Vec<Arc<Session>> = self.sessions.lock().values().cloned().collect();
+        let labels = self.labels.lock().clone();
+        sessions
+            .into_iter()
+            .filter(|session| !session.has_exited())
+            .map(|session| {
+                let name = match labels.get(&session.id) {
+                    Some(label) => display_name(&session.shell, label),
+                    None => session.shell.clone(),
+                };
+                (session.id, name)
+            })
+            .collect()
+    }
+
+    /// Terminal `id`'s number and the name a person gave it, `None` for an unknown session.
+    pub(crate) fn label(&self, id: TerminalId) -> Option<TerminalLabel> {
+        self.labels.lock().get(&id).cloned()
+    }
+
+    /// How many terminals this core has started, a restore's saved count included.
+    pub(crate) fn started(&self) -> u64 {
+        self.started.load(Ordering::SeqCst)
+    }
+
+    /// Raises the count of started terminals to `started`, never lowering it, so a restore
+    /// hands out no number its saved tab's terminals took.
+    pub(crate) fn restore_started(&self, started: u64) {
+        self.started.fetch_max(started, Ordering::SeqCst);
+    }
+
+    /// Names running terminal `id` `name`, trimmed, or gives it its default name when that
+    /// leaves nothing; `false` and nothing renamed when no running terminal is `id`.
+    pub(crate) fn rename(&self, id: TerminalId, name: &str) -> bool {
+        let name = name.trim();
+        let live = self.is_live(id);
+        let mut labels = self.labels.lock();
+        match labels.get_mut(&id).filter(|_| live) {
+            Some(label) => {
+                label.name = (!name.is_empty()).then(|| name.to_owned());
+                true
+            }
+            None => false,
+        }
     }
 
     pub(crate) fn key(&self, id: TerminalId, key: KeyEvent) {
@@ -644,6 +728,7 @@ impl TerminalRegistry {
     /// Takes a session out of the registry, hanging it up if it still runs.
     pub(crate) fn remove(&self, id: TerminalId) {
         let removed = self.sessions.lock().remove(&id);
+        self.labels.lock().remove(&id);
         if let Some(session) = removed {
             session.mark_removed();
             if !session.has_exited() {
@@ -693,6 +778,7 @@ impl TerminalRegistry {
         let sessions: Vec<Arc<Session>> = std::mem::take(&mut *self.sessions.lock())
             .into_values()
             .collect();
+        self.labels.lock().clear();
         for session in &sessions {
             session.mark_removed();
             session.request_hangup();
@@ -733,7 +819,7 @@ impl TerminalRegistry {
         };
         self.runtime.spawn(async move {
             let target = TerminalTarget::Window(win);
-            if let Err(e) = spawn_and_bind(registry, nvim, None, None, target).await {
+            if let Err(e) = spawn_and_bind(registry, nvim, None, None, target, None).await {
                 tracing::warn!("`:terminal` could not show its terminal: {e}");
             }
         });
@@ -777,7 +863,7 @@ impl TerminalRegistry {
             let cwd = origin.shell_cwd().filter(|dir| dir.is_dir());
             let command = Some(origin.command.clone());
             let target = TerminalTarget::Split { win, orientation };
-            if let Err(e) = spawn_and_bind(registry, nvim, command, cwd, target).await {
+            if let Err(e) = spawn_and_bind(registry, nvim, command, cwd, target, None).await {
                 tracing::warn!("a terminal split could not show its terminal: {e}");
             }
         });
@@ -815,17 +901,19 @@ impl TerminalRegistry {
 }
 
 /// Starts `command` (the user's shell for `None`) and shows it in `target`, returning its id.
-/// It starts in `cwd`, else in the tab's cwd. `Ok(None)` when it could not start, which is
-/// logged, or Neovim bound nothing; the terminal is removed then and on an error. Spawning is a pty and a fork on the calling task, never an RPC.
+/// It starts in `cwd`, else in the tab's cwd, and takes `saved`'s number and name when given.
+/// `Ok(None)` when it could not start, which is logged, or Neovim bound nothing; the terminal is
+/// removed then and on an error. Spawning is a pty and a fork on the calling task, never an RPC.
 pub(crate) async fn spawn_and_bind(
     registry: Arc<TerminalRegistry>,
     nvim: Nvim,
     command: Option<TerminalCommand>,
     cwd: Option<PathBuf>,
     target: TerminalTarget,
+    saved: Option<TerminalLabel>,
 ) -> Result<Option<TerminalId>, NvimError> {
     let cwd = cwd.unwrap_or_else(|| registry.tab_cwd());
-    let id = match registry.spawn(command, &cwd) {
+    let id = match registry.spawn(command, &cwd, saved) {
         Ok(id) => id,
         Err(e) => {
             tracing::warn!("a terminal could not start: {e}");
@@ -843,6 +931,24 @@ pub(crate) async fn spawn_and_bind(
             Err(e)
         }
     }
+}
+
+/// A terminal's default name: its program's basename `shell` for number 1, else `shell` with
+/// its number in parentheses (`specs/terminal-panes.md#terminal-names`).
+fn default_name(shell: &str, number: u64) -> String {
+    if number == 1 {
+        shell.to_owned()
+    } else {
+        format!("{shell} ({number})")
+    }
+}
+
+/// A terminal's name: the one a person gave it, else its default name.
+fn display_name(shell: &str, label: &TerminalLabel) -> String {
+    label
+        .name
+        .clone()
+        .unwrap_or_else(|| default_name(shell, label.number))
 }
 
 /// Shows terminal `id` in `target` through `wolf_terminal_bind`, which moves it from any

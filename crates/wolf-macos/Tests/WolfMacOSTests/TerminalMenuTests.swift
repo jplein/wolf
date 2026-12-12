@@ -7,9 +7,9 @@ import XCTest
 @testable import WolfMacOS
 
 /// `AppMenu.install(target:)` over a bare `AppDelegate`, as `ClosePaneMenuTests` builds it: the
-/// View menu offers New Terminal, Show Terminal… and Kill Terminal…, each dispatching its own
-/// command through `handleCommandMenuItem(_:)`, and `validateMenuItem(_:)` enables each with no
-/// key window to read.
+/// View menu offers New Terminal, Show Terminal…, Kill Terminal… and Rename Terminal…, each
+/// dispatching its own command through `handleCommandMenuItem(_:)`, and `validateMenuItem(_:)`
+/// enables each with no key window to read.
 @MainActor
 final class TerminalMenuTests: XCTestCase {
 
@@ -28,7 +28,7 @@ final class TerminalMenuTests: XCTestCase {
     let titles = viewMenu.items.map(\.title)
     let want: [(title: String, kind: CommandKind)] = [
       ("New Terminal", .newTerminal), ("Show Terminal…", .showTerminal),
-      ("Kill Terminal…", .killTerminal),
+      ("Kill Terminal…", .killTerminal), ("Rename Terminal…", .renameTerminal),
     ]
     for (title, kind) in want {
       guard let item = viewMenu.items.first(where: { $0.title == title }) else {

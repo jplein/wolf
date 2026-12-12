@@ -1,8 +1,8 @@
 //! Integration tests of the `wolf-ffi` terminal-session bridge: `WolfCoreHandle`'s
-//! `open_terminal`, `bind_terminal`, `show_terminal`, `new_terminal`, `terminal_frame`, the
-//! input calls, `resize_terminal`, `close_terminal`, `live_terminals`, `terminal_list`,
-//! `terminal_selection_text`, `set_terminal_shown` and `has_pending_intents`, the opaque
-//! `FfiTerminalFrame`, `FfiTerminalCell` and `FfiTerminalInfo` read paths, and
+//! `open_terminal`, `bind_terminal`, `show_terminal`, `new_terminal`, `rename_terminal`,
+//! `terminal_frame`, the input calls, `resize_terminal`, `close_terminal`, `live_terminals`,
+//! `terminal_list`, `terminal_selection_text`, `set_terminal_shown` and `has_pending_intents`,
+//! the opaque `FfiTerminalFrame`, `FfiTerminalCell` and `FfiTerminalInfo` read paths, and
 //! `FfiWinBuffer::terminal`.
 //!
 //! Each test starts a real, hermetic Neovim through `wolf_ffi_start` and a real `/bin/sh` in
@@ -15,8 +15,8 @@
 //! These are measured against the real components by the core and `wolf-vt` suites, and
 //! re-observed here by the assertions that depend on them:
 //!
-//! - A command other than `""` runs as `/bin/sh -c <command>`, so the session's shell name,
-//!   which `pane_status` reports, is `sh`.
+//! - A command other than `""` runs as `/bin/sh -c <command>`, so its program is `sh`, and the
+//!   name of the session's first terminal, which `pane_status` reports, is `sh`.
 //! - `/bin/sh` with no argument on a tty is interactive and echoes what it is typed, so a
 //!   test looks for the output of an expression (`$((6*7))`) the typed text does not contain.
 //! - Under `stty raw -echo`, `cat -v` prints each byte it is sent as it arrives, ESC as `^[`.
@@ -172,8 +172,8 @@ fn open(handle: &WolfCoreHandle, win: i64, target: u8, command: &str) -> u64 {
 }
 
 /// A session opened into the current window binds that window's `FfiWinBuffer::terminal`,
-/// reports the shell name as the pane's status, and publishes its styled cells through the
-/// flat per-row accessors.
+/// reports its name, `sh` for the session's first terminal, as the pane's status, and publishes
+/// its styled cells through the flat per-row accessors.
 #[test]
 fn open_terminal_binds_the_window_and_publishes_styled_cells() {
     let Some(handle) = start() else {
@@ -237,8 +237,9 @@ fn open_terminal_binds_the_window_and_publishes_styled_cells() {
     assert_eq!(
         (status.filename(), status.abs_path()),
         ("sh".to_owned(), String::new()),
-        "a terminal pane's status must name the session's shell, `sh` for a `/bin/sh -c` \
-         command, with an empty path. `[No Name]` means the bridge read the placeholder buffer"
+        "a terminal pane's status must be its terminal's name, `sh` for the first of a \
+         `/bin/sh -c` command, with an empty path. `[No Name]` means the bridge read the \
+         placeholder buffer"
     );
 
     handle.shutdown();
@@ -574,8 +575,8 @@ fn split_target_and_bind() {
 }
 
 /// One row of `terminal_list`, read through every `FfiTerminalInfo` accessor, as (id, program,
-/// cwd, running, window, in the drawer).
-type ListRow = (u64, String, String, bool, i64, bool);
+/// name, cwd, running, window, in the drawer).
+type ListRow = (u64, String, String, String, bool, i64, bool);
 
 /// `terminal_list`, row by row.
 fn list_rows(handle: &WolfCoreHandle) -> Vec<ListRow> {
@@ -586,6 +587,7 @@ fn list_rows(handle: &WolfCoreHandle) -> Vec<ListRow> {
             (
                 info.id(),
                 info.program(),
+                info.name(),
                 info.cwd(),
                 info.running(),
                 info.win(),
@@ -625,26 +627,36 @@ fn the_terminal_list_and_show_cross_the_bridge() {
     );
     let new_win = handle.active_win();
     sleep(NEGATIVE_SETTLE);
+    let sh = "sh".to_owned();
     let want = vec![
-        (a, "sh".to_owned(), cwd_text.clone(), false, original, false),
-        (b, "sh".to_owned(), cwd_text, false, new_win, false),
+        (
+            a,
+            sh.clone(),
+            sh.clone(),
+            cwd_text.clone(),
+            false,
+            original,
+            false,
+        ),
+        (b, sh, "sh (2)".to_owned(), cwd_text, false, new_win, false),
     ];
     let rows = list_rows(&handle);
     assert_eq!(
         rows, want,
-        "terminal_list() must read, ascending by id(), as (id, program, cwd, running, win, \
-         in_drawer): {a} in window {original} and {b} in window {new_win}, both `sh` in the \
-         core's cwd at a prompt. A 0 or an empty string where the core has a value means that \
-         accessor drops it."
+        "terminal_list() must read, ascending by id(), as (id, program, name, cwd, running, win, \
+         in_drawer): {a} in window {original} and {b} in window {new_win}, both running `sh` in \
+         the core's cwd at a prompt, named `sh` and `sh (2)`, the core's first and second \
+         terminals. A 0 or an empty string where the core has a value means that accessor drops \
+         it, and `sh` for {b} that name() reads the program."
     );
 
     handle.terminal_text(a, "sleep 600\n".to_owned());
     let row = poll_last(
         || list_row(&handle, a),
-        |row| row.as_ref().is_some_and(|row| row.3),
+        |row| row.as_ref().is_some_and(|row| row.4),
     );
     assert!(
-        row.as_ref().is_some_and(|row| row.3),
+        row.as_ref().is_some_and(|row| row.4),
         "running() of {a} must turn true while `sleep` holds its foreground; its row reads \
          {row:?}"
     );
@@ -656,8 +668,8 @@ fn the_terminal_list_and_show_cross_the_bridge() {
     let wins = poll_last(
         || {
             (
-                list_row(&handle, a).map(|row| row.4),
-                list_row(&handle, b).map(|row| row.4),
+                list_row(&handle, a).map(|row| row.5),
+                list_row(&handle, b).map(|row| row.5),
             )
         },
         |wins| *wins == (Some(new_win), Some(0)),
@@ -671,11 +683,68 @@ fn the_terminal_list_and_show_cross_the_bridge() {
     );
 
     handle.toggle_terminal();
-    let rows = poll_last(|| list_rows(&handle), |rows| rows.iter().any(|row| row.5));
+    let rows = poll_last(|| list_rows(&handle), |rows| rows.iter().any(|row| row.6));
     assert!(
-        rows.iter().any(|row| row.5 && row.4 != 0),
+        rows.iter().any(|row| row.6 && row.5 != 0),
         "after toggle_terminal() opened the drawer, a row must read in_drawer() true with its \
          window; the list reads {rows:?}"
+    );
+
+    handle.shutdown();
+}
+
+/// F2. `rename_terminal` crosses the bridge: it answers true for a running terminal, which
+/// `terminal_list` then names by the trimmed name, as its pane's status does.
+#[test]
+fn a_rename_crosses_the_bridge() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+    common::pin_default_shell();
+    let handle = start_attached(&common::fresh_cwd());
+    let original = active_window(&handle);
+    open(&handle, original, TARGET_WINDOW, "exec /bin/sh");
+    let b = open(&handle, 0, TARGET_SPLIT_VERTICAL, "exec /bin/sh");
+    poll(
+        "the split's window to be current and show the second terminal",
+        || {
+            let win = handle.active_win();
+            win != original && handle.win_buffer(win).terminal() == b
+        },
+    );
+    let b_win = handle.active_win();
+    let name = poll_last(|| list_row(&handle, b).map(|row| row.2), Option::is_some);
+    assert_eq!(
+        name.as_deref(),
+        Some("sh (2)"),
+        "premise: the core's second terminal {b} is named `sh (2)` before its rename"
+    );
+
+    let renamed = handle.rename_terminal(b, "  work  ".to_owned());
+    assert!(
+        renamed,
+        "rename_terminal({b}, \"  work  \") of a running terminal must answer true; it answered \
+         {renamed}"
+    );
+    let name = poll_last(
+        || list_row(&handle, b).map(|row| row.2),
+        |name| name.as_deref() == Some("work"),
+    );
+    assert_eq!(
+        name.as_deref(),
+        Some("work"),
+        "after the rename, terminal_list() must name {b} `work`, the name trimmed; the left side \
+         is its name(), None while it lists no {b}"
+    );
+    poll("a grid showing the renamed terminal's window", || {
+        handle.grid_for_win(b_win) != 0
+    });
+    let status = handle.pane_status_for_grid(handle.grid_for_win(b_win));
+    assert_eq!(
+        status.filename(),
+        "work",
+        "the renamed terminal's pane status must read its name `work`; the left side is the \
+         filename it read. `sh` means pane_status reports the program and not the name"
     );
 
     handle.shutdown();
@@ -711,13 +780,22 @@ fn new_terminal_opens_in_the_current_window() {
         handle.live_terminals()
     );
 
-    let want = (id, "sh".to_owned(), cwd_text, false, original, false);
+    let want = (
+        id,
+        "sh".to_owned(),
+        "sh".to_owned(),
+        cwd_text,
+        false,
+        original,
+        false,
+    );
     let row = poll_last(|| list_row(&handle, id), |row| row.as_ref() == Some(&want));
     assert_eq!(
         row,
         Some(want),
-        "terminal_list() must report {id} as (id, program, cwd, running, win, in_drawer): the \
-         user's `sh` in the core's cwd, at a prompt, in window {original}, not the drawer"
+        "terminal_list() must report {id} as (id, program, name, cwd, running, win, in_drawer): \
+         the user's `sh`, the core's first terminal and so named `sh`, in the core's cwd, at a \
+         prompt, in window {original}, not the drawer"
     );
 
     handle.shutdown();

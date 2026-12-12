@@ -341,6 +341,10 @@ pub trait CoreApi {
     #[must_use]
     fn show_terminal(&self, id: TerminalId) -> bool;
 
+    /// Renames terminal `id`. Through a client: a request. See [`WolfCore::rename_terminal`].
+    #[must_use]
+    fn rename_terminal(&self, id: TerminalId, name: &str) -> bool;
+
     /// Opens a new terminal in the current window. Through a client: an operation. See
     /// [`WolfCore::new_terminal`].
     fn new_terminal(&self);

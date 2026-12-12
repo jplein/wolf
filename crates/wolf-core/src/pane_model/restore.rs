@@ -218,6 +218,10 @@ impl PaneModel {
         if drawer_open {
             fx.push(PaneEffect::ReopenDrawer {
                 focus_win: focus_leaf.and_then(|id| self.win_of(id)),
+                label: content
+                    .terminals
+                    .as_ref()
+                    .and_then(|terminals| terminals.drawer.clone()),
             });
             self.restore = Restore::AwaitingDrawer {
                 zoom: targets.zoom,
@@ -346,7 +350,8 @@ mod tests {
             matches!(
                 fx.as_slice(),
                 [PaneEffect::ReopenDrawer {
-                    focus_win: Some(LEAF0_WIN)
+                    focus_win: Some(LEAF0_WIN),
+                    label: None,
                 }]
             ),
             "the rebuilt tab must reopen the drawer and then focus leaf 0's window {LEAF0_WIN} \

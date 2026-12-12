@@ -77,7 +77,7 @@ The server keeps the version of each terminal's frame it last sent each client. 
 
 ### Session state
 
-The pane layout, the liveness and restart generation, the drawer's terminal, the running terminals, every pane's navigation history and the saved tab are sent whole as `state` whenever they differ from what was last sent. The client answers its accessors of each from the last state it took, and its layout as [the layout echo](#the-layout-echo) says.
+The pane layout, the liveness and restart generation, the drawer's terminal, the running terminals and their names, every pane's navigation history and the saved tab are sent whole as `state` whenever they differ from what was last sent. The client answers its accessors of each from the last state it took, and its layout as [the layout echo](#the-layout-echo) says.
 
 ### Operations
 
@@ -113,19 +113,19 @@ A tab whose client does not drive paints the session at the driver's sizes, clip
 
 `SessionClient::connect` sends the hello, reads the answer and the attach, and starts a reader thread that applies everything the server sends and fires the front-end's wake as an in-process core does. It fails with `SessionError::Version` when the server speaks another version. It ignores `SIGPIPE` for the process, as `WolfCore::start` does, so a write to a server that has gone fails rather than kills the host.
 
-| Route                    | Methods                                                                                                                                                                                       |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The replica              | `read_snapshot` and the reads of it, `window_cursor`, `open_files`, `preview_body`, `preview_page`, `pane_status`, `display_path`, and `live_cwd` from the records                            |
-| The session state        | `restart_generation`, `liveness`, `pane_layout`, `sync_panes`, `drawer_terminal`, `live_terminals`, the navigation-history reads, `saved_tab`                                                 |
-| Terminal frames          | `terminal_frame`                                                                                                                                                                              |
-| Queues                   | `drain_commands`; `drain_intents` answers none and `has_pending_intents` `false`, since the server's pane model takes every intent                                                            |
-| The client's own machine | `recent_dirs`, `record_recent_dir`, `command_mru`                                                                                                                                             |
-| Searches                 | `start_file_search`, `start_search`, an operation each, then the server's updates ([Searches](#searches))                                                                                     |
-| Operations               | Every method that returns nothing and blocks on nothing                                                                                                                                       |
-| Requests                 | Every blocking query, `mru_recent`, `preview_asset`, the terminal opens and binds, `terminal_list`, the restart calls, the pane-model calls but `SetArea` and the saved-tab calls, and `kill` |
-| `end`, forced            | `shutdown`, which is `Ok` when the server has already gone                                                                                                                                    |
+| Route                    | Methods                                                                                                                                                                                                          |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The replica              | `read_snapshot` and the reads of it, `window_cursor`, `open_files`, `preview_body`, `preview_page`, `pane_status`, `display_path`, and `live_cwd` from the records                                               |
+| The session state        | `restart_generation`, `liveness`, `pane_layout`, `sync_panes`, `drawer_terminal`, `live_terminals`, the navigation-history reads, `saved_tab`                                                                    |
+| Terminal frames          | `terminal_frame`                                                                                                                                                                                                 |
+| Queues                   | `drain_commands`; `drain_intents` answers none and `has_pending_intents` `false`, since the server's pane model takes every intent                                                                               |
+| The client's own machine | `recent_dirs`, `record_recent_dir`, `command_mru`                                                                                                                                                                |
+| Searches                 | `start_file_search`, `start_search`, an operation each, then the server's updates ([Searches](#searches))                                                                                                        |
+| Operations               | Every method that returns nothing and blocks on nothing                                                                                                                                                          |
+| Requests                 | Every blocking query, `mru_recent`, `preview_asset`, the terminal opens and binds, `terminal_list`, `rename_terminal`, the restart calls, the pane-model calls but `SetArea` and the saved-tab calls, and `kill` |
+| `end`, forced            | `shutdown`, which is `Ok` when the server has already gone                                                                                                                                                       |
 
-A terminal pane's `pane_status` names the program its frame reports. `sync_panes` answers whether the layout the client presents differs from what its last call saw.
+A terminal pane's `pane_status` names the terminal by the session state's names, or by the program its frame reports while the state names no such terminal. `sync_panes` answers whether the layout the client presents differs from what its last call saw.
 
 The recent folders and the command palette's recency are the client's own machine's, by the functions `WolfCore`'s methods use, and a front-end's tab on another machine's session records a folder it opens with that machine ([application-state.md §1](application-state.md#1-storage)). The searches, the recent files and the preview's images are the server's machine's. `preview_asset`'s answer carries the image's bytes as one msgpack binary beside its `mime`, not as a serde body.
 

@@ -17,8 +17,8 @@
 //! - [`FfiTerminalFrame`] — an opaque handle on one terminal session's published
 //!   frame, read row by row through [`FfiTerminalFrame::row_cells`]; the session calls
 //!   are `WolfCoreHandle` methods named `terminal_*`, plus `open_terminal`,
-//!   `bind_terminal`, `queue_bind_terminal`, `show_terminal`, `new_terminal`,
-//!   `resize_terminal`, `close_terminal` and `live_terminals`; `terminal_list` returns an
+//!   `bind_terminal`, `queue_bind_terminal`, `show_terminal`, `rename_terminal`,
+//!   `new_terminal`, `resize_terminal`, `close_terminal` and `live_terminals`; `terminal_list` returns an
 //!   [`FfiTerminalInfo`] per live terminal.
 //! - [`FfiGridFrame`] — an opaque handle on one editor grid's published frame, taken in
 //!   constant time; its rows are read through [`FfiGridFrame::row`], each an [`FfiGridRow`]
@@ -687,6 +687,9 @@ mod ffi {
         // Show Terminal's call: `queue_bind_terminal` into the active pane, the drawer included,
         // moving it from any other window; false for an id with no running terminal or a gone core.
         fn show_terminal(&self, id: u64) -> bool;
+        // Rename Terminal's call: the trimmed name, or the default name when that is empty;
+        // false for an id with no running terminal or a gone core.
+        fn rename_terminal(&self, id: u64, name: String) -> bool;
         // New Terminal's call: opens a terminal in Neovim's current window, the drawer included,
         // as `:terminal` does there; a no-op when the core is gone.
         fn new_terminal(&self);
@@ -744,6 +747,8 @@ mod ffi {
         fn id(&self) -> u64;
         // The basename of the terminal's program.
         fn program(&self) -> String;
+        // The terminal's name, the one a person gave it else its default.
+        fn name(&self) -> String;
         // The directory its shell is in; "" when unknown.
         fn cwd(&self) -> String;
         // Whether a program other than the shell holds the pty's foreground.
@@ -2181,6 +2186,7 @@ pub fn wolf_ffi_app_state_add_tab(
                         ..app::Sidebar::default()
                     },
                     drawer: None,
+                    terminals: None,
                 },
             });
         }
@@ -2245,7 +2251,11 @@ pub fn wolf_ffi_app_state_push_pane(kind: u8, path: String, weight: f64) {
                 top_line: None,
             },
             pane_kind::PREVIEW => app::Pane::Preview { path, scroll: None },
-            pane_kind::TERMINAL => app::Pane::Terminal { path },
+            pane_kind::TERMINAL => app::Pane::Terminal {
+                path,
+                number: None,
+                name: None,
+            },
             _ => empty_edit_pane(),
         };
         app_scratch().stack.push((app::Node::Pane(pane), weight));
@@ -3812,6 +3822,7 @@ pub struct FfiTerminalFrame {
 pub struct FfiTerminalInfo {
     id: u64,
     program: String,
+    name: String,
     cwd: String,
     running: bool,
     win: i64,

@@ -2124,6 +2124,19 @@ impl WolfCoreHandle {
         })
     }
 
+    /// Rename Terminal's call: names running terminal `id` `name` through
+    /// [`WolfCore::rename_terminal`], trimmed, or its default name when that leaves nothing.
+    /// `false` for an id with no running terminal or a shut-down core.
+    #[must_use]
+    pub fn rename_terminal(&self, id: u64, name: String) -> bool {
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|core| core.rename_terminal(TerminalId(id), &name))
+        })
+    }
+
     /// New Terminal's call: opens a new terminal in Neovim's current window, the drawer
     /// included, through [`WolfCore::new_terminal`]. A no-op once the core is shut down.
     pub fn new_terminal(&self) {

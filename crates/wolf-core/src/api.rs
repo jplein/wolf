@@ -22,7 +22,7 @@ use parking_lot::{Mutex, RwLock};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{self, UnboundedSender};
 
-use crate::app_state::{Sidebar, Tab, TabContent};
+use crate::app_state::{Sidebar, Tab, TabContent, TerminalLabel};
 use crate::app_state_store::AppStateStore;
 use crate::buffer_picker::BufInfo;
 use crate::command::Command;
@@ -363,15 +363,14 @@ pub(crate) fn canonical_home() -> Option<&'static Path> {
         .as_deref()
 }
 
-/// The terminal leaves of a rebuild-layout document, as their DFS leaf index (the index of
-/// their window handle) and their non-empty `path`. Empty for a document that does not
+/// A terminal leaf of a rebuild-layout document: its DFS leaf index (the index of its window
+/// handle), its non-empty `path`, and the number and name it was saved with.
+type TerminalLeaf = (usize, Option<PathBuf>, Option<TerminalLabel>);
+
+/// The terminal leaves of a rebuild-layout document. Empty for a document that does not
 /// parse, which `wolf_rebuild_layout` realizes as no windows.
-fn terminal_leaves(spec_json: &str) -> Vec<(usize, Option<PathBuf>)> {
-    fn walk(
-        node: &serde_json::Value,
-        index: &mut usize,
-        found: &mut Vec<(usize, Option<PathBuf>)>,
-    ) {
+fn terminal_leaves(spec_json: &str) -> Vec<TerminalLeaf> {
+    fn walk(node: &serde_json::Value, index: &mut usize, found: &mut Vec<TerminalLeaf>) {
         if node.get("leaf").and_then(serde_json::Value::as_bool) == Some(true) {
             if node.get("terminal").and_then(serde_json::Value::as_bool) == Some(true) {
                 let path = node
@@ -379,7 +378,13 @@ fn terminal_leaves(spec_json: &str) -> Vec<(usize, Option<PathBuf>)> {
                     .and_then(serde_json::Value::as_str)
                     .filter(|path| !path.is_empty())
                     .map(PathBuf::from);
-                found.push((*index, path));
+                let number = node.get("number").and_then(serde_json::Value::as_u64);
+                let name = node
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
+                let label = number.map(|number| TerminalLabel { number, name });
+                found.push((*index, path, label));
             }
             *index += 1;
             return;
@@ -1247,8 +1252,9 @@ impl WolfCore {
     /// focused leaf's, when the document marks one.
     ///
     /// `init.lua` opens nothing in a terminal leaf's window. Once the handles return, core
-    /// starts a session of the user's shell for each terminal leaf, in the leaf's `path`
-    /// when that is an existing directory and else in the tab's cwd, and binds
+    /// starts a session of the user's shell for each terminal leaf, numbered and named as the
+    /// leaf says, in the leaf's `path` when that is an existing directory and else in the
+    /// tab's cwd, and binds
     /// it into that window, blocking as [`open_terminal`](Self::open_terminal) does. A
     /// window target moves no focus and emits no intent, so the returned handles still zip
     /// onto the front-end's leaves; a leaf whose session cannot start keeps an empty window.
@@ -1280,7 +1286,7 @@ impl WolfCore {
                 }
             }
         };
-        for (index, path) in terminal_leaves(spec_json) {
+        for (index, path, label) in terminal_leaves(spec_json) {
             let Some(&win) = handles.get(index).filter(|win| **win != 0) else {
                 continue;
             };
@@ -1290,6 +1296,7 @@ impl WolfCore {
                 None,
                 path.filter(|dir| dir.is_dir()),
                 TerminalTarget::Window(win),
+                label,
             );
             if let Err(e) = self.block_on_rpc("terminal_bind", open) {
                 tracing::warn!("a terminal leaf could not show its terminal: {e}");
@@ -1334,7 +1341,13 @@ impl WolfCore {
     /// `false` when a terminal was needed and none could start, which is logged, so no
     /// `drawer_open` follows.
     pub fn toggle_terminal(&self) -> bool {
-        match self.terminals.drawer_pick() {
+        self.toggle_drawer(None)
+    }
+
+    /// [`toggle_terminal`](Self::toggle_terminal), whose new terminal, when it starts one,
+    /// takes `saved`'s number and name.
+    pub(crate) fn toggle_drawer(&self, saved: Option<TerminalLabel>) -> bool {
+        match self.terminals.drawer_pick(saved) {
             Ok(id) => {
                 self.send_input(InputEvent::ToggleTerminal { id });
                 true
@@ -1548,8 +1561,8 @@ impl WolfCore {
 
     /// Computes the per-pane statusbar strings for the window drawing into `grid`.
     ///
-    /// A terminal pane, whose window shows a session's placeholder, reports the session's
-    /// shell name with empty paths, read from the session rather than a buffer name.
+    /// A terminal pane, whose window shows a session's placeholder, reports the terminal's
+    /// name with empty paths, read from the terminals rather than a buffer name.
     ///
     /// Otherwise it joins `grid` → [`WinInfo::win`](crate::render::WinInfo) → the
     /// per-window buffer path in [`Snapshot::buffers`](crate::render::Snapshot::buffers), then
@@ -1568,7 +1581,7 @@ impl WolfCore {
         // The read guard drops before `live_cwd()` takes its own lock.
         let (buf, terminal) = pane_buffer(&self.read_snapshot(), grid);
         if let Some(id) = terminal {
-            return terminal_pane_status(self.terminals.shell_name(id));
+            return terminal_pane_status(self.terminals.name(id));
         }
         file_pane_status(&buf, self.live_cwd().as_deref())
     }
@@ -1701,6 +1714,7 @@ impl WolfCore {
             command,
             None,
             target,
+            None,
         );
         match self.block_on_rpc("open_terminal", open) {
             Ok(id) => id,
@@ -1771,13 +1785,33 @@ impl WolfCore {
         self.send_input(InputEvent::NewTerminal);
     }
 
-    /// Every running terminal, ascending by id, with its program, its shell's directory as
-    /// [`terminal_cwd`](Self::terminal_cwd) reads it, whether a program other than the shell
-    /// holds its foreground, and the window showing it. Brief locks and one `tcgetpgrp` per
-    /// terminal, no RPC.
+    /// Every running terminal, ascending by id, with its program, its name, its shell's
+    /// directory as [`terminal_cwd`](Self::terminal_cwd) reads it, whether a program other than
+    /// the shell holds its foreground, and the window showing it. Brief locks and one
+    /// `tcgetpgrp` per terminal, no RPC.
     #[must_use]
     pub fn terminal_list(&self) -> Vec<TerminalInfo> {
         self.terminals.list()
+    }
+
+    /// Rename Terminal's call: names running terminal `id` `name`, trimmed of leading and
+    /// trailing whitespace, or gives it back its default name when that leaves nothing. Another
+    /// terminal may hold the same name. The tab is saved with the name. Returns `false`,
+    /// renaming nothing, for an id with no running terminal. Brief locks, no RPC.
+    #[must_use]
+    pub fn rename_terminal(&self, id: TerminalId, name: &str) -> bool {
+        if !self.terminals.rename(id, name) {
+            return false;
+        }
+        self.save_tab();
+        (self.wake)();
+        true
+    }
+
+    /// Each running terminal's name, ascending by id, for the session state. Brief locks, no
+    /// syscall and no RPC.
+    pub(crate) fn terminal_names(&self) -> Vec<(TerminalId, String)> {
+        self.terminals.names()
     }
 
     /// The program each running terminal runs in its foreground other than its shell, ascending
@@ -2594,6 +2628,7 @@ impl CoreApi for WolfCore {
         fn show_terminal(&self, id: TerminalId) -> bool;
         fn new_terminal(&self);
         fn terminal_list(&self) -> Vec<TerminalInfo>;
+        fn rename_terminal(&self, id: TerminalId, name: &str) -> bool;
         fn set_session_id(&self, id: SessionId);
         fn session_id(&self) -> Option<SessionId>;
         fn terminal_cwd(&self, id: TerminalId) -> Option<PathBuf>;

@@ -1,4 +1,5 @@
-// The terminal picker's row titles, how a typed query narrows its rows, and its placeholders.
+// The terminal picker's row titles, how a typed query narrows its rows, its placeholders, and
+// what Rename Terminal… renames.
 
 import XCTest
 
@@ -11,28 +12,30 @@ final class TerminalPickerSeamTests: XCTestCase {
 
   /// One terminal of each kind a row tells apart, in id order: under home at a prompt, under
   /// home with a program running, an unknown directory at a prompt and running, and outside
-  /// home.
+  /// home. Terminal 3's name, `build`, is one a person gave it.
   private let terminals = [
-    TerminalPickerSeam.Terminal(id: 1, program: "sh", cwd: "/Users/u/proj", running: false),
-    TerminalPickerSeam.Terminal(id: 2, program: "zsh", cwd: "/Users/u/proj", running: true),
-    TerminalPickerSeam.Terminal(id: 3, program: "sh", cwd: "", running: false),
-    TerminalPickerSeam.Terminal(id: 4, program: "sh", cwd: "", running: true),
-    TerminalPickerSeam.Terminal(id: 5, program: "sh", cwd: "/tmp/x", running: false),
+    TerminalPickerSeam.Terminal(id: 1, name: "sh", cwd: "/Users/u/proj", running: false),
+    TerminalPickerSeam.Terminal(id: 2, name: "zsh (2)", cwd: "/Users/u/proj", running: true),
+    TerminalPickerSeam.Terminal(id: 3, name: "build", cwd: "", running: false),
+    TerminalPickerSeam.Terminal(id: 4, name: "sh (4)", cwd: "", running: true),
+    TerminalPickerSeam.Terminal(id: 5, name: "sh (5)", cwd: "/tmp/x", running: false),
   ]
 
-  /// A row names the terminal's program, then its directory with home as `~`, then whether a
+  /// A row names the terminal by its name, then its directory with home as `~`, then whether a
   /// program runs in it; an unknown directory is left out, and one outside home is verbatim.
-  func testATitleNamesTheProgramItsDirectoryAndARunningProgram() {
+  func testATitleNamesTheTerminalItsDirectoryAndARunningProgram() {
     let want = [
-      "sh  ~/proj", "zsh  ~/proj  (running)", "sh", "sh  (running)", "sh  /tmp/x",
+      "sh  ~/proj", "zsh (2)  ~/proj  (running)", "build", "sh (4)  (running)",
+      "sh (5)  /tmp/x",
     ]
     let got = terminals.map { TerminalPickerSeam.title($0, home: home) }
     XCTAssertEqual(
       got, want,
       "the titles of terminals 1 to 5 under home \(home) are \(got), want \(want). A"
-        + " zsh row with no \"(running)\" means a running program is not shown;"
+        + " zsh (2) row with no \"(running)\" means a running program is not shown;"
         + " \"/Users/u/proj\" where \"~/proj\" is wanted that home is not abbreviated; a"
-        + " trailing separator on a bare \"sh\" that an unknown directory is not left out")
+        + " trailing separator on a bare \"build\" that an unknown directory is not left out;"
+        + " and an empty start that a row does not start from the terminal's name")
   }
 
   /// A query keeps the rows whose title holds every whitespace-separated word of it, ignoring
@@ -47,8 +50,8 @@ final class TerminalPickerSeamTests: XCTestCase {
       ),
       (
         "zsh run", [2],
-        "a row must hold every word: [2, 4] means any one word keeps a row, as sh  (running)"
-          + " holds run alone"
+        "a row must hold every word: [2, 4] means any one word keeps a row, as"
+          + " sh (4)  (running) holds run alone"
       ),
       ("nomatch", [], "a word no title holds must keep no row"),
     ]
@@ -74,13 +77,30 @@ final class TerminalPickerSeamTests: XCTestCase {
     let cases: [(mode: TerminalPickerSeam.Mode, want: String)] = [
       (.show, "Show terminal…"),
       (.kill, "Kill terminal…"),
+      (.rename, "Rename terminal…"),
     ]
     for (mode, want) in cases {
       XCTAssertEqual(
         mode.placeholder, want,
-        "the \(mode) picker's placeholder is \"\(mode.placeholder)\", want \"\(want)\": the"
-          + " other mode's text means the two pickers read alike, so a user cannot tell the"
-          + " picker that hangs a terminal up from the one that shows it")
+        "the \(mode) picker's placeholder is \"\(mode.placeholder)\", want \"\(want)\":"
+          + " another mode's text means two pickers read alike, so a user cannot tell the"
+          + " picker that hangs a terminal up, or renames it, from the one that shows it")
+    }
+  }
+
+  /// M1. Rename Terminal… renames the active pane's terminal, the drawer's included, and opens
+  /// the picker when the active pane shows none.
+  func testRenameTargetsTheActiveTerminalElseThePicker() {
+    let cases: [(active: UInt64?, want: TerminalPickerSeam.RenameTarget, meaning: String)] = [
+      (3, .terminal(3), "an active terminal pane must be renamed itself, with no picker"),
+      (nil, .picker, "an active pane that shows no terminal must open the picker"),
+    ]
+    for (active, want, meaning) in cases {
+      let got = TerminalPickerSeam.renameTarget(activeTerminal: active)
+      XCTAssertEqual(
+        got, want,
+        "renameTarget(activeTerminal: \(String(describing: active))) is \(got), want"
+          + " \(want): \(meaning)")
     }
   }
 }

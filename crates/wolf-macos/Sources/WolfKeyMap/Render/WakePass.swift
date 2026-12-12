@@ -7,7 +7,7 @@ import Foundation
 public enum WakePass: Equatable {
   /// The editor pass and every repaint after it.
   case full
-  /// Only the terminal panes whose frame moved.
+  /// Only the terminal panes whose frame or status moved.
   case terminals
   /// Nothing: a background tab's wake that changed nothing the tab shows.
   case skip

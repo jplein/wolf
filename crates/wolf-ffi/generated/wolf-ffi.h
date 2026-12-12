@@ -774,6 +774,7 @@ void __swift_bridge__$WolfCoreHandle$resize_terminal(void* self, uint64_t id, ui
 void __swift_bridge__$WolfCoreHandle$close_terminal(void* self, uint64_t id);
 void* __swift_bridge__$WolfCoreHandle$live_terminals(void* self);
 bool __swift_bridge__$WolfCoreHandle$show_terminal(void* self, uint64_t id);
+bool __swift_bridge__$WolfCoreHandle$rename_terminal(void* self, uint64_t id, void* name);
 void __swift_bridge__$WolfCoreHandle$new_terminal(void* self);
 void* __swift_bridge__$WolfCoreHandle$terminal_list(void* self);
 void* __swift_bridge__$WolfCoreHandle$terminal_selection_text(void* self, uint64_t id);
@@ -805,6 +806,7 @@ bool __swift_bridge__$FfiTerminalFrame$has_exited(void* self);
 int32_t __swift_bridge__$FfiTerminalFrame$exit_code(void* self);
 uint64_t __swift_bridge__$FfiTerminalInfo$id(void* self);
 void* __swift_bridge__$FfiTerminalInfo$program(void* self);
+void* __swift_bridge__$FfiTerminalInfo$name(void* self);
 void* __swift_bridge__$FfiTerminalInfo$cwd(void* self);
 bool __swift_bridge__$FfiTerminalInfo$running(void* self);
 int64_t __swift_bridge__$FfiTerminalInfo$win(void* self);

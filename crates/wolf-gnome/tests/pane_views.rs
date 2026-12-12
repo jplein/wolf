@@ -42,6 +42,8 @@ fn restored_views_seed_each_restored_leaf() {
             }),
             Node::Pane(Pane::Terminal {
                 path: "/p".to_owned(),
+                number: None,
+                name: None,
             }),
         ],
     });

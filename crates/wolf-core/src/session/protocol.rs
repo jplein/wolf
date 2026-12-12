@@ -35,7 +35,7 @@ use crate::terminal::{
 ///
 /// A new [`Command`] variant raises it: `commands` carries each command by its variant name, and
 /// a client ends its connection at a message it cannot decode.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,6 +266,10 @@ pub enum Call {
     ShowTerminal {
         id: TerminalId,
     },
+    RenameTerminal {
+        id: TerminalId,
+        name: String,
+    },
     TerminalList,
     TerminalCwd {
         id: TerminalId,
@@ -387,6 +391,7 @@ impl Call {
             | Self::BindTerminal { .. }
             | Self::QueueBindTerminal { .. }
             | Self::ShowTerminal { .. }
+            | Self::RenameTerminal { .. }
             | Self::TerminalList
             | Self::TerminalCwd { .. }
             | Self::TerminalSelectionText { .. }
@@ -597,6 +602,8 @@ pub struct SessionState {
     pub drawer_terminal: Option<TerminalId>,
     /// The running terminals, ascending.
     pub live_terminals: Vec<TerminalId>,
+    /// Each running terminal's name, ascending by id.
+    pub terminal_names: Vec<(TerminalId, String)>,
     /// Every pane's navigation history.
     pub nav_history: NavHistory,
     /// The tab the core last captured, under the ID the client gave it.
@@ -611,6 +618,7 @@ impl Default for SessionState {
             pane_layout: PaneLayout::default(),
             drawer_terminal: None,
             live_terminals: Vec::new(),
+            terminal_names: Vec::new(),
             nav_history: NavHistory::default(),
             saved_tab: None,
         }

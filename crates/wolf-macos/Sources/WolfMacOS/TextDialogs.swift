@@ -1,12 +1,13 @@
-// The text-field sheets that take a typed path where an open panel would browse this Mac.
+// The text-field sheets: a typed path where an open panel would browse this Mac, and a
+// terminal's name.
 
 import AppKit
 import WolfKeyMap
 
-/// Open Remote Folder's machine and path, and Open File's typed path in a tab on another
-/// machine. Each is an `NSAlert` whose accessory view holds labelled text fields, run as a sheet
+/// Open Remote Folder's machine and path, Open File's typed path in a tab on another machine, and
+/// Rename Terminal's name. Each is an `NSAlert` whose accessory view holds labelled text fields, run as a sheet
 /// on the given window, or modally with none. A namespace (`enum` with only static members).
-enum RemoteDialogs {
+enum TextDialogs {
   /// The width of each text field.
   private static let fieldWidth: CGFloat = 280
 
@@ -45,9 +46,24 @@ enum RemoteDialogs {
     run(alert, on: window) { open(RemoteSeam.typedPath(path.stringValue)) }
   }
 
-  /// An editable text field of `fieldWidth`, showing `placeholder` while empty.
-  private static func field(placeholder: String) -> NSTextField {
-    let field = NSTextField(string: "")
+  /// Asks for a terminal's name, the field holding `current`, and hands `rename` the field's
+  /// text once Rename is pressed.
+  static func askTerminalName(
+    on window: NSWindow?, current: String, rename: @escaping (String) -> Void
+  ) {
+    let name = field(placeholder: "Empty for the default name", text: current)
+    let alert = NSAlert()
+    alert.messageText = "Rename Terminal"
+    alert.accessoryView = form([("Name:", name)])
+    alert.addButton(withTitle: "Rename")
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = name
+    run(alert, on: window) { rename(name.stringValue) }
+  }
+
+  /// An editable text field of `fieldWidth` holding `text`, showing `placeholder` while empty.
+  private static func field(placeholder: String, text: String = "") -> NSTextField {
+    let field = NSTextField(string: text)
     field.placeholderString = placeholder
     field.translatesAutoresizingMaskIntoConstraints = false
     field.widthAnchor.constraint(equalToConstant: fieldWidth).isActive = true

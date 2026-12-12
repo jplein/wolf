@@ -135,6 +135,8 @@ fn preview(path: &str, scroll: f64) -> Node {
 fn terminal(path: &str) -> Node {
     Node::Pane(Pane::Terminal {
         path: path.to_owned(),
+        number: None,
+        name: None,
     })
 }
 
@@ -530,6 +532,7 @@ fn the_rebuild_document_carries_kind_cursor_and_zoom() {
         zoomed: Some(PaneRef::Pane(2)),
         sidebar: Sidebar::default(),
         drawer: None,
+        terminals: None,
     };
 
     let spec = tab_rebuild_spec(&tab).expect("a tab with a root must render a rebuild document");

@@ -480,7 +480,15 @@ fn a_lone_leaf_rebuilds_only_when_it_holds_something() {
     let (core, waiter, cwd, layout) = start_panes();
     let first = layout.active.expect("an active first pane");
     let path = cwd.to_str().expect("a UTF-8 temp path").to_owned();
-    core.restore_panes(&tab(Node::Pane(Pane::Terminal { path }), None, None));
+    core.restore_panes(&tab(
+        Node::Pane(Pane::Terminal {
+            path,
+            number: None,
+            name: None,
+        }),
+        None,
+        None,
+    ));
     let layout = restore_end(&core, &waiter);
     let leaves = layout.leaves();
     assert!(

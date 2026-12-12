@@ -54,6 +54,13 @@ public enum RefusalSeam {
   /// Kill Terminal refused: the tab's `terminal_list` was empty.
   public static let noTerminalToKill = "No terminal killed: this tab has no running terminal"
 
+  /// Rename Terminal refused: the tab's `terminal_list` was empty.
+  public static let noTerminalToRename = "No terminal renamed: this tab has no running terminal"
+
+  /// Rename Terminal refused: the terminal was not listed, or core's `rename_terminal` answered
+  /// `false`.
+  public static let terminalNotRenamed = "Terminal not renamed: it has exited"
+
   /// The workspace opened no application for `url`.
   public static func launchFailed(_ url: URL) -> String {
     "No application opened \(url.absoluteString)"

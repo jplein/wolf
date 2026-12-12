@@ -661,7 +661,8 @@ fn typed_terminal_words_open_a_session_here() {
     }
 }
 
-/// `pane_status` of a terminal pane's grid reports the session's shell name and empty paths.
+/// `pane_status` of a terminal pane's grid reports the terminal's name, which for a core's first
+/// terminal is its shell's, `sh`, and empty paths.
 #[test]
 fn pane_status_reports_the_shell_name() {
     let (core, waiter, _cwd) = start_core();
@@ -687,7 +688,8 @@ fn pane_status_reports_the_shell_name() {
             status.abs_path.as_str()
         ),
         ("sh", "", ""),
-        "a terminal pane's status must be the shell's name with empty paths, not {status:?}. \
+        "a terminal pane's status must be its terminal's name, `sh` for a core's first, with empty \
+         paths, not {status:?}. \
          {NO_NAME:?} means pane_status read the placeholder's buffer name instead of the \
          session."
     );

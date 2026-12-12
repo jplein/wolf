@@ -209,7 +209,7 @@ enum ServerEvent {
     /// A new connection, the server's end.
     Connect(UnixStream),
     /// A message a connection's reader decoded.
-    Message(u64, ClientMessage),
+    Message(u64, Box<ClientMessage>),
     /// A connection ended.
     Closed(u64),
     /// The [`SessionServer`] was dropped.
@@ -823,7 +823,7 @@ impl Server {
                 self.connect(stream);
                 true
             }
-            ServerEvent::Message(id, message) => self.message(id, message),
+            ServerEvent::Message(id, message) => self.message(id, *message),
             ServerEvent::Closed(id) => {
                 self.drop_conn(id);
                 true
@@ -992,6 +992,7 @@ impl Server {
             pane_layout: (*core.pane_layout()).clone(),
             drawer_terminal: core.drawer_terminal(),
             live_terminals: core.live_terminals(),
+            terminal_names: core.terminal_names(),
             nav_history: core.nav_history_copy(),
             saved_tab: core.saved_tab(),
         }
@@ -1612,6 +1613,7 @@ impl Server {
                 return to_value(&core.queue_bind_terminal(id, target));
             }
             Call::ShowTerminal { id } => return to_value(&core.show_terminal(id)),
+            Call::RenameTerminal { id, name } => return to_value(&core.rename_terminal(id, &name)),
             Call::TerminalList => return to_value(&core.terminal_list()),
             Call::TerminalCwd { id } => return to_value(&core.terminal_cwd(id)),
             Call::TerminalSelectionText { id } => {
@@ -1646,7 +1648,10 @@ fn read_conn(id: u64, mut stream: UnixStream, events: &Sender<ServerEvent>) {
     while let Ok(value) = wire::read_frame(&mut stream) {
         match ClientMessage::decode(value) {
             Ok(message) => {
-                if events.send(ServerEvent::Message(id, message)).is_err() {
+                if events
+                    .send(ServerEvent::Message(id, Box::new(message)))
+                    .is_err()
+                {
                     return;
                 }
             }

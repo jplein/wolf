@@ -23,6 +23,12 @@ impl FfiTerminalInfo {
         guarded(None, String::new(), || self.program.clone())
     }
 
+    /// The terminal's name, the one a person gave it else its default, such as `zsh (2)`.
+    #[must_use]
+    pub fn name(&self) -> String {
+        guarded(None, String::new(), || self.name.clone())
+    }
+
     /// The directory its shell is in; empty when unknown.
     #[must_use]
     pub fn cwd(&self) -> String {
@@ -52,6 +58,7 @@ impl FfiTerminalInfo {
         Self {
             id: info.id.0,
             program: info.program,
+            name: info.name,
             cwd: info
                 .cwd
                 .map(|cwd| cwd.to_string_lossy().into_owned())

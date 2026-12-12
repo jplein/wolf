@@ -39,6 +39,7 @@ enum AppMenu {
     static let newTerminal = Int(CommandKind.newTerminal.ffi)
     static let showTerminal = Int(CommandKind.showTerminal.ffi)
     static let killTerminal = Int(CommandKind.killTerminal.ffi)
+    static let renameTerminal = Int(CommandKind.renameTerminal.ffi)
     static let openRemoteFolder = Int(CommandKind.openRemoteFolder.ffi)
     static let sessions = Int(CommandKind.sessions.ffi)
     static let endSession = Int(CommandKind.endSession.ffi)
@@ -278,8 +279,8 @@ enum AppMenu {
   /// `⇧⌘f` / a separator / Reset Font Size `⌘0` / Increase Font Size `⌘=` /
   /// Decrease Font Size `⌘-` / a separator / Command Palette… `⌘p` / Buffer
   /// Picker… `⌘e` / Preview / Edit / Preview in Another Pane / Edit in Another
-  /// Pane / Terminal `` ⌃` `` / New Terminal / Show Terminal… / Kill Terminal… / a separator /
-  /// Enter Full Screen `⌃⌘f`). The font-size, palette, preview and terminal titles mirror
+  /// Pane / Terminal `` ⌃` `` / New Terminal / Show Terminal… / Kill Terminal… / Rename
+  /// Terminal… / a separator / Enter Full Screen `⌃⌘f`). The font-size, palette, preview and terminal titles mirror
   /// `wolf_core::COMMAND_SPECS`.
   ///
   /// Project / Search are AppDelegate-targeted view-state items
@@ -369,7 +370,8 @@ enum AppMenu {
       commandItem(
         title: "Terminal", tag: Tag.terminal, keyEquivalent: "`",
         target: target, modifiers: .control))
-    // View > New Terminal, Show Terminal… and Kill Terminal…: always enabled, no key equivalents.
+    // View > New Terminal, Show Terminal…, Kill Terminal… and Rename Terminal…: always enabled,
+    // no key equivalents.
     menu.addItem(
       commandItem(
         title: "New Terminal", tag: Tag.newTerminal, keyEquivalent: "", target: target))
@@ -379,6 +381,9 @@ enum AppMenu {
     menu.addItem(
       commandItem(
         title: "Kill Terminal…", tag: Tag.killTerminal, keyEquivalent: "", target: target))
+    menu.addItem(
+      commandItem(
+        title: "Rename Terminal…", tag: Tag.renameTerminal, keyEquivalent: "", target: target))
     // View > Use full width for content: always enabled; its checkmark tracks isFullWidthActive.
     menu.addItem(
       commandItem(

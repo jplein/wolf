@@ -208,7 +208,7 @@ final class TerminalPickerFlowTests: XCTestCase {
   }
 
   /// The Kill Terminal picker lists the tab's terminals, the hidden one included, each by its
-  /// program, directory and running program, and its choice hangs that terminal up alone.
+  /// name, directory and running program, and its choice hangs that terminal up alone.
   func testKillTerminalsPickerListsTheTabsTerminalsAndHangsUpTheChosenOne() {
     guard let fixture = TerminalViewFixture() else { return }
     defer { fixture.shutdown() }
@@ -235,10 +235,11 @@ final class TerminalPickerFlowTests: XCTestCase {
     let picker = PickerFixture(fixture, mode: .kill)
     picker.view.open()
     let rows = picker.view.list.rows
-    let want = [hidden, shown].map { id in
+    // The core's first and second terminals, both of the user's shell.
+    let want = [(hidden, "sh"), (shown, "sh (2)")].map { id, name in
       TerminalPickerSeam.title(
         TerminalPickerSeam.Terminal(
-          id: id, program: "sh", cwd: handle.terminal_cwd(id).toString(), running: false),
+          id: id, name: name, cwd: handle.terminal_cwd(id).toString(), running: false),
         home: home)
     }
     XCTAssertEqual(
@@ -247,9 +248,10 @@ final class TerminalPickerFlowTests: XCTestCase {
         + " ascending; a missing id means it lists only the terminals a window shows")
     XCTAssertEqual(
       rows.map(\.title), want,
-      "each row must read its terminal's program sh, its directory and no running program:"
-        + " got \(rows.map(\.title)), want \(want). A bare \"sh\" means the directory was lost"
-        + " on the way from terminal_list")
+      "each row must read its terminal's name, sh then sh (2), its directory and no running"
+        + " program: got \(rows.map(\.title)), want \(want). A bare name means the directory was"
+        + " lost on the way from terminal_list, and sh for \(shown) that the row reads the"
+        + " program")
     guard rows.map(\.id) == [hidden, shown] else { return }
     XCTAssertEqual(
       picker.view.list.tableView.selectedRow, 0,
