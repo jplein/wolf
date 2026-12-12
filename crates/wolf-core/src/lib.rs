@@ -16,6 +16,7 @@
 //! ## Modules
 //!
 //! - [`render`]: the toolkit-agnostic render-state model and shared snapshot.
+//! - [`mod@cell_shapes`]: the shapes both front-ends draw in place of the font.
 //! - [`command`]: the canonical, GUI-free command registry ([`Command`]).
 //! - [`command_mru`]: the global command-palette MRU cache (SQLite).
 //! - [`buffer_picker`]: pure candidate assembly + ranking for the buffer picker.
@@ -85,6 +86,7 @@ pub mod api;
 pub mod app_state;
 pub mod app_state_store;
 pub mod buffer_picker;
+pub mod cell_shapes;
 pub mod command;
 pub mod command_mru;
 pub mod config;
@@ -132,6 +134,9 @@ pub use api::{
 };
 pub use app_state_store::{AppStateStore, PROJECT_STATE_LIMIT};
 pub use buffer_picker::{rank_buffers, BufInfo, BufferRow};
+pub use cell_shapes::{
+    cell_shapes, CellShape, ShapeMetrics, ShapePoint, ShapeRect, FIRST_SHAPED_CHAR,
+};
 pub use command::{Command, CommandSpec, MenuGroup, COMMAND_SPECS};
 pub use command_mru::{CommandMru, COMMAND_MRU_LIMIT};
 pub use config::{

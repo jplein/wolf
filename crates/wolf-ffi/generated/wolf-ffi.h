@@ -183,6 +183,18 @@ void* __swift_bridge__$Vec_FfiPreviewLink$get_mut(void* vec_ptr, uintptr_t index
 uintptr_t __swift_bridge__$Vec_FfiPreviewLink$len(void* vec_ptr);
 void* __swift_bridge__$Vec_FfiPreviewLink$as_ptr(void* vec_ptr);
 
+typedef struct FfiCellShapes FfiCellShapes;
+void __swift_bridge__$FfiCellShapes$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiCellShapes$new(void);
+void __swift_bridge__$Vec_FfiCellShapes$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiCellShapes$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiCellShapes$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiCellShapes$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiCellShapes$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiCellShapes$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiCellShapes$as_ptr(void* vec_ptr);
+
 typedef struct FfiHistoryEntry FfiHistoryEntry;
 void __swift_bridge__$FfiHistoryEntry$_free(void* self);
 
@@ -839,6 +851,13 @@ void* __swift_bridge__$FfiPreviewLink$fragment(void* self);
 bool __swift_bridge__$FfiPreviewLink$has_fragment(void* self);
 void* __swift_bridge__$FfiPreviewLink$path(void* self);
 void* __swift_bridge__$FfiPreviewLink$reason(void* self);
+bool __swift_bridge__$FfiCellShapes$drawn(void* self);
+void* __swift_bridge__$FfiCellShapes$rects(void* self);
+void* __swift_bridge__$FfiCellShapes$lines(void* self);
+void* __swift_bridge__$FfiCellShapes$arcs(void* self);
+void* __swift_bridge__$FfiCellShapes$polygon_points(void* self);
+void* __swift_bridge__$FfiCellShapes$polygon_ends(void* self);
+void* __swift_bridge__$FfiCellShapes$shades(void* self);
 void* __swift_bridge__$FfiHistoryEntry$display(void* self);
 uint32_t __swift_bridge__$FfiHistoryEntry$index(void* self);
 bool __swift_bridge__$FfiHistoryEntry$is_current(void* self);
@@ -1030,6 +1049,8 @@ uint16_t __swift_bridge__$wolf_ffi_min_pane_rows(void);
 uint32_t __swift_bridge__$wolf_ffi_marker_column_stride(void);
 void* __swift_bridge__$wolf_ffi_preview_scheme(void);
 void* __swift_bridge__$wolf_ffi_classify_preview_link(void* uri, void* source_path);
+uint32_t __swift_bridge__$wolf_ffi_cell_shapes_first(void);
+void* __swift_bridge__$wolf_ffi_cell_shapes(uint32_t code_point, double width, double height, double underline_thickness);
 uint8_t __swift_bridge__$FfiCommand$kind(void* self);
 uint8_t __swift_bridge__$wolf_ffi_command_kind_end(void);
 bool __swift_bridge__$wolf_ffi_command_kind_retired(uint8_t kind);

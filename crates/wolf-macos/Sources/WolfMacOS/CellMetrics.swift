@@ -33,6 +33,11 @@ struct CellMetrics {
   /// The bold+italic face (falls back to `font` when no distinct face resolves).
   let boldItalicFont: CTFont
 
+  /// The regular face's underline thickness, in points, which sets the stroke weight of the
+  /// characters `CellShapePainter` draws from code. Computed, so the memberwise initializer
+  /// keeps its parameters.
+  var underlineThickness: CGFloat { CTFontGetUnderlineThickness(font) }
+
   /// Fallback monospaced family when the configured family cannot be resolved.
   private static let fallbackFamily = "Menlo"
 

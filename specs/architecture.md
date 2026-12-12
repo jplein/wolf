@@ -53,6 +53,12 @@ A skip has to be provably invisible. Both front-ends skip the text grid of a pan
 
 A shared portable canvas such as Skia or wgpu is rejected: it would force surface handles across the FFI and give up native text quality. The render-state model sits behind a clean interface, so a shared renderer could still be introduced later without touching core's logic.
 
+#### Cells drawn from code
+
+Box Drawing (U+2500–257F), Block Elements (U+2580–259F), Braille Patterns (U+2800–28FF), the Powerline separators U+E0B0–E0B7, and the sextants (U+1FB00–1FB3B) and octants (U+1CD00–1CDE5) of Symbols for Legacy Computing and its Supplement are drawn from code, never from the font. Each fills its whole cell, line spacing included, with its edges on device pixels, so that the lines and blocks of neighbouring cells join.
+
+[`wolf_core::cell_shapes`](../crates/wolf-core/src/cell_shapes.rs) defines their shapes once, and each front-end draws them natively wherever it paints a cell.
+
 ### 3. Neovim is embedded as a child process over stdio
 
 Core launches `nvim --embed` and speaks msgpack-RPC over its stdin and stdout. Neovim gets no socket of its own, and Wolf never attaches to a shared user Neovim instance. The launch flags, the isolation, and the supervision that owning a child process implies are core's own constraints — see [how core embeds Neovim](../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim).

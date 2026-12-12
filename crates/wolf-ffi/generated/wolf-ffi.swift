@@ -152,6 +152,12 @@ public func wolf_ffi_preview_scheme() -> RustString {
 public func wolf_ffi_classify_preview_link<GenericIntoRustString: IntoRustString>(_ uri: GenericIntoRustString, _ source_path: GenericIntoRustString) -> FfiPreviewLink {
     FfiPreviewLink(ptr: __swift_bridge__$wolf_ffi_classify_preview_link({ let rustString = uri.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = source_path.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
+public func wolf_ffi_cell_shapes_first() -> UInt32 {
+    __swift_bridge__$wolf_ffi_cell_shapes_first()
+}
+public func wolf_ffi_cell_shapes(_ code_point: UInt32, _ width: Double, _ height: Double, _ underline_thickness: Double) -> FfiCellShapes {
+    FfiCellShapes(ptr: __swift_bridge__$wolf_ffi_cell_shapes(code_point, width, height, underline_thickness))
+}
 public func wolf_ffi_command_kind_end() -> UInt8 {
     __swift_bridge__$wolf_ffi_command_kind_end()
 }
@@ -2436,6 +2442,110 @@ extension FfiPreviewLink: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_FfiPreviewLink$len(vecPtr)
+    }
+}
+
+
+public class FfiCellShapes: FfiCellShapesRefMut {
+    var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$FfiCellShapes$_free(ptr)
+        }
+    }
+}
+public class FfiCellShapesRefMut: FfiCellShapesRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class FfiCellShapesRef {
+    var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension FfiCellShapesRef {
+    public func drawn() -> Bool {
+        __swift_bridge__$FfiCellShapes$drawn(ptr)
+    }
+
+    public func rects() -> RustVec<Double> {
+        RustVec(ptr: __swift_bridge__$FfiCellShapes$rects(ptr))
+    }
+
+    public func lines() -> RustVec<Double> {
+        RustVec(ptr: __swift_bridge__$FfiCellShapes$lines(ptr))
+    }
+
+    public func arcs() -> RustVec<Double> {
+        RustVec(ptr: __swift_bridge__$FfiCellShapes$arcs(ptr))
+    }
+
+    public func polygon_points() -> RustVec<Double> {
+        RustVec(ptr: __swift_bridge__$FfiCellShapes$polygon_points(ptr))
+    }
+
+    public func polygon_ends() -> RustVec<UInt32> {
+        RustVec(ptr: __swift_bridge__$FfiCellShapes$polygon_ends(ptr))
+    }
+
+    public func shades() -> RustVec<Double> {
+        RustVec(ptr: __swift_bridge__$FfiCellShapes$shades(ptr))
+    }
+}
+extension FfiCellShapes: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_FfiCellShapes$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_FfiCellShapes$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiCellShapes) {
+        __swift_bridge__$Vec_FfiCellShapes$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_FfiCellShapes$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (FfiCellShapes(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiCellShapesRef> {
+        let pointer = __swift_bridge__$Vec_FfiCellShapes$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiCellShapesRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiCellShapesRefMut> {
+        let pointer = __swift_bridge__$Vec_FfiCellShapes$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiCellShapesRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiCellShapesRef> {
+        UnsafePointer<FfiCellShapesRef>(OpaquePointer(__swift_bridge__$Vec_FfiCellShapes$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_FfiCellShapes$len(vecPtr)
     }
 }
 

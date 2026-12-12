@@ -1,4 +1,4 @@
-// Draws one cell's glyph and decorations with CoreText, for the grid and terminal painters.
+// Draws one cell with CoreText or from its cell shapes, with its decorations, for the painters.
 
 import AppKit
 import CoreGraphics
@@ -45,10 +45,16 @@ struct GlyphPainter {
   /// `CellMetrics` puts first, then the system list), unscaled at the face's point
   /// size, so it may reach past its cell: a caller fills a whole row's backgrounds
   /// before it draws the row's glyphs.
+  ///
+  /// A character drawn from code is drawn by `CellShapePainter` instead, filling its whole cell,
+  /// with the decorations still stroked over it.
   func drawGlyph(
     _ ctx: CGContext, text: String, x: CGFloat, y: CGFloat, fg: CGColor,
     style: GlyphStyle
   ) {
+    if CellShapePainter.draw(ctx, text: text, x: x, y: y, fg: fg, metrics: metrics) {
+      return drawDecorations(ctx, x: x, y: y, style: style)
+    }
     let attrs: [NSAttributedString.Key: Any] = [
       .font: metrics.font(for: style.face),
       .foregroundColor: fg,

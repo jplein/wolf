@@ -48,6 +48,7 @@
 
 mod app_state;
 mod buffer_picker;
+mod cell_shapes;
 mod cmdline;
 mod commands;
 mod config;
@@ -841,6 +842,25 @@ mod ffi {
     }
 
     extern "Rust" {
+        type FfiCellShapes;
+
+        // Whether core draws the character; false leaves it to the font, with every column empty.
+        fn drawn(&self) -> bool;
+        // The filled rects, `x0, y0, x1, y1` each.
+        fn rects(&self) -> Vec<f64>;
+        // The stroked lines, `x0, y0, x1, y1, width` each.
+        fn lines(&self) -> Vec<f64>;
+        // The stroked arcs, each `from, control1, control2, to` as x and y each, then `width`.
+        fn arcs(&self) -> Vec<f64>;
+        // Every polygon's vertices as `x, y` pairs, one polygon after another; `polygon_ends`
+        // gives the index past each polygon's last vertex, counted in vertices.
+        fn polygon_points(&self) -> Vec<f64>;
+        fn polygon_ends(&self) -> Vec<u32>;
+        // The partial fills, `x0, y0, x1, y1, coverage` each.
+        fn shades(&self) -> Vec<f64>;
+    }
+
+    extern "Rust" {
         type FfiHistoryEntry;
 
         // The disambiguated menu label, e.g. "bar/README.md", "Preview: alpha.md",
@@ -1355,6 +1375,17 @@ mod ffi {
         // A free fn needing no live core: core's classification of a link clicked in a preview,
         // `uri` as the web view resolved it, `source_path` the file the pane previews.
         fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPreviewLink;
+        // A free fn needing no live core: the lowest code point `wolf_ffi_cell_shapes` draws,
+        // `wolf_core::FIRST_SHAPED_CHAR`.
+        fn wolf_ffi_cell_shapes_first() -> u32;
+        // A free fn needing no live core: the shapes core draws `code_point` with in a cell of
+        // the given device-pixel size, which a front-end caches rather than asking per cell.
+        fn wolf_ffi_cell_shapes(
+            code_point: u32,
+            width: f64,
+            height: f64,
+            underline_thickness: f64,
+        ) -> FfiCellShapes;
     }
 
     extern "Rust" {
@@ -3505,6 +3536,41 @@ pub fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPr
     })
 }
 
+/// Returns [`wolf_core::FIRST_SHAPED_CHAR`], below which [`wolf_ffi_cell_shapes`] draws nothing,
+/// so the front-end skips the crossing for every lower code point.
+///
+/// A free FFI fn (no live core required).
+#[must_use]
+pub fn wolf_ffi_cell_shapes_first() -> u32 {
+    guarded(None, 0, || u32::from(wolf_core::FIRST_SHAPED_CHAR))
+}
+
+/// The primitives [`wolf_core::cell_shapes()`] draws `code_point` with in a cell `width` ×
+/// `height` device pixels with the font's `underline_thickness`, one column per kind.
+///
+/// A free FFI fn (no live core required). An invalid code point, or a panic, answers "not drawn".
+#[must_use]
+pub fn wolf_ffi_cell_shapes(
+    code_point: u32,
+    width: f64,
+    height: f64,
+    underline_thickness: f64,
+) -> FfiCellShapes {
+    guarded(None, FfiCellShapes::default(), || {
+        let shapes = char::from_u32(code_point).and_then(|ch| {
+            wolf_core::cell_shapes(
+                ch,
+                wolf_core::ShapeMetrics {
+                    width,
+                    height,
+                    underline_thickness,
+                },
+            )
+        });
+        FfiCellShapes::from_shapes(shapes)
+    })
+}
+
 // --- FfiLayoutIntent: a drained layout intent (opaque to Swift) ---
 
 /// One drained layout intent (opaque to Swift, so a `Vec<FfiLayoutIntent>` is
@@ -3753,6 +3819,23 @@ pub struct FfiPreviewLink {
     fragment: Option<String>,
     path: String,
     reason: String,
+}
+
+// --- FfiCellShapes: one character's shapes drawn from code (opaque to Swift) ---
+
+/// [`wolf_core::cell_shapes()`]' primitives for one character and cell, as
+/// [`wolf_ffi_cell_shapes`] answers them: one column of `f64`s per kind, in core's order within
+/// it. All of a cell's primitives draw in its one foreground colour, so the order across kinds
+/// does not matter and no discriminant crosses.
+#[derive(Default)]
+pub struct FfiCellShapes {
+    drawn: bool,
+    rects: Vec<f64>,
+    lines: Vec<f64>,
+    arcs: Vec<f64>,
+    polygon_points: Vec<f64>,
+    polygon_ends: Vec<u32>,
+    shades: Vec<f64>,
 }
 
 // --- FfiHistoryEntry: one History-menu row (opaque to Swift) ---

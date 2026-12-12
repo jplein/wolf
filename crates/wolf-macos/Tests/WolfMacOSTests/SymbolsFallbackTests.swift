@@ -22,8 +22,9 @@ final class SymbolsFallbackTests: XCTestCase {
   private static let folder: UInt16 = 0xF07B
   /// The Powerline branch, which iA Writer Mono S does not map.
   private static let branch: UInt16 = 0xE0A0
-  /// Powerline symbols a monospace family may ship itself, in order of preference.
-  private static let powerline: [UInt16] = [0xE0A0, 0xE0B0, 0xE0A1, 0xE0B2]
+  /// Powerline symbols outside the separators Wolf draws itself, which a monospace family may
+  /// ship, in order of preference.
+  private static let powerline: [UInt16] = [0xE0A0, 0xE0A1]
   /// Hangul 한, which neither the configured faces nor the symbols face maps.
   private static let hangul: UInt16 = 0xD55C
   /// Letters every configured face maps.

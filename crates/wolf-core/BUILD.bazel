@@ -137,6 +137,16 @@ wolf_nvim_test(
 )
 
 rust_test(
+    name = "cell_shapes",
+    srcs = ["tests/cell_shapes.rs"],
+    compile_data = ["tests/testdata/legacy_computing_names.txt"],
+    crate_root = "tests/cell_shapes.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "search_projection",
     srcs = ["tests/search_projection.rs"],
     crate_root = "tests/search_projection.rs",

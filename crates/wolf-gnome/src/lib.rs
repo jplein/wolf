@@ -191,6 +191,7 @@ pub mod search_panel;
 #[path = "overlays/session_picker.rs"]
 pub mod session_picker;
 pub mod session_ui;
+mod shape_paint;
 pub mod shell;
 #[path = "sidebar/sidebar.rs"]
 pub mod sidebar;

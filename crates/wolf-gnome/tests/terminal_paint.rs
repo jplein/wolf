@@ -64,7 +64,7 @@ const FIXTURE_FG: Rgb = Rgb {
     g: 180,
     b: 20,
 };
-/// The glyph the truecolour fixture prints: a full block, so its cell interior is solid ink.
+/// The glyph the truecolour fixture prints: a full block, which fills its whole cell in ink.
 const BLOCK: &str = "\u{2588}";
 /// How far an antialiased ink pixel may sit from the foreground, per channel.
 const INK_TOLERANCE: u8 = 8;
@@ -366,7 +366,8 @@ fn a_sessions_truecolor_text_paints_its_colours() {
     let bg_causes = "The default background here means the canvas fills every cell with \
                      `default_bg` instead of the resolved background; the sentinel means the row \
                      was never painted or the canvas was not blitted";
-    for &(col, row) in &coloured {
+    // A full block fills its band too, so only the blank cells' bands show the background.
+    for &(col, row) in coloured.iter().filter(|cell| !glyphs.contains(cell)) {
         assert_all(
             &painted,
             band_above_glyph(&metrics, col, row),

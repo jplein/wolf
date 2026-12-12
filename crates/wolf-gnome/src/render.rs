@@ -24,7 +24,11 @@
 //!    strikethrough arriving as the Pango attributes [`crate::glyph_style`]
 //!    resolves — and draw it in fg, offset down the cell by `baseline - ascent` so
 //!    the glyph box sits centred in a cell the configured line-height made taller
-//!    than it.
+//!    than it. A cell holding one character [`wolf_core::cell_shapes()`] draws is
+//!    drawn from its shapes instead, to fill the whole cell, with its underline
+//!    and undercurl from Pango over a space and its strikethrough a filled band:
+//!    Pango strikes nothing over a character without ink, such as a space or a
+//!    blank braille pattern.
 //!
 //! The backgrounds go first so that a glyph wider than its cell, a symbols-face
 //! icon or a wide character, is not cut off by the next cell's fill.
@@ -34,9 +38,10 @@ use wolf_core::{Grid, HighlightTable, ResolvedStyle, Rgb};
 use crate::cell_metrics_math;
 use crate::cmdline_ui::{self, CmdlineView};
 use crate::glyph_style;
+use crate::shape_paint;
 
 /// Divisor to convert an 8-bit channel (0–255) to Cairo's 0.0–1.0 range.
-const RGB_MAX: f64 = 255.0;
+pub(crate) const RGB_MAX: f64 = 255.0;
 
 /// The resolution assumed when the Pango context reports none, in dots per inch.
 ///
@@ -120,6 +125,13 @@ pub struct CellMetrics {
     pub ascent: f64,
     /// The measured font descent, in device units — the glyph box's bottom half.
     pub descent: f64,
+    /// The face's underline thickness, in device units, which sets the stroke weight of the
+    /// characters drawn from code.
+    pub underline_thickness: f64,
+    /// How far the top of the face's strikethrough lies above the baseline, in device units.
+    pub strikethrough_position: f64,
+    /// The face's strikethrough thickness, in device units.
+    pub strikethrough_thickness: f64,
     /// The configured font size converted to DEVICE PIXELS — the same number the
     /// cell height is derived from, exposed because the per-pane statusbar sizes
     /// its two lines from it (`statusbar_layout` is unit-agnostic and this crate
@@ -181,6 +193,9 @@ impl CellMetrics {
         let cell_w = f64::from(metrics.approximate_char_width()) / scale;
         let ascent = f64::from(metrics.ascent()) / scale;
         let descent = f64::from(metrics.descent()) / scale;
+        let underline_thickness = f64::from(metrics.underline_thickness()) / scale;
+        let strikethrough_position = f64::from(metrics.strikethrough_position()) / scale;
+        let strikethrough_thickness = f64::from(metrics.strikethrough_thickness()) / scale;
         // `FontMetrics::height` is Pango's recommended line height, clamped so a face whose
         // height is under its glyph box cannot shrink the line.
         let leading = (f64::from(metrics.height()) / scale - ascent - descent).max(0.0);
@@ -203,6 +218,9 @@ impl CellMetrics {
             baseline,
             ascent,
             descent,
+            underline_thickness,
+            strikethrough_position,
+            strikethrough_thickness,
             size_px,
             font,
         }
@@ -346,6 +364,11 @@ impl GlyphPainter {
     /// clone of the base face and asking Pango for the decorations
     /// [`glyph_style`] resolves.
     ///
+    /// A cell holding one character [`wolf_core::cell_shapes()`] draws takes its shapes from
+    /// [`shape_paint`] instead, snapped to device pixels and filling the cell. Its underline and
+    /// undercurl are Pango's, laid out over a space; its strikethrough is a band filled at the
+    /// face's own strikethrough metrics, since Pango strikes nothing over a character without ink.
+    ///
     /// The undecorated cell — nearly every cell of nearly every frame — builds no
     /// `AttrList` at all, which is what
     /// [`glyph_style::GlyphDecoration::is_empty`]'s early skip is for.
@@ -360,6 +383,20 @@ impl GlyphPainter {
         fg: Rgb,
         style: &ResolvedStyle,
     ) {
+        if let Some(shapes) = shape_paint::shapes_for(text, metrics) {
+            shape_paint::draw_cell_shapes(cr, &shapes, x, y, metrics, fg);
+            if style.strikethrough {
+                shape_paint::fill_strikethrough(cr, metrics, x, y, fg);
+            }
+            if style.underline || style.undercurl {
+                let underline = ResolvedStyle {
+                    strikethrough: false,
+                    ..*style
+                };
+                self.draw(cr, metrics, x, y, " ", fg, &underline);
+            }
+            return;
+        }
         let face = (style.bold, style.italic);
         if self.face != Some(face) {
             if face == (false, false) {

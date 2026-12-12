@@ -241,6 +241,18 @@ wolf_nvim_test(
 
 wolf_nvim_test(name = "attribute_highlight")
 
+# Headless (no nvim). wolf-core is a direct dep so the test can compare against its shapes.
+rust_test(
+    name = "cell_shapes_bridge",
+    srcs = ["tests/cell_shapes_bridge.rs"],
+    crate_root = "tests/cell_shapes_bridge.rs",
+    edition = "2021",
+    deps = [
+        ":wolf_ffi",
+        "//crates/wolf-core:wolf_core",
+    ],
+)
+
 # Headless (no nvim). wolf-core is a direct dep so the test can name its Snapshot builders.
 rust_test(
     name = "frame_pack",
