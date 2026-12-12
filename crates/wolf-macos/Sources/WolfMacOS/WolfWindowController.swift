@@ -262,10 +262,9 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     // not in the responder chain and a `target: nil` action could never reach it.
     window.historyNav = self
 
-    // Added first, so this full-bleed opaque overlay sits below the picker and palette overlays;
-    // otherwise a palette opened in an empty window would render behind it.
+    // Below the container's toast and overlays, so a refusal's toast shows in an empty tab.
     let emptyState = EmptyStateView()
-    paneContainer.addSubview(emptyState)
+    paneContainer.addEmptyState(emptyState)
     emptyState.onOpenFolder = { [weak self] in self?.presentOpenFolderDialog() }
     emptyState.isHidden = hasFolder
     self.emptyState = emptyState
@@ -778,7 +777,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
 
   /// Presents a native `NSOpenPanel` (directories only) as a sheet on this window
   /// and, on confirmation, hands the chosen folder to Open Folder
-  /// (`AppDelegate.openFolder(_:from:)`) from this view.
+  /// (`AppDelegate.openFolder(_:from:restarted:then:)`) from this view.
   func presentOpenFolderDialog() {
     guard let window else { return }
     let panel = NSOpenPanel()

@@ -270,6 +270,8 @@ impl Remote {
     /// [`restart`](crate::session::registry::restart) does there, as for a server of another
     /// protocol version.
     ///
+    /// Front-ends reach it through [`Host::restart`](crate::session::attach::Host::restart).
+    ///
     /// # Errors
     ///
     /// As [`request`](Self::request).

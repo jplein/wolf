@@ -2,11 +2,11 @@ import WolfFFI
 public func wolf_ffi_start_served<GenericIntoRustString: IntoRustString>(_ init_lua: GenericIntoRustString, _ cwd: GenericIntoRustString, _ cols: UInt16, _ rows: UInt16) -> Optional<WolfCoreHandle> {
     { let val = __swift_bridge__$wolf_ffi_start_served({ let rustString = init_lua.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = cwd.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), cols, rows); if val != nil { return WolfCoreHandle(ptr: val!) } else { return nil } }()
 }
-public func wolf_ffi_attach<GenericIntoRustString: IntoRustString>(_ session: GenericIntoRustString, _ tab_id: GenericIntoRustString) -> Optional<WolfCoreHandle> {
-    { let val = __swift_bridge__$wolf_ffi_attach({ let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = tab_id.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val != nil { return WolfCoreHandle(ptr: val!) } else { return nil } }()
+public func wolf_ffi_attach<GenericIntoRustString: IntoRustString>(_ session: GenericIntoRustString, _ tab_id: GenericIntoRustString) -> FfiAttach {
+    FfiAttach(ptr: __swift_bridge__$wolf_ffi_attach({ let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = tab_id.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
-public func wolf_ffi_attach_remote<GenericIntoRustString: IntoRustString>(_ machine: GenericIntoRustString, _ session: GenericIntoRustString, _ tab_id: GenericIntoRustString) -> Optional<WolfCoreHandle> {
-    { let val = __swift_bridge__$wolf_ffi_attach_remote({ let rustString = machine.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = tab_id.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val != nil { return WolfCoreHandle(ptr: val!) } else { return nil } }()
+public func wolf_ffi_attach_remote<GenericIntoRustString: IntoRustString>(_ machine: GenericIntoRustString, _ session: GenericIntoRustString, _ tab_id: GenericIntoRustString) -> FfiAttach {
+    FfiAttach(ptr: __swift_bridge__$wolf_ffi_attach_remote({ let rustString = machine.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = tab_id.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
 public func wolf_ffi_remote_open<GenericIntoRustString: IntoRustString>(_ machine: GenericIntoRustString, _ path: GenericIntoRustString) -> FfiRemoteAnswer {
     FfiRemoteAnswer(ptr: __swift_bridge__$wolf_ffi_remote_open({ let rustString = machine.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = path.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
@@ -28,6 +28,9 @@ public func wolf_ffi_session_ensure<GenericIntoRustString: IntoRustString>(_ wol
 }
 public func wolf_ffi_session_running<GenericIntoRustString: IntoRustString>(_ session: GenericIntoRustString) -> Bool {
     __swift_bridge__$wolf_ffi_session_running({ let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+}
+public func wolf_ffi_session_restart<GenericIntoRustString: IntoRustString>(_ wolf: GenericIntoRustString, _ machine: GenericIntoRustString, _ session: GenericIntoRustString, _ force: Bool) -> FfiEndReply {
+    FfiEndReply(ptr: __swift_bridge__$wolf_ffi_session_restart({ let rustString = wolf.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = machine.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), force))
 }
 public func wolf_ffi_find_session<GenericIntoRustString: IntoRustString>(_ session: GenericIntoRustString) -> Optional<FfiSessionListing> {
     { let val = __swift_bridge__$wolf_ffi_find_session({ let rustString = session.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val != nil { return FfiSessionListing(ptr: val!) } else { return nil } }()
@@ -481,6 +484,94 @@ extension __swift_bridge__$Option$FfiGridCursor {
     }
 }
 
+public class FfiAttach: FfiAttachRefMut {
+    var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$FfiAttach$_free(ptr)
+        }
+    }
+}
+public class FfiAttachRefMut: FfiAttachRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class FfiAttachRef {
+    var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension FfiAttachRef {
+    public func take_handle() -> Optional<WolfCoreHandle> {
+        { let val = __swift_bridge__$FfiAttach$take_handle(ptr); if val != nil { return WolfCoreHandle(ptr: val!) } else { return nil } }()
+    }
+
+    public func error() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiAttach$error(ptr))
+    }
+
+    public func other_version() -> Bool {
+        __swift_bridge__$FfiAttach$other_version(ptr)
+    }
+}
+extension FfiAttach: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_FfiAttach$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_FfiAttach$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiAttach) {
+        __swift_bridge__$Vec_FfiAttach$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_FfiAttach$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (FfiAttach(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiAttachRef> {
+        let pointer = __swift_bridge__$Vec_FfiAttach$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiAttachRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiAttachRefMut> {
+        let pointer = __swift_bridge__$Vec_FfiAttach$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiAttachRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiAttachRef> {
+        UnsafePointer<FfiAttachRef>(OpaquePointer(__swift_bridge__$Vec_FfiAttach$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_FfiAttach$len(vecPtr)
+    }
+}
+
+
 public class FfiRemoteAnswer: FfiRemoteAnswerRefMut {
     var isOwned: Bool = true
 
@@ -881,6 +972,10 @@ extension FfiEndReplyRef {
 
     public func programs() -> RustVec<RustString> {
         RustVec(ptr: __swift_bridge__$FfiEndReply$programs(ptr))
+    }
+
+    public func error() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiEndReply$error(ptr))
     }
 }
 extension FfiEndReply: Vectorizable {

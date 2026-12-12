@@ -139,6 +139,8 @@ When the connection ends, the client's liveness is `Dead`, every pending request
 
 A front-end closes the tab of a session that ended, and reattaches the tab of a connection that dropped to its session under the same tab ID, showing an overlay meanwhile and waiting before each attempt a delay that doubles up to a cap. It stops once no server runs the session, or after a bounded number of failed attempts, each front-end's own, and then offers Start Again, which starts the session under its ID when no server runs it and attaches the tab. A tab on another machine's session asks that machine's broker whether a server runs it, and a machine that cannot be reached fails the attempt.
 
+An attempt that meets a server of another protocol version is no dropped link, so the front-end does not retry it: it restarts the session once, as [Versions](#versions) gives, and offers Start Again when that opens no tab.
+
 ### The layout echo
 
 A `pane_op` of `Resize` or `ResizeDrawer` changes the layout the client presents at once, as the pane model would over the pane area the client last gave, and goes to the server as a request the client does not wait for. Until the reply to its latest such request, the client keeps presenting its own layout and takes the rest of each `state`. At that reply, which follows the `state` the request caused, it presents the server's layout again, so a divider drag never fights its own echo, and another client's change shows once the drag's last resize is answered.
@@ -233,15 +235,15 @@ Each remote command writes a line ending in `wolf-ready` on stdout before anythi
 
 `wolf internal-broker` answers what a client on the broker's machine finds in its state directory. After its ready line it sends `broker`, whose body holds `protocol`, its `PROTOCOL_VERSION`. That message is frozen, and a client of another version fails with `RemoteError::Version` and closes the channel. The broker then answers each request, which `Remote` sends through the method of its name, in turn until its stdin closes:
 
-| Request     | Body               | Answer                                                                                                                                                             |
-| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `list`      | nil                | `listed`: `sessions`, maps of `id`, `dir` and `running`, as `session::list_sessions` lists them                                                                    |
-| `open_dir`  | `dir`              | `opened_dir`: `session` and `fresh`, as `registry::open_dir` finds or starts the session                                                                           |
-| `end`       | `session`, `force` | `ended`, as the session's server answers `end`; of a saved session, `ended` set once its row is deleted                                                            |
-| `check_dir` | `path`             | `checked_dir`: `dir`, the path canonical when it names a directory, else nil                                                                                       |
-| `restart`   | `session`, `force` | `ended`, as `registry::restart` answers ([Versions](#versions))                                                                                                    |
-| `ensure`    | `session`, `dir`   | `ensured`: `started`, whether it started the session's server, as `registry::ensure` starts one under the session's ID when none runs it                           |
-| `describe`  | `session`          | `described`: nil when no server runs the session and no row saves it, else what `get-session` reports of it: `dir`, `running`, `unsaved`, `programs` and `clients` |
+| Request     | Body               | Answer                                                                                                                                                                         |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list`      | nil                | `listed`: `sessions`, maps of `id`, `dir` and `running`, as `session::list_sessions` lists them                                                                                |
+| `open_dir`  | `dir`              | `opened_dir`: `session` and `fresh`, as `registry::open_dir` finds or starts the session                                                                                       |
+| `end`       | `session`, `force` | `ended`, as the session's server answers `end`; of a saved session, `ended` set once its row is deleted                                                                        |
+| `check_dir` | `path`             | `checked_dir`: `dir`, the path canonical when it names a directory, else nil                                                                                                   |
+| `restart`   | `session`, `force` | `ended`, as `registry::restart` answers ([Versions](#versions))                                                                                                                |
+| `ensure`    | `session`, `dir`   | `ensured`: `started`, whether it started the session's server, as `registry::ensure` starts one under the session's ID when none runs it                                       |
+| `describe`  | `session`          | `described`: nil when no server runs the session and no row saves it, else what `get-session` reports of it: `dir`, `running`, `protocol`, `unsaved`, `programs` and `clients` |
 
 A relative `dir` or `path` is relative to the remote account's home directory, where `sshd` starts the command, and `check_dir` takes a leading `~` for that directory. A request that fails, or that names no session, is answered `failed`, whose `message` says why.
 
@@ -253,9 +255,15 @@ A request whose channel fails, or whose answer is late or does not decode, close
 
 ### Versions
 
-A client attaching through the relay meets the server's own protocol version, and `SessionClient::connect` fails with `SessionError::Version` when it is not the client's. `registry::restart`, which the broker's `restart` runs on the server's machine, ends such a session and starts it again under its ID.
+A client meets its server's own protocol version over the session's socket and through the relay alike, and `SessionClient::connect` fails with `SessionError::Version` when it is not the client's. `registry::restart`, which the broker's `restart` runs on the server's machine, ends such a session and starts it again under its ID. `session::attach::Host` attaches a front-end's client and restarts its session, through the registry on this machine and through `Remote` on another.
 
 It reads the session's saved row, sends `end`, which a server of any version answers ([The frozen messages](#the-frozen-messages)), and waits until no server answers on the socket. It then writes the row back and starts the session with `registry::ensure`, which restores that tab with fresh shells. An `end` refused without `force` is its answer, and a session no server runs is started from its row.
+
+A front-end whose attach fails with `SessionError::Version` restarts the session without asking, unforced and off its main thread, then attaches the tab to it once, so the tab shows its saved tab with fresh shells. Every route that attaches a tab does so: Open Folder and Open Recent, Open Remote Folder, the session picker, a window or tab command, the launch's restore ([application-state.md §5](application-state.md#5-restoring-at-launch)), the reconnect and its Start Again.
+
+The person is asked only when the restart would lose work. An unforced `end` refuses an unsaved buffer and a running program, and a restart ends both, so that refusal shows End Session's prompt worded for a restart: it names the folder, says another version of Wolf started the session, and lists what the server reported. Restart Session restarts it with `force` and attaches the tab, and Cancel opens nothing; a refusal while Neovim waits on the user asks nothing, since only a client of the server's own version can answer it.
+
+A route that opens no tab says why in the toast of the tab the person acted in: that the session runs another version of Wolf, when the person cancelled or its Neovim waits, else the restart's or the attach's error. A `wolf` command whose tab so opens nothing answers `refused` ([wolf-command.md §5](wolf-command.md#5-exit-statuses-and-error-codes)).
 
 ### What a remote session has
 

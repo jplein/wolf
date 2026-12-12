@@ -35,7 +35,7 @@ use crate::terminal::{
 ///
 /// A new [`Command`] variant raises it: `commands` carries each command by its variant name, and
 /// a client ends its connection at a message it cannot decode.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -371,6 +371,19 @@ final class PaneContainerView: NSView {
   private let completionPopupView: CompletionPopupView
   /// The message toast (`ext_messages`), pinned bottom-left.
   let toastView: ToastView
+  /// An empty tab's "no folder open" view, which `addEmptyState(_:)` added.
+  private weak var emptyState: NSView?
+
+  /// The view each terminal and preview view is added below: an empty tab's empty state, else
+  /// the toast, so the empty state covers them and the toast and every overlay stay above them.
+  var overlayFloor: NSView { emptyState ?? toastView }
+
+  /// Adds `view`, an empty tab's empty state, below the toast, so a refusal's toast, the command
+  /// line, the completion popup and the crash overlay draw above it.
+  func addEmptyState(_ view: NSView) {
+    addSubview(view, positioned: .below, relativeTo: toastView)
+    emptyState = view
+  }
 
   /// Builds the container bound to its tab's live core `handle` and measured
   /// `metrics`. No panes exist until the first window grid appears on a wake.

@@ -357,4 +357,50 @@ final class SessionSeamTests: XCTestCase {
       "a window some of whose tabs started has a live group holding its saved ID, so its "
         + "orphans must take the minted \"fresh\"; \"s\" means two written windows share one ID")
   }
+
+  // MARK: - A tab a later attach opened (LR1)
+
+  /// The saved tab `id` on its own file in the folder, as an orphan holds it.
+  private func orphanTab(_ id: String) -> WindowStateCodec.Tab {
+    .saved(
+      RestoreSeam.SavedTab(
+        cwd: folder, sidebarVisible: true,
+        layout: .leaf(path: "\(folder)/\(id).md", preview: false),
+        id: id))
+  }
+
+  /// LR1: a saved tab a later attach opened leaves the orphans. Its window keeps its other tabs
+  /// with its active tab and recency moved with them, a window it leaves with no tab drops, and
+  /// a tab none of them holds changes nothing. Shares its id and rows with wolf-gnome's
+  /// `app_state_seam.rs`.
+  func testATabALaterAttachOpenedLeavesTheOrphans() {
+    let first = WindowStateCodec.Window(
+      id: windowId(1), frame: frame1, activeTab: 2, minimized: false,
+      tabs: ["a", "b", "c", "d"].map(orphanTab), recency: [2, 0, 1, 3])
+    let second = WindowStateCodec.Window(
+      id: windowId(2), frame: frame2, activeTab: 0, minimized: false, tabs: [orphanTab("e")],
+      recency: [0])
+    let orphans = [first, second]
+
+    XCTAssertEqual(
+      SessionSeam.orphans(orphans, without: "a"),
+      [
+        WindowStateCodec.Window(
+          id: windowId(1), frame: frame1, activeTab: 1, minimized: false,
+          tabs: ["b", "c", "d"].map(orphanTab), recency: [1, 0, 2]),
+        second,
+      ],
+      "the orphans without the opened tab a must keep the first window with b c d, its active"
+        + " tab c at index 1 and its recency moved with its tabs, and the second window as it"
+        + " was; a present means the opened tab is written twice, an active tab of 2 that the"
+        + " active index was not moved with the tabs before it, and a missing second window that"
+        + " a window holding no opened tab was dropped")
+    XCTAssertEqual(
+      SessionSeam.orphans(orphans, without: "e"), [first],
+      "the orphans without the opened tab e must drop the second window, left with no tab, and"
+        + " keep the first as it was; a second window with no tab is written as an empty window")
+    XCTAssertEqual(
+      SessionSeam.orphans(orphans, without: "f"), orphans,
+      "the orphans without a tab none of them holds must be unchanged")
+  }
 }

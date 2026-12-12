@@ -198,4 +198,28 @@ public enum SessionSeam {
     return windows.filter { !$0.minimized } + orphans.filter { !$0.minimized }
       + windows.filter(\.minimized) + orphans.filter(\.minimized)
   }
+
+  /// `orphans` without the saved tab `id`, which a later attach opened: a window left with no
+  /// tab drops, and each other keeps its active tab, or takes the tab after it when that was the
+  /// one removed, else its last.
+  public static func orphans(_ orphans: [WindowStateCodec.Window], without id: String)
+    -> [WindowStateCodec.Window]
+  {
+    orphans.compactMap { window in
+      let index = window.tabs.firstIndex { tab in
+        if case .saved(let saved) = tab { return saved.id == id }
+        return false
+      }
+      guard let index else { return window }
+      var tabs = window.tabs
+      tabs.remove(at: index)
+      guard !tabs.isEmpty else { return nil }
+      let active =
+        index < window.activeTab ? window.activeTab - 1 : min(window.activeTab, tabs.count - 1)
+      let recency = window.recency.filter { $0 != index }.map { $0 > index ? $0 - 1 : $0 }
+      return WindowStateCodec.Window(
+        id: window.id, frame: window.frame, activeTab: active, minimized: window.minimized,
+        tabs: tabs, recency: recency)
+    }
+  }
 }

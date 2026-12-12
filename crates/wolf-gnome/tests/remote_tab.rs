@@ -2,8 +2,9 @@
 //! `specs/sessions.md`, "Remote", and `specs/application-state.md` §6: Open Remote Folder finds
 //! or starts a typed folder's session there and refuses a file and a machine `ssh` cannot reach;
 //! a tab's core attaches through that machine's relay and names the machine; a reconnect reads
-//! whether a server still runs the session there; and a launch's tab and Start Again start a
-//! session there under its ID when no server runs it.
+//! whether a server still runs the session there; a launch's tab and Start Again start a
+//! session there under its ID when no server runs it; and a tab core meeting a server of another
+//! protocol version there says so, and attaches once its session is restarted.
 //!
 //! No `sshd` runs. [`remote_base`] points `WOLF_SSH_BIN`, once per binary, at a stand-in written
 //! with `wolf_test_support::ssh_stand_in`, which runs the remote command on this machine in a
@@ -37,12 +38,14 @@ use common::{
     config_in, init_lua_path, require_nvim_bin, unique_temp_dir, wake_channel, write_executable,
     DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
 };
+use wolf_core::session::protocol::PROTOCOL_VERSION;
 use wolf_core::session::remote::{Remote, Remotes, SSH_BIN_ENV};
-use wolf_core::session::{end_session, registry, SessionListing};
-use wolf_core::{SessionId, TabId};
+use wolf_core::session::{end_session, registry, SessionDaemon, SessionListing};
+use wolf_core::{ServerOptions, SessionId, TabId};
 use wolf_gnome::session_ui::{CoreStart, TabSession};
 use wolf_gnome::tab_core::{
-    ensure_remote, open_remote_folder, remote_running, start, RemoteOpened, Started,
+    ensure_remote, open_remote_folder, remote_running, restart_session, start, RemoteOpened,
+    Started,
 };
 use wolf_test_support::ssh_stand_in;
 
@@ -493,4 +496,88 @@ fn a_launch_tab_and_start_again_start_the_session_there() {
             m.name
         );
     }
+}
+
+/// RG11.
+#[test]
+fn a_tab_core_of_another_version_restarts_its_session_there() {
+    let m = machine("rg11-version");
+    let mut ends = EndsMachineSessions::new(&m);
+    let remotes = remotes_of(&m);
+    let project = m.dir(PROJECT);
+    let x = SessionId::random();
+    ends.sessions.push(x);
+    let other = PROTOCOL_VERSION + 1;
+    let daemon = SessionDaemon::start(
+        &m.state,
+        config_in(PathBuf::from(&project), DEFAULT_COLS, DEFAULT_ROWS),
+        ServerOptions {
+            session: x,
+            protocol: other,
+            ..ServerOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("the daemon of protocol {other} did not start: {e:?}"));
+    std::thread::spawn(move || daemon.run());
+
+    let (wake, _waiter) = wake_channel();
+    let cfg = config_in(PathBuf::from(&project), DEFAULT_COLS, DEFAULT_ROWS);
+    let how = CoreStart::Attach(TabSession::Running(x));
+    let refused = start(
+        how,
+        cfg,
+        wake,
+        TabId::random(),
+        Some(remote_of(&remotes, &m)),
+    );
+    let Err(not_started) = refused else {
+        panic!(
+            "a tab core on session {x}, whose server on {} speaks protocol {other}, must not \
+             start; it attached a client of protocol {PROTOCOL_VERSION}",
+            m.name
+        );
+    };
+    let prefix = format!("Session not opened for {}:{project}: ", m.name);
+    assert!(
+        not_started.other_version == Some(x) && not_started.message.starts_with(&prefix),
+        "a tab core on session {x}, whose server on {} speaks protocol {other}, must fail naming \
+         the session as one of another version, with a refusal starting {prefix:?}; it failed \
+         with other_version {:?} (None reads as an attach no restart mends) and message {:?}",
+        m.name,
+        not_started.other_version,
+        not_started.message
+    );
+
+    let reply = restart_session(Some(&remotes), Some(&m.name), x, false);
+    assert!(
+        reply.as_ref().is_ok_and(|reply| reply.ended),
+        "the unforced restart of session {x} on {}, which holds no unsaved buffer or program, \
+         must answer ended; it answered {reply:?}",
+        m.name
+    );
+
+    let (wake, waiter) = wake_channel();
+    let cfg = config_in(PathBuf::from(&project), DEFAULT_COLS, DEFAULT_ROWS);
+    let how = CoreStart::Attach(TabSession::Running(x));
+    let started = start(
+        how,
+        cfg,
+        wake,
+        TabId::random(),
+        Some(remote_of(&remotes, &m)),
+    )
+    .unwrap_or_else(|e| {
+        panic!(
+            "a tab core on the restarted session {x} on {} did not start: {e}",
+            m.name
+        )
+    });
+    assert_eq!(
+        (started.core.client.hello().protocol, started.core.session()),
+        (PROTOCOL_VERSION, Some(x)),
+        "the tab core on the restarted session must be served in protocol {PROTOCOL_VERSION} as \
+         session {x}, as (protocol, session)"
+    );
+    waiter.wait_for_initial_flush(&*started.core, FLUSH_TIMEOUT);
+    started.core.close(false);
 }

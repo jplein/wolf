@@ -101,14 +101,13 @@ use crate::liveness_ui::{self, liveness_ui_of, LivenessUi};
 use crate::overlay_list::FocusTarget;
 use crate::pane_view::{self, PaneHandle};
 use crate::persistence::{self, StateHandle, StateParts};
-use crate::refusal;
 use crate::search_panel::SearchFields;
 use crate::session_ui::{self, SessionLink, TabSession, WakeAction};
 use crate::shell;
 use crate::sidebar::SidebarPage;
 use crate::stacking::TabRecency;
 use crate::state_seam;
-use crate::tab_core::{self, TabCore};
+use crate::tab_core::{self, NotStarted, TabCore};
 use crate::tabs_ui::{self, Attached, ClosePage, Detached, TabClose, TabId, TabUnsaved};
 use crate::titlebar_background::{empty_state_background, EmptyStateStyle};
 use crate::wake_pass::{self, WakePass};
@@ -902,10 +901,15 @@ impl TabsInner {
     }
 
     /// Opens one tab at page `position`, appended when `None`; see [`TabsHandle::open_tab`].
-    fn open_tab(self: &Rc<Self>, mut parts: TabParts, position: Option<i32>) -> Option<TabHandle> {
+    fn open_tab(
+        self: &Rc<Self>,
+        mut parts: TabParts,
+        position: Option<i32>,
+    ) -> Result<TabHandle, NotStarted> {
         if self.closing.get() {
-            stderr_line!("wolf-gnome: new tab not opened: the window is closing");
-            return None;
+            return Err(NotStarted::new(
+                "new tab not opened: the window is closing".to_owned(),
+            ));
         }
 
         // Created before the core, so the startup flush's wake is queued rather than lost.
@@ -933,26 +937,14 @@ impl TabsInner {
                 Ok(remote) => Some(remote),
                 Err(err) => {
                     let dir = crate::title::located(&parts.cwd.to_string_lossy(), Some(machine));
-                    refusal::refuse(
-                        self.selected().map(|tab| tab.core().clone()).as_ref(),
-                        &session_ui::session_not_opened(&dir, &err),
-                    );
-                    return None;
+                    let message = session_ui::session_not_opened(&dir, &err);
+                    return Err(NotStarted::new(message));
                 }
             },
             None => None,
         };
         let how = session_ui::core_start(tab_core::attaches_sessions(), parts.empty, parts.session);
-        let started = match tab_core::start(how, config, wake, wolf_tab_id, remote) {
-            Ok(started) => started,
-            Err(message) => {
-                refusal::refuse(
-                    self.selected().map(|tab| tab.core().clone()).as_ref(),
-                    &message,
-                );
-                return None;
-            }
-        };
+        let started = tab_core::start(how, config, wake, wolf_tab_id, remote)?;
         let core = started.core;
         // Before anything else touches the core, so no terminal session starts without it.
         let session = self
@@ -1062,7 +1054,7 @@ impl TabsInner {
         // AFTER registration. `append` already selects the FIRST page, so this is a
         // no-op for tab 0 and the switch for every later one.
         self.view.set_selected_page(&page);
-        Some(entry)
+        Ok(entry)
     }
 
     /// Reacts to a REAL selection change: runs the shell's callback with the tab the
@@ -1444,28 +1436,37 @@ impl TabsHandle {
     /// a fresh pane view inside a fresh page, with its own empty-state overlay, its
     /// own persistence glue and its own wake drain, SELECTED.
     ///
-    /// `None` — after one message — when the core fails to start, or when the
-    /// window is closing ([`TabsHandle::shutdown_all`]).
+    /// [`NotStarted`] when the core fails to start, or when the window is closing
+    /// ([`TabsHandle::shutdown_all`]); the caller refuses with it, or restarts a session of
+    /// another version.
     ///
     /// The entry is registered BEFORE the page is selected, so the selection notify
     /// this triggers finds the tab it is about to switch to rather than nothing.
-    pub fn open_tab(&self, parts: TabParts) -> Option<TabHandle> {
+    ///
+    /// # Errors
+    ///
+    /// Why the tab did not open.
+    pub fn open_tab(&self, parts: TabParts) -> Result<TabHandle, NotStarted> {
         self.inner.open_tab(parts, None)
     }
 
     /// Replaces `old` with a tab opened from `parts` at `old`'s page position, SELECTED,
     /// then closes `old` through the ordinary `close-page` path, confirmed since a
-    /// replacement is not a user's close, which shuts its Neovim down. `None`, with
+    /// replacement is not a user's close, which shuts its Neovim down. [`NotStarted`], with
     /// `old` untouched, when the new tab's core fails to start.
     ///
     /// The new tab opens FIRST: closing a window's last page closes the window.
     /// No core borrow may be held across this call, since the close takes `old`'s
     /// core out with a `borrow_mut`.
-    pub fn replace(&self, old: &TabHandle, parts: TabParts) -> Option<TabHandle> {
+    ///
+    /// # Errors
+    ///
+    /// Why the new tab did not open.
+    pub fn replace(&self, old: &TabHandle, parts: TabParts) -> Result<TabHandle, NotStarted> {
         let opened = self.inner.open_tab(parts, Some(old.page_position()))?;
         old.confirm_close();
         self.inner.view.close_page(old.page());
-        Some(opened)
+        Ok(opened)
     }
 
     /// Closes `tab` through the `close-page` veto, as the bar's close button does. Unless

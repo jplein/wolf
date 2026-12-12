@@ -141,6 +141,7 @@ pub(crate) fn described(id: SessionId, description: &SessionDescription) -> Answ
                 "id": id,
                 "dir": dir,
                 "running": false,
+                "protocol": description.protocol,
                 "unsaved": description.unsaved,
                 "programs": description.programs,
                 "tabs": [],
@@ -150,6 +151,9 @@ pub(crate) fn described(id: SessionId, description: &SessionDescription) -> Answ
     }
     let tabs = tab_rows(&description.clients);
     let mut lines = vec![format!("{id} running"), format!("dir {dir}")];
+    if let Some(protocol) = description.protocol {
+        lines.push(format!("protocol {protocol}"));
+    }
     if description.unsaved == Some(true) {
         lines.push("unsaved".to_owned());
     }
@@ -161,6 +165,7 @@ pub(crate) fn described(id: SessionId, description: &SessionDescription) -> Answ
             "id": id,
             "dir": dir,
             "running": true,
+            "protocol": description.protocol,
             "unsaved": description.unsaved,
             "programs": description.programs,
             "tabs": tabs,

@@ -2,8 +2,9 @@
 //! [`registry`] of the session servers' sockets, [`SessionDaemon`], which serves a session on its
 //! socket, the saved-state store, [`SessionStore`], the listing of running and saved sessions,
 //! [`list_sessions`] and [`find_session`], [`describe_session`], the client, [`SessionClient`], with its [`Replica`] and its [`SessionEnder`], and
-//! [`Unattached`], a connection that attaches nothing, for the `wolf` command, and [`remote`], a
-//! client's channels to another machine, whose `wolf internal-broker` serves [`broker`].
+//! [`Unattached`], a connection that attaches nothing, for the `wolf` command, [`remote`], a
+//! client's channels to another machine, whose `wolf internal-broker` serves [`broker`], and
+//! [`attach`], a front-end's attach to a session and the restart of one of another version.
 //! `specs/sessions.md` is the contract.
 //!
 //! A server owns a [`WolfCore`](crate::WolfCore) on a thread of its own and serves it to any
@@ -16,6 +17,7 @@
 //! The crate root re-exports [`SessionClient`], [`SessionServer`], [`ClientOptions`],
 //! [`ServerOptions`] and [`SessionError`]; everything else here is reached by its path.
 
+pub mod attach;
 pub mod broker;
 pub mod protocol;
 pub mod registry;
@@ -95,15 +97,19 @@ pub struct ClientOptions {
     pub tab: Option<TabId>,
     /// The client's machine, which its hello carries.
     pub machine: String,
+    /// A test's seam: the protocol version the client's hello names, which the server's answer
+    /// must name too, [`PROTOCOL_VERSION`] by default. No front-end sets another.
+    pub protocol: u32,
 }
 
 impl Default for ClientOptions {
-    /// [`REQUEST_TIMEOUT_DEFAULT`], no tab, and this host's name.
+    /// [`REQUEST_TIMEOUT_DEFAULT`], no tab, this host's name and [`PROTOCOL_VERSION`].
     fn default() -> Self {
         Self {
             request_timeout: REQUEST_TIMEOUT_DEFAULT,
             tab: None,
             machine: host_name(),
+            protocol: PROTOCOL_VERSION,
         }
     }
 }
@@ -223,6 +229,8 @@ pub struct SessionDescription {
     pub dir: String,
     /// Whether a server runs the session; `false` for a saved session.
     pub running: bool,
+    /// The protocol version its server answered the hello with; `None` for a saved session.
+    pub protocol: Option<u32>,
     /// Whether its Neovim holds a modified buffer: `None` while Neovim gives no answer or when its
     /// server speaks another protocol version, and `Some(false)` for a saved session.
     pub unsaved: Option<bool>,
@@ -249,6 +257,7 @@ pub fn describe_session(
         return Ok(saved.map(|(_, dir)| SessionDescription {
             dir,
             running: false,
+            protocol: None,
             unsaved: Some(false),
             programs: Vec::new(),
             clients: Vec::new(),
@@ -264,6 +273,7 @@ pub fn describe_session(
     Ok(Some(SessionDescription {
         dir: hello.dir,
         running: true,
+        protocol: Some(hello.protocol),
         unsaved,
         programs: hello.programs,
         clients: hello.clients,

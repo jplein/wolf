@@ -4,8 +4,9 @@
 //! removes its socket and its log, and starts it with the starter's launch record undone;
 //! `registry::open_dir` cold-starts a directory's saved session, then finds it running, and
 //! says whether the session it answers is new; `registry::ensure` starts a session only when no
-//! server runs it; and a daemon closes every descriptor its starter handed down but, on macOS,
-//! the version lock of `--version-lock`, which it holds while it runs.
+//! server runs it; a daemon closes every descriptor its starter handed down but, on macOS, the
+//! version lock of `--version-lock`, which it holds while it runs; and `attach::Host` fails an
+//! attach to a server of another protocol version and restarts its session in this version.
 //!
 //! The binary is its own because the daemons take `WOLF_STATE_DIR`, `WOLF_NVIM_BIN` and
 //! `WOLF_INIT_LUA` from the process environment, which [`daemon_env`] sets once, before any case
@@ -36,12 +37,15 @@ use std::sync::{mpsc, Once};
 use std::time::{Duration, Instant};
 
 use common::{
-    enter_server_base, probe_values, server_cwd, server_init_lua, wake_channel, wolf_bin,
-    FLUSH_TIMEOUT, POLL_INTERVAL, SERVER_START_WAIT,
+    config_in, enter_server_base, poll_until, probe_values, server_cwd, server_init_lua,
+    wake_channel, wolf_bin, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
+    SERVER_START_WAIT,
 };
 use wolf_core::app_state::{Node, Pane, Tab, TabContent};
-use wolf_core::session::{end_session, identify, registry, SessionStore};
-use wolf_core::{ClientOptions, SessionClient, SessionId, TabId};
+use wolf_core::session::attach::Host;
+use wolf_core::session::protocol::PROTOCOL_VERSION;
+use wolf_core::session::{end_session, identify, registry, SessionDaemon, SessionStore};
+use wolf_core::{ClientOptions, CoreApi as _, ServerOptions, SessionClient, SessionId, TabId};
 
 /// The daemons' state dir, relative to the base [`daemon_env`] enters.
 const STATE: &str = "s";
@@ -542,4 +546,93 @@ fn a_daemon_keeps_its_version_lock() {
         );
         std::thread::sleep(POLL_INTERVAL);
     }
+}
+
+/// RS1. A front-end's attach on this machine to a session whose server speaks another protocol
+/// version fails as one of another version; the unforced restart of the session, which holds no
+/// unsaved buffer or program, ends that server and starts the session again under its ID, and
+/// the attach then reaches it in this version with its saved tab.
+#[test]
+fn an_attach_restarts_a_clean_session_of_another_version() {
+    daemon_env();
+    let dir = server_cwd();
+    let mut ends = EndsDaemons::new(dir.clone());
+    let session = saved_session_in(&dir);
+    ends.sessions.push(session);
+    let file = dir.join("saved.md");
+    let other = PROTOCOL_VERSION + 1;
+    let daemon = SessionDaemon::start(
+        Path::new(STATE),
+        config_in(dir.clone(), DEFAULT_COLS, DEFAULT_ROWS),
+        ServerOptions {
+            session,
+            protocol: other,
+            ..ServerOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("the daemon of protocol {other} did not start: {e:?}"));
+    let (ran_tx, ran) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = ran_tx.send(daemon.run());
+    });
+    let wolf = wolf_bin();
+    let host = Host::Local {
+        state_dir: Path::new(STATE),
+        wolf: Some(&wolf),
+    };
+
+    let (wake, _refused_waiter) = wake_channel();
+    let refused = host.connect(session, wake, ClientOptions::default());
+    let Err(error) = refused else {
+        panic!(
+            "Host::connect to session {session}, whose server speaks protocol {other}, must fail; \
+             it attached a client of protocol {PROTOCOL_VERSION}"
+        );
+    };
+    let message = error.to_string();
+    assert!(
+        error.other_version() && message.contains(&format!("protocol {other}")),
+        "Host::connect to a server of protocol {other} must fail as one of another version, \
+         naming protocol {other} in its message; it failed with other_version() {} and message \
+         {message:?} ({error:?})",
+        error.other_version()
+    );
+
+    let reply = host.restart(session, false).unwrap_or_else(|e| {
+        panic!("the unforced restart of session {session} failed: {e} ({e:?})")
+    });
+    assert!(
+        reply.ended,
+        "the unforced restart of session {session}, which holds no unsaved buffer or program, \
+         must answer ended; it answered {reply:?}"
+    );
+    assert!(
+        ran.recv_timeout(FLUSH_TIMEOUT).is_ok(),
+        "the daemon of protocol {other} must stop serving once the restart answered ended; its \
+         run had not returned {FLUSH_TIMEOUT:?} later"
+    );
+
+    let (wake, waiter) = wake_channel();
+    let client = host
+        .connect(session, wake, ClientOptions::default())
+        .unwrap_or_else(|e| {
+            panic!("Host::connect to the restarted session {session} failed: {e} ({e:?})")
+        });
+    waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
+    assert_eq!(
+        (client.hello().protocol, client.hello().session),
+        (PROTOCOL_VERSION, session),
+        "the restarted server must speak protocol {PROTOCOL_VERSION} as session {session}, as \
+         (protocol, session)"
+    );
+    poll_until(
+        &waiter,
+        "the restarted session to reopen its saved tab's file saved.md",
+        || client.open_files().map(|files| files.files),
+        |files| files.as_ref().is_some_and(|files| files.contains(&file)),
+    );
+
+    drop(client);
+    drop(waiter);
+    force_end(session);
 }

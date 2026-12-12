@@ -405,7 +405,7 @@ extension PaneContainerView {
     web.navigationDelegate = delegate
     previewNavDelegates[win] = delegate
     // Below the toast, as terminal views are, so the command line and every overlay stay above it.
-    addSubview(web, positioned: .below, relativeTo: toastView)
+    addSubview(web, positioned: .below, relativeTo: overlayFloor)
     return web
   }
 

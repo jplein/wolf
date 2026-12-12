@@ -201,7 +201,7 @@ use crate::actions::{self, BindingStatus};
 use crate::buffer_picker::BufferPickerHandle;
 use crate::clipboard_ui::{self, CopyPress, PastePress};
 use crate::command_action::{ui_action_for, ui_action_for_front_end_action, UiAction};
-use crate::coordinator::{self, CoordinatorInner, WindowId};
+use crate::coordinator::{self, CoordinatorInner, Landing, WindowId};
 use crate::crash_overlay::CrashOverlay;
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
@@ -587,10 +587,12 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
             if let Some(tab) = shell.inner.tabs.selected() {
                 if matches!(
                     tab.link(),
-                    SessionLink::ServerGone | SessionLink::ReconnectFailed
+                    SessionLink::ServerGone
+                        | SessionLink::ReconnectFailed
+                        | SessionLink::OtherVersion
                 ) {
                     if let Some(coordinator) = coordinator::upgrade(&shell.inner.coordinator) {
-                        coordinator.reattach(&tab, true);
+                        coordinator.reattach(&tab, true, false);
                     }
                 } else {
                     shell.restart_nvim(&tab);
@@ -2334,8 +2336,14 @@ impl AppShell {
             new_tab_sidebar: Some(shown),
             ..window::tab_parts(tab)
         };
-        // A refusal has already logged and toasted why; the window keeps its tabs as they were.
-        self.inner.tabs.open_tab(parts)
+        // Refused into the selected tab; the window keeps its tabs as they were.
+        match self.inner.tabs.open_tab(parts) {
+            Ok(tab) => Some(tab),
+            Err(err) => {
+                refusal::refuse(Some(selected.core()), &err.message);
+                None
+            }
+        }
     }
 
     /// Reacts to a tab switch. It first records the window's sidebar page and search
@@ -2569,7 +2577,7 @@ impl AppShell {
             .tabs
             .selected()
             .map(|tab| (self.inner.window_id, tab.id()));
-        coordinator.open_folder(&app, current, path, None);
+        coordinator.open_folder(&app, current, path, Landing::default());
     }
 
     /// Asks for a folder on another machine ([`remote_dialogs::ask_folder`]) and opens it through
@@ -2603,7 +2611,7 @@ impl AppShell {
             .tabs
             .selected()
             .map(|tab| (self.inner.window_id, tab.id()));
-        coordinator.open_remote_folder(&app, current, folder, None, None);
+        coordinator.open_remote_folder(&app, current, folder, Landing::default());
     }
 
     /// Shows the selected tab's recorded search fields in the window's panel, running

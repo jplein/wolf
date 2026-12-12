@@ -47,7 +47,8 @@ private final class RecordingTabCoreView: TabCoreView {
 
 /// Each tab owns its own captive Neovim: two tabs on one directory run two processes, closing
 /// one leaves the other running, and a crash restarts only the tab whose Neovim died. A tab on a
-/// session server inside the app closes when its session ends.
+/// session server inside the app closes when its session ends, and one whose session runs another
+/// version of Wolf shows that overlay.
 ///
 /// The cores come from `TabCore.start`, the production entry, over the staged Neovim and
 /// `init.lua` that `LiveCore`'s environment points them at. No wake callback is installed, so
@@ -335,6 +336,26 @@ final class TabCoreTests: XCTestCase {
       view.showedCrash,
       "M8: the ended session's tab must show no crash overlay; it showed \(view.overlays), so"
         + " the end was taken for a dead Neovim")
+  }
+
+  /// MT2: a tab whose reconnect met a session of another version, and whose restart opened no
+  /// tab, shows the other-version overlay.
+  func testATabOfAnotherVersionShowsItsOverlay() {
+    guard let dir = LiveCore.scratchDirectory() else { return }
+    var cores: [TabCore] = []
+    defer { shutDown(cores) }
+    guard let tab = start(at: dir, into: &cores) else { return }
+    let view = RecordingTabCoreView()
+    tab.view = view
+
+    tab.showOtherVersion()
+    guard case .otherVersion? = view.overlays.last else {
+      XCTFail(
+        "MT2: showOtherVersion() must leave the other-version overlay last on the tab's view;"
+          + " it showed \(view.overlays). Another overlay misnames why the tab is lost, and none"
+          + " leaves the tab with no way back")
+      return
+    }
   }
 
   // MARK: - Helpers

@@ -47,6 +47,7 @@ use common::{
 };
 use serde_json::{json, Map, Value};
 use wolf_core::app_state::{Node, Pane, Tab, TabContent};
+use wolf_core::session::protocol::PROTOCOL_VERSION;
 use wolf_core::session::{end_session, registry, SessionStore};
 use wolf_core::{
     ClientOptions, CoreApi, OpenListener, Queued, SessionClient, SessionId, TabId, TerminalTarget,
@@ -454,8 +455,9 @@ fn new_session_starts_a_server_in_its_directory() {
     );
 }
 
-/// SX9 and SX4b. `get-session` of a running session prints its directory, that it runs, a clean
-/// Neovim's `unsaved` false, no programs, and an attached client by its tab and machine.
+/// SX9 and SX4b. `get-session` of a running session prints its directory, that it runs, its
+/// server's protocol version, a clean Neovim's `unsaved` false, no programs, and an attached client
+/// by its tab and machine.
 #[test]
 fn get_session_describes_a_running_session() {
     enter_server_base();
@@ -480,6 +482,7 @@ fn get_session_describes_a_running_session() {
             "id": id,
             "dir": dir.to_string_lossy(),
             "running": true,
+            "protocol": PROTOCOL_VERSION,
             "unsaved": false,
             "programs": [],
             "tabs": [{ "id": tab.to_string(), "remote": false, "machine": host() }],
@@ -523,8 +526,8 @@ fn get_session_reports_an_unsaved_buffer() {
     server.end();
 }
 
-/// SX10. `get-session` of a saved session no server runs prints its row with `running` false and
-/// nothing running.
+/// SX10. `get-session` of a saved session no server runs prints its row with `running` false, no
+/// `protocol` and nothing running.
 #[test]
 fn get_session_reports_a_saved_session() {
     enter_server_base();
@@ -544,6 +547,7 @@ fn get_session_reports_a_saved_session() {
             "id": id,
             "dir": dir.to_string_lossy(),
             "running": false,
+            "protocol": null,
             "unsaved": false,
             "programs": [],
             "tabs": [],

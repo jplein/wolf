@@ -57,7 +57,7 @@ use crate::render::{PreviewBody, SharedSnapshot, Snapshot, TabFiles};
 use crate::search::{SearchHandles, SearchOptions, SearchSession, SearchState};
 use crate::session::protocol::{
     asset_of, Call, ClientMessage, End, EndReply, FrameDelta, Hello, HelloReply, RecordedEvent,
-    ServerMessage, SessionState, PROTOCOL_VERSION,
+    ServerMessage, SessionState,
 };
 use crate::session::replica::Replica;
 use crate::session::searches::Mirrors;
@@ -266,12 +266,12 @@ impl SessionClient {
         reader.set_read_timeout(Some(opts.request_timeout))?;
         let hello = ClientMessage::Hello(Hello {
             machine: opts.machine.clone(),
-            protocol: PROTOCOL_VERSION,
+            protocol: opts.protocol,
             tab: opts.tab,
         });
         wire::write_frame(&mut &stream, &hello.encode()?)?;
         let hello = match read_message(&mut reader)? {
-            ServerMessage::Hello(reply) if reply.protocol == PROTOCOL_VERSION => reply,
+            ServerMessage::Hello(reply) if reply.protocol == opts.protocol => reply,
             ServerMessage::Hello(reply) => {
                 return Err(SessionError::Version {
                     server: reply.protocol,

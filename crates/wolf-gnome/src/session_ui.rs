@@ -1,13 +1,14 @@
 //! The pure, GTK-free rulebook of a tab on a session server
 //! (`specs/application-state.md#8-one-neovim-per-tab`): whether the app attaches its tabs to
 //! session servers, how a tab's core starts, what a wake of an attached tab does, how long a
-//! reconnect waits and when it stops, what a refused End Session asks, and the session picker's
-//! rows and activation. The widget work lives in [`crate::tab_core`], [`crate::tab_view`],
-//! [`crate::shell`] and [`crate::coordinator`].
+//! reconnect waits and when it stops, what a refused End Session asks, the session picker's rows
+//! and activation, and what a route does with a session of another version
+//! (`specs/sessions.md#versions`). The widget work lives in [`crate::tab_core`],
+//! [`crate::tab_view`], [`crate::shell`] and [`crate::coordinator`].
 //!
 //! Its pure seams are `attaches_sessions`, `core_start`, `launch_session`, `wake_action`,
-//! `retry_delay`, `gives_up`, `end_prompt`, `picker_rows`, `picker_activation`, `picker_session`
-//! and `session_not_opened`.
+//! `retry_delay`, `gives_up`, `end_prompt`, `picker_rows`, `picker_activation`, `picker_session`,
+//! `session_not_opened`, `restarts`, `restart_step` and `restart_cancelled`.
 
 use std::time::Duration;
 
@@ -85,6 +86,9 @@ pub enum SessionLink {
     /// Lost, and the reconnect stopped after [`ATTEMPT_LIMIT`] attempts: the overlay offers to
     /// start the session again, which attaches to a server that still runs it.
     ReconnectFailed,
+    /// Lost, and the reconnect met a server of another protocol version whose restart opened no
+    /// tab: the overlay says so and offers to start the session again.
+    OtherVersion,
 }
 
 /// End Session's prompt to end a session anyway.
@@ -258,4 +262,79 @@ pub fn session_not_opened(dir: &str, error: &str) -> String {
     } else {
         format!("Session not opened for {dir}: {error}")
     }
+}
+
+/// Restart Session's dialog buttons, in order: the first cancels, the second restarts the session
+/// forced.
+pub const RESTART_SESSION_BUTTONS: [&str; 2] = ["Cancel", "Restart Session"];
+
+/// Why a session of another version opens no tab once the person cancelled its restart.
+const OTHER_VERSION: &str = "it runs another version of Wolf";
+
+/// Why a session of another version opens no tab while its Neovim waits on an answer.
+const OTHER_VERSION_WAITING: &str =
+    "it runs another version of Wolf, and its Neovim waits on an answer";
+
+/// Why a session of another version opens no tab when its server did not end.
+const OTHER_VERSION_NOT_ENDED: &str = "it runs another version of Wolf, and it did not end";
+
+/// The line of Restart Session's prompt that says why it asks.
+const OTHER_VERSION_LINE: &str = "It was started by another version of Wolf.";
+
+/// What a restart's answer leads a route to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestartStep {
+    /// The session ended and started again: the route attaches its tab.
+    Attach,
+    /// Ask whether to restart the session anyway, forced.
+    Prompt(EndPrompt),
+    /// Open nothing, and refuse with this text.
+    Refuse(String),
+}
+
+/// Whether a route restarts the session after its tab's attach failed: when the server speaks
+/// another protocol version and the route has not `restarted` it, so a route restarts a session
+/// once (`specs/sessions.md#versions`).
+#[must_use]
+pub fn restarts(other_version: bool, restarted: bool) -> bool {
+    other_version && !restarted
+}
+
+/// The step for `answer`, the server's answer to a restart of the session of `folder` or why
+/// none came; `forced` is whether the restart was forced.
+#[must_use]
+pub fn restart_step(answer: &Result<EndReply, String>, forced: bool, folder: &str) -> RestartStep {
+    let reply = match answer {
+        Ok(reply) => reply,
+        Err(err) => {
+            let error = format!("restarting it failed: {err}");
+            return RestartStep::Refuse(session_not_opened(folder, &error));
+        }
+    };
+    if reply.ended {
+        return RestartStep::Attach;
+    }
+    if reply.waiting {
+        return RestartStep::Refuse(session_not_opened(folder, OTHER_VERSION_WAITING));
+    }
+    if forced || (!reply.unsaved && reply.programs.is_empty()) {
+        return RestartStep::Refuse(session_not_opened(folder, OTHER_VERSION_NOT_ENDED));
+    }
+    let mut lines = vec![OTHER_VERSION_LINE.to_owned()];
+    if reply.unsaved {
+        lines.push(UNSAVED_LINE.to_owned());
+    }
+    if !reply.programs.is_empty() {
+        lines.push(format!("Still running: {}.", reply.programs.join(", ")));
+    }
+    RestartStep::Prompt(EndPrompt {
+        message: format!("Restart the session {folder}?"),
+        detail: lines.join("\n"),
+    })
+}
+
+/// The refusal of a route whose restart of the session of `folder` the person cancelled.
+#[must_use]
+pub fn restart_cancelled(folder: &str) -> String {
+    session_not_opened(folder, OTHER_VERSION)
 }

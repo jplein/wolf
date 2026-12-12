@@ -90,7 +90,7 @@ extension PaneContainerView {
         view = TerminalPaneView(session: session, metrics: metrics)
         view.markedText = id == activePane ? markedText : ""
         // Below the overlays, so the cmdline, toast, crash overlay and banner stay on top.
-        addSubview(view, positioned: .below, relativeTo: toastView)
+        addSubview(view, positioned: .below, relativeTo: overlayFloor)
         terminalViews[id] = view
       }
       let g = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forWin: win)).gridRect

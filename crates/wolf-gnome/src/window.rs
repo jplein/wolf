@@ -104,6 +104,7 @@ use crate::shell::{self, AppShell, ShellParts, HISTORY_BACK_ACTION, HISTORY_FORW
 use crate::sidebar;
 use crate::state_seam::{self, RestorePlan, TabPlan};
 use crate::tab_bar_slot::TabBarSlot;
+use crate::tab_core::NotStarted;
 use crate::tab_view::{self, CoreCell, TabHandle, TabParts, TabsHandle, TabsParts};
 use crate::tabs_ui::TabId;
 use crate::terminal::input as terminal_input;
@@ -590,10 +591,19 @@ impl WindowHandle {
     }
 
     /// Opens the tab `plan` plans as a new tab of this window, selected
-    /// ([`TabsHandle::open_tab`]). `None` when its core fails to start, which has already been
-    /// refused.
-    pub fn open_tab(&self, plan: &TabPlan) -> Option<TabHandle> {
+    /// ([`TabsHandle::open_tab`]).
+    ///
+    /// # Errors
+    ///
+    /// Why its core did not start, for the caller to refuse with.
+    pub fn open_tab(&self, plan: &TabPlan) -> Result<TabHandle, NotStarted> {
         self.inner.tabs.open_tab(tab_parts(plan))
+    }
+
+    /// The toplevel, which a dialog the coordinator shows for this window is modal to.
+    #[must_use]
+    pub fn gtk_window(&self) -> gtk::Window {
+        self.inner.window.clone().upcast()
     }
 
     /// This window's tab whose ID is `id`, or `None` when it holds none.
@@ -622,10 +632,14 @@ impl WindowHandle {
     }
 
     /// Replaces tab `tab` with one opened from `parts` at its page position, selected
-    /// ([`TabsHandle::replace`]). Answers the new tab, `None`, with the window untouched, when
-    /// this window holds no `tab` or the new tab fails to start.
-    pub fn replace_tab(&self, tab: TabId, parts: TabParts) -> Option<TabHandle> {
-        let old = self.tab(tab)?;
+    /// ([`TabsHandle::replace`]), and answers the new tab.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing replaced it, with the window untouched: this window holds no `tab`, or the new
+    /// tab's core did not start.
+    pub fn replace_tab(&self, tab: TabId, parts: TabParts) -> Result<TabHandle, NotStarted> {
+        let old = self.tab(tab).ok_or_else(tab_closed)?;
         self.inner.tabs.replace(&old, parts)
     }
 
@@ -643,18 +657,25 @@ impl WindowHandle {
     /// Open Folder's fill: replaces tab `tab` with the one tab `plan` plans, at its page
     /// position, selected ([`TabsHandle::replace`]), then gives the window the plan's size
     /// when the replaced tab was its only one ([`open_folder::fill_size`]), and the search
-    /// panel the new tab's recorded fields. Answers the new tab, `None`, with the window
-    /// untouched, when this window holds no `tab` or the new tab fails to start.
-    pub fn fill_tab(&self, tab: TabId, plan: &RestorePlan) -> Option<TabHandle> {
-        let old = self.tab(tab)?;
-        let planned = plan.tabs.first()?;
+    /// panel the new tab's recorded fields. Answers the new tab.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing filled it, with the window untouched: this window holds no `tab`, or the new
+    /// tab's core did not start.
+    pub fn fill_tab(&self, tab: TabId, plan: &RestorePlan) -> Result<TabHandle, NotStarted> {
+        let old = self.tab(tab).ok_or_else(tab_closed)?;
+        let planned = plan
+            .tabs
+            .first()
+            .ok_or_else(|| NotStarted::new("the folder plans no tab".to_owned()))?;
         let window_tabs = self.inner.tabs.len();
         let filled = self.inner.tabs.replace(&old, tab_parts(planned))?;
         if let Some((width, height)) = open_folder::fill_size(plan, window_tabs) {
             self.inner.window.set_default_size(width, height);
         }
         self.inner.shell.restore_selected_search();
-        Some(filled)
+        Ok(filled)
     }
 
     /// Opens `file`, a path from outside Wolf in [`wolf_core::OpenTarget::File`]'s form, in
@@ -706,15 +727,46 @@ impl WindowHandle {
     }
 }
 
+/// Why the tab a call names did not open: it closed meanwhile.
+fn tab_closed() -> NotStarted {
+    NotStarted::new("its tab has closed".to_owned())
+}
+
+/// What [`build`] built: the window, and each planned tab that did not open, by its index in
+/// the plan, with why.
+pub struct Built {
+    /// The window, `None` when no planned tab's core started.
+    pub window: Option<WindowHandle>,
+    /// The planned tabs that did not open, by index, for the caller to refuse or restart.
+    pub not_opened: Vec<(usize, NotStarted)>,
+}
+
+impl Built {
+    /// The window, or why its first planned tab did not open, for a plan of one tab.
+    ///
+    /// # Errors
+    ///
+    /// Why no window opened.
+    pub fn into_result(self) -> Result<WindowHandle, NotStarted> {
+        match self.window {
+            Some(window) => Ok(window),
+            None => Err(self.not_opened.into_iter().next().map_or_else(
+                || NotStarted::new("no window was opened".to_owned()),
+                |(_, e)| e,
+            )),
+        }
+    }
+}
+
 /// Builds one application window and opens its planned tabs, each with a core of its own
 /// ([`crate::tab_core::TabCore`]).
 ///
-/// `None` — after one message — when no planned tab's core starts; the
-/// coordinator then simply has one window fewer, and a launch in which that was
-/// the only window has no window at all and exits. A tab whose core fails is
-/// skipped, and the window opens with the others.
+/// No window when no planned tab's core starts; the coordinator then simply has one window
+/// fewer, and a launch in which that was the only window has no window at all and exits. A tab
+/// whose core fails is skipped, and the window opens with the others. Each tab that did not open
+/// is answered beside the window, which refuses nothing itself.
 ///
-/// With [`WindowContent::Receiving`] it opens no tab and never answers `None`: the
+/// With [`WindowContent::Receiving`] it opens no tab and always answers a window: the
 /// window starts as an empty-state window at the home directory, runs no smoke-terminal
 /// hook and wakes nothing, and its first tab arrives through `page-attached`.
 ///
@@ -722,7 +774,7 @@ impl WindowHandle {
 /// nothing the drain reaches can act on a coordinator that does not yet know the
 /// window exists.
 #[must_use]
-pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
+pub fn build(parts: WindowParts<'_>) -> Built {
     let WindowParts {
         app,
         coordinator,
@@ -751,19 +803,28 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         WindowContent::Planned(plan) => plan.saved_id.unwrap_or_else(wolf_core::WindowId::random),
         WindowContent::Receiving { .. } => wolf_core::WindowId::random(),
     };
+    let mut not_opened = Vec::new();
     let (empty, launch_cwd, window_size, minimized) = match content {
         WindowContent::Planned(plan) => {
-            let opened: Vec<Option<TabHandle>> = plan
-                .tabs
-                .iter()
-                .map(|tab| tabs.open_tab(tab_parts(tab)))
-                .collect();
+            let mut opened: Vec<Option<TabHandle>> = Vec::with_capacity(plan.tabs.len());
+            for (index, tab) in plan.tabs.iter().enumerate() {
+                match tabs.open_tab(tab_parts(tab)) {
+                    Ok(tab) => opened.push(Some(tab)),
+                    Err(err) => {
+                        opened.push(None);
+                        not_opened.push((index, err));
+                    }
+                }
+            }
             let Some(first) = tabs.entries().first().cloned() else {
                 stderr_line!(
                     "wolf-gnome: no tab of the window could start its core; the window is not \
                      opened"
                 );
-                return None;
+                return Built {
+                    window: None,
+                    not_opened,
+                };
             };
             // Each `open_tab` selects the page it appends; the launch ends on the planned active
             // tab, or the first opened when that one failed to start.
@@ -853,7 +914,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
             glib::idle_add_local_once(move || {
                 if let (Some(coordinator), Some(app)) = (coordinator::upgrade(&weak), app.upgrade())
                 {
-                    coordinator.open_session(&app, current, &row);
+                    coordinator.open_session(&app, current, &row, false);
                 }
             });
         })
@@ -1110,7 +1171,10 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         *handle.inner.show.borrow_mut() = Some(show);
     }
 
-    Some(handle)
+    Built {
+        window: Some(handle),
+        not_opened,
+    }
 }
 
 /// What [`TabsHandle::open_tab`] needs to open the tab `tab` plans, with no sidebar

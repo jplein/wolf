@@ -47,6 +47,7 @@ use common::{
 use serde_json::{json, Map, Value};
 use wolf_core::app_state::{Node, Pane, Tab, TabContent};
 use wolf_core::config::CONFIG_FILE_NAME;
+use wolf_core::session::protocol::PROTOCOL_VERSION;
 use wolf_core::session::{end_session, list_sessions, registry, SessionListing, SessionStore};
 use wolf_core::state::swap_dir_name;
 use wolf_core::{
@@ -670,7 +671,8 @@ fn new_session_with_host_starts_one_in_a_dir_of_the_remote_home() {
 }
 
 /// HS3. `get-session --host M` describes a running session of M with a client attached in a tab,
-/// a saved one, and is `not-found` for an ID no session of M has.
+/// with the protocol version its server speaks, a saved one with none, and is `not-found` for an
+/// ID no session of M has.
 #[test]
 fn get_session_with_host_describes_a_machines_session() {
     let m = machine("hs3-get");
@@ -700,6 +702,7 @@ fn get_session_with_host_describes_a_machines_session() {
             "id": id,
             "dir": text(&running_dir),
             "running": true,
+            "protocol": PROTOCOL_VERSION,
             "unsaved": false,
             "programs": [],
             "tabs": [{ "id": tab.to_string(), "remote": false, "machine": host() }],
@@ -728,6 +731,7 @@ fn get_session_with_host_describes_a_machines_session() {
             "id": id,
             "dir": text(&saved_dir),
             "running": false,
+            "protocol": null,
             "unsaved": false,
             "programs": [],
             "tabs": [],

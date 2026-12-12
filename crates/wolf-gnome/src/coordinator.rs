@@ -70,7 +70,7 @@
 //! good save with an empty one.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
@@ -97,12 +97,12 @@ use crate::refusal;
 use crate::remote_ui::{self, RemoteFolder};
 use crate::session_ui::{self, PickerActivation, PickerRow, SessionLink, TabSession};
 use crate::stacking::StackingOrder;
-use crate::state_seam::{self, CloseCommit, RestorePlan};
-use crate::tab_core::{self, RemoteOpened};
+use crate::state_seam::{self, CloseCommit, RestorePlan, TabPlan};
+use crate::tab_core::{self, NotStarted, RemoteOpened};
 use crate::tab_view::{CoreCell, SharedTabs, TabHandle, TabParts};
 use crate::tabs_ui;
 use crate::title;
-use crate::window::{self, WindowContent, WindowHandle, WindowParts};
+use crate::window::{self, Built, WindowContent, WindowHandle, WindowParts};
 use crate::window_command::{
     self, Attach, CloseTabReply, CommandWindow, Target, CLOSE_REFUSED, NEW_TAB_NOT_OPENED,
     NEW_WINDOW_NOT_OPENED,
@@ -313,13 +313,89 @@ fn not_opened(attach: &Attach, empty: &str, error: &str) -> String {
     session_ui::session_not_opened(&named, error)
 }
 
-/// A file a request of another machine opens once Open Remote Folder lands its folder, with
-/// the request's wait ([`Coordinator::open_remote_folder`]).
-pub struct RemoteFile {
-    /// The file, a path of that machine.
+/// A file a request opens once its folder lands, with the request's wait
+/// ([`Coordinator::open_folder`], [`Coordinator::open_remote_folder`]).
+pub struct RequestFile {
+    /// The file, a path of the folder's machine.
     pub file: PathBuf,
     /// The request's `wolf --wait`, if any.
     pub wait: Option<OpenWait>,
+}
+
+/// What a folder route carries to where its folder lands: a request's file and activation
+/// token, and whether the route has restarted the folder's session already.
+#[derive(Default)]
+pub struct Landing {
+    /// The file to open once the folder lands.
+    pub file: Option<RequestFile>,
+    /// The request's activation token, which each raise passes on.
+    pub token: Option<String>,
+    /// Whether the route restarted the session of another version, so it does not again.
+    pub restarted: bool,
+}
+
+/// A session of another version a route restarts ([`Coordinator::restart_session`]).
+#[derive(Debug, Clone)]
+pub struct RestartTarget {
+    /// The session.
+    pub session: SessionId,
+    /// Its machine, `None` for this one.
+    pub machine: Option<String>,
+    /// Its folder, as the route's refusals name it ([`title::located`]).
+    pub folder: String,
+}
+
+/// The restart a route asks for after `err`, when it names a session of another version that
+/// the route has not `restarted`, of `machine` and in the folder `cwd`.
+fn restart_target(
+    err: &NotStarted,
+    restarted: bool,
+    machine: Option<&str>,
+    cwd: &Path,
+) -> Option<RestartTarget> {
+    if !session_ui::restarts(err.other_version.is_some(), restarted) {
+        return None;
+    }
+    Some(RestartTarget {
+        session: err.other_version?,
+        machine: machine.map(str::to_owned),
+        folder: title::located(&cwd.to_string_lossy(), machine),
+    })
+}
+
+/// What [`Coordinator::reattach`] did with a lost tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reattached {
+    /// A tab on the session replaced it.
+    Replaced,
+    /// A broker's start or a restart runs off the main thread, and the tab is replaced or told
+    /// why not once it answers.
+    Pending,
+    /// No tab replaced it.
+    Failed,
+}
+
+/// A restored tab whose session's server speaks another version, which the launch restarts
+/// once its windows show ([`Coordinator::restore_session`]).
+struct LaunchRestart {
+    /// The session.
+    session: SessionId,
+    /// The tab as the launch planned it.
+    tab: TabPlan,
+    /// Its saved window's ID.
+    window: Option<wolf_core::WindowId>,
+    /// Its saved window's size.
+    window_size: Option<(i32, i32)>,
+}
+
+/// Why a route whose session restarted opens no tab once the application has gone.
+const QUITTING: &str = "the application is quitting";
+
+/// The refusal of a folder route whose tab closed before the folder landed, for `dir` on
+/// `machine`.
+fn folder_closed(dir: &str, machine: Option<&str>) -> NotStarted {
+    let dir = title::located(dir, machine);
+    NotStarted::new(session_ui::session_not_opened(&dir, "its tab has closed"))
 }
 
 /// Writes this process's pid to `path` through `<path>.tmp` and a rename, so a
@@ -497,6 +573,10 @@ impl Coordinator {
     /// the machine. When no window opens and a saved window was planned, the empty state opens
     /// in a window of its own ([`state_seam::opens_empty_state`]); only when that fails too
     /// does the application have no window and exit.
+    ///
+    /// A tab that did not open is refused in the frontmost tab once the windows show, but one
+    /// whose session's server speaks another version, which is carried as the others are and
+    /// then restarted one at a time ([`Coordinator::restart_launch_tabs`]).
     pub fn restore_session(&self, app: &adw::Application) {
         // Canonicalized so `launch_decision`'s comparisons hold: `Path` equality resolves no symlinks.
         let process_cwd = std::env::current_dir()
@@ -541,9 +621,24 @@ impl Coordinator {
         // Backmost first; the frontmost plan, index 0, is built last.
         let mut built: Vec<(WindowHandle, bool)> = Vec::new();
         let mut orphans = Vec::new();
+        let mut refusals = Vec::new();
+        let mut restarts = VecDeque::new();
         for plan in plans.iter().rev() {
             let handle = state_seam::without_machines(plan, &unreached).and_then(|reached| {
-                self.open_window(app.upcast_ref(), WindowContent::Planned(&reached), false)
+                let Built { window, not_opened } =
+                    self.open_window(app.upcast_ref(), WindowContent::Planned(&reached), false);
+                for (index, err) in not_opened {
+                    match (err.other_version, reached.tabs.get(index)) {
+                        (Some(session), Some(tab)) => restarts.push_back(LaunchRestart {
+                            session,
+                            tab: tab.clone(),
+                            window: reached.saved_id,
+                            window_size: reached.window_size,
+                        }),
+                        _ => refusals.push(err.message),
+                    }
+                }
+                window
             });
             let opened: Vec<wolf_core::TabId> = handle
                 .as_ref()
@@ -578,8 +673,9 @@ impl Coordinator {
         if built.is_empty() && state_seam::opens_empty_state(&plans, 0) {
             let empty = state_seam::restore_plans(None, None, home.as_deref(), Path::is_dir);
             if let Some(plan) = empty.first() {
-                let handle =
-                    self.open_window(app.upcast_ref(), WindowContent::Planned(plan), false);
+                let handle = self
+                    .open_window(app.upcast_ref(), WindowContent::Planned(plan), false)
+                    .window;
                 built.extend(handle.map(|handle| (handle, false)));
             }
         }
@@ -600,6 +696,9 @@ impl Coordinator {
         if let Some(toast) = remote_ui::machines_not_reached(&unreached) {
             refusal::refuse(self.frontmost_core().as_ref(), &toast);
         }
+        for message in refusals {
+            refusal::refuse(self.frontmost_core().as_ref(), &message);
+        }
         let opened: Vec<WindowId> = seeded.iter().map(|(id, _)| *id).collect();
         if opened.is_empty() {
             stderr_line!(
@@ -609,6 +708,162 @@ impl Coordinator {
         }
         self.arm_ready(opened);
         self.check_ready();
+        self.restart_launch_tabs(app.upcast_ref(), restarts, HashMap::new());
+    }
+
+    /// Restarts the session of each of `pending`'s tabs in turn, the next once the previous
+    /// landed or was refused, so each prompt names one folder
+    /// (`specs/application-state.md#5-restoring-at-launch`). A restarted tab opens in the window
+    /// of its saved window's ID while that is open, else in a window `moved` names for that ID,
+    /// else in a new one, and leaves the carried orphans ([`state_seam::without_tab`]); a refusal
+    /// shows in the frontmost tab and leaves its orphan for the next launch.
+    fn restart_launch_tabs(
+        &self,
+        app: &gtk::Application,
+        mut pending: VecDeque<LaunchRestart>,
+        mut moved: HashMap<wolf_core::WindowId, wolf_core::WindowId>,
+    ) {
+        let Some(next) = pending.pop_front() else {
+            return;
+        };
+        let target = RestartTarget {
+            session: next.session,
+            machine: next.tab.machine.clone(),
+            folder: title::located(&next.tab.cwd.to_string_lossy(), next.tab.machine.as_deref()),
+        };
+        let app = app.downgrade();
+        self.restart_session(target, None, move |coordinator, refused| {
+            let Some(app) = app.upgrade() else {
+                return;
+            };
+            match refused {
+                None => coordinator.land_launch_tab(&app, &next, &mut moved),
+                Some(text) => refusal::refuse(coordinator.frontmost_core().as_ref(), &text),
+            }
+            coordinator.restart_launch_tabs(&app, pending, moved);
+        });
+    }
+
+    /// Opens `restart`'s tab once its session restarted; see
+    /// [`Coordinator::restart_launch_tabs`].
+    fn land_launch_tab(
+        &self,
+        app: &gtk::Application,
+        restart: &LaunchRestart,
+        moved: &mut HashMap<wolf_core::WindowId, wolf_core::WindowId>,
+    ) {
+        let window = restart
+            .window
+            .and_then(|id| self.wolf_handle(*moved.get(&id).unwrap_or(&id)));
+        let opened = match window {
+            Some(handle) => handle.open_tab(&restart.tab),
+            None => {
+                let plan = RestorePlan {
+                    saved_id: None,
+                    window_size: restart.window_size,
+                    active_tab: 0,
+                    minimized: false,
+                    tabs: vec![restart.tab.clone()],
+                };
+                self.open_window(app, WindowContent::Planned(&plan), true)
+                    .into_result()
+                    .and_then(|handle| {
+                        if let Some(saved) = restart.window {
+                            moved.insert(saved, handle.wolf_window_id());
+                        }
+                        handle.selected_tab().ok_or_else(|| {
+                            NotStarted::new("the restored tab's window holds no tab".to_owned())
+                        })
+                    })
+            }
+        };
+        match opened {
+            Ok(_) => {
+                if let Some(saved) = restart.tab.saved.as_ref().map(|saved| saved.id) {
+                    let orphans = state_seam::without_tab(&self.inner.orphans.borrow(), saved);
+                    *self.inner.orphans.borrow_mut() = orphans;
+                }
+                self.commit_tree();
+            }
+            Err(err) => refusal::refuse(self.frontmost_core().as_ref(), &err.message),
+        }
+    }
+
+    /// Restarts `target`'s session, unforced and off the main thread, and acts on the answer
+    /// through [`session_ui::restart_step`]: `then` gets `None` once the session started again,
+    /// so the route attaches its tab, and the refusal's text otherwise. A refusal for unsaved
+    /// work asks first, through a dialog modal to `parent`, else to the frontmost window, whose
+    /// Restart Session restarts it forced (`specs/sessions.md#versions`).
+    pub fn restart_session(
+        &self,
+        target: RestartTarget,
+        parent: Option<gtk::Window>,
+        then: impl FnOnce(&Coordinator, Option<String>) + 'static,
+    ) {
+        let remotes = self.remotes();
+        let weak = self.weak();
+        let (machine, session) = (target.machine.clone(), target.session);
+        off_main(
+            move || {
+                tab_core::restart_session(remotes.as_deref(), machine.as_deref(), session, false)
+            },
+            move |answer| {
+                if let Some(coordinator) = upgrade(&weak) {
+                    coordinator.restart_answered(target, parent, false, &answer, then);
+                }
+            },
+        );
+    }
+
+    /// Acts on `answer`, the answer to a restart of `target`'s session, `forced` or not; see
+    /// [`Coordinator::restart_session`].
+    fn restart_answered(
+        &self,
+        target: RestartTarget,
+        parent: Option<gtk::Window>,
+        forced: bool,
+        answer: &Result<wolf_core::session::protocol::EndReply, String>,
+        then: impl FnOnce(&Coordinator, Option<String>) + 'static,
+    ) {
+        let prompt = match session_ui::restart_step(answer, forced, &target.folder) {
+            session_ui::RestartStep::Attach => return then(self, None),
+            session_ui::RestartStep::Refuse(text) => return then(self, Some(text)),
+            session_ui::RestartStep::Prompt(prompt) => prompt,
+        };
+        let dialog = gtk::AlertDialog::builder()
+            .message(prompt.message.as_str())
+            .detail(prompt.detail.as_str())
+            .buttons(session_ui::RESTART_SESSION_BUTTONS)
+            .cancel_button(0)
+            .default_button(0)
+            .modal(true)
+            .build();
+        let parent = parent.or_else(|| self.stacked().first().map(WindowHandle::gtk_window));
+        let weak = self.weak();
+        let anchor = parent.clone();
+        dialog.choose(anchor.as_ref(), None::<&gio::Cancellable>, move |choice| {
+            let Some(coordinator) = upgrade(&weak) else {
+                return;
+            };
+            if !matches!(choice, Ok(1)) {
+                return then(
+                    &coordinator,
+                    Some(session_ui::restart_cancelled(&target.folder)),
+                );
+            }
+            let remotes = coordinator.remotes();
+            let (machine, session) = (target.machine.clone(), target.session);
+            off_main(
+                move || {
+                    tab_core::restart_session(remotes.as_deref(), machine.as_deref(), session, true)
+                },
+                move |answer| {
+                    if let Some(coordinator) = upgrade(&weak) {
+                        coordinator.restart_answered(target, parent, true, &answer, then);
+                    }
+                },
+            );
+        });
     }
 
     /// Opens a FRESH, EMPTY window: one tab, with a Neovim of its own.
@@ -648,18 +903,18 @@ impl Coordinator {
         };
         plan.window_size = state_seam::new_window_size(plan.window_size, self.active_size());
         let opened = self.open_window(app.upcast_ref(), WindowContent::Planned(&plan), true);
-        if opened.is_none() {
-            refusal::refuse(
-                self.frontmost_core().as_ref(),
-                "the new window's tab failed to start its core; no window was opened",
-            );
+        match opened.into_result() {
+            Ok(handle) => Some(handle),
+            Err(err) => {
+                refusal::refuse(self.frontmost_core().as_ref(), &err.message);
+                None
+            }
         }
-        opened
     }
 
     /// Open Folder from the `current` tab, for every entry point: applies
-    /// `specs/application-state.md` §6 to `directory`, which is canonical. Answers the tab
-    /// that ends on `directory`, `None` when none does.
+    /// `specs/application-state.md` §6 to `directory`, which is canonical, and opens `landing`'s
+    /// file, if any, in the tab that ends on `directory`.
     ///
     /// Here rather than in a window because it spans windows. [`open_folder::step`]
     /// decides over every window's live tabs in stacking order: a focus selects the
@@ -672,15 +927,20 @@ impl Coordinator {
     /// it in the recent directories, since that tab's Neovim starts there and core records
     /// no launch directory.
     ///
-    /// `token` is a request's activation token, which each raise passes on
+    /// A tab that did not open is refused in `current`'s tab, else the frontmost, which drops
+    /// the file's wait, ending it with `1`; when its session's server speaks another version,
+    /// the session is restarted first ([`Coordinator::restart_session`]) and the route runs again.
+    ///
+    /// `landing`'s token is a request's activation token, which each raise passes on
     /// ([`WindowHandle::raise`]); a new window is raised again only to pass one on.
     pub fn open_folder(
         &self,
         app: &gtk::Application,
         current: Option<TabRef>,
         directory: PathBuf,
-        token: Option<&str>,
-    ) -> Option<TabRef> {
+        landing: Landing,
+    ) {
+        let token = landing.token.as_deref();
         let handles = self.handles();
         let windows: Vec<_> = handles.iter().map(WindowHandle::live_window).collect();
         let invoking = current.and_then(|(window, tab)| {
@@ -704,16 +964,19 @@ impl Coordinator {
             Step::Focus { window, tab } => handles
                 .iter()
                 .find(|handle| handle.id() == window)
-                .and_then(|handle| handle.focus_tab(tab, token).map(|tab| (window, tab))),
+                .and_then(|handle| handle.focus_tab(tab, token).map(|tab| (window, tab)))
+                .ok_or_else(|| folder_closed(&directory.to_string_lossy(), None)),
             Step::FillCurrent => {
                 let captured = invoking.and_then(|(handle, tab)| handle.new_tab_sidebar(tab));
                 let project = self.project_state(&directory);
                 let plan = open_folder::plan(&directory, project.as_ref(), captured);
-                invoking.and_then(|(handle, tab)| {
-                    let filled = handle.fill_tab(tab, &plan)?;
-                    handle.raise(token);
-                    Some((handle.id(), filled))
-                })
+                match invoking {
+                    Some((handle, tab)) => handle.fill_tab(tab, &plan).map(|filled| {
+                        handle.raise(token);
+                        (handle.id(), filled)
+                    }),
+                    None => Err(folder_closed(&directory.to_string_lossy(), None)),
+                }
             }
             Step::NewWindow => {
                 let mut plan =
@@ -721,34 +984,46 @@ impl Coordinator {
                 plan.window_size =
                     state_seam::new_window_size(plan.window_size, self.active_size());
                 self.open_window(app, WindowContent::Planned(&plan), true)
+                    .into_result()
                     .and_then(|handle| {
                         if token.is_some() {
                             handle.raise(token);
                         }
-                        handle
+                        let selected = handle
                             .selected_tab()
-                            .map(|selected| (handle.id(), selected))
+                            .ok_or_else(|| folder_closed(&directory.to_string_lossy(), None))?;
+                        Ok((handle.id(), selected))
                     })
             }
         };
-        let Some((window, tab)) = landed else {
-            let core = invoking
-                .and_then(|(handle, tab)| {
-                    handle
-                        .tabs_in_page_order()
-                        .into_iter()
-                        .find(|candidate| candidate.id() == tab)
-                })
-                .map(|tab| tab.core().clone())
-                .or_else(|| self.frontmost_core());
-            refusal::refuse(
-                core.as_ref(),
-                &format!(
-                    "Open Folder opened nothing for {}: its tab's core did not start",
-                    directory.display()
-                ),
-            );
-            return None;
+        let (window, tab) = match landed {
+            Ok(landed) => landed,
+            Err(err) => {
+                let parent = invoking.map(|(handle, _)| handle.gtk_window());
+                let Some(target) = restart_target(&err, landing.restarted, None, &directory) else {
+                    refusal::refuse(self.current_core(current).as_ref(), &err.message);
+                    return;
+                };
+                let app = app.downgrade();
+                self.restart_session(target, parent, move |coordinator, refused| {
+                    let Some(app) = app.upgrade() else {
+                        return;
+                    };
+                    match refused {
+                        None => {
+                            let landing = Landing {
+                                restarted: true,
+                                ..landing
+                            };
+                            coordinator.open_folder(&app, current, directory, landing);
+                        }
+                        Some(text) => {
+                            refusal::refuse(coordinator.current_core(current).as_ref(), &text);
+                        }
+                    }
+                });
+                return;
+            }
         };
         {
             let core_ref = tab.core().borrow();
@@ -756,7 +1031,9 @@ impl Coordinator {
                 core.record_recent_dir(&directory);
             }
         }
-        Some((window, tab.id()))
+        if let Some(RequestFile { file, wait }) = landing.file {
+            self.open_file((window, tab.id()), file, wait, token);
+        }
     }
 
     /// Listens on the open channel in `wolf_core::state_dir()`, once, for the `wolf` command
@@ -826,7 +1103,7 @@ impl Coordinator {
         for item in queued {
             match item {
                 Queued::Open(taken) => self.handle_open_request(app, taken),
-                Queued::Command(taken) => self.carry_out(app, taken),
+                Queued::Command(taken) => self.carry_out(app, taken, false),
             }
         }
     }
@@ -860,7 +1137,11 @@ impl Coordinator {
                         machine,
                         path: path(directory),
                     };
-                    self.open_remote_folder(app, current, folder, None, activation_token);
+                    let landing = Landing {
+                        token: activation_token,
+                        ..Landing::default()
+                    };
+                    self.open_remote_folder(app, current, folder, landing);
                 }
                 Some(RemoteRoute::OpenFile {
                     file,
@@ -871,8 +1152,12 @@ impl Coordinator {
                         machine,
                         path: path(folder),
                     };
-                    let file = RemoteFile { file, wait };
-                    self.open_remote_folder(app, current, folder, Some(file), activation_token);
+                    let landing = Landing {
+                        file: Some(RequestFile { file, wait }),
+                        token: activation_token,
+                        restarted: false,
+                    };
+                    self.open_remote_folder(app, current, folder, landing);
                 }
             }
             return;
@@ -898,7 +1183,11 @@ impl Coordinator {
                 }
             }
             Route::OpenFolder { directory, current } => {
-                self.open_folder(app, current, directory, token);
+                let landing = Landing {
+                    token: activation_token,
+                    ..Landing::default()
+                };
+                self.open_folder(app, current, directory, landing);
             }
             Route::OpenFile { file, tab } => self.open_file(tab, file, wait, token),
             Route::OpenFileInProject {
@@ -906,9 +1195,12 @@ impl Coordinator {
                 project,
                 current,
             } => {
-                if let Some(landed) = self.open_folder(app, current, project, token) {
-                    self.open_file(landed, file, wait, token);
-                }
+                let landing = Landing {
+                    file: Some(RequestFile { file, wait }),
+                    token: activation_token,
+                    restarted: false,
+                };
+                self.open_folder(app, current, project, landing);
             }
         }
     }
@@ -947,7 +1239,9 @@ impl Coordinator {
     /// and one with `--dir` opens as Open Folder's steps 2 and 3 do; neither focuses a tab
     /// already on the session. One naming another machine goes to
     /// [`Coordinator::carry_out_remote`]. Each raise passes on the command's activation token.
-    fn carry_out(&self, app: &gtk::Application, taken: TakenCommand) {
+    /// A tab whose session's server speaks another version restarts it, unless `restarted`, and
+    /// the command is carried out again ([`Coordinator::restart_command`]).
+    fn carry_out(&self, app: &gtk::Application, taken: TakenCommand, restarted: bool) {
         let token = taken.activation_token.clone();
         let token = token.as_deref();
         let windows: Vec<CommandWindow> = self
@@ -970,23 +1264,26 @@ impl Coordinator {
                     Ok(plan) => plan,
                     Err((code, message)) => return taken.fail(code, message),
                 };
-                let opened = match plan {
-                    None => self.open_new_window(app),
-                    Some(mut plan) => {
+                let not_opened = || NotStarted::new(NEW_WINDOW_NOT_OPENED.to_owned());
+                let opened = match &plan {
+                    None => self.open_new_window(app).ok_or_else(not_opened),
+                    Some(plan) => {
+                        let mut plan = plan.clone();
                         plan.window_size =
                             state_seam::new_window_size(plan.window_size, self.active_size());
                         self.open_window(app, WindowContent::Planned(&plan), true)
+                            .into_result()
                     }
                 };
-                let landed = opened.and_then(|handle| Some((handle.selected_tab()?, handle)));
+                let landed = opened
+                    .and_then(|handle| Ok((handle.selected_tab().ok_or_else(not_opened)?, handle)));
                 match landed {
-                    Some((tab, handle)) => {
+                    Ok((tab, handle)) => {
                         handle.raise(token);
                         self.answer_new(taken, handle.wolf_window_id(), &tab);
                     }
-                    None => {
-                        let message = not_opened(&attach, NEW_WINDOW_NOT_OPENED, "");
-                        taken.fail(ErrorCode::Refused, message);
+                    Err(err) => {
+                        self.restart_command(app, taken, plan.as_ref(), None, &err, restarted)
                     }
                 }
             }
@@ -996,20 +1293,25 @@ impl Coordinator {
                     Err((code, message)) => return taken.fail(code, message),
                 };
                 let handle = self.wolf_handle(window);
-                let opened = handle.as_ref().and_then(|handle| match &plan {
-                    None => handle.new_tab(),
-                    Some(plan) => plan.tabs.first().and_then(|tab| handle.open_tab(tab)),
-                });
+                let not_opened = || NotStarted::new(NEW_TAB_NOT_OPENED.to_owned());
+                let opened = match (&handle, &plan) {
+                    (None, _) => Err(not_opened()),
+                    (Some(handle), None) => handle.new_tab().ok_or_else(not_opened),
+                    (Some(handle), Some(plan)) => match plan.tabs.first() {
+                        Some(tab) => handle.open_tab(tab),
+                        None => Err(not_opened()),
+                    },
+                };
                 match opened {
-                    Some(tab) => {
+                    Ok(tab) => {
                         if let Some(handle) = &handle {
                             handle.raise(token);
                         }
                         self.answer_new(taken, window, &tab);
                     }
-                    None => {
-                        let message = not_opened(&attach, NEW_TAB_NOT_OPENED, "");
-                        taken.fail(ErrorCode::Refused, message);
+                    Err(err) => {
+                        let parent = handle.as_ref().map(WindowHandle::gtk_window);
+                        self.restart_command(app, taken, plan.as_ref(), parent, &err, restarted);
                     }
                 }
             }
@@ -1038,6 +1340,36 @@ impl Coordinator {
                 taken.done(None, Some(window), Some(tab));
             }
         }
+    }
+
+    /// Answers `taken`, a `new-window` or `new-tab` of this machine whose tab of `plan` did not
+    /// open for `err`: `refused` with its message, unless its session's server speaks another
+    /// version and the command has not `restarted` it. That session is restarted
+    /// ([`Coordinator::restart_session`]), its prompt modal to `parent`, and the command carried
+    /// out again, or answered `refused` with why not.
+    fn restart_command(
+        &self,
+        app: &gtk::Application,
+        taken: TakenCommand,
+        plan: Option<&RestorePlan>,
+        parent: Option<gtk::Window>,
+        err: &NotStarted,
+        restarted: bool,
+    ) {
+        let cwd = plan
+            .and_then(|plan| plan.tabs.first())
+            .map(|tab| tab.cwd.as_path());
+        let Some(target) = cwd.and_then(|cwd| restart_target(err, restarted, None, cwd)) else {
+            return taken.fail(ErrorCode::Refused, err.message.clone());
+        };
+        let app = app.downgrade();
+        self.restart_session(target, parent, move |coordinator, refused| match refused {
+            None => match app.upgrade() {
+                Some(app) => coordinator.carry_out(&app, taken, true),
+                None => taken.fail(ErrorCode::Refused, QUITTING.to_owned()),
+            },
+            Some(text) => taken.fail(ErrorCode::Refused, text),
+        });
     }
 
     /// The plan of the window a `new-window` or `new-tab` opens for `attach`, `None` for an empty
@@ -1122,7 +1454,7 @@ impl Coordinator {
             },
             move |found| {
                 if let (Some(coordinator), Some(app)) = (upgrade(&weak), app.upgrade()) {
-                    coordinator.land_remote_command(&app, taken, window, &attach, found);
+                    coordinator.land_remote_command(&app, taken, window, &attach, found, false);
                 }
             },
         );
@@ -1131,7 +1463,8 @@ impl Coordinator {
     /// Opens the tab of [`Coordinator::carry_out_remote`]'s command once the broker has `found`
     /// its session and directory, raises it with the command's token and answers the command.
     /// A broker error, a window gone meanwhile or a tab that did not open answers `refused`;
-    /// a session the broker lists nowhere, `not-found`.
+    /// a session the broker lists nowhere, `not-found`. A tab whose session's server speaks
+    /// another version restarts it, unless `restarted`, and lands again.
     fn land_remote_command(
         &self,
         app: &gtk::Application,
@@ -1139,6 +1472,7 @@ impl Coordinator {
         window: Option<wolf_core::WindowId>,
         attach: &Attach,
         found: Result<Option<RemoteOpened>, String>,
+        restarted: bool,
     ) {
         let empty = match window {
             None => NEW_WINDOW_NOT_OPENED,
@@ -1161,25 +1495,46 @@ impl Coordinator {
         let token = taken.activation_token.clone();
         let token = token.as_deref();
         let mut plan = open_folder::remote_plan(&opened.dir, machine, opened.session);
+        let not_landed = || NotStarted::new(not_opened(attach, empty, "its window has closed"));
+        let parent = window
+            .and_then(|window| self.wolf_handle(window))
+            .map(|handle| handle.gtk_window());
         let landed = match window {
             None => {
                 plan.window_size =
                     state_seam::new_window_size(plan.window_size, self.active_size());
                 self.open_window(app, WindowContent::Planned(&plan), true)
-                    .and_then(|handle| Some((handle.selected_tab()?, handle)))
+                    .into_result()
+                    .and_then(|handle| Ok((handle.selected_tab().ok_or_else(not_landed)?, handle)))
             }
-            Some(window) => self.wolf_handle(window).and_then(|handle| {
-                let tab = plan.tabs.first().and_then(|tab| handle.open_tab(tab))?;
-                Some((tab, handle))
-            }),
+            Some(window) => match (self.wolf_handle(window), plan.tabs.first()) {
+                (Some(handle), Some(tab)) => handle.open_tab(tab).map(|tab| (tab, handle)),
+                _ => Err(not_landed()),
+            },
         };
-        match landed {
-            Some((tab, handle)) => {
+        let err = match landed {
+            Ok((tab, handle)) => {
                 handle.raise(token);
-                self.answer_new(taken, handle.wolf_window_id(), &tab);
+                return self.answer_new(taken, handle.wolf_window_id(), &tab);
             }
-            None => taken.fail(ErrorCode::Refused, not_opened(attach, empty, "")),
-        }
+            Err(err) => err,
+        };
+        let cwd = PathBuf::from(&opened.dir);
+        let Some(target) = restart_target(&err, restarted, Some(machine), &cwd) else {
+            return taken.fail(ErrorCode::Refused, err.message);
+        };
+        let app = app.downgrade();
+        let attach = attach.clone();
+        self.restart_session(target, parent, move |coordinator, refused| match refused {
+            None => match app.upgrade() {
+                Some(app) => {
+                    let found = Ok(Some(opened));
+                    coordinator.land_remote_command(&app, taken, window, &attach, found, true);
+                }
+                None => taken.fail(ErrorCode::Refused, not_opened(&attach, empty, QUITTING)),
+            },
+            Some(text) => taken.fail(ErrorCode::Refused, text),
+        });
     }
 
     /// Answers a `new-window` or `new-tab` whose tab `tab` opened in `window`, once the windows
@@ -1313,8 +1668,9 @@ impl Coordinator {
     /// running one, and tries again after [`session_ui::retry_delay`] when that fails. It stops
     /// at [`session_ui::ATTEMPT_LIMIT`] attempts and shows the reconnect failed, which offers
     /// Start Again. A tab of another machine asks that machine's broker off the main thread,
-    /// and tries again while the machine cannot be reached. Nothing once no window holds the
-    /// tab.
+    /// and tries again while the machine cannot be reached. A server of another version is no
+    /// dropped link: [`Coordinator::reattach`] restarts its session once, and no attempt follows.
+    /// Nothing once no window holds the tab.
     pub fn reconnect(&self, tab: &TabHandle, attempt: u32) {
         if self.window_of(tab).is_none() {
             return;
@@ -1343,7 +1699,8 @@ impl Coordinator {
                             tab.set_link(SessionLink::ServerGone);
                             tab.wake();
                         }
-                        Some(true) if coordinator.reattach(&tab, false) => {}
+                        Some(true)
+                            if coordinator.reattach(&tab, false, false) != Reattached::Failed => {}
                         _ => coordinator.retry_reconnect(&tab, attempt),
                     }
                 },
@@ -1358,7 +1715,7 @@ impl Coordinator {
             tab.wake();
             return;
         }
-        if self.reattach(tab, false) {
+        if self.reattach(tab, false, false) != Reattached::Failed {
             return;
         }
         self.retry_reconnect(tab, attempt);
@@ -1378,20 +1735,26 @@ impl Coordinator {
 
     /// Replaces `tab` in its window with a tab on the same session under the same
     /// tab ID: attached to the running server, or, when `cold_start`, to one started
-    /// under the session's ID. A tab with no session takes a fresh empty tab. Answers whether a
-    /// tab replaced it. The searches and pickers that ran on the old client start again.
+    /// under the session's ID. A tab with no session takes a fresh empty tab. The searches and
+    /// pickers that ran on the old client start again. A tab that did not open is refused in
+    /// `tab`, whose lost link shows no toast, and answers [`Reattached::Failed`].
     ///
     /// A cold start of a tab of another machine has that machine's broker start the session
-    /// off the main thread, answers `false`, and replaces the tab once the broker answers, or
-    /// refuses with the broker's or `ssh`'s words.
-    pub fn reattach(&self, tab: &TabHandle, cold_start: bool) -> bool {
+    /// off the main thread, answers [`Reattached::Pending`], and replaces the tab once the
+    /// broker answers, or refuses with the broker's or `ssh`'s words.
+    ///
+    /// A server of another version, unless `restarted`, has its session restarted
+    /// ([`Coordinator::restart_session`]) and answers [`Reattached::Pending`]: the tab then
+    /// reattaches once, showing the reconnect failed when that fails, or shows
+    /// [`SessionLink::OtherVersion`] when the restart opened nothing, logging why.
+    pub fn reattach(&self, tab: &TabHandle, cold_start: bool, restarted: bool) -> Reattached {
         let Some(handle) = self.window_of(tab) else {
-            return false;
+            return Reattached::Failed;
         };
         if cold_start {
             if let (Some(machine), Some(session)) = (tab.machine(), tab.session()) {
                 self.start_again_remote(tab, machine, session);
-                return false;
+                return Reattached::Pending;
             }
         }
         let parts = match tab.session() {
@@ -1419,7 +1782,7 @@ impl Coordinator {
                     let mut tabs = plan.tabs;
                     (!tabs.is_empty()).then(|| tabs.remove(0))
                 }) else {
-                    return false;
+                    return Reattached::Failed;
                 };
                 let mut parts = window::tab_parts(&fresh);
                 parts.new_tab_sidebar = tab.new_tab_sidebar();
@@ -1427,7 +1790,40 @@ impl Coordinator {
                 parts
             }
         };
-        handle.replace_tab(tab.id(), parts).is_some()
+        let cwd = parts.cwd.clone();
+        let err = match handle.replace_tab(tab.id(), parts) {
+            Ok(_) => return Reattached::Replaced,
+            Err(err) => err,
+        };
+        let machine = tab.machine();
+        let Some(target) = restart_target(&err, restarted, machine.as_deref(), &cwd) else {
+            refusal::refuse(Some(tab.core()), &err.message);
+            return Reattached::Failed;
+        };
+        let weak_tab = tab.downgrade();
+        self.restart_session(
+            target,
+            Some(handle.gtk_window()),
+            move |coordinator, refused| {
+                let Some(tab) = weak_tab.upgrade() else {
+                    return;
+                };
+                match refused {
+                    None => {
+                        if coordinator.reattach(&tab, false, true) == Reattached::Failed {
+                            tab.set_link(SessionLink::ReconnectFailed);
+                            tab.wake();
+                        }
+                    }
+                    Some(text) => {
+                        tab.set_link(SessionLink::OtherVersion);
+                        tab.wake();
+                        refusal::refuse(Some(tab.core()), &text);
+                    }
+                }
+            },
+        );
+        Reattached::Pending
     }
 
     /// Start Again on `tab`, of `machine`, whose session is `session`: the machine's broker
@@ -1450,7 +1846,7 @@ impl Coordinator {
                 };
                 match ensured {
                     Ok(()) => {
-                        coordinator.reattach(&tab, false);
+                        coordinator.reattach(&tab, false, false);
                     }
                     Err(err) => refusal::refuse(
                         Some(tab.core()),
@@ -1470,18 +1866,18 @@ impl Coordinator {
     /// ([`Coordinator::open_folder`]), over the tabs of that machine alone
     /// ([`open_folder::step`]). A fill or a new window opens a fresh tab
     /// ([`open_folder::remote_plan`]), and a landed tab records the folder in the recent
-    /// folders and opens `file`, a request's, if any. A failure is refused in `current`'s tab,
-    /// else the frontmost, and drops `file`'s wait, which ends with `1`.
+    /// folders and opens `landing`'s file, a request's, if any. A failure is refused in
+    /// `current`'s tab, else the frontmost, and drops the file's wait, which ends with `1`; a
+    /// session whose server speaks another version is restarted first, as Open Folder's is.
     ///
-    /// `token` is a request's activation token, which each raise passes on, `file`'s included
-    /// ([`WindowHandle::raise`]); a new window is raised again only to pass one on.
+    /// `landing`'s token is a request's activation token, which each raise passes on, the
+    /// file's included ([`WindowHandle::raise`]); a new window is raised again only to pass one on.
     pub fn open_remote_folder(
         &self,
         app: &gtk::Application,
         current: Option<TabRef>,
         folder: RemoteFolder,
-        file: Option<RemoteFile>,
-        token: Option<String>,
+        landing: Landing,
     ) {
         let remotes = self.remotes();
         let weak = self.weak();
@@ -1494,14 +1890,7 @@ impl Coordinator {
             },
             move |opened| {
                 if let (Some(coordinator), Some(app)) = (upgrade(&weak), app.upgrade()) {
-                    coordinator.land_remote_folder(
-                        &app,
-                        current,
-                        &folder,
-                        opened,
-                        file,
-                        token.as_deref(),
-                    );
+                    coordinator.land_remote_folder(&app, current, folder, opened, landing);
                 }
             },
         );
@@ -1513,11 +1902,11 @@ impl Coordinator {
         &self,
         app: &gtk::Application,
         current: Option<TabRef>,
-        folder: &RemoteFolder,
+        folder: RemoteFolder,
         opened: Result<RemoteOpened, String>,
-        file: Option<RemoteFile>,
-        token: Option<&str>,
+        landing: Landing,
     ) {
+        let token = landing.token.as_deref();
         let opened = match opened {
             Ok(opened) => opened,
             Err(err) => {
@@ -1548,39 +1937,73 @@ impl Coordinator {
             )
         };
         let plan = || open_folder::remote_plan(&opened.dir, machine, opened.session);
+        let closed = || folder_closed(&opened.dir, Some(machine));
         let landed = match step {
             Step::Focus { window, tab } => handles
                 .iter()
                 .find(|handle| handle.id() == window)
-                .and_then(|handle| Some((window, handle.focus_tab(tab, token)?))),
-            Step::FillCurrent => invoking.and_then(|(handle, tab)| {
-                let filled = handle.fill_tab(tab, &plan())?;
-                handle.raise(token);
-                Some((handle.id(), filled))
-            }),
+                .and_then(|handle| Some((window, handle.focus_tab(tab, token)?)))
+                .ok_or_else(closed),
+            Step::FillCurrent => match invoking {
+                Some((handle, tab)) => handle.fill_tab(tab, &plan()).map(|filled| {
+                    handle.raise(token);
+                    (handle.id(), filled)
+                }),
+                None => Err(closed()),
+            },
             Step::NewWindow => {
                 let mut plan = plan();
                 plan.window_size =
                     state_seam::new_window_size(plan.window_size, self.active_size());
                 self.open_window(app, WindowContent::Planned(&plan), true)
+                    .into_result()
                     .and_then(|handle| {
                         if token.is_some() {
                             handle.raise(token);
                         }
-                        Some((handle.id(), handle.selected_tab()?))
+                        Ok((handle.id(), handle.selected_tab().ok_or_else(closed)?))
                     })
             }
         };
-        let Some((window, tab)) = landed else {
-            let dir = title::located(&opened.dir, Some(machine));
-            refusal::refuse(
-                self.current_core(current).as_ref(),
-                &session_ui::session_not_opened(&dir, ""),
-            );
-            return;
+        let (window, tab) = match landed {
+            Ok(landed) => landed,
+            Err(err) => {
+                let parent = invoking.map(|(handle, _)| handle.gtk_window());
+                let cwd = PathBuf::from(&opened.dir);
+                let Some(target) = restart_target(&err, landing.restarted, Some(machine), &cwd)
+                else {
+                    refusal::refuse(self.current_core(current).as_ref(), &err.message);
+                    return;
+                };
+                let app = app.downgrade();
+                self.restart_session(target, parent, move |coordinator, refused| {
+                    let Some(app) = app.upgrade() else {
+                        return;
+                    };
+                    match refused {
+                        None => {
+                            let landing = Landing {
+                                restarted: true,
+                                ..landing
+                            };
+                            coordinator.land_remote_folder(
+                                &app,
+                                current,
+                                folder,
+                                Ok(opened),
+                                landing,
+                            );
+                        }
+                        Some(text) => {
+                            refusal::refuse(coordinator.current_core(current).as_ref(), &text);
+                        }
+                    }
+                });
+                return;
+            }
         };
         self.inner.recent.record_remote(machine, &opened.dir);
-        if let Some(RemoteFile { file, wait }) = file {
+        if let Some(RequestFile { file, wait }) = landing.file {
             self.open_file((window, tab.id()), file, wait, token);
         }
     }
@@ -1601,8 +2024,15 @@ impl Coordinator {
     /// The picker's choice of `row` from the window `current` names, with its selected tab:
     /// raises the tab showing the session, else opens a tab attached to it, filling `current`
     /// when that is empty and otherwise in a new window, as Open Folder does. A tab that did
-    /// not open has already been refused.
-    pub fn open_session(&self, app: &gtk::Application, current: Option<TabRef>, row: &PickerRow) {
+    /// not open is refused in `current`'s tab, else the frontmost; one whose session's server
+    /// speaks another version, unless `restarted`, restarts it and the choice runs again.
+    pub fn open_session(
+        &self,
+        app: &gtk::Application,
+        current: Option<TabRef>,
+        row: &PickerRow,
+        restarted: bool,
+    ) {
         let handles = self.handles();
         let open: Vec<(wolf_core::SessionId, (WindowId, crate::tabs_ui::TabId))> = handles
             .iter()
@@ -1637,17 +2067,33 @@ impl Coordinator {
                 .find(|handle| handle.id() == window)
                 .map(|handle| (handle, tab))
         });
-        match invoking.filter(|(handle, tab)| handle.tab_is_empty(*tab)) {
-            Some((handle, tab)) => {
-                if handle.fill_tab(tab, &plan).is_some() {
-                    handle.raise(None);
-                }
-            }
+        let opened = match invoking.filter(|(handle, tab)| handle.tab_is_empty(*tab)) {
+            Some((handle, tab)) => handle.fill_tab(tab, &plan).map(|_| handle.raise(None)),
             None => {
                 plan.window_size = state_seam::new_window_size(None, self.active_size());
-                self.open_window(app, WindowContent::Planned(&plan), true);
+                self.open_window(app, WindowContent::Planned(&plan), true)
+                    .into_result()
+                    .map(|_| ())
             }
-        }
+        };
+        let Err(err) = opened else {
+            return;
+        };
+        let cwd = PathBuf::from(&listing.dir);
+        let Some(target) = restart_target(&err, restarted, None, &cwd) else {
+            refusal::refuse(self.current_core(current).as_ref(), &err.message);
+            return;
+        };
+        let parent = invoking.map(|(handle, _)| handle.gtk_window());
+        let (app, row) = (app.downgrade(), row.clone());
+        self.restart_session(target, parent, move |coordinator, refused| match refused {
+            None => {
+                if let Some(app) = app.upgrade() {
+                    coordinator.open_session(&app, current, &row, true);
+                }
+            }
+            Some(text) => refusal::refuse(coordinator.current_core(current).as_ref(), &text),
+        });
     }
 
     /// `directory`'s project state, which the store marks used; `None` without a store.
@@ -1667,6 +2113,7 @@ impl Coordinator {
         }
         let window_size = state_seam::new_window_size(None, self.active_size());
         self.open_window(app, WindowContent::Receiving { window_size }, true)
+            .window
     }
 
     /// The tab ids and the tabs in transit, which every window's tab layer shares.
@@ -1697,13 +2144,14 @@ impl Coordinator {
     }
 
     /// Builds one window holding `content` and registers it, presenting it when `present`
-    /// holds. Answers its handle, or `None` when it did not open.
+    /// holds. Answers the window, `None` when it did not open, and each planned tab that did not
+    /// open ([`Built`]), which the caller refuses or restarts.
     fn open_window(
         &self,
         app: &gtk::Application,
         content: WindowContent<'_>,
         present: bool,
-    ) -> Option<WindowHandle> {
+    ) -> Built {
         let id = self.mint_id();
         window::build(WindowParts {
             app,

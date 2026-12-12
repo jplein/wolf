@@ -5,11 +5,12 @@
 //! `present_after` gives a restore's presents, and the size a new window takes (§7). The per-tab
 //! extras are here too: the sidebar and drawer share each tab plans and hands its core, and when a
 //! restored search runs. So are the launch's lack of a cap, and the saved tabs that opened no tab,
-//! which `unopened_window` carries and `with_orphans` writes with the live windows (§5). So are a
-//! saved tab on another machine, planned at its directory with no check of this machine's disk,
-//! the tabs a launch leaves out when their machine cannot be reached, and when a launch that
-//! opened no window opens the empty state; RT5 and RT8 share their ids with the Swift tests of
-//! `RestoreSeam`.
+//! which `unopened_window` carries, `with_orphans` writes with the live windows and `without_tab`
+//! gives up once a later attach opened one (§5). So are a saved tab on another machine, planned at
+//! its directory with no check of this machine's disk, the tabs a launch leaves out when their
+//! machine cannot be reached, and when a launch that opened no window opens the empty state; RT5
+//! and RT8 share their ids with the Swift tests of `RestoreSeam`, and LR1 with those of
+//! `SessionSeam`.
 //!
 //! Pure: no display, no Neovim and no filesystem. `is_dir` answers from a fixed list, so a
 //! directory is "missing" by not being on it, and every expected value is written out by hand.
@@ -34,7 +35,7 @@ use wolf_gnome::stacking::{StackingOrder, TabRecency};
 use wolf_gnome::state_seam::{
     active_size, new_window_size, on_machine, opens_empty_state, plan_machines, present_after,
     restore_plans, restore_runs_search, restored_sidebar, sidebar_entry, unopened_window,
-    window_entry, window_state, with_orphans, without_machines, RestorePlan,
+    window_entry, window_state, with_orphans, without_machines, without_tab, RestorePlan,
 };
 use wolf_gnome::tabs_ui::TabId;
 
@@ -1255,4 +1256,61 @@ fn launch_leaves_out_the_tabs_of_a_machine_it_could_not_reach() {
              tab a window with nothing in it"
         );
     }
+}
+
+/// LR1.
+#[test]
+fn a_tab_a_later_attach_opened_leaves_the_orphans() {
+    let tabs: Vec<Tab> = ["a", "b", "c", "d", "e"]
+        .iter()
+        .map(|marker| saved_tab(DIR_A, marker, false))
+        .collect();
+    let [a, b, c, d, e] = [0, 1, 2, 3, 4].map(|index| tabs[index].clone());
+    let saved = |tab: &Tab| TabEntry::Saved(tab.clone());
+    let first = WindowEntry {
+        id: CoreWindowId::random(),
+        frame: frame(1000.0, 700.0),
+        active_tab: 2,
+        minimized: false,
+        tabs: [&a, &b, &c, &d].map(saved).to_vec(),
+    };
+    let second = WindowEntry {
+        id: CoreWindowId::random(),
+        frame: frame(900.0, 700.0),
+        active_tab: 0,
+        minimized: false,
+        tabs: vec![saved(&e)],
+    };
+    let orphans = [first.clone(), second.clone()];
+
+    let without_a = without_tab(&orphans, a.id);
+    assert_eq!(
+        without_a,
+        [
+            WindowEntry {
+                active_tab: 1,
+                tabs: [&b, &c, &d].map(saved).to_vec(),
+                ..first.clone()
+            },
+            second.clone()
+        ],
+        "the orphans without the opened tab A must keep the first window with B C D and its \
+         active tab C at index 1, and the second window as it was; A present means the opened \
+         tab is written twice, an active tab of 2 that the active index was not moved with the \
+         tabs before it, and a missing second window that a window holding no opened tab was \
+         dropped"
+    );
+
+    assert_eq!(
+        without_tab(&orphans, e.id),
+        std::slice::from_ref(&first),
+        "the orphans without the opened tab E must drop the second window, left with no tab, and \
+         keep the first as it was; a second window with no tab is written as an empty window"
+    );
+
+    assert_eq!(
+        without_tab(&orphans, CoreTabId::random()),
+        orphans,
+        "the orphans without a tab none of them holds must be unchanged"
+    );
 }

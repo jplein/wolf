@@ -7,15 +7,17 @@
 //! thread: a running session costs a socket connect, and a cold start its server's start. A tab
 //! of another machine attaches through that machine's [`Remote`], whose relay attach and
 //! launch's `ensure` block it too; [`open_remote_folder`], [`remote_running`],
-//! [`ensure_remote`] and [`find_remote_session`] wait on `ssh`, and [`end`] on the session's
-//! server, so their callers run them off the main thread.
+//! [`ensure_remote`] and [`find_remote_session`] wait on `ssh`, [`end`] on the session's server,
+//! and [`restart_session`] on a session's end and its server's start, so their callers run them
+//! off the main thread.
 
+use std::fmt;
 use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use wolf_core::session::attach::{AttachError, Host};
 use wolf_core::session::protocol::EndReply;
 use wolf_core::session::registry;
 use wolf_core::session::remote::{Remote, Remotes};
@@ -59,6 +61,33 @@ pub struct Started {
     /// Whether the session's server holds the tab already, a running session's or a saved one's
     /// it restored, so the tab neither seeds core with its saved tab nor rebuilds it.
     pub restored: bool,
+}
+
+/// Why [`start`] started no core.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotStarted {
+    /// The refusal, which names the folder and says why.
+    pub message: String,
+    /// The session, when its server speaks another protocol version, which a restart mends
+    /// (`specs/sessions.md#versions`).
+    pub other_version: Option<SessionId>,
+}
+
+impl NotStarted {
+    /// A failure no restart mends, for `message`.
+    #[must_use]
+    pub fn new(message: String) -> Self {
+        Self {
+            message,
+            other_version: None,
+        }
+    }
+}
+
+impl fmt::Display for NotStarted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
 }
 
 impl Deref for TabCore {
@@ -185,14 +214,15 @@ pub fn wolf_beside() -> Option<PathBuf> {
 ///
 /// # Errors
 ///
-/// Why no core started, as the refusal shows it.
+/// Why no core started, as the refusal shows it, and the session when its server speaks another
+/// protocol version.
 pub fn start(
     how: CoreStart,
     cfg: CoreConfig,
     wake: WakeFn,
     tab: TabId,
     remote: Option<Arc<Remote>>,
-) -> Result<Started, String> {
+) -> Result<Started, NotStarted> {
     match how {
         CoreStart::Served => SessionClient::start_in_process(cfg, wake, ClientOptions::default())
             .map(|client| Started {
@@ -203,40 +233,69 @@ pub fn start(
                 },
                 restored: false,
             })
-            .map_err(|err| format!("failed to start core: {err}")),
+            .map_err(|err| NotStarted::new(format!("failed to start core: {err}"))),
         CoreStart::Attach(session) => {
+            let machine = remote.as_deref().map(Remote::machine);
+            let located = title::located(&cfg.cwd.to_string_lossy(), machine);
             let attached = match &remote {
                 Some(remote) => attach_remote(session, &cfg.cwd, wake, tab, remote),
                 None => attach(session, &cfg.cwd, wake, tab),
             };
-            attached.map_err(|err| {
-                let machine = remote.as_deref().map(Remote::machine);
-                let dir = title::located(&cfg.cwd.to_string_lossy(), machine);
-                session_ui::session_not_opened(&dir, &err)
+            attached.map_err(|failure| match failure {
+                Failure::Find(err) => {
+                    NotStarted::new(session_ui::session_not_opened(&located, &err))
+                }
+                Failure::Connect(id, err) => NotStarted {
+                    message: session_ui::session_not_opened(&located, &err.to_string()),
+                    other_version: err.other_version().then_some(id),
+                },
             })
         }
     }
 }
 
+/// Why [`attach`] or [`attach_remote`] attached nothing.
+enum Failure {
+    /// The session could not be found or started.
+    Find(String),
+    /// The attach to session `0` failed.
+    Connect(SessionId, AttachError),
+}
+
+impl From<String> for Failure {
+    fn from(err: String) -> Self {
+        Self::Find(err)
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(err: &str) -> Self {
+        Self::Find(err.to_owned())
+    }
+}
+
 /// Finds or starts the session `session` names for the folder `dir`, and attaches to it as the
 /// tab `tab`.
-fn attach(session: TabSession, dir: &Path, wake: WakeFn, tab: TabId) -> Result<Started, String> {
-    let state = wolf_core::state_dir().ok_or("no state directory: set WOLF_STATE_DIR or HOME")?;
+fn attach(session: TabSession, dir: &Path, wake: WakeFn, tab: TabId) -> Result<Started, Failure> {
+    let state = wolf_core::state_dir().ok_or(NO_STATE)?;
     let (id, restored) = match session {
         TabSession::OfDirectory => {
-            let wolf = wolf_beside().ok_or("no wolf beside the app")?;
+            let wolf = wolf_beside().ok_or(NO_WOLF)?;
             let opened = registry::open_dir(&state, &wolf, dir).map_err(|err| err.to_string())?;
             (opened.session, !opened.fresh)
         }
         TabSession::Start(id) => {
-            let wolf = wolf_beside().ok_or("no wolf beside the app")?;
+            let wolf = wolf_beside().ok_or(NO_WOLF)?;
             registry::ensure(&state, &wolf, id, dir).map_err(|err| err.to_string())?;
             (id, true)
         }
         TabSession::Running(id) => (id, true),
     };
-    let stream = registry::connect(&state, id).map_err(|err| err.to_string())?;
-    connect(stream, id, None, wake, tab, restored)
+    let host = Host::Local {
+        state_dir: &state,
+        wolf: None,
+    };
+    connect(host, id, None, wake, tab, restored)
 }
 
 /// Finds or starts on `remote`'s machine the session `session` names for the folder `dir`, a
@@ -247,7 +306,7 @@ fn attach_remote(
     wake: WakeFn,
     tab: TabId,
     remote: &Remote,
-) -> Result<Started, String> {
+) -> Result<Started, Failure> {
     let dir = dir.to_string_lossy();
     let (id, restored) = match session {
         TabSession::OfDirectory => {
@@ -260,26 +319,27 @@ fn attach_remote(
         }
         TabSession::Running(id) => (id, true),
     };
-    let stream = remote.attach(id).map_err(|err| err.to_string())?;
     let machine = Some(remote.machine().to_owned());
-    connect(stream, id, machine, wake, tab, restored)
+    connect(Host::Remote(remote), id, machine, wake, tab, restored)
 }
 
-/// A core attached as the tab `tab` to the session `id` on `machine`, `None` for this one, over
-/// `stream`, a connection to its server.
+/// A core attached as the tab `tab` to the session `id` on `host`, whose machine is `machine`,
+/// `None` for this one.
 fn connect(
-    stream: UnixStream,
+    host: Host<'_>,
     id: SessionId,
     machine: Option<String>,
     wake: WakeFn,
     tab: TabId,
     restored: bool,
-) -> Result<Started, String> {
+) -> Result<Started, Failure> {
     let opts = ClientOptions {
         tab: Some(tab),
         ..ClientOptions::default()
     };
-    let client = SessionClient::connect(stream, wake, opts).map_err(|err| err.to_string())?;
+    let client = host
+        .connect(id, wake, opts)
+        .map_err(|err| Failure::Connect(id, err))?;
     Ok(Started {
         core: TabCore {
             client: Box::new(client),
@@ -288,6 +348,48 @@ fn connect(
         },
         restored,
     })
+}
+
+/// Why a session of this machine cannot be found, started or restarted with no state directory.
+const NO_STATE: &str = "no state directory: set WOLF_STATE_DIR or HOME";
+
+/// Why a session of this machine cannot be started or restarted with no `wolf`.
+const NO_WOLF: &str = "no wolf beside the app";
+
+/// Ends `session` on `machine`, `None` for this one, and starts it again under its ID with its
+/// saved tab, through [`Host::restart`], refused unless `force` as End Session is
+/// (`specs/sessions.md#versions`). `remotes` reaches another machine. Waits on the session's end
+/// and its server's start, so call it off the main thread.
+///
+/// # Errors
+///
+/// Why no answer came: no state directory or `wolf` here, a machine that cannot be reached, or a
+/// restart that failed.
+pub fn restart_session(
+    remotes: Option<&Remotes>,
+    machine: Option<&str>,
+    session: SessionId,
+    force: bool,
+) -> Result<EndReply, String> {
+    let state;
+    let wolf;
+    let remote;
+    let host = match machine {
+        None => {
+            state = wolf_core::state_dir().ok_or(NO_STATE)?;
+            wolf = wolf_beside();
+            Host::Local {
+                state_dir: &state,
+                wolf: wolf.as_deref(),
+            }
+        }
+        Some(machine) => {
+            let remotes = remotes.ok_or("no channel to another machine")?;
+            remote = remotes.get(machine).map_err(|err| err.to_string())?;
+            Host::Remote(&remote)
+        }
+    };
+    host.restart(session, force).map_err(|err| err.to_string())
 }
 
 /// Open Remote Folder's session for the typed `path` on `machine`, the name given to `ssh`: the

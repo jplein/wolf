@@ -10,8 +10,8 @@
 //!
 //! Its pure seams are `restore_plans`, `on_machine`, `plan_machines`, `without_machines`,
 //! `opens_empty_state`, `sidebar_entry`, `ordered_tab_states`,
-//! `window_entry`, `window_state`, `unopened_window`, `with_orphans`, `close_commit`,
-//! `TabPlan`, `present_after`,
+//! `window_entry`, `window_state`, `unopened_window`, `without_tab`, `with_orphans`,
+//! `close_commit`, `TabPlan`, `present_after`,
 //! `new_window_size`, `active_size`, `restored_window_size`, `sidebar_is_shown`,
 //! `snapshot_cwd`, `restored_sidebar` and `restore_runs_search`.
 //!
@@ -625,6 +625,30 @@ pub fn unopened_window(plan: &RestorePlan, opened: &[wolf_core::TabId]) -> Optio
             .map(|(_, saved)| TabEntry::Saved(saved.clone()))
             .collect(),
     })
+}
+
+/// `orphans` without the saved tab `tab`, which a later attach opened: a window left with no tab
+/// drops, and each other keeps its active tab, or takes the tab after it when that was the one
+/// removed, else its last.
+#[must_use]
+pub fn without_tab(orphans: &[WindowEntry], tab: wolf_core::TabId) -> Vec<WindowEntry> {
+    orphans
+        .iter()
+        .filter_map(|window| {
+            let is_tab =
+                |entry: &TabEntry| matches!(entry, TabEntry::Saved(saved) if saved.id == tab);
+            let Some(index) = window.tabs.iter().position(is_tab) else {
+                return Some(window.clone());
+            };
+            let mut window = window.clone();
+            window.tabs.remove(index);
+            if index < window.active_tab {
+                window.active_tab -= 1;
+            }
+            window.active_tab = window.active_tab.min(window.tabs.len().saturating_sub(1));
+            (!window.tabs.is_empty()).then_some(window)
+        })
+        .collect()
 }
 
 /// The windows [`window_state`] ordered, with `recency`, and `orphans`, the windows

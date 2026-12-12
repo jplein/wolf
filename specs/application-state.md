@@ -211,6 +211,8 @@ Launch reads the window state and each reference's saved tab, and recreates ever
 
 A folder tab attaches to its reference's session (§8): to its server when one runs, else to a server Wolf starts under the session's ID, which restores the saved tab itself by the rules below ([sessions.md](sessions.md#saved-state)). A tab whose session can be neither reached nor started is left out, and every save keeps its reference, so the next launch tries again. A tab of another machine reaches its session through that machine's broker ([sessions.md](sessions.md#the-broker)), whose `wolf.sqlite` holds the session's row, so its tab is restored by that machine's server alone. No cap bounds how many tabs a launch restores.
 
+A tab whose session's server speaks another version of Wolf is left out of the windows launch opens, and its reference is kept. Once they show, Wolf restarts each such session as [sessions.md](sessions.md#versions) gives, one at a time, so each prompt names one folder, and opens the restarted session's tab in the window it was saved in while that window is open, else in a new window. A session it does not restart keeps its tab's reference, so the next launch tries again.
+
 - Each window and each tab keeps the ID it was saved with.
 - A reference of this machine whose session has no row, or a row that does not parse, restores no tab, and a window left with no tab is skipped. A reference to no session restores an empty tab with its sidebar.
 - A frame that intersects no screen is discarded on macOS, and the window is placed as a new one (§7). GNOME applies the size alone.
@@ -226,7 +228,7 @@ A folder tab attaches to its reference's session (§8): to its server when one r
 Open Folder, Open Recent included, is the only reader of `project_state`. For a directory `D`:
 
 1. If any tab is open on `D`, Wolf focuses it rather than opening another. It chooses the tab by the rule in §4, raises its window and selects it.
-2. Otherwise, when `D` has a session, Wolf opens a tab attached to it, which shows the session's tab as its server holds it. The session is the running one of `D` a client attached to last, else the saved one of `D` saved last, whose server Wolf starts under its ID ([sessions.md](sessions.md#the-registry)).
+2. Otherwise, when `D` has a session, Wolf opens a tab attached to it, which shows the session's tab as its server holds it. The session is the running one of `D` a client attached to last, else the saved one of `D` saved last, whose server Wolf starts under its ID ([sessions.md](sessions.md#the-registry)). A session whose server speaks another version of Wolf is restarted first ([sessions.md](sessions.md#versions)).
 3. Otherwise Wolf opens `D`'s stored tab in a new session of `D`.
 
 The tab of step 2 or 3 fills the current tab when that is empty, and otherwise opens in a new window, at `D`'s stored frame when the project state has one. A filled tab's window takes that frame only when the tab is its window's only tab. When `D` has no project state, step 3 uses a fresh tab on `D`. A new window with no stored frame is sized by §7.

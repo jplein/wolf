@@ -88,6 +88,7 @@ swift_library(
         "Sources/WolfKeyMap/Render/GridRowPaint.swift",
         "Sources/WolfKeyMap/Render/WakeCoalescer.swift",
         "Sources/WolfKeyMap/Render/WakePass.swift",
+        "Sources/WolfKeyMap/RestartSeam.swift",
         "Sources/WolfKeyMap/ScrollAccumulator.swift",
         "Sources/WolfKeyMap/ScrollbarGeometry.swift",
         "Sources/WolfKeyMap/SessionPickerSeam.swift",

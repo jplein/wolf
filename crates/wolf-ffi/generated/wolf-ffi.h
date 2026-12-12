@@ -15,6 +15,18 @@ typedef struct __swift_bridge__$FfiViewport { uint64_t topline; uint64_t botline
 typedef struct __swift_bridge__$Option$FfiViewport { bool is_some; __swift_bridge__$FfiViewport val; } __swift_bridge__$Option$FfiViewport;
 typedef struct __swift_bridge__$FfiGridCursor { bool visible; uint16_t row; uint16_t col; uint8_t shape; uint32_t cell_percentage; uint32_t fill; uint32_t glyph; } __swift_bridge__$FfiGridCursor;
 typedef struct __swift_bridge__$Option$FfiGridCursor { bool is_some; __swift_bridge__$FfiGridCursor val; } __swift_bridge__$Option$FfiGridCursor;
+typedef struct FfiAttach FfiAttach;
+void __swift_bridge__$FfiAttach$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiAttach$new(void);
+void __swift_bridge__$Vec_FfiAttach$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiAttach$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiAttach$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiAttach$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiAttach$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiAttach$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiAttach$as_ptr(void* vec_ptr);
+
 typedef struct FfiRemoteAnswer FfiRemoteAnswer;
 void __swift_bridge__$FfiRemoteAnswer$_free(void* self);
 
@@ -594,6 +606,9 @@ void* __swift_bridge__$Vec_FfiToastChunk$as_ptr(void* vec_ptr);
 void* __swift_bridge__$wolf_ffi_start_served(void* init_lua, void* cwd, uint16_t cols, uint16_t rows);
 void* __swift_bridge__$wolf_ffi_attach(void* session, void* tab_id);
 void* __swift_bridge__$wolf_ffi_attach_remote(void* machine, void* session, void* tab_id);
+void* __swift_bridge__$FfiAttach$take_handle(void* self);
+void* __swift_bridge__$FfiAttach$error(void* self);
+bool __swift_bridge__$FfiAttach$other_version(void* self);
 void* __swift_bridge__$wolf_ffi_remote_open(void* machine, void* path);
 void* __swift_bridge__$wolf_ffi_remote_ensure(void* machine, void* session, void* dir);
 void* __swift_bridge__$wolf_ffi_remote_running(void* machine, void* session);
@@ -609,6 +624,7 @@ void* __swift_bridge__$FfiRecentFolder$path(void* self);
 void* __swift_bridge__$wolf_ffi_session_open(void* wolf, void* dir);
 void* __swift_bridge__$wolf_ffi_session_ensure(void* wolf, void* session, void* dir);
 bool __swift_bridge__$wolf_ffi_session_running(void* session);
+void* __swift_bridge__$wolf_ffi_session_restart(void* wolf, void* machine, void* session, bool force);
 void* __swift_bridge__$wolf_ffi_find_session(void* session);
 void* __swift_bridge__$wolf_ffi_list_sessions(void);
 void* __swift_bridge__$FfiSessionTarget$session(void* self);
@@ -621,6 +637,7 @@ bool __swift_bridge__$FfiEndReply$ended(void* self);
 bool __swift_bridge__$FfiEndReply$unsaved(void* self);
 bool __swift_bridge__$FfiEndReply$waiting(void* self);
 void* __swift_bridge__$FfiEndReply$programs(void* self);
+void* __swift_bridge__$FfiEndReply$error(void* self);
 void* __swift_bridge__$FfiSessionEnder$end_session(void* self, bool force);
 uint64_t __swift_bridge__$WolfCoreHandle$wake_token(void* self);
 void* __swift_bridge__$WolfCoreHandle$read_frame(void* self);

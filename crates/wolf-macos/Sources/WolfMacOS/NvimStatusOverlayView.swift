@@ -18,6 +18,9 @@ enum NvimStatusMode {
   /// The tab stopped reattaching after `AttachSeam.attemptLimit` attempts; the button starts the
   /// session again when no server runs it, and attaches.
   case reconnectFailed
+  /// The reconnect met a server of another version of Wolf, and its session's restart opened no
+  /// tab; the button starts the session again.
+  case otherVersion
 }
 
 /// A full-bleed opaque overlay on the editor pane with a centered status label
@@ -49,7 +52,12 @@ final class NvimStatusOverlayView: NSView {
   /// The status message shown once the tab stopped reattaching (`.reconnectFailed`).
   private static let reconnectFailedMessage = "Could not reconnect to the session"
 
-  /// The button's title for `.serverGone` and `.reconnectFailed`, which start the session again.
+  /// The status message shown once the reconnect met a server of another version whose restart
+  /// opened no tab (`.otherVersion`). wolf-gnome's `OTHER_VERSION_MESSAGE`, verbatim.
+  private static let otherVersionMessage = "The session runs another version of Wolf"
+
+  /// The button's title for `.serverGone`, `.reconnectFailed` and `.otherVersion`, which start
+  /// the session again.
   private static let startAgainTitle = "Start Again"
 
   /// Invoked when the button is clicked. The controller wires this to
@@ -124,6 +132,9 @@ final class NvimStatusOverlayView: NSView {
       restartButton.title = Self.startAgainTitle
     case .reconnectFailed:
       messageLabel.stringValue = Self.reconnectFailedMessage
+      restartButton.title = Self.startAgainTitle
+    case .otherVersion:
+      messageLabel.stringValue = Self.otherVersionMessage
       restartButton.title = Self.startAgainTitle
     }
     isHidden = false

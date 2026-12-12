@@ -9,8 +9,9 @@
 //! its tab under; a handle on another machine names it, searches its session's files, is
 //! written naming the machine and records its folders with it; Open Remote Folder's and the
 //! reconnect's broker calls answer what a machine's broker says, and a handle attached through
-//! another machine's relay names it; and a machine `ssh` cannot reach answers with what `ssh`
-//! said.
+//! another machine's relay names it; a machine `ssh` cannot reach answers with what `ssh` said;
+//! and an attach to a server of another protocol version answers no handle and says so, and the
+//! session's restart answers the server's refusal, or why it did not start the session again.
 //!
 //! Each case of an attached handle serves a session from a `SessionDaemon` in process, on a socket
 //! under the state dir [`STATE`], relative to a short base the binary enters once
@@ -48,7 +49,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -63,14 +64,17 @@ use wolf_core::session::protocol::{
 use wolf_core::session::registry::Opened;
 use wolf_core::session::remote::{ATTACH_COMMAND, READY};
 use wolf_core::session::{end_session, identify, registry, wire, SessionDaemon, SessionListing};
-use wolf_core::{AppStateStore, CoreConfig, ServerOptions, SessionId, TabId};
+use wolf_core::{
+    AppStateStore, ClientOptions, CoreApi as _, CoreConfig, InputEvent, Key, KeyEvent,
+    ServerOptions, SessionClient, SessionId, TabId,
+};
 use wolf_ffi::{
     attach_stream, guarded, wolf_ffi_app_state_add_core_tab, wolf_ffi_app_state_add_window,
     wolf_ffi_app_state_begin, wolf_ffi_app_state_commit, wolf_ffi_app_state_flush,
     wolf_ffi_app_state_push_recency, wolf_ffi_app_state_tab_machine,
     wolf_ffi_app_state_tab_session, wolf_ffi_attach, wolf_ffi_attach_remote,
     wolf_ffi_recent_folders, wolf_ffi_remote_ensure, wolf_ffi_remote_open, wolf_ffi_remote_running,
-    wolf_ffi_session_running, wolf_ffi_start_served, WolfCoreHandle,
+    wolf_ffi_session_restart, wolf_ffi_session_running, wolf_ffi_start_served, WolfCoreHandle,
 };
 use wolf_test_support::{ssh_stand_in, write_executable};
 
@@ -175,6 +179,11 @@ fn session_env() -> Option<PathBuf> {
 /// A daemon serving a session in `cwd` under [`STATE`], with Neovim over `init_lua`, accepting
 /// but not yet run.
 fn start_daemon(init_lua: &Path, cwd: &Path) -> SessionDaemon {
+    start_daemon_with(init_lua, cwd, ServerOptions::default())
+}
+
+/// [`start_daemon`]'s daemon, started with `opts`.
+fn start_daemon_with(init_lua: &Path, cwd: &Path, opts: ServerOptions) -> SessionDaemon {
     let cfg = CoreConfig {
         init_lua: init_lua.to_path_buf(),
         cols: DEFAULT_COLS,
@@ -182,7 +191,7 @@ fn start_daemon(init_lua: &Path, cwd: &Path) -> SessionDaemon {
         cwd: cwd.to_path_buf(),
         terminfo_dir: None,
     };
-    SessionDaemon::start(Path::new(STATE), cfg, ServerOptions::default())
+    SessionDaemon::start(Path::new(STATE), cfg, opts)
         .unwrap_or_else(|e| panic!("SessionDaemon::start failed (is the Neovim valid?): {e:?}"))
 }
 
@@ -195,7 +204,11 @@ struct Daemon {
 impl Daemon {
     /// Starts a daemon as [`start_daemon`] does and runs it.
     fn serve(init_lua: &Path, cwd: &Path) -> Daemon {
-        let daemon = start_daemon(init_lua, cwd);
+        Daemon::run(start_daemon(init_lua, cwd))
+    }
+
+    /// Runs `daemon` on a thread of its own.
+    fn run(daemon: SessionDaemon) -> Daemon {
         let session = daemon.session();
         Daemon {
             session,
@@ -232,8 +245,13 @@ impl Drop for Daemon {
 
 /// A handle attached to `session` with tab ID `tab`, once its replica holds a frame.
 fn attach_handle(session: SessionId, tab: &str) -> WolfCoreHandle {
-    let handle = wolf_ffi_attach(session.to_string(), tab.to_owned())
-        .unwrap_or_else(|| panic!("wolf_ffi_attach to session {session} answered no handle"));
+    let attach = wolf_ffi_attach(session.to_string(), tab.to_owned());
+    let handle = attach.take_handle().unwrap_or_else(|| {
+        panic!(
+            "wolf_ffi_attach to session {session} answered no handle; its error reads {:?}",
+            attach.error()
+        )
+    });
     wait_for_attach(&handle);
     handle
 }
@@ -1004,13 +1022,17 @@ fn a_handle_attached_through_another_machines_relay_names_it() {
     write_frames(RELAYING, "broker", &broker_frames(&hello));
     write_frames(RELAYING, "attach", &record_attach(session));
 
-    let handle = wolf_ffi_attach_remote(
+    let attach = wolf_ffi_attach_remote(
         RELAYING.to_owned(),
         session.to_string(),
         TabId::random().to_string(),
-    )
-    .unwrap_or_else(|| {
-        panic!("wolf_ffi_attach_remote of session {session} on {RELAYING} answered no handle")
+    );
+    let handle = attach.take_handle().unwrap_or_else(|| {
+        panic!(
+            "wolf_ffi_attach_remote of session {session} on {RELAYING} answered no handle; its \
+             error reads {:?}",
+            attach.error()
+        )
     });
     assert_eq!(
         (handle.machine(), handle.detaches()),
@@ -1020,5 +1042,112 @@ fn a_handle_attached_through_another_machines_relay_names_it() {
     );
 
     handle.shutdown();
+    daemon.end();
+}
+
+/// A press of `key` with no modifier.
+fn pressed(key: Key) -> InputEvent {
+    InputEvent::Key(KeyEvent {
+        key,
+        ctrl: false,
+        shift: false,
+        alt: false,
+        meta: false,
+    })
+}
+
+/// F17. An attach to a session whose server speaks another protocol version answers no handle,
+/// saying the server's version is another; the session's unforced restart is refused for its
+/// unsaved buffer with no error, and the forced one ends the session, then fails to start it
+/// again, saying why.
+///
+/// The restart is given a `wolf` that does not exist, since no `wolf` binary is built for this
+/// crate's tests: the end succeeds and only the start fails.
+#[test]
+fn an_attach_of_another_version_answers_it_and_its_restart_says_why() {
+    let Some(init_lua) = session_env() else {
+        return;
+    };
+    let cwd = tempfile::tempdir().expect("failed to create the session's cwd");
+    let other = PROTOCOL_VERSION + 1;
+    let daemon = Daemon::run(start_daemon_with(
+        &init_lua,
+        cwd.path(),
+        ServerOptions {
+            protocol: other,
+            ..ServerOptions::default()
+        },
+    ));
+    let session = daemon.session;
+    let stream = registry::connect(Path::new(STATE), session)
+        .unwrap_or_else(|e| panic!("premise: session {session} must answer a connect: {e:?}"));
+    let client = SessionClient::connect(
+        stream,
+        Arc::new(|| {}),
+        ClientOptions {
+            protocol: other,
+            ..ClientOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("premise: a client of protocol {other} must attach: {e:?}"));
+    client.send_input(pressed(Key::Char('i')));
+    for c in UNSAVED.chars() {
+        client.send_input(pressed(Key::Char(c)));
+    }
+    client.send_input(pressed(Key::Esc));
+    poll_until(
+        &format!("premise: the typed {UNSAVED} to show on row 0 of the client of protocol {other}"),
+        || client.read_snapshot().active_grid().row_text(0),
+        |row| row.contains(UNSAVED),
+    );
+    client.detach();
+    let _detached = poll_until(
+        &format!("premise: session {session} to list no client once the client detached"),
+        || attached_clients(session),
+        |clients| clients.as_ref().is_ok_and(Vec::is_empty),
+    );
+
+    let attach = wolf_ffi_attach(session.to_string(), TabId::random().to_string());
+    let error = attach.error();
+    let other_version = attach.other_version();
+    let handle = attach.take_handle();
+    assert!(
+        other_version && error.contains(&format!("protocol {other}")) && handle.is_none(),
+        "wolf_ffi_attach to a server of protocol {other} must answer no handle, other_version() \
+         true and an error naming protocol {other}; it answered other_version() {other_version}, \
+         error {error:?} and a handle {}",
+        handle.is_some()
+    );
+
+    let refused = wolf_ffi_session_restart(
+        "/nonexistent/wolf".to_owned(),
+        String::new(),
+        session.to_string(),
+        false,
+    );
+    assert_eq!(
+        (refused.ended(), refused.unsaved(), refused.error()),
+        (false, true, String::new()),
+        "the unforced restart of session {session}, whose buffer is unsaved, must be refused for \
+         it with no error, as (ended, unsaved, error); ended true means it was sent forced, and \
+         both false with an error that the server gave no answer"
+    );
+
+    let forced = wolf_ffi_session_restart(
+        "/nonexistent/wolf".to_owned(),
+        String::new(),
+        session.to_string(),
+        true,
+    );
+    assert!(
+        !forced.error().is_empty(),
+        "the forced restart of session {session}, with a wolf that does not exist, must answer \
+         why the session did not start again; it answered ended {} and error \"\"",
+        forced.ended()
+    );
+    poll(
+        &format!("the daemon of protocol {other} to stop serving once the forced restart ended it"),
+        || daemon.serving.as_ref().is_some_and(JoinHandle::is_finished),
+    );
     daemon.end();
 }

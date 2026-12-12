@@ -107,6 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// than wait on `ssh` again, and which its toast names.
   private var unreachableAtLaunch: Set<String> = []
 
+  /// The restored tabs whose session's server speaks another version, in plan order, which
+  /// launch leaves out and restarts once its windows show (`restartLaunchTabs`).
+  private var launchRestarts: [LaunchRestart] = []
+
   /// The History submenu (returned by `AppMenu.install`), rebuilt lazily in
   /// `menuNeedsUpdate` from the key window's ACTIVE pane. Wolf holds no copy of the
   /// history — core is the single source of truth. `nil` until launch.
@@ -216,6 +220,180 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     scheduleStateSnapshot()
     isLaunched = true
     handleOpenRequests()
+    let restarts = launchRestarts.map { restart in
+      LaunchRestart(
+        target: restart.target, tabId: restart.tabId, window: loaded[restart.groupIndex].id,
+        frame: loaded[restart.groupIndex].frame, groupIndex: restart.groupIndex)
+    }
+    launchRestarts = []
+    restartLaunchTabs(restarts[...], landed: [:])
+  }
+
+  /// A restored tab whose session's server speaks another version (`restartLaunchTabs`).
+  private struct LaunchRestart {
+    /// The session to restart.
+    let target: RestartTarget
+    /// The tab's saved ID, which it attaches under.
+    let tabId: String
+    /// Its saved window's ID, `""` until the launch reads it.
+    var window = ""
+    /// Its saved window's frame.
+    var frame: CGRect?
+    /// Its saved window's index in the window state.
+    let groupIndex: Int
+  }
+
+  /// Restarts the session of each of `pending`'s tabs in turn, the next once the previous landed
+  /// or was refused, so each prompt names one folder
+  /// (`specs/application-state.md#5-restoring-at-launch`). `landed` holds the window each saved
+  /// window's first restarted tab opened in.
+  private func restartLaunchTabs(
+    _ pending: ArraySlice<LaunchRestart>, landed: [String: WolfWindowController]
+  ) {
+    guard let next = pending.first else { return }
+    restartSession(next.target, over: nil) { [weak self] refusal in
+      guard let self else { return }
+      var landed = landed
+      if let refusal {
+        self.frontmostView()?.refuse(refusal)
+      } else if let controller = self.landLaunchTab(next, landed: landed) {
+        landed[next.window] = controller
+      }
+      self.restartLaunchTabs(pending.dropFirst(), landed: landed)
+    }
+  }
+
+  /// Opens `restart`'s tab once its session restarted: in the window of its saved window's ID
+  /// while that is open, else beside `landed`'s tab of that window, else in a new window at the
+  /// saved frame. A landed tab leaves `orphanWindows`; one that does not land keeps its orphan
+  /// and refuses in the frontmost tab.
+  private func landLaunchTab(_ restart: LaunchRestart, landed: [String: WolfWindowController])
+    -> WolfWindowController?
+  {
+    let target = restart.target
+    let tabCore: TabCore
+    switch attachTabCore(session: target.session, tabId: restart.tabId, machine: target.machine) {
+    case .failure(let failure):
+      frontmostView()?.refuse(RefusalSeam.sessionNotOpened(target.folder, error: failure.error))
+      return nil
+    case .success(let attached):
+      tabCore = attached
+    }
+    let landing = FolderTab(
+      tabCore: tabCore, restoredTab: Self.sessionTab(tabCore), frame: restart.frame)
+    let savedWindow = controllers.first { view in
+      !view.isTornDown && view.nsWindow.map { tabGroupIds.id(of: $0) } == restart.window
+    }
+    let controller: WolfWindowController
+    if let into = savedWindow ?? landed[restart.window].flatMap({ $0.isTornDown ? nil : $0 }) {
+      controller = addCommandTab(landing, to: into)
+    } else {
+      guard let opened = openWindow(landing) else { return nil }
+      controller = opened
+    }
+    orphanWindows = SessionSeam.orphans(orphanWindows, without: restart.tabId)
+    refreshTabFocus()
+    rebuildWindowMenu()
+    scheduleStateSnapshot()
+    return controller
+  }
+
+  /// The key window's view, else the first live one: where a refusal no tab owns shows.
+  private func frontmostView() -> WolfWindowController? {
+    controllers.first { !$0.isTornDown && $0.owns(effectiveKeyWindow) }
+      ?? controllers.first { !$0.isTornDown }
+  }
+
+  /// A session of another version a route restarts (`restartSession`).
+  struct RestartTarget {
+    /// The session.
+    let session: String
+    /// Its machine, `""` for this one.
+    let machine: String
+    /// Its folder, as the route's refusals name it (`CwdTitleSeam.locatedDirectory`).
+    let folder: String
+  }
+
+  /// A restart's answer, read off the main thread.
+  private struct RestartAnswer {
+    let ended: Bool
+    let unsaved: Bool
+    let waiting: Bool
+    let programs: [String]
+    let error: String
+  }
+
+  /// Restarts `target`'s session with `force`, through `wolf`, `""` for none; blocks.
+  private static func restart(_ target: RestartTarget, wolf: String, force: Bool) -> RestartAnswer {
+    let reply = wolf_ffi_session_restart(wolf, target.machine, target.session, force)
+    return RestartAnswer(
+      ended: reply.ended(), unsaved: reply.unsaved(), waiting: reply.waiting(),
+      programs: reply.programs().map { $0.as_str().toString() }, error: reply.error().toString())
+  }
+
+  /// Restarts `target`'s session, unforced and on a global queue, as End Session's wait is, and
+  /// acts on the answer through `RestartSeam.step`: `then` gets `nil` once the session started
+  /// again, so the route attaches its tab, and the refusal's text otherwise. A refusal for
+  /// unsaved work asks first, in a sheet on `window`, app-modal when `nil`, whose Restart Session
+  /// restarts it forced (`specs/sessions.md#versions`).
+  func restartSession(
+    _ target: RestartTarget, over window: NSWindow?, then: @escaping (String?) -> Void
+  ) {
+    restartOffMain(target, force: false, over: window, then: then)
+  }
+
+  /// Restarts `target`'s session with `force` on a global queue, then acts on the answer on the
+  /// main queue (`restartAnswered`).
+  private func restartOffMain(
+    _ target: RestartTarget, force: Bool, over window: NSWindow?,
+    then: @escaping (String?) -> Void
+  ) {
+    let wolf = TabCore.wolfBinPath() ?? ""
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let answer = Self.restart(target, wolf: wolf, force: force)
+      DispatchQueue.main.async {
+        self?.restartAnswered(target, answer, forced: force, over: window, then: then)
+      }
+    }
+  }
+
+  /// Acts on `answer`, to a restart of `target`'s session, `forced` or not (`restartSession`).
+  private func restartAnswered(
+    _ target: RestartTarget, _ answer: RestartAnswer, forced: Bool, over window: NSWindow?,
+    then: @escaping (String?) -> Void
+  ) {
+    let step = RestartSeam.step(
+      ended: answer.ended, unsaved: answer.unsaved, waiting: answer.waiting,
+      programs: answer.programs, error: answer.error, forced: forced, folder: target.folder)
+    let prompt: EndSessionSeam.Prompt
+    switch step {
+    case .attach:
+      then(nil)
+      return
+    case .refuse(let text):
+      then(text)
+      return
+    case .prompt(let asked):
+      prompt = asked
+    }
+    let alert = NSAlert()
+    alert.messageText = prompt.message
+    alert.informativeText = prompt.detail
+    alert.alertStyle = .warning
+    alert.addButton(withTitle: RestartSeam.restartButton)
+    alert.addButton(withTitle: "Cancel")
+    let chosen: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+      guard response == .alertFirstButtonReturn else {
+        then(RestartSeam.cancelled(target.folder))
+        return
+      }
+      self?.restartOffMain(target, force: true, over: window, then: then)
+    }
+    if let window {
+      alert.beginSheetModal(for: window, completionHandler: chosen)
+    } else {
+      chosen(alert.runModal())
+    }
   }
 
   /// The view of one planned tab at launch, built and kept in `controllers`, or `nil` when its
@@ -233,6 +411,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// under its ID when no server runs it, on the main thread like every launch attach. A machine
   /// an earlier tab could not reach is not asked again, and its tab is left out, its reference
   /// kept.
+  ///
+  /// A tab whose session's server speaks another version is left out as well, and recorded in
+  /// `launchRestarts`, which launch restarts once its windows show.
   private func restoreTab(
     _ tab: RestoreSeam.PlannedTab, _ loadedTab: WindowStateCodec.LoadedTab
   ) -> WolfWindowController? {
@@ -242,9 +423,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     let machine = wolf_ffi_app_state_tab_machine(saved.id).toString()
     let tabCore: TabCore?
     if tab.hasFolder, !machine.isEmpty {
-      tabCore = restoreRemoteTabCore(
-        session: wolf_ffi_app_state_tab_session(saved.id).toString(), tabId: saved.id,
-        machine: machine, dir: tab.launchCwd)
+      let session = wolf_ffi_app_state_tab_session(saved.id).toString()
+      let attached = restoreRemoteTabCore(
+        session: session, tabId: saved.id, machine: machine, dir: tab.launchCwd)
+      tabCore = try? attached?.get()
+      deferRestart(attached, session: session, machine: machine, tab: tab, tabId: saved.id)
       restoredTab =
         tabCore.flatMap { Self.sessionTab($0) }
         ?? RestoredTabState(saved: saved, tab: loadedTab.tab, rebuild: nil, seeds: false)
@@ -255,7 +438,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ? wolf_ffi_session_open(wolf, tab.launchCwd)
         : wolf_ffi_session_ensure(wolf, session, tab.launchCwd)
       let opened = target.session().toString()
-      tabCore = opened.isEmpty ? nil : attachTabCore(session: opened, tabId: saved.id)
+      let attached = opened.isEmpty ? nil : attachTabCore(session: opened, tabId: saved.id)
+      tabCore = try? attached?.get()
+      deferRestart(attached, session: opened, machine: "", tab: tab, tabId: saved.id)
       if tabCore == nil, !session.isEmpty {
         wolf_ffi_app_state_serve_tab(saved.id, session)
       }
@@ -275,12 +460,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     return controller
   }
 
+  /// Records in `launchRestarts` the tab `tabId`, planned as `tab`, whose attach to `session` on
+  /// `machine` answered `attached`, when that failed for a server of another version.
+  private func deferRestart(
+    _ attached: Result<TabCore, AttachFailure>?, session: String, machine: String,
+    tab: RestoreSeam.PlannedTab, tabId: String
+  ) {
+    guard case .failure(let failure)? = attached, failure.otherVersion else { return }
+    let folder = CwdTitleSeam.locatedDirectory(tab.launchCwd, machine: machine)
+    launchRestarts.append(
+      LaunchRestart(
+        target: RestartTarget(session: session, machine: machine, folder: folder), tabId: tabId,
+        groupIndex: tab.groupIndex))
+  }
+
   /// Launch's tab on `machine`'s session `session` in `dir`, as tab `tabId`: the session is
-  /// started under its ID when no server runs it, then attached. `nil` with no session, for a
-  /// machine in `unreachableAtLaunch`, and when the attach fails; a broker that cannot be
-  /// reached adds its machine to the set.
+  /// started under its ID when no server runs it, then attached. `nil` with no session, and
+  /// for a machine in `unreachableAtLaunch`; a broker that cannot be reached adds its machine to
+  /// the set.
   private func restoreRemoteTabCore(session: String, tabId: String, machine: String, dir: String)
-    -> TabCore?
+    -> Result<TabCore, AttachFailure>?
   {
     guard !session.isEmpty, !unreachableAtLaunch.contains(machine) else { return nil }
     guard wolf_ffi_remote_ensure(machine, session, dir).reached() else {
@@ -312,16 +511,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   }
 
   /// Attaches a tab to the running session `session` on `machine`, `""` for this machine, as tab
-  /// `tabId`, and pushes the resolved appearance to it. `nil` when the session does not answer.
-  private func attachTabCore(session: String, tabId: String, machine: String = "") -> TabCore? {
-    guard
-      let tabCore = TabCore.attach(
-        session: session, tabId: tabId, machine: machine, coordinator: self)
-    else {
-      return nil
+  /// `tabId`, and pushes the resolved appearance to it. An `AttachFailure` when the session does
+  /// not answer or its server speaks another version, which a restart mends
+  /// (`restartSession`).
+  private func attachTabCore(session: String, tabId: String, machine: String = "")
+    -> Result<TabCore, AttachFailure>
+  {
+    TabCore.attach(session: session, tabId: tabId, machine: machine, coordinator: self).map {
+      tabCore in
+      tabCore.setBackground(dark: resolvedDark)
+      return tabCore
     }
-    tabCore.setBackground(dark: resolvedDark)
-    return tabCore
+  }
+
+  /// Why an attach to `session` on `machine` in `dir` failed, as `failure` says, with the
+  /// restart it asks for when the server speaks another version.
+  private static func attachFailed(
+    _ failure: AttachFailure, session: String, machine: String, dir: String
+  ) -> FolderFailure {
+    let located = CwdTitleSeam.locatedDirectory(dir, machine: machine)
+    return FolderFailure(
+      message: RefusalSeam.sessionNotOpened(located, error: failure.error),
+      restart: failure.otherVersion
+        ? RestartTarget(session: session, machine: machine, folder: located) : nil)
+  }
+
+  /// Refuses `failure` in `toast`'s tab, else the frontmost, unless it asks for a restart the
+  /// route has not made (`RestartSeam.restarts`): the session then restarts (`restartSession`),
+  /// asking in a sheet on `toast`'s window, and `again` runs the route once more, or the
+  /// restart's refusal shows.
+  private func refuseOrRestart(
+    _ failure: FolderFailure, restarted: Bool, toast: WolfWindowController?,
+    again: @escaping () -> Void
+  ) {
+    let toast = toast.flatMap { $0.isTornDown ? nil : $0 }
+    guard
+      RestartSeam.restarts(otherVersion: failure.restart != nil, restarted: restarted),
+      let target = failure.restart
+    else {
+      (toast ?? frontmostView())?.refuse(failure.message)
+      return
+    }
+    restartSession(target, over: toast?.nsWindow) { [weak self, weak toast] refusal in
+      guard let refusal else {
+        again()
+        return
+      }
+      (toast.flatMap { $0.isTornDown ? nil : $0 } ?? self?.frontmostView())?.refuse(refusal)
+    }
   }
 
   /// The tab `tabCore`'s session holds, as its view restores it: its sidebar only, since the
@@ -764,15 +1001,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// `OpenFolderSeam.step` decides over every live tab of this machine. A focus raises the tab §4's
   /// rule picks; a fill replaces the empty current tab with the folder's tab (`folderTab`);
   /// otherwise a new window opens on it. The landed tab's core records the folder in the
-  /// recent directories, since its Neovim starts there and core records no launch directory.
-  /// Returns the landed tab's view, `nil` when none landed.
-  @discardableResult
-  func openFolder(_ path: String, from current: WolfWindowController?) -> WolfWindowController? {
-    guard metrics != nil, config != nil else { return nil }
+  /// recent directories, since its Neovim starts there and core records no launch directory,
+  /// and the landed tab's view is handed to `then`.
+  ///
+  /// A refusal shows in `current`'s toast, else the frontmost tab's. A session whose server
+  /// speaks another version, unless `restarted`, is restarted first (`restartSession`), and the
+  /// route runs again.
+  func openFolder(
+    _ path: String, from current: WolfWindowController?, restarted: Bool = false,
+    then: ((WolfWindowController) -> Void)? = nil
+  ) {
+    guard metrics != nil, config != nil else { return }
     let directory = OpenFolderSeam.canonicalDirectory(path)
     let windows = liveFolderWindows()
-    let invoking = current.flatMap { view in view.isTornDown ? nil : Self.liveTab(view) }
-    var refusal = RefusalSeam.folderNotOpened(directory)
+    let current = current.flatMap { $0.isTornDown ? nil : $0 }
+    let invoking = current.map(Self.liveTab)
+    var failure = FolderFailure(message: RefusalSeam.folderNotOpened(directory))
     let landed: WolfWindowController?
     switch OpenFolderSeam.step(
       directory: directory, current: invoking, windows: windows, stacking: stacking)
@@ -784,27 +1028,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       switch current.map({ ($0, folderTab(at: directory)) }) {
       case .some((let empty, .success(let tab))): landed = fill(empty, with: tab)
       case .none: landed = nil
-      case .some((_, .failure(let failure))):
+      case .some((_, .failure(let refused))):
         landed = nil
-        refusal = failure.message
+        failure = refused
       }
     case .newWindow:
       switch folderTab(at: directory) {
       case .success(let tab): landed = openWindow(tab)
-      case .failure(let failure):
+      case .failure(let refused):
         landed = nil
-        refusal = failure.message
+        failure = refused
       }
     }
     guard let landed else {
-      current?.refuse(refusal)
-      return nil
+      refuseOrRestart(failure, restarted: restarted, toast: current) {
+        [weak self, weak current] in
+        self?.openFolder(path, from: current, restarted: true, then: then)
+      }
+      return
     }
     refreshTabFocus()
     rebuildWindowMenu()
     scheduleStateSnapshot()
     landed.tabCore.handle.record_recent_dir(directory)
-    return landed
+    then?(landed)
   }
 
   /// What `wolf_ffi_remote_open` answered, read off the main thread.
@@ -822,7 +1069,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// since it waits on `ssh`; the rest runs on the main thread. `OpenFolderSeam.step` decides
   /// over the tabs of that machine: a focus raises the tab, else a tab attached to the session
   /// fills the empty current tab or opens in a new window, restoring the session's tab unless it
-  /// is new. The landed tab records the folder, with its machine, and is handed to `then`.
+  /// is new. The landed tab records the folder, with its machine, and is handed to `then`. A
+  /// session whose server speaks another version is restarted first, as Open Folder's is.
   func openRemoteFolder(
     machine: String, path: String, from current: WolfWindowController?,
     then: ((WolfWindowController) -> Void)? = nil
@@ -834,20 +1082,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         dir: answer.dir().toString(), session: answer.session().toString(),
         fresh: answer.fresh(), error: answer.error().toString())
       DispatchQueue.main.async {
-        self?.landRemoteFolder(opened, machine: machine, path: path, from: current, then: then)
+        self?.landRemoteFolder(
+          opened, machine: machine, path: path, from: current, restarted: false, then: then)
       }
     }
   }
 
   /// Open Remote Folder's main-thread half: lands `opened`, the folder `path` on `machine`, from
   /// `current`, and hands the landed tab to `then`, or refuses in the toast of `current`, else of
-  /// the first live tab.
+  /// the frontmost tab. A tab whose session's server speaks another version, unless `restarted`,
+  /// restarts it and lands again.
   private func landRemoteFolder(
     _ opened: RemoteOpened, machine: String, path: String, from current: WolfWindowController?,
-    then: ((WolfWindowController) -> Void)?
+    restarted: Bool, then: ((WolfWindowController) -> Void)?
   ) {
     let current = current.flatMap { $0.isTornDown ? nil : $0 }
-    let toast = current ?? controllers.first { !$0.isTornDown }
+    let toast = current ?? frontmostView()
     guard !opened.session.isEmpty else {
       toast?.refuse(
         RefusalSeam.remoteFolderNotOpened(machine: machine, path: path, error: opened.error))
@@ -856,20 +1106,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     let step = OpenFolderSeam.step(
       directory: opened.dir, machine: machine, current: current.map(Self.liveTab),
       windows: liveFolderWindows(), stacking: stacking)
+    let located = CwdTitleSeam.locatedDirectory(opened.dir, machine: machine)
+    var failure = FolderFailure(
+      message: RefusalSeam.sessionNotOpened(located, error: "its tab has closed"))
     let landed: WolfWindowController?
     if case .focus(let tab) = step {
       landed = controllers.first { $0.tabId == tab && !$0.isTornDown }
       landed?.raise()
-    } else if let tabCore = attachTabCore(session: opened.session, tabId: "", machine: machine) {
-      let landing = FolderTab(
-        tabCore: tabCore, restoredTab: opened.fresh ? nil : Self.sessionTab(tabCore), frame: nil)
-      landed = step == .fill ? current.flatMap { fill($0, with: landing) } : openWindow(landing)
     } else {
-      landed = nil
+      switch attachTabCore(session: opened.session, tabId: "", machine: machine) {
+      case .success(let tabCore):
+        let landing = FolderTab(
+          tabCore: tabCore, restoredTab: opened.fresh ? nil : Self.sessionTab(tabCore),
+          frame: nil)
+        landed = step == .fill ? current.flatMap { fill($0, with: landing) } : openWindow(landing)
+      case .failure(let refused):
+        landed = nil
+        failure = Self.attachFailed(
+          refused, session: opened.session, machine: machine, dir: opened.dir)
+      }
     }
     guard let landed else {
-      let located = CwdTitleSeam.locatedDirectory(opened.dir, machine: machine)
-      toast?.refuse(RefusalSeam.sessionNotOpened(located, error: ""))
+      refuseOrRestart(failure, restarted: restarted, toast: current) {
+        [weak self, weak current] in
+        self?.landRemoteFolder(
+          opened, machine: machine, path: path, from: current, restarted: true, then: then)
+      }
       return
     }
     refreshTabFocus()
@@ -963,11 +1225,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NSApp.activate(ignoringOtherApps: true)
       }
     case .openFolder(let directory, let current):
-      openFolder(directory, from: controller(current))?.raise()
+      openFolder(directory, from: controller(current)) { $0.raise() }
     case .openFile(let file, let tab):
       controller(tab)?.openFile(file, wait: request.wait)
     case .openFileInProject(let file, let project, let current):
-      openFolder(project, from: controller(current))?.openFile(file, wait: request.wait)
+      openFolder(project, from: controller(current)) { $0.openFile(file, wait: request.wait) }
     }
   }
 
@@ -976,8 +1238,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// Carries out a window or tab command from `wolf` (`specs/wolf-command.md` §3) and answers it
   /// after a snapshot, so a `list-` or `get-` run after it sees the change. A `close-tab` whose
   /// Neovim checks the close is answered at that tab's teardown. A `new-window` or `new-tab`
-  /// naming another machine goes to `performRemoteCommand`.
-  private func performWindowCommand(_ item: FfiOpenItem) {
+  /// naming another machine goes to `performRemoteCommand`. One whose session's server speaks
+  /// another version, unless `restarted`, restarts it and is carried out again (`answerFailure`).
+  private func performWindowCommand(_ item: FfiOpenItem, restarted: Bool = false) {
     guard let kind = FileOpenSeam.WindowCommandKind(ffi: item.command()) else { return }
     if kind == .newWindow || kind == .newTab, !item.machine().toString().isEmpty {
       performRemoteCommand(item, kind: kind)
@@ -990,7 +1253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     case .open:
       return
     case .newWindow:
-      openCommandWindow(item)
+      openCommandWindow(item, restarted: restarted)
     case .newTab:
       let groups = liveGroups()
       let group: LiveGroup?
@@ -1004,7 +1267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         group = named
       }
       guard let from = group?.selected ?? group?.members.first else {
-        openCommandWindow(item)
+        openCommandWindow(item, restarted: restarted)
         return
       }
       let opened: WolfWindowController
@@ -1018,7 +1281,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       case .success(let landing)?:
         opened = addCommandTab(landing, to: from)
       case .failure(let failure)?:
-        answerFailure(item, failure)
+        answerFailure(item, failure, restarted: restarted, over: from.nsWindow) {
+          [weak self] in self?.performWindowCommand(item, restarted: true)
+        }
         return
       }
       opened.raise()
@@ -1072,8 +1337,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   }
 
   /// `new-window`'s window, raised, holding New Window's empty tab or the tab its `--session` or
-  /// `--dir` attaches, or its refusal.
-  private func openCommandWindow(_ item: FfiOpenItem) {
+  /// `--dir` attaches, or its refusal; a session of another version restarts unless `restarted`.
+  private func openCommandWindow(_ item: FfiOpenItem, restarted: Bool) {
     let opened: WolfWindowController
     switch commandLanding(item) {
     case nil:
@@ -1092,19 +1357,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       scheduleStateSnapshot()
       opened = controller
     case .failure(let failure)?:
-      answerFailure(item, failure)
+      answerFailure(item, failure, restarted: restarted, over: nil) { [weak self] in
+        self?.performWindowCommand(item, restarted: true)
+      }
       return
     }
     opened.raise()
     answerCommand(item, controller: opened, tab: true)
   }
 
-  /// Answers `item` with `failure`: `not-found` when it names nothing, else `refused`.
-  private func answerFailure(_ item: FfiOpenItem, _ failure: FolderFailure) {
+  /// Answers `item` with `failure`: `not-found` when it names nothing, else `refused`. A failure
+  /// that asks for a restart the command has not made (`RestartSeam.restarts`) restarts the
+  /// session instead, asking in a sheet on `window`, app-modal when `nil`, then runs `again`, or
+  /// answers `refused` with why not.
+  private func answerFailure(
+    _ item: FfiOpenItem, _ failure: FolderFailure, restarted: Bool = false,
+    over window: NSWindow? = nil, again: (() -> Void)? = nil
+  ) {
     if failure.notFound {
       item.answer_not_found(failure.message)
-    } else {
+      return
+    }
+    guard
+      let again, RestartSeam.restarts(otherVersion: failure.restart != nil, restarted: restarted),
+      let target = failure.restart
+    else {
       item.answer_refused(failure.message)
+      return
+    }
+    restartSession(target, over: window) { refusal in
+      guard let refusal else {
+        again()
+        return
+      }
+      item.answer_refused(refusal)
     }
   }
 
@@ -1119,7 +1405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let found = Self.findRemote(machine: machine, session: session, dir: dir)
       DispatchQueue.main.async {
-        self?.landRemoteCommand(item, kind: kind, machine: machine, found: found)
+        self?.landRemoteCommand(item, kind: kind, machine: machine, found: found, restarted: false)
       }
     }
   }
@@ -1167,10 +1453,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// `performRemoteCommand`'s main-thread half: attaches a tab to `found`'s session on
   /// `machine`, restoring the session's tab unless its folder is new, in a new window or beside
   /// the selected tab of the window the `new-tab` names, else the frontmost, then raises it and
-  /// answers `item`.
+  /// answers `item`. A session whose server speaks another version, unless `restarted`, is
+  /// restarted, and the tab lands again.
   private func landRemoteCommand(
     _ item: FfiOpenItem, kind: FileOpenSeam.WindowCommandKind, machine: String,
-    found: Result<RemoteOpened, FolderFailure>
+    found: Result<RemoteOpened, FolderFailure>, restarted: Bool
   ) {
     let opened: RemoteOpened
     switch found {
@@ -1180,9 +1467,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     case .success(let value):
       opened = value
     }
-    guard let tabCore = attachTabCore(session: opened.session, tabId: "", machine: machine) else {
-      let located = CwdTitleSeam.locatedDirectory(opened.dir, machine: machine)
-      item.answer_refused(RefusalSeam.sessionNotOpened(located, error: ""))
+    let tabCore: TabCore
+    switch attachTabCore(session: opened.session, tabId: "", machine: machine) {
+    case .success(let attached):
+      tabCore = attached
+    case .failure(let refused):
+      let failure = Self.attachFailed(
+        refused, session: opened.session, machine: machine, dir: opened.dir)
+      let window = kind == .newTab ? frontmostView()?.nsWindow : nil
+      answerFailure(item, failure, restarted: restarted, over: window) { [weak self] in
+        self?.landRemoteCommand(
+          item, kind: kind, machine: machine, found: .success(opened), restarted: true)
+      }
       return
     }
     let landing = FolderTab(
@@ -1244,12 +1540,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
           return .failure(FolderFailure(message: RefusalSeam.sessionNotOpened(dir, error: error)))
         }
       }
-      guard let tabCore = attachTabCore(session: session, tabId: "") else {
+      switch attachTabCore(session: session, tabId: "") {
+      case .success(let tabCore):
+        return .success(
+          FolderTab(tabCore: tabCore, restoredTab: Self.sessionTab(tabCore), frame: nil))
+      case .failure(let failure):
         return .failure(
-          FolderFailure(message: RefusalSeam.sessionNotOpened(session, error: "")))
+          Self.attachFailed(failure, session: session, machine: "", dir: listing.dir().toString()))
       }
-      return .success(
-        FolderTab(tabCore: tabCore, restoredTab: Self.sessionTab(tabCore), frame: nil))
     }
     let directory = item.command_dir().toString()
     guard !directory.isEmpty else { return nil }
@@ -1419,6 +1717,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     let message: String
     /// Whether the command names nothing there is, which it answers `not-found`.
     var notFound = false
+    /// The session to restart, when the tab's attach met a server of another version.
+    var restart: RestartTarget? = nil
   }
 
   /// The tab Open Folder lands on `directory` (`specs/application-state.md#6-opening-a-folder`).
@@ -1444,9 +1744,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         FolderFailure(
           message: RefusalSeam.sessionNotOpened(directory, error: target.error().toString())))
     }
-    guard let tabCore = attachTabCore(session: session, tabId: "") else {
-      return .failure(
-        FolderFailure(message: RefusalSeam.sessionNotOpened(directory, error: "")))
+    let tabCore: TabCore
+    switch attachTabCore(session: session, tabId: "") {
+    case .success(let attached):
+      tabCore = attached
+    case .failure(let failure):
+      return .failure(Self.attachFailed(failure, session: session, machine: "", dir: directory))
     }
     let restoredTab = target.fresh() ? stored : Self.sessionTab(tabCore)
     return .success(FolderTab(tabCore: tabCore, restoredTab: restoredTab, frame: project?.frame))
@@ -1467,8 +1770,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
   /// The session picker's choice of `row`, from `view`: raises the tab that shows its session,
   /// else attaches to it, starting it when no server runs it, filling `view` when it is empty,
-  /// else in a new window.
-  func openSession(_ row: SessionPickerSeam.Row, from view: WolfWindowController) {
+  /// else in a new window. A session whose server speaks another version, unless `restarted`,
+  /// is restarted and the choice runs again, in a new window when `view` is gone meanwhile.
+  func openSession(
+    _ row: SessionPickerSeam.Row, from view: WolfWindowController, restarted: Bool = false
+  ) {
     var openTabs: [String: Int] = [:]
     for controller in controllers where !controller.isTornDown {
       let session = controller.tabCore.sessionId
@@ -1488,13 +1794,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
           return
         }
       }
-      guard let tabCore = attachTabCore(session: session.id, tabId: "") else {
-        view.refuse(RefusalSeam.sessionNotOpened(session.dir, error: ""))
+      let tabCore: TabCore
+      switch attachTabCore(session: session.id, tabId: "") {
+      case .success(let attached):
+        tabCore = attached
+      case .failure(let failure):
+        let refused = Self.attachFailed(failure, session: session.id, machine: "", dir: session.dir)
+        refuseOrRestart(refused, restarted: restarted, toast: view) { [weak self] in
+          self?.openSession(row, from: view, restarted: true)
+        }
         return
       }
       let landing = FolderTab(
         tabCore: tabCore, restoredTab: Self.sessionTab(tabCore), frame: nil)
-      guard (view.hasFolder ? openWindow(landing) : fill(view, with: landing)) != nil else {
+      let fills = !view.hasFolder && !view.isTornDown
+      guard (fills ? fill(view, with: landing) : openWindow(landing)) != nil else {
         return
       }
       refreshTabFocus()
@@ -1508,7 +1822,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// `AttachSeam.retryDelay(attempt:)` when the attach fails; once no server runs it the overlay
   /// offers to start the session again, and so it does once `AttachSeam.givesUp(attempt:)`. A
   /// tab with no session, whose server was the app's, offers it at once. A tab of another
-  /// machine asks its broker whether a server runs the session (`reconnectRemote`).
+  /// machine asks its broker whether a server runs the session (`reconnectRemote`). A server of
+  /// another version is no dropped link: `reattach` restarts its session once, and no attempt
+  /// follows.
   func reconnect(_ tabCore: TabCore, attempt: Int) {
     guard isLive(tabCore) else { return }
     if AttachSeam.givesUp(attempt: attempt) {
@@ -1527,7 +1843,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       tabCore.showServerGone()
       return
     }
-    if reattach(tabCore, coldStart: false) { return }
+    if reattach(tabCore, coldStart: false) != .failed { return }
     retryReconnect(tabCore, attempt: attempt)
   }
 
@@ -1546,7 +1862,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard let self, let tabCore, self.isLive(tabCore) else { return }
         if reached, !running {
           tabCore.showServerGone()
-        } else if !(reached && self.reattach(tabCore, coldStart: false)) {
+        } else if !reached || self.reattach(tabCore, coldStart: false) == .failed {
           self.retryReconnect(tabCore, attempt: attempt)
         }
       }
@@ -1571,18 +1887,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// and tab ID, which restores its sidebar from the session's tab; `coldStart` starts the
   /// session first when no server runs it. A tab with no session is replaced by a fresh empty
   /// tab. Replacing the tab, rather than its core, restarts the searches that ran on the old
-  /// client. Returns whether it replaced the tab.
+  /// client. An attach that fails refuses in the old tab, whose lost link shows no toast, and
+  /// answers `.failed`.
   ///
   /// A tab of another machine attaches through its broker. Its `coldStart` asks the broker to
   /// start the session on a global queue, since it waits on `ssh`, and reattaches on the main
   /// thread once it answers, refusing in the toast when it did not start; the call itself
-  /// answers `false`.
+  /// answers `.pending`.
+  ///
+  /// A server of another version, unless `restarted`, has its session restarted
+  /// (`restartSession`) and answers `.pending`: the tab then reattaches once, showing the
+  /// reconnect failed when that fails, or shows `.otherVersion` when the restart opened nothing,
+  /// refusing with why.
   @discardableResult
-  func reattach(_ tabCore: TabCore, coldStart: Bool) -> Bool {
+  func reattach(_ tabCore: TabCore, coldStart: Bool, restarted: Bool = false) -> Reattached {
     guard
       let old = controllers.first(where: { $0.tabCore === tabCore && !$0.isTornDown }),
       let oldWindow = old.nsWindow
-    else { return false }
+    else { return .failed }
     let session = tabCore.sessionId
     let machine = tabCore.machine
     if coldStart, !session.isEmpty, !machine.isEmpty {
@@ -1601,7 +1923,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
           self.reattach(tabCore, coldStart: false)
         }
       }
-      return false
+      return .pending
     }
     let replacement: TabCore?
     var restoredTab: RestoredTabState?
@@ -1615,13 +1937,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard let target, !target.session().toString().isEmpty else {
           let error = target?.error().toString() ?? ""
           old.refuse(RefusalSeam.sessionNotOpened(tabCore.launchCwd, error: error))
-          return false
+          return .failed
         }
       }
-      replacement = attachTabCore(session: session, tabId: tabCore.wolfTabId, machine: machine)
-      restoredTab = replacement.flatMap { Self.sessionTab($0) }
+      switch attachTabCore(session: session, tabId: tabCore.wolfTabId, machine: machine) {
+      case .success(let attached):
+        replacement = attached
+        restoredTab = Self.sessionTab(attached)
+      case .failure(let failure):
+        let refused = Self.attachFailed(
+          failure, session: session, machine: machine, dir: tabCore.launchCwd)
+        guard
+          RestartSeam.restarts(otherVersion: refused.restart != nil, restarted: restarted),
+          let target = refused.restart
+        else {
+          old.refuse(refused.message)
+          return .failed
+        }
+        restartSession(target, over: oldWindow) { [weak self, weak tabCore, weak old] refusal in
+          guard let self, let tabCore else { return }
+          guard let refusal else {
+            if self.reattach(tabCore, coldStart: false, restarted: true) == .failed {
+              tabCore.showReconnectFailed()
+            }
+            return
+          }
+          tabCore.showOtherVersion()
+          old?.refuse(refusal)
+        }
+        return .pending
+      }
     }
-    guard let replacement else { return false }
+    guard let replacement else { return .failed }
     let controller = makeController(
       tabId: mintTabId(), tabCore: replacement, restoredTab: restoredTab, placement: .system,
       hasFolder: !session.isEmpty, newTabSidebar: old.newTabSidebar)
@@ -1635,7 +1982,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     refreshTabFocus()
     rebuildWindowMenu()
     scheduleStateSnapshot()
-    return true
+    return .replaced
+  }
+
+  /// What `reattach` did with a lost tab.
+  enum Reattached {
+    /// A tab on the session replaced it.
+    case replaced
+    /// A broker's start or a restart runs off the main thread, and the tab is replaced or told
+    /// why not once it answers.
+    case pending
+    /// No tab replaced it.
+    case failed
   }
 
   /// Sessions…: `controller`'s session picker, else the first tab's.
@@ -1832,9 +2190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     target?.historyJump(index: sender.tag)
   }
 
-  /// The dynamic Open Recent item action: Open Folder (`openFolder(_:from:)`), or Open Remote
-  /// Folder for another machine's, by `PaletteSeam.recentOpen(machine:path:)`, on the recent
-  /// folder at the item's `tag` (an index into the `recentFolders` snapshot captured in
+  /// The dynamic Open Recent item action: Open Folder (`openFolder(_:from:restarted:then:)`), or
+  /// Open Remote Folder for another machine's, by `PaletteSeam.recentOpen(machine:path:)`, on the
+  /// recent folder at the item's `tag` (an index into the `recentFolders` snapshot captured in
   /// `menuNeedsUpdate`), from the key window's view. Out-of-range tags are ignored.
   @objc func openRecentMenuItem(_ sender: NSMenuItem) {
     guard sender.tag >= 0, sender.tag < recentFolders.count else { return }

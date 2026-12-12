@@ -1,16 +1,18 @@
 //! Tests for the pure rules of a tab on a session server, in `wolf_gnome::session_ui`: whether
 //! the app attaches its tabs to session servers, how a tab's core starts and which session a launch
 //! names, what a wake of an attached tab does, how long a reconnect waits and the attempt it
-//! gives up at, End Session's prompt and refusals, and the session picker's rows and activation.
-//! Also the overlays a lost connection shows, in `wolf_gnome::liveness_ui`, `ReconnectFailed`'s
-//! once the reconnect gave up included, and the primary menu's Open Remote Folder…, Sessions…
-//! and End Session rows, with the commands they carry and those commands' palette rows.
+//! gives up at, End Session's prompt and refusals, the session picker's rows and activation, and
+//! what a route does with a session of another version. Also the overlays a lost connection
+//! shows, in `wolf_gnome::liveness_ui`, `ReconnectFailed`'s once the reconnect gave up and
+//! `OtherVersion`'s once its restart opened no tab included, and the primary menu's Open Remote
+//! Folder…, Sessions… and End Session rows, with the commands they carry and those commands'
+//! palette rows.
 //!
 //! Pure: no display, no Neovim and no compositor. Every expected value is written out by hand,
-//! from the constants each case names. The M and RT cases share their ids and bounds with the
-//! Swift tests of `AttachSeam`, `EndSessionSeam` and `SessionPickerSeam`. Whether a wake, a
-//! reconnect, the picker and End Session's dialog call these rules is the question of the
-//! person's checks and of `smoke_headless/sessions.rs`.
+//! from the constants each case names. The M, RT and VR cases share their ids and bounds with the
+//! Swift tests of `AttachSeam`, `EndSessionSeam`, `SessionPickerSeam` and `RestartSeam`. Whether a
+//! wake, a reconnect, the picker, an attach route and End Session's and Restart Session's dialogs
+//! call these rules is the question of the person's checks and of `smoke_headless/sessions.rs`.
 
 use std::time::Duration;
 
@@ -25,9 +27,10 @@ use wolf_gnome::liveness_ui::{link_ui, overlay_button, overlay_message, Liveness
 use wolf_gnome::palette::{palette_action_for, palette_rows, PaletteAction};
 use wolf_gnome::session_ui::{
     attaches_sessions, core_start, end_prompt, gives_up, launch_session, picker_activation,
-    picker_rows, picker_session, retry_delay, session_not_opened, wake_action, CoreStart,
-    EndPrompt, PickerActivation, PickerRow, SessionLink, TabSession, WakeAction, ATTEMPT_LIMIT,
-    FIRST_RETRY, MAX_RETRY, SESSION_NOT_ENDED,
+    picker_rows, picker_session, restart_cancelled, restart_step, restarts, retry_delay,
+    session_not_opened, wake_action, CoreStart, EndPrompt, PickerActivation, PickerRow,
+    RestartStep, SessionLink, TabSession, WakeAction, ATTEMPT_LIMIT, FIRST_RETRY, MAX_RETRY,
+    SESSION_NOT_ENDED,
 };
 
 /// M3.
@@ -373,23 +376,27 @@ fn the_session_overlays_carry_their_message_and_button() {
         (
             overlay_message(OverlayMode::Reconnecting),
             overlay_message(OverlayMode::ServerGone),
-            overlay_message(OverlayMode::ReconnectFailed)
+            overlay_message(OverlayMode::ReconnectFailed),
+            overlay_message(OverlayMode::OtherVersion)
         ),
         (
             Some("Reconnecting to the session…"),
             Some("The session's server stopped"),
-            Some("Could not reconnect to the session")
+            Some("Could not reconnect to the session"),
+            Some("The session runs another version of Wolf")
         ),
-        "the reconnecting, server-gone and reconnect-failed overlays must carry their own \
-         messages, as (reconnecting, server gone, reconnect failed); a crash's or a stall's \
-         message there misnames what happened, and the server-gone one after the reconnect gave \
-         up says a server stopped that may still run"
+        "the reconnecting, server-gone, reconnect-failed and other-version overlays must carry \
+         their own messages, as (reconnecting, server gone, reconnect failed, other version); a \
+         crash's or a stall's message there misnames what happened, the server-gone one after \
+         the reconnect gave up says a server stopped that may still run, and the reconnect-failed \
+         one on a server of another version hides that a restart, not a retry, mends it"
     );
     let rows = [
         (OverlayMode::Hidden, None),
         (OverlayMode::Reconnecting, None),
         (OverlayMode::ServerGone, Some("Start Again")),
         (OverlayMode::ReconnectFailed, Some("Start Again")),
+        (OverlayMode::OtherVersion, Some("Start Again")),
         (OverlayMode::Stalled, Some("Restart Neovim")),
         (
             OverlayMode::Crashed { retrying: true },
@@ -425,6 +432,7 @@ fn a_lost_link_shows_its_overlay_and_paints_nothing() {
         (SessionLink::Reconnecting, OverlayMode::Reconnecting),
         (SessionLink::ServerGone, OverlayMode::ServerGone),
         (SessionLink::ReconnectFailed, OverlayMode::ReconnectFailed),
+        (SessionLink::OtherVersion, OverlayMode::OtherVersion),
     ] {
         assert_eq!(
             link_ui(link),
@@ -630,4 +638,162 @@ fn a_launch_names_a_references_session_only_when_tabs_attach() {
              reference that names a session attaches to another session of its directory"
         );
     }
+}
+
+/// The folder every restart case names.
+const FOLDER: &str = "~/proj";
+
+/// A restart's answer: whether it ended, whether an unsaved buffer or a waiting Neovim refused
+/// it, and the running programs that did.
+fn restart_reply(ended: bool, unsaved: bool, waiting: bool, programs: &[&str]) -> EndReply {
+    EndReply {
+        ended,
+        unsaved,
+        waiting,
+        programs: programs
+            .iter()
+            .map(|program| (*program).to_owned())
+            .collect(),
+    }
+}
+
+/// VR1.
+#[test]
+fn a_route_restarts_a_session_of_another_version_once() {
+    let rows = [
+        (
+            false,
+            false,
+            false,
+            "an attach that failed for another reason must not restart the session; true means \
+             a server that refused for any reason is ended",
+        ),
+        (
+            true,
+            false,
+            true,
+            "an attach that met another version, by a route that has not restarted the session, \
+             must restart it; false leaves the tab unopened with no way back",
+        ),
+        (
+            true,
+            true,
+            false,
+            "an attach that met another version again, after the route restarted the session, \
+             must not restart it again; true restarts a session for ever",
+        ),
+        (
+            false,
+            true,
+            false,
+            "an attach that failed for another reason after a restart must not restart again",
+        ),
+    ];
+    for (other_version, restarted, want, why) in rows {
+        assert_eq!(
+            restarts(other_version, restarted),
+            want,
+            "restarts(other version {other_version}, restarted {restarted}): {why}"
+        );
+    }
+}
+
+/// VR2.
+#[test]
+fn a_restart_that_ended_attaches_and_one_that_failed_refuses_saying_why() {
+    for forced in [false, true] {
+        assert_eq!(
+            restart_step(&Ok(restart_reply(true, false, false, &[])), forced, FOLDER),
+            RestartStep::Attach,
+            "a restart (forced {forced}) that ended must attach the tab; a refusal or a prompt \
+             leaves a restarted session with no tab"
+        );
+    }
+    assert_eq!(
+        restart_step(&Err("boom".to_owned()), false, FOLDER),
+        RestartStep::Refuse("Session not opened for ~/proj: restarting it failed: boom".to_owned()),
+        "a restart that got no answer must refuse, naming the folder and saying the restart \
+         failed and why"
+    );
+}
+
+/// VR3.
+#[test]
+fn a_restart_refused_for_unsaved_work_prompts_naming_it() {
+    let rows = [
+        (
+            "an unsaved buffer",
+            restart_reply(false, true, false, &[]),
+            "It was started by another version of Wolf.\nIts unsaved changes will be lost.",
+        ),
+        (
+            "running programs",
+            restart_reply(false, false, false, &["sleep", "top"]),
+            "It was started by another version of Wolf.\nStill running: sleep, top.",
+        ),
+        (
+            "an unsaved buffer and running programs",
+            restart_reply(false, true, false, &["sleep", "top"]),
+            "It was started by another version of Wolf.\nIts unsaved changes will be lost.\n\
+             Still running: sleep, top.",
+        ),
+    ];
+    for (case, reply, detail) in rows {
+        assert_eq!(
+            restart_step(&Ok(reply), false, FOLDER),
+            RestartStep::Prompt(EndPrompt {
+                message: "Restart the session ~/proj?".to_owned(),
+                detail: detail.to_owned(),
+            }),
+            "an unforced restart refused for {case} must ask to restart the session by its \
+             folder, saying another version started it and what a restart loses; a refusal gives \
+             the person no way to restart it, and End Session's message asks the wrong question"
+        );
+    }
+}
+
+/// VR4.
+#[test]
+fn a_restart_no_prompt_can_force_refuses() {
+    let rows = [
+        (
+            "an unforced restart refused while Neovim waits, with unsaved work and a program",
+            restart_reply(false, true, true, &["sleep"]),
+            false,
+            "Session not opened for ~/proj: it runs another version of Wolf, and its Neovim waits \
+             on an answer",
+        ),
+        (
+            "a forced restart that did not end, with unsaved work",
+            restart_reply(false, true, false, &[]),
+            true,
+            "Session not opened for ~/proj: it runs another version of Wolf, and it did not end",
+        ),
+        (
+            "an unforced restart that did not end, with no reason",
+            restart_reply(false, false, false, &[]),
+            false,
+            "Session not opened for ~/proj: it runs another version of Wolf, and it did not end",
+        ),
+    ];
+    for (case, reply, forced, text) in rows {
+        assert_eq!(
+            restart_step(&Ok(reply), forced, FOLDER),
+            RestartStep::Refuse(text.to_owned()),
+            "{case} must refuse with no prompt, naming the folder and why; a prompt after a \
+             forced restart asks again for what was already forced, and one while Neovim waits \
+             discards the answer it owes"
+        );
+    }
+}
+
+/// VR5.
+#[test]
+fn a_cancelled_restart_refuses_naming_the_other_version() {
+    assert_eq!(
+        restart_cancelled(FOLDER),
+        "Session not opened for ~/proj: it runs another version of Wolf",
+        "a route whose restart the person cancelled must refuse, naming the folder and saying the \
+         session runs another version; no reason leaves the person guessing why no tab opened"
+    );
 }

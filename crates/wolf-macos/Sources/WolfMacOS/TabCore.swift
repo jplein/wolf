@@ -143,18 +143,22 @@ final class TabCore {
   }
 
   /// Attaches a tab to the running session `session` on `machine`, `""` for this machine, as tab
-  /// `tabId`, `""` for a fresh ID. Its launch directory is the session's. `nil` when the machine
-  /// or the session does not answer.
+  /// `tabId`, `""` for a fresh ID. Its launch directory is the session's. An `AttachFailure`
+  /// when the machine or the session does not answer, or its server speaks another version.
   static func attach(
     session: String, tabId: String, machine: String = "", coordinator: AppDelegate?
-  ) -> TabCore? {
+  ) -> Result<TabCore, AttachFailure> {
     setLaunchDefaults()
     let attached =
       machine.isEmpty
       ? wolf_ffi_attach(session, tabId) : wolf_ffi_attach_remote(machine, session, tabId)
-    guard let handle = attached else { return nil }
-    return register(
-      handle, launchCwd: handle.session_dir().toString(), tabId: tabId, coordinator: coordinator)
+    guard let handle = attached.take_handle() else {
+      return .failure(
+        AttachFailure(error: attached.error().toString(), otherVersion: attached.other_version()))
+    }
+    return .success(
+      register(
+        handle, launchCwd: handle.session_dir().toString(), tabId: tabId, coordinator: coordinator))
   }
 
   /// A tab core over `handle`, given its tab ID and registered under its wake token.
@@ -350,6 +354,13 @@ final class TabCore {
     view?.showNvimOverlay(.reconnectFailed)
   }
 
+  /// Shows that the reconnect met a server of another version whose restart opened no tab, with
+  /// the button that starts the session again, as `showServerGone()` does.
+  func showOtherVersion() {
+    startsAgain = true
+    view?.showNvimOverlay(.otherVersion)
+  }
+
   /// Restarts the captive Neovim IN PLACE after a crash/stall, then resets the tab's view.
   ///
   /// Core reopens the tab's open files itself, the active one last, in the directory its
@@ -463,4 +474,11 @@ final class TabCore {
     }
     return "runtime/nvim/init.lua"
   }
+}
+
+/// Why `TabCore.attach` attached no tab: the attach's error, and whether the session's server
+/// speaks another version of Wolf, which a restart mends (`specs/sessions.md#versions`).
+struct AttachFailure: Error {
+  let error: String
+  let otherVersion: Bool
 }

@@ -1,15 +1,17 @@
 //! Real-Neovim tests of a client's channels to another machine against `specs/sessions.md`,
 //! "Remote": the broker lists, opens, checks and ends a machine's sessions; a client attaches
-//! through the relay and detaches; a server of another protocol version is ended and started
-//! again with its tab; a broker of another version is refused; a client attaches again after its
-//! link drops; `wolf` is found through a bash, and on macOS a zsh, login shell, or run from a
-//! machine's `remote-wolf` path with none; a login profile's output before the ready line is
-//! skipped; every channel runs `ssh` with Wolf's control socket, `BatchMode` and keep-alives; a
-//! request whose answer does not decode closes the broker's channel, and `Remotes` hands out one
-//! open `Remote` per machine and connects a new one once it closed; the broker's `ensure` starts
-//! a session no server runs under its ID and leaves a running one alone; and a client through the
-//! relay lists the machine's files and tree and follows a write, finds a line by content search,
-//! reads the machine's recent files, and is served a preview's image.
+//! through the relay and detaches; a server of another protocol version is ended and started again
+//! with its tab, and fails a front-end's attach through `attach::Host`, whose restart of it an
+//! unsaved buffer and a running program refuse unless forced; a broker of another version is
+//! refused; a client attaches again after its link drops; `wolf` is found through a bash, and on
+//! macOS a zsh, login shell, or run from a machine's `remote-wolf` path with none; a login
+//! profile's output before the ready line is skipped; every channel runs `ssh` with Wolf's control
+//! socket, `BatchMode` and keep-alives; a request whose answer does not decode closes the broker's
+//! channel, and `Remotes` hands out one open `Remote` per machine and connects a new one once it
+//! closed; the broker's `ensure` starts a session no server runs under its ID and leaves a running
+//! one alone; and a client through the relay lists the machine's files and tree and follows a
+//! write, finds a line by content search, reads the machine's recent files, and is served a
+//! preview's image.
 //!
 //! No `sshd` runs. [`remote_base`] points `WOLF_SSH_BIN`, once per binary, at a stand-in that runs
 //! the remote command on this machine as `sshd` would, in a directory of [`MACHINES`] that is the
@@ -42,24 +44,25 @@ use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Instant;
 
 use common::{
-    config_in, enter_server_base, ex_command, hermetic_state_dir, insert_text, poll_until,
-    probe_values, require_nvim_bin, rg_bin_or_skip, server_cwd, server_init_lua, wake_channel,
-    wolf_bin, write_executable, FlushWaiter, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
-    POLL_INTERVAL, SERVER_START_WAIT,
+    config_in, enter_server_base, ex_command, hermetic_state_dir, insert_text, interactive_sh,
+    open_session, poll_until, probe_values, require_nvim_bin, rg_bin_or_skip, run_line, server_cwd,
+    server_init_lua, wake_channel, wolf_bin, write_executable, FlushWaiter, DEFAULT_COLS,
+    DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL, SERVER_START_WAIT,
 };
 use rmpv::Value;
 use wolf_core::app_state::{Node, Pane, Tab, TabContent};
 use wolf_core::preview::link::base_uri_for;
+use wolf_core::session::attach::Host;
 use wolf_core::session::broker::BrokerReply;
 use wolf_core::session::protocol::PROTOCOL_VERSION;
 use wolf_core::session::remote::{Remote, RemoteError, Remotes, READY, SSH_BIN_ENV};
 use wolf_core::session::{
-    end_session, registry, wire, SessionDaemon, SessionListing, SessionStore,
+    end_session, identify, registry, wire, SessionDaemon, SessionListing, SessionStore,
 };
 use wolf_core::state::swap_dir_name;
 use wolf_core::{
     ClientOptions, CoreApi as _, FileSearch, InputEvent, SearchOptions, SearchSession,
-    ServerOptions, SessionClient, SessionError, SessionId, TabId, TreeNode, WakeFn,
+    ServerOptions, SessionClient, SessionError, SessionId, TabId, TerminalTarget, TreeNode, WakeFn,
 };
 use wolf_test_support::ssh_stand_in;
 
@@ -644,6 +647,146 @@ fn a_server_of_another_version_is_ended_and_restarted_with_its_tab() {
         "the restarted session to reopen its saved tab's file saved.md",
         || client.open_files().map(|files| files.files),
         |files| files.as_ref().is_some_and(|files| files.contains(&file)),
+    );
+}
+
+/// RS2. A front-end's attach through a machine's relay to a session whose server speaks another
+/// protocol version fails as one of another version. The unforced restart of the session, whose
+/// Neovim holds an unsaved buffer and whose terminal runs `sleep`, is refused, naming both; the
+/// forced restart ends it, and the attach then reaches the session in this version.
+#[test]
+fn an_attach_restarts_a_session_of_another_version_with_unsaved_work_only_forced() {
+    let m = machine("rs2-version", Profile::BashLogin);
+    let mut ends = EndsRemoteSessions::new(&m);
+    let dir = server_cwd();
+    let dir_text = dir.to_string_lossy().into_owned();
+    let file = dir.join("saved.md");
+    write(&file, "# saved\n");
+    let session = SessionId::random();
+    ends.sessions.push(session);
+    assert!(
+        SessionStore::open(&m.state).write(session, &dir_text, &lone_pane_tab(&dir_text, &file)),
+        "premise: session {session}'s row must be written under {}",
+        m.state.display()
+    );
+    let other = PROTOCOL_VERSION + 1;
+    let daemon = SessionDaemon::start(
+        &m.state,
+        config_in(dir.clone(), DEFAULT_COLS, DEFAULT_ROWS),
+        ServerOptions {
+            session,
+            protocol: other,
+            ..ServerOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("the daemon of protocol {other} did not start: {e:?}"));
+    let (ran_tx, ran) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = ran_tx.send(daemon.run());
+    });
+
+    let stream = registry::connect(&m.state, session)
+        .unwrap_or_else(|e| panic!("registry::connect to session {session} failed: {e:?}"));
+    let (wake, waiter) = wake_channel();
+    let worker = SessionClient::connect(
+        stream,
+        wake,
+        ClientOptions {
+            protocol: other,
+            ..ClientOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("premise: a client of protocol {other} must attach: {e:?}"));
+    waiter.wait_for_initial_flush(&worker, FLUSH_TIMEOUT);
+    insert_text(&worker, &waiter, TYPED);
+    poll_until(
+        &waiter,
+        &format!("premise: the typed {TYPED} to show on row 0 before the terminal opens"),
+        || worker.read_snapshot().active_grid().row_text(0),
+        |row| row.contains(TYPED),
+    );
+    let terminal = open_session(&worker, TerminalTarget::Window(0), interactive_sh());
+    run_line(&worker, terminal, "sleep 300");
+    let _programs = poll_state(
+        "premise: the server to name the running sleep, as its hello's programs",
+        || {
+            registry::connect(&m.state, session)
+                .map_err(|e| format!("{e:?}"))
+                .and_then(|stream| identify(stream).map_err(|e| format!("{e:?}")))
+                .map(|hello| hello.programs)
+        },
+        |programs| {
+            programs
+                .as_ref()
+                .is_ok_and(|p| p.iter().any(|p| p == "sleep"))
+        },
+    );
+    worker.detach();
+    drop(waiter);
+    poll_state(
+        &format!(
+            "premise: the server to list no client once the client of protocol {other} detached"
+        ),
+        || attached_clients(&m.state, session),
+        |clients| *clients == Some(0),
+    );
+
+    let remote = connect(&m, None);
+    let host = Host::Remote(&remote);
+    let (wake, _refused_waiter) = wake_channel();
+    let Err(error) = host.connect(session, wake, ClientOptions::default()) else {
+        panic!(
+            "Host::connect through the relay to session {session}, whose server speaks protocol \
+             {other}, must fail; it attached a client of protocol {PROTOCOL_VERSION}"
+        );
+    };
+    assert!(
+        error.other_version(),
+        "Host::connect through the relay to a server of protocol {other} must fail as one of \
+         another version; it failed with {error} ({error:?})"
+    );
+
+    let reply = host.restart(session, false).unwrap_or_else(|e| {
+        panic!("the unforced restart of session {session} failed: {e} ({e:?})")
+    });
+    assert_eq!(
+        (
+            reply.ended,
+            reply.unsaved,
+            reply.waiting,
+            reply.programs.clone()
+        ),
+        (false, true, false, vec!["sleep".to_owned()]),
+        "the unforced restart of session {session}, whose Neovim holds an unsaved buffer and whose \
+         terminal runs sleep, must be refused naming both, as (ended, unsaved, waiting, programs); \
+         it answered {reply:?}"
+    );
+
+    let reply = host
+        .restart(session, true)
+        .unwrap_or_else(|e| panic!("the forced restart of session {session} failed: {e} ({e:?})"));
+    assert!(
+        reply.ended,
+        "the forced restart of session {session} must answer ended; it answered {reply:?}"
+    );
+    assert!(
+        ran.recv_timeout(FLUSH_TIMEOUT).is_ok(),
+        "the daemon of protocol {other} must stop serving once the forced restart answered ended; \
+         its run had not returned {FLUSH_TIMEOUT:?} later"
+    );
+
+    let (wake, waiter) = wake_channel();
+    let client = host
+        .connect(session, wake, ClientOptions::default())
+        .unwrap_or_else(|e| {
+            panic!("Host::connect to the restarted session {session} failed: {e} ({e:?})")
+        });
+    waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
+    assert_eq!(
+        (client.hello().protocol, client.hello().session),
+        (PROTOCOL_VERSION, session),
+        "the restarted server must speak protocol {PROTOCOL_VERSION} as session {session}, as \
+         (protocol, session)"
     );
 }
 

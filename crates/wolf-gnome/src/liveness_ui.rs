@@ -69,6 +69,9 @@ pub enum OverlayMode {
     /// The tab stopped reattaching after [`crate::session_ui::ATTEMPT_LIMIT`] attempts; the button
     /// starts the session again when no server runs it, and attaches.
     ReconnectFailed,
+    /// The reconnect met a server of another protocol version, and its session's restart opened
+    /// no tab; the button starts the session again.
+    OtherVersion,
     /// The captive Neovim is wedged (a synchronous RPC or an input batch outlasted
     /// its budget).
     Stalled,
@@ -123,6 +126,10 @@ pub const SERVER_GONE_MESSAGE: &str = "The session's server stopped";
 
 /// The overlay message once the tab stopped reattaching.
 pub const RECONNECT_FAILED_MESSAGE: &str = "Could not reconnect to the session";
+
+/// The overlay message once the reconnect met a server of another protocol version whose
+/// session's restart opened no tab.
+pub const OTHER_VERSION_MESSAGE: &str = "The session runs another version of Wolf";
 
 /// The label on the overlay's button once no server runs the tab's session, or once it stopped
 /// reattaching, which starts the session again under its ID and attaches the tab to it.
@@ -216,6 +223,7 @@ pub fn link_ui(link: SessionLink) -> Option<LivenessUi> {
         SessionLink::Reconnecting => OverlayMode::Reconnecting,
         SessionLink::ServerGone => OverlayMode::ServerGone,
         SessionLink::ReconnectFailed => OverlayMode::ReconnectFailed,
+        SessionLink::OtherVersion => OverlayMode::OtherVersion,
     };
     Some(LivenessUi {
         overlay,
@@ -237,6 +245,7 @@ pub fn overlay_message(mode: OverlayMode) -> Option<&'static str> {
         OverlayMode::Reconnecting => Some(RECONNECTING_MESSAGE),
         OverlayMode::ServerGone => Some(SERVER_GONE_MESSAGE),
         OverlayMode::ReconnectFailed => Some(RECONNECT_FAILED_MESSAGE),
+        OverlayMode::OtherVersion => Some(OTHER_VERSION_MESSAGE),
     }
 }
 
@@ -248,7 +257,9 @@ pub fn overlay_message(mode: OverlayMode) -> Option<&'static str> {
 pub fn overlay_button(mode: OverlayMode) -> Option<&'static str> {
     match mode {
         OverlayMode::Hidden | OverlayMode::Reconnecting => None,
-        OverlayMode::ServerGone | OverlayMode::ReconnectFailed => Some(START_AGAIN_BUTTON_LABEL),
+        OverlayMode::ServerGone | OverlayMode::ReconnectFailed | OverlayMode::OtherVersion => {
+            Some(START_AGAIN_BUTTON_LABEL)
+        }
         OverlayMode::Crashed { .. } | OverlayMode::Stalled => Some(RESTART_BUTTON_LABEL),
     }
 }
@@ -584,6 +595,11 @@ mod tests {
                 desc: "a reconnect that stopped after its attempts",
                 mode: OverlayMode::ReconnectFailed,
                 expected: Some(RECONNECT_FAILED_MESSAGE),
+            },
+            MessageCase {
+                desc: "a reconnect that met a server of another version it did not restart",
+                mode: OverlayMode::OtherVersion,
+                expected: Some(OTHER_VERSION_MESSAGE),
             },
         ];
 

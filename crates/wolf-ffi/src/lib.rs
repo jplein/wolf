@@ -74,6 +74,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use wolf_core::app_state as app;
+use wolf_core::session::attach::Host;
 use wolf_core::session::protocol::EndReply;
 use wolf_core::session::registry::{self, RegistryError};
 use wolf_core::session::remote::{Remote, RemoteError, Remotes};
@@ -193,15 +194,22 @@ mod ffi {
             rows: u16,
         ) -> Option<WolfCoreHandle>;
         // Attaches to the running session `session` as tab `tab_id`; the handle detaches when it
-        // shuts down. None, logged, when the session does not answer or speaks another version.
-        fn wolf_ffi_attach(session: String, tab_id: String) -> Option<WolfCoreHandle>;
+        // shuts down. No handle, logged, when the session does not answer or speaks another version.
+        fn wolf_ffi_attach(session: String, tab_id: String) -> FfiAttach;
         // Attaches to session `session` on `machine`, through its broker's relay, as tab
-        // `tab_id`. None, logged, when the machine or the session cannot be reached.
-        fn wolf_ffi_attach_remote(
-            machine: String,
-            session: String,
-            tab_id: String,
-        ) -> Option<WolfCoreHandle>;
+        // `tab_id`. No handle, logged, when the machine or the session cannot be reached.
+        fn wolf_ffi_attach_remote(machine: String, session: String, tab_id: String) -> FfiAttach;
+    }
+
+    extern "Rust" {
+        type FfiAttach;
+
+        // The attached handle, once; None when the attach failed.
+        fn take_handle(&self) -> Option<WolfCoreHandle>;
+        // Why the attach failed; "" when it attached.
+        fn error(&self) -> String;
+        // Whether the session's server speaks another protocol version, which a restart mends.
+        fn other_version(&self) -> bool;
     }
 
     extern "Rust" {
@@ -254,6 +262,14 @@ mod ffi {
         fn wolf_ffi_session_ensure(wolf: String, session: String, dir: String) -> FfiSessionTarget;
         // Whether a server answers on session `session`'s socket.
         fn wolf_ffi_session_running(session: String) -> bool;
+        // Ends session `session` on `machine`, "" for this one, and starts it again with `wolf`,
+        // "" for none; refused as End Session unless `force`. Blocks; call it off the main thread.
+        fn wolf_ffi_session_restart(
+            wolf: String,
+            machine: String,
+            session: String,
+            force: bool,
+        ) -> FfiEndReply;
         // Session `session`: running, else saved; None for neither or an ID that does not parse.
         // Identifies its server, so call it off the main thread when it may be wedged.
         fn wolf_ffi_find_session(session: String) -> Option<FfiSessionListing>;
@@ -293,6 +309,8 @@ mod ffi {
         fn waiting(&self) -> bool;
         // The running programs that refused it.
         fn programs(&self) -> Vec<String>;
+        // Why no answer came; "" when the server answered.
+        fn error(&self) -> String;
     }
 
     extern "Rust" {
@@ -2626,10 +2644,12 @@ impl HandleCore {
 pub struct WolfCoreHandle {
     core: RefCell<Option<HandleCore>>,
     /// The per-core wake-routing identity token minted by the function that made the handle,
-    /// [`wolf_ffi_start`], [`wolf_ffi_start_served`] or [`wolf_ffi_attach`], captured by the
-    /// core's [`WakeFn`] and carried to the front-end callback.
+    /// [`wolf_ffi_start`], [`wolf_ffi_start_served`], [`wolf_ffi_attach`] or
+    /// [`wolf_ffi_attach_remote`], captured by the core's [`WakeFn`] and carried to the front-end
+    /// callback.
     wake_token: u64,
-    /// The session attached to by [`wolf_ffi_attach`], `None` for any other handle.
+    /// The session attached to by [`wolf_ffi_attach`] or [`wolf_ffi_attach_remote`], `None` for
+    /// any other handle.
     session: Option<SessionId>,
     /// That session's directory, as its server answered the hello; `""` for no session.
     session_dir: String,
@@ -2740,62 +2760,102 @@ pub fn wolf_ffi_start_served(
 /// Attaches to the running session `session` under the state directory, showing it in tab
 /// `tab_id`, which its hello carries. The handle detaches when it shuts down, is killed or
 /// catches a panic, and the session goes on (`specs/application-state.md#9-closing-a-window-and-quitting`).
-/// `None`, logged, when `session` does not parse, no server answers on its socket, or the server
-/// speaks another protocol version.
+/// No handle, logged, when `session` does not parse, no server answers on its socket, or the
+/// server speaks another protocol version, which [`FfiAttach::other_version`] reads.
 #[must_use]
-pub fn wolf_ffi_attach(session: String, tab_id: String) -> Option<WolfCoreHandle> {
-    guarded(None, None, || {
+pub fn wolf_ffi_attach(session: String, tab_id: String) -> FfiAttach {
+    guarded(None, FfiAttach::panicked(), || {
         wolf_core::init_tracing();
         let Some(id) = SessionId::parse(&session) else {
-            tracing::warn!("wolf-ffi: cannot attach to {session:?}, not a session ID");
-            return None;
+            return FfiAttach::refused(format!("{session:?} is not a session ID"));
         };
-        let state = wolf_core::state_dir()?;
-        let stream = match registry::connect(&state, id) {
-            Ok(stream) => stream,
-            Err(e) => {
-                tracing::warn!("wolf-ffi: session {id} did not answer: {e}");
-                return None;
-            }
+        let Some(state) = wolf_core::state_dir() else {
+            return FfiAttach::refused(no_state_error().to_string());
         };
-        attach_stream(stream, id, None, &tab_id)
+        let host = Host::Local {
+            state_dir: &state,
+            wolf: None,
+        };
+        attach_host(host, id, None, &tab_id)
     })
 }
 
 /// Attaches to session `session` on `machine`, the name given to `ssh`, through the relay of the
 /// process-wide channel to that machine's broker, showing it in tab `tab_id`, as
 /// [`wolf_ffi_attach`] attaches to one of this machine. The handle names the machine
-/// ([`WolfCoreHandle::machine`]). `None`, logged, when `session` does not parse, or the machine or
-/// the session cannot be reached.
+/// ([`WolfCoreHandle::machine`]). No handle, logged, when `session` does not parse, the machine or
+/// the session cannot be reached, or the server speaks another protocol version.
 #[must_use]
-pub fn wolf_ffi_attach_remote(
-    machine: String,
-    session: String,
-    tab_id: String,
-) -> Option<WolfCoreHandle> {
-    guarded(None, None, || {
+pub fn wolf_ffi_attach_remote(machine: String, session: String, tab_id: String) -> FfiAttach {
+    guarded(None, FfiAttach::panicked(), || {
         wolf_core::init_tracing();
         let Some(id) = SessionId::parse(&session) else {
-            tracing::warn!("wolf-ffi: cannot attach to {session:?}, not a session ID");
-            return None;
+            return FfiAttach::refused(format!("{session:?} is not a session ID"));
         };
-        let stream = match remote_of(&machine).and_then(|remote| remote.attach(id)) {
-            Ok(stream) => stream,
-            Err(e) => {
-                tracing::warn!("wolf-ffi: session {id} on {machine} did not answer: {e}");
-                return None;
-            }
+        let remote = match remote_of(&machine) {
+            Ok(remote) => remote,
+            Err(e) => return FfiAttach::refused(format!("{machine} cannot be reached: {e}")),
         };
-        attach_stream(stream, id, Some(machine), &tab_id)
+        attach_host(Host::Remote(&remote), id, Some(machine), &tab_id)
     })
+}
+
+/// Attaches a client of `session` on `host`, as tab `tab_id`, on `machine` or, for `None`, this
+/// machine, and answers its handle, or why there is none.
+fn attach_host(
+    host: Host<'_>,
+    session: SessionId,
+    machine: Option<String>,
+    tab_id: &str,
+) -> FfiAttach {
+    let wake_token = NEXT_WAKE_TOKEN.fetch_add(1, Ordering::Relaxed);
+    let opts = ClientOptions {
+        tab: TabId::parse(tab_id),
+        ..ClientOptions::default()
+    };
+    match host.connect(session, registered_wake(wake_token), opts) {
+        Ok(client) => FfiAttach {
+            handle: RefCell::new(Some(session_handle(client, wake_token, session, machine))),
+            error: String::new(),
+            other_version: false,
+        },
+        Err(e) => {
+            tracing::warn!("wolf-ffi: attaching to session {session} failed: {e}");
+            FfiAttach {
+                handle: RefCell::new(None),
+                error: e.to_string(),
+                other_version: e.other_version(),
+            }
+        }
+    }
+}
+
+/// A handle on `client`, attached to `session` on `machine` or, for `None`, this machine, whose
+/// wakes carry `wake_token`. It detaches as [`wolf_ffi_attach`]'s does.
+fn session_handle(
+    client: SessionClient,
+    wake_token: u64,
+    session: SessionId,
+    machine: Option<String>,
+) -> WolfCoreHandle {
+    let session_dir = client.hello().dir.clone();
+    let core = HandleCore::Session {
+        client: Box::new(client),
+        detaches: true,
+    };
+    WolfCoreHandle {
+        session: Some(session),
+        session_dir,
+        machine,
+        ..WolfCoreHandle::new(core, wake_token)
+    }
 }
 
 /// A handle on a client of `session` over `stream`, a connection to its server, as tab `tab_id`,
 /// on `machine` or, for `None`, this machine. It detaches as [`wolf_ffi_attach`]'s does. `None`,
 /// logged, when the server does not answer the hello or speaks another protocol version.
 ///
-/// The bridge does not declare it: [`wolf_ffi_attach`] and [`wolf_ffi_attach_remote`] connect
-/// the stream, and wolf-ffi's tests call it with a stream of their own.
+/// The bridge does not declare it: wolf-ffi's tests call it with a stream of their own.
 #[must_use]
 pub fn attach_stream(
     stream: UnixStream,
@@ -2809,23 +2869,59 @@ pub fn attach_stream(
         ..ClientOptions::default()
     };
     match SessionClient::connect(stream, registered_wake(wake_token), opts) {
-        Ok(client) => {
-            let session_dir = client.hello().dir.clone();
-            let core = HandleCore::Session {
-                client: Box::new(client),
-                detaches: true,
-            };
-            Some(WolfCoreHandle {
-                session: Some(session),
-                session_dir,
-                machine,
-                ..WolfCoreHandle::new(core, wake_token)
-            })
-        }
+        Ok(client) => Some(session_handle(client, wake_token, session, machine)),
         Err(e) => {
             tracing::warn!("wolf-ffi: attaching to session {session} failed: {e}");
             None
         }
+    }
+}
+
+/// What [`wolf_ffi_attach`] or [`wolf_ffi_attach_remote`] answers (opaque to Swift): the handle,
+/// or why there is none. Main-thread only, as the handle it holds.
+pub struct FfiAttach {
+    handle: RefCell<Option<WolfCoreHandle>>,
+    error: String,
+    other_version: bool,
+}
+
+impl FfiAttach {
+    /// An attach that failed before it reached a server, for `error`, logged.
+    fn refused(error: String) -> Self {
+        tracing::warn!("wolf-ffi: cannot attach: {error}");
+        Self {
+            handle: RefCell::new(None),
+            error,
+            other_version: false,
+        }
+    }
+
+    /// The neutral answer of a call that panicked.
+    fn panicked() -> Self {
+        Self {
+            handle: RefCell::new(None),
+            error: "the call panicked".to_owned(),
+            other_version: false,
+        }
+    }
+
+    /// The attached handle, which the first call takes; `None` when the attach failed.
+    #[must_use]
+    pub fn take_handle(&self) -> Option<WolfCoreHandle> {
+        guarded(None, None, || self.handle.borrow_mut().take())
+    }
+
+    /// Why the attach failed; `""` when it attached.
+    #[must_use]
+    pub fn error(&self) -> String {
+        guarded(None, String::new(), || self.error.clone())
+    }
+
+    /// Whether the session's server speaks another protocol version, which
+    /// [`wolf_ffi_session_restart`] mends.
+    #[must_use]
+    pub fn other_version(&self) -> bool {
+        guarded(None, false, || self.other_version)
     }
 }
 
@@ -2912,16 +3008,31 @@ impl FfiSessionListing {
     }
 }
 
-/// A server's answer to [`WolfCoreHandle::end_session`] (opaque to Swift). The default is not
-/// ended, with no reason.
+/// A server's answer to [`WolfCoreHandle::end_session`] or [`wolf_ffi_session_restart`] (opaque
+/// to Swift), or why none came. The default is not ended, with no reason.
 #[derive(Default)]
 pub struct FfiEndReply {
     reply: EndReply,
+    /// Why no answer came; `""` when the server answered.
+    error: String,
 }
 
 impl From<EndReply> for FfiEndReply {
     fn from(reply: EndReply) -> Self {
-        Self { reply }
+        Self {
+            reply,
+            error: String::new(),
+        }
+    }
+}
+
+impl FfiEndReply {
+    /// The reply of a call that got no answer, for `error`.
+    fn failed(error: String) -> Self {
+        Self {
+            error,
+            ..Self::default()
+        }
     }
 }
 
@@ -2945,7 +3056,7 @@ impl FfiSessionEnder {
                 Ok(reply) => FfiEndReply::from(reply),
                 Err(e) => {
                     tracing::warn!("wolf-ffi: ending the session got no answer: {e}");
-                    FfiEndReply::default()
+                    FfiEndReply::failed(e.to_string())
                 }
             }
         })
@@ -2976,6 +3087,63 @@ impl FfiEndReply {
     pub fn programs(&self) -> Vec<String> {
         guarded(None, Vec::new(), || self.reply.programs.clone())
     }
+
+    /// Why no answer came; `""` when the server answered.
+    #[must_use]
+    pub fn error(&self) -> String {
+        guarded(None, String::new(), || self.error.clone())
+    }
+}
+
+/// Ends session `session` on `machine`, the name given to `ssh` or `""` for this machine, and
+/// starts it again under its ID with its saved tab, through [`Host::restart`], as for a server of
+/// another protocol version (`specs/sessions.md#versions`). On this machine the server starts with
+/// the `wolf` binary, `""` for none. Refused as End Session is unless `force`, the refusal
+/// answered as the server gave it. Blocks on the end and a start, and needs no core, so call it
+/// off the main thread.
+#[must_use]
+pub fn wolf_ffi_session_restart(
+    wolf: String,
+    machine: String,
+    session: String,
+    force: bool,
+) -> FfiEndReply {
+    guarded(
+        None,
+        FfiEndReply::failed("the call panicked".to_owned()),
+        || {
+            let Some(id) = SessionId::parse(&session) else {
+                return FfiEndReply::failed(format!("{session:?} is not a session ID"));
+            };
+            let state;
+            let remote;
+            let host = if machine.is_empty() {
+                let Some(dir) = wolf_core::state_dir() else {
+                    return FfiEndReply::failed(no_state_error().to_string());
+                };
+                state = dir;
+                Host::Local {
+                    state_dir: &state,
+                    wolf: (!wolf.is_empty()).then(|| Path::new(&wolf)),
+                }
+            } else {
+                remote = match remote_of(&machine) {
+                    Ok(remote) => remote,
+                    Err(e) => {
+                        return FfiEndReply::failed(format!("{machine} cannot be reached: {e}"))
+                    }
+                };
+                Host::Remote(&remote)
+            };
+            match host.restart(id, force) {
+                Ok(reply) => FfiEndReply::from(reply),
+                Err(e) => {
+                    tracing::warn!("wolf-ffi: restarting session {id} failed: {e}");
+                    FfiEndReply::failed(e.to_string())
+                }
+            }
+        },
+    )
 }
 
 /// Open Folder's session for `dir` under the state directory, through

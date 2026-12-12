@@ -332,6 +332,8 @@ pub fn ensure(
 /// refused without `force` is returned as is, and a session no server runs is started from its
 /// row.
 ///
+/// Front-ends reach it through [`Host::restart`](crate::session::attach::Host::restart).
+///
 /// # Errors
 ///
 /// [`RegistryError::Io`] of kind [`io::ErrorKind::NotFound`] when no server runs the session and
