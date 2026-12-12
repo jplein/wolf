@@ -1,6 +1,6 @@
 # wolf-core/src/session decisions: spikes
 
-Last verified at commit `832ce9bd249f5e317aa5bb053690e4f51fe61b10`.
+Last verified at commit `b81ee806df3b78eae68534d51e48b4be70494fb3`.
 
 A part of [the session decisions](crates-wolf-core-src-session-decisions.md), the rationale behind the decisions of [`crates/wolf-core/src/session/README.md`](../crates/wolf-core/src/session/README.md) that concern the spikes: what they measured, and what only a person checks.
 
@@ -101,7 +101,7 @@ Against a machine `<m>` with `wolf` installed, as PC1's step 2 checks:
 3. Click the other window. Check that the session takes its sizes, and that a scroll over the window that is not key gives the session to that window too.
 4. Drag a divider in one window. Check that it follows the pointer and never jumps back, and that the other window shows the new proportions.
 5. In one window open the file picker and the palette, expand a tree folder, scroll a preview and change the font size. Check that the other window shows none of them.
-6. Leave a buffer unsaved and choose End Session. Check that the alert names the unsaved changes, and that ending anyway closes the tab in both windows. Then choose End Session on a tab of another machine over a slow link, and check that the window keeps answering clicks and typing while End Session waits for its server.
+6. Leave a buffer unsaved, choose End Session in one window and cancel its alert, then type `:WolfEndSession` in the other. Check that each alert shows over its own window alone and names the unsaved changes, and that ending anyway closes the tab in both windows. Then choose End Session on a tab of another machine over a slow link, and check that the window keeps answering clicks and typing while End Session waits for its server.
 
 ### PC9. Two clients of one session on GNOME
 
@@ -113,4 +113,4 @@ Under Mutter, niri and sway, with the installed package, which attaches its fold
 4. In a terminal pane run `printf '\033[?1003h'; cat -v`, so the terminal reports every motion. Move the pointer over that pane in the window that is not active, and check that `cat -v` prints nothing more and the session keeps the active window's sizes.
 5. Drag a divider in one window. Check that it follows the pointer and never jumps back, and that the other window shows the new proportions.
 6. In one window open the file picker and the palette, expand a tree folder and scroll a preview. Check that the other window shows none of them.
-7. Leave a buffer unsaved and choose End Session. Check that the dialog names the unsaved changes, and that ending anyway closes the tab in both windows. Then choose End Session on a tab of another machine over a slow link, and check that the window keeps answering clicks and typing while End Session waits for its server.
+7. Leave a buffer unsaved, choose End Session in one window and cancel its dialog, then type `:WolfEndSession` in the other. Check that each dialog shows over its own window alone and names the unsaved changes, and that ending anyway closes the tab in both windows. Then choose End Session on a tab of another machine over a slow link, and check that the window keeps answering clicks and typing while End Session waits for its server.

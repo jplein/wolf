@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS decisions: the coordinator
 
-Last verified at commit `3a62e0a429331b259be6cf829d920fdd22556c56`.
+Last verified at commit `b81ee806df3b78eae68534d51e48b4be70494fb3`.
 
 A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.md), the rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md) that concern the coordinator.
 
@@ -86,7 +86,7 @@ A preview reports its scroll to core once its page has loaded and while no saved
 
 [§6](../specs/application-state.md#6-opening-a-folder) is the rule. File > Open Folder…, the empty state's button, File > Open Recent of a folder of this machine and the palette's Open Recent row all reach `AppDelegate.openFolder(_:from:)` with the key window's view, `nil` when no Wolf window is key. It canonicalizes the path and asks [`OpenFolderSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/OpenFolderSeam.swift) for the step over the live tabs of this machine. A focus's `raise()` deminiaturizes a minimized window first, since ordering it front alone leaves it in the Dock.
 
-File > Open Remote Folder…, File > Open Recent of another machine's folder and a request naming another machine reach `openRemoteFolder(machine:path:from:then:)`, whose `then` opens the request's file in the tab that lands, and which steps over that machine's tabs ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
+Open Remote Folder's dialog, File > Open Recent of another machine's folder and a request naming another machine reach `openRemoteFolder(machine:path:from:then:)`, whose `then` opens the request's file in the tab that lands, and which steps over that machine's tabs ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
 
 **A fill replaces the empty tab; it never chdirs it.** Core's cwd moves only when Neovim reports `DirChanged`, so a rebuild racing a chdir would start the drawer's shell and a terminal leaf whose saved directory is gone in the old directory. A snapshot between the chdir and the rebuild would also write a one-pane tab over the folder's project state. So a new tab on the folder, its Neovim started there, joins the empty tab's group with `addTabbedWindow(_:ordered: .above)` and becomes key, and only then does the empty window close.
 
