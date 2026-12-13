@@ -103,7 +103,7 @@
         wolfVendoredPins = {
           ia-writer-mono = { commit = "f32c04c3058a75d7ce28919ce70fe8800817491b"; sha256 = "826767eaea4ce43ccb7ca71327a5c63ac31206b99df400699e6744df6104e1b5"; };
           orlando = { commit = "c960cf3e1c24fbdd2e6fb30ab9c8022cdc7b2bf9"; sha256 = "794911361108eb509ab00ec64ed03c229418be32f45ad7a385b6d2d6b057f3c5"; };
-          lighthouse = { commit = "431d3f6c4034af4155a9b2a9a810faa28f92be70"; sha256 = "55a4c72e071a2dcab60a4d69b0b8a0051bb6176ac0001581f7866598081ed1d5"; };
+          lighthouse = { commit = "d3dc28fd0759371da74f8a69ffbb9bc75b0c58bc"; sha256 = "8b36038b200ba7647122fdc58805865e665c0aeb0778ba0ed2e55697514bdfed"; };
           nerd-fonts-symbols = { version = "3.5.1"; sha256 = "01172f37db8543edb102e5cb5c64101c9f4686630804d49b419aa07b23a69996"; };
         };
 

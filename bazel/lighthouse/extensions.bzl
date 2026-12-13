@@ -38,9 +38,9 @@ load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
 # Bump with flake.nix's `wolfVendoredPins`; each side checks only its own sha256.
 # crates/wolf-gnome/tests/vendored_pins.rs compares the two, reading each pin from its own line.
-_COMMIT = "431d3f6c4034af4155a9b2a9a810faa28f92be70"
+_COMMIT = "d3dc28fd0759371da74f8a69ffbb9bc75b0c58bc"
 
-_SHA256 = "55a4c72e071a2dcab60a4d69b0b8a0051bb6176ac0001581f7866598081ed1d5"
+_SHA256 = "8b36038b200ba7647122fdc58805865e665c0aeb0778ba0ed2e55697514bdfed"
 
 # The upstream repo is `lighthouse.nvim`, so the archive root is `lighthouse.nvim-<commit>`;
 # any other name makes the copy_to_directory glob match nothing.
