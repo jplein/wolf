@@ -5930,10 +5930,10 @@ fn ocr_to_lowercase(png: &Path) -> String {
 /// for a different reason than the drawer's: their claim is WHICH half of the window
 /// draws a search result, the sidebar or the pane area, and a whole-page reading
 /// cannot say where on the page a word was. Their bands are `projsearch_sidebar_band`
-/// and `projsearch_pane_band`. The empty-state smoke's claim is of the same kind, that a
-/// button's label lies below the suggested-action pill, and its band is derived from that
-/// pill's box. The `--psm 11` at these bands is NOT measured; a misread there is first a
-/// question for the crop.
+/// and `projsearch_pane_band`, and the `--psm 11` at them is NOT measured; a misread
+/// there is first a question for the crop. The empty-state smoke's claim is of the same
+/// kind, that a button's label lies below the suggested-action pill, and its band is
+/// derived from that pill's box.
 ///
 /// ## Why it crops instead of taking a second `grim`
 ///

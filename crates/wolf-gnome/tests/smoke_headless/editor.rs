@@ -110,9 +110,9 @@ pub(crate) const EMPTY_STATE_REMOTE_OCR: &str = "remote";
 /// The exact fill of the empty state's `suggested-action` pill, libadwaita's accent
 /// `#3584e4`, by which the smoke finds the Open Folder… button.
 ///
-/// Measured in Wolf's own window under cage, with a lone Open Folder… pill: 6652 pixels of
-/// the pane area were exactly this value, in a 178 x 44 px box centred on the output, as
-/// the readings line `empty_state_shows_open_folder_button_under_cage` prints. A probe of a
+/// Measured in Wolf's own window under cage: 9688 pixels of the pane area were exactly this
+/// value, in a 247 x 44 px box centred on the output, as the readings line
+/// `empty_state_shows_open_folder_button_under_cage` prints. A probe of a
 /// bare `AdwStatusPage` measured the same value in the light and the forced-dark scheme,
 /// its exact-colour box spanning the button's full height and all but 1 px at each end of
 /// its width.
