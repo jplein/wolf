@@ -8,10 +8,10 @@ The colorscheme's files sit under an inner `lighthouse/` in the tree, since `rul
 
 ## The pin
 
-- Commit: `431d3f6c4034af4155a9b2a9a810faa28f92be70`
-- Tarball: https://github.com/jplein/lighthouse.nvim/archive/431d3f6c4034af4155a9b2a9a810faa28f92be70.tar.gz
-- sha256: `55a4c72e071a2dcab60a4d69b0b8a0051bb6176ac0001581f7866598081ed1d5`
-- Archive root dir: `lighthouse.nvim-431d3f6c4034af4155a9b2a9a810faa28f92be70` (the upstream repo name includes `.nvim`)
+- Commit: `d3dc28fd0759371da74f8a69ffbb9bc75b0c58bc`
+- Tarball: https://github.com/jplein/lighthouse.nvim/archive/d3dc28fd0759371da74f8a69ffbb9bc75b0c58bc.tar.gz
+- sha256: `8b36038b200ba7647122fdc58805865e665c0aeb0778ba0ed2e55697514bdfed`
+- Archive root dir: `lighthouse.nvim-d3dc28fd0759371da74f8a69ffbb9bc75b0c58bc` (the upstream repo name includes `.nvim`)
 
 Of the two optional Wolf app-theme highlight groups that core tracks through the `wolf_theme` notification ([`wolf_setup_theme_tracking`](../../specs/init-lua-contract.md#wolf_setup_theme_trackingchan)), this pin defines `WolfCursor` and leaves `WolfTitlebar` unset, so the titlebar takes its `Normal` background on both front-ends. It sets `g:terminal_color_0` to `g:terminal_color_15` for both backgrounds, which become a terminal pane's 16 ANSI colours. It defines `OrlandoCodeBlock` itself, from its palette's `slightHighlightBG`, so orlando's `default = true` link to `CursorLine` does not apply under it.
 
