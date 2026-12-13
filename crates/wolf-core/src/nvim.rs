@@ -1256,10 +1256,11 @@ impl NvimProcess {
     /// RPC channel's id via `nvim_get_api_info`, then calls the
     /// `_G.wolf_setup_theme_tracking` helper (defined in
     /// `runtime/nvim/init.lua`) over `nvim_exec_lua`, passing the channel id as
-    /// a Lua vararg. The helper registers a `ColorScheme` autocmd (covering
-    /// `:colorscheme` and `:set background=...`) that `rpcnotify`s `wolf_theme`
-    /// with the effective `WolfCursor` / `WolfTitlebar` colors, and emits once
-    /// immediately so the startup colorscheme is reflected without a change.
+    /// a Lua vararg. The helper registers `ColorScheme` and `OptionSet background`
+    /// autocmds (covering `:colorscheme` and `:set background=...`) that `rpcnotify`
+    /// `wolf_theme` with the effective `WolfCursor`, `WolfTitlebar` and `NormalFloat`
+    /// colors, and emits once immediately so the startup colorscheme is reflected
+    /// without a change.
     pub async fn setup_theme_tracking(&self) -> Result<(), NvimError> {
         let info = self
             .nvim

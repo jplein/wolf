@@ -10,10 +10,10 @@
 //!     `pos()`).
 //!   * `WolfCoreHandle::pum() -> FfiPum` (`visible()`, `selected()`, `items()` ->
 //!     `Vec<FfiPumItem>` with `word()` / `kind()` / `menu()` / `info()`).
-//!   * `WolfCoreHandle::toast() -> FfiToast` (`visible()`, `kind()`, `lines()` ->
+//!   * `WolfCoreHandle::toast() -> FfiToast` (`visible()`, `kind()`, `bg()`, `lines()` ->
 //!     `Vec<FfiToastLine>` -> `chunks()` -> `Vec<FfiToastChunk>` with `text()` and
-//!     the color accessors `fg()` / `bg()` / `special()`, RESOLVED in Rust against
-//!     the highlight table like `FfiCell`).
+//!     the color accessors `fg()` / `bg()` / `special()`, RESOLVED in Rust over
+//!     `NormalFloat`'s colours, then `Normal`'s).
 //!
 //! The `//crates/wolf-ffi:cmdline_ui` `rust_test` target runs this file under Bazel.
 

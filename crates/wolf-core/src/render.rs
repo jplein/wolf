@@ -174,10 +174,20 @@ impl HighlightTable {
     /// `hl_id == 0` is the default highlight and resolves to the defaults.
     #[must_use]
     pub fn resolve(&self, hl_id: u64) -> ResolvedStyle {
+        self.resolve_over(hl_id, ThemeGroup::default())
+    }
+
+    /// Resolves `hl_id` as [`resolve`](Self::resolve) does, over `base`: a colour the
+    /// highlight leaves unset takes `base`'s where `base` sets it, else the default, as text
+    /// in a floating window takes `NormalFloat`'s.
+    ///
+    /// `hl_id == 0` resolves to `base` over the defaults.
+    #[must_use]
+    pub fn resolve_over(&self, hl_id: u64, base: ThemeGroup) -> ResolvedStyle {
         let attr = self.attrs.get(&hl_id).copied().unwrap_or_default();
 
-        let mut fg = attr.fg.or(self.defaults.fg);
-        let mut bg = attr.bg.or(self.defaults.bg);
+        let mut fg = attr.fg.or(base.fg).or(self.defaults.fg);
+        let mut bg = attr.bg.or(base.bg).or(self.defaults.bg);
         let special = attr.special.or(self.defaults.special);
 
         if attr.reverse {
@@ -489,12 +499,12 @@ pub struct WinInfo {
     pub hidden: bool,
 }
 
-/// The effective colors of one app-level theme highlight group (`WolfCursor` /
-/// `WolfTitlebar`), as reported by the `wolf_theme` notification.
+/// The effective colors of one highlight group the `wolf_theme` notification reports
+/// (`WolfCursor`, `WolfTitlebar` or `NormalFloat`).
 ///
 /// Both channels are `Option` because a colorscheme may leave either unset (or
-/// define no group at all / clear it), in which case the front-end falls back to
-/// its default behavior. The all-`None` default means "group absent".
+/// define no group at all / clear it); [`ThemeColors`] says what each group's unset
+/// channel falls back to. The all-`None` default means "group absent".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThemeGroup {
     /// Foreground color, if the group sets one.
@@ -503,10 +513,11 @@ pub struct ThemeGroup {
     pub bg: Option<Rgb>,
 }
 
-/// The app-level theme colors driven by the optional `WolfCursor` /
-/// `WolfTitlebar` highlight groups (see [`crate::redraw`]'s `wolf_theme`
-/// handling). All-`None` by default; front-ends fall back to their existing
-/// behavior for any unset channel.
+/// The theme colors core learns outside the grid: the optional `WolfCursor` /
+/// `WolfTitlebar` highlight groups and the standard `NormalFloat` (see
+/// [`crate::redraw`]'s `wolf_theme` handling). All-`None` by default; a front-end
+/// falls back to its existing behavior for an unset Wolf group's channel, and to
+/// `Normal`'s for an unset `NormalFloat` channel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThemeColors {
     /// `WolfCursor`: bg drives the app cursor fill, fg the glyph color.
@@ -515,6 +526,9 @@ pub struct ThemeColors {
     /// ahead of `Normal`'s, and on `wolf-gnome` the tab bar's too; fg is carried and
     /// applied by no front-end.
     pub titlebar: ThemeGroup,
+    /// `NormalFloat`, read through its links: the message toast's colours, as Neovim draws
+    /// a message window, a float, in them; see [`Snapshot::toast_style`].
+    pub normal_float: ThemeGroup,
 }
 
 /// Where a preview pane's source Markdown lives, learned from the `wolf_windows`
@@ -858,10 +872,10 @@ pub struct Snapshot {
     /// navigation-history fold (see [`crate::nav_history::derive_target`]).
     /// Defaults to empty.
     pub win_buffers: HashMap<i64, WinBuffer>,
-    /// The app-level theme colors from the optional `WolfCursor` /
-    /// `WolfTitlebar` highlight groups. Updated out-of-band from the redraw
-    /// stream via the `wolf_theme` notification (a `ColorScheme` autocmd plus
-    /// an emit-once installed by `runtime/nvim/init.lua`; see
+    /// The theme colors from the optional `WolfCursor` / `WolfTitlebar`
+    /// highlight groups and from `NormalFloat`. Updated out-of-band from the redraw
+    /// stream via the `wolf_theme` notification (`ColorScheme` and `OptionSet`
+    /// autocmds plus an emit-once installed by `runtime/nvim/init.lua`; see
     /// [`crate::redraw`]); all-`None` by default and whenever a group is
     /// absent or cleared.
     pub theme: ThemeColors,
@@ -1169,6 +1183,16 @@ impl Snapshot {
         self.toast.messages.clear();
         self.toast.visible = false;
         true
+    }
+
+    /// The style the message toast draws highlight `attr_id` in: resolved over
+    /// [`ThemeColors::normal_float`], so a colour the highlight leaves unset is
+    /// `NormalFloat`'s, else `Normal`'s. `attr_id == 0` gives the toast's own background
+    /// and foreground.
+    #[must_use]
+    pub fn toast_style(&self, attr_id: u64) -> ResolvedStyle {
+        self.highlights
+            .resolve_over(attr_id, self.theme.normal_float)
     }
 
     /// Returns the grid id bound to window handle `win`, if any window maps to it.

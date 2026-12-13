@@ -33,9 +33,10 @@ use crate::terminal::{
 
 /// The protocol version this build speaks, which a hello carries.
 ///
-/// A new [`Command`] variant raises it: `commands` carries each command by its variant name, and
-/// a client ends its connection at a message it cannot decode.
-pub const PROTOCOL_VERSION: u32 = 9;
+/// A change to what a message carries raises it, such as a new [`Command`] variant, which
+/// `commands` carries by its variant name, or a field added to the snapshot `attach` carries: a
+/// client ends its connection at a message it cannot decode.
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

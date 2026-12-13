@@ -1860,10 +1860,10 @@ impl WolfCoreHandle {
     /// The message toast (`ext_messages`) as an opaque [`FfiToast`].
     ///
     /// Projects [`Snapshot::toast`](wolf_core::Snapshot::toast), RESOLVING each
-    /// chunk's colors in Rust against the SAME highlight table the frame uses
-    /// (like [`FfiCell`](crate::FfiCell)) — message color is load-bearing and must never be
-    /// re-resolved in Swift. An empty toast — or a shut-down core — yields the
-    /// hidden default.
+    /// chunk's colors and the toast's background in Rust through
+    /// [`Snapshot::toast_style`](wolf_core::Snapshot::toast_style), over `NormalFloat`'s
+    /// colours — message color is load-bearing and must never be re-resolved in Swift. An
+    /// empty toast — or a shut-down core — yields the hidden default.
     #[must_use]
     pub fn toast(&self) -> FfiToast {
         guarded(Some(self), FfiToast::empty(), || {
@@ -1871,8 +1871,7 @@ impl WolfCoreHandle {
             let Some(core) = borrow.as_ref() else {
                 return FfiToast::empty();
             };
-            let snapshot = core.read_snapshot();
-            FfiToast::from_toast(&snapshot.toast, &snapshot.highlights)
+            FfiToast::from_snapshot(&core.read_snapshot())
         })
     }
 

@@ -6,7 +6,7 @@ import WolfFFI
 import WolfKeyMap
 
 /// One painted toast chunk: its text plus the foreground color already resolved
-/// in Rust against the highlight table.
+/// in Rust over `NormalFloat`'s colors.
 private struct ToastRenderChunk {
   let text: String
   let fg: CGColor
@@ -84,14 +84,15 @@ final class ToastView: NSView {
     return maxWidth + 2 * Self.horizontalPadding
   }
 
-  /// Projects the latest `FfiToast` into the view: stores each line's chunks
-  /// with their Rust-resolved foreground colors, toggles visibility on
-  /// `visible()`, resets the scroll offset when the content changes, and
-  /// requests a repaint. Returns whether the toast is visible.
+  /// Projects the latest `FfiToast` into the view: stores its Rust-resolved
+  /// background, `NormalFloat`'s else `Normal`'s, and each line's chunks with their
+  /// Rust-resolved foreground colors, toggles visibility on `visible()`, resets the
+  /// scroll offset when the content changes, and requests a repaint. Returns whether
+  /// the toast is visible.
   @discardableResult
-  func update(_ toast: FfiToast, defaultBg: CGColor) -> Bool {
+  func update(_ toast: FfiToast) -> Bool {
     let visible = toast.visible()
-    bgColor = defaultBg
+    bgColor = WolfColor.cgColor(toast.bg(), fallback: WolfColor.fallbackBg)
 
     var newLines: [[ToastRenderChunk]] = []
     let ffiLines = toast.lines()

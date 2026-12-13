@@ -646,8 +646,8 @@ mod ffi {
         // The completion popup (`ext_popupmenu`) as an opaque `FfiPum`
         // (visible / selected / anchor + items). Hidden when the core is gone.
         fn pum(&self) -> FfiPum;
-        // The message toast (`ext_messages`); chunk colors are resolved in Rust against the frame's
-        // highlight table. Hidden when the core is gone.
+        // The message toast (`ext_messages`); its colors are resolved in Rust over `NormalFloat`'s.
+        // Hidden when the core is gone.
         fn toast(&self) -> FfiToast;
         // Starts a session in `win` (0 = current) per `mod terminal_target`; "" runs the user's
         // shell, else `/bin/sh -c command`. Blocks briefly; 0 on failure or a gone core.
@@ -1580,6 +1580,8 @@ mod ffi {
         // Every message's lines flattened in order. `FfiToastLine` is opaque so a
         // `Vec` is supported.
         fn lines(&self) -> Vec<FfiToastLine>;
+        // The toast's background, `NormalFloat`'s else `Normal`'s; unset while neither is known.
+        fn bg(&self) -> FfiColor;
     }
 
     extern "Rust" {
@@ -1595,9 +1597,9 @@ mod ffi {
 
         // The chunk's text.
         fn text(&self) -> String;
-        // The foreground color, RESOLVED in Rust against the highlight table.
+        // The foreground color, RESOLVED in Rust over `NormalFloat`'s.
         fn fg(&self) -> FfiColor;
-        // The background color, RESOLVED in Rust against the highlight table.
+        // The background color, RESOLVED in Rust over `NormalFloat`'s.
         fn bg(&self) -> FfiColor;
         // The special (underline) color, RESOLVED in Rust.
         fn special(&self) -> FfiColor;
@@ -3976,13 +3978,15 @@ pub struct FfiPumItem {
 
 /// The message toast (`ext_messages`), opaque to Swift.
 ///
-/// A projection of [`wolf_core::Toast`]. Each chunk's colors are RESOLVED in
-/// Rust against the highlight table at pack time (message color is load-bearing
-/// and must never be re-resolved in Swift).
+/// A projection of [`wolf_core::Toast`]. Each chunk's colors and the toast's
+/// background are RESOLVED in Rust at pack time, through
+/// [`wolf_core::Snapshot::toast_style`] (message color is load-bearing and must never
+/// be re-resolved in Swift).
 pub struct FfiToast {
     visible: bool,
     kind: String,
     lines: Vec<FfiToastLine>,
+    bg: Option<Rgb>,
 }
 
 /// One toast line (opaque to Swift, so a `Vec<FfiToastLine>` is supported —
@@ -3993,9 +3997,9 @@ pub struct FfiToastLine {
 }
 
 /// One styled toast chunk (opaque to Swift, so a `Vec<FfiToastChunk>` is
-/// supported). Its colors are RESOLVED in Rust against the highlight table (like
-/// [`FfiCell`]); Swift reads them via [`fg`](Self::fg) / [`bg`](Self::bg) /
-/// [`special`](Self::special).
+/// supported). Its colors are RESOLVED in Rust through
+/// [`wolf_core::Snapshot::toast_style`], over `NormalFloat`'s; Swift reads them via
+/// [`fg`](Self::fg) / [`bg`](Self::bg) / [`special`](Self::special).
 #[derive(Clone)]
 pub struct FfiToastChunk {
     text: String,

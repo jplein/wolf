@@ -5811,6 +5811,10 @@ extension FfiToastRef {
     public func lines() -> RustVec<FfiToastLine> {
         RustVec(ptr: __swift_bridge__$FfiToast$lines(ptr))
     }
+
+    public func bg() -> FfiColor {
+        __swift_bridge__$FfiToast$bg(ptr).intoSwiftRepr()
+    }
 }
 extension FfiToast: Vectorizable {
     public static func vecOfSelfNew() -> UnsafeMutableRawPointer {

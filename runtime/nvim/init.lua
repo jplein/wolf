@@ -656,7 +656,15 @@ function _G.wolf_setup_theme_tracking(chan)
 	local function emit()
 		local cursor = group("WolfCursor")
 		local titlebar = group("WolfTitlebar")
-		local payload = { cursor.fg or -1, cursor.bg or -1, titlebar.fg or -1, titlebar.bg or -1 }
+		local float = group("NormalFloat")
+		local payload = {
+			cursor.fg or -1,
+			cursor.bg or -1,
+			titlebar.fg or -1,
+			titlebar.bg or -1,
+			float.fg or -1,
+			float.bg or -1,
+		}
 		for n = 0, 15 do
 			payload[#payload + 1] = terminal_color(n)
 		end
@@ -667,6 +675,12 @@ function _G.wolf_setup_theme_tracking(chan)
 	vim.api.nvim_create_autocmd("ColorScheme", {
 		group = group_id,
 		pattern = "*",
+		callback = emit,
+	})
+	-- A background flip under Neovim's built-in colorscheme fires no ColorScheme, only this.
+	vim.api.nvim_create_autocmd("OptionSet", {
+		group = group_id,
+		pattern = "background",
 		callback = emit,
 	})
 	-- Initial emit so the startup colorscheme is reflected without a change.

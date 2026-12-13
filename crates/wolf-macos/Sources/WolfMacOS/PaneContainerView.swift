@@ -784,7 +784,7 @@ final class PaneContainerView: NSView {
 
   /// Refreshes the three bottom overlays from the live snapshot and lays them
   /// out (overlay when active). Reads `handle.cmdline()` / `handle.pum()` /
-  /// `handle.toast()` (the toast's chunk colors are already resolved in Rust),
+  /// `handle.toast()` (the toast's colors are already resolved in Rust),
   /// updates each subview, then positions the visible ones along the bottom of
   /// the editor area: the command line spans the bottom row, the completion popup
   /// sits directly above it anchored at the cmdline byte column, and the toast is
@@ -797,7 +797,7 @@ final class PaneContainerView: NSView {
     let pum = handle.pum()
     let cmdlineActive = cmdlineView.update(cmdline, defaultFg: defaultFg, defaultBg: defaultBg)
     let pumVisible = completionPopupView.update(pum)
-    let toastVisible = toastView.update(handle.toast(), defaultBg: defaultBg)
+    let toastVisible = toastView.update(handle.toast())
 
     guard bounds.width > 0, bounds.height > 0 else { return }
 

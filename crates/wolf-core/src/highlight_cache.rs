@@ -15,9 +15,9 @@ use crate::render::DefaultColors;
 ///
 /// An answer holds for one highlight state, so [`invalidate`](Self::invalidate) drops every answer
 /// at a `wolf_theme` notification, and [`set_default_colours`](Self::set_default_colours) when the
-/// editor's default colours change: Neovim's own colorscheme recolours on a background flip with
-/// no `ColorScheme` event. A render keeps only its own blocks' answers, so the cache never holds
-/// more than one document. Its lock is a leaf, never held across an `.await`.
+/// editor's default colours change, as a plain `:hi Normal` changes them with no `wolf_theme`. A
+/// render keeps only its own blocks' answers, so the cache never holds more than one document.
+/// Its lock is a leaf, never held across an `.await`.
 #[derive(Clone, Default)]
 pub(crate) struct HighlightCache {
     state: Arc<Mutex<CacheState>>,

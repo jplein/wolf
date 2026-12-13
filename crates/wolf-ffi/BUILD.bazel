@@ -265,6 +265,18 @@ rust_test(
     ],
 )
 
+# Headless (no nvim). wolf-core is a direct dep so the test can build a Snapshot's toast.
+rust_test(
+    name = "toast_pack",
+    srcs = ["tests/toast_pack.rs"],
+    crate_root = "tests/toast_pack.rs",
+    edition = "2021",
+    deps = [
+        ":wolf_ffi",
+        "//crates/wolf-core:wolf_core",
+    ],
+)
+
 rust_test(
     name = "config",
     srcs = ["tests/config.rs"],

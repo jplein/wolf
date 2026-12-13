@@ -1105,6 +1105,7 @@ void* __swift_bridge__$FfiPumItem$info(void* self);
 bool __swift_bridge__$FfiToast$visible(void* self);
 void* __swift_bridge__$FfiToast$kind(void* self);
 void* __swift_bridge__$FfiToast$lines(void* self);
+struct __swift_bridge__$FfiColor __swift_bridge__$FfiToast$bg(void* self);
 void* __swift_bridge__$FfiToastLine$chunks(void* self);
 void* __swift_bridge__$FfiToastChunk$text(void* self);
 struct __swift_bridge__$FfiColor __swift_bridge__$FfiToastChunk$fg(void* self);

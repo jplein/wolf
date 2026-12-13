@@ -288,9 +288,9 @@ impl PaneInner {
         )
     }
 
-    /// Paints the message toast: an opaque band in the editor's own background with a
-    /// low-contrast edge, carrying the visible slice of the message lines with each
-    /// chunk in its own highlight.
+    /// Paints the message toast: an opaque band in `NormalFloat`'s background, else the
+    /// editor's, with a low-contrast edge, carrying the visible slice of the message lines
+    /// with each chunk in its own highlight over `NormalFloat` ([`Snapshot::toast_style`]).
     pub(super) fn draw_toast(&self, cr: &cairo::Context, width: f64, height: f64) {
         let core_ref = self.core.borrow();
         let Some(core) = core_ref.as_ref() else {
@@ -298,7 +298,7 @@ impl PaneInner {
         };
         let snap = core.read_snapshot();
         let metrics = &self.metrics;
-        let base = snap.highlights.resolve(0);
+        let base = snap.toast_style(0);
         let fg = base.fg.unwrap_or(FALLBACK_FG);
         let bg = base.bg.unwrap_or(FALLBACK_BG);
         fill_surface(cr, width, height, fg, bg);
@@ -309,7 +309,7 @@ impl PaneInner {
             let y = (i as f64).mul_add(metrics.cell_h, pad);
             let mut x = pad;
             for chunk in line {
-                let style = snap.highlights.resolve(chunk.attr_id);
+                let style = snap.toast_style(chunk.attr_id);
                 let chunk_fg = style.fg.unwrap_or(fg);
                 let cells = draw_cells(cr, metrics, x, y, &chunk.text, chunk_fg, &style);
                 x += cells as f64 * metrics.cell_w;
@@ -421,7 +421,7 @@ impl PaneInner {
     }
 }
 
-/// Fills an overlay surface: the editor's own background, then a one-pixel edge.
+/// Fills an overlay surface: its background `bg`, then a one-pixel edge.
 ///
 /// The background is a per-frame snapshot value, which is the reason both surfaces
 /// are painted rather than being widgets — a theme-owned widget background cannot be

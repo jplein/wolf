@@ -56,9 +56,9 @@ The one-shot startup emit carries a distinguishing second argument `true`; `DirC
 
 #### `wolf_setup_theme_tracking(chan)`
 
-Notifies **`wolf_theme`** with twenty flat integers, never a table, on `ColorScheme`: `cursor_fg`, `cursor_bg`, `titlebar_fg` and `titlebar_bg`, read from the optional `WolfCursor` and `WolfTitlebar` highlight groups, then `g:terminal_color_0` to `g:terminal_color_15`, each through `nvim_get_color_by_name`. That event also covers `:set background=…`, which re-sources the active scheme. Each value is a packed `0xRRGGBB` color or `-1` for an unset channel.
+Notifies **`wolf_theme`** with flat integers, never a table, on `ColorScheme` and on `OptionSet` for `background`: `cursor_fg`, `cursor_bg`, `titlebar_fg`, `titlebar_bg`, `float_fg` and `float_bg`, read from the optional `WolfCursor` and `WolfTitlebar` highlight groups and from `NormalFloat`, then `g:terminal_color_0` to `g:terminal_color_15`, each through `nvim_get_color_by_name`. A `:set background=…` re-sources a named colorscheme, which fires both events, while Neovim's built-in colorscheme recolors its groups and fires only `OptionSet`. Each value is a packed `0xRRGGBB` color or `-1` for an unset channel.
 
-Groups are read with `link = false`, so a linked group resolves to its target. Neither group is painted on the grid, so this notification is core's only way to learn them: `WolfCursor` colors the app cursor, `WolfTitlebar` the titlebar background on both front-ends, ahead of `Normal`'s.
+Groups are read with `link = false`, so a linked group resolves to its target. Neither Wolf group is painted on the grid, so this notification is core's only way to learn them: `WolfCursor` colors the app cursor, `WolfTitlebar` the titlebar background on both front-ends, ahead of `Normal`'s. `NormalFloat` colors the message toast, each unset channel falling back to `Normal`'s ([Theming](architecture.md#theming)).
 
 #### `wolf_setup_commands(chan, commands)`
 

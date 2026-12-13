@@ -63,13 +63,13 @@ const END_SESSION_EVENT: &str = "wolf_end_session";
 const CWD_EVENT: &str = "wolf_cwd";
 
 /// Name of the out-of-band notification carrying the effective colors of the
-/// optional `WolfCursor` / `WolfTitlebar` app-theme highlight groups, emitted by
-/// the `WolfTheme` `ColorScheme` autocmd in `runtime/nvim/init.lua` (and once
-/// immediately at setup). The payload is twenty flat integers
-/// (`cursor_fg, cursor_bg, titlebar_fg, titlebar_bg`, then `g:terminal_color_0` to `_15`),
-/// each a packed `0xRRGGBB` color or `-1` for an unset channel. It lands in
-/// [`Snapshot::theme`](crate::render::Snapshot::theme); the cursor background and the sixteen
-/// terminal colours also go to the terminal sessions.
+/// optional `WolfCursor` / `WolfTitlebar` app-theme highlight groups and of `NormalFloat`,
+/// emitted by the `WolfTheme` `ColorScheme` and `OptionSet background` autocmds in
+/// `runtime/nvim/init.lua` (and once immediately at setup). The payload is flat integers
+/// (`cursor_fg, cursor_bg, titlebar_fg, titlebar_bg, float_fg, float_bg`, then
+/// `g:terminal_color_0` to `_15`), each a packed `0xRRGGBB` color or `-1` for an unset
+/// channel. It lands in [`Snapshot::theme`](crate::render::Snapshot::theme); the cursor
+/// background and the sixteen terminal colours also go to the terminal sessions.
 const THEME_EVENT: &str = "wolf_theme";
 
 /// Name of the out-of-band notification carrying a `[source_bufnr, changedtick]`
@@ -259,9 +259,9 @@ pub enum Event {
     TabCwd(Option<PathBuf>),
     /// `wolf_open_files`: the open-file mirror, every name its real path.
     OpenFiles(TabFiles),
-    /// `wolf_theme`: the app-theme groups, and the sixteen terminal colours.
+    /// `wolf_theme`: the theme groups, and the sixteen terminal colours.
     Theme {
-        /// The `WolfCursor` / `WolfTitlebar` colours.
+        /// The `WolfCursor`, `WolfTitlebar` and `NormalFloat` colours.
         theme: ThemeColors,
         /// `g:terminal_color_0` to `_15`, each `None` when unset.
         ansi: [Option<Rgb>; 16],
@@ -760,8 +760,12 @@ fn theme(args: &[Value]) -> Event {
                 fg: channel(args.get(2)),
                 bg: channel(args.get(3)),
             },
+            normal_float: ThemeGroup {
+                fg: channel(args.get(4)),
+                bg: channel(args.get(5)),
+            },
         },
-        ansi: std::array::from_fn(|i| channel(args.get(4 + i))),
+        ansi: std::array::from_fn(|i| channel(args.get(6 + i))),
     }
 }
 

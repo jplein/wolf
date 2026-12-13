@@ -2,7 +2,7 @@
 //! [`FfiToastChunk`]s.
 
 use crate::{guarded, pack_flags, FfiColor, FfiToast, FfiToastChunk, FfiToastLine};
-use wolf_core::{HighlightTable, Toast};
+use wolf_core::Snapshot;
 
 impl FfiToast {
     /// Whether the toast is currently showing.
@@ -23,27 +23,39 @@ impl FfiToast {
         guarded(None, Vec::new(), || self.lines.clone())
     }
 
+    /// The toast's background: `NormalFloat`'s, else `Normal`'s, as
+    /// [`Snapshot::toast_style`] resolves it; unset while neither is known.
+    #[must_use]
+    pub fn bg(&self) -> FfiColor {
+        guarded(None, FfiColor::unset(), || FfiColor::from_opt(self.bg))
+    }
+
     /// The hidden default, used when the toast is empty or the core is gone.
     pub(crate) fn empty() -> Self {
         Self {
             visible: false,
             kind: String::new(),
             lines: Vec::new(),
+            bg: None,
         }
     }
 
-    /// Projects a [`wolf_core::Toast`] into the opaque bridge type, resolving
-    /// each chunk's colors against `highlights` (the SAME table the frame uses).
-    pub(crate) fn from_toast(toast: &Toast, highlights: &HighlightTable) -> Self {
-        let lines = toast
+    /// Projects `snapshot`'s toast into the opaque bridge type, resolving each chunk's
+    /// colors and the toast's background through [`Snapshot::toast_style`]. Public so the
+    /// headless `tests/toast_pack.rs` can drive it.
+    #[must_use]
+    pub fn from_snapshot(snapshot: &Snapshot) -> Self {
+        let lines = snapshot
+            .toast
             .lines()
             .iter()
-            .map(|line| FfiToastLine::from_line(line, highlights))
+            .map(|line| FfiToastLine::from_line(line, snapshot))
             .collect();
         Self {
-            visible: toast.visible,
-            kind: toast.kind(),
+            visible: snapshot.toast.visible,
+            kind: snapshot.toast.kind(),
             lines,
+            bg: snapshot.toast_style(0).bg,
         }
     }
 }
@@ -56,12 +68,12 @@ impl FfiToastLine {
     }
 
     /// Builds a line from a slice of [`wolf_core::ToastChunk`]s, resolving each
-    /// chunk's colors against `highlights`.
-    fn from_line(line: &[wolf_core::ToastChunk], highlights: &HighlightTable) -> Self {
+    /// chunk's colors through `snapshot`'s [`Snapshot::toast_style`].
+    fn from_line(line: &[wolf_core::ToastChunk], snapshot: &Snapshot) -> Self {
         Self {
             chunks: line
                 .iter()
-                .map(|c| FfiToastChunk::from_chunk(c, highlights))
+                .map(|c| FfiToastChunk::from_chunk(c, snapshot))
                 .collect(),
         }
     }
@@ -99,9 +111,9 @@ impl FfiToastChunk {
     }
 
     /// Projects a [`wolf_core::ToastChunk`] into the opaque bridge type,
-    /// resolving its `attr_id` against `highlights` (like a cell).
-    fn from_chunk(chunk: &wolf_core::ToastChunk, highlights: &HighlightTable) -> Self {
-        let style = highlights.resolve(chunk.attr_id);
+    /// resolving its `attr_id` through `snapshot`'s [`Snapshot::toast_style`].
+    fn from_chunk(chunk: &wolf_core::ToastChunk, snapshot: &Snapshot) -> Self {
+        let style = snapshot.toast_style(chunk.attr_id);
         Self {
             text: chunk.text.clone(),
             fg: style.fg,

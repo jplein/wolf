@@ -156,7 +156,7 @@ The remaining facets arrive out-of-band from [`wolf_*` notifications](init-lua-c
 - `markdown_ticks: HashMap<i64, u64>` — a `changedtick` per source buffer number.
 - `preview_bodies: HashMap<i64, PreviewBody>` — the body core last rendered per previewed source buffer number. Core's own renderer writes it, not a notification, and each publish advances `generation` and fires the wake like a facet.
 - `tab_cwd: Option<PathBuf>`, `open_files: Option<TabFiles>` — the tab's working directory and its open files, each `None` until Neovim first reports it.
-- `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors (see "Theming"); every channel is `Option`.
+- `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors and `NormalFloat`'s (see "Theming"); every channel is `Option`.
 
 Each of these facets is replaced wholesale on its notification, `markdown_ticks` alone upserting, so a closed window vanishes rather than going stale.
 
@@ -275,9 +275,11 @@ Theming goes through Neovim's highlight groups rather than through a parallel st
 
 **Front-end to Neovim, a present limitation.** Neither front-end reads live OS colours, such as `NSColor` or the accent colour, into Neovim's highlight groups. What crosses from the OS into Neovim is only the resolved appearance, as `background` ("OS appearance to Neovim" below).
 
-**Neovim to app chrome.** A colorscheme drives two app-level colors through the optional highlight groups `WolfCursor` (background is the cursor fill, foreground the glyph color) and `WolfTitlebar` (background is the titlebar). These are never painted on the grid, so the redraw stream never carries them. Core installs a `ColorScheme` autocmd that notifies [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) with the groups' effective colors, folded into the snapshot's theme field. An unset `WolfCursor` falls back to the reverse-video logic, and the vendored Lighthouse colorscheme defines it.
+**Neovim to app chrome.** A colorscheme drives two app-level colors through the optional highlight groups `WolfCursor` (background is the cursor fill, foreground the glyph color) and `WolfTitlebar` (background is the titlebar). These are never painted on the grid, so the redraw stream never carries them. Core installs autocmds that notify [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) with the groups' effective colors and `NormalFloat`'s at each `:colorscheme` and `background` change, folded into the snapshot's theme field. An unset `WolfCursor` falls back to the reverse-video logic, and the vendored Lighthouse colorscheme defines it.
 
 On both front-ends the titlebar background is `WolfTitlebar`'s background when set, and otherwise the `Normal` background the grid fills with, so the two match; only before the first frame, when neither is known, does it keep the toolkit's own colour. It follows a live `:colorscheme` or `:set background`, and is the same whether or not the window is focused.
+
+The message toast takes `NormalFloat`'s colors, as Neovim draws a message window, a float, in them. Its background is `NormalFloat`'s, and a chunk whose highlight sets no foreground is drawn in `NormalFloat`'s foreground, while one that sets its own, such as an error's `ErrorMsg` under Neovim's built-in colorscheme, keeps it. A channel `NormalFloat` leaves unset, as when a colorscheme clears the group, is `Normal`'s, and a linked `NormalFloat` takes its target's colors. The toast follows a live `:colorscheme` or `:set background` as the titlebar does.
 
 The title text takes no colour from the colorscheme. It is drawn in the toolkit's title colours, focused or not, for the app's resolved appearance ("OS appearance to Neovim" below), not the OS's.
 

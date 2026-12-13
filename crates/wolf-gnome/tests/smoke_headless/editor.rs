@@ -3,6 +3,7 @@
 //! and the save chord and dialog.
 
 use super::config::APPEARANCE_FORCED_DARK;
+use super::ink::channel_distance;
 use super::preview::colour_extent;
 use super::preview_render::{
     pickover_fill_reference_band, rgb_within, PICKOVER_MIN_SELECTED_ROW_H_PX,
@@ -3105,17 +3106,118 @@ fn multi_line_message_shows_more_than_its_last_line_under_cage() {
     );
 }
 
-/// The message toast's width in the capture, in pixels, from its left edge stroke to
-/// its right one.
+/// The message toast's box in a capture, read along a column inside its left padding.
 ///
 /// The toast is the tab overlay's bottom-left child, so its left edge is the pane
 /// area's, [`OVERLAY_ORIGIN_X_EXPECTED`], and its bottom edge sits on the command-line
-/// strip. Both it and the strip fill with Neovim's default background, the strip is
-/// blank once the `:echo` has run, and `pane_view::cmdline::fill_surface` strokes the toast's
-/// edges in a blend of foreground and background. So a column inside the toast's left
-/// padding reads background from the capture's bottom row up to the bottom edge, and
-/// background again up to the top edge; a row inside its top padding reads background
-/// from there to the right edge.
+/// strip, which is blank once the `:echo` has run. `pane_view::cmdline::fill_surface`
+/// strokes the toast's edges in a blend of its foreground and background, and the toast
+/// and the strip may fill alike or not. So the probe column reads the strip's colour from
+/// the capture's bottom row up to the bottom stroke; the toast's own background is read
+/// [`MSG_TOAST_PROBE_INSET_PX`] above that stroke, inside the bottom padding; and the
+/// column reads that background up to the top stroke. Every comparison inside the box is
+/// against the toast's own background, never the strip's.
+struct ToastBox {
+    /// The toast's left edge stroke, at the pane area's left edge.
+    left: usize,
+    /// The column the box is read along, inside the left padding.
+    probe_x: usize,
+    /// The command-line strip's colour, at the capture's bottom row.
+    strip: Rgb8,
+    /// The toast's own background, inside its bottom padding.
+    inside: Rgb8,
+    /// The row of the top edge stroke.
+    top: usize,
+    /// The row of the bottom edge stroke.
+    bottom: usize,
+}
+
+/// Finds the message toast's top and bottom edges along a column inside its left padding,
+/// as [`ToastBox`] says.
+fn toast_box_from_capture(smoke: &str, capture: &Capture, png: &Path) -> ToastBox {
+    let pad = wolf_gnome::cmdline_ui::SURFACE_PADDING_PX;
+    assert!(
+        f64::from(u32::try_from(MSG_TOAST_PROBE_INSET_PX).expect("a small inset fits a u32")) < pad,
+        "{smoke}: the probe inset of {MSG_TOAST_PROBE_INSET_PX} px is not inside the toast's \
+         {pad} px padding, so the probe column could cross glyph ink and read it as an \
+         edge. Shrink MSG_TOAST_PROBE_INSET_PX below SURFACE_PADDING_PX."
+    );
+    let left = pixel_index(OVERLAY_ORIGIN_X_EXPECTED, "the toast's left edge");
+    let probe_x = left + MSG_TOAST_PROBE_INSET_PX;
+    let last = capture.height - 1;
+    let strip = capture.pixel(probe_x, last);
+
+    let bottom = (0..last)
+        .rev()
+        .find(|&y| capture.pixel(probe_x, y) != strip)
+        .unwrap_or_else(|| {
+            panic!(
+                "{smoke}: column {probe_x} is the strip's colour {strip:?} from the bottom row to \
+                 the top of the capture, so the toast's bottom edge was not found. The toast did \
+                 not show, or its left edge is not at x = {left}. PNG kept at {}.",
+                png.display()
+            )
+        });
+    let inside_row = bottom
+        .checked_sub(MSG_TOAST_PROBE_INSET_PX)
+        .unwrap_or_else(|| {
+            panic!(
+            "{smoke}: the toast's bottom edge was found at row {bottom}, too near the top of the \
+             capture to hold the toast's padding. PNG kept at {}.",
+            png.display()
+        )
+        });
+    let inside = capture.pixel(probe_x, inside_row);
+    let top = (0..inside_row)
+        .rev()
+        .find(|&y| capture.pixel(probe_x, y) != inside)
+        .unwrap_or_else(|| {
+            panic!(
+                "{smoke}: column {probe_x} is the toast's background {inside:?} from row \
+                 {inside_row} to the top of the capture, so the toast's top edge was not found. \
+                 PNG kept at {}.",
+                png.display()
+            )
+        });
+    ToastBox {
+        left,
+        probe_x,
+        strip,
+        inside,
+        top,
+        bottom,
+    }
+}
+
+impl ToastBox {
+    /// The column of the toast's right edge stroke, read along a row inside its top padding,
+    /// after asserting that the left edge stroke is where the box was read from.
+    fn right_stroke(&self, smoke: &str, capture: &Capture, png: &Path) -> usize {
+        let (left, probe_x, inside) = (self.left, self.probe_x, self.inside);
+        let row = self.top + MSG_TOAST_PROBE_INSET_PX;
+        assert_ne!(
+            capture.pixel(left, row),
+            inside,
+            "{smoke}: pixel ({left}, {row}) is the toast's background, not its left edge stroke, \
+             so the toast's left edge is not at OVERLAY_ORIGIN_X_EXPECTED and the width read \
+             along row {row} would start from the wrong column. PNG kept at {}.",
+            png.display()
+        );
+        (probe_x..capture.width)
+            .find(|&x| capture.pixel(x, row) != inside)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{smoke}: row {row} is the toast's background {inside:?} from column \
+                     {probe_x} to the capture's right edge, so the toast's right edge was not \
+                     found. PNG kept at {}.",
+                    png.display()
+                )
+            })
+    }
+}
+
+/// The message toast's width in the capture, in pixels, from its left edge stroke to
+/// its right one, read from its [`ToastBox`].
 ///
 /// Two premises are asserted before the width is read: the box is as tall as three
 /// lines and their padding, and its left edge is where it was modelled. Their messages
@@ -3123,32 +3225,8 @@ fn multi_line_message_shows_more_than_its_last_line_under_cage() {
 fn toast_width_from_capture(smoke: &str, capture: &Capture, png: &Path) -> usize {
     let metrics = cell_metrics_for_smoke();
     let pad = wolf_gnome::cmdline_ui::SURFACE_PADDING_PX;
-    assert!(
-        f64::from(u32::try_from(MSG_TOAST_PROBE_INSET_PX).expect("a small inset fits a u32")) < pad,
-        "{smoke}: the probe inset of {MSG_TOAST_PROBE_INSET_PX} px is not inside the toast's \
-         {pad} px left padding, so the probe column could cross glyph ink and read it as an \
-         edge. Shrink MSG_TOAST_PROBE_INSET_PX below SURFACE_PADDING_PX."
-    );
-    let left = pixel_index(OVERLAY_ORIGIN_X_EXPECTED, "the toast's left edge");
-    let probe_x = left + MSG_TOAST_PROBE_INSET_PX;
-    let bottom = capture.height - 1;
-    let bg = capture.pixel(probe_x, bottom);
-
-    let edge_below = |from: usize, what: &str| {
-        (0..from)
-            .rev()
-            .find(|&y| capture.pixel(probe_x, y) != bg)
-            .unwrap_or_else(|| {
-                panic!(
-                    "{smoke}: column {probe_x} is the background {bg:?} from row {from} to the \
-                     top of the capture, so the toast's {what} edge was not found. The toast did \
-                     not show, or its left edge is not at x = {left}. PNG kept at {}.",
-                    png.display()
-                )
-            })
-    };
-    let y_bottom = edge_below(bottom, "bottom");
-    let y_top = edge_below(y_bottom, "top");
+    let found = toast_box_from_capture(smoke, capture, png);
+    let (y_top, y_bottom, probe_x, left) = (found.top, found.bottom, found.probe_x, found.left);
 
     let toast_h = y_bottom - y_top + 1;
     let want_h = pixel_index(
@@ -3167,25 +3245,153 @@ fn toast_width_from_capture(smoke: &str, capture: &Capture, png: &Path) -> usize
         png.display()
     );
 
-    let row = y_top + MSG_TOAST_PROBE_INSET_PX;
-    assert_ne!(
-        capture.pixel(left, row),
-        bg,
-        "{smoke}: pixel ({left}, {row}) is the toast's background, not its left edge stroke, so \
-         the toast's left edge is not at OVERLAY_ORIGIN_X_EXPECTED and the width read along \
-         row {row} would start from the wrong column. PNG kept at {}.",
-        png.display()
+    found.right_stroke(smoke, capture, png) - left + 1
+}
+
+/// The `NormalFloat` toast scenario: launch, set `NormalFloat` with `:hi` and fire
+/// `ColorScheme`, `:echo` a message, then capture without pressing anything else, as
+/// [`MSG_SCENARIO`] does.
+const NF_SCENARIO: &str = r#"
+set -eu
+
+# SETTLE is the settle between steps; see SCENARIO.
+WAIT_INTERVAL=0.2
+SETTLE=1.0
+
+"$WOLF_BIN" &
+app_pid=$!
+wait_ready "$app_pid" 11 "wolf-gnome NormalFloat toast smoke"
+
+wtype -k o
+wtype -k Escape
+sleep "$SETTLE"
+
+wtype -- ":hi NormalFloat guifg=$NF_FG guibg=$NF_BG"
+wtype -k Return
+wtype -- ":doautocmd ColorScheme"
+wtype -k Return
+wtype -- ":echo \"$NF_MESSAGE\""
+wtype -k Return
+
+sleep "$SETTLE"
+
+grim "$OUT_PNG"
+
+set +e
+kill "$app_pid" 2>/dev/null
+wait "$app_pid" 2>/dev/null
+exit 0
+"#;
+
+/// The foreground [`NF_SCENARIO`] gives `NormalFloat`.
+const NF_FG: Rgb8 = (0xff, 0xcc, 0x00);
+
+/// The background [`NF_SCENARIO`] gives `NormalFloat`, unlike any colour of Neovim's built-in
+/// colorscheme.
+const NF_BG: Rgb8 = (0x33, 0x66, 0x99);
+
+/// The message [`NF_SCENARIO`] echoes. Nothing reads it; it gives the toast ink.
+const NF_MESSAGE: &str = "zzfloattoast";
+
+/// The largest [`channel_distance`] the toast's ink pixel may be from [`NF_FG`].
+///
+/// A pixel a glyph covers fully is painted in the chunk's foreground, so the farthest pixel
+/// from the background is that colour or near it. The built-in colorscheme's `Normal`
+/// foregrounds, `#e0e2ea` in dark and `#14161b` in light, are 234 and 235 from `NF_FG`, so a
+/// toast that draws plain text in `Normal`'s foreground is far outside it.
+const NF_INK_TOLERANCE: u8 = 48;
+
+/// `rgb` as `#rrggbb`, as `:hi` takes it.
+fn nf_hex(rgb: Rgb8) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2)
+}
+
+/// Under a `NormalFloat` set by `:hi`, the message toast fills with `NormalFloat`'s background
+/// and draws a plain `:echo` in its foreground.
+///
+/// It finds the toast's box as [`ToastBox`] says, and reads its ink as the pixel farthest from
+/// [`NF_BG`] inside the text area, the box less [`SURFACE_PADDING_PX`] on each side, as the
+/// symbols smoke reads a cell's foreground. The command-line strip below the toast is the
+/// control band: it keeps `Normal`'s background, which must not be [`NF_BG`].
+///
+/// [`SURFACE_PADDING_PX`]: wolf_gnome::cmdline_ui::SURFACE_PADDING_PX
+#[test]
+fn message_toast_takes_normal_float_colours_under_cage() {
+    const SMOKE: &str = "message_toast_takes_normal_float_colours_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let bin = env!("CARGO_BIN_EXE_wolf-gnome");
+    let cwd = make_temp_cwd();
+    write_relaunch_fixtures(SMOKE, &cwd, &[]);
+
+    let out_png = runtime_dir.join("wolf_gnome_normal_float_toast.png");
+    clear_evidence(&out_png, SMOKE);
+
+    let status = cage_command(NF_SCENARIO, &cwd, &runtime_dir)
+        .env("WOLF_BIN", bin)
+        .env("OUT_PNG", &out_png)
+        .env("NF_FG", nf_hex(NF_FG))
+        .env("NF_BG", nf_hex(NF_BG))
+        .env("NF_MESSAGE", NF_MESSAGE)
+        .status()
+        .expect("failed to spawn `cage` for the NormalFloat toast scenario");
+    assert!(
+        status.success(),
+        "{SMOKE}: cage scenario exited unsuccessfully ({status}). Screenshot expected at {}.",
+        out_png.display()
     );
-    let x_right = (probe_x..capture.width)
-        .find(|&x| capture.pixel(x, row) != bg)
-        .unwrap_or_else(|| {
-            panic!(
-                "{smoke}: row {row} is the background {bg:?} from column {probe_x} to the \
-                 capture's right edge, so the toast's right edge was not found. PNG kept at {}.",
-                png.display()
-            )
-        });
-    x_right - left + 1
+    assert_png_present(SMOKE, &out_png);
+
+    let capture = decode_capture(&out_png, SMOKE, "the NormalFloat toast capture");
+    let found = toast_box_from_capture(SMOKE, &capture, &out_png);
+    let right = found.right_stroke(SMOKE, &capture, &out_png);
+    let pad = pixel_index(
+        wolf_gnome::cmdline_ui::SURFACE_PADDING_PX,
+        "the toast's padding",
+    );
+    let (x0, x1) = (found.left + pad, right.saturating_sub(pad));
+    let (y0, y1) = (found.top + pad, found.bottom.saturating_sub(pad));
+    let ink = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .map(|(x, y)| capture.pixel(x, y))
+        .max_by_key(|&p| channel_distance(p, NF_BG));
+    eprintln!(
+        "{SMOKE} readings: strip {:?}, toast inside {:?}, ink pixel {ink:?} in x {x0}..{x1}, \
+         y {y0}..{y1}; box left {}, right {right}, top {}, bottom {}",
+        found.strip, found.inside, found.left, found.top, found.bottom
+    );
+
+    assert_ne!(
+        found.strip,
+        NF_BG,
+        "{SMOKE}: premise: the command-line strip, the control band, reads NormalFloat's \
+         background {NF_BG:?} too, so the toast's fill cannot be told from it. PNG kept at {}.",
+        out_png.display()
+    );
+    assert_eq!(
+        found.inside,
+        NF_BG,
+        "{SMOKE}: the toast's inside reads {:?}, not NormalFloat's background {NF_BG:?}; the \
+         strip below it reads {:?}. PNG kept at {}.",
+        found.inside,
+        found.strip,
+        out_png.display()
+    );
+    let ink = ink.unwrap_or_else(|| {
+        panic!(
+            "{SMOKE}: the toast's text area x {x0}..{x1}, y {y0}..{y1} holds no pixel, so the box \
+             is narrower or shorter than its padding. PNG kept at {}.",
+            out_png.display()
+        )
+    });
+    let distance = channel_distance(ink, NF_FG);
+    assert!(
+        distance <= NF_INK_TOLERANCE,
+        "{SMOKE}: the toast's ink pixel {ink:?}, the farthest from its background {NF_BG:?}, is \
+         {distance} from NormalFloat's foreground {NF_FG:?}, over the tolerance of \
+         {NF_INK_TOLERANCE}. PNG kept at {}.",
+        out_png.display()
+    );
 }
 
 #[test]
