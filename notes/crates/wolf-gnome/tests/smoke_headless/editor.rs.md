@@ -12,7 +12,7 @@ One `Down` therefore selects `pick2.md`, whose heading `# PICKTWO` OCR must find
 
 `workspace::launch_decision` returns `EmptyState` when the process cwd is the home directory, the desktop-launcher shape, so the smoke sets `HOME` to its cwd and fires the production rule with no test-only variable. `cage_command` sets a default `HOME` of the cwd's parent, under which the app would open a `Folder`, so the override is chained after it.
 
-The `gtk::FileDialog` Open Folder… opens has no portal backend under cage, so the smoke clicks neither button and covers the empty state's presentation only; `session_ui.rs` covers which dialog each button's action opens. It finds the suggested-action pill by its exact accent fill and reads the Open Remote Folder… label in a band below it. It writes no fixture files: the sidebar is hidden, so no filler row could show.
+The smoke clicks neither button, because a click needs a pointer target that no capture gives before the scenario runs, so it covers the empty state's presentation only; `session_ui.rs` covers which dialog each button's action opens. Open Folder…'s `gtk::FileDialog` could not be driven even then, having no portal backend under cage. It finds the suggested-action pill by its exact accent fill and reads the Open Remote Folder… label in a band below it. It writes no fixture files: the sidebar is hidden, so no filler row could show.
 
 ## Palette smoke query order
 
