@@ -128,7 +128,7 @@ The GTK sidebar re-roots from one settle point, on the working directory Neovim 
 | Command registry (`:Wolf*` + Lua faces)         | `feat/commands` (`fb0147c`)                               | [x]   | [x]   |
 | Commands drained and dispatched to the UI       | `feat/commands` (`fb0147c`)                               | [x]   | [x]   |
 | Native application menu bar                     | `feat/commands`                                           | [x]   | [x]   |
-| Empty state ("Open folder…" button)             | `feat/commands` (`2a1eb94`)                               | [x]   | [x]   |
+| Empty state (Open Folder…, Open Remote Folder…) | `feat/commands` (`2a1eb94`)                               | [x]   | [x]   |
 | Working directory in the window title           | `feat/status-bar` (`6fd2427`)                             | [x]   | [x]   |
 | Unified toolbar (sidebar toggle, nav, title)    | `feat/nav-buttons` (`96d2c97`) / `linux-feat/nav-history` | [x]   | [x]   |
 | Native tabs, one Neovim per tab                 | `feat/window-tabs`                                        | [x]   | [x]   |

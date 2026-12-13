@@ -17,7 +17,7 @@ Each file's header comment and its tests' doc comments say what it covers. Toget
 - **State and opening:** the launch restore of a tab and its extras, and the saved views it seeds, Open Folder's read, the viewport capture, and requests from the real `wolf` routed into a live tab.
 - **The sidebar:** its toolbar control, the file tree's rows and a search's decoded rows.
 - **Overlays:** the overlay list's selection kept in view, its keys, Enter on the current list, and the row it selects on open; the file picker's icons, resolved only for the rows the list shows; and the terminal picker's rows, that it opens nothing on a tab with no terminal, and Kill Terminal's hang-up.
-- **Input and toasts:** text inserted with no keystroke, the refusal toast, the toast hiding when the drawer opens, and an empty tab's empty state below its toast.
+- **Input and toasts:** text inserted with no keystroke, the refusal toast, the toast hiding when the drawer opens, and an empty tab's empty state: below its toast, its folder symbol, text and buttons, stacked and centered at one width, each button calling its own callback, and neither button taking focus or Return.
 
 ## What renders under `bazel test`
 

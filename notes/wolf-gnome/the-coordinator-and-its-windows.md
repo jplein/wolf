@@ -46,7 +46,7 @@ Two tabs on one file share the durable swap directory, and that is left alone de
 
 ## Opening a folder
 
-Open Folder lives up here because it spans windows: a tab in any window can be the one it focuses. The dialog, the empty state's button through it, and an Open Recent palette row of this machine's folder all reach `AppShell::open_folder`, which canonicalizes the path and hands it to `Coordinator::open_folder`. That gathers every window's live tabs and asks [`open_folder.rs`](../../crates/wolf-gnome/src/open_folder.rs) for the step.
+Open Folder lives up here because it spans windows: a tab in any window can be the one it focuses. The dialog, the empty state's Open Folder… button through it, and an Open Recent palette row of this machine's folder all reach `AppShell::open_folder`, which canonicalizes the path and hands it to `Coordinator::open_folder`. That gathers every window's live tabs and asks [`open_folder.rs`](../../crates/wolf-gnome/src/open_folder.rs) for the step.
 
 A focus selects the tab §4's rule picks in its `adw::TabView` and raises its window, best-effort as above, and reads no project state. A fill and a new window read the folder's project state, which marks it used; a new window opens through the same `open_window` a restored one does, at the project state's size, else the active window's normal size. Without a project state, a fill of a tab New Tab made shows the sidebar by the value New Tab captured for it, which `WindowHandle::new_tab_sidebar` reads from the invoking tab; a new window's tab takes none and shows it.
 
