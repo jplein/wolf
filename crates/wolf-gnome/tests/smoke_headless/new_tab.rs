@@ -449,9 +449,9 @@ fn new_tab_opens_an_empty_tab_beside_its_folder_tab_under_cage() {
     let page_a = ocr_to_lowercase(&shot_a);
     assert!(
         page_a.contains(EMPTY_STATE_OCR),
-        "{SMOKE}: capture A, the new tab, lacks {EMPTY_STATE_OCR:?}, the word all three of the \
-         empty state's strings share, so the new tab is not in the empty state: New Tab opened a \
-         folder tab. PNG kept at {}. OCR output was:\n{page_a}",
+        "{SMOKE}: capture A, the new tab, lacks {EMPTY_STATE_OCR:?}, the word every string of the \
+         empty state shares, so the new tab is not in the empty state: New Tab opened a folder \
+         tab. PNG kept at {}. OCR output was:\n{page_a}",
         shot_a.display()
     );
     assert!(

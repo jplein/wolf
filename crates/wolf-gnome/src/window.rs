@@ -67,7 +67,7 @@
 //!
 //! When neither the process cwd nor the restored cwd names a usable project,
 //! [`crate::workspace::launch_decision`] puts the window into an EMPTY STATE: the
-//! sidebar is hidden, no `FileSearch` starts, and an "Open Folder…" status page
+//! sidebar is hidden, no `FileSearch` starts, and a "No folder open" status page
 //! covers each tab's editor.
 //!
 //! The shared `wolf-config.yaml`'s `appearance` is resolved against libadwaita's

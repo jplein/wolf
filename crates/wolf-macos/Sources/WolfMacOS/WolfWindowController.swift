@@ -73,7 +73,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// Whether this window has a real folder open. `false` for the empty state (a
   /// fresh first run, a Cmd-N window, or a restored window whose saved cwd was
   /// empty/deleted): the sidebar stays hidden, the file tree is not started, and
-  /// the centered "Open folder…" overlay is shown until a folder opens. Flipped
+  /// the "no folder open" overlay is shown until a folder opens. Flipped
   /// to `true` (once) by `didOpenFolder()`.
   private(set) var hasFolder: Bool
 
@@ -145,7 +145,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   private var showTerminalPickerHost: PickerPanelHost?
   private var killTerminalPickerHost: PickerPanelHost?
   private var renameTerminalPickerHost: PickerPanelHost?
-  /// The centered "Open folder…" overlay, present only while `hasFolder == false`;
+  /// The "no folder open" overlay, present only while `hasFolder == false`;
   /// hidden by `didOpenFolder()` on the empty-state → open-project transition.
   private var emptyState: EmptyStateView?
   private var statePersistence: StatePersistence?
@@ -268,6 +268,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     let emptyState = EmptyStateView()
     paneContainer.addEmptyState(emptyState)
     emptyState.onOpenFolder = { [weak self] in self?.presentOpenFolderDialog() }
+    emptyState.onOpenRemoteFolder = { [weak self] in self?.presentOpenRemoteFolderDialog() }
     emptyState.isHidden = hasFolder
     self.emptyState = emptyState
 
@@ -629,7 +630,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   }
 
   /// Transitions this window from the empty state into an open project on a typed `:cd`:
-  /// reveals the sidebar, hides the "Open folder…" overlay, and lets the file tree start
+  /// reveals the sidebar, hides the "no folder open" overlay, and lets the file tree start
   /// (reroot at the new folder on the next render wake). Open Folder never lands here: it
   /// replaces the empty tab instead. Idempotent.
   private func didOpenFolder() {

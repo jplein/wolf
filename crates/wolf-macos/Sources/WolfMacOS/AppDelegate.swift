@@ -828,8 +828,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
   /// The Cmd-N (⇧⌘N) entry point: opens a new STANDALONE window. Cmd-N ALWAYS
   /// opens the empty state (no folder), regardless of the originating window's
-  /// cwd — nvim launches at home, the sidebar is hidden, and the centered "Open
-  /// folder…" overlay is shown. `originatingCwd` is ignored (kept as a label for
+  /// cwd — nvim launches at home, the sidebar is hidden, and the "no folder open"
+  /// overlay is shown. `originatingCwd` is ignored (kept as a label for
   /// the shared dispatcher call site). The window takes the active window's normal
   /// size and cascades from it (`newWindowPlacement`), and inherits nothing else.
   /// Returns the new window's controller, `nil` when none opened.

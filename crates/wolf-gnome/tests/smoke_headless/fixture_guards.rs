@@ -17,11 +17,11 @@ use wolf_core::MARKDOWN_EXTENSIONS;
 use super::editor::{
     BUFPICK_FILE_CURRENT, BUFPICK_FILE_PRESELECT, BUFPICK_FILE_TARGET, BUFPICK_OCR_ABSENT,
     BUFPICK_OCR_CURRENT, BUFPICK_OCR_PRESENT, BUFPICK_READBACK_NAME, CONFIRM_OCR_OPTIONS,
-    CONFIRM_OCR_QUESTION, EMPTY_STATE_OCR, MSG_OCR_FIRST, MSG_OCR_SECOND, NAVBACK_FILE_FIRST,
-    NAVBACK_FILE_SECOND, NAVBACK_OCR_ABSENT, NAVBACK_OCR_PRESENT, NAVBACK_READBACK_AFTER,
-    NAVBACK_READBACK_BEFORE, NEWBUF_OCR_ABSENT, NEWBUF_OCR_PRESENT, OCR_WORD, PALETTE_FILE,
-    PALETTE_OCR_ABSENT, PALETTE_OCR_PRESENT, PICKER_NAV_OCR_ABSENT, PICKER_NAV_OCR_PRESENT,
-    PICKER_OCR, PUM_OCR_ITEM, PUM_OCR_ITEM2,
+    CONFIRM_OCR_QUESTION, EMPTY_STATE_OCR, EMPTY_STATE_REMOTE_OCR, MSG_OCR_FIRST, MSG_OCR_SECOND,
+    NAVBACK_FILE_FIRST, NAVBACK_FILE_SECOND, NAVBACK_OCR_ABSENT, NAVBACK_OCR_PRESENT,
+    NAVBACK_READBACK_AFTER, NAVBACK_READBACK_BEFORE, NEWBUF_OCR_ABSENT, NEWBUF_OCR_PRESENT,
+    OCR_WORD, PALETTE_FILE, PALETTE_OCR_ABSENT, PALETTE_OCR_PRESENT, PICKER_NAV_OCR_ABSENT,
+    PICKER_NAV_OCR_PRESENT, PICKER_OCR, PUM_OCR_ITEM, PUM_OCR_ITEM2,
 };
 use super::panes::{
     CHORD_CLOSE_OCR_GONE, CHORD_CLOSE_OCR_KEEP, CLOSE_OCR_GONE, CLOSE_OCR_KEEP, FOCUS_OCR_LEFT,
@@ -443,6 +443,11 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
     (
         EMPTY_STATE_OCR,
         "EMPTY_STATE_OCR",
+        "empty_state_shows_open_folder_button_under_cage",
+    ),
+    (
+        EMPTY_STATE_REMOTE_OCR,
+        "EMPTY_STATE_REMOTE_OCR",
         "empty_state_shows_open_folder_button_under_cage",
     ),
     (
@@ -1133,7 +1138,8 @@ pub(crate) fn assert_fixture_registered(smoke: &str, name: &str) {
 /// `hello`, `pickertarget`, `picktwo`/`pickone`, `treenode`,
 /// `paneleft`/`paneright`, `htopfile`/`hbotfile`, `focusone`/`focustwo`/`zzleft`,
 /// `closekeep`/`closegone`, `triaone`/`tribtwo`/`tricthree`, `folder`
-/// ([`EMPTY_STATE_OCR`]), `zzfresh` ([`NEWBUF_OCR_PRESENT`]), `newbufbase`
+/// ([`EMPTY_STATE_OCR`]), `remote` ([`EMPTY_STATE_REMOTE_OCR`]), `zzfresh`
+/// ([`NEWBUF_OCR_PRESENT`]), `newbufbase`
 /// ([`NEWBUF_OCR_ABSENT`]), `quitkeep` ([`QUIT_OCR_KEEP`]), `quitgone`
 /// ([`QUIT_OCR_GONE`]), `chordkeep` ([`CHORD_CLOSE_OCR_KEEP`]) and `chordgone`
 /// ([`CHORD_CLOSE_OCR_GONE`]); `wedgestay` ([`WEDGE_OCR_STAY`]) and `wedgeclick`

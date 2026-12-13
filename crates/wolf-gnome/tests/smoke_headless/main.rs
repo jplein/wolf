@@ -5922,15 +5922,18 @@ fn ocr_to_lowercase(png: &Path) -> String {
 /// Crops `band` out of an already-taken capture, writes the crop to `band_png`, and
 /// returns `tesseract <band_png> stdout --psm 11` lowercased.
 ///
-/// A THIRD reader, used by `terminal_drawer_opens_and_is_not_persisted_under_cage`
-/// and by the project-search smokes,
+/// A THIRD reader, used by `terminal_drawer_opens_and_is_not_persisted_under_cage`,
+/// by the project-search smokes,
 /// `search_panel_streams_results_and_opens_the_match_under_cage` and
-/// `search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage`.
-/// Those two crop for a different reason than the drawer's: their claim is WHICH
-/// half of the window draws a search result, the sidebar or the pane area, and a
-/// whole-page reading cannot say where on the page a word was. Their bands are
-/// `projsearch_sidebar_band` and `projsearch_pane_band`, and their `--psm 11` at
-/// those bands is NOT measured; a misread there is first a question for the crop.
+/// `search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage`,
+/// and by `empty_state_shows_open_folder_button_under_cage`. The search smokes crop
+/// for a different reason than the drawer's: their claim is WHICH half of the window
+/// draws a search result, the sidebar or the pane area, and a whole-page reading
+/// cannot say where on the page a word was. Their bands are `projsearch_sidebar_band`
+/// and `projsearch_pane_band`. The empty-state smoke's claim is of the same kind, that a
+/// button's label lies below the suggested-action pill, and its band is derived from that
+/// pill's box. The `--psm 11` at these bands is NOT measured; a misread there is first a
+/// question for the crop.
 ///
 /// ## Why it crops instead of taking a second `grim`
 ///

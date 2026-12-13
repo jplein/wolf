@@ -124,9 +124,8 @@ const TB_TAB_X_INSET_PX: f64 = 8.0;
 /// Half the width of the empty view's centred column, which the view's two bands stay outside.
 ///
 /// The column is `adw::StatusPage`'s icon, `title-1` "No folder open", description and pill
-/// button. Its widest line, the title, is about 260 px at libadwaita 1.9.3's `title-1` size, and
-/// the page clamps its content to `AdwClamp`'s default 600 px, so the column's ink lies within
-/// 300 px of the centre whatever wraps; the last 20 px clears antialiasing and rounding.
+/// buttons. The page clamps its content to `AdwClamp`'s default 600 px, so the column's ink lies
+/// within 300 px of the centre whatever wraps; the last 20 px clears antialiasing and rounding.
 const TB_EMPTY_CONTENT_HALF_WIDTH_PX: f64 = 320.0;
 
 /// How far below the pane area's top the empty view's rows start, clear of the tab bar's bottom

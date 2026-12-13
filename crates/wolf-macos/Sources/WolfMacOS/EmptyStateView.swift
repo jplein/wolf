@@ -2,22 +2,51 @@
 
 import AppKit
 
-/// A full-bleed overlay on the editor pane with one centered "Open folder…"
-/// button. Fills its superview (the `PaneContainerView`) and toggles via
-/// `isHidden`. Deliberately never first responder, so launch keystrokes reach the
-/// editor grid rather than the button.
+/// A full-bleed overlay on the editor pane, laid out as `wolf-gnome`'s status page: a folder
+/// symbol, "No folder open", a line of description, and the "Open Folder…" and
+/// "Open Remote Folder…" buttons, stacked and centered as one group. Fills its superview (the
+/// `PaneContainerView`) and toggles via `isHidden`. Deliberately never first responder, so launch
+/// keystrokes reach the editor grid rather than a button.
 final class EmptyStateView: NSView {
-  /// The button's title.
-  private static let buttonTitle = "Open folder…"
+  /// The SF Symbol above the title, as `wolf-gnome`'s `folder-symbolic` icon.
+  private static let symbolName = "folder"
 
-  /// Invoked when the "Open folder…" button is clicked. The controller wires
+  /// The symbol's point size.
+  private static let symbolPointSize: CGFloat = 80
+
+  /// The title, as `wolf-gnome`'s status page reads.
+  private static let titleText = "No folder open"
+
+  /// The title's point size.
+  private static let titleFontSize: CGFloat = 26
+
+  /// The line under the title, as `wolf-gnome`'s status page reads.
+  private static let detailText = "Open a folder to start editing."
+
+  /// The description's point size.
+  private static let detailFontSize: CGFloat = 15
+
+  /// The upper button's title, as the File menu's item reads.
+  private static let openFolderTitle = "Open Folder…"
+
+  /// The lower button's title, as the File menu's item reads.
+  private static let openRemoteFolderTitle = "Open Remote Folder…"
+
+  /// The space between the group's rows.
+  private static let rowSpacing: CGFloat = 12
+
+  /// The space below the symbol and above the buttons.
+  private static let sectionSpacing: CGFloat = 24
+
+  /// Invoked when the "Open Folder…" button is clicked. The controller wires
   /// this to `presentOpenFolderDialog()`.
   var onOpenFolder: (() -> Void)?
 
-  private let openButton = NSButton()
+  /// Invoked when the "Open Remote Folder…" button is clicked. The controller wires
+  /// this to `presentOpenRemoteFolderDialog()`.
+  var onOpenRemoteFolder: (() -> Void)?
 
-  /// Builds the overlay (starts hidden; the controller reveals it only for an
-  /// empty-state window).
+  /// Builds the overlay. The controller shows it only while its window has no folder.
   init() {
     super.init(frame: .zero)
     translatesAutoresizingMaskIntoConstraints = false
@@ -26,12 +55,37 @@ final class EmptyStateView: NSView {
     // appearance (re-applied on runtime appearance changes below).
     applyChromeColors()
 
-    openButton.translatesAutoresizingMaskIntoConstraints = false
-    openButton.title = Self.buttonTitle
-    openButton.bezelStyle = .rounded
-    openButton.target = self
-    openButton.action = #selector(handleOpenFolder)
-    addSubview(openButton)
+    let symbol = NSImageView()
+    symbol.image = NSImage(systemSymbolName: Self.symbolName, accessibilityDescription: nil)?
+      .withSymbolConfiguration(
+        NSImage.SymbolConfiguration(pointSize: Self.symbolPointSize, weight: .regular))
+    symbol.contentTintColor = .secondaryLabelColor
+
+    let title = NSTextField(labelWithString: Self.titleText)
+    title.font = .systemFont(ofSize: Self.titleFontSize, weight: .bold)
+
+    let detail = NSTextField(labelWithString: Self.detailText)
+    detail.font = .systemFont(ofSize: Self.detailFontSize)
+    detail.textColor = .secondaryLabelColor
+
+    let openFolder = Self.button(
+      Self.openFolderTitle, target: self, action: #selector(handleOpenFolder))
+    let openRemoteFolder = Self.button(
+      Self.openRemoteFolderTitle, target: self, action: #selector(handleOpenRemoteFolder))
+
+    let group = NSStackView(views: [symbol, title, detail, openFolder, openRemoteFolder])
+    group.orientation = .vertical
+    group.alignment = .centerX
+    group.spacing = Self.rowSpacing
+    group.setCustomSpacing(Self.sectionSpacing, after: symbol)
+    group.setCustomSpacing(Self.sectionSpacing, after: detail)
+    group.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(group)
+    NSLayoutConstraint.activate([
+      group.centerXAnchor.constraint(equalTo: centerXAnchor),
+      group.centerYAnchor.constraint(equalTo: centerYAnchor),
+      openRemoteFolder.widthAnchor.constraint(equalTo: openFolder.widthAnchor),
+    ])
   }
 
   @available(*, unavailable)
@@ -39,8 +93,18 @@ final class EmptyStateView: NSView {
     fatalError("EmptyStateView is not constructed from a nib")
   }
 
-  /// Pins the overlay to fill its superview (the editor content view) and centers
-  /// the button within it.
+  /// A plain rounded button with no key equivalent that refuses first responder, so Return and
+  /// every other key stay with the editor grid.
+  private static func button(_ title: String, target: EmptyStateView, action: Selector) -> NSButton
+  {
+    let button = NSButton(title: title, target: target, action: action)
+    button.bezelStyle = .rounded
+    button.controlSize = .large
+    button.refusesFirstResponder = true
+    return button
+  }
+
+  /// Pins the overlay to fill its superview (the editor content view).
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     guard let superview else { return }
@@ -49,16 +113,14 @@ final class EmptyStateView: NSView {
       trailingAnchor.constraint(equalTo: superview.trailingAnchor),
       topAnchor.constraint(equalTo: superview.topAnchor),
       bottomAnchor.constraint(equalTo: superview.bottomAnchor),
-      openButton.centerXAnchor.constraint(equalTo: superview.centerXAnchor),
-      openButton.centerYAnchor.constraint(equalTo: superview.centerYAnchor),
     ])
   }
 
   /// Re-applies the layer background when the effective appearance changes at
   /// runtime (the OS switches dark↔light in `auto` mode, or a forced appearance
   /// propagates from `NSApp.appearance`). Layer CGColors do NOT auto-adapt, so the
-  /// background is re-resolved here; the centered button is a stock `NSButton`
-  /// whose dynamic colors AppKit re-resolves itself, so no manual redraw is needed.
+  /// background is re-resolved here; the symbol, the labels and the buttons draw in dynamic
+  /// system colors that AppKit re-resolves itself, so no manual redraw is needed.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     applyChromeColors()
@@ -75,8 +137,13 @@ final class EmptyStateView: NSView {
     }
   }
 
-  /// The button action: forwards to the controller's Open Folder path.
+  /// The upper button's action: forwards to the controller's Open Folder path.
   @objc private func handleOpenFolder() {
     onOpenFolder?()
+  }
+
+  /// The lower button's action: forwards to the controller's Open Remote Folder path.
+  @objc private func handleOpenRemoteFolder() {
+    onOpenRemoteFolder?()
   }
 }

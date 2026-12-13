@@ -5,8 +5,9 @@
 //! corresponds to, and the one-line justification for the chord it claims under
 //! `notes/wolf-gnome/the-accelerator-namespace.md`'s scheme. A second table
 //! ([`MENU_SECTIONS`]) declares the GNOME primary menu in terms of those same
-//! action names. Because the menu, the accelerators and the command dispatch all
-//! read the same data, they cannot drift apart.
+//! action names, and a third ([`EMPTY_STATE_BUTTONS`]) the empty state's buttons. Because the
+//! menu, the accelerators and the command dispatch all read the same data, they cannot drift
+//! apart.
 //!
 //! This module contains no GTK WIDGET types on purpose: that is what lets the
 //! whole namespace be unit-tested headlessly, the same way `layout.rs` /
@@ -15,8 +16,8 @@
 //! lives here" below.) The GTK glue layer turns this data into
 //! `gio::SimpleAction`s, a `gio::Menu`, and `set_accels_for_action` calls.
 //!
-//! Its pure seams are `ACTION_TABLE`, `MENU_SECTIONS`, `action_for_key`, `parse_accel`,
-//! `ctrl_fold` and `forbidden_reason`.
+//! Its pure seams are `ACTION_TABLE`, `MENU_SECTIONS`, `EMPTY_STATE_BUTTONS`, `action_for_key`,
+//! `parse_accel`, `ctrl_fold` and `forbidden_reason`.
 //!
 //! ## The invariant these tables exist to enforce
 //!
@@ -160,7 +161,7 @@ pub const ACTION_TABLE: &[ActionBinding] = &[
         ctrl_fold: None,
         command: Some(Command::OpenFolder),
         status: BindingStatus::MenuOnly,
-        note: "reached from the primary menu and the empty state's button, so \
+        note: "reached from the primary menu and its empty-state button, so \
                no chord is spent on it",
     },
     ActionBinding {
@@ -177,8 +178,8 @@ pub const ACTION_TABLE: &[ActionBinding] = &[
         ctrl_fold: None,
         command: Some(Command::OpenRemoteFolder),
         status: BindingStatus::MenuOnly,
-        note: "menu-only, as win.open-folder is, so the primary menu, the palette and \
-               :WolfOpenRemoteFolder are its routes",
+        note: "menu-only, as win.open-folder is, so the primary menu, its empty-state button, \
+               the palette and :WolfOpenRemoteFolder are its routes",
     },
     ActionBinding {
         action: "win.sessions",
@@ -417,10 +418,11 @@ pub const ACTION_TABLE: &[ActionBinding] = &[
     },
 ];
 
-/// One item of the GNOME primary menu: a label and the action it activates.
+/// One item of the GNOME primary menu, or one of the empty state's buttons: a label and the
+/// action it activates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuItemSpec {
-    /// The menu label. Where the item's action maps to a [`wolf_core::Command`],
+    /// The label. Where the item's action maps to a [`wolf_core::Command`],
     /// this MUST equal that command's `CommandSpec::title` so a registry rename
     /// cannot silently desync the GTK menu.
     pub label: &'static str,
@@ -566,6 +568,19 @@ pub const MENU_SECTIONS: &[MenuSection] = &[
                 action: "app.quit",
             },
         ],
+    },
+];
+
+/// The empty state's buttons, top to bottom, each the primary menu's item for its action. The
+/// first is the suggested action.
+pub const EMPTY_STATE_BUTTONS: &[MenuItemSpec] = &[
+    MenuItemSpec {
+        label: "Open Folder…",
+        action: "win.open-folder",
+    },
+    MenuItemSpec {
+        label: "Open Remote Folder…",
+        action: "win.open-remote-folder",
     },
 ];
 

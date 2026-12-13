@@ -32,8 +32,8 @@ public enum StateSeam {
   ///
   /// - `.folder(cwd:)` — a restored (or freshly chosen) directory to open, with
   ///   the sidebar + file tree rooted there.
-  /// - `.emptyState(nvimCwd:)` — no folder is open: the UI shows the centered
-  ///   "Open folder…" button with the sidebar hidden, while the embedded Neovim
+  /// - `.emptyState(nvimCwd:)` — no folder is open: the UI shows the "no folder open"
+  ///   view with the sidebar hidden, while the embedded Neovim
   ///   still launches at `nvimCwd` (a benign real directory — home) because it
   ///   always needs a working directory. This passive launch cwd is deliberately
   ///   never persisted or recorded in the recent-dirs MRU.

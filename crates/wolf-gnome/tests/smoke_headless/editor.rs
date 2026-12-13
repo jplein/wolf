@@ -3,6 +3,7 @@
 //! and the save chord and dialog.
 
 use super::config::APPEARANCE_FORCED_DARK;
+use super::preview::colour_extent;
 use super::preview_render::{
     pickover_fill_reference_band, rgb_within, PICKOVER_MIN_SELECTED_ROW_H_PX,
     PICKOVER_ROW_CLASSIFY_MIN_PX, PICKOVER_ROW_HIGHLIGHT, PICKOVER_ROW_HIGHLIGHT_TOLERANCE,
@@ -96,11 +97,29 @@ pub(crate) const PICKER_NAV_OCR_ABSENT: &str = "pickone";
 
 /// Lowercased substring OCR must find to prove the empty state rendered.
 ///
-/// Deliberately the shared word of all three strings the status page draws — its
-/// title ("No folder open"), its description ("Open a folder to start editing.")
-/// and its button ("Open Folder…") — so the assertion has three independent
-/// chances to match rather than one.
+/// Deliberately the shared word of every string the status page draws — its title
+/// ("No folder open"), its description ("Open a folder to start editing.") and its
+/// buttons ("Open Folder…" and "Open Remote Folder…") — so the assertion has an
+/// independent chance to match in each rather than one.
 pub(crate) const EMPTY_STATE_OCR: &str = "folder";
+
+/// Lowercased substring the crop below the empty state's suggested-action pill must hold:
+/// the one word of "Open Remote Folder…" that no other string of the page draws.
+pub(crate) const EMPTY_STATE_REMOTE_OCR: &str = "remote";
+
+/// The exact fill of the empty state's `suggested-action` pill, libadwaita's accent
+/// `#3584e4`, by which the smoke finds the Open Folder… button.
+///
+/// Measured in Wolf's own window under cage, with a lone Open Folder… pill: 6652 pixels of
+/// the pane area were exactly this value, in a 178 x 44 px box centred on the output, as
+/// the readings line `empty_state_shows_open_folder_button_under_cage` prints. A probe of a
+/// bare `AdwStatusPage` measured the same value in the light and the forced-dark scheme,
+/// its exact-colour box spanning the button's full height and all but 1 px at each end of
+/// its width.
+const EMPTY_STATE_PILL_RGB: Rgb8 = (0x35, 0x84, 0xe4);
+
+/// The empty-state smoke's kept crop of the band below the pill, in the runtime dir.
+const EMPTY_STATE_BAND_PNG_NAME: &str = "wolf_gnome_empty_state_band.png";
 
 // New-untitled-buffer smoke. The not-contains on `newbufbase` is the only proof of replacement,
 // and `nbase.md` is unlike it so neither the sidebar nor the `:e` toast can satisfy it.
@@ -1412,7 +1431,20 @@ fn picker_arrow_navigation_selects_second_match_under_cage() {
     );
 }
 
-/// The empty state renders its "Open Folder" status page.
+/// The empty state renders its "No folder open" status page, with Open Remote Folder… below
+/// the suggested-action Open Folder… pill.
+///
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario exits 0, and the capture is non-empty | precondition |
+/// | 2 | OCR of the capture holds [`EMPTY_STATE_OCR`] | discriminator |
+/// | 3 | the capture holds the accent pill | precondition |
+/// | 4 | the band below the pill holds [`EMPTY_STATE_REMOTE_OCR`] | discriminator |
+///
+/// The pill is the box of the pane area's pixels exactly [`EMPTY_STATE_PILL_RGB`]. The band
+/// spans its columns, from the row under it down three of its heights, so it holds a button
+/// stacked below at the same width and nothing of one beside it. A `readings:` line prints the
+/// box and its pixel count before rows 3 and 4, and the band's crop is kept beside the capture.
 ///
 /// It is ALSO the regression guard for **"the empty state must not spuriously
 /// re-root"**. `ShellInner::rooted_cwd` is seeded from the canonicalized launch cwd,
@@ -1425,6 +1457,8 @@ fn picker_arrow_navigation_selects_second_match_under_cage() {
 /// supposed to mean "no project is open".
 #[test]
 fn empty_state_shows_open_folder_button_under_cage() {
+    const SMOKE: &str = "empty_state_shows_open_folder_button_under_cage";
+
     let runtime_dir = require_smoke_env();
 
     // Locate the freshly built binary under test.
@@ -1445,6 +1479,8 @@ fn empty_state_shows_open_folder_button_under_cage() {
             )
         });
     }
+    let band_png = runtime_dir.join(EMPTY_STATE_BAND_PNG_NAME);
+    clear_evidence(&band_png, SMOKE);
 
     // `HOME` equal to the cwd fires `launch_decision`'s `cwd == home` branch. Chained after the helper
     // so it overrides the default (last write wins); the title is the constant `Wolf`.
@@ -1474,7 +1510,7 @@ fn empty_state_shows_open_folder_button_under_cage() {
         out_png.display()
     );
 
-    // The word appears three times (title, description, button), which is the OCR margin.
+    // The word is in the title, the description and both buttons, which is the OCR margin.
     let ocr_text = ocr_to_lowercase(&out_png);
     assert!(
         ocr_text.contains(EMPTY_STATE_OCR),
@@ -1485,6 +1521,48 @@ fn empty_state_shows_open_folder_button_under_cage() {
          (`set_empty_state(true)`); (c) it was shown but is transparent/behind the editor \
          DrawingArea, so the grid painted over it. PNG kept at {} — open it to tell those apart. \
          OCR output was:\n{ocr_text}",
+        out_png.display()
+    );
+
+    let capture = decode_capture(&out_png, SMOKE, "the empty state");
+    let pane_area = SampleRect {
+        x0: 0,
+        x1: capture.width,
+        y0: pixel_index(OVERLAY_ORIGIN_Y_EXPECTED, "OVERLAY_ORIGIN_Y_EXPECTED"),
+        y1: capture.height,
+    };
+    let pill = colour_extent(&capture, pane_area, EMPTY_STATE_PILL_RGB, 1);
+    let pill_pixels = capture.count_exactly(pane_area, EMPTY_STATE_PILL_RGB);
+    eprintln!(
+        "{SMOKE} readings: pixels exactly {EMPTY_STATE_PILL_RGB:?} in the pane area {pane_area:?}: \
+         {pill_pixels}, their box {pill:?}"
+    );
+    let Some(pill) = pill else {
+        panic!(
+            "{SMOKE}: precondition: no pixel of the pane area {pane_area:?} is exactly \
+             {EMPTY_STATE_PILL_RGB:?}, so there is no suggested-action pill to look below. In \
+             order: the accent colour moved (re-measure it on the kept capture with \
+             `capture_row_hits`), the Open Folder… button lost `suggested-action`, or the empty \
+             state is not up. PNG kept at {}",
+            out_png.display()
+        );
+    };
+
+    let height = pill.y1 - pill.y0;
+    let band = SampleRect {
+        x0: pill.x0,
+        x1: pill.x1,
+        y0: pill.y1,
+        y1: (pill.y1 + 3 * height).min(capture.height),
+    };
+    let band_text = ocr_band_to_lowercase(&out_png, band, &band_png, SMOKE);
+    assert!(
+        band_text.contains(EMPTY_STATE_REMOTE_OCR),
+        "{SMOKE}: the band {band:?} below the pill {pill:?} lacks {EMPTY_STATE_REMOTE_OCR:?}. In \
+         order: there is no Open Remote Folder… button, the buttons are laid out side by side or \
+         the other way up, or tesseract misread the label, which the kept crop {} shows. PNG kept \
+         at {}. The band's OCR output was:\n{band_text}",
+        band_png.display(),
         out_png.display()
     );
 }

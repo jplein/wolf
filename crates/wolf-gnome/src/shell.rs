@@ -5,9 +5,9 @@
 //! Everything this module does is driven by data it does not own:
 //! [`crate::actions::ACTION_TABLE`] declares the action names, accelerators and
 //! their `Command` correspondence; [`crate::actions::MENU_SECTIONS`] declares the
-//! menu; [`crate::command_action::ui_action_for`] decides what each drained
-//! command means; [`crate::workspace`] decides whether a settle moves the sidebar's
-//! root.
+//! menu and [`crate::actions::EMPTY_STATE_BUTTONS`] the empty state's buttons;
+//! [`crate::command_action::ui_action_for`] decides what each drained command means;
+//! [`crate::workspace`] decides whether a settle moves the sidebar's root.
 //! Because the menu, the accelerators and the drained commands all resolve through
 //! the same tables, they cannot drift apart.
 //!
@@ -230,9 +230,6 @@ use crate::wake_pass::WakePass;
 use crate::window::{self, TREE_PANE_WIDTH};
 use crate::workspace;
 
-/// The action the empty state's button and the primary menu use to pick a folder.
-const OPEN_FOLDER_ACTION: &str = "win.open-folder";
-
 /// The action that opens the in-window file picker (disabled in the empty state).
 pub(crate) const GO_TO_FILE_ACTION: &str = "win.go-to-file";
 
@@ -258,8 +255,8 @@ const EMPTY_STATE_TITLE: &str = "No folder open";
 /// Description under the empty state's title.
 const EMPTY_STATE_DESCRIPTION: &str = "Open a folder to start editing.";
 
-/// Label of the empty state's button.
-const EMPTY_STATE_BUTTON: &str = "Open Folder…";
+/// Spacing between the empty state's buttons, in pixels.
+const EMPTY_STATE_BUTTON_SPACING: i32 = 12;
 
 /// Icon of the empty state's status page.
 const EMPTY_STATE_ICON: &str = "folder-symbolic";
@@ -487,7 +484,8 @@ pub fn build_menu_model() -> gio::Menu {
 }
 
 /// Builds the empty-state overlay: an opaque, full-bleed container holding an
-/// `adw::StatusPage` with an "Open Folder…" button. Starts HIDDEN;
+/// `adw::StatusPage` with a button for each of [`actions::EMPTY_STATE_BUTTONS`], stacked top to
+/// bottom, the first a suggested action. Starts HIDDEN;
 /// [`crate::tab_view::TabHandle::set_empty`] shows it.
 ///
 /// It is meant to be added with `gtk::Overlay::add_overlay` (the picker's
@@ -497,31 +495,39 @@ pub fn build_menu_model() -> gio::Menu {
 /// until the tab's first frame. After that, the tab's
 /// [`crate::titlebar_background::EmptyStateStyle`] overrides the background colour alone.
 ///
-/// The button activates [`OPEN_FOLDER_ACTION`] on ITSELF rather than through a
-/// captured window reference: a widget's action activation walks up the same
-/// action muxer the window installs, so this works from inside the overlay with no
-/// ordering constraint on when the action is installed. It deliberately does not
-/// use the `action-name` property, which renders a button insensitive when the
-/// action does not exist yet.
+/// Each button activates its action on ITSELF rather than through a captured window
+/// reference: a widget's action activation walks up the same action muxer the window
+/// installs, so this works from inside the overlay with no ordering constraint on when the
+/// action is installed. It deliberately does not use the `action-name` property, which
+/// renders a button insensitive when the action does not exist yet.
 #[must_use]
 pub fn build_empty_state() -> gtk::Widget {
-    let button = gtk::Button::builder()
-        .label(EMPTY_STATE_BUTTON)
+    // The buttons keep `Fill`, so each takes the box's width, its widest button's.
+    let buttons = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(EMPTY_STATE_BUTTON_SPACING)
         .halign(gtk::Align::Center)
         .build();
-    button.add_css_class("suggested-action");
-    button.add_css_class("pill");
-    button.connect_clicked(|button| {
-        if let Err(err) = button.activate_action(OPEN_FOLDER_ACTION, None) {
-            stderr_line!("wolf-gnome: failed to activate {OPEN_FOLDER_ACTION}: {err}");
+    for (index, item) in actions::EMPTY_STATE_BUTTONS.iter().enumerate() {
+        let button = gtk::Button::with_label(item.label);
+        if index == 0 {
+            button.add_css_class("suggested-action");
         }
-    });
+        button.add_css_class("pill");
+        let action = item.action;
+        button.connect_clicked(move |button| {
+            if let Err(err) = button.activate_action(action, None) {
+                stderr_line!("wolf-gnome: failed to activate {action}: {err}");
+            }
+        });
+        buttons.append(&button);
+    }
 
     let status = adw::StatusPage::builder()
         .icon_name(EMPTY_STATE_ICON)
         .title(EMPTY_STATE_TITLE)
         .description(EMPTY_STATE_DESCRIPTION)
-        .child(&button)
+        .child(&buttons)
         .hexpand(true)
         .vexpand(true)
         .build();

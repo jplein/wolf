@@ -6,7 +6,7 @@
 //! shows, in `wolf_gnome::liveness_ui`, `ReconnectFailed`'s once the reconnect gave up and
 //! `OtherVersion`'s once its restart opened no tab included, and the primary menu's Open Remote
 //! Folder…, Sessions… and End Session rows, with the commands they carry and those commands'
-//! palette rows.
+//! palette rows, and the empty state's buttons, with the dialogs their actions open.
 //!
 //! Pure: no display, no Neovim and no compositor. Every expected value is written out by hand,
 //! from the constants each case names. The M, RT and VR cases share their ids and bounds with the
@@ -20,7 +20,8 @@ use wolf_core::session::protocol::EndReply;
 use wolf_core::session::SessionListing;
 use wolf_core::{Command, PaletteRowKind, SessionId};
 use wolf_gnome::actions::{
-    action_for_command, binding_for_action, BindingStatus, MenuItemSpec, MENU_SECTIONS,
+    action_for_command, binding_for_action, BindingStatus, MenuItemSpec, EMPTY_STATE_BUTTONS,
+    MENU_SECTIONS,
 };
 use wolf_gnome::command_action::{ui_action_for, ui_action_for_front_end_action, UiAction};
 use wolf_gnome::liveness_ui::{link_ui, overlay_button, overlay_message, LivenessUi, OverlayMode};
@@ -616,6 +617,66 @@ fn the_session_commands_have_palette_rows() {
             PaletteAction::Dispatch(command),
             "activating {command:?}'s palette row must dispatch it; Unsupported means the row \
              does nothing"
+        );
+    }
+}
+
+/// S10. The empty state's buttons, top to bottom, are the primary menu's Open Folder… and Open
+/// Remote Folder… items, and each one's action opens its own dialog, as the menu item does.
+#[test]
+fn the_empty_states_buttons_are_open_folder_above_open_remote_folder() {
+    let want = [
+        MenuItemSpec {
+            label: "Open Folder…",
+            action: "win.open-folder",
+        },
+        MenuItemSpec {
+            label: "Open Remote Folder…",
+            action: "win.open-remote-folder",
+        },
+    ];
+    assert_eq!(
+        EMPTY_STATE_BUTTONS,
+        &want[..],
+        "the empty state's buttons, top to bottom, must be the right side (actual, expected). \
+         Another order puts Open Remote Folder… over the suggested Open Folder…, a missing row \
+         drops a button, and another label or action names it unlike the menu item"
+    );
+    for (item, dialog) in EMPTY_STATE_BUTTONS
+        .iter()
+        .zip([UiAction::OpenFolderDialog, UiAction::OpenRemoteFolderDialog])
+    {
+        let listed = MENU_SECTIONS
+            .iter()
+            .any(|section| section.items.contains(item));
+        assert!(
+            listed,
+            "the empty state's button {item:?} must be an item of a primary-menu section, so \
+             the button and the menu item read alike and run one action; no section lists it: \
+             {MENU_SECTIONS:#?}"
+        );
+        let binding = binding_for_action(item.action).unwrap_or_else(|| {
+            panic!(
+                "ACTION_TABLE must hold a {} row; none means the {:?} button activates an \
+                 action no window installs",
+                item.action, item.label
+            )
+        });
+        let command = binding.command.unwrap_or_else(|| {
+            panic!(
+                "{}'s row must carry a command, through which a window resolves what the {:?} \
+                 button does; it carries none: {binding:?}",
+                item.action, item.label
+            )
+        });
+        assert_eq!(
+            ui_action_for(command),
+            dialog,
+            "the {:?} button activates {}, which carries {command:?}, so it must open {dialog:?} \
+             (actual, expected); the table is right, so the button opens another dialog than \
+             its label names",
+            item.label,
+            item.action
         );
     }
 }
