@@ -30,9 +30,9 @@ It is measured, not reasoned: moving the comment into the body reddens `first_ch
 
 ## The code-block highlight cache
 
-Neovim's answer for a code block depends on the block's language and text, the highlight groups and the runtimepath. The cache keys on the language and text, and drops every answer when core sees the groups change. It does not see the runtimepath, nor a group change that fires no `ColorScheme` and leaves the default colours alone ([Present limitations](../crates-wolf-core-src-decisions.md#present-limitations)).
+Neovim's answer for a code block depends on the block's language and text, the highlight groups and the runtimepath. The cache keys on the language and text, and drops every answer when core sees the groups change. It does not see the runtimepath, nor a group change that sends no `wolf_theme` and leaves the default colours alone ([Present limitations](../crates-wolf-core-src-decisions.md#present-limitations)).
 
-`init.lua` sends `wolf_theme` from a `ColorScheme` autocmd, which fires at `:colorscheme`, at a background flip under a named colorscheme such as Lighthouse, and at `:doautocmd ColorScheme`. Neovim's built-in colorscheme, which a checkout without the vendored Lighthouse runs, recolours its groups at a background flip and fires no `ColorScheme`: this was measured on the pinned Neovim with `tools/nvim-probe.sh`. The only sign core gets of that flip is a `default_colors_set` with new colours, so the cache drops at that too.
+`init.lua` sends `wolf_theme` from a `ColorScheme` autocmd, which fires at `:colorscheme`, at a background flip under a named colorscheme such as Lighthouse, and at `:doautocmd ColorScheme`, and from an `OptionSet` autocmd for `background`. Neovim's built-in colorscheme, which a checkout without the vendored Lighthouse runs, recolours its groups at a background flip and fires only `OptionSet`: this was measured on the pinned Neovim with `tools/nvim-probe.sh`. The cache also drops at a `default_colors_set` with new colours, which a plain `:hi Normal` sends with no `wolf_theme`.
 
 The redraw fold reports every `default_colors_set`, changed or not, so the cache compares its colours with the last ones and drops only on a difference. Dropping at every one would re-ask Neovim for every block after an event that recoloured nothing.
 
