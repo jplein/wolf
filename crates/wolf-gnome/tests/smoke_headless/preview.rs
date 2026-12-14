@@ -824,8 +824,9 @@ const LINK_CLUSTER_MAX_H_PX: usize = 48;
 const POINTER_LINK_BODY: &str = r#"
 # PREVIEW_SETTLE -- budgeted FROM THE CALL, not from the web view's Started event, and
 # defined HERE because POINTER_PREAMBLE has no preview leg of its own;
-# PREVIEW_SCENARIO's doc comment carries the measurement. It is spent TWICE below, and both spends are full loads: the follow
-# re-establishes the base URI, so it goes through load_html rather than a body swap.
+# PREVIEW_SCENARIO's doc comment carries the measurement. It is spent TWICE below, and
+# both spends are full loads: the follow re-establishes the base URI, so it goes through
+# load_html rather than a body swap.
 PREVIEW_SETTLE=2.0
 
 # --- Step 1: the source in the window's ONE pane ----------------------------
