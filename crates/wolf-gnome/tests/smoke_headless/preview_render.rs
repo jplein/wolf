@@ -2331,8 +2331,9 @@ fn preview_inline_code_keeps_the_baseline_grid_under_cage() {
 /// the reason [`CODEHL_SOURCE_FILE`] does not.
 const PRULE_SOURCE_FILE: &str = "prule.md";
 
-/// The whole body of [`PRULE_SOURCE_FILE`]: a paragraph, an h4, two consecutive paragraphs, a
-/// one-item list, a paragraph, a code block, a paragraph, then a thematic break.
+/// The whole body of [`PRULE_SOURCE_FILE`]: a paragraph, an h4, two paragraphs with an HTML
+/// comment between them, a one-item list, a paragraph, a code block, a paragraph, then a thematic
+/// break.
 ///
 /// ## Every part of this shape is load-bearing
 ///
@@ -2343,6 +2344,10 @@ const PRULE_SOURCE_FILE: &str = "prule.md";
 /// **B is seven source lines that render as one.** Each line puts a position marker before
 /// it, so more markers sit between A and B than a fixed sibling-selector list skips. Its
 /// soft breaks render as spaces, so its line reads exactly as A's does.
+///
+/// **A comment sits between A and B, and it is no block.** An HTML block of nothing but a comment
+/// leaves A and B each other's neighbours, so B still follows A. Taken for a block, it would leave
+/// A its bottom margin and B unindented, a baseline lower.
 ///
 /// **Every paragraph starts with the same word, and no block wraps.** The left ink of a line is
 /// its first glyph's, so the same glyph at the same position gives the same column, and a
@@ -2359,6 +2364,7 @@ const PRULE_SOURCE_FILE: &str = "prule.md";
 const PRULE_SOURCE_BODY: &str = "lima lima lima lima lima lima lima\n\n\
                                  #### oscar papa quebec\n\n\
                                  lima lima lima lima lima lima lima\n\n\
+                                 <!-- a note to myself -->\n\n\
                                  lima\nlima\nlima\nlima\nlima\nlima\nlima\n\n\
                                  - mike november\n\n\
                                  lima lima lima lima lima lima lima\n\n\
@@ -2407,7 +2413,7 @@ const PRULE_INK_LEFT_SLACK_PX: usize = 4;
 /// | P0 | 0..24 | first block, top margin reset |
 /// | h4 | 48..72 | 24 + max(24, 24) |
 /// | A | 96..120 | 72 + the h4's 24 below |
-/// | B | 120..144 | A's bottom margin is 0, B's top margin 0 |
+/// | B | 120..144 | A's bottom margin is 0, B's top margin 0; the comment between them adds no box |
 /// | list | 168..192 | 144 + max(24, 0) |
 /// | C | 216..240 | 192 + the list's 24 below |
 /// | code | 264..336 | 240 + 24; 24 padding, a 24 px line, 24 padding |
@@ -2465,8 +2471,9 @@ fn prule_ink_runs(capture: &Capture, rect: SampleRect) -> Vec<InkRun> {
 }
 
 /// In a document with no scene break, a paragraph whose previous sibling block is a paragraph is
-/// indented and sits directly under it, and every other paragraph keeps its margins and has no
-/// indent, in a real WebKitGTK render (specs/markdown-stylesheet.md#paragraphs).
+/// indented and sits directly under it, across an HTML comment between them too, and every other
+/// paragraph keeps its margins and has no indent, in a real WebKitGTK render
+/// (specs/markdown-stylesheet.md#paragraphs).
 ///
 /// It runs [`CODEGRID_SCENARIO`] as it is, whose labels name the baseline-grid smoke: the
 /// steps are the same, open the source, Preview in Another Pane, capture, window readback.
@@ -2486,7 +2493,8 @@ fn prule_ink_runs(capture: &Capture, rect: SampleRect) -> Vec<InkRun> {
 /// indent on every paragraph moves P0 and leaves B's offset from it at zero; one on a paragraph
 /// that follows a heading, a list or a code block moves A, C or D; a follower left unindented
 /// leaves B's offset at zero. A gap kept above B moves B's run a baseline down, and a margin
-/// lost or grown elsewhere moves the rule by whole baselines with B's pitch intact.
+/// lost or grown elsewhere moves the rule by whole baselines with B's pitch intact. A comment
+/// taken for a block leaves B unindented, and moves B and everything after it a baseline down.
 ///
 /// ## Assertions, classified
 ///
@@ -2499,8 +2507,8 @@ fn prule_ink_runs(capture: &Capture, rect: SampleRect) -> Vec<InkRun> {
 /// | 5 | exactly one ink run per entry of [`PRULE_BLOCKS`] between the content's top and the rule | precondition — every block was located, and none wrapped |
 /// | 6 | P0's left ink is less than half of [`PARA_INDENT_PX`] right of the content's left edge | **discriminator** — the first paragraph has no indent |
 /// | 7 | A's, C's and D's left ink are each within 1 px of P0's | **discriminator** — no indent after a heading, a list or a code block |
-/// | 8 | B's left ink is P0's plus [`PARA_INDENT_PX`], within 1 px | **discriminator** — the follower is indented |
-/// | 9 | B's first ink row is exactly one baseline below A's | **discriminator** — no gap between the two |
+/// | 8 | B's left ink is P0's plus [`PARA_INDENT_PX`], within 1 px | **discriminator** — the follower is indented, across the comment |
+/// | 9 | B's first ink row is exactly one baseline below A's | **discriminator** — no gap between the two, across the comment |
 /// | 10 | the hairline is exactly [`PRULE_HR_OFFSET_PX`] below the content's top | **discriminator** — every other margin is as declared |
 #[test]
 fn preview_paragraph_rule_indents_a_follower_and_closes_its_gap_under_cage() {
@@ -2704,9 +2712,9 @@ fn preview_paragraph_rule_indents_a_follower_and_closes_its_gap_under_cage() {
     // --- Assertion 8: the follower is indented --------------------------------
     assert!(
         b.left.abs_diff(p0.left + PARA_INDENT_PX) <= 1,
-        "{SMOKE}: paragraph B, which follows A, has its left ink at column {}, and the first \
-         paragraph's is at {}: B must sit PARA_INDENT_PX = {PARA_INDENT_PX} right of it, within \
-         1 px. Capture kept at {}.",
+        "{SMOKE}: paragraph B, which follows A across a comment, has its left ink at column {}, \
+         and the first paragraph's is at {}: B must sit PARA_INDENT_PX = {PARA_INDENT_PX} right \
+         of it, within 1 px. Capture kept at {}.",
         b.left,
         p0.left,
         out_png.display()
@@ -2747,7 +2755,8 @@ const SCENE_SOURCE_FILE: &str = "scenes.md";
 
 /// The whole body of [`SCENE_SOURCE_FILE`]: a paragraph P0, the scene marker `§` (M1), a
 /// paragraph A, an h4, the escaped dinkus `\* \* \*` (M2), a paragraph S that ends a scene with
-/// `<br><br>`, two paragraphs T and U, then a thematic break.
+/// `<br><br>`, a paragraph T, a paragraph S2 that ends a scene too, the marker `§` again (M3),
+/// then a thematic break.
 ///
 /// ## Every part of this shape is load-bearing
 ///
@@ -2756,18 +2765,25 @@ const SCENE_SOURCE_FILE: &str = "scenes.md";
 ///
 /// **Each marker follows a different kind of block.** M1 follows a regular paragraph, so a line
 /// of space sits above it; M2 follows the heading, whose own space below is all that sits above
-/// it. A, after a marker, and T, after a scene end, are the paragraphs that start flush.
+/// it; M3 follows the scene end S2, whose breaks' blank line is all that sits above it. A, after
+/// a marker, and T, after a scene end, are the paragraphs that start flush.
 ///
-/// **U is the control.** It follows T, a regular paragraph that ends no scene, so it is
+/// **S2 is the control.** It follows T, a regular paragraph that ends no scene, so it is
 /// indented: the paragraph rule still applies beside the scene breaks, and the flush starts of
 /// A and T are not an indent lost everywhere.
 ///
+/// **M3 is M1's glyph after a paragraph that opens like P0.** Both are `§`, set one line below
+/// the top of a line that starts with `lima`, so the glyph's offset in its line box cancels, and
+/// M3's first ink row sits as far below S2's as M1's below P0's: a line of space above M1, the
+/// breaks' blank line above M3.
+///
 /// **Every paragraph starts with the same word, and none wraps or has a descender**, for the
 /// reasons [`PRULE_SOURCE_BODY`] gives: the same first glyph gives the same left column, and T
-/// and U, at a 24 px pitch, read as two runs of ink rows.
+/// and S2, at a 24 px pitch, read as two runs of ink rows.
 ///
-/// **S's blank line has no ink.** Its second line holds only the trailing break, so S is one run
-/// of ink rows, and its blank line shows only as the distance from S to T.
+/// **S's and S2's blank lines have no ink.** The second line of each holds only the trailing
+/// break, so each is one run of ink rows, and its blank line shows only as the distance to the
+/// block after it.
 ///
 /// **The trailing thematic break is the RULER**, as [`CODEGRID_SOURCE_BODY`] says, behind a
 /// blank line for the same reason.
@@ -2778,11 +2794,12 @@ const SCENE_SOURCE_BODY: &str = "lima lima lima lima lima lima lima\n\n\
                                  \\* \\* \\*\n\n\
                                  lima lima lima lima lima lima lima<br><br>\n\n\
                                  lima lima lima lima lima lima lima\n\n\
-                                 lima lima lima lima lima lima lima\n\n\
+                                 lima lima lima lima lima lima lima<br><br>\n\n\
+                                 §\n\n\
                                  ---";
 
 /// The blocks of [`SCENE_SOURCE_BODY`] above the rule, in document order, each one run of ink.
-const SCENE_BLOCKS: [&str; 8] = ["P0", "M1", "A", "h4", "M2", "S", "T", "U"];
+const SCENE_BLOCKS: [&str; 9] = ["P0", "M1", "A", "h4", "M2", "S", "T", "S2", "M3"];
 
 /// Name suffix of the scene-break smoke's config directory sibling.
 const SCENE_SUFFIX: &str = "-scenes";
@@ -2808,9 +2825,12 @@ const SCENE_WINS_NAME: &str = "wolf_gnome_scene_breaks_wins.txt";
 /// | M2 | 192..216 | the h4's 24 below, nothing more |
 /// | S | 240..288 | M2's 24 below; its text line, then the breaks' blank line |
 /// | T | 288..312 | S's bottom margin is 0 |
-/// | U | 312..336 | T's bottom margin is 0 |
-/// | rule | 360 | 336 + max(24, 24) |
-const SCENE_HR_OFFSET_PX: usize = 360;
+/// | S2 | 312..360 | T's bottom margin is 0; its text line, then the breaks' blank line |
+/// | M3 | 360..384 | S2's bottom margin is 0 |
+/// | rule | 408 | 384 + max(24, 24) |
+///
+/// With S2's bottom margin kept, M3 sits at 384 and the rule at 432.
+const SCENE_HR_OFFSET_PX: usize = 408;
 
 /// How far a centred marker's ink centre may sit from the content's centre, in px.
 ///
@@ -2827,9 +2847,10 @@ const SCENE_CENTRE_TOLERANCE_PX: usize = 4;
 /// of space lost or doubled, [`CODEGRID_BASELINE_PX`] each, still fails.
 const SCENE_GLYPH_SLACK_PX: usize = 8;
 
-/// A scene marker is centred, with one line of space above it after a paragraph and none added
-/// after a heading, one line below it, and the paragraph after it, or after a paragraph that ends
-/// a scene, starts flush, in a real WebKitGTK render (specs/markdown-stylesheet.md#scene-breaks).
+/// A scene marker is centred, with one line of space above it after a paragraph, only the breaks'
+/// blank line after a scene end, none added after a heading, one line below it, and the paragraph
+/// after it, or after a paragraph that ends a scene, starts flush, in a real WebKitGTK render
+/// (specs/markdown-stylesheet.md#scene-breaks).
 ///
 /// It runs [`CODEGRID_SCENARIO`] as it is, as
 /// [`preview_paragraph_rule_indents_a_follower_and_closes_its_gap_under_cage`] does.
@@ -2849,7 +2870,8 @@ const SCENE_GLYPH_SLACK_PX: usize = 8;
 /// content's centre is a centred marker that is also indented. A first-row distance one
 /// baseline short or long is a line of space lost or added above the later block, and a
 /// hairline off by whole baselines with every distance above it intact is a margin changed
-/// between U and the rule.
+/// between M3 and the rule. M3's drop from S2 one baseline more than M1's from P0 is a line of
+/// space above M3 on top of the breaks' blank line.
 ///
 /// ## Assertions, classified
 ///
@@ -2861,14 +2883,15 @@ const SCENE_GLYPH_SLACK_PX: usize = 8;
 /// | 4 | `web_top`, the rule's hairline, and the content's left and right edges are located | precondition |
 /// | 5 | exactly one ink run per entry of [`SCENE_BLOCKS`] between the content's top and the rule | precondition — every block was located, and none wrapped |
 /// | 6 | P0's left ink is less than half of [`PARA_INDENT_PX`] right of the content's left edge | precondition — the reference column is unindented |
-/// | 7 | M1's and M2's ink centres are each within [`SCENE_CENTRE_TOLERANCE_PX`] of the content's centre | **discriminator** — a marker is centred, with no indent |
+/// | 7 | M1's, M2's and M3's ink centres are each within [`SCENE_CENTRE_TOLERANCE_PX`] of the content's centre | **discriminator** — a marker is centred, with no indent |
 /// | 8 | A's, S's and T's left ink are each within 1 px of P0's | **discriminator** — flush after a marker and after a scene end |
-/// | 9 | U's left ink is P0's plus [`PARA_INDENT_PX`], within 1 px | **discriminator** — the indent still applies after a regular paragraph |
+/// | 9 | S2's left ink is P0's plus [`PARA_INDENT_PX`], within 1 px | **discriminator** — the indent still applies after a regular paragraph |
 /// | 10 | M1's first ink row is two baselines below P0's, within [`SCENE_GLYPH_SLACK_PX`] | **discriminator** — one line of space above a marker after a paragraph |
 /// | 11 | A's first ink row is exactly four baselines below P0's | **discriminator** — one line of space below a marker |
 /// | 12 | S's first ink row is exactly six baselines below A's | **discriminator** — no space added above a marker after a heading |
 /// | 13 | T's first ink row is exactly two baselines below S's | **discriminator** — the breaks' blank line and no gap after a scene end |
-/// | 14 | the hairline is exactly [`SCENE_HR_OFFSET_PX`] below the content's top | **discriminator** — every space is whole lines |
+/// | 14 | M3's first ink row is exactly as far below S2's as M1's is below P0's | **discriminator** — only the breaks' blank line above a marker after a scene end |
+/// | 15 | the hairline is exactly [`SCENE_HR_OFFSET_PX`] below the content's top | **discriminator** — every space is whole lines |
 #[test]
 fn preview_scene_breaks_centre_a_marker_on_whole_lines_under_cage() {
     const SMOKE: &str = "preview_scene_breaks_centre_a_marker_on_whole_lines_under_cage";
@@ -3044,7 +3067,7 @@ fn preview_scene_breaks_centre_a_marker_on_whole_lines_under_cage() {
     );
 
     // --- Assertion 5 (precondition): one ink run per block --------------------
-    let [p0, m1, a, _, m2, s, t, u] = runs.as_slice() else {
+    let [p0, m1, a, _, m2, s, t, s2, m3] = runs.as_slice() else {
         panic!(
             "{SMOKE}: {} ink runs lie between the content's top {content_top} and the rule's \
              row {hr_row}, where the fixture has {} one-line blocks {SCENE_BLOCKS:?}: {}. Capture \
@@ -3068,7 +3091,11 @@ fn preview_scene_breaks_centre_a_marker_on_whole_lines_under_cage() {
     );
 
     // --- Assertion 7: each marker is centred ----------------------------------
-    for (label, run) in [("M1 `§`, after P0", m1), ("M2 `* * *`, after the h4", m2)] {
+    for (label, run) in [
+        ("M1 `§`, after P0", m1),
+        ("M2 `* * *`, after the h4", m2),
+        ("M3 `§`, after the scene end S2", m3),
+    ] {
         let centre = (run.left + run.right) as f64 / 2.0;
         let offset = centre - content_centre;
         assert!(
@@ -3102,11 +3129,11 @@ fn preview_scene_breaks_centre_a_marker_on_whole_lines_under_cage() {
 
     // --- Assertion 9: the indent still applies after a regular paragraph --------
     assert!(
-        u.left.abs_diff(p0.left + PARA_INDENT_PX) <= 1,
-        "{SMOKE}: paragraph U, which follows the regular paragraph T, has its left ink at column \
-         {}, and the first paragraph's is at {}: U must sit PARA_INDENT_PX = {PARA_INDENT_PX} \
+        s2.left.abs_diff(p0.left + PARA_INDENT_PX) <= 1,
+        "{SMOKE}: paragraph S2, which follows the regular paragraph T, has its left ink at column \
+         {}, and the first paragraph's is at {}: S2 must sit PARA_INDENT_PX = {PARA_INDENT_PX} \
          right of it, within 1 px. Capture kept at {}.",
-        u.left,
+        s2.left,
         p0.left,
         out_png.display()
     );
@@ -3143,7 +3170,23 @@ fn preview_scene_breaks_centre_a_marker_on_whole_lines_under_cage() {
         );
     }
 
-    // --- Assertion 14: every space is whole lines -----------------------------
+    // --- Assertion 14: only the breaks' blank line above a marker after a scene end ---
+    let m3_drop = m3.y0 as i64 - s2.y0 as i64;
+    assert!(
+        m3_drop == m1_drop,
+        "{SMOKE}: marker M3's first ink row {} is {m3_drop} px below the scene end S2's {}, and \
+         marker M1's {} is {m1_drop} px below the first paragraph's {}: the two drops must be \
+         equal, the breaks' blank line above M3 in place of the line of space above M1. M3's \
+         drop CODEGRID_BASELINE_PX = {CODEGRID_BASELINE_PX} more than M1's is a line of space \
+         above M3 on top of the breaks' blank line. Capture kept at {}.",
+        m3.y0,
+        s2.y0,
+        m1.y0,
+        p0.y0,
+        out_png.display()
+    );
+
+    // --- Assertion 15: every space is whole lines -----------------------------
     assert_eq!(
         hr_row - content_top,
         SCENE_HR_OFFSET_PX,

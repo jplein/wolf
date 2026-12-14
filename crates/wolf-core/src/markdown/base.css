@@ -123,7 +123,7 @@ body.wolf-markdown p.wolf-precedes-p {
   margin-bottom: 0;
 }
 
-/* Spaced by the paragraph margins alone: the renderer withholds wolf-precedes-p beside a marker.
+/* Spaced by the paragraph margins alone: only a scene end before a marker takes wolf-precedes-p.
  * See specs/markdown-stylesheet.md#scene-breaks */
 body.wolf-markdown p.wolf-scene-marker {
   text-align: center;

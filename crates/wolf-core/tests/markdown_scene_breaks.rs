@@ -1,7 +1,7 @@
 //! Tests of the scene breaks `render_body` finds: which paragraphs it opens with
 //! `wolf-scene-marker` or `wolf-scene-end`, which bare Markdown forms stay what CommonMark makes
-//! them, and how the two kinds change the paragraph rule's classes beside them
-//! (specs/markdown-stylesheet.md#scene-breaks).
+//! them, how the two kinds change the paragraph rule's classes beside them, and which HTML blocks
+//! those classes skip (specs/markdown-stylesheet.md#scene-breaks).
 //!
 //! Pure: no Neovim. What `base.css` declares for the classes is `markdown_render.rs`'s to test,
 //! and how a page lays them out is the GNOME cage smokes'.
@@ -15,6 +15,10 @@
 //! | S5 | [`fewer_breaks_or_text_after_them_end_no_scene`] |
 //! | S6 | [`position_markers_inside_a_paragraph_change_no_kind`] |
 //! | S7 | [`scene_classes_follow_the_blocks_beside_them`] |
+//! | S8 | [`comment_blocks_are_no_blocks`] |
+//! | S9 | [`a_comment_beside_a_scene_marker_changes_nothing`] |
+//! | S10 | [`html_blocks_with_more_than_comments_are_blocks`] |
+//! | S11 | [`a_scene_end_before_a_marker_closes_its_gap`] |
 
 use wolf_core::render_body;
 
@@ -88,6 +92,28 @@ fn wrong_rows(sources: &[&str], want: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// A document of several paragraphs, and the sorted classes of each of its paragraphs in
+/// document order.
+type DocumentRow<'a> = (&'a str, &'a [&'a [&'a str]]);
+
+/// Each row's source rendered alone, as `(source, expected, found, body)`, for those whose
+/// paragraphs do not carry exactly the row's class lists, one per paragraph in document order.
+///
+/// [`wrong_rows`] for documents of several paragraphs. No comment in a source may hold `<p`, which
+/// [`paragraph_starts`] would count as a paragraph.
+fn wrong_documents(rows: &[DocumentRow<'_>]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|&(source, want)| {
+            let body = render(source);
+            let found = paragraph_classes(&body);
+            let right = found.len() == want.len()
+                && found.iter().zip(want).all(|(found, want)| found == want);
+            (!right)
+                .then(|| format!("{source:?}: expected {want:?}, found {found:?}; body {body:?}"))
+        })
+        .collect()
+}
+
 /// S1. Every form of scene marker, written as a paragraph, is classed as one, whitespace around
 /// it and emphasis over it included.
 #[test]
@@ -118,11 +144,19 @@ fn scene_markers_are_classed() {
 }
 
 /// S2. Text that only resembles a scene marker, or holds one inside something other than
-/// emphasis, stays a plain paragraph.
+/// emphasis or beside an inline HTML comment, stays a plain paragraph.
 #[test]
 fn near_misses_stay_plain_paragraphs() {
     let rows = [
-        "\\* \\*", "\\*\\*", "§ 3", "#hashtag", "❦❦", "⁂ ⁂", "[§](#a)", "`§`",
+        "\\* \\*",
+        "\\*\\*",
+        "§ 3",
+        "#hashtag",
+        "❦❦",
+        "⁂ ⁂",
+        "[§](#a)",
+        "`§`",
+        "§ <!-- c -->",
     ];
     let wrong = wrong_rows(&rows, &[]);
     assert!(
@@ -265,7 +299,7 @@ const S7_CLASSES: [(&str, &[&str]); 10] = [
     ("T, after a scene end", &["wolf-precedes-p"]),
     (
         "S2 `lima<br><br>`, before a marker",
-        &["wolf-follows-p", SCENE_END],
+        &["wolf-follows-p", "wolf-precedes-p", SCENE_END],
     ),
     ("M3 `\\* \\* \\*`, after a scene end", &[MARKER]),
     ("M4 `\\#`, after the heading", &[MARKER]),
@@ -273,8 +307,8 @@ const S7_CLASSES: [(&str, &[&str]); 10] = [
 ];
 
 /// S7. Beside a scene break the paragraph rule's classes follow the combined rule: no paragraph
-/// beside a marker loses its bottom margin, none after a marker or a scene end is indented, and
-/// a scene end before a regular paragraph still closes the gap to it.
+/// beside a marker loses its bottom margin but a scene end before one, none after a marker or a
+/// scene end is indented, and a scene end before a regular paragraph still closes the gap to it.
 #[test]
 fn scene_classes_follow_the_blocks_beside_them() {
     let body = render(S7_SOURCE);
@@ -309,6 +343,96 @@ fn scene_classes_follow_the_blocks_beside_them() {
     assert!(
         wrong.is_empty(),
         "paragraphs carry the wrong classes:\n  - {}\nBody: {body}",
+        wrong.join("\n  - ")
+    );
+}
+
+/// S8. An HTML block of nothing but comments and whitespace is no block: the paragraphs either
+/// side of it are classed as two regular paragraphs in a row. The rows hold one comment, two
+/// comments on one line, which is one HTML block, two on two lines, which is two, a comment over
+/// several lines, and the shortest comment CommonMark knows, `<!-->`.
+#[test]
+fn comment_blocks_are_no_blocks() {
+    const ADJACENT: &[&[&str]] = &[&["wolf-precedes-p"], &["wolf-follows-p"]];
+    let rows: [DocumentRow<'_>; 5] = [
+        ("lima\n\n<!-- a note to myself -->\n\nlima\n", ADJACENT),
+        ("lima\n\n<!-- one --> <!-- two -->\n\nlima\n", ADJACENT),
+        ("lima\n\n<!-- one -->\n<!-- two -->\n\nlima\n", ADJACENT),
+        ("lima\n\n<!--\na note\nover lines\n-->\n\nlima\n", ADJACENT),
+        ("lima\n\n<!-->\n\nlima\n", ADJACENT),
+    ];
+    let wrong = wrong_documents(&rows);
+    assert!(
+        wrong.is_empty(),
+        "each row, two paragraphs with a block of HTML comments between them, must render the \
+         first with exactly [\"wolf-precedes-p\"] and the second with exactly \
+         [\"wolf-follows-p\"]. Two empty lists are the comment taken for a block; a wrong count \
+         of paragraphs is the source parsed as other Markdown. Wrong rows:\n  - {}",
+        wrong.join("\n  - ")
+    );
+}
+
+/// S9. A block of comments between a paragraph and a scene marker, either way round, leaves both
+/// classed as they are with nothing between them: neither paragraph closes its gap to the marker
+/// or is indented after it.
+#[test]
+fn a_comment_beside_a_scene_marker_changes_nothing() {
+    let rows: [DocumentRow<'_>; 2] = [
+        ("lima\n\n<!-- c -->\n\n§\n", &[&[], &[MARKER]]),
+        ("§\n\n<!-- c -->\n\nlima\n", &[&[MARKER], &[]]),
+    ];
+    let wrong = wrong_documents(&rows);
+    assert!(
+        wrong.is_empty(),
+        "each row, a paragraph and a scene marker with a comment between them, must render the \
+         marker with exactly [{MARKER:?}] and the paragraph with no class. \"wolf-precedes-p\" or \
+         \"wolf-follows-p\" on either is the paragraph rule applied across the marker. Wrong \
+         rows:\n  - {}",
+        wrong.join("\n  - ")
+    );
+}
+
+/// S10. An HTML block with anything but comments in it, a tag after a comment or a tag alone, is
+/// a block: the paragraphs either side of it are not each other's neighbours.
+#[test]
+fn html_blocks_with_more_than_comments_are_blocks() {
+    let rows: [DocumentRow<'_>; 2] = [
+        ("lima\n\n<!-- c --><div>x</div>\n\nlima\n", &[&[], &[]]),
+        ("lima\n\n<div>x</div>\n\nlima\n", &[&[], &[]]),
+    ];
+    let wrong = wrong_documents(&rows);
+    assert!(
+        wrong.is_empty(),
+        "each row, two paragraphs with an HTML block holding a tag between them, must render \
+         both with no class. \"wolf-precedes-p\" on the first and \"wolf-follows-p\" on the \
+         second are the block skipped as if it held only comments. Wrong rows:\n  - {}",
+        wrong.join("\n  - ")
+    );
+}
+
+/// S11. A scene end whose next sibling block is a scene marker, with or without a block of
+/// comments between them, has no bottom margin, so the breaks' blank line is all the space above
+/// the marker; a scene end before a regular paragraph has none either, and the paragraph after it
+/// stays flush.
+#[test]
+fn a_scene_end_before_a_marker_closes_its_gap() {
+    const END_CLOSED: &[&str] = &["wolf-precedes-p", SCENE_END];
+    let rows: [DocumentRow<'_>; 3] = [
+        ("lima<br><br>\n\n§\n", &[END_CLOSED, &[MARKER]]),
+        (
+            "lima<br><br>\n\n<!-- c -->\n\n§\n",
+            &[END_CLOSED, &[MARKER]],
+        ),
+        ("lima<br><br>\n\nlima\n", &[END_CLOSED, &[]]),
+    ];
+    let wrong = wrong_documents(&rows);
+    assert!(
+        wrong.is_empty(),
+        "each row, a scene end then a marker or a regular paragraph, must render the scene end \
+         with exactly {END_CLOSED:?}, the marker with exactly [{MARKER:?}] and the paragraph with \
+         no class. A scene end with [{SCENE_END:?}] alone keeps its bottom margin, a second blank \
+         line above what follows it; \"wolf-follows-p\" on the paragraph is an indent after a \
+         scene end. Wrong rows:\n  - {}",
         wrong.join("\n  - ")
     );
 }

@@ -889,6 +889,21 @@ fn is_br_tag(html: &str) -> bool {
         .any(|tag| html.eq_ignore_ascii_case(tag))
 }
 
+/// Whether `html`, the text of an HTML block, holds nothing but HTML comments and whitespace.
+///
+/// A comment is CommonMark's, which ends at the first `-->` after its `<!`, so `<!-->` and
+/// `<!--->` are comments too.
+fn is_comment_only(html: &str) -> bool {
+    let mut rest = html.trim_start();
+    while let Some(after) = rest.strip_prefix("<!") {
+        let Some(end) = after.strip_prefix("--").and(after.find("-->")) else {
+            return false;
+        };
+        rest = after[end + "-->".len()..].trim_start();
+    }
+    rest.is_empty()
+}
+
 /// Classifies a paragraph by its inline events, every event between its `Start` and its `End`.
 ///
 /// It is a [`ParagraphKind::SceneMarker`] when it holds nothing but text, with or without
@@ -936,8 +951,8 @@ struct ParagraphNeighbours {
     /// `wolf-follows-p`: the sibling block before it is a [`ParagraphKind::Plain`] paragraph, and
     /// it is no scene marker.
     follows: bool,
-    /// `wolf-precedes-p`: the sibling block after it is a paragraph, and neither of the two is a
-    /// scene marker.
+    /// `wolf-precedes-p`: the sibling block after it is a paragraph, and either neither of the two
+    /// is a scene marker or it ends a scene and the other is one.
     precedes: bool,
     /// Its kind, which gives `wolf-scene-marker` or `wolf-scene-end`.
     kind: ParagraphKind,
@@ -947,9 +962,10 @@ struct ParagraphNeighbours {
 ///
 /// A fresh parse, as [`heading_slugs`] runs one. Siblings are the children of one element, so
 /// a paragraph in a list item or a block quote has neighbours only inside it, and a thematic
-/// break is a sibling block. The position markers are added later, by [`MarkerInjector`], so
-/// however many sit between two blocks, none of them is a sibling here, and none inside a
-/// paragraph reaches [`paragraph_kind`].
+/// break is a sibling block, but an HTML block that [`is_comment_only`] accepts is not: the
+/// blocks either side of it are each other's neighbours. The position markers are added later,
+/// by [`MarkerInjector`], so however many sit between two blocks, none of them is a sibling
+/// here, and none inside a paragraph reaches [`paragraph_kind`].
 fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbours> {
     let mut paragraphs: Vec<ParagraphNeighbours> = Vec::new();
     // Per paragraph, the index of the paragraph that is the sibling block before it.
@@ -958,6 +974,8 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
     let mut last: Vec<Option<usize>> = vec![None];
     // The inline events of the open paragraph, which holds no block.
     let mut inline: Option<Vec<Event<'_>>> = None;
+    // The text of the open HTML block, which holds no block either, so the next `End` is its own.
+    let mut html: Option<String> = None;
 
     let events = Parser::new_ext(source, options);
     for event in events {
@@ -967,6 +985,10 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
                 continue;
             }
         }
+        if let (Some(open), Event::Html(text)) = (html.as_mut(), &event) {
+            open.push_str(text);
+            continue;
+        }
         match event {
             Event::Start(tag) => {
                 if matches!(tag, Tag::Paragraph) {
@@ -974,10 +996,16 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
                     paragraphs.push(ParagraphNeighbours::default());
                     inline = Some(Vec::new());
                 }
+                if matches!(tag, Tag::HtmlBlock) {
+                    html = Some(String::new());
+                }
                 last.push(None);
             }
             Event::End(tag) => {
                 last.pop();
+                if html.take().is_some_and(|text| is_comment_only(&text)) {
+                    continue;
+                }
                 let closed = match tag {
                     TagEnd::Paragraph => paragraphs.len().checked_sub(1),
                     _ => None,
@@ -1004,8 +1032,10 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
         let (kind, before_kind) = (paragraphs[index].kind, paragraphs[before].kind);
         let no_marker =
             kind != ParagraphKind::SceneMarker && before_kind != ParagraphKind::SceneMarker;
+        let end_before_marker =
+            before_kind == ParagraphKind::SceneEnd && kind == ParagraphKind::SceneMarker;
         paragraphs[index].follows = no_marker && before_kind == ParagraphKind::Plain;
-        paragraphs[before].precedes = no_marker;
+        paragraphs[before].precedes = no_marker || end_before_marker;
     }
 
     paragraphs
