@@ -49,8 +49,12 @@ pub struct FontLicense {
 // Each text is `include_str!`'d twice because `concat!` takes only literals, not the constant;
 // the tests comparing a row's `text` against the block keep the two paths in sync.
 
-/// Inter's licence text.
-const INTER_TEXT: &str = include_str!("markdown/assets/inter-OFL.txt");
+/// Source Serif 4's licence text.
+const SOURCE_SERIF_TEXT: &str = include_str!("markdown/assets/source-serif-4-OFL.txt");
+/// Source Sans 3's licence text, CRLF throughout.
+const SOURCE_SANS_TEXT: &str = include_str!("markdown/assets/source-sans-3-OFL.txt");
+/// Source Code Pro's licence text, CRLF throughout.
+const SOURCE_CODE_TEXT: &str = include_str!("markdown/assets/source-code-pro-OFL.txt");
 /// Latin Modern Math's licence text. CRLF throughout, and it ends `\r\n\r\n`; the
 /// block is therefore mixed-EOL, which is harmless inside an HTML comment and is
 /// noted so nobody "fixes" a third party's file.
@@ -73,11 +77,41 @@ const GUST_1_0: &str = "GUST Font License 1.0 (LPPL 1.3c)";
 /// them: the preview faces first, then the editor faces, then the icon face.
 pub const FONT_LICENSES: &[FontLicense] = &[
     FontLicense {
-        font: "Inter",
+        font: "Source Serif 4",
         license: OFL_1_1,
-        provenance: "src/markdown/assets/inter-OFL.txt, committed alongside the woff2 subset the \
-                     preview document inlines",
-        text: INTER_TEXT,
+        provenance: "LICENSE.md at tag 4.005R of github.com/adobe-fonts/source-serif, sha256 \
+                     75784a295293a8992f5a8d99210566e0064a012e6dab6731305e3787f15896c7, committed \
+                     as src/markdown/assets/source-serif-4-OFL.txt, .txt so prettier's **/*.md \
+                     gate cannot reformat it. The faces are \
+                     source-serif-4.005_WOFF2/VAR/SourceSerif4Variable-Roman.ttf.woff2 and \
+                     -Italic.ttf.woff2 inside source-serif-4.005_WOFF2.zip, archive sha256 \
+                     af10e80dcd2296748b04cb9917db9f7ba0ae65101165fd2f0c16b9812d9abd28",
+        text: SOURCE_SERIF_TEXT,
+    },
+    FontLicense {
+        font: "Source Sans 3",
+        license: OFL_1_1,
+        provenance: "LICENSE.md at tag 3.052R of github.com/adobe-fonts/source-sans, sha256 \
+                     89ad2c4f66dd29127527493e729c31e731f111cf10faf5774c3db9275ed0c22c, committed \
+                     as src/markdown/assets/source-sans-3-OFL.txt, .txt so prettier's **/*.md \
+                     gate cannot reformat it. The faces are \
+                     WOFF2/VF/SourceSans3VF-Upright.ttf.woff2 and -Italic.ttf.woff2 inside \
+                     WOFF2-source-sans-3.052R.zip, archive sha256 \
+                     d7f6724027fe5ca0bab44d6121284f1fa8f66dec5f2864aa969aed347041ac95",
+        text: SOURCE_SANS_TEXT,
+    },
+    FontLicense {
+        font: "Source Code Pro",
+        license: OFL_1_1,
+        provenance: "LICENSE.md at tag 2.042R-u/1.062R-i/1.026R-vf of \
+                     github.com/adobe-fonts/source-code-pro, sha256 \
+                     7c940e28a5388e9bba866cf0e408edda45fe0899ba98665b8f6ab31dc5e4b8ff, committed \
+                     as src/markdown/assets/source-code-pro-OFL.txt, .txt so prettier's **/*.md \
+                     gate cannot reformat it. The faces are WOFF2/VF/SourceCodeVF-Upright.ttf.woff2 \
+                     and -Italic.ttf.woff2 inside \
+                     WOFF2-source-code-pro-2.042R-u_1.062R-i_1.026Rvf.zip, archive sha256 \
+                     2184c1f2bac48f4f7d952b0147dc0e48069fd1fb4a8c31b869b708efc978d365",
+        text: SOURCE_CODE_TEXT,
     },
     FontLicense {
         font: "Latin Modern Math",
@@ -137,9 +171,19 @@ pub const FONT_LICENSE_NOTICES: &str = concat!(
     "reproduced beneath its name.\n",
     "\n",
     "================================================================\n",
-    "Inter — SIL Open Font License 1.1\n",
+    "Source Serif 4 — SIL Open Font License 1.1\n",
     "================================================================\n",
-    include_str!("markdown/assets/inter-OFL.txt"),
+    include_str!("markdown/assets/source-serif-4-OFL.txt"),
+    "\n",
+    "================================================================\n",
+    "Source Sans 3 — SIL Open Font License 1.1\n",
+    "================================================================\n",
+    include_str!("markdown/assets/source-sans-3-OFL.txt"),
+    "\n",
+    "================================================================\n",
+    "Source Code Pro — SIL Open Font License 1.1\n",
+    "================================================================\n",
+    include_str!("markdown/assets/source-code-pro-OFL.txt"),
     "\n",
     "================================================================\n",
     "Latin Modern Math — GUST Font License 1.0 (LPPL 1.3c)\n",
@@ -309,13 +353,14 @@ mod tests {
     /// `FONT_LICENSES.len()` compared against itself would accept any number,
     /// including zero — at which point every "for each row" check below passes
     /// vacuously while the shipped binary carries no attribution at all.
-    const EXPECT_FONT_COUNT: usize = 5;
+    const EXPECT_FONT_COUNT: usize = 7;
 
     /// The shortest a real licence text can plausibly be, in bytes.
     ///
     /// The smallest is Latin Modern Math's GUST licence at 1417 bytes, then Symbols
-    /// Nerd Font Mono's at 2937. The OFL texts are larger still: 4380 (Inter), 4399
-    /// (JetBrains Mono) and 4506 (iA Writer Mono S). This floor
+    /// Nerd Font Mono's at 2937. The OFL texts are larger still: 4399 (JetBrains Mono),
+    /// 4492 (Source Serif 4), 4506 (iA Writer Mono S), 4566 (Source Code Pro) and 4579
+    /// (Source Sans 3). This floor
     /// therefore clears every one of them by a wide margin while still failing an
     /// `include_str!` pointed at an empty or truncated file — which otherwise
     /// produces a row that satisfies every other check here.
@@ -338,9 +383,16 @@ mod tests {
     /// safer with no non-ASCII character and no escaped quote in it. The Latin
     /// Modern Math phrase is shaped unlike the others because the GUST file
     /// carries no copyright line at all — line 2 is the only line naming the rights
-    /// holder.
+    /// holder. The Source Code Pro phrase runs on to its reserved font name because
+    /// Source Serif 4's copyright line shares its year and holder; only the ASCII-quoted
+    /// `'Source'` tells the two apart, Source Serif 4's quoting it with curly quotes.
     const PHRASES: [(&str, &str); EXPECT_FONT_COUNT] = [
-        ("Inter", "The Inter Project Authors"),
+        ("Source Serif 4", "Copyright 2014 - 2023 Adobe"),
+        ("Source Sans 3", "Copyright 2010-2022 Adobe"),
+        (
+            "Source Code Pro",
+            "2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'",
+        ),
         ("Latin Modern Math", "GUST is the Polish TeX Users Group"),
         ("JetBrains Mono", "The JetBrains Mono Project Authors"),
         ("iA Writer Mono S", "Information Architects Inc."),
@@ -376,7 +428,8 @@ mod tests {
             FONT_LICENSES.len(),
             EXPECT_FONT_COUNT,
             "FONT_LICENSES must carry exactly {EXPECT_FONT_COUNT} rows — one per bundled font \
-             (Inter and Latin Modern Math ship inside every rendered preview document; JetBrains \
+             (Source Serif 4, Source Sans 3, Source Code Pro and Latin Modern Math ship inside \
+             every rendered preview document; JetBrains \
              Mono and iA Writer Mono S ship as editor faces; Symbols Nerd Font Mono ships as the \
              icon face). Fewer means a font is distributed \
              with no licence text compiled in beside it; more means a row was added without a \

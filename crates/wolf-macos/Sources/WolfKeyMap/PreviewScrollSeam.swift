@@ -115,7 +115,7 @@ public enum PreviewScrollSeam {
     /// failure.
     case fullLoad
     /// `callAsyncJavaScript(__wolfUpdate)` with this body — NO navigation, so no
-    /// document commit, no ~1 MB CSS re-parse, and no frame at scrollY 0.
+    /// document commit, no ~2 MB CSS re-parse, and no frame at scrollY 0.
     case inPlace(body: String)
   }
 

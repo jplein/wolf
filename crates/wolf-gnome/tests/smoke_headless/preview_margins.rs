@@ -21,7 +21,11 @@ pub(crate) const PM_FILE: &str = "pmgsrc.md";
 /// How many one-line paragraphs follow the code block: a page several viewports tall, so
 /// [`PM_WHEEL_DETENTS`] scroll it well inside [`PM_SCROLL_RANGE`], as `extras.rs`'s S2 does
 /// with as many.
-const PM_PARAGRAPHS: usize = 80;
+///
+/// Consecutive paragraphs follow each other at the 24 px line height with no gap
+/// (specs/markdown-stylesheet.md#paragraphs), so the page is one line box per paragraph, and
+/// it takes this many to keep it that tall.
+const PM_PARAGRAPHS: usize = 160;
 
 /// The fenced code block (no language) at the top of [`PM_FILE`]: four short lines, so its
 /// `pre` box is `4 * 24 + 2 * 24` = 144 rows of `CODEHL_PRE_BG` whatever the width.

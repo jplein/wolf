@@ -48,7 +48,11 @@ const PT_PAINT_JS: &str = "var d = document.createElement('div'); d.style.height
 
 /// How many one-line paragraphs follow the hostile blocks: a page several viewports tall, so
 /// [`PT_WHEEL_DETENTS`] scroll it well inside [`PT_SCROLL_RANGE`].
-const PT_PARAGRAPHS: usize = 80;
+///
+/// Consecutive paragraphs follow each other at the 24 px line height with no gap
+/// (specs/markdown-stylesheet.md#paragraphs), so the page is one line box per paragraph, and
+/// it takes this many to keep it that tall.
+const PT_PARAGRAPHS: usize = 160;
 
 /// The body of [`PT_FILE`]: the box the linked stylesheet paints, first in the document so it
 /// stays in view below the boxes the script prepends; an inline script and a handler attribute

@@ -1,6 +1,6 @@
 # Markdown preview stylesheet
 
-This spec owns the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the baseline grid, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. A difference between this file and `base.css` is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
+This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. A difference between this file and `base.css` is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
 
 ## No markup
 
@@ -8,23 +8,35 @@ Never write an element name in angle brackets anywhere in an embedded stylesheet
 
 `embedded_stylesheets_carry_no_markup_like_text` in `markdown.rs` enforces this over every embedded sheet and explains the failure modes.
 
+## Faces
+
+The body is set in Source Serif 4, the headings h1 to h6 in Source Sans 3 at weight 600, and code in Source Code Pro, inline and in a code block, whose text is a code element. Each family leads a fallback stack: serif for the body, the system sans-serif stack for headings and the system monospace stack for code. The body also declares `text-wrap: pretty`.
+
+Each family is a variable font that the head inlines as an upright and an italic face, `data:font/woff2` URIs over weights 200 to 900, and Source Serif 4 keeps its optical-size axis. They are one superfamily, chosen for legibility. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
+
 ## Baseline grid
 
 The unit is 24px (16px body text times 1.5), declared once as the `--wolf-baseline` token on `body.wolf-markdown` and written B below. Every vertical margin and every declared border-box height is 0 or a whole multiple of B, and the grid is vertical only.
 
-| element | font-size | line-height | margin-top | margin-bottom |
-| ------- | --------- | ----------- | ---------- | ------------- |
-| body, p | 16px      | 24px (1B)   | p: 0       | p: 24px (1B)  |
-| h1      | 32px      | 48px (2B)   | 48px (2B)  | 24px (1B)     |
-| h2      | 24px      | 48px (2B)   | 48px (2B)  | 24px (1B)     |
-| h3      | 20px      | 24px (1B)   | 48px (2B)  | 24px (1B)     |
-| h4      | 18px      | 24px (1B)   | 24px (1B)  | 24px (1B)     |
-| h5      | 16px      | 24px (1B)   | 24px (1B)  | 24px (1B)     |
-| h6      | 14px      | 24px (1B)   | 24px (1B)  | 24px (1B)     |
+| element | font-size | line-height | margin-top | margin-bottom                      |
+| ------- | --------- | ----------- | ---------- | ---------------------------------- |
+| body, p | 16px      | 24px (1B)   | p: 0       | p: 24px (1B), 0 before a paragraph |
+| h1      | 32px      | 48px (2B)   | 48px (2B)  | 24px (1B)                          |
+| h2      | 24px      | 48px (2B)   | 48px (2B)  | 24px (1B)                          |
+| h3      | 20px      | 24px (1B)   | 48px (2B)  | 24px (1B)                          |
+| h4      | 18px      | 24px (1B)   | 24px (1B)  | 24px (1B)                          |
+| h5      | 16px      | 24px (1B)   | 24px (1B)  | 24px (1B)                          |
+| h6      | 14px      | 24px (1B)   | 24px (1B)  | 24px (1B)                          |
 
 h1 and h2 keep their 2em and 1.5em sizes. The 20/18/16/14 ramp for h3 to h6 bottoms out legibly, with h6 distinguished by weight 600 rather than by size. h2 takes 48px leading because the only other grid-legal value at a 24px font is 24px, a ratio of 1.0, where wrapped lines nearly touch.
 
 h1 to h3 have more space above than below, and h4 to h6 have equal space above and below. Every heading is followed by one baseline, and margin collapsing does the section spacing: a paragraph's 24px bottom margin against an h2's 48px top margin collapses to 48, which is 2B.
+
+## Paragraphs
+
+A paragraph whose previous sibling block is a paragraph has a first-line indent of 1.5em, and that previous paragraph has no bottom margin, so the two follow each other at the body's 24px line height with no space between them, on the grid. Every other paragraph has no indent and keeps the space above it: the first in the document, and the first after a heading, a list, a quote, a code block or a rule. Siblings are the blocks of one parent, so the rule holds inside block quotes and list items too, and the position markers between blocks are not blocks.
+
+A selector can skip a marker run of fixed length, or ask about every sibling before an element as the edge rules do, but it cannot find the nearest block before a paragraph across a run with no bound, and a top-level block is preceded by a marker for each of its own source lines. The renderer therefore opens a paragraph with the class `wolf-follows-p` when the block before it is a paragraph, and `wolf-precedes-p` when the block after it is one, and `base.css` styles those classes.
 
 ## Border compensation
 
@@ -40,11 +52,11 @@ No compensation is needed for `blockquote`, which has no border and no vertical 
 
 Inline code costs the grid through font metrics, not padding. The inherited 24px line-height makes the code box 24px tall, but an inline box distributes its leading as half-leading around its own face's metrics: with line-height L, ascent A and descent D, it extends (L + A − D) / 2 above its baseline and (L − A + D) / 2 below. The line box is the union of the boxes present, L + (max(A − D) − min(A − D)) / 2, which exceeds L whenever the body and monospace faces disagree on A − D.
 
-The excess is 2px for a paragraph and for a list and 3px for `pre`, whose UA stylesheet gives it its own monospace family, and because every later block shifts with it, the error accumulates.
+Every later block shifts with a line that grew, so the error accumulates. With the bundled faces, A − D is 0.701em for Source Serif 4 and 0.711em for Source Code Pro, about 11.2px at the body's 16px against 10.0px at the code's 14px before WebKit rounds them. Without the zero, `preview_inline_code_keeps_the_baseline_grid_under_cage` reads the paragraphs either side of its h3 122px apart, top to top, instead of 120, those either side of its h4 and its h6 97px apart instead of 96, and its closing rule 365px below the content's top instead of 360.
 
 `line-height: 0` on the code element removes that union term, so a block carrying inline code keeps the body's line height and stays on the grid. `preview_inline_code_keeps_the_baseline_grid_under_cage` asserts the resulting grid against a real render. Overriding the code element's `font-family` to `inherit` instead is rejected: it loses the monospace face, and it falls short anyway, because the code element's `0.875em` size still gives its box an A − D different from the body's.
 
-The chip's background survives, because an inline box's content area comes from its font metrics rather than from line-height: a paragraph line's chip pixels occupy a 20-row band inside its 24px line box, and a heading's chip follows the heading's font size. Glyphs do not overflow their line, even with deliberate descenders and tall ascenders. `preview_inline_code_keeps_the_baseline_grid_under_cage` pins both from a real render. The rule changes the document macOS renders too, and every number here is a Linux WebKitGTK reading; macOS is unmeasured.
+The chip's background survives, because an inline box's content area comes from its font metrics rather than from line-height: a paragraph line's chip pixels occupy a 22-row band inside its 24px line box, and a heading's chip follows the heading's font size. Glyphs do not overflow their line, even with deliberate descenders and tall ascenders. `preview_inline_code_keeps_the_baseline_grid_under_cage` pins both from a real render. The rule changes the document macOS renders too, and every number here is a Linux WebKitGTK reading; macOS is unmeasured.
 
 Do not undo it either way. Giving `pre code`, or the highlight spans inside it, a line-height reintroduces the union term on every line carrying a highlighted token, a per-token error, as `pre_code_declares_no_leading_of_its_own` pins. Deleting the zero because `pre` declares its own 24px deletes it for inline code in paragraphs and list items too, which is what the zero is for.
 

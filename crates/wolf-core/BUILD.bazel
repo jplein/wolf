@@ -353,6 +353,7 @@ rust_test(
 rust_test(
     name = "markdown_render",
     srcs = ["tests/markdown_render.rs"],
+    compile_data = glob(["src/markdown/assets/*.woff2"]),
     crate_root = "tests/markdown_render.rs",
     size = "small",
     edition = "2021",

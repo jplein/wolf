@@ -172,7 +172,7 @@ struct PaneWidgets {
     /// keeps a web view attached across every split, close and divider drag: a
     /// rebuild re-parents the host, and the view is the host's child rather than the
     /// tree's. Unparenting it instead would cost a WebProcess respawn and a fresh
-    /// cold load (~255 ms from the call) on every layout change.
+    /// cold load (about 110 ms from the call) on every layout change.
     host: gtk::Overlay,
     /// The pane's drawing area (reused by [`PaneId`] across tree rebuilds).
     area: gtk::DrawingArea,

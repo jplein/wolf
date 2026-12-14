@@ -637,7 +637,11 @@ pub(crate) const PS_FILE: &str = "psv.md";
 
 /// How many paragraphs [`PS_FILE`] holds: a page several viewports tall, so
 /// [`PS_WHEEL_DETENTS`] scroll it well inside its range.
-const PS_PARAGRAPHS: usize = 80;
+///
+/// Consecutive paragraphs follow each other at the 24 px line height with no gap
+/// (specs/markdown-stylesheet.md#paragraphs), so the page is one line box per paragraph, and
+/// it takes this many to keep it that tall.
+const PS_PARAGRAPHS: usize = 160;
 
 /// How many wheel detents run 1 scrolls the preview by.
 const PS_WHEEL_DETENTS: usize = 10;

@@ -113,7 +113,7 @@ pub fn present(parent: &adw::ApplicationWindow) {
 mod tests {
     use super::*;
 
-    /// The distinctive phrase from Inter's licence, RE-TYPED here as a local
+    /// The distinctive phrase from Source Serif 4's licence, RE-TYPED here as a local
     /// literal.
     ///
     /// None of the phrases below may be imported from
@@ -123,7 +123,14 @@ mod tests {
     /// than from the shared OFL boilerplate, which several of the texts have in
     /// common and which therefore could not tell a mis-wired `include_str!` apart
     /// from a correct one.
-    const INTER_PHRASE: &str = "The Inter Project Authors";
+    const SOURCE_SERIF_PHRASE: &str = "Copyright 2014 - 2023 Adobe";
+    /// The distinctive phrase from Source Sans 3's licence.
+    const SOURCE_SANS_PHRASE: &str = "Copyright 2010-2022 Adobe";
+    /// The distinctive phrase from Source Code Pro's licence. It runs on to the reserved font
+    /// name because Source Serif 4's copyright line shares its year and holder, and only the
+    /// ASCII-quoted `'Source'` tells the two apart.
+    const SOURCE_CODE_PHRASE: &str =
+        "2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'";
     /// The distinctive phrase from Latin Modern Math's licence. Shaped unlike the
     /// others because the GUST file carries no copyright line at all — line 2
     /// is the only line naming the rights holder.
@@ -141,8 +148,10 @@ mod tests {
 
     /// Every phrase, with the font it belongs to, for a failure message that names
     /// which licence went missing.
-    const PHRASES: [(&str, &str); 5] = [
-        ("Inter", INTER_PHRASE),
+    const PHRASES: [(&str, &str); 7] = [
+        ("Source Serif 4", SOURCE_SERIF_PHRASE),
+        ("Source Sans 3", SOURCE_SANS_PHRASE),
+        ("Source Code Pro", SOURCE_CODE_PHRASE),
         ("Latin Modern Math", LATIN_MODERN_PHRASE),
         ("JetBrains Mono", JETBRAINS_PHRASE),
         ("iA Writer Mono S", IA_WRITER_PHRASE),

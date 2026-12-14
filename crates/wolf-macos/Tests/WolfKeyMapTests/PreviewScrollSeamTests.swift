@@ -2147,7 +2147,7 @@ final class PreviewScrollSeamTests: XCTestCase {
         pendingSlot, "\(flavor): the descriptor moved to the live slot, so nothing pends")
 
       // Step 7: the very next edit is therefore the cheap in-place swap, instead of
-      // another ~965 KiB navigation.
+      // another ~2 MiB navigation.
       let nextBody = "<p>after the straddle</p>"
       XCTAssertEqual(
         strategy(

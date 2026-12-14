@@ -1,6 +1,6 @@
 //! Preview rendering smokes, read from raw pixels: fenced-code highlighting, the code block's
-//! background in each appearance, the inline-code baseline grid and the file picker drawn over a
-//! live preview.
+//! background in each appearance, the inline-code baseline grid, the paragraph rule and the file
+//! picker drawn over a live preview.
 
 use super::config::{APPEARANCE_FORCED_DARK, APPEARANCE_FORCED_LIGHT};
 use super::preview::{
@@ -95,8 +95,7 @@ const CODEHL_PARAGRAPH: &str =
 /// field members) and chroma 67 (string literals). Keywords, numbers, operators,
 /// punctuation, user type names and package identifiers are all `#e0e2ea`, chroma 10,
 /// and comments are chroma 9. A fence led by comments or by a `const` block therefore
-/// buys almost no chromatic ink: two such candidates of this height measured 528 and
-/// 605 chromatic pixels against this one's 1209. Density of CALLS, TYPES and STRING
+/// buys almost no chromatic ink. Density of CALLS, TYPES and STRING
 /// LITERALS is what [`CODEHL_MIN_CHROMA_PX`]'s headroom is bought with; more lines of
 /// the wrong tokens buy nothing.
 ///
@@ -107,7 +106,7 @@ const CODEHL_PARAGRAPH: &str =
 /// typed, so no editor or formatter can silently turn it into spaces.
 ///
 /// **Do NOT reason about the two blocks' INK masses.** They are not equal — MEASURED
-/// 2697 and 2622 non-background pixels despite byte-identical text — because chromatic
+/// 2367 and 2294 non-background pixels despite byte-identical text — because chromatic
 /// ink produces more pixels that differ from the background than neutral ink does.
 /// The CHROMA comparison below is the sound one; an ink comparison would not be.
 const CODEHL_FENCE_BODY: &str = "import \"fmt\"\n\
@@ -237,14 +236,14 @@ pub(crate) const CODEHL_PRE_BG: Rgb8 = (0x25, 0x25, 0x25);
 /// chroma 10 — and only function names, builtin types, struct fields and string
 /// literals carry real colour, at chroma 108, 89 and 67. What this constant separates
 /// is therefore real token colour from the near-neutral BULK of the same block, and the
-/// histogram cliff between them is sharp: chroma bucket 10 holds 216 pixels and bucket
-/// 11 holds 7, a 31x drop. The legal window is [11, 67] — above the near-neutral spike,
+/// histogram cliff between them is sharp: chroma bucket 10 holds 142 pixels and bucket
+/// 11 holds 17, an 8.4x drop. The legal window is [11, 67] — above the near-neutral spike,
 /// at or below the weakest real token colour. 32 sits 3.2x above the spike and 2.1x
 /// below that weakest colour, near the window's log-midpoint.
 ///
 /// MEASURED chromatic-pixel counts inside the highlighted block at rising thresholds:
-/// `>= 1` 2630, `>= 8` 1961, `>= 12` 1544, `>= 32` 1209, `>= 64` 658, maximum chroma
-/// 108. Any threshold in [12, 66] leaves a count between 658 and 1544, so no floor in
+/// `>= 1` 2308, `>= 8` 1709, `>= 12` 1313, `>= 32` 1018, `>= 64` 520, maximum chroma
+/// 108. Any threshold in [12, 64] leaves a count between 520 and 1313, so no floor in
 /// the low hundreds can be flipped by the choice.
 ///
 /// Only ONE of the two ways to get this wrong is self-announcing on this host. Too HIGH
@@ -258,11 +257,11 @@ const CODEHL_CHROMA_MIN: u16 = 32;
 
 /// The fewest chromatic pixels the HIGHLIGHTED block must carry.
 ///
-/// MEASURED 1209 at [`CODEHL_CHROMA_MIN`] over the block's 354 x 144 = 50,976 pixels,
-/// so this floor leaves 4.0x of headroom. An ACCEPTANCE CRITERION and not a tuned
+/// MEASURED 1018 at [`CODEHL_CHROMA_MIN`] over the block's 354 x 144 = 50,976 pixels,
+/// so this floor leaves 3.4x of headroom. An ACCEPTANCE CRITERION and not a tuned
 /// number: it is 12x above the smallest floor
-/// [`codehl_chroma_thresholds_are_separated`] admits, and it stays 2.2x clear at the
-/// most pessimistic threshold [`CODEHL_CHROMA_MIN`]'s legal window allows (658 at
+/// [`codehl_chroma_thresholds_are_separated`] admits, and it stays 1.7x clear at the
+/// most pessimistic threshold [`CODEHL_CHROMA_MIN`]'s legal window allows (520 at
 /// `>= 64`). A block that lost its highlighting reads 0 rather than a smaller positive
 /// number — the control block measures exactly that, in the same capture.
 ///
@@ -292,8 +291,8 @@ const CODEHL_MAX_CHROMA_PX: usize = 5;
 ///
 /// TWO baseline units. A `pre` holding [`CODEHL_FENCE_BODY`]'s four lines is
 /// 24 (padding) + 4 x 24 (lines) + 24 (padding) = 144 rows, and the gap between the two
-/// blocks is 24 rows of pure background. MEASURED: both blocks 144 rows tall (absolute
-/// 231..375 and 399..543), separated by a 24-row gap that is 0 % [`CODEHL_PRE_BG`].
+/// blocks is 24 rows of pure background. MEASURED: both bridged blocks 144 rows tall
+/// (absolute 231..375 and 399..543), separated by a 24-row gap that is 0 % [`CODEHL_PRE_BG`].
 ///
 /// The floor is a third of a real block and many times the one- or two-row artifact at
 /// a block's own antialiased edge that it exists to discard, so it discriminates
@@ -301,6 +300,22 @@ const CODEHL_MAX_CHROMA_PX: usize = 5;
 /// run is the right height — a run truncated by the scan limit clears it comfortably,
 /// which is why the smoke also compares the two runs' heights to each other.
 const CODEHL_MIN_BLOCK_ROWS: usize = 48;
+
+/// The tallest gap, in rows, that [`bridged_majority_runs`] closes between two majority runs of
+/// [`CODEHL_PRE_BG`] in the code-highlight smoke. A quarter of the 24 px baseline unit.
+///
+/// The lower side of the margin is the text's own ink. A line of [`CODEHL_FENCE_BODY`] reaches
+/// past the sampled columns' midpoint, so on its densest stroke rows the glyphs can leave the
+/// `pre` colour a minority even though the block is painted behind them. MEASURED: one such row
+/// in each block, which without the bridge splits each block in two.
+///
+/// The upper side is the 24-row gap between the two blocks, which is 0 % [`CODEHL_PRE_BG`]
+/// (see [`CODEHL_MIN_BLOCK_ROWS`]). A bridge that tall would close it, and the two blocks would
+/// read as one run.
+///
+/// The smoke's `readings:` line prints the unbridged strips, so measure the gaps there before
+/// changing this.
+const CODEHL_MAX_INK_GAP_ROWS: usize = 6;
 
 /// A pixel's CHROMA: `max(r, g, b) - min(r, g, b)`.
 ///
@@ -385,7 +400,7 @@ impl BlockRun {
 /// The strict majority has a limit of its own. A line whose ink reaches past the sampled
 /// columns' midpoint can leave `colour` a minority on its densest stroke rows, which splits one
 /// block into several runs. A fixture with such lines is located with [`bridged_majority_runs`],
-/// as [`CODEBG_FENCE_BODY`]'s lines are.
+/// as [`CODEBG_FENCE_BODY`]'s and [`CODEHL_FENCE_BODY`]'s lines are.
 fn row_is_majority(capture: &Capture, rect: SampleRect, y: usize, colour: Rgb8) -> bool {
     let width = rect.x1 - rect.x0;
     let hits = (rect.x0..rect.x1)
@@ -397,11 +412,11 @@ fn row_is_majority(capture: &Capture, rect: SampleRect, y: usize, colour: Rgb8) 
 /// Every maximal run of majority-`colour` rows inside `rect`, in top-to-bottom order,
 /// with runs shorter than `min_rows` discarded.
 ///
-/// This is how the two code blocks are LOCATED, with no magic constant: the blocks are
-/// wherever the renderer put them, and the 24 px inter-block gap — 100 %
-/// [`PREVIEW_DARK_BG`], 0 % [`CODEHL_PRE_BG`] — is what separates them. The
-/// `min_rows` filter is what stops a single antialiased row at a block's own edge from
-/// being reported as a third block.
+/// Its runs are what [`bridged_majority_runs`] joins into code blocks, with no magic constant:
+/// the blocks are wherever the renderer put them, and the 24 px inter-block gap — 100 %
+/// [`PREVIEW_DARK_BG`], 0 % [`CODEHL_PRE_BG`] — is what separates them. Runs that feed
+/// [`bridged_majority_runs`] take a `min_rows` of 1, because it filters heights only after the
+/// merge.
 fn majority_colour_runs(
     capture: &Capture,
     rect: SampleRect,
@@ -506,9 +521,8 @@ WAIT_INTERVAL=0.2
 SETTLE=1.0
 FILE_TRIES=100
 # PREVIEW_SETTLE -- budgeted FROM THE CALL, not from the web view's Started event;
-# PREVIEW_SCENARIO's doc comment carries the measurement behind it (~255 ms for a
-# cold open, about 110 ms of that spent spawning the WebProcess before Started
-# fires). This spend is a cold open. Do not trim it.
+# PREVIEW_SCENARIO's doc comment carries the measurement behind it. This spend is a
+# cold open. Do not trim it.
 PREVIEW_SETTLE=2.0
 
 "$WOLF_BIN" &
@@ -664,7 +678,7 @@ exit 0
 /// | 2 | the PNG is present and decodes at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and what makes every derived rectangle mean what it says |
 /// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — a preview pane exists, and exactly two panes do |
 /// | 4 | `web_top` is locatable | precondition — the web view's own top edge, self-located from the pixels |
-/// | 5 | exactly TWO majority-[`CODEHL_PRE_BG`] runs of at least [`CODEHL_MIN_BLOCK_ROWS`] rows, of EQUAL height | precondition — BOTH fences rendered as `pre` blocks, and NEITHER was clipped by the scan limit. The run COUNT cannot see a clipped block: a truncated run is still exactly one run, and a control rect short of its subject can only LOWER claim 7's count, which would make the control read stronger than it is. |
+/// | 5 | exactly TWO bridged majority-[`CODEHL_PRE_BG`] runs, gaps of up to [`CODEHL_MAX_INK_GAP_ROWS`] rows closed, of at least [`CODEHL_MIN_BLOCK_ROWS`] rows, of EQUAL height | precondition — BOTH fences rendered as `pre` blocks, and NEITHER was clipped by the scan limit. The run COUNT cannot see a clipped block: a truncated run is still exactly one run, and a control rect short of its subject can only LOWER claim 7's count, which would make the control read stronger than it is. |
 /// | 6 | run 1 carries at least [`CODEHL_MIN_CHROMA_PX`] chromatic pixels | **discriminator** — the vendored parsers reach the rendered document (feat-list row "Syntax-highlighted code blocks") |
 /// | 7 | run 2 carries at most [`CODEHL_MAX_CHROMA_PX`] chromatic pixels | **in-capture control** — the chroma in run 1 comes from the highlighter and not from the renderer |
 /// | 8 | the langtree readback's first token is [`CODEHL_LANGTREE_OK`] | **discriminator** — the vendored trees fire `init.lua`'s gate inside the running application (feat-list row "Vendored treesitter plugins and parsers", its editor half) |
@@ -836,22 +850,38 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
         capture.width,
         capture.height
     );
-    let blocks = majority_colour_runs(&capture, block_scan, CODEHL_PRE_BG, CODEHL_MIN_BLOCK_ROWS);
-    eprintln!("{SMOKE} readings: web top {web_top}; CODEHL_PRE_BG runs {blocks:?}");
+    let blocks = bridged_majority_runs(
+        &capture,
+        block_scan,
+        CODEHL_PRE_BG,
+        CODEHL_MAX_INK_GAP_ROWS,
+        CODEHL_MIN_BLOCK_ROWS,
+    );
+    let strips = majority_colour_runs(&capture, block_scan, CODEHL_PRE_BG, 1);
+    eprintln!(
+        "{SMOKE} readings: web top {web_top}; CODEHL_PRE_BG bridged runs {blocks:?}; strips of \
+         any height, unbridged, {strips:?}"
+    );
     assert_eq!(
         blocks.len(),
         2,
-        "{SMOKE}: found {} majority-CODEHL_PRE_BG run(s) of at least {CODEHL_MIN_BLOCK_ROWS} rows \
-         below the web view's top edge (row {web_top}), expected exactly 2: {blocks:?}. ZERO means \
-         no code block rendered as a `pre` at all — the document is not the fixture, or \
+        "{SMOKE}: found {} bridged majority-CODEHL_PRE_BG run(s) of at least \
+         {CODEHL_MIN_BLOCK_ROWS} rows, gaps of up to CODEHL_MAX_INK_GAP_ROWS = \
+         {CODEHL_MAX_INK_GAP_ROWS} rows closed, below the web view's top edge (row {web_top}), \
+         expected exactly 2: {blocks:?}. The unbridged strips of any height are {strips:?}. ZERO \
+         means no code block rendered as a `pre` at all — the document is not the fixture, or \
          `CODEHL_PRE_BG` = {CODEHL_PRE_BG:?} is no longer the `pre` background in \
          `wolf-core`'s `markdown/themes/default.css`, or the appearance is not dark. ONE means the \
-         two blocks merged, which needs the 24 px inter-block gap to have disappeared — or means \
-         one fence did not render as a block, which for the {CODEHL_PLAIN_LANG:?} one would say \
-         `render_source_html` stopped degrading an unknown language to the plain render. MORE than \
-         two means something else on the page paints that colour across the sampled width. Both \
-         blocks are located from the PIXELS, so this says nothing about where the renderer put \
-         them. Capture kept at {}. {}",
+         two blocks merged, which needs the 24 px inter-block gap to have shrunk to \
+         CODEHL_MAX_INK_GAP_ROWS or below — or means one fence did not render as a block, which \
+         for the {CODEHL_PLAIN_LANG:?} one would say `render_source_html` stopped degrading an \
+         unknown language to the plain render. MORE than two has two readings, told apart in the \
+         strips: something else on the page paints that colour across the sampled width, or a \
+         line's ink starved more consecutive rows than the bridge closes, which shows as a gap \
+         of a few rows inside a block. Re-measure those strips before widening \
+         CODEHL_MAX_INK_GAP_ROWS, because a bridge as tall as the inter-block gap merges the two \
+         blocks. Both blocks are located from the PIXELS, so this says nothing about where the \
+         renderer put them. Capture kept at {}. {}",
         blocks.len(),
         out_png.display(),
         row_hits_listing(block_scan, &capture.row_hits(block_scan, CODEHL_PRE_BG))
@@ -918,7 +948,7 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
              A max chroma near zero with plenty of ink means the block rendered NEUTRAL. A max \
              chroma above {CODEHL_CHROMA_MIN} with a count below the floor means the palette \
              moved rather than the highlighting stopped — a re-measurement, not a regression, and \
-             the MEASURED headroom is 4.0x, so one lost token cannot get you here. Do NOT lower \
+             the MEASURED headroom is 3.4x, so one lost token cannot get you here. Do NOT lower \
              this floor: `codehl_chroma_thresholds_are_separated` exists because a floor below \
              the control's ceiling disarms the pair.",
             hl_rect.pixels(),
@@ -1054,7 +1084,7 @@ fn codehl_chroma_thresholds_are_separated() {
          `preview_highlights_a_fenced_code_block_under_cage` stops discriminating: a block that \
          lost its highlighting completely reads at the control's level, and if that level clears \
          the floor then BOTH of its chroma claims pass on a document with no colour in it at all \
-         — green, with nothing naming the constant that disarmed it. The measured values are 1209 \
+         — green, with nothing naming the constant that disarmed it. The measured values are 1018 \
          chromatic pixels in the highlighted block and 0 in the control, so restore the floor and \
          the ceiling to values that keep this ratio rather than widening it to admit them."
     );
@@ -1558,10 +1588,11 @@ const CODEGRID_SOURCE_FILE: &str = "cgrid.md";
 /// ## Every part of this shape is load-bearing
 ///
 /// **Four paragraphs and three headings, not one paragraph.** The defect the code
-/// element's `line-height: 0` removes is CUMULATIVE: each line carrying inline code was
-/// 26 px rather than 24, so the error grows by 2 px per preceding code-carrying block. One
-/// paragraph would separate the two states by 2 px; the four here separate them by 8
-/// before the headings' lines add theirs, which is well outside any antialiasing question.
+/// element's `line-height: 0` removes is CUMULATIVE: every later block shifts with a line
+/// that grew, so the error accumulates down the document, and these seven code-carrying
+/// blocks carry it past any antialiasing question. MEASURED with the bundled faces and that
+/// zero deleted: the pitches across the h3, h4 and h6 read 122, 97 and 97 rather than 120,
+/// 96 and 96, and the rule lands 5 px low.
 ///
 /// **A heading between each pair of paragraphs.** Each one is the subject of the
 /// baseline-below claim, that the paragraph after it starts one baseline below the
@@ -1644,10 +1675,10 @@ const CODEGRID_HR_COLOUR: Rgb8 = (0x3a, 0x3a, 0x3a);
 /// | rule | 360 | 336 + max(24, 24) |
 ///
 /// With h3 to h6 at 0 below, the paragraphs start at 96, 168 and 240 and the rule lands at
-/// 288. Without the code element's `line-height: 0`, each line carrying code is taller than
+/// 288. Without the code element's `line-height: 0`, a line carrying code can be taller than
 /// 24 px, because the line box is the UNION of the body face's box and the monospace code
-/// box and the two disagree on (ascent - descent): 2 px per paragraph, measured, and an
-/// unmeasured amount per heading. The rule then lands at least 8 px low.
+/// box and the two disagree on (ascent - descent). MEASURED with the bundled faces: the rule
+/// then lands 5 px low, at 365.
 ///
 /// Absolute row 519 with the content's top at 159, MEASURED. The feared "no row matches the
 /// rule's colour exactly" outcome, which a fractional device-pixel landing would produce,
@@ -1669,32 +1700,33 @@ const CODEGRID_CHIP_COLOUR: Rgb8 = (0x2b, 0x2b, 0x2b);
 /// rather than all seven is deliberate: bands summed would let surviving chips cover for
 /// one that vanished.
 ///
-/// MEASURED: the first paragraph's chip is the run 162..182, 20 rows, inside its 24 px line
-/// box. With the content's top at 159 that is offsets 3..23, entirely inside this band. The
-/// other paragraphs' chips are MEASURED at 282..302, 378..398 and 474..494, each at the same
+/// MEASURED: the first paragraph's chip is the run 161..183, 22 rows, inside its 24 px line
+/// box. With the content's top at 159 that is offsets 2..24, entirely inside this band. The
+/// other paragraphs' chips are MEASURED at 281..303, 377..399 and 473..495, each at the same
 /// inset in its own line box.
 const CODEGRID_CHIP_BAND_PX: usize = 24;
 
 /// The fewest exactly-[`CODEGRID_CHIP_COLOUR`] pixels the first paragraph's band must
 /// carry.
 ///
-/// MEASURED **743** in the sampled band, at 20–50 exact pixels per row across the 20
+/// MEASURED **860** in the sampled band, at 20–48 exact pixels per row across the 22
 /// rows the chip occupies. The per-row figure varies because GLYPH INK sits on top of
 /// the chip: the rows through the middle of the letterforms carry the FEWEST exact
 /// pixels (20–30) and the chip's first and last rows carry 38, which is the opposite of
 /// what a rounded-corner explanation would predict.
 ///
-/// The floor is set well below 743 rather than at it, per this binary's discipline of
-/// picking a floor with headroom rather than the measured value: 6.2x, which is what
+/// The floor is set well below 860 rather than at it, per this binary's discipline of
+/// picking a floor with headroom rather than the measured value: 7.2x, which is what
 /// keeps the assertion from failing on a host whose glyph rasterization differs. With no
 /// `background-color` on the code rule in `wolf-core`'s `markdown/themes/default.css`
-/// the count is **4**, so the discrimination is not marginal at any floor in this range.
+/// the whole band counts **fewer than 6**, so the discrimination is not marginal at any
+/// floor in this range.
 ///
-/// That measured 4 also settles the question the WIDE band raised, and it settles it
+/// That measurement also settles the question the WIDE band raised, and it settles it
 /// affirmatively: a band reaching further left than the rule's could in principle pick
 /// up `#2b2b2b` from the EDITOR half and mask a genuine collapse, which would make this
 /// assertion measure the wrong thing. With the chip's background removed the whole band
-/// reads 4 stray pixels, so it carries no contamination worth a floor of 120 — the
+/// reads fewer than 6 stray pixels, so it carries no contamination worth a floor of 120 — the
 /// argument that a wider band can only add to a floor is MEASURED here rather than
 /// merely reasoned.
 const CODEGRID_MIN_CHIP_PX: usize = 120;
@@ -1770,16 +1802,16 @@ const CODEGRID_CHIP_SPLIT_X_PX: f64 = 170.0;
 /// The fewest exactly-[`CODEGRID_CHIP_COLOUR`] pixels a row of one band needs to count as
 /// a chip row in [`exact_colour_runs`].
 ///
-/// MEASURED for the first paragraph's chip: a stray reading of 4 pixels across its whole
-/// band with the chip unpainted, and at least 20 on every row the chip occupies. 6 sits
-/// between the two with room on both sides: 4 pixels across the whole band means no single
+/// MEASURED for the first paragraph's chip: a stray reading of fewer than 6 pixels across its
+/// whole band with the chip unpainted, and at least 20 on every row the chip occupies. 6 sits
+/// between the two with room on both sides: fewer than 6 across the whole band means no single
 /// row can reach 6.
 const CODEGRID_CHIP_ROW_MIN_PX: usize = 6;
 
 /// The fewest consecutive chip rows [`exact_colour_runs`] keeps as one chip.
 ///
-/// MEASURED: the smallest chip, the h6's at 0.875 x 14 = 12.25 px, spans 18 rows (428..446),
-/// and the first paragraph's spans 20. 10 keeps both while dropping a run of a few rows
+/// MEASURED: the smallest chip, the h6's at 0.875 x 14 = 12.25 px, spans 19 rows (426..445),
+/// and the first paragraph's spans 22. 10 keeps both while dropping a run of a few rows
 /// that antialiased heading ink could produce.
 const CODEGRID_CHIP_MIN_ROWS: usize = 10;
 
@@ -1900,8 +1932,8 @@ exit 0
 /// between their line boxes, and the first paragraph's line box starts at the content's
 /// top. A heading's chip has an inset of its own, so only its MIDDLE row is used, and only
 /// to say which 24 px line box it is in. That the middle row of a heading's chip lies
-/// inside the heading's line box is MEASURED: the middles are rows 244, 340 and 437, at
-/// offsets 85, 181 and 278, inside the boxes at offsets 72..96, 168..192 and 264..288. It
+/// inside the heading's line box is MEASURED: the middles are rows 244, 339 and 435, at
+/// offsets 85, 180 and 276, inside the boxes at offsets 72..96, 168..192 and 264..288. It
 /// holds because of the faces' metrics: the code element's content area, at 0.875 of the
 /// heading's size, sits around the heading's baseline, so its middle falls within a few rows
 /// of the line box's middle.
@@ -2118,10 +2150,10 @@ fn preview_inline_code_keeps_the_baseline_grid_under_cage() {
         chip_hits >= CODEGRID_MIN_CHIP_PX,
         "{SMOKE}: the FIRST paragraph's line box (band {chip:?}, {} pixels) carries {chip_hits} \
          pixels that are exactly CODEGRID_CHIP_COLOUR = {CODEGRID_CHIP_COLOUR:?}, below the \
-         {CODEGRID_MIN_CHIP_PX} floor. The measured value is 743, at 20–50 per row across the 20 \
+         {CODEGRID_MIN_CHIP_PX} floor. The measured value is 860, at 20–48 per row across the 22 \
          rows the chip occupies.\n\
-         A count in SINGLE DIGITS — 4 measured with the chip's background removed — means no chip \
-         is painted at all. The NAMED cause: `body.wolf-markdown code` in `wolf-core`'s \
+         A count in SINGLE DIGITS — fewer than 6 measured with the chip's background removed — \
+         means no chip is painted at all. The NAMED cause: `body.wolf-markdown code` in `wolf-core`'s \
          `markdown/themes/default.css` lost its `background-color`. The rule offset of assertion \
          8 is unaffected in that case — removing a background changes no geometry — and this \
          assertion is the only one in either suite that can see it. The other cause is the engine \
@@ -2283,10 +2315,417 @@ fn preview_inline_code_keeps_the_baseline_grid_under_cage() {
          last paragraph's bottom margin grown to 48. A reading larger by a constant with every \
          pitch intact can also mean the root style's padding-top is not EDITOR_PADDING_PX, \
          which moves the first paragraph's chip and the rule together: that chip's top row, \
-         {origin} here, is MEASURED 3 px below the content's top when the padding holds.\n\
+         {origin} here, is MEASURED 2 px below the content's top when the padding holds.\n\
          Any other offset that is not a multiple of 24 is a third state: re-derive the \
          arithmetic in CODEGRID_HR_OFFSET_PX before touching this constant, and do not adjust it \
          to make a run pass. Capture kept at {}.",
+        out_png.display()
+    );
+}
+
+// --- The paragraph rule: a follower indented, the gap before it closed --------
+
+/// The markdown file the paragraph-rule smoke opens and then previews.
+///
+/// Nothing here is OCR'd, so this name contributes no row to `RELAUNCH_FIXTURE_NAMES` for
+/// the reason [`CODEHL_SOURCE_FILE`] does not.
+const PRULE_SOURCE_FILE: &str = "prule.md";
+
+/// The whole body of [`PRULE_SOURCE_FILE`]: a paragraph, an h4, two consecutive paragraphs, a
+/// one-item list, a paragraph, a code block, a paragraph, then a thematic break.
+///
+/// ## Every part of this shape is load-bearing
+///
+/// **Each paragraph after the first is preceded by a different kind of block.** The first one
+/// opens the document; A follows the heading, B follows A, C the list and D the code block. Only
+/// B is a follower, so only B is indented, and A is the one whose bottom margin closes.
+///
+/// **B is seven source lines that render as one.** Each line puts a position marker before
+/// it, so more markers sit between A and B than a fixed sibling-selector list skips. Its
+/// soft breaks render as spaces, so its line reads exactly as A's does.
+///
+/// **Every paragraph starts with the same word, and no block wraps.** The left ink of a line is
+/// its first glyph's, so the same glyph at the same position gives the same column, and a
+/// block that wrapped would add a run of ink rows that the run count reads as an extra block.
+///
+/// **No paragraph, list item or code line has a descender.** A line's ink then ends at its
+/// baseline, well above the next line box's ascenders, so two consecutive paragraphs at a 24 px
+/// pitch read as two runs of ink rows rather than one.
+///
+/// **The trailing thematic break is the RULER**, as [`CODEGRID_SOURCE_BODY`] says, behind a
+/// blank line for the same reason.
+///
+/// The words are NATO, for the reason [`CODEGRID_SOURCE_BODY`] gives.
+const PRULE_SOURCE_BODY: &str = "lima lima lima lima lima lima lima\n\n\
+                                 #### oscar papa quebec\n\n\
+                                 lima lima lima lima lima lima lima\n\n\
+                                 lima\nlima\nlima\nlima\nlima\nlima\nlima\n\n\
+                                 - mike november\n\n\
+                                 lima lima lima lima lima lima lima\n\n\
+                                 ~~~\nzulu\n~~~\n\n\
+                                 lima lima lima lima lima lima lima\n\n\
+                                 ---";
+
+/// The blocks of [`PRULE_SOURCE_BODY`] above the rule, in document order, each one line of ink.
+const PRULE_BLOCKS: [&str; 8] = ["P0", "h4", "A", "B", "list", "C", "code", "D"];
+
+/// Name suffix of the paragraph-rule smoke's config directory sibling.
+const PRULE_SUFFIX: &str = "-prule";
+
+/// The paragraph-rule smoke's capture. Under `XDG_RUNTIME_DIR`, for the reason
+/// [`CODEHL_PNG_NAME`] gives.
+const PRULE_PNG_NAME: &str = "wolf_gnome_paragraph_rule.png";
+
+/// File the captive Neovim writes its window/buffer list into.
+const PRULE_WINS_NAME: &str = "wolf_gnome_paragraph_rule_wins.txt";
+
+/// The first-line indent of a paragraph that follows another, in px: 1.5em of the 16 px body.
+///
+/// RE-TYPED from specs/markdown-stylesheet.md#paragraphs and the body size of its Baseline
+/// grid section, for the reason [`CODEGRID_HR_COLOUR`] gives.
+const PARA_INDENT_PX: usize = 24;
+
+/// The least value every channel of a pixel reaches for it to count as ink.
+///
+/// Every text colour of the dark palette is above it on all three channels, the body's
+/// `#d4d4d4`, the headings' `#ffffff` and code's `#e6e6e6`, and everything else this page
+/// paints is below it on all three: the background `#1b1b1b`, the code block's `#252525` and
+/// the rule's `#3a3a3a`.
+const PRULE_INK_MIN: u8 = 0x80;
+
+/// How far left of the content's left edge the ink scan starts, so that a glyph overhanging
+/// the edge by a pixel or two is still read.
+const PRULE_INK_LEFT_SLACK_PX: usize = 4;
+
+/// How far below the top of the page's content the rule's hairline must sit.
+///
+/// DERIVED from `base.css` and the table under specs/markdown-stylesheet.md#baseline-grid, as
+/// content-relative rows, with adjacent margins collapsing to the larger:
+///
+/// | block | box | why |
+/// | --- | --- | --- |
+/// | P0 | 0..24 | first block, top margin reset |
+/// | h4 | 48..72 | 24 + max(24, 24) |
+/// | A | 96..120 | 72 + the h4's 24 below |
+/// | B | 120..144 | A's bottom margin is 0, B's top margin 0 |
+/// | list | 168..192 | 144 + max(24, 0) |
+/// | C | 216..240 | 192 + the list's 24 below |
+/// | code | 264..336 | 240 + 24; 24 padding, a 24 px line, 24 padding |
+/// | D | 360..384 | 336 + the code block's 24 below |
+/// | rule | 408 | 384 + max(24, 24) |
+///
+/// With A's bottom margin kept, B and everything after it sit one baseline lower and the rule
+/// lands at 432.
+const PRULE_HR_OFFSET_PX: usize = 408;
+
+/// One run of consecutive ink rows, `y0..y1`, and the leftmost ink column in it.
+#[derive(Clone, Copy, Debug)]
+struct InkRun {
+    y0: usize,
+    y1: usize,
+    left: usize,
+}
+
+/// Whether every channel of `pixel` is at least [`PRULE_INK_MIN`].
+fn is_prule_ink(pixel: Rgb8) -> bool {
+    pixel.0 >= PRULE_INK_MIN && pixel.1 >= PRULE_INK_MIN && pixel.2 >= PRULE_INK_MIN
+}
+
+/// Every maximal run of rows in `rect` holding at least one [`is_prule_ink`] pixel, top to
+/// bottom, each with its leftmost ink column.
+fn prule_ink_runs(capture: &Capture, rect: SampleRect) -> Vec<InkRun> {
+    let mut runs: Vec<InkRun> = Vec::new();
+    let mut open: Option<InkRun> = None;
+    for y in rect.y0..rect.y1 {
+        let left = (rect.x0..rect.x1).find(|&x| is_prule_ink(capture.pixel(x, y)));
+        match (left, open.as_mut()) {
+            (Some(x), Some(run)) => run.left = run.left.min(x),
+            (Some(x), None) => {
+                open = Some(InkRun {
+                    y0: y,
+                    y1: y + 1,
+                    left: x,
+                })
+            }
+            (None, Some(_)) => {
+                runs.extend(open.take().map(|run| InkRun { y1: y, ..run }));
+            }
+            (None, None) => {}
+        }
+    }
+    runs.extend(open.take().map(|run| InkRun { y1: rect.y1, ..run }));
+    runs
+}
+
+/// A paragraph whose previous sibling block is a paragraph is indented and sits directly under
+/// it, and every other paragraph keeps its margins and has no indent, in a real WebKitGTK
+/// render (specs/markdown-stylesheet.md#paragraphs).
+///
+/// It runs [`CODEGRID_SCENARIO`] as it is, whose labels name the baseline-grid smoke: the
+/// steps are the same, open the source, Preview in Another Pane, capture, window readback.
+///
+/// ## How the blocks are located
+///
+/// Each block of [`PRULE_SOURCE_BODY`] above the rule is one line of ink, so its ink rows form
+/// one run, and the runs come in [`PRULE_BLOCKS`]' order. A run's top row places its line, and
+/// its leftmost ink column places its first glyph. The content's left edge is where the rule's
+/// hairline begins, since the hairline spans the body's content box, where every paragraph's
+/// text starts; the content's top is the web view's top plus the page's root padding, as in
+/// [`preview_inline_code_keeps_the_baseline_grid_under_cage`].
+///
+/// ## Reading a red
+///
+/// Assertions 6 to 8 compare left ink columns, 9 two runs' top rows and 10 the rule's row. An
+/// indent on every paragraph moves P0 and leaves B's offset from it at zero; one on a paragraph
+/// that follows a heading, a list or a code block moves A, C or D; a follower left unindented
+/// leaves B's offset at zero. A gap kept above B moves B's run a baseline down, and a margin
+/// lost or grown elsewhere moves the rule by whole baselines with B's pitch intact.
+///
+/// ## Assertions, classified
+///
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | the PNG is present and decodes at the pinned output size | precondition |
+/// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — a preview pane exists, and exactly two panes do |
+/// | 4 | `web_top`, the rule's hairline and the content's left edge are located | precondition |
+/// | 5 | exactly one ink run per entry of [`PRULE_BLOCKS`] between the content's top and the rule | precondition — every block was located, and none wrapped |
+/// | 6 | P0's left ink is less than half of [`PARA_INDENT_PX`] right of the content's left edge | **discriminator** — the first paragraph has no indent |
+/// | 7 | A's, C's and D's left ink are each within 1 px of P0's | **discriminator** — no indent after a heading, a list or a code block |
+/// | 8 | B's left ink is P0's plus [`PARA_INDENT_PX`], within 1 px | **discriminator** — the follower is indented |
+/// | 9 | B's first ink row is exactly one baseline below A's | **discriminator** — no gap between the two |
+/// | 10 | the hairline is exactly [`PRULE_HR_OFFSET_PX`] below the content's top | **discriminator** — every other margin is as declared |
+#[test]
+fn preview_paragraph_rule_indents_a_follower_and_closes_its_gap_under_cage() {
+    const SMOKE: &str = "preview_paragraph_rule_indents_a_follower_and_closes_its_gap_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let bin = env!("CARGO_BIN_EXE_wolf-gnome");
+
+    let cwd = make_temp_cwd();
+    write_relaunch_fixtures(SMOKE, &cwd, &[(PRULE_SOURCE_FILE, PRULE_SOURCE_BODY)]);
+
+    // Its own config at a forced dark appearance: the ink threshold and the rule's colour are
+    // the dark palette's.
+    let config = smoke_config_dir_at(
+        &cwd,
+        PRULE_SUFFIX,
+        SMOKE_FONT_PT,
+        APPEARANCE_FORCED_DARK,
+        None,
+    );
+
+    let out_png = runtime_dir.join(PRULE_PNG_NAME);
+    let wins = runtime_dir.join(PRULE_WINS_NAME);
+    for path in [&out_png, &wins] {
+        clear_evidence(path, SMOKE);
+    }
+
+    let mut cmd = cage_command(CODEGRID_SCENARIO, &cwd, &runtime_dir);
+    cmd.env("WOLF_BIN", bin)
+        .env("WOLF_CONFIG_DIR", &config)
+        .env("SRC_FILE", PRULE_SOURCE_FILE)
+        .env("PREVIEW_OTHER_PANE_QUERY", PREVIEW_OTHER_PANE_QUERY)
+        .env("OUT_PNG", &out_png)
+        .env("WINS", &wins);
+
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless paragraph-rule scenario");
+
+    // --- Assertion 1 (precondition): the scenario ran to completion -----------
+    assert!(
+        status.success(),
+        "{SMOKE}: the cage scenario exited unsuccessfully ({status}). Exit 11: the app died \
+         before it was ready for input. Exit 14: the window-list readback at {} never appeared. \
+         Any OTHER status is `grim` or `wtype` failing under `set -eu`.",
+        wins.display()
+    );
+
+    // --- Assertion 2 (precondition): the capture decodes at the pinned size ---
+    assert_png_present(SMOKE, &out_png);
+    let capture = decode_capture(&out_png, SMOKE, "the paragraph-rule capture");
+
+    // --- Assertion 3 (precondition): a preview pane exists --------------------
+    let want_windows = {
+        let mut want = vec![
+            format!("{PREVIEW_READBACK_PREFIX}{PRULE_SOURCE_FILE}"),
+            PRULE_SOURCE_FILE.to_string(),
+        ];
+        want.sort();
+        want
+    };
+    let got_windows = read_window_buffer_names(&wins, SMOKE);
+    assert_eq!(
+        got_windows, want_windows,
+        "{SMOKE}: after the Preview leg the captive Neovim's windows hold {got_windows:?}, not \
+         {want_windows:?} (both sorted). A SINGLE entry naming {PRULE_SOURCE_FILE:?} means no \
+         preview was bound; a SINGLE entry naming the preview scratch means the in-place Preview \
+         ran, so there is no right half for the sampled columns to be inside."
+    );
+
+    let preview_columns = preview_theme_preview_columns();
+    let (preview_x0, preview_x1) = preview_columns;
+    let scan_rows = preview_theme_scan_rows();
+    let (_, band_y1) = preview_theme_band_rows();
+
+    // --- Assertion 4 (precondition): the web view's top, the rule, the left edge -
+    let web_top = capture
+        .first_uniform_row(preview_columns, scan_rows, PREVIEW_DARK_BG)
+        .unwrap_or_else(|| {
+            panic!(
+                "{SMOKE}: no row between {} and {} is entirely PREVIEW_DARK_BG = {PREVIEW_DARK_BG:?} \
+                 across columns {preview_x0}..{preview_x1}, so the web view's top edge could not be \
+                 located. Capture kept at {}.",
+                scan_rows.0,
+                scan_rows.1,
+                out_png.display()
+            )
+        });
+    let rule_scan = SampleRect {
+        x0: preview_x0,
+        x1: preview_x1,
+        y0: web_top + 1,
+        y1: band_y1,
+    };
+    assert!(
+        rule_scan.y0 < rule_scan.y1 && rule_scan.y1 <= capture.height,
+        "{SMOKE}: the rule-scan rectangle {rule_scan:?} is degenerate or runs off the bottom of \
+         the {}x{} capture, so the located web view top ({web_top}) is below \
+         `preview_theme_band_rows`'s last row.",
+        capture.width,
+        capture.height
+    );
+    let hr_row = first_majority_row(&capture, rule_scan, CODEGRID_HR_COLOUR).unwrap_or_else(|| {
+        panic!(
+            "{SMOKE}: no row between {} and {} has CODEGRID_HR_COLOUR = {CODEGRID_HR_COLOUR:?} as a \
+             strict majority of columns {preview_x0}..{preview_x1}, so the rule's hairline was not \
+             located. Capture kept at {}.",
+            rule_scan.y0,
+            rule_scan.y1,
+            out_png.display()
+        )
+    });
+    let content_top = web_top
+        + pixel_index(
+            wolf_gnome::editor_inset::EDITOR_PADDING_PX,
+            "the page's root padding",
+        );
+    // The hairline's run of exact pixels, followed left from the sampled columns to where it
+    // begins; a stray pixel of its colour elsewhere on the row cannot start it.
+    let (area_x, _, area_w, _) = preview_theme_pane_area();
+    let pane_left = pixel_index(area_x + area_w / 2.0, "the preview pane's left boundary");
+    let hairline_at = |x: usize| capture.pixel(x, hr_row) == CODEGRID_HR_COLOUR;
+    assert!(
+        hairline_at(preview_x0) && pane_left < preview_x0 && content_top < hr_row,
+        "{SMOKE}: the hairline row {hr_row} is not exactly CODEGRID_HR_COLOUR at column \
+         {preview_x0} (it reads {:?}), or the pane boundary {pane_left} is not left of that \
+         column, or the row is not below the content's top {content_top}, so the content's left \
+         edge cannot be followed from it. Capture kept at {}.",
+        capture.pixel(preview_x0, hr_row),
+        out_png.display()
+    );
+    let content_left = (pane_left..=preview_x0)
+        .rev()
+        .take_while(|&x| hairline_at(x))
+        .last()
+        .unwrap_or(preview_x0);
+    let (_, ink_x1) = codegrid_chip_columns();
+    let ink_rect = SampleRect {
+        x0: content_left.saturating_sub(PRULE_INK_LEFT_SLACK_PX),
+        x1: ink_x1,
+        y0: content_top,
+        y1: hr_row,
+    };
+    let runs = prule_ink_runs(&capture, ink_rect);
+    let labelled: Vec<String> = runs
+        .iter()
+        .enumerate()
+        .map(|(i, run)| {
+            let label = PRULE_BLOCKS.get(i).copied().unwrap_or("extra");
+            format!("{label} rows {}..{} left {}", run.y0, run.y1, run.left)
+        })
+        .collect();
+    eprintln!(
+        "{SMOKE} readings: content top {content_top}; content left {content_left}; rule row \
+         {hr_row} ({} below the content's top); ink runs in {ink_rect:?}: {}",
+        hr_row - content_top,
+        labelled.join("; ")
+    );
+
+    // --- Assertion 5 (precondition): one ink run per block --------------------
+    let [p0, _, a, b, _, c, _, d] = runs.as_slice() else {
+        panic!(
+            "{SMOKE}: {} ink runs lie between the content's top {content_top} and the rule's \
+             row {hr_row}, where the fixture has {} one-line blocks {PRULE_BLOCKS:?}: {}. Capture \
+             kept at {}.",
+            runs.len(),
+            PRULE_BLOCKS.len(),
+            labelled.join("; "),
+            out_png.display()
+        );
+    };
+
+    // --- Assertion 6: the first paragraph has no indent ------------------------
+    assert!(
+        p0.left < content_left + PARA_INDENT_PX / 2,
+        "{SMOKE}: the first paragraph's left ink is column {}, {} px right of the content's left \
+         edge {content_left}, where under half of PARA_INDENT_PX = {PARA_INDENT_PX} means no \
+         indent. Capture kept at {}.",
+        p0.left,
+        p0.left.saturating_sub(content_left),
+        out_png.display()
+    );
+
+    // --- Assertion 7: no indent after a heading, a list or a code block -------
+    for (label, run) in [
+        ("A, after the h4", a),
+        ("C, after the list", c),
+        ("D, after the code block", d),
+    ] {
+        assert!(
+            run.left.abs_diff(p0.left) <= 1,
+            "{SMOKE}: paragraph {label} has its left ink at column {}, the first paragraph's at \
+             {}: {} px apart, where at most 1 means no indent. Capture kept at {}.",
+            run.left,
+            p0.left,
+            run.left.abs_diff(p0.left),
+            out_png.display()
+        );
+    }
+
+    // --- Assertion 8: the follower is indented --------------------------------
+    assert!(
+        b.left.abs_diff(p0.left + PARA_INDENT_PX) <= 1,
+        "{SMOKE}: paragraph B, which follows A, has its left ink at column {}, and the first \
+         paragraph's is at {}: B must sit PARA_INDENT_PX = {PARA_INDENT_PX} right of it, within \
+         1 px. Capture kept at {}.",
+        b.left,
+        p0.left,
+        out_png.display()
+    );
+
+    // --- Assertion 9: no gap between A and B -----------------------------------
+    assert_eq!(
+        b.y0 - a.y0,
+        CODEGRID_BASELINE_PX,
+        "{SMOKE}: paragraph B's first ink row {} is {} px below paragraph A's {}, not one \
+         baseline, CODEGRID_BASELINE_PX = {CODEGRID_BASELINE_PX}. Capture kept at {}.",
+        b.y0,
+        b.y0 - a.y0,
+        a.y0,
+        out_png.display()
+    );
+
+    // --- Assertion 10: every other margin is as declared -----------------------
+    assert_eq!(
+        hr_row - content_top,
+        PRULE_HR_OFFSET_PX,
+        "{SMOKE}: the rule's hairline sits {} px below the content's top (absolute row {hr_row}, \
+         content top {content_top}: the web view's top {web_top} plus the page's root padding), \
+         not PRULE_HR_OFFSET_PX = {PRULE_HR_OFFSET_PX}, as that constant's table derives. \
+         Capture kept at {}.",
+        hr_row - content_top,
         out_png.display()
     );
 }
@@ -2315,7 +2754,7 @@ pub(crate) const PICKOVER_SOURCE_FILE: &str = "pvovsrc.md";
 /// dark while `body` text is `#d4d4d4`, so a count of exactly white pixels is a count
 /// of rendered heading glyphs and of nothing else on the page.
 ///
-/// ELEVEN capital letters, and the count is part of the measurement: the MEASURED 1,976
+/// ELEVEN capital letters, and the count is part of the measurement: the MEASURED 1,393
 /// white pixels inside the sampled rectangle is a reading of that many glyphs at the
 /// stylesheet's 32 px. A shorter heading puts fewer pixels there; a longer one runs past
 /// the rectangle's right edge and adds none.
@@ -2326,7 +2765,7 @@ pub(crate) const PICKOVER_SOURCE_HEADING: &str = "# ZZOVERROMEO";
 /// It is `#d4d4d4` body text, so it contributes no white pixel and cannot help the
 /// control's ink floor. What it does is keep the rendered document from being a lone
 /// heading on an otherwise blank page, and it is deliberately SHORT so that every row
-/// of the sampled rectangle below it is pure background — which is what the 94.05 %
+/// of the sampled rectangle below it is pure background — which is what the 95.54 %
 /// dark reading rests on. Lengthen it and that fraction falls; the fix would be a
 /// shorter paragraph, never a lower floor.
 pub(crate) const PICKOVER_SOURCE_PARAGRAPH: &str = "victor whiskey juliett mike, papa quebec.";
@@ -2398,7 +2837,7 @@ const PICKOVER_SUFFIX: &str = "-pickover";
 /// background is [`PREVIEW_DARK_BG`], its body text `#d4d4d4`, the editor pane's
 /// background `(20, 22, 27)` and the picker's own surface the colour
 /// [`pickover_fill_reference_band`] reads back. MEASURED inside the rectangle assertions
-/// 7 and 8 sample: 1,976 of these pixels on the control capture and 0 on the sample.
+/// 7 and 8 sample: 1,393 of these pixels on the control capture and 0 on the sample.
 pub(crate) const PICKOVER_HEADING_INK: Rgb8 = (0xff, 0xff, 0xff);
 
 /// The colour the overlay box reads when `overlay_style::apply` reaches nothing: the
@@ -2431,8 +2870,8 @@ const PICKOVER_UNSTYLED_FILL: Rgb8 = (0x1d, 0x1d, 0x20);
 /// The least of the SAMPLED rectangle that must be [`PREVIEW_DARK_BG`] in the CONTROL
 /// capture.
 ///
-/// MEASURED 0.9405 across its 79,800 pixels with R's left and top 20 px in, the remaining
-/// 5.95 % being the heading's and the paragraph's ink. This floor leaves fourteen points of
+/// MEASURED 0.9554 across S's 88,088 pixels, the remaining 4.46 % being the heading's and
+/// the paragraph's ink. This floor leaves over fifteen points of
 /// headroom, which is more than a fixture whose paragraph grew by a line could
 /// consume and far above anything a rectangle aimed at the wrong region could reach:
 /// the editor pane's background reads `(20, 22, 27)` and the overlay box's own fill
@@ -2449,9 +2888,9 @@ pub(crate) const PICKOVER_CONTROL_MIN_DARK_FRACTION: f64 = 0.80;
 /// view reads 0 rather than a smaller positive number — the same shape the code-block
 /// smoke's control has.
 ///
-/// MEASURED 1,976 for [`PICKOVER_SOURCE_HEADING`]'s eleven-letter `h1` at the
-/// stylesheet's 32 px, so this floor leaves 3.95x. It is the same 1,976 the un-inset
-/// rectangle carries: the heading is the document's first block and the corner
+/// MEASURED 1,393 for [`PICKOVER_SOURCE_HEADING`]'s eleven-letter `h1` at the
+/// stylesheet's 32 px, so this floor leaves 2.79x. The un-inset rectangle carries no more:
+/// the heading is the document's first block and the corner
 /// [`PICKOVER_CORNER_INSET_PX`] trims is at the bottom-right, so the two are nowhere
 /// near each other and the inset costs this count nothing.
 pub(crate) const PICKOVER_CONTROL_MIN_INK_PX: usize = 500;
@@ -2796,9 +3235,8 @@ WAIT_INTERVAL=0.2
 SETTLE=1.0
 FILE_TRIES=100
 # PREVIEW_SETTLE -- budgeted FROM THE CALL, not from the web view's Started event;
-# PREVIEW_SCENARIO's doc comment carries the measurement behind it (~255 ms for a
-# cold open, about 110 ms of that spent spawning the WebProcess before Started
-# fires). This spend is a cold open. Do not trim it.
+# PREVIEW_SCENARIO's doc comment carries the measurement behind it. This spend is a
+# cold open. Do not trim it.
 PREVIEW_SETTLE=2.0
 
 "$WOLF_BIN" &
@@ -3004,10 +3442,11 @@ exit 0
 /// Derived at the pinned output size, with the web view reaching its pane's left edge and
 /// its strip: **R = x 767..1065, y 139..471, 98,936 pixels**. A row scan of a kept sample
 /// capture read the selected row across S's columns at rows 139..150, so
-/// **S = x 767..1053, y 151..459, 88,088 pixels**, derived. These are not re-measured. The
-/// readings below were measured off this smoke's own retained captures with R's left and
-/// top edges 20 px further in, at R = x 787..1065, y 159..471 and S = x 787..1053,
-/// y 159..459, 79,800 pixels.
+/// **S = x 767..1053, y 151..459, 88,088 pixels**, derived. The control's dark fraction and
+/// heading ink, under [`PICKOVER_CONTROL_MIN_DARK_FRACTION`] and
+/// [`PICKOVER_CONTROL_MIN_INK_PX`], are read on this S. The other readings below were
+/// measured off this smoke's own retained captures with R's left and top edges 20 px further
+/// in, at R = x 787..1065, y 159..471 and S = x 787..1053, y 159..459, 79,800 pixels.
 ///
 /// S is constructed only AFTER both halves of assertion 6 have passed, and the ordering
 /// is load-bearing rather than tidy: with the box painted below the window overlay's main
@@ -3477,7 +3916,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
         control_dark_fraction >= PICKOVER_CONTROL_MIN_DARK_FRACTION,
         "{SMOKE}: in {CONTROL_LABEL}, only {control_dark_fraction:.4} of the sampled rectangle \
          {sampled:?} ({} pixels) is PREVIEW_DARK_BG = {PREVIEW_DARK_BG:?}, below the \
-         {PICKOVER_CONTROL_MIN_DARK_FRACTION} floor; the measurement is 0.9405. This is the CONTROL \
+         {PICKOVER_CONTROL_MIN_DARK_FRACTION} floor; the measurement is 0.9554. This is the CONTROL \
          half of the pair, and its failure means the rectangle is not inside a live web view — so \
          the sample half below, which was not evaluated, would have proved nothing whatever it \
          read. Three readings, told apart by the size of the number. Near ZERO: the rectangle is \
@@ -3496,7 +3935,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
         control_ink >= PICKOVER_CONTROL_MIN_INK_PX,
         "{SMOKE}: in {CONTROL_LABEL}, the sampled rectangle {sampled:?} carries only {control_ink} \
          pixels that are exactly PICKOVER_HEADING_INK = {PICKOVER_HEADING_INK:?}, below the \
-         {PICKOVER_CONTROL_MIN_INK_PX} floor; the measurement is 1,976. The dark-background floor \
+         {PICKOVER_CONTROL_MIN_INK_PX} floor; the measurement is 1,393. The dark-background floor \
          above just passed, so the rectangle IS the web view — which leaves a view that is showing \
          a BLANK document. A count of ZERO is the named reading and means exactly that: \
          core pushed no body, so the pane loaded an empty page, or the document rendered without \

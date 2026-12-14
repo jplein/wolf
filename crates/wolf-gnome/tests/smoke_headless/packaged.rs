@@ -1281,7 +1281,7 @@ const PACKAGED_PREVIEW_MIN_DOC_BG_FRACTION: f64 = 0.90;
 /// `MIN_FLUSH_INK_PX` uses, for the same reason: it must sit far above stray
 /// antialiasing at a band edge and far below what real body text draws. MEASURED by
 /// `preview_document_follows_the_configured_appearance_under_cage` across these same
-/// 354 columns: 1,987 non-theme pixels in ONE 24-row line box. The band here is 200
+/// 354 columns: 1,934 non-theme pixels in ONE 24-row line box. The band here is 200
 /// rows tall — room for some eight such boxes, of which [`PREVIEW_THEME_SOURCE_BODY`]'s
 /// wrapped paragraph fills about three — so the floor sits an order of magnitude below
 /// what a SINGLE rendered line contributes.

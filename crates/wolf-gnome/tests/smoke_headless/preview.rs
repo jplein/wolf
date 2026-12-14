@@ -327,14 +327,13 @@ const PREVIEW_CAP_RENDER_FLOOR: u64 = 6;
 ///
 /// ## The two budgets that are not settles
 ///
-/// `PREVIEW_SETTLE` is measured FROM THE CALL, not from `LoadEvent::Started`. A cold
-/// preview open costs 254.57 / 256.51 / 265.22 ms call→`Finished` on the measurement
-/// host, of which about 110 ms elapses before `Started` fires at all (spawning
-/// WebKit's WebProcess), so a `Started`-anchored figure hides nearly half of it. The
-/// value here is roughly eight times the measured cold open. Steady-state reloads
-/// have no such gap — the body swap itself is 5.3-12.4 ms — but the same budget is
-/// spent after the live edit, because what has to land there is a keystroke, a
-/// notification, core's render, a wake and a JavaScript evaluation.
+/// `PREVIEW_SETTLE` is measured FROM THE CALL, not from `LoadEvent::Started`, which fires
+/// only once WebKit's WebProcess has spawned, so a `Started`-anchored figure hides part of a
+/// cold open. MEASURED on the Linux gate worker: a cold preview open costs 110.74 / 109.20 /
+/// 110.08 ms call→`Finished`, and the value here is roughly eighteen times that.
+/// Steady-state reloads have no such gap — the body swap itself is 5.3-12.4 ms — but the
+/// same budget is spent after the live edit, because what has to land there is a keystroke,
+/// a notification, core's render, a wake and a JavaScript evaluation.
 ///
 /// ## The live edit is PACED, and the pacing is load-bearing
 ///
@@ -386,9 +385,8 @@ SETTLE=1.0
 FILE_TRIES=100
 #
 # PREVIEW_SETTLE -- budgeted FROM THE CALL, not from the web view's Started event.
-# A cold open is ~255 ms call->Finished (about 110 ms of it spent spawning the
-# WebProcess before Started fires), and the live-edit swap has to carry a keystroke
-# through a notification, core's render, a wake and a JS evaluation.
+# The live-edit swap has to carry a keystroke through a notification, core's render, a
+# wake and a JS evaluation.
 # See the doc comment above before trimming it.
 PREVIEW_SETTLE=2.0
 #
@@ -665,7 +663,7 @@ const LINK_TARGET_HREF: &str = "lnkinto.md";
 /// [`LINK_CLICK_X`] / [`LINK_CLICK_Y`] were derived against.
 ///
 /// The link TEXT is what decides the rendered rectangle; the href is not drawn at
-/// all. Twenty-four `L`s at the preview stylesheet's 16 px body size span 215 px, and
+/// all. Twenty-four `L`s at the preview stylesheet's 16 px body size span 220 px, and
 /// `L` is chosen because it is a tall, unambiguous glyph whose stroke gives the
 /// blue-dominant predicate plenty of pixels to find. **Changing the link text moves
 /// the cluster and invalidates the click constants**; the calibration assertion is
@@ -728,7 +726,7 @@ const LINK_SEARCH_INSET_X_PX: f64 = 10.0;
 ///
 /// The same boundary clearance as [`LINK_SEARCH_INSET_X_PX`], with more room because
 /// there is nothing to lose: the pane's top edge is at y = 47 and the link's first row
-/// is at y = 165, so 40 px of clearance costs nothing and keeps the pane's own top
+/// is at y = 166, so 40 px of clearance costs nothing and keeps the pane's own top
 /// boundary well outside the rectangle. The search's BOTTOM is
 /// [`BAND_BOTTOM_CLEARANCE_PX`] above the output, which that constant's own doc comment
 /// explains — it clears the window's full-width command-line strip, where a Neovim
@@ -779,7 +777,7 @@ const LINK_CLICK_Y: i64 = 171;
 /// The widest the located link cluster may be, in pixels.
 ///
 /// An ACCEPTANCE CRITERION rather than a tuned number, and the half that stops the
-/// containment assertion below from holding vacuously: the measured cluster is 215 px
+/// containment assertion below from holding vacuously: the measured cluster is 220 px
 /// wide, while any pane-spanning blue would produce something near the search
 /// rectangle's own ~484 px. 400 sits far above the one and below the other, so the two
 /// readings are never ambiguous.
@@ -788,8 +786,8 @@ const LINK_CLUSTER_MAX_W_PX: usize = 400;
 /// The tallest the located link cluster may be, in pixels.
 ///
 /// The same criterion on the other axis, and the sharper of the two: the link is ONE
-/// line of 16 px body text and measured 12 rows tall, while anything spanning the
-/// pane's height would be hundreds. 48 is four times the measurement and an order of
+/// line of 16 px body text and measured 11 rows tall, while anything spanning the
+/// pane's height would be hundreds. 48 is over four times the measurement and an order of
 /// magnitude below the alternative.
 const LINK_CLUSTER_MAX_H_PX: usize = 48;
 
@@ -825,10 +823,8 @@ const LINK_CLUSTER_MAX_H_PX: usize = 48;
 /// aborts under `set -eu` carrying grim's own status.
 const POINTER_LINK_BODY: &str = r#"
 # PREVIEW_SETTLE -- budgeted FROM THE CALL, not from the web view's Started event, and
-# defined HERE because POINTER_PREAMBLE has no preview leg of its own. A cold open is
-# ~255 ms call->Finished on the measurement host (about 110 ms of it spent spawning
-# the WebProcess before Started fires); PREVIEW_SCENARIO's doc comment carries the
-# measurement. It is spent TWICE below, and both spends are full loads: the follow
+# defined HERE because POINTER_PREAMBLE has no preview leg of its own;
+# PREVIEW_SCENARIO's doc comment carries the measurement. It is spent TWICE below, and both spends are full loads: the follow
 # re-establishes the base URI, so it goes through load_html rather than a body swap.
 PREVIEW_SETTLE=2.0
 
@@ -1914,7 +1910,7 @@ fn preview_link_click_repoints_the_pane_under_cage() {
         cluster.width() <= LINK_CLUSTER_MAX_W_PX && cluster.height() <= LINK_CLUSTER_MAX_H_PX,
         "{SMOKE}: the blue-dominant cluster in capture A spans {}x{} pixels (x [{}, {}], y [{}, \
          {}], {} pixels), which exceeds the {LINK_CLUSTER_MAX_W_PX}x{LINK_CLUSTER_MAX_H_PX} a \
-         SINGLE LINE of link text can occupy. The measured cluster is 215x12. A box this large \
+         SINGLE LINE of link text can occupy. The measured cluster is 220x11. A box this large \
          means the search picked up something other than the link: the suspect is a \
          pane-spanning mark satisfying the same blue-dominant predicate — chrome drawn at the \
          pane's own edge, or a second styled element in the document. The containment \
@@ -2330,11 +2326,10 @@ const FLUSH_BAND_PX: f64 = 24.0;
 /// sampled columns are 354 wide, and text covers something like a fifth of that
 /// area — order 1,000 pixels, so 200 is a fivefold margin.
 ///
-/// MEASURED (actual ink count in a green run): 1,987 non-theme pixels on run 1
-/// (dark) and 1,987 on run 2 (light) — just under TEN times this floor, and twice
-/// the order-1,000 estimate above. The two launches read the SAME count because the
-/// two documents differ only in colour, so the set of pixels that are not the
-/// background is the same set of glyph pixels in both. With `padding-top: 48px` on the
+/// MEASURED (actual ink count in a green run): 1,934 non-theme pixels on run 1
+/// (dark) and 1,953 on run 2 (light) — just under TEN times this floor, and twice
+/// the order-1,000 estimate above. The two documents differ only in colour, and the two
+/// counts differ by under 1 %. With `padding-top: 48px` on the
 /// body both counts read 0. No change to the fixture is needed.
 const MIN_FLUSH_INK_PX: usize = 200;
 
@@ -2384,7 +2379,7 @@ fn is_link_blue(pixel: Rgb8) -> bool {
 /// pixels went into it.
 ///
 /// The bounds are INCLUSIVE on both axes, matching how the measurement recorded them
-/// (`x [788, 1002]`), so [`Self::width`] and [`Self::height`] add one.
+/// (`x [788, 1007]`), so [`Self::width`] and [`Self::height`] add one.
 struct LinkCluster {
     /// Leftmost column carrying link ink.
     x0: usize,
@@ -2474,7 +2469,7 @@ fn find_link_cluster(capture: &Capture, rect: SampleRect) -> Option<LinkCluster>
 /// does.
 ///
 /// Derived at the pinned output size: `x 776..1270`, `y 87..600`. The MEASURED link
-/// cluster is `x [788, 1002]`, `y [165, 176]`, which sits inside it with room on every
+/// cluster is `x [788, 1007]`, `y [166, 176]`, which sits inside it with room on every
 /// side.
 fn link_search_rect() -> SampleRect {
     let (area_x, area_y, area_w, _) = preview_theme_pane_area();
@@ -2639,10 +2634,9 @@ WAIT_INTERVAL=0.2
 SETTLE=1.0
 FILE_TRIES=100
 # PREVIEW_SETTLE -- budgeted FROM THE CALL, not from the web view's Started event.
-# PREVIEW_SCENARIO's doc comment carries the measurement behind it (~255 ms for a
-# cold open, about 110 ms of that spent spawning the WebProcess before Started
-# fires). It is spent TWICE here, and BOTH spends are cold opens: run 2 is a brand
-# new process with a brand new WebProcess. Do not trim it.
+# PREVIEW_SCENARIO's doc comment carries the measurement behind it. It is spent TWICE
+# here, and BOTH spends are cold opens: run 2 is a brand new process with a brand new
+# WebProcess. Do not trim it.
 PREVIEW_SETTLE=2.0
 
 cleanup() {

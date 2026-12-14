@@ -575,10 +575,15 @@ fn the_pushed_body_carries_math_and_the_page_the_fonts() {
          meaning no body was composed",
         page.len()
     );
-    assert!(
-        page.contains("Inter"),
-        "preview_page must inline the `Inter` body font"
-    );
+    // On the rule's quoted family: a quote never occurs in base64, so no payload can match it.
+    for family in ["Source Serif 4", "Source Sans 3", "Source Code Pro"] {
+        assert!(
+            page.contains(&format!("font-family:'{family}'")),
+            "preview_page must inline an `@font-face` rule for the `{family}` text face; the \
+             page is {} bytes and holds no `font-family:'{family}'`",
+            page.len()
+        );
+    }
     assert!(
         page.contains("Latin Modern Math"),
         "preview_page must bundle + pin the `Latin Modern Math` font"

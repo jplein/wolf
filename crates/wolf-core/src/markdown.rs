@@ -205,13 +205,13 @@
 //!    typing neither jumps the preview to the top nor flickers.
 //!
 //!    That body-only swap is sound because every page of a theme carries the one
-//!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the two
+//!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the
 //!    inlined faces, and the HTML comment carrying
 //!    [`crate::licenses::FONT_LICENSE_NOTICES`]. A dark/light flip is a
 //!    `prefers-color-scheme` media query inside that constant CSS; only the body's
 //!    inline `style="color:#…"` highlight spans change. The swap matters because the
-//!    head inlines two woff2 faces as ~965 KiB of base64, which a navigation would
-//!    re-ship and re-parse on every keystroke.
+//!    head inlines its woff2 faces as about 2.1 MiB of base64, which a navigation
+//!    would re-ship and re-parse on every keystroke.
 //!
 //! This module's own guarantee is unchanged and is the whole contract it owes that
 //! chain: the markers are present in the emitted HTML, their ids are stable, and `C`
@@ -241,6 +241,14 @@
 //! and `highlights` query on Neovim's runtimepath — it falls back to the plain
 //! output with zero change. That decision is per LANGUAGE, not per platform: the
 //! producing Lua helper is module-level and runs everywhere.
+//!
+//! ## Paragraph classes
+//!
+//! A paragraph whose previous or next sibling block is a paragraph opens with the
+//! class `wolf-follows-p`, `wolf-precedes-p` or both, which the paragraph rule of
+//! `specs/markdown-stylesheet.md` styles. [`paragraph_neighbours`] decides them from
+//! a parse of its own, because no selector can skip the unbounded marker run before
+//! a block, and [`ParagraphClasser`] writes them after [`MarkerInjector`].
 
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -274,8 +282,8 @@ pub const MARKER_COLUMN_STRIDE: usize = 100;
 /// characters. Such a boundary introduces no soft-wrap opportunity (line breaking
 /// is defined on text content, not inline-box edges) and `.wolf-src`'s
 /// `font-size:0`/`line-height:0` keep it from contributing a line box — but it
-/// DOES break glyph shaping across it, so a ligature (Inter has `ffi`/`fi`) or a
-/// kern pair straddling the split point would be lost. Snapping the split to the
+/// DOES break glyph shaping across it, so a ligature or a kern pair straddling the
+/// split point would be lost. Snapping the split to the
 /// nearest whitespace boundary within this window avoids that; the marker's `id` /
 /// `data-line` / `data-col` still name the EXACT `(L, C)` position.
 ///
@@ -292,16 +300,36 @@ const MARKER_SNAP_MAX_BYTES: usize = 32;
 /// and `markdown/README.md`.
 const BASE_CSS: &str = include_str!("markdown/base.css");
 
-/// The Inter variable-weight `@font-face`, inlined as a base64 `data:font/woff2`
-/// URI so the preview body font never depends on a host-installed font. ONE face
-/// spans the full `100 900` weight range (the variable roman woff2 from
-/// rsms/inter, SIL OFL 1.1). The single-line base64 lives in the committed
-/// `assets/inter-variable.woff2.b64` sidecar (see `markdown/assets`); `concat!`
-/// wraps it in the rule at compile time with zero runtime encoding.
-const INTER_FONT_FACE: &str = concat!(
-    "@font-face{font-family:'Inter';font-weight:100 900;font-style:normal;\
+/// The text faces' `@font-face` rules, inlined as base64 `data:font/woff2` URIs so the preview's
+/// text never depends on a host-installed font: Source Serif 4 for the body, Source Sans 3 for
+/// headings and Source Code Pro for code, each upright and italic. Every file is its family's
+/// variable font over the `200 900` weight range, and Source Serif 4's keeps its optical-size
+/// axis. The single-line base64 lives in each face's committed `.woff2.b64` sidecar (see
+/// `markdown/assets`); `concat!` wraps it in its rule at compile time with zero runtime encoding.
+const TEXT_FONT_FACES: &str = concat!(
+    "@font-face{font-family:'Source Serif 4';font-weight:200 900;font-style:normal;\
      font-display:swap;src:url('data:font/woff2;base64,",
-    include_str!("markdown/assets/inter-variable.woff2.b64"),
+    include_str!("markdown/assets/source-serif-4-roman.woff2.b64"),
+    "') format('woff2')}",
+    "@font-face{font-family:'Source Serif 4';font-weight:200 900;font-style:italic;\
+     font-display:swap;src:url('data:font/woff2;base64,",
+    include_str!("markdown/assets/source-serif-4-italic.woff2.b64"),
+    "') format('woff2')}",
+    "@font-face{font-family:'Source Sans 3';font-weight:200 900;font-style:normal;\
+     font-display:swap;src:url('data:font/woff2;base64,",
+    include_str!("markdown/assets/source-sans-3-upright.woff2.b64"),
+    "') format('woff2')}",
+    "@font-face{font-family:'Source Sans 3';font-weight:200 900;font-style:italic;\
+     font-display:swap;src:url('data:font/woff2;base64,",
+    include_str!("markdown/assets/source-sans-3-italic.woff2.b64"),
+    "') format('woff2')}",
+    "@font-face{font-family:'Source Code Pro';font-weight:200 900;font-style:normal;\
+     font-display:swap;src:url('data:font/woff2;base64,",
+    include_str!("markdown/assets/source-code-pro-upright.woff2.b64"),
+    "') format('woff2')}",
+    "@font-face{font-family:'Source Code Pro';font-weight:200 900;font-style:italic;\
+     font-display:swap;src:url('data:font/woff2;base64,",
+    include_str!("markdown/assets/source-code-pro-italic.woff2.b64"),
     "') format('woff2')}"
 );
 
@@ -519,13 +547,15 @@ pub fn render_html_with_highlights(
 /// Passing `&[]` makes every block plain.
 ///
 /// The render pipeline is
-/// `offset_iter → HeadingIdAssigner → MathRenderer → CodeHighlighter → MarkerInjector → html::push_html`:
+/// `offset_iter → HeadingIdAssigner → MathRenderer → CodeHighlighter → MarkerInjector → ParagraphClasser → html::push_html`:
 /// `CodeHighlighter` runs BEFORE `MarkerInjector` so the injector still sees the
 /// real block-level `Start(CodeBlock)` (its flush trigger). The highlighter passes
 /// `Start`/`End` through untouched and swaps only interior `Text` for an
 /// `Event::InlineHtml` of the highlighted markup, so the `<pre><code
 /// class="language-xxx">` wrapper is unaffected and no marker ever lands inside
-/// `<pre>`.
+/// `<pre>`. `ParagraphClasser` comes last because it turns a paragraph's `Start`
+/// into raw HTML, and `MarkerInjector` must still see that `Start` to flush and
+/// defer markers at it.
 #[must_use]
 pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
     let markers = desired_markers(source);
@@ -542,9 +572,11 @@ pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> 
     // highlighter swaps only interior `Text`.
     let with_code = CodeHighlighter::new(with_math, code_highlights);
     let injector = MarkerInjector::new(with_code, markers, source);
+    // After MarkerInjector, which flushes and defers markers at the real `Start(Paragraph)`.
+    let classed = ParagraphClasser::new(injector, paragraph_neighbours(source, options));
 
     let mut body = String::new();
-    html::push_html(&mut body, injector);
+    html::push_html(&mut body, classed);
     body
 }
 
@@ -552,7 +584,7 @@ pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> 
 /// process.
 ///
 /// It is
-/// `<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{PREVIEW_CSP}"><!--\n{FONT_LICENSE_NOTICES}\n--><style>{INTER_FONT_FACE}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme_css}</style></head>`.
+/// `<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{PREVIEW_CSP}"><!--\n{FONT_LICENSE_NOTICES}\n--><style>{TEXT_FONT_FACES}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme_css}</style></head>`.
 /// The comment carries [`crate::licenses::FONT_LICENSE_NOTICES`], which is how the
 /// bundled fonts' attribution reaches a reader of the preview. Every page of a theme
 /// shares this one string, so a front-end may swap a pushed body into a page it
@@ -573,7 +605,7 @@ fn build_head(theme: PreviewTheme) -> String {
         "<head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{PREVIEW_CSP}\">\
          <!--\n{licenses}\n-->\
-         <style>{INTER_FONT_FACE}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme}</style>\
+         <style>{TEXT_FONT_FACES}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme}</style>\
          </head>",
         licenses = crate::licenses::FONT_LICENSE_NOTICES,
         theme = theme_css(theme),
@@ -813,6 +845,117 @@ where
             self.next_heading += 1;
         }
         Some((event, range))
+    }
+}
+
+/// Whether a paragraph's previous and next sibling blocks are paragraphs, which decides the
+/// classes [`ParagraphClasser`] opens it with.
+#[derive(Clone, Copy, Debug, Default)]
+struct ParagraphNeighbours {
+    /// The sibling block before it is a paragraph.
+    follows: bool,
+    /// The sibling block after it is a paragraph.
+    precedes: bool,
+}
+
+/// Computes, in document order, the [`ParagraphNeighbours`] of every paragraph in `source`.
+///
+/// A fresh parse, as [`heading_slugs`] runs one. Siblings are the children of one element, so
+/// a paragraph in a list item or a block quote has neighbours only inside it, and a thematic
+/// break is a sibling block. The position markers are added later, by [`MarkerInjector`], so
+/// however many sit between two blocks, none of them is a sibling here.
+fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbours> {
+    let mut paragraphs: Vec<ParagraphNeighbours> = Vec::new();
+    // Per open element, its last child so far, as an index into `paragraphs` when a paragraph.
+    let mut last: Vec<Option<usize>> = vec![None];
+
+    for event in Parser::new_ext(source, options) {
+        match event {
+            Event::Start(tag) => {
+                if matches!(tag, Tag::Paragraph) {
+                    let previous = last.last().copied().flatten();
+                    if let Some(index) = previous {
+                        paragraphs[index].precedes = true;
+                    }
+                    paragraphs.push(ParagraphNeighbours {
+                        follows: previous.is_some(),
+                        precedes: false,
+                    });
+                }
+                last.push(None);
+            }
+            Event::End(tag) => {
+                last.pop();
+                let closed = match tag {
+                    TagEnd::Paragraph => paragraphs.len().checked_sub(1),
+                    _ => None,
+                };
+                if let Some(slot) = last.last_mut() {
+                    *slot = closed;
+                }
+            }
+            _ => {
+                if let Some(slot) = last.last_mut() {
+                    *slot = None;
+                }
+            }
+        }
+    }
+
+    paragraphs
+}
+
+/// An iterator adapter over [`MarkerInjector`]'s events that opens each paragraph with the
+/// classes its [`ParagraphNeighbours`] give, as a raw `p` start tag, and passes every other
+/// event through.
+///
+/// `next_paragraph` advances on every paragraph `Start`, so it stays aligned with
+/// [`paragraph_neighbours`], whose parse yields the same paragraphs in the same order.
+struct ParagraphClasser<I> {
+    inner: I,
+    /// Per-paragraph neighbours, in document order; see [`paragraph_neighbours`].
+    neighbours: Vec<ParagraphNeighbours>,
+    /// Index of the next paragraph `Start` to be seen.
+    next_paragraph: usize,
+}
+
+impl<'a, I> ParagraphClasser<I>
+where
+    I: Iterator<Item = Event<'a>>,
+{
+    fn new(inner: I, neighbours: Vec<ParagraphNeighbours>) -> Self {
+        Self {
+            inner,
+            neighbours,
+            next_paragraph: 0,
+        }
+    }
+}
+
+impl<'a, I> Iterator for ParagraphClasser<I>
+where
+    I: Iterator<Item = Event<'a>>,
+{
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        let event = self.inner.next()?;
+        if !matches!(event, Event::Start(Tag::Paragraph)) {
+            return Some(event);
+        }
+        let neighbours = self
+            .neighbours
+            .get(self.next_paragraph)
+            .copied()
+            .unwrap_or_default();
+        self.next_paragraph += 1;
+        let classes = match (neighbours.follows, neighbours.precedes) {
+            (false, false) => return Some(event),
+            (true, false) => "wolf-follows-p",
+            (false, true) => "wolf-precedes-p",
+            (true, true) => "wolf-follows-p wolf-precedes-p",
+        };
+        Some(Event::Html(format!("<p class=\"{classes}\">").into()))
     }
 }
 
@@ -1801,28 +1944,23 @@ mod tests {
         );
     }
 
-    /// The Inter variable `@font-face` is inlined as a base64 `data:` woff2 URI, with
-    /// the `100 900` variable weight range, so preview rendering never depends on a
-    /// host-installed font.
+    /// Each text family is inlined as an upright and an italic `@font-face` over the `200 900`
+    /// variable weight range, as a base64 `data:` woff2 URI, so preview rendering never depends
+    /// on a host-installed font.
     #[test]
-    fn inter_font_face_present() {
-        let html = render_html("# Title\n", PreviewTheme::Default);
-        assert!(
-            html.contains("@font-face"),
-            "the document must inline an @font-face rule: {html}"
-        );
-        assert!(
-            html.contains("Inter"),
-            "the inlined font stack must include the `Inter` family: {html}"
-        );
-        assert!(
-            html.contains("100 900"),
-            "the Inter @font-face must declare the `100 900` variable weight range: {html}"
-        );
-        assert!(
-            html.contains("data:font/woff2;base64,"),
-            "the Inter font must be inlined as a base64 data:font/woff2 URI: {html}"
-        );
+    fn text_font_faces_present() {
+        for family in ["Source Serif 4", "Source Sans 3", "Source Code Pro"] {
+            for style in ["normal", "italic"] {
+                let head = format!(
+                    "@font-face{{font-family:'{family}';font-weight:200 900;font-style:{style};\
+                     font-display:swap;src:url('data:font/woff2;base64,"
+                );
+                assert!(
+                    TEXT_FONT_FACES.contains(&head),
+                    "TEXT_FONT_FACES must carry the rule head `{head}`"
+                );
+            }
+        }
     }
 
     /// The bundled Latin Modern Math font is inlined as a base64 `data:` woff2 URI so
@@ -3012,8 +3150,8 @@ mod tests {
     }
 
     /// The maximum number of characters of an offending stylesheet line to quote
-    /// back in a failure. The inlined `@font-face` rules are single lines of several
-    /// hundred KiB of base64, so an untruncated excerpt would be unusable.
+    /// back in a failure. The inlined `@font-face` rules are single lines of up to
+    /// several hundred KiB of base64, so an untruncated excerpt would be unusable.
     const CSS_EXCERPT_CHARS: usize = 120;
 
     /// The first `<` followed by an ASCII letter or `/` in `css`, as a 1-based line
@@ -3058,7 +3196,7 @@ mod tests {
     }
 
     /// The rendered document's `<style>` block contents. Deliberately does NOT dump
-    /// the document on failure: it is around a megabyte of inlined base64 fonts.
+    /// the document on failure: it is about two megabytes of inlined base64 fonts.
     fn style_block_of(html: &str) -> &str {
         const OPEN: &str = "<style>";
         const CLOSE: &str = "</style>";
@@ -3078,7 +3216,7 @@ mod tests {
     /// protects.
     ///
     /// Scope: EVERY constant `preview_head` concatenates into the
-    /// `<style>` block, not just `base.css` — `MATH_CSS`, the theme CSS, both
+    /// `<style>` block, not just `base.css` — `MATH_CSS`, the theme CSS, the
     /// inlined `@font-face` rules all ship through the same
     /// path and would cause the same corruption. The named-constant pass names the
     /// exact file to fix; the rendered-document pass then re-scans the real emitted
@@ -3099,7 +3237,7 @@ mod tests {
                 "markdown/themes/default.css (theme_css(PreviewTheme::Default))",
                 theme_css(PreviewTheme::Default),
             ),
-            ("the INTER_FONT_FACE rule", INTER_FONT_FACE),
+            ("the TEXT_FONT_FACES rules", TEXT_FONT_FACES),
             ("the MATH_FONT_FACE rule", MATH_FONT_FACE),
         ];
 

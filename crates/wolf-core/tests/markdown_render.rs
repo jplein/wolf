@@ -393,8 +393,8 @@ fn container_collapses_interior_line_markers_before_its_opening_tag() {
 
 #[test]
 fn latex_math_renders_mathml_with_inlined_fonts() {
-    // Inline `$…$` and display `$$…$$` render MathML (block mode for display), with Inter and Latin
-    // Modern Math inlined as data URIs. Assert on stable contracts, never exact MathML bytes.
+    // Inline `$…$` and display `$$…$$` render MathML (block mode for display), with Latin Modern
+    // Math inlined as a data URI. Assert on stable contracts, never exact MathML bytes.
     let source = "Inline $e=mc^2$ here.\n\n$$\\int_0^1 x\\,dx$$\n";
     let html = render_html(source, PreviewTheme::Default);
 
@@ -413,10 +413,6 @@ fn latex_math_renders_mathml_with_inlined_fonts() {
     assert!(
         html.contains("@font-face"),
         "the document must inline an @font-face rule: {html}"
-    );
-    assert!(
-        html.contains("Inter"),
-        "the document must inline the `Inter` body font: {html}"
     );
     assert!(
         html.contains("data:font/woff2"),
@@ -608,6 +604,8 @@ const GRID_SELECTORS: &[&str] = &[
     // its anchor-skipping spelling is not "simplified" back to `:last-child`.
     "body.wolf-markdown > *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))",
     "p",
+    // The paragraph rule's zero: trivially on-grid, but listed so its deletion fails loudly.
+    "p.wolf-precedes-p",
     "h1",
     "h2",
     "h3",
@@ -2988,16 +2986,500 @@ fn nested_table_in_a_list_item_takes_no_inline_marker() {
     );
 }
 
+// --- The bundled text faces and the paragraph rule (specs/markdown-stylesheet.md) ---
+
+/// The text faces' families, re-typed rather than read from the crate, as [`BASELINE`] is.
+const TEXT_FACE_FAMILIES: [&str; 3] = ["Source Serif 4", "Source Sans 3", "Source Code Pro"];
+
+/// The `font-weight` range every text face declares: each file is its family's variable font,
+/// whose `wght` axis spans this range.
+const TEXT_FACE_WEIGHTS: &str = "200 900";
+
+/// The family of the bundled math face, whose rule declares neither a style nor a weight.
+const MATH_FACE_FAMILY: &str = "Latin Modern Math";
+
+/// One `@font-face` rule's `font-family` (quotes stripped), `font-style` and `font-weight`
+/// descriptors, `None` where the rule declares none.
+type FaceKey = (Option<String>, Option<String>, Option<String>);
+
+/// Every `@font-face` rule in `css` as its [`FaceKey`] and its payload, the text between
+/// `base64,` and the closing `')`, in document order.
+///
+/// A rule ends at its first `}` and a descriptor at the next `;`, which holds because the
+/// standard base64 alphabet has no `}`, `;` or `:`. The `src` descriptor's own `;`, inside
+/// `data:font/woff2;base64,`, splits it into pieces this scan ignores.
+fn font_face_rules(css: &str) -> Vec<(FaceKey, String)> {
+    const OPEN: &str = "@font-face{";
+    let mut rules = Vec::new();
+    let mut rest = css;
+    while let Some(at) = rest.find(OPEN) {
+        let after = &rest[at + OPEN.len()..];
+        let close = after
+            .find('}')
+            .unwrap_or_else(|| panic!("an `@font-face` rule at byte {at} is never closed"));
+        let body = &after[..close];
+        rest = &after[close + 1..];
+
+        let (mut family, mut style, mut weight) = (None, None, None);
+        for decl in body.split(';') {
+            let Some((prop, value)) = decl.split_once(':') else {
+                continue;
+            };
+            let value = value.trim();
+            match prop.trim() {
+                "font-family" => family = Some(value.trim_matches(['\'', '"']).to_string()),
+                "font-style" => style = Some(value.to_string()),
+                "font-weight" => weight = Some(value.to_string()),
+                _ => {}
+            }
+        }
+        let payload = body
+            .split_once("base64,")
+            .and_then(|(_, tail)| tail.split_once("')"))
+            .map(|(payload, _)| payload.to_string())
+            .unwrap_or_default();
+        rules.push(((family, style, weight), payload));
+    }
+    rules
+}
+
+/// The [`FaceKey`]s of `keys` not matched one for one in `other`: what `keys` holds more of.
+fn face_keys_beyond(keys: &[FaceKey], other: &[FaceKey]) -> Vec<FaceKey> {
+    let mut unmatched = other.to_vec();
+    let mut beyond = Vec::new();
+    for key in keys {
+        match unmatched.iter().position(|k| k == key) {
+            Some(at) => {
+                unmatched.swap_remove(at);
+            }
+            None => beyond.push(key.clone()),
+        }
+    }
+    beyond
+}
+
+/// The rendered head inlines one `@font-face` per bundled face and no other: each text family
+/// upright and italic over [`TEXT_FACE_WEIGHTS`], and the math face, which declares neither.
+///
+/// A multiset, so a doubled rule, a rule for a face that no longer ships and a face whose
+/// family, style or weight drifted each fail it, as well as a missing one.
+#[test]
+fn every_text_face_is_inlined_with_its_family_style_and_weights() {
+    let html = render_html("# Title\n\ntext", PreviewTheme::Default);
+    let found: Vec<FaceKey> = font_face_rules(style_block(&html))
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+
+    let mut expected: Vec<FaceKey> = Vec::new();
+    for family in TEXT_FACE_FAMILIES {
+        for style in ["normal", "italic"] {
+            expected.push((
+                Some(family.to_string()),
+                Some(style.to_string()),
+                Some(TEXT_FACE_WEIGHTS.to_string()),
+            ));
+        }
+    }
+    expected.push((Some(MATH_FACE_FAMILY.to_string()), None, None));
+
+    let missing = face_keys_beyond(&expected, &found);
+    let extra = face_keys_beyond(&found, &expected);
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "the rendered head's `@font-face` rules, as (family, font-style, font-weight), are not \
+         the bundled faces one for one.\n  expected but absent: {missing:?}\n  present but not \
+         expected: {extra:?}\n  every rule found, in order: {found:?}"
+    );
+}
+
+/// Each bundled face's committed woff2 with the [`FaceKey`] family and style of the rule that
+/// must inline it, read at compile time from the files the sidecars are made from.
+const INLINED_FACE_FILES: [(&str, Option<&str>, &str, &[u8]); 7] = [
+    (
+        "Source Serif 4",
+        Some("normal"),
+        "source-serif-4-roman.woff2",
+        include_bytes!("../src/markdown/assets/source-serif-4-roman.woff2"),
+    ),
+    (
+        "Source Serif 4",
+        Some("italic"),
+        "source-serif-4-italic.woff2",
+        include_bytes!("../src/markdown/assets/source-serif-4-italic.woff2"),
+    ),
+    (
+        "Source Sans 3",
+        Some("normal"),
+        "source-sans-3-upright.woff2",
+        include_bytes!("../src/markdown/assets/source-sans-3-upright.woff2"),
+    ),
+    (
+        "Source Sans 3",
+        Some("italic"),
+        "source-sans-3-italic.woff2",
+        include_bytes!("../src/markdown/assets/source-sans-3-italic.woff2"),
+    ),
+    (
+        "Source Code Pro",
+        Some("normal"),
+        "source-code-pro-upright.woff2",
+        include_bytes!("../src/markdown/assets/source-code-pro-upright.woff2"),
+    ),
+    (
+        "Source Code Pro",
+        Some("italic"),
+        "source-code-pro-italic.woff2",
+        include_bytes!("../src/markdown/assets/source-code-pro-italic.woff2"),
+    ),
+    (
+        MATH_FACE_FAMILY,
+        None,
+        "latinmodern-math.woff2",
+        include_bytes!("../src/markdown/assets/latinmodern-math.woff2"),
+    ),
+];
+
+/// `bytes` in the standard base64 alphabet with `=` padding and no line breaks, the form of a
+/// `.woff2.b64` sidecar. The test's own, since the crate has no base64 dependency.
+fn standard_base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let triple = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+        for sextet in 0..4 {
+            if sextet <= chunk.len() {
+                out.push(char::from(
+                    ALPHABET[((triple >> (18 - 6 * sextet)) & 63) as usize],
+                ));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// Each inlined payload is the base64 of its face's committed woff2, which keeps every
+/// `.woff2.b64` sidecar in step with the file it is made from.
+///
+/// A payload that is another listed file's encoding says which file the rule took; one that is
+/// none of them, a sidecar made from some other file or edited by hand.
+#[test]
+fn every_inlined_face_is_its_committed_woff2() {
+    assert_eq!(
+        (
+            standard_base64(b"Man"),
+            standard_base64(b"Ma"),
+            standard_base64(b"M")
+        ),
+        ("TWFu".to_string(), "TWE=".to_string(), "TQ==".to_string()),
+        "fixture sanity: the test's encoder must give RFC 4648's standard encodings with padding"
+    );
+
+    let html = render_html("# Title\n\ntext", PreviewTheme::Default);
+    let rules = font_face_rules(style_block(&html));
+    let encodings: Vec<(&str, String)> = INLINED_FACE_FILES
+        .iter()
+        .map(|&(_, _, file, bytes)| (file, standard_base64(bytes)))
+        .collect();
+
+    let mut mismatches: Vec<String> = Vec::new();
+    for (&(family, style, file, _), (_, expected)) in INLINED_FACE_FILES.iter().zip(&encodings) {
+        let matching: Vec<&String> = rules
+            .iter()
+            .filter(|((f, s, _), _)| f.as_deref() == Some(family) && s.as_deref() == style)
+            .map(|(_, payload)| payload)
+            .collect();
+        let [payload] = matching.as_slice() else {
+            panic!(
+                "{} `@font-face` rules declare family `{family}` and style {style:?}, where \
+                 exactly one must inline `{file}`; \
+                 `every_text_face_is_inlined_with_its_family_style_and_weights` lists the rules",
+                matching.len()
+            );
+        };
+        if *payload == expected {
+            continue;
+        }
+        let first_difference = payload
+            .bytes()
+            .zip(expected.bytes())
+            .position(|(a, b)| a != b)
+            .unwrap_or(payload.len().min(expected.len()));
+        let other = encodings
+            .iter()
+            .find(|(_, encoding)| encoding == *payload)
+            .map_or("none of the listed files", |(other, _)| *other);
+        mismatches.push(format!(
+            "the `{family}` {style:?} rule's payload is {} bytes and the base64 of `{file}` is \
+             {}; they first differ at byte {first_difference}; the payload is the base64 of \
+             {other}",
+            payload.len(),
+            expected.len()
+        ));
+    }
+    assert!(
+        mismatches.is_empty(),
+        "an inlined face is not its committed woff2:\n  - {}",
+        mismatches.join("\n  - ")
+    );
+}
+
+/// The body is set in Source Serif 4 over a serif fallback and wraps with `text-wrap: pretty`,
+/// headings in Source Sans 3 at weight 600, and code in Source Code Pro ahead of a monospace
+/// stack, as specs/markdown-stylesheet.md#faces says.
+#[test]
+fn body_headings_and_code_are_set_in_the_source_families() {
+    let css = rendered_stylesheet();
+
+    let body = rule_decls(&css, "body.wolf-markdown");
+    let body_family = body.get("font-family").map_or("", String::as_str);
+    assert!(
+        body_family.starts_with("\"Source Serif 4\""),
+        "`body.wolf-markdown`'s `font-family` must open with \"Source Serif 4\"; it is \
+         `{body_family}` (empty when the rule declares none)"
+    );
+    assert_eq!(
+        body_family.rsplit(',').next().map(str::trim),
+        Some("serif"),
+        "`body.wolf-markdown`'s `font-family` must end in the generic `serif`; it is \
+         `{body_family}`"
+    );
+    assert_eq!(
+        body.get("text-wrap").map(String::as_str),
+        Some("pretty"),
+        "`body.wolf-markdown` must declare `text-wrap: pretty`; its declarations are {body:?}"
+    );
+
+    for &(heading, _, _) in HEADING_SCALE {
+        let decls = rule_decls(&css, heading);
+        let family = decls.get("font-family").map_or("", String::as_str);
+        assert!(
+            family.starts_with("\"Source Sans 3\""),
+            "`{heading}`'s `font-family` must open with \"Source Sans 3\"; it is `{family}` \
+             (empty when no rule for it declares one)"
+        );
+        assert_eq!(
+            decls.get("font-weight").map(String::as_str),
+            Some("600"),
+            "`{heading}` must keep `font-weight: 600`; its declarations are {decls:?}"
+        );
+    }
+
+    // The full selector, as the inline-code leading test queries it: `pre` takes its face from
+    // the `code` element it holds.
+    let code = rule_decls(&css, "body.wolf-markdown code");
+    let code_family = code.get("font-family").map_or("", String::as_str);
+    assert!(
+        code_family.starts_with("\"Source Code Pro\""),
+        "`body.wolf-markdown code`'s `font-family` must open with \"Source Code Pro\"; it is \
+         `{code_family}`"
+    );
+    assert!(
+        code_family
+            .split(',')
+            .any(|entry| entry.trim() == "monospace"),
+        "`body.wolf-markdown code`'s `font-family` must keep the generic `monospace` as a \
+         fallback; it is `{code_family}`"
+    );
+}
+
+/// A document holding every kind of block a paragraph can sit beside, each paragraph the same
+/// word so that only the classes tell them apart: a heading, a paragraph of
+/// [`HARD_WRAPPED_LINES`] source lines, a tight list (which holds no paragraph), a code block,
+/// a quote of two paragraphs, a rule, and a loose list item of two paragraphs.
+const PARAGRAPH_CLASS_SOURCE: &str = "lima\n\n#### oscar\n\nlima\n\n\
+    lima\nlima\nlima\nlima\nlima\nlima\nlima\n\n\
+    - mike\n\nlima\n\n~~~\nzulu\n~~~\n\nlima\n\n> quebec\n>\n> romeo\n\nlima\n\n---\n\n\
+    lima\n\nlima\n\n- sierra\n\n  tango\n";
+
+/// The source lines of [`PARAGRAPH_CLASS_SOURCE`]'s hard-wrapped paragraph, each of which puts a
+/// marker before it: more than a sibling-selector list of six marker steps, such as
+/// `p + .wolf-src + p` taken to six, would skip.
+const HARD_WRAPPED_LINES: usize = 7;
+
+/// The class sets of [`PARAGRAPH_CLASS_SOURCE`]'s paragraphs in document order, nested ones
+/// included, each labelled for the failure message.
+const PARAGRAPH_CLASSES: [(&str, &[&str]); 12] = [
+    ("P0, first in the document, before the heading", &[]),
+    ("A, after the heading, before B", &["wolf-precedes-p"]),
+    (
+        "B, hard-wrapped, after A, before the list",
+        &["wolf-follows-p"],
+    ),
+    ("C, after the tight list, before the code block", &[]),
+    ("D, after the code block, before the quote", &[]),
+    ("Q1, first in the quote", &["wolf-precedes-p"]),
+    ("Q2, second in the quote", &["wolf-follows-p"]),
+    ("E, after the quote, before the rule", &[]),
+    ("F, after the rule, before G", &["wolf-precedes-p"]),
+    ("G, after F, before the loose list", &["wolf-follows-p"]),
+    ("S, first in the loose item", &["wolf-precedes-p"]),
+    ("U, second in the loose item", &["wolf-follows-p"]),
+];
+
+/// The byte offsets of every paragraph start tag in `body`, `<p>` or `<p …>`, never `<pre`.
+fn paragraph_start_tags(body: &str) -> Vec<usize> {
+    body.match_indices("<p")
+        .filter(|&(at, _)| matches!(body.as_bytes().get(at + 2), Some(b'>' | b' ')))
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// The renderer opens each paragraph with `wolf-precedes-p` when the sibling block after it is a
+/// paragraph and `wolf-follows-p` when the one before it is, inside quotes and list items too,
+/// however many position markers sit between the two (specs/markdown-stylesheet.md#paragraphs).
+#[test]
+fn paragraphs_are_classed_by_the_blocks_beside_them() {
+    let html = render_html(PARAGRAPH_CLASS_SOURCE, PreviewTheme::Default);
+    let body_at = html
+        .find("<body")
+        .unwrap_or_else(|| panic!("the rendered document has no `<body` tag"));
+    let body = &html[body_at..];
+    let starts = paragraph_start_tags(body);
+    assert_eq!(
+        starts.len(),
+        PARAGRAPH_CLASSES.len(),
+        "fixture sanity: the source must render {} paragraphs, nested ones included; it \
+         rendered {}. Body: {body}",
+        PARAGRAPH_CLASSES.len(),
+        starts.len()
+    );
+
+    let a_close = starts[1]
+        + body[starts[1]..]
+            .find("</p>")
+            .unwrap_or_else(|| panic!("paragraph A is never closed. Body: {body}"));
+    let markers_before_b = body[a_close..starts[2]]
+        .matches("class=\"wolf-src\"")
+        .count();
+    assert!(
+        markers_before_b >= HARD_WRAPPED_LINES,
+        "fixture sanity: {markers_before_b} `wolf-src` markers sit between A's `</p>` and B's \
+         start tag, fewer than B's {HARD_WRAPPED_LINES} source lines. Body: {body}"
+    );
+
+    let found: Vec<Vec<String>> = starts
+        .iter()
+        .map(|&at| {
+            let close = body[at..].find('>').map_or(body.len(), |gt| at + gt + 1);
+            let mut classes = tag_classes(&body[at..close]);
+            classes.sort();
+            classes
+        })
+        .collect();
+    let wrong: Vec<String> = PARAGRAPH_CLASSES
+        .iter()
+        .zip(&found)
+        .filter(|((_, expected), found)| *expected != found.as_slice())
+        .map(|((label, expected), found)| {
+            format!("{label}: expected {expected:?}, found {found:?}")
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "paragraphs carry the wrong classes:\n  - {}\nBody: {body}",
+        wrong.join("\n  - ")
+    );
+}
+
+/// The paragraph rule's declarations, and the margins they win on rendered paragraphs: a
+/// follower is indented 1.5em, a plain paragraph is not, and only a paragraph followed by
+/// another loses its bottom margin.
+#[test]
+fn the_paragraph_rule_indents_a_follower_and_closes_the_gap_before_it() {
+    let html = render_html(
+        "lima\n\n#### oscar\n\nlima\n\nlima\n\n#### papa\n",
+        PreviewTheme::Default,
+    );
+    let css = style_block(&html).to_string();
+    let follower = rule_decls(&css, "p.wolf-follows-p");
+    assert_eq!(
+        follower.get("text-indent").map(String::as_str),
+        Some("1.5em"),
+        "`body.wolf-markdown p.wolf-follows-p` must declare `text-indent: 1.5em`; its \
+         declarations are {follower:?} (empty when no such rule exists)"
+    );
+    let plain = rule_decls(&css, "p");
+    assert!(
+        !plain.contains_key("text-indent"),
+        "`body.wolf-markdown p` must declare no `text-indent`, which would indent every \
+         paragraph; its declarations are {plain:?}"
+    );
+
+    let children = body_children(&html);
+    let paragraphs: Vec<usize> = children
+        .iter()
+        .enumerate()
+        .filter(|(_, child)| child.tag == "p")
+        .map(|(idx, _)| idx)
+        .collect();
+    let classes: Vec<&Vec<String>> = paragraphs.iter().map(|&i| &children[i].classes).collect();
+    let [first, second, third] = paragraphs.as_slice() else {
+        panic!(
+            "fixture sanity: the source must render three top-level paragraphs; it rendered \
+             [{}]",
+            describe(&children)
+        );
+    };
+
+    for (idx, top, want, which) in [
+        (
+            *first,
+            false,
+            24,
+            "the first paragraph's `margin-bottom`, before a heading",
+        ),
+        (
+            *second,
+            false,
+            0,
+            "the second paragraph's `margin-bottom`, before a paragraph",
+        ),
+        (
+            *third,
+            false,
+            24,
+            "the third paragraph's `margin-bottom`, before a heading",
+        ),
+        (
+            *third,
+            true,
+            0,
+            "the third paragraph's `margin-top`, after a paragraph",
+        ),
+    ] {
+        let (winner, unsupported) = winning_margin(&css, &children, idx, top);
+        let won = winner.as_ref().and_then(|(_, value)| px(value));
+        assert_eq!(
+            won,
+            Some(want),
+            "{which} must resolve to {want}px; the winning rule and value are {winner:?} \
+             (`None` when no rule sets it). The paragraphs' classes are {classes:?}; \
+             unevaluated selectors: {unsupported:?}"
+        );
+    }
+}
+
 // --- Bundled-font licence notices in the document head ---
 // Phrases are local literals: importing them from `wolf_core::licenses` would assert x == x.
 
-/// Inter's distinctive phrase, from its own copyright line.
+/// Source Serif 4's distinctive phrase, from its own copyright line.
 ///
 /// Every phrase below comes from a copyright line rather than from shared licence
 /// boilerplate: several of the texts are the same licence, so a boilerplate phrase
 /// would be present whichever texts were emitted and could not tell a complete block
 /// from a partial one.
-const LICENCE_PHRASE_INTER: &str = "The Inter Project Authors";
+const LICENCE_PHRASE_SOURCE_SERIF: &str = "Copyright 2014 - 2023 Adobe";
+/// Source Sans 3's distinctive phrase, from its copyright line.
+const LICENCE_PHRASE_SOURCE_SANS: &str = "Copyright 2010-2022 Adobe";
+/// Source Code Pro's distinctive phrase, from its copyright line. It runs on to the
+/// ASCII-quoted `'Source'`, because up to the name it also matches Source Serif 4's
+/// line, which quotes the name in curly quotes.
+const LICENCE_PHRASE_SOURCE_CODE: &str =
+    "2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'";
 /// Latin Modern Math's distinctive phrase. Shaped unlike the others because
 /// the GUST file carries no copyright line — this is the only line naming the
 /// rights holder.
@@ -3014,8 +3496,10 @@ const LICENCE_PHRASE_NERD_FONTS: &str = "Ryan L McIntyre";
 
 /// Each bundled font paired with the phrase that identifies its licence text, so a
 /// failure message names which font lost its attribution.
-const LICENCE_PHRASES: [(&str, &str); 5] = [
-    ("Inter", LICENCE_PHRASE_INTER),
+const LICENCE_PHRASES: [(&str, &str); 7] = [
+    ("Source Serif 4", LICENCE_PHRASE_SOURCE_SERIF),
+    ("Source Sans 3", LICENCE_PHRASE_SOURCE_SANS),
+    ("Source Code Pro", LICENCE_PHRASE_SOURCE_CODE),
     ("Latin Modern Math", LICENCE_PHRASE_LATIN_MODERN),
     ("JetBrains Mono", LICENCE_PHRASE_JETBRAINS),
     ("iA Writer Mono S", LICENCE_PHRASE_IA_WRITER),
@@ -3024,8 +3508,8 @@ const LICENCE_PHRASES: [(&str, &str); 5] = [
 
 #[test]
 fn every_bundled_font_licence_ships_in_the_rendered_document() {
-    // A licence-compliance obligation: two fonts embed as base64 `@font-face` payloads and the
-    // others ship as editor or icon faces in the same distribution.
+    // A licence-compliance obligation: the preview faces embed as base64 `@font-face` payloads and
+    // the others ship as editor or icon faces in the same distribution.
     let html = render_html("# Hi\n\ntext", PreviewTheme::Default);
 
     for (font, phrase) in LICENCE_PHRASES {
