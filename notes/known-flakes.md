@@ -67,9 +67,17 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Rate: it failed once under a whole `cargo test --locked -p wolf-gnome --no-fail-fast` in version-restart task 3 on 2026-12-12, a task whose change reaches the scenario only through cell painting, which none of its assertions reads. It then passed 3 of 3 runs alone, and the Linux gate's `test` step after it.
 - Cause: unknown. A guess, not measured: the whole crate's load delayed the scenario's timer-driven tab-bar clicks, as for `commands` above.
 
-## `file_search_publish`: `steady_churn_still_rescans_within_the_max_wait`
+## `file_search_publish`: `steady_churn_still_rescans_within_the_max_wait` and `burst_inside_the_debounce_window_walks_once`
 
 - Target: `//crates/wolf-core:file_search_publish`, macOS.
-- Signature: the poll at `file_search_publish.rs:194` panics with `timed out after 5s waiting for doomed.md to leave the listing while churn.md is appended to every 50ms under a 200ms debounce; version 2, {"keeper.md", "churn.md", "doomed.md"}`.
+- Signature: the poll at `file_search_publish.rs:194` panics with a timeout, for `steady_churn_still_rescans_within_the_max_wait` as `timed out after 5s waiting for doomed.md to leave the listing while churn.md is appended to every 50ms under a 200ms debounce; version 2, {"keeper.md", "churn.md", "doomed.md"}`.
 - Rate: it failed once in a macOS implementation gate's `bazel test` step in source-fonts task 2 on 2026-12-13, beside 12 other test actions, in a task that touched neither the test nor the file search. It then passed 5 of 5 alone with `--runs_per_test=5`, and the gate's next run passed.
-- Cause: unknown. A guess, not measured: the load of the test actions beside it delayed the rescan past the 5 s wait.
+- Rate, again: they failed in a macOS implementation gate's `test` step in scene-tweaks on 2026-12-13, a task that touched neither the tests nor the file search, together with the `file_search_rescan` flake below. The target then passed 3 of 3 alone with `--runs_per_test=3`, and the gate's next run passed.
+- Cause: unknown. A guess, not measured: the load of the test actions beside it delayed the rescan past the 5 s wait, or the watcher's events stopped reaching the test for a while, as for `file_search_rescan` below.
+
+## `file_search_rescan`: `external_create_appears`, `external_delete_disappears` and `external_modify_of_listed_file_leaves_version_unchanged`
+
+- Target: `//crates/wolf-core:file_search_rescan`, macOS.
+- Signature: the poll at `file_search_rescan.rs:250` panics after `RESCAN_TIMEOUT`, as `timed out after 10s waiting for: fresh.md to appear after an external create (a timeout means no watch is live on the root, or its create event never reached the registry); entries=["existing.md"]`.
+- Rate: they failed in a macOS implementation gate's `test` step in scene-tweaks on 2026-12-13, a task that touched neither the tests nor the file search. The target alone with `--runs_per_test=3` then failed 3 of 3, on `external_create_appears` and `external_delete_disappears`. Minutes later it passed with `--nocache_test_results` on a copy of the base tree, on a copy of the task's tree and in the repository, and the gate's next run passed; on Linux it passed.
+- Cause: unknown. A guess, not measured: FSEvents stopped delivering the watcher's events on the worker for several minutes.

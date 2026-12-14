@@ -1,6 +1,6 @@
 # wolf-core/src/markdown decisions
 
-Last verified at commit `9745bf8e7068f6b4f421cbde5dabe2bbdb94886a`.
+Last verified at commit `a7ff41ffe13eadd295a109c5ae955ab5ccd837b4`.
 
 The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md).
 
@@ -49,7 +49,9 @@ The [paragraph rule](../specs/markdown-stylesheet.md#paragraphs) says why no sel
 
 The [scene breaks](../specs/markdown-stylesheet.md#scene-breaks) need the renderer for a second reason: a scene marker is known by its text, and a scene end by whether text follows its last breaks, and no selector reads text. The person chose to keep standard Markdown, so a bare `* * *` stays a thematic break, a marker is written escaped, and nothing rewrites the source before the parse.
 
-`markdown.rs` therefore decides the classes from a parse of its own, before the markers exist, so no marker inside a paragraph changes its kind. A scene marker is spaced by the paragraph margins, with `wolf-precedes-p` withheld on either side of it, rather than by a top margin of its own, which would grow the space after a rule or a table, whose bottom margins are under a line. Where `ParagraphClasser` sits in the render pipeline, and why, is in `render_body`'s doc.
+`markdown.rs` therefore decides the classes from a parse of its own, before the markers exist, so no marker inside a paragraph changes its kind. A scene marker is spaced by the paragraph margins rather than by a top margin of its own, which would grow the space after a rule or a table, whose bottom margins are under a line. Where `ParagraphClasser` sits in the render pipeline, and why, is in `render_body`'s doc.
+
+The person chose one blank line between a scene end and a scene marker after it, the breaks' own. The scene end takes `wolf-precedes-p` for it rather than a class and a rule of its own, since that class's rule is the bottom margin alone. The person also chose that an HTML block of comments alone is no block, so a note left in the source, which the page does not show, moves no paragraph.
 
 ## Literal px values
 
