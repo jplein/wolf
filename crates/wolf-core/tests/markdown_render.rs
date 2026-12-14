@@ -3328,9 +3328,11 @@ fn paragraph_start_tags(body: &str) -> Vec<usize> {
         .collect()
 }
 
-/// The renderer opens each paragraph with `wolf-precedes-p` when the sibling block after it is a
-/// paragraph and `wolf-follows-p` when the one before it is, inside quotes and list items too,
-/// however many position markers sit between the two (specs/markdown-stylesheet.md#paragraphs).
+/// In a document with no scene break, the renderer opens each paragraph with `wolf-precedes-p`
+/// when the sibling block after it is a paragraph and `wolf-follows-p` when the one before it is,
+/// inside quotes and list items too, however many position markers sit between the two
+/// (specs/markdown-stylesheet.md#paragraphs). `markdown_scene_breaks.rs` covers the classes beside
+/// a scene break.
 #[test]
 fn paragraphs_are_classed_by_the_blocks_beside_them() {
     let html = render_html(PARAGRAPH_CLASS_SOURCE, PreviewTheme::Default);
@@ -3385,9 +3387,10 @@ fn paragraphs_are_classed_by_the_blocks_beside_them() {
     );
 }
 
-/// The paragraph rule's declarations, and the margins they win on rendered paragraphs: a
-/// follower is indented 1.5em, a plain paragraph is not, and only a paragraph followed by
-/// another loses its bottom margin.
+/// The paragraph rule's declarations, and the margins they win on the rendered paragraphs of a
+/// document with no scene break: a follower is indented 1.5em, a plain paragraph is not, and only
+/// a paragraph followed by another loses its bottom margin. `markdown_scene_breaks.rs` covers the
+/// classes beside a scene break.
 #[test]
 fn the_paragraph_rule_indents_a_follower_and_closes_the_gap_before_it() {
     let html = render_html(
@@ -3449,6 +3452,72 @@ fn the_paragraph_rule_indents_a_follower_and_closes_the_gap_before_it() {
             true,
             0,
             "the third paragraph's `margin-top`, after a paragraph",
+        ),
+    ] {
+        let (winner, unsupported) = winning_margin(&css, &children, idx, top);
+        let won = winner.as_ref().and_then(|(_, value)| px(value));
+        assert_eq!(
+            won,
+            Some(want),
+            "{which} must resolve to {want}px; the winning rule and value are {winner:?} \
+             (`None` when no rule sets it). The paragraphs' classes are {classes:?}; \
+             unevaluated selectors: {unsupported:?}"
+        );
+    }
+}
+
+/// The scene-marker rule's declaration, and the margins rendered paragraphs win beside a marker:
+/// it is centred, with one line of space above it after a paragraph and one below it, and the
+/// paragraphs either side gain no margin of their own (specs/markdown-stylesheet.md#scene-breaks).
+#[test]
+fn the_scene_marker_rule_centres_it_between_two_lines() {
+    let html = render_html("lima\n\n⁂\n\nlima\n", PreviewTheme::Default);
+    let css = style_block(&html).to_string();
+    let marker_rule = rule_decls(&css, "p.wolf-scene-marker");
+    assert_eq!(
+        marker_rule.get("text-align").map(String::as_str),
+        Some("center"),
+        "`body.wolf-markdown p.wolf-scene-marker` must declare `text-align: center`; its \
+         declarations are {marker_rule:?} (empty when no such rule exists)"
+    );
+
+    let children = body_children(&html);
+    let paragraphs: Vec<usize> = children
+        .iter()
+        .enumerate()
+        .filter(|(_, child)| child.tag == "p")
+        .map(|(idx, _)| idx)
+        .collect();
+    let classes: Vec<&Vec<String>> = paragraphs.iter().map(|&i| &children[i].classes).collect();
+    let [before, marker, after] = paragraphs.as_slice() else {
+        panic!(
+            "fixture sanity: the source must render three top-level paragraphs; it rendered [{}]",
+            describe(&children)
+        );
+    };
+    assert!(
+        children[*marker]
+            .classes
+            .iter()
+            .any(|c| c == "wolf-scene-marker"),
+        "the middle paragraph, `⁂`, must carry `wolf-scene-marker`, or the centring rule never \
+         reaches it; the paragraphs' classes are {classes:?}"
+    );
+
+    for (idx, top, want, which) in [
+        (
+            *before,
+            false,
+            24,
+            "the paragraph before the marker's `margin-bottom`",
+        ),
+        (*marker, true, 0, "the marker's `margin-top`"),
+        (*marker, false, 24, "the marker's `margin-bottom`"),
+        (
+            *after,
+            true,
+            0,
+            "the paragraph after the marker's `margin-top`",
         ),
     ] {
         let (winner, unsupported) = winning_margin(&css, &children, idx, top);

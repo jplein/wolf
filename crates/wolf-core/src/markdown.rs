@@ -244,11 +244,12 @@
 //!
 //! ## Paragraph classes
 //!
-//! A paragraph whose previous or next sibling block is a paragraph opens with the
-//! class `wolf-follows-p`, `wolf-precedes-p` or both, which the paragraph rule of
-//! `specs/markdown-stylesheet.md` styles. [`paragraph_neighbours`] decides them from
-//! a parse of its own, because no selector can skip the unbounded marker run before
-//! a block, and [`ParagraphClasser`] writes them after [`MarkerInjector`].
+//! A paragraph opens with the classes of the paragraph rule and the scene breaks of
+//! `specs/markdown-stylesheet.md`: `wolf-follows-p` and `wolf-precedes-p` from the paragraphs
+//! beside it, and `wolf-scene-marker` or `wolf-scene-end` from its own content, which
+//! [`paragraph_kind`] reads. [`paragraph_neighbours`] decides them from a parse of its own,
+//! because no selector can skip the unbounded marker run before a block or read a paragraph's
+//! text, and [`ParagraphClasser`] writes them after [`MarkerInjector`].
 
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -848,14 +849,98 @@ where
     }
 }
 
-/// Whether a paragraph's previous and next sibling blocks are paragraphs, which decides the
-/// classes [`ParagraphClasser`] opens it with.
+/// What a paragraph is to the scene breaks of `specs/markdown-stylesheet.md`, as
+/// [`paragraph_kind`] reads it from the paragraph's own content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ParagraphKind {
+    /// A regular paragraph that ends no scene.
+    #[default]
+    Plain,
+    /// A regular paragraph whose content ends in two or more line breaks.
+    SceneEnd,
+    /// A paragraph whose whole text is a scene marker, as [`is_scene_marker`] decides.
+    SceneMarker,
+}
+
+/// Whether `text`, trimmed of whitespace, is a scene marker: the dinkus `***` or `* * *`, or one
+/// character that [`is_scene_mark`] accepts.
+fn is_scene_marker(text: &str) -> bool {
+    let text = text.trim();
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(only), None) => is_scene_mark(only),
+        _ => text == "***" || text == "* * *",
+    }
+}
+
+/// Whether `c` alone is a scene marker: the asterism `⁂`, `#`, `*`, `§`, `☙`, or a character of
+/// the Dingbats or the Ornamental Dingbats block, which hold the fleurons `❦` and `❧`.
+fn is_scene_mark(c: char) -> bool {
+    let dingbat =
+        ('\u{2700}'..='\u{27bf}').contains(&c) || ('\u{1f650}'..='\u{1f67f}').contains(&c);
+    dingbat || matches!(c, '⁂' | '#' | '*' | '§' | '☙')
+}
+
+/// Whether `html`, an inline HTML event, is a line-break tag: `<br>`, `<br/>` or `<br />`, in any
+/// case.
+fn is_br_tag(html: &str) -> bool {
+    ["<br>", "<br/>", "<br />"]
+        .iter()
+        .any(|tag| html.eq_ignore_ascii_case(tag))
+}
+
+/// Classifies a paragraph by its inline events, every event between its `Start` and its `End`.
+///
+/// It is a [`ParagraphKind::SceneMarker`] when it holds nothing but text, with or without
+/// emphasis, strong emphasis or strikethrough around it, and that text passes
+/// [`is_scene_marker`]; anything else in it, such as a link, code, math, raw HTML or a line
+/// break, makes it a regular paragraph. A regular paragraph is a [`ParagraphKind::SceneEnd`] when
+/// its content ends in two or more line breaks, each a hard break or an [`is_br_tag`] tag, with
+/// nothing but whitespace between and after them.
+fn paragraph_kind(inline: &[Event<'_>]) -> ParagraphKind {
+    let mut text = String::new();
+    let mut text_only = true;
+    for event in inline {
+        match event {
+            Event::Text(t) => text.push_str(t),
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) => {}
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => {}
+            _ => text_only = false,
+        }
+    }
+    if text_only && is_scene_marker(&text) {
+        return ParagraphKind::SceneMarker;
+    }
+
+    let mut breaks = 0;
+    for event in inline.iter().rev() {
+        match event {
+            Event::HardBreak => breaks += 1,
+            Event::InlineHtml(html) if is_br_tag(html) => breaks += 1,
+            Event::SoftBreak => {}
+            Event::Text(t) if t.trim().is_empty() => {}
+            _ => break,
+        }
+    }
+    if breaks >= 2 {
+        ParagraphKind::SceneEnd
+    } else {
+        ParagraphKind::Plain
+    }
+}
+
+/// The classes [`ParagraphClasser`] opens a paragraph with, from its [`ParagraphKind`] and the
+/// sibling blocks beside it.
 #[derive(Clone, Copy, Debug, Default)]
 struct ParagraphNeighbours {
-    /// The sibling block before it is a paragraph.
+    /// `wolf-follows-p`: the sibling block before it is a [`ParagraphKind::Plain`] paragraph, and
+    /// it is no scene marker.
     follows: bool,
-    /// The sibling block after it is a paragraph.
+    /// `wolf-precedes-p`: the sibling block after it is a paragraph, and neither of the two is a
+    /// scene marker.
     precedes: bool,
+    /// Its kind, which gives `wolf-scene-marker` or `wolf-scene-end`.
+    kind: ParagraphKind,
 }
 
 /// Computes, in document order, the [`ParagraphNeighbours`] of every paragraph in `source`.
@@ -863,24 +948,31 @@ struct ParagraphNeighbours {
 /// A fresh parse, as [`heading_slugs`] runs one. Siblings are the children of one element, so
 /// a paragraph in a list item or a block quote has neighbours only inside it, and a thematic
 /// break is a sibling block. The position markers are added later, by [`MarkerInjector`], so
-/// however many sit between two blocks, none of them is a sibling here.
+/// however many sit between two blocks, none of them is a sibling here, and none inside a
+/// paragraph reaches [`paragraph_kind`].
 fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbours> {
     let mut paragraphs: Vec<ParagraphNeighbours> = Vec::new();
+    // Per paragraph, the index of the paragraph that is the sibling block before it.
+    let mut previous: Vec<Option<usize>> = Vec::new();
     // Per open element, its last child so far, as an index into `paragraphs` when a paragraph.
     let mut last: Vec<Option<usize>> = vec![None];
+    // The inline events of the open paragraph, which holds no block.
+    let mut inline: Option<Vec<Event<'_>>> = None;
 
-    for event in Parser::new_ext(source, options) {
+    let events = Parser::new_ext(source, options);
+    for event in events {
+        if let Some(open) = inline.as_mut() {
+            if !matches!(event, Event::End(TagEnd::Paragraph)) {
+                open.push(event);
+                continue;
+            }
+        }
         match event {
             Event::Start(tag) => {
                 if matches!(tag, Tag::Paragraph) {
-                    let previous = last.last().copied().flatten();
-                    if let Some(index) = previous {
-                        paragraphs[index].precedes = true;
-                    }
-                    paragraphs.push(ParagraphNeighbours {
-                        follows: previous.is_some(),
-                        precedes: false,
-                    });
+                    previous.push(last.last().copied().flatten());
+                    paragraphs.push(ParagraphNeighbours::default());
+                    inline = Some(Vec::new());
                 }
                 last.push(None);
             }
@@ -890,6 +982,9 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
                     TagEnd::Paragraph => paragraphs.len().checked_sub(1),
                     _ => None,
                 };
+                if let (Some(index), Some(open)) = (closed, inline.take()) {
+                    paragraphs[index].kind = paragraph_kind(&open);
+                }
                 if let Some(slot) = last.last_mut() {
                     *slot = closed;
                 }
@@ -900,6 +995,17 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
                 }
             }
         }
+    }
+
+    for (index, before) in previous.into_iter().enumerate() {
+        let Some(before) = before else {
+            continue;
+        };
+        let (kind, before_kind) = (paragraphs[index].kind, paragraphs[before].kind);
+        let no_marker =
+            kind != ParagraphKind::SceneMarker && before_kind != ParagraphKind::SceneMarker;
+        paragraphs[index].follows = no_marker && before_kind == ParagraphKind::Plain;
+        paragraphs[before].precedes = no_marker;
     }
 
     paragraphs
@@ -949,13 +1055,24 @@ where
             .copied()
             .unwrap_or_default();
         self.next_paragraph += 1;
-        let classes = match (neighbours.follows, neighbours.precedes) {
-            (false, false) => return Some(event),
-            (true, false) => "wolf-follows-p",
-            (false, true) => "wolf-precedes-p",
-            (true, true) => "wolf-follows-p wolf-precedes-p",
-        };
-        Some(Event::Html(format!("<p class=\"{classes}\">").into()))
+        let classes: Vec<&str> = [
+            (neighbours.follows, "wolf-follows-p"),
+            (neighbours.precedes, "wolf-precedes-p"),
+            (
+                neighbours.kind == ParagraphKind::SceneMarker,
+                "wolf-scene-marker",
+            ),
+            (neighbours.kind == ParagraphKind::SceneEnd, "wolf-scene-end"),
+        ]
+        .into_iter()
+        .filter_map(|(on, class)| on.then_some(class))
+        .collect();
+        if classes.is_empty() {
+            return Some(event);
+        }
+        Some(Event::Html(
+            format!("<p class=\"{}\">", classes.join(" ")).into(),
+        ))
     }
 }
 

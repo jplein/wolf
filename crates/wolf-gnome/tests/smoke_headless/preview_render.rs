@@ -1,6 +1,6 @@
 //! Preview rendering smokes, read from raw pixels: fenced-code highlighting, the code block's
-//! background in each appearance, the inline-code baseline grid, the paragraph rule and the file
-//! picker drawn over a live preview.
+//! background in each appearance, the inline-code baseline grid, the paragraph rule, the scene
+//! breaks and the file picker drawn over a live preview.
 
 use super::config::{APPEARANCE_FORCED_DARK, APPEARANCE_FORCED_LIGHT};
 use super::preview::{
@@ -2379,7 +2379,7 @@ const PRULE_PNG_NAME: &str = "wolf_gnome_paragraph_rule.png";
 /// File the captive Neovim writes its window/buffer list into.
 const PRULE_WINS_NAME: &str = "wolf_gnome_paragraph_rule_wins.txt";
 
-/// The first-line indent of a paragraph that follows another, in px: 1.5em of the 16 px body.
+/// The paragraph rule's first-line indent, in px: 1.5em of the 16 px body.
 ///
 /// RE-TYPED from specs/markdown-stylesheet.md#paragraphs and the body size of its Baseline
 /// grid section, for the reason [`CODEGRID_HR_COLOUR`] gives.
@@ -2418,12 +2418,13 @@ const PRULE_INK_LEFT_SLACK_PX: usize = 4;
 /// lands at 432.
 const PRULE_HR_OFFSET_PX: usize = 408;
 
-/// One run of consecutive ink rows, `y0..y1`, and the leftmost ink column in it.
+/// One run of consecutive ink rows, `y0..y1`, and the leftmost and rightmost ink columns in it.
 #[derive(Clone, Copy, Debug)]
 struct InkRun {
     y0: usize,
     y1: usize,
     left: usize,
+    right: usize,
 }
 
 /// Whether every channel of `pixel` is at least [`PRULE_INK_MIN`].
@@ -2432,19 +2433,25 @@ fn is_prule_ink(pixel: Rgb8) -> bool {
 }
 
 /// Every maximal run of rows in `rect` holding at least one [`is_prule_ink`] pixel, top to
-/// bottom, each with its leftmost ink column.
+/// bottom, each with its leftmost and rightmost ink columns.
 fn prule_ink_runs(capture: &Capture, rect: SampleRect) -> Vec<InkRun> {
     let mut runs: Vec<InkRun> = Vec::new();
     let mut open: Option<InkRun> = None;
     for y in rect.y0..rect.y1 {
-        let left = (rect.x0..rect.x1).find(|&x| is_prule_ink(capture.pixel(x, y)));
+        let ink = |x: &usize| is_prule_ink(capture.pixel(*x, y));
+        let left = (rect.x0..rect.x1).find(ink);
+        let right = (rect.x0..rect.x1).rev().find(ink).unwrap_or(rect.x0);
         match (left, open.as_mut()) {
-            (Some(x), Some(run)) => run.left = run.left.min(x),
+            (Some(x), Some(run)) => {
+                run.left = run.left.min(x);
+                run.right = run.right.max(right);
+            }
             (Some(x), None) => {
                 open = Some(InkRun {
                     y0: y,
                     y1: y + 1,
                     left: x,
+                    right,
                 })
             }
             (None, Some(_)) => {
@@ -2457,9 +2464,9 @@ fn prule_ink_runs(capture: &Capture, rect: SampleRect) -> Vec<InkRun> {
     runs
 }
 
-/// A paragraph whose previous sibling block is a paragraph is indented and sits directly under
-/// it, and every other paragraph keeps its margins and has no indent, in a real WebKitGTK
-/// render (specs/markdown-stylesheet.md#paragraphs).
+/// In a document with no scene break, a paragraph whose previous sibling block is a paragraph is
+/// indented and sits directly under it, and every other paragraph keeps its margins and has no
+/// indent, in a real WebKitGTK render (specs/markdown-stylesheet.md#paragraphs).
 ///
 /// It runs [`CODEGRID_SCENARIO`] as it is, whose labels name the baseline-grid smoke: the
 /// steps are the same, open the source, Preview in Another Pane, capture, window readback.
@@ -2724,6 +2731,425 @@ fn preview_paragraph_rule_indents_a_follower_and_closes_its_gap_under_cage() {
         "{SMOKE}: the rule's hairline sits {} px below the content's top (absolute row {hr_row}, \
          content top {content_top}: the web view's top {web_top} plus the page's root padding), \
          not PRULE_HR_OFFSET_PX = {PRULE_HR_OFFSET_PX}, as that constant's table derives. \
+         Capture kept at {}.",
+        hr_row - content_top,
+        out_png.display()
+    );
+}
+
+// --- The scene breaks: a marker centred on whole lines, a flush paragraph after a break ---
+
+/// The markdown file the scene-break smoke opens and then previews.
+///
+/// Nothing here is OCR'd, so this name contributes no row to `RELAUNCH_FIXTURE_NAMES` for
+/// the reason [`CODEHL_SOURCE_FILE`] does not.
+const SCENE_SOURCE_FILE: &str = "scenes.md";
+
+/// The whole body of [`SCENE_SOURCE_FILE`]: a paragraph P0, the scene marker `§` (M1), a
+/// paragraph A, an h4, the escaped dinkus `\* \* \*` (M2), a paragraph S that ends a scene with
+/// `<br><br>`, two paragraphs T and U, then a thematic break.
+///
+/// ## Every part of this shape is load-bearing
+///
+/// **The markers are glyphs the bundled face holds.** Source Serif 4 has `§` and `*`, and no
+/// asterism or fleuron, so neither marker's ink depends on the fallback face a host picks.
+///
+/// **Each marker follows a different kind of block.** M1 follows a regular paragraph, so a line
+/// of space sits above it; M2 follows the heading, whose own space below is all that sits above
+/// it. A, after a marker, and T, after a scene end, are the paragraphs that start flush.
+///
+/// **U is the control.** It follows T, a regular paragraph that ends no scene, so it is
+/// indented: the paragraph rule still applies beside the scene breaks, and the flush starts of
+/// A and T are not an indent lost everywhere.
+///
+/// **Every paragraph starts with the same word, and none wraps or has a descender**, for the
+/// reasons [`PRULE_SOURCE_BODY`] gives: the same first glyph gives the same left column, and T
+/// and U, at a 24 px pitch, read as two runs of ink rows.
+///
+/// **S's blank line has no ink.** Its second line holds only the trailing break, so S is one run
+/// of ink rows, and its blank line shows only as the distance from S to T.
+///
+/// **The trailing thematic break is the RULER**, as [`CODEGRID_SOURCE_BODY`] says, behind a
+/// blank line for the same reason.
+const SCENE_SOURCE_BODY: &str = "lima lima lima lima lima lima lima\n\n\
+                                 §\n\n\
+                                 lima lima lima lima lima lima lima\n\n\
+                                 #### oscar papa quebec\n\n\
+                                 \\* \\* \\*\n\n\
+                                 lima lima lima lima lima lima lima<br><br>\n\n\
+                                 lima lima lima lima lima lima lima\n\n\
+                                 lima lima lima lima lima lima lima\n\n\
+                                 ---";
+
+/// The blocks of [`SCENE_SOURCE_BODY`] above the rule, in document order, each one run of ink.
+const SCENE_BLOCKS: [&str; 8] = ["P0", "M1", "A", "h4", "M2", "S", "T", "U"];
+
+/// Name suffix of the scene-break smoke's config directory sibling.
+const SCENE_SUFFIX: &str = "-scenes";
+
+/// The scene-break smoke's capture. Under `XDG_RUNTIME_DIR`, for the reason
+/// [`CODEHL_PNG_NAME`] gives.
+const SCENE_PNG_NAME: &str = "wolf_gnome_scene_breaks.png";
+
+/// File the captive Neovim writes its window/buffer list into.
+const SCENE_WINS_NAME: &str = "wolf_gnome_scene_breaks_wins.txt";
+
+/// How far below the top of the page's content the rule's hairline must sit.
+///
+/// DERIVED from `base.css` and specs/markdown-stylesheet.md#scene-breaks, as content-relative
+/// rows, with adjacent margins collapsing to the larger:
+///
+/// | block | box | why |
+/// | --- | --- | --- |
+/// | P0 | 0..24 | first block, top margin reset |
+/// | M1 | 48..72 | P0 keeps its 24 below; M1's top margin is 0 |
+/// | A | 96..120 | M1's 24 below |
+/// | h4 | 144..168 | 120 + max(24, 24) |
+/// | M2 | 192..216 | the h4's 24 below, nothing more |
+/// | S | 240..288 | M2's 24 below; its text line, then the breaks' blank line |
+/// | T | 288..312 | S's bottom margin is 0 |
+/// | U | 312..336 | T's bottom margin is 0 |
+/// | rule | 360 | 336 + max(24, 24) |
+const SCENE_HR_OFFSET_PX: usize = 360;
+
+/// How far a centred marker's ink centre may sit from the content's centre, in px.
+///
+/// It stays under 12, the shift a first-line indent of [`PARA_INDENT_PX`] gives a centred line,
+/// so a marker that is centred and also indented fails. It stays above the asymmetry of a
+/// glyph's side bearings, which moves its ink centre off its advance's centre, plus the whole
+/// pixel each of the content's edges and the ink's is read to.
+const SCENE_CENTRE_TOLERANCE_PX: usize = 4;
+
+/// How far a marker's first ink row may sit from where a paragraph's would, in px.
+///
+/// A marker's first glyph is not a paragraph's `l`, so its ink starts at another row of its line
+/// box. The slack stays above that gap within one line box, and under half a baseline, so a line
+/// of space lost or doubled, [`CODEGRID_BASELINE_PX`] each, still fails.
+const SCENE_GLYPH_SLACK_PX: usize = 8;
+
+/// A scene marker is centred, with one line of space above it after a paragraph and none added
+/// after a heading, one line below it, and the paragraph after it, or after a paragraph that ends
+/// a scene, starts flush, in a real WebKitGTK render (specs/markdown-stylesheet.md#scene-breaks).
+///
+/// It runs [`CODEGRID_SCENARIO`] as it is, as
+/// [`preview_paragraph_rule_indents_a_follower_and_closes_its_gap_under_cage`] does.
+///
+/// ## How the blocks are located
+///
+/// As in the paragraph-rule smoke, each block of [`SCENE_SOURCE_BODY`] above the rule is one run
+/// of ink rows, in [`SCENE_BLOCKS`]' order, and the rule's hairline gives the content's left edge.
+/// The hairline, followed right to its last exact pixel, also gives the content's right edge,
+/// since it spans the body's content box, the line box a centred marker is centred in. A run's
+/// ink centre is midway between its leftmost and rightmost ink columns.
+///
+/// ## Reading a red
+///
+/// The assertions run top-down through the document, so the first to fail names the first
+/// block out of place. A marker's ink centre about half of [`PARA_INDENT_PX`] right of the
+/// content's centre is a centred marker that is also indented. A first-row distance one
+/// baseline short or long is a line of space lost or added above the later block, and a
+/// hairline off by whole baselines with every distance above it intact is a margin changed
+/// between U and the rule.
+///
+/// ## Assertions, classified
+///
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | the PNG is present and decodes at the pinned output size | precondition |
+/// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — a preview pane exists, and exactly two panes do |
+/// | 4 | `web_top`, the rule's hairline, and the content's left and right edges are located | precondition |
+/// | 5 | exactly one ink run per entry of [`SCENE_BLOCKS`] between the content's top and the rule | precondition — every block was located, and none wrapped |
+/// | 6 | P0's left ink is less than half of [`PARA_INDENT_PX`] right of the content's left edge | precondition — the reference column is unindented |
+/// | 7 | M1's and M2's ink centres are each within [`SCENE_CENTRE_TOLERANCE_PX`] of the content's centre | **discriminator** — a marker is centred, with no indent |
+/// | 8 | A's, S's and T's left ink are each within 1 px of P0's | **discriminator** — flush after a marker and after a scene end |
+/// | 9 | U's left ink is P0's plus [`PARA_INDENT_PX`], within 1 px | **discriminator** — the indent still applies after a regular paragraph |
+/// | 10 | M1's first ink row is two baselines below P0's, within [`SCENE_GLYPH_SLACK_PX`] | **discriminator** — one line of space above a marker after a paragraph |
+/// | 11 | A's first ink row is exactly four baselines below P0's | **discriminator** — one line of space below a marker |
+/// | 12 | S's first ink row is exactly six baselines below A's | **discriminator** — no space added above a marker after a heading |
+/// | 13 | T's first ink row is exactly two baselines below S's | **discriminator** — the breaks' blank line and no gap after a scene end |
+/// | 14 | the hairline is exactly [`SCENE_HR_OFFSET_PX`] below the content's top | **discriminator** — every space is whole lines |
+#[test]
+fn preview_scene_breaks_centre_a_marker_on_whole_lines_under_cage() {
+    const SMOKE: &str = "preview_scene_breaks_centre_a_marker_on_whole_lines_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let bin = env!("CARGO_BIN_EXE_wolf-gnome");
+
+    let cwd = make_temp_cwd();
+    write_relaunch_fixtures(SMOKE, &cwd, &[(SCENE_SOURCE_FILE, SCENE_SOURCE_BODY)]);
+
+    // Its own config at a forced dark appearance: the ink threshold and the rule's colour are
+    // the dark palette's.
+    let config = smoke_config_dir_at(
+        &cwd,
+        SCENE_SUFFIX,
+        SMOKE_FONT_PT,
+        APPEARANCE_FORCED_DARK,
+        None,
+    );
+
+    let out_png = runtime_dir.join(SCENE_PNG_NAME);
+    let wins = runtime_dir.join(SCENE_WINS_NAME);
+    for path in [&out_png, &wins] {
+        clear_evidence(path, SMOKE);
+    }
+
+    let mut cmd = cage_command(CODEGRID_SCENARIO, &cwd, &runtime_dir);
+    cmd.env("WOLF_BIN", bin)
+        .env("WOLF_CONFIG_DIR", &config)
+        .env("SRC_FILE", SCENE_SOURCE_FILE)
+        .env("PREVIEW_OTHER_PANE_QUERY", PREVIEW_OTHER_PANE_QUERY)
+        .env("OUT_PNG", &out_png)
+        .env("WINS", &wins);
+
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless scene-break scenario");
+
+    // --- Assertion 1 (precondition): the scenario ran to completion -----------
+    assert!(
+        status.success(),
+        "{SMOKE}: the cage scenario exited unsuccessfully ({status}). Exit 11: the app died \
+         before it was ready for input. Exit 14: the window-list readback at {} never appeared. \
+         Any OTHER status is `grim` or `wtype` failing under `set -eu`.",
+        wins.display()
+    );
+
+    // --- Assertion 2 (precondition): the capture decodes at the pinned size ---
+    assert_png_present(SMOKE, &out_png);
+    let capture = decode_capture(&out_png, SMOKE, "the scene-break capture");
+
+    // --- Assertion 3 (precondition): a preview pane exists --------------------
+    let want_windows = {
+        let mut want = vec![
+            format!("{PREVIEW_READBACK_PREFIX}{SCENE_SOURCE_FILE}"),
+            SCENE_SOURCE_FILE.to_string(),
+        ];
+        want.sort();
+        want
+    };
+    let got_windows = read_window_buffer_names(&wins, SMOKE);
+    assert_eq!(
+        got_windows, want_windows,
+        "{SMOKE}: after the Preview leg the captive Neovim's windows hold {got_windows:?}, not \
+         {want_windows:?} (both sorted). A SINGLE entry naming {SCENE_SOURCE_FILE:?} means no \
+         preview was bound; a SINGLE entry naming the preview scratch means the in-place Preview \
+         ran, so there is no right half for the sampled columns to be inside."
+    );
+
+    let preview_columns = preview_theme_preview_columns();
+    let (preview_x0, preview_x1) = preview_columns;
+    let scan_rows = preview_theme_scan_rows();
+    let (_, band_y1) = preview_theme_band_rows();
+
+    // --- Assertion 4 (precondition): the web view's top, the rule, both edges ---
+    let web_top = capture
+        .first_uniform_row(preview_columns, scan_rows, PREVIEW_DARK_BG)
+        .unwrap_or_else(|| {
+            panic!(
+                "{SMOKE}: no row between {} and {} is entirely PREVIEW_DARK_BG = {PREVIEW_DARK_BG:?} \
+                 across columns {preview_x0}..{preview_x1}, so the web view's top edge could not be \
+                 located. Capture kept at {}.",
+                scan_rows.0,
+                scan_rows.1,
+                out_png.display()
+            )
+        });
+    let rule_scan = SampleRect {
+        x0: preview_x0,
+        x1: preview_x1,
+        y0: web_top + 1,
+        y1: band_y1,
+    };
+    assert!(
+        rule_scan.y0 < rule_scan.y1 && rule_scan.y1 <= capture.height,
+        "{SMOKE}: the rule-scan rectangle {rule_scan:?} is degenerate or runs off the bottom of \
+         the {}x{} capture, so the located web view top ({web_top}) is below \
+         `preview_theme_band_rows`'s last row.",
+        capture.width,
+        capture.height
+    );
+    let hr_row = first_majority_row(&capture, rule_scan, CODEGRID_HR_COLOUR).unwrap_or_else(|| {
+        panic!(
+            "{SMOKE}: no row between {} and {} has CODEGRID_HR_COLOUR = {CODEGRID_HR_COLOUR:?} as a \
+             strict majority of columns {preview_x0}..{preview_x1}, so the rule's hairline was not \
+             located. Capture kept at {}.",
+            rule_scan.y0,
+            rule_scan.y1,
+            out_png.display()
+        )
+    });
+    let content_top = web_top
+        + pixel_index(
+            wolf_gnome::editor_inset::EDITOR_PADDING_PX,
+            "the page's root padding",
+        );
+    // The hairline's run of exact pixels, followed out from the sampled columns to both ends; a
+    // stray pixel of its colour elsewhere on the row cannot extend it.
+    let (area_x, _, area_w, _) = preview_theme_pane_area();
+    let pane_left = pixel_index(area_x + area_w / 2.0, "the preview pane's left boundary");
+    let hairline_at = |x: usize| capture.pixel(x, hr_row) == CODEGRID_HR_COLOUR;
+    assert!(
+        hairline_at(preview_x0) && pane_left < preview_x0 && content_top < hr_row,
+        "{SMOKE}: the hairline row {hr_row} is not exactly CODEGRID_HR_COLOUR at column \
+         {preview_x0} (it reads {:?}), or the pane boundary {pane_left} is not left of that \
+         column, or the row is not below the content's top {content_top}, so the content's edges \
+         cannot be followed from it. Capture kept at {}.",
+        capture.pixel(preview_x0, hr_row),
+        out_png.display()
+    );
+    let content_left = (pane_left..=preview_x0)
+        .rev()
+        .take_while(|&x| hairline_at(x))
+        .last()
+        .unwrap_or(preview_x0);
+    let content_right = (preview_x0..capture.width)
+        .take_while(|&x| hairline_at(x))
+        .last()
+        .unwrap_or(preview_x0);
+    assert!(
+        content_right + 1 >= preview_x1,
+        "{SMOKE}: the hairline's exact pixels on row {hr_row} run from column {content_left} to \
+         {content_right}, short of the sampled columns' end {preview_x1}, so its right end is not \
+         the content's right edge and no centre can be taken from it. Capture kept at {}.",
+        out_png.display()
+    );
+    let content_centre = (content_left + content_right) as f64 / 2.0;
+    let (_, ink_x1) = codegrid_chip_columns();
+    let ink_rect = SampleRect {
+        x0: content_left.saturating_sub(PRULE_INK_LEFT_SLACK_PX),
+        x1: ink_x1,
+        y0: content_top,
+        y1: hr_row,
+    };
+    let runs = prule_ink_runs(&capture, ink_rect);
+    let labelled: Vec<String> = runs
+        .iter()
+        .enumerate()
+        .map(|(i, run)| {
+            let label = SCENE_BLOCKS.get(i).copied().unwrap_or("extra");
+            format!(
+                "{label} rows {}..{} left {} right {}",
+                run.y0, run.y1, run.left, run.right
+            )
+        })
+        .collect();
+    eprintln!(
+        "{SMOKE} readings: content top {content_top}; content left {content_left}; content right \
+         {content_right}; content centre {content_centre:.1}; rule row {hr_row} ({} below the \
+         content's top); ink runs in {ink_rect:?}: {}",
+        hr_row - content_top,
+        labelled.join("; ")
+    );
+
+    // --- Assertion 5 (precondition): one ink run per block --------------------
+    let [p0, m1, a, _, m2, s, t, u] = runs.as_slice() else {
+        panic!(
+            "{SMOKE}: {} ink runs lie between the content's top {content_top} and the rule's \
+             row {hr_row}, where the fixture has {} one-line blocks {SCENE_BLOCKS:?}: {}. Capture \
+             kept at {}.",
+            runs.len(),
+            SCENE_BLOCKS.len(),
+            labelled.join("; "),
+            out_png.display()
+        );
+    };
+
+    // --- Assertion 6 (precondition): the reference column is unindented -------
+    assert!(
+        p0.left < content_left + PARA_INDENT_PX / 2,
+        "{SMOKE}: the first paragraph's left ink is column {}, {} px right of the content's left \
+         edge {content_left}, where under half of PARA_INDENT_PX = {PARA_INDENT_PX} means no \
+         indent. Capture kept at {}.",
+        p0.left,
+        p0.left.saturating_sub(content_left),
+        out_png.display()
+    );
+
+    // --- Assertion 7: each marker is centred ----------------------------------
+    for (label, run) in [("M1 `§`, after P0", m1), ("M2 `* * *`, after the h4", m2)] {
+        let centre = (run.left + run.right) as f64 / 2.0;
+        let offset = centre - content_centre;
+        assert!(
+            offset.abs() <= SCENE_CENTRE_TOLERANCE_PX as f64,
+            "{SMOKE}: marker {label} has its ink in columns {}..={}, centred at {centre:.1}, \
+             {offset:+.1} px from the content's centre {content_centre:.1} (edges {content_left} \
+             and {content_right}), where within SCENE_CENTRE_TOLERANCE_PX = \
+             {SCENE_CENTRE_TOLERANCE_PX} means centred. Capture kept at {}.",
+            run.left,
+            run.right,
+            out_png.display()
+        );
+    }
+
+    // --- Assertion 8: flush after a marker and after a scene end ---------------
+    for (label, run) in [
+        ("A, after the marker M1", a),
+        ("S, after the marker M2", s),
+        ("T, after the scene end S", t),
+    ] {
+        assert!(
+            run.left.abs_diff(p0.left) <= 1,
+            "{SMOKE}: paragraph {label} has its left ink at column {}, the first paragraph's at \
+             {}: {} px apart, where at most 1 means no indent. Capture kept at {}.",
+            run.left,
+            p0.left,
+            run.left.abs_diff(p0.left),
+            out_png.display()
+        );
+    }
+
+    // --- Assertion 9: the indent still applies after a regular paragraph --------
+    assert!(
+        u.left.abs_diff(p0.left + PARA_INDENT_PX) <= 1,
+        "{SMOKE}: paragraph U, which follows the regular paragraph T, has its left ink at column \
+         {}, and the first paragraph's is at {}: U must sit PARA_INDENT_PX = {PARA_INDENT_PX} \
+         right of it, within 1 px. Capture kept at {}.",
+        u.left,
+        p0.left,
+        out_png.display()
+    );
+
+    // --- Assertion 10: one line of space above a marker after a paragraph --------
+    let m1_drop = m1.y0 as i64 - p0.y0 as i64;
+    let two_lines = 2 * CODEGRID_BASELINE_PX as i64;
+    assert!(
+        m1_drop.abs_diff(two_lines) <= SCENE_GLYPH_SLACK_PX as u64,
+        "{SMOKE}: marker M1's first ink row {} is {m1_drop} px below the first paragraph's {}, \
+         where two baselines, {two_lines}, within SCENE_GLYPH_SLACK_PX = {SCENE_GLYPH_SLACK_PX}, \
+         is one line of space between them. Capture kept at {}.",
+        m1.y0,
+        p0.y0,
+        out_png.display()
+    );
+
+    // --- Assertions 11 to 13: whole lines between the paragraphs' first rows ----
+    for (number, label, upper, lower, baselines) in [
+        (11, "A below P0, across the marker M1", p0, a, 4),
+        (12, "S below A, across the h4 and the marker M2", a, s, 6),
+        (13, "T below the scene end S", s, t, 2),
+    ] {
+        let want = baselines * CODEGRID_BASELINE_PX;
+        let distance = lower.y0 as i64 - upper.y0 as i64;
+        assert!(
+            distance == want as i64,
+            "{SMOKE}: assertion {number}, {label}: the first ink rows are {} and {}, {distance} px \
+             apart, not {baselines} baselines of CODEGRID_BASELINE_PX = {CODEGRID_BASELINE_PX}, \
+             {want} px. Capture kept at {}.",
+            upper.y0,
+            lower.y0,
+            out_png.display()
+        );
+    }
+
+    // --- Assertion 14: every space is whole lines -----------------------------
+    assert_eq!(
+        hr_row - content_top,
+        SCENE_HR_OFFSET_PX,
+        "{SMOKE}: the rule's hairline sits {} px below the content's top (absolute row {hr_row}, \
+         content top {content_top}: the web view's top {web_top} plus the page's root padding), \
+         not SCENE_HR_OFFSET_PX = {SCENE_HR_OFFSET_PX}, as that constant's table derives. \
          Capture kept at {}.",
         hr_row - content_top,
         out_png.display()

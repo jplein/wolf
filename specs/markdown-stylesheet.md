@@ -1,6 +1,6 @@
 # Markdown preview stylesheet
 
-This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. A difference between this file and `base.css` is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
+This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. A difference between this file and `base.css` is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
 
 ## No markup
 
@@ -18,15 +18,15 @@ Each family is a variable font that the head inlines as an upright and an italic
 
 The unit is 24px (16px body text times 1.5), declared once as the `--wolf-baseline` token on `body.wolf-markdown` and written B below. Every vertical margin and every declared border-box height is 0 or a whole multiple of B, and the grid is vertical only.
 
-| element | font-size | line-height | margin-top | margin-bottom                      |
-| ------- | --------- | ----------- | ---------- | ---------------------------------- |
-| body, p | 16px      | 24px (1B)   | p: 0       | p: 24px (1B), 0 before a paragraph |
-| h1      | 32px      | 48px (2B)   | 48px (2B)  | 24px (1B)                          |
-| h2      | 24px      | 48px (2B)   | 48px (2B)  | 24px (1B)                          |
-| h3      | 20px      | 24px (1B)   | 48px (2B)  | 24px (1B)                          |
-| h4      | 18px      | 24px (1B)   | 24px (1B)  | 24px (1B)                          |
-| h5      | 16px      | 24px (1B)   | 24px (1B)  | 24px (1B)                          |
-| h6      | 14px      | 24px (1B)   | 24px (1B)  | 24px (1B)                          |
+| element | font-size | line-height | margin-top | margin-bottom                                  |
+| ------- | --------- | ----------- | ---------- | ---------------------------------------------- |
+| body, p | 16px      | 24px (1B)   | p: 0       | p: 24px (1B), 0 between two regular paragraphs |
+| h1      | 32px      | 48px (2B)   | 48px (2B)  | 24px (1B)                                      |
+| h2      | 24px      | 48px (2B)   | 48px (2B)  | 24px (1B)                                      |
+| h3      | 20px      | 24px (1B)   | 48px (2B)  | 24px (1B)                                      |
+| h4      | 18px      | 24px (1B)   | 24px (1B)  | 24px (1B)                                      |
+| h5      | 16px      | 24px (1B)   | 24px (1B)  | 24px (1B)                                      |
+| h6      | 14px      | 24px (1B)   | 24px (1B)  | 24px (1B)                                      |
 
 h1 and h2 keep their 2em and 1.5em sizes. The 20/18/16/14 ramp for h3 to h6 bottoms out legibly, with h6 distinguished by weight 600 rather than by size. h2 takes 48px leading because the only other grid-legal value at a 24px font is 24px, a ratio of 1.0, where wrapped lines nearly touch.
 
@@ -34,9 +34,28 @@ h1 to h3 have more space above than below, and h4 to h6 have equal space above a
 
 ## Paragraphs
 
-A paragraph whose previous sibling block is a paragraph has a first-line indent of 1.5em, and that previous paragraph has no bottom margin, so the two follow each other at the body's 24px line height with no space between them, on the grid. Every other paragraph has no indent and keeps the space above it: the first in the document, and the first after a heading, a list, a quote, a code block or a rule. Siblings are the blocks of one parent, so the rule holds inside block quotes and list items too, and the position markers between blocks are not blocks.
+Two regular paragraphs in a row, siblings with no other block between them, follow each other with no space between them: the first has no bottom margin, so the second sits at the body's 24px line height, on the grid. The second also has a first-line indent of 1.5em, unless the first ends a scene. A regular paragraph is any paragraph but a scene marker, and [Scene breaks](#scene-breaks) defines both. Siblings are the blocks of one parent, so the rule holds inside block quotes and list items too, and the position markers between blocks are not blocks.
 
-A selector can skip a marker run of fixed length, or ask about every sibling before an element as the edge rules do, but it cannot find the nearest block before a paragraph across a run with no bound, and a top-level block is preceded by a marker for each of its own source lines. The renderer therefore opens a paragraph with the class `wolf-follows-p` when the block before it is a paragraph, and `wolf-precedes-p` when the block after it is one, and `base.css` styles those classes.
+Every other paragraph has no indent and keeps the space above it: the first in the document, the first after a heading, a list, a quote, a code block or a rule, a scene marker, and the paragraph after one.
+
+A selector can skip a marker run of fixed length, or ask about every sibling before an element as the edge rules do, but it cannot find the nearest block before a paragraph across a run with no bound, and a top-level block is preceded by a marker for each of its own source lines. The renderer therefore opens a paragraph with the class `wolf-precedes-p` when this rule takes its bottom margin, and `wolf-follows-p` when it indents it, and `base.css` styles those classes.
+
+## Scene breaks
+
+Fiction breaks between scenes with a line of their own, a scene marker, or with a blank line after a scene's last paragraph, which ends the scene. CSS cannot read a paragraph's text, so the renderer classifies each paragraph in [`paragraph_kind`](../crates/wolf-core/src/markdown.rs), and opens a scene marker with the class `wolf-scene-marker` and a paragraph that ends a scene with `wolf-scene-end`.
+
+A paragraph is a scene marker when it holds nothing but text, with or without emphasis, strong emphasis or strikethrough around it, and that text, trimmed of whitespace, is exactly one of these:
+
+- a dinkus: three asterisks with or without single spaces between them, `***` or `* * *`, or the asterism `⁂` (U+2042);
+- `#`;
+- one dingbat or fleuron: a character of the Dingbats block (U+2700 to U+27BF), which holds `❦` and `❧`, of the Ornamental Dingbats block (U+1F650 to U+1F67F), or `☙` (U+2619);
+- one `*` or one `§` (U+00A7).
+
+Anything else in a paragraph, such as a link, code, math, raw HTML or a line break, makes it a regular one. On a line of its own, the bare Markdown `* * *` and `***` are a thematic break, `#` an empty heading and `*` an empty list item, and they stay what CommonMark makes them. A writer gets those markers with backslash escapes, `\* \* \*`, `\*\*\*`, `\#` and `\*`, which render as paragraphs of that text, and writes `⁂`, `§` and the dingbats as they are.
+
+A scene marker is centred, with no first-line indent, and keeps the paragraph margins: 0 above and 24px below. The renderer gives neither it nor the paragraph before it `wolf-precedes-p`, so after a regular paragraph it has one line of space above it, and after any other block, another scene marker included, only the space that block leaves. The paragraph after it has no indent, and every space here is a whole line, on the [baseline grid](#baseline-grid).
+
+A paragraph ends a scene when its content ends in two or more line breaks, with nothing but whitespace between them and after the last. A line break is a hard break or a raw `<br>` tag, written `<br>`, `<br/>` or `<br />` in any case, and CommonMark drops a hard break that ends a paragraph, so a scene end's last break is a tag, as in `<br><br>`. The breaks leave the blank line: the regular paragraph after a scene end has no indent and, as after any regular paragraph, no space above it. No rule styles `wolf-scene-end` itself.
 
 ## Border compensation
 

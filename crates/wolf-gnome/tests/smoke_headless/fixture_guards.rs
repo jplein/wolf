@@ -286,6 +286,9 @@ use super::*;
 /// * `preview_paragraph_rule_indents_a_follower_and_closes_its_gap_under_cage` is
 ///   another: one capture, no OCR; its observables are self-located ink columns and rows
 ///   inside the preview pane, measured against the rule's hairline.
+/// * `preview_scene_breaks_centre_a_marker_on_whole_lines_under_cage` is another: one capture,
+///   no OCR; its observables are self-located ink columns and rows inside the preview pane,
+///   measured against the rule's hairline.
 /// * `file_picker_covers_the_live_preview_under_cage` is another: two captures,
 ///   OCRed neither. Its observables are pixel counts inside one self-located
 ///   rectangle, read once with the picker closed and once with it open, and the
