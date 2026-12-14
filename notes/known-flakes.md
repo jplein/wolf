@@ -66,3 +66,10 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Signature: the assertion at `close_tab.rs:652` that the cage Close Tab batch scenario did not exit with one of its own codes fails; which code it exited with was not recorded.
 - Rate: it failed once under a whole `cargo test --locked -p wolf-gnome --no-fail-fast` in version-restart task 3 on 2026-12-12, a task whose change reaches the scenario only through cell painting, which none of its assertions reads. It then passed 3 of 3 runs alone, and the Linux gate's `test` step after it.
 - Cause: unknown. A guess, not measured: the whole crate's load delayed the scenario's timer-driven tab-bar clicks, as for `commands` above.
+
+## `file_search_publish`: `steady_churn_still_rescans_within_the_max_wait`
+
+- Target: `//crates/wolf-core:file_search_publish`, macOS.
+- Signature: the poll at `file_search_publish.rs:194` panics with `timed out after 5s waiting for doomed.md to leave the listing while churn.md is appended to every 50ms under a 200ms debounce; version 2, {"keeper.md", "churn.md", "doomed.md"}`.
+- Rate: it failed once in a macOS implementation gate's `bazel test` step in source-fonts task 2 on 2026-12-13, beside 12 other test actions, in a task that touched neither the test nor the file search. It then passed 5 of 5 alone with `--runs_per_test=5`, and the gate's next run passed.
+- Cause: unknown. A guess, not measured: the load of the test actions beside it delayed the rescan past the 5 s wait.
