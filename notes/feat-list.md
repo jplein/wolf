@@ -168,7 +168,7 @@ One thing is deliberately not persisted on Linux: the window position, which Way
 | Per-pane preview/edit mode, in-place Preview       | `feat/markdown-preview` (`937bb7f`)    | [x]   | [x]   |
 | Follow links inside the preview                    | `feat/markdown-preview` (`61204b7`)    | [x]   | [x]   |
 | Full path in a preview pane's status bar           | `feat/markdown-preview` (`2116415`)    | [x]   | [x]   |
-| Math symbols / Inter font in the preview           | `feat/markdown-preview` (`6f6abd1`)    | [x]   | [x]   |
+| Math symbols / bundled fonts in the preview        | `feat/markdown-preview` (`6f6abd1`)    | [x]   | [x]   |
 | "Edit" (preview's inverse)                         | `feat/markdown-preview` (`8a72e50`)    | [x]   | [x]   |
 | "Preview in Another Pane" / "Edit in Another Pane" | —                                      | [x]   | [x]   |
 | Preview theme follows light/dark                   | `fix/dark-mode` (`3edf74e`, `66ce35e`) | [x]   | [x]   |
@@ -180,7 +180,7 @@ The rendering pipeline is entirely in `wolf-core` and stays GUI-free by design. 
 
 The Linux boxes for the rendered document do not rest on the same evidence, and which is which matters. Light/dark is proved by a smoke that samples raw pixels out of its own `grim` captures at the two configured appearances, and that smoke also pins one of the typography commit's four observable changes: the removed body padding. The other three are absences, which no pixel can prove without vacuity, and stay pinned by `markdown_render.rs`'s CSS-text assertions.
 
-Math and Inter rest on a recorded measurement instead, because the only decisive discriminator is deleting the `@font-face` rules from inside the running web view and re-measuring, and a smoke drives the app from outside. The smoke prints its own readings on its `readings:` lines, which `--nocapture` shows ([Diagnosing a smoke](../crates/wolf-gnome/tests/smoke_headless/README.md#diagnosing-a-smoke)); the font measurement lives in [What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-preview.md).
+Math rests on a recorded measurement instead, and the bundled text faces on none, because the only decisive discriminator is deleting a face's `@font-face` rule from inside the running web view and re-measuring, and a smoke drives the app from outside. The smoke prints its own readings on its `readings:` lines, which `--nocapture` shows ([Diagnosing a smoke](../crates/wolf-gnome/tests/smoke_headless/README.md#diagnosing-a-smoke)); the font measurement lives in [What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-preview.md).
 
 Link following and the anonymous-buffer preview are ticked on different evidence again. Link following is proved by a pointer smoke that clicks a rendered link and reads `tabpagebuflist()` back out of the captive Neovim, with the click point re-derived from the smoke's own capture so a stale constant cannot pass; its fixtures sit in a subdirectory precisely so a missing base URI cannot be answered by the working directory instead. The anonymous-buffer row is proved by a never-written `Untitled 2.md` reaching a bound preview, which one readback string establishes for the naming autocmd, the Markdown filetype gate and the preview binding at once.
 
