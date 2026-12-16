@@ -284,6 +284,9 @@ final class PaneContainerView: NSView {
   /// load writes it into the document's `<html>` tag, and `previewDidFinishLoad` sends it
   /// again, so a change made while that load was in flight still lands.
   var previewRootStyles: [Int64: String] = [:]
+  /// The curtain over each preview window's web view, shown in `Normal`'s background by
+  /// `syncPreviewWebViews` until the page first finishes loading, and hidden from then on.
+  var previewCurtains: [Int64: PreviewCurtainView] = [:]
   /// Debounces the preview reload (a pushed body read across the bridge and swapped in,
   /// or core's page loaded) to one trailing pass per ~30fps window rather than one per
   /// wake. There is no RPC: core renders on its own cadence and pushes the body. The

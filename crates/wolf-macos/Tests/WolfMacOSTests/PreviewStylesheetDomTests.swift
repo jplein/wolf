@@ -16,6 +16,10 @@ import XCTest
 /// A loaded page also shows that WebKit asked about the container's `loadHTMLString` as `.other`
 /// at its base URL, since `PreviewNavigationDelegate` cancels every other navigation.
 ///
+/// D7 and D8 read the body's background in the same reading: `Normal`'s, which the container's
+/// root style carries, and the theme's own for the page's colour scheme once the root carries
+/// none.
+///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
 /// | D1 | `testTheHeadingsFixtureHoldsInThePreview` | `headings` |
@@ -24,6 +28,8 @@ import XCTest
 /// | D4 | `testTheInlineCodeFixtureHoldsInThePreview` | `inline-code` |
 /// | D5 | `testTheBordersFixtureHoldsInThePreview` | `borders` |
 /// | D6 | `testTheFacesFixtureHoldsInThePreview` | `faces` |
+/// | D7 | `testThePageTakesNormalsBackground` | `headings` |
+/// | D8 | `testThePageKeepsTheThemeBackgroundWithoutNormal` | `headings` |
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
@@ -59,7 +65,107 @@ final class PreviewStylesheetDomTests: XCTestCase {
     assertFixtureHolds("faces")
   }
 
+  /// The body takes the `Normal` background the container's root style carries.
+  func testThePageTakesNormalsBackground() {
+    guard let fixture = loadedFixture("headings") else { return }
+    defer { fixture.shutdown() }
+    let normal = fixture.handle.default_bg()
+    guard normal.set else {
+      XCTFail("premise: Neovim reported no Normal background, so the page has none to take")
+      return
+    }
+    guard let reading = measure(fixture) else { return }
+    let want = Self.computed(normal.rgb)
+    XCTAssertEqual(
+      Self.bodyBackground(reading), want,
+      "the body's background must be Normal's, \(want), which the container's root style carries"
+        + " as --wolf-normal-bg. The theme's own colour means the style carries no background or"
+        + " the theme's body does not read it")
+  }
+
+  /// With the property gone from the root, the body takes the theme's own background for the
+  /// page's colour scheme.
+  func testThePageKeepsTheThemeBackgroundWithoutNormal() {
+    guard let fixture = loadedFixture("headings") else { return }
+    defer { fixture.shutdown() }
+    guard
+      let removed = fixture.evaluateInPage(
+        "return document.documentElement.style.removeProperty('--wolf-normal-bg');")
+    else { return }
+    guard !removed.isEmpty else {
+      XCTFail(
+        "premise: the page's root carried no --wolf-normal-bg to remove, so this reading would be"
+          + " the page the container loaded")
+      return
+    }
+    guard let reading = measure(fixture) else { return }
+    let scheme = reading["scheme"] as? String
+    let themes = ["dark": "rgb(27, 27, 27)", "light": "rgb(244, 244, 244)"]
+    guard let want = scheme.flatMap({ themes[$0] }) else {
+      XCTFail(
+        "premise: the reading names the colour scheme \(scheme ?? "nil"), neither dark nor light,"
+          + " so MEASURE_SCRIPT reports no scheme to choose the theme's colour by")
+      return
+    }
+    XCTAssertEqual(
+      Self.bodyBackground(reading), want,
+      "with no Normal background on the root the body must take the theme's own \(want) for its"
+        + " \(scheme ?? "") scheme. rgba(0, 0, 0, 0) means the theme's background has no fallback")
+  }
+
   // MARK: - Helpers
+
+  /// Previews the stylesheet fixture `name` alone in a pane and waits for its page; `nil`, with
+  /// the test failed, when either does not happen. The caller shuts the fixture down.
+  private func loadedFixture(
+    _ name: String, file: StaticString = #filePath, line: UInt = #line
+  ) -> PreviewViewFixture? {
+    let source = wolf_ffi_dom_fixture(name).toString()
+    guard !source.isEmpty,
+      let fixture = PreviewViewFixture(split: false, source: source, file: file, line: line)
+    else {
+      if source.isEmpty {
+        XCTFail(
+          "premise: wolf_ffi_dom_fixture(\"\(name)\") answered nothing", file: file, line: line)
+      }
+      return nil
+    }
+    guard fixture.waitForPage(file: file, line: line) else {
+      fixture.shutdown()
+      return nil
+    }
+    return fixture
+  }
+
+  /// `MEASURE_SCRIPT`'s reading of `fixture`'s loaded page, decoded; `nil`, with the test failed,
+  /// when the script does not answer JSON.
+  private func measure(
+    _ fixture: PreviewViewFixture, file: StaticString = #filePath, line: UInt = #line
+  ) -> [String: Any]? {
+    guard
+      let metrics = fixture.evaluateInPage(
+        wolf_ffi_dom_measure_script().toString(), file: file, line: line)
+    else { return nil }
+    guard
+      let reading = (try? JSONSerialization.jsonObject(with: Data(metrics.utf8)))
+        as? [String: Any]
+    else {
+      XCTFail(
+        "premise: the reading is no JSON object: \(metrics.prefix(500))", file: file, line: line)
+      return nil
+    }
+    return reading
+  }
+
+  /// The body's computed background in `reading`.
+  private static func bodyBackground(_ reading: [String: Any]) -> String? {
+    (reading["body"] as? [String: Any])?["background"] as? String
+  }
+
+  /// The packed `0x00RRGGBB` `rgb` as WebKit computes an opaque colour: `rgb(r, g, b)`.
+  private static func computed(_ rgb: UInt32) -> String {
+    "rgb(\((rgb >> 16) & 0xFF), \((rgb >> 8) & 0xFF), \(rgb & 0xFF))"
+  }
 
   /// Previews the stylesheet fixture `name` alone in a pane, measures its loaded page and
   /// asserts that the check answers no line.

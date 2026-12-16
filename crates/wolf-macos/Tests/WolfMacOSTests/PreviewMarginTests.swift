@@ -56,13 +56,15 @@ final class PreviewMarginTests: XCTestCase {
   }
 
   /// The root style a lone preview of `fixture` carries: the pane flush on every side, so the
-  /// placement has no insets.
+  /// placement has no insets, and `Normal`'s background once Neovim has reported one.
   private func loneStyle(_ fixture: PreviewViewFixture, fullWidth: Bool) -> String {
-    PreviewWidthSeam.rootStyle(
+    let normal = fixture.handle.default_bg()
+    return PreviewWidthSeam.rootStyle(
       maxCols: fullWidth ? nil : PaneContainerView.maxGridCols,
       cellWidth: Double(fixture.base.live.metrics.cellWidth), padding: EditorInset.padding,
       placement: PreviewWidthSeam.Placement(
-        frame: rect(fixture.web.frame), sideInset: 0, bottomInset: 0))
+        frame: rect(fixture.web.frame), sideInset: 0, bottomInset: 0),
+      background: normal.set ? normal.rgb : nil)
   }
 
   /// A lone preview, with the premise that its pane is wider than the capped content and that

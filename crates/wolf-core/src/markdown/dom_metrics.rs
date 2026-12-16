@@ -23,8 +23,9 @@ use serde::Deserialize;
 /// It walks the body's blocks in pre-order, ignoring the `.wolf-src` position markers and
 /// descending into block quotes, lists and list items, and reports each block's border box,
 /// margins, paddings, indent, alignment, leading, face, first code element and line boxes. It
-/// reports every declared face's `FontFace` status beside `document.fonts.check()`, and the
-/// (first family, style) pairs computed for elements holding text of their own.
+/// reports every declared face's `FontFace` status beside `document.fonts.check()`, the
+/// (first family, style) pairs computed for elements holding text of their own, and as `scheme`
+/// whether the page renders in its `light` or its `dark` colour scheme.
 pub const MEASURE_SCRIPT: &str = r#"await document.fonts.ready;
 const px = (value) => {
   const n = parseFloat(value);
@@ -149,6 +150,7 @@ return JSON.stringify({
   blocks,
   faces,
   used: Array.from(used.values()),
+  scheme: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
 });
 "#;
 

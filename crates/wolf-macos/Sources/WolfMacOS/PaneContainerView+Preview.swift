@@ -34,6 +34,11 @@ extension PaneContainerView {
     previewRootStyles[win]
   }
 
+  /// The curtain over preview window `win`'s web view, or `nil` when it has no web view.
+  func previewCurtain(forWin win: Int64) -> PreviewCurtainView? {
+    previewCurtains[win]
+  }
+
   /// Whether the ACTIVE pane is in PREVIEW mode: its window carries a preview in
   /// the live `previews()` snapshot (`PaneModeSeam` — derived, never stored).
   /// Read by the window controller / picker to route a file or buffer activation
@@ -105,6 +110,10 @@ extension PaneContainerView {
   /// `.preview` span and the draw loop's occlusion test read that same rect, which
   /// `web.frame` contains, so the style and those two must change together.
   ///
+  /// The same style carries `Normal`'s background, `default_bg()`, which the web view's
+  /// `underPageBackgroundColor` takes too, and the window's `PreviewCurtainView` covers the web
+  /// view in it until the page first finishes loading.
+  ///
   /// ATOMICITY, LOAD-BEARING: this one function both rebuilds `previewNamesByGrid`
   /// (cleared and repopulated below) and sets the webview frames, in the SAME pass,
   /// and it runs BEFORE `invalidateDamage()`, the wake's last step, which samples
@@ -133,6 +142,9 @@ extension PaneContainerView {
     var current: [Int64: PreviewSeam.PreviewLoad] = [:]
     var currentCursors: [Int64: PreviewScrollSeam.CursorPos] = [:]
     let rects = paneRects()
+    // Neovim always reports a `Normal` background, so `nil` is only the moment before it does.
+    let normal = handle.default_bg()
+    let background: UInt32? = normal.set ? normal.rgb : nil
 
     // `previews()` yields borrowed refs valid only in the loop body, so consume each one inside its
     // own iteration, copying scalars and strings out.
@@ -157,8 +169,10 @@ extension PaneContainerView {
         line: preview.source_cursor_line(), col: preview.source_cursor_col())
 
       let web = ensurePreviewWebView(for: win)
+      let curtain = previewCurtains[win]
       guard let paneRect = rects.first(where: { $0.0 == pane })?.1 else {
         web.isHidden = true
+        curtain?.isHidden = true
         continue
       }
       // The page centres its content on the capped `geometry(…, fullWidth:)` rect that the occlusion
@@ -173,10 +187,18 @@ extension PaneContainerView {
       web.isHidden = false
       let style = PreviewWidthSeam.rootStyle(
         maxCols: sourceFullWidth ? nil : Self.maxGridCols, cellWidth: Double(metrics.cellWidth),
-        padding: EditorInset.padding, placement: placement)
-      if previewRootStyles[win] != style {
+        padding: EditorInset.padding, placement: placement, background: background)
+      if let script = PreviewWidthSeam.styleUpdate(applied: previewRootStyles[win], wanted: style) {
         previewRootStyles[win] = style
-        evaluatePreviewJS(PreviewWidthSeam.applyRootStyleJS(style), in: web)
+        evaluatePreviewJS(script, in: web)
+        web.underPageBackgroundColor = background.flatMap {
+          NSColor(cgColor: WolfColor.cgColor(packed: $0))
+        }
+      }
+      if let curtain {
+        curtain.frame = web.frame
+        curtain.layer?.backgroundColor = background.map { WolfColor.cgColor(packed: $0) }
+        curtain.isHidden = background == nil || previewLoadedWins.contains(win)
       }
     }
 
@@ -406,6 +428,11 @@ extension PaneContainerView {
     previewNavDelegates[win] = delegate
     // Below the toast, as terminal views are, so the command line and every overlay stay above it.
     addSubview(web, positioned: .below, relativeTo: overlayFloor)
+    // Hidden until `syncPreviewWebViews` frames and colours it.
+    let curtain = PreviewCurtainView(frame: .zero)
+    curtain.isHidden = true
+    addSubview(curtain, positioned: .above, relativeTo: web)
+    previewCurtains[win] = curtain
     return web
   }
 
@@ -490,6 +517,8 @@ extension PaneContainerView {
     previewWebViews[win]?.configuration.userContentController.removeAllScriptMessageHandlers()
     previewWebViews[win]?.removeFromSuperview()
     previewWebViews[win] = nil
+    previewCurtains[win]?.removeFromSuperview()
+    previewCurtains[win] = nil
     lastPreviewLoads[win] = nil
     previewNavDelegates[win] = nil
     previewFocusHandlers[win] = nil
@@ -695,6 +724,7 @@ extension PaneContainerView {
     // FIRST — the branches below can return early, and the occlusion test depends
     // on this flag being set on every finished load.
     previewLoadedWins.insert(win)
+    previewCurtains[win]?.isHidden = true
 
     // Also before the branches, for the same early-return reason: this navigation is over, and if
     // it was the last outstanding one its document becomes live.
@@ -843,5 +873,24 @@ extension PaneContainerView {
     previewLiveDocuments[win] = nil
     previewForcedReloads.insert(win)
     previewReloadCoalescer.request()
+  }
+}
+
+/// A plain view in `Normal`'s background over a preview's web view until its page first finishes
+/// loading. WebKit paints its own white or dark grey there until then, and no public API sets it:
+/// `underPageBackgroundColor` reaches only the area past the page's edges. It takes no click, so a
+/// press reaches the web view under it.
+final class PreviewCurtainView: NSView {
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("PreviewCurtainView is not constructed from a nib")
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    nil
   }
 }

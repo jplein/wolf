@@ -15,7 +15,7 @@
 
 use super::extras::{saved_preview_scroll, Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
-use super::preview::{colour_extent, preview_theme_pane_area, PREVIEW_DARK_BG};
+use super::preview::{colour_extent, preview_theme_pane_area, PREVIEW_DARK_BG, THEME_DARK_TEXT};
 use super::*;
 use wolf_core::preview::link::SCHEME_REFUSAL;
 use wolf_gnome::preview_link::refusal_message;
@@ -41,8 +41,8 @@ const PT_AWAY_COLOUR: Rgb8 = (0x00, 0xff, 0x00);
 /// The JavaScript that paints a box of [`PT_SCRIPT_COLOUR`] at the top of the body, through the
 /// CSSOM, which no style policy restricts.
 ///
-/// A box rather than the whole page, so the page's own [`PREVIEW_DARK_BG`] still spans the pane
-/// around it and PT3 judges the navigation alone.
+/// A box rather than the whole page, so the document's text still shows below it and PT3
+/// judges the navigation alone.
 const PT_PAINT_JS: &str = "var d = document.createElement('div'); d.style.height = '96px'; \
      d.style.background = '#ff00ff'; document.body.prepend(d);";
 
@@ -97,12 +97,13 @@ const PT_SCROLL_RANGE: std::ops::RangeInclusive<f64> = 0.05..=0.95;
 /// to line up this many pixels in one line.
 const PT_EXTENT_MIN_RUN_PX: usize = 48;
 
-/// How far the dark extent's left edge may sit from the pane's: antialiasing at the edge.
-const PT_LEFT_EDGE_TOLERANCE_PX: usize = 2;
-
-/// How far the dark extent's right edge may sit from the pane's: a WebKit scrollbar, as in
-/// `preview_margins.rs`.
-const PT_RIGHT_EDGE_TOLERANCE_PX: usize = 16;
+/// The fewest pixels of the dark palette's body text, [`THEME_DARK_TEXT`], the pane below its
+/// strip must carry for PT3: the document's paragraphs, drawn.
+///
+/// An acceptance criterion, set well under the base code's reading. The away page draws no
+/// text, and neither does a blank pane, whose background is the editor's own `Normal` and so
+/// tells it from the document no better than the document's background does.
+const PT_MIN_TEXT_INK_PX: usize = 200;
 
 /// What each of [`PT_BODY`]'s exit codes means, for failure messages.
 const PT_CODES: &str = "Exit 156: Neovim did not answer after the wheel, so keys went to the \
@@ -188,14 +189,6 @@ pub(crate) fn pt_check(
     }
 }
 
-/// Whether `extent` spans `below` from edge to edge, within the edge tolerances.
-fn pt_spans_pane(extent: Option<SampleRect>, below: SampleRect) -> bool {
-    extent.is_some_and(|e| {
-        e.x0 <= below.x0 + PT_LEFT_EDGE_TOLERANCE_PX
-            && e.x1 + PT_RIGHT_EDGE_TOLERANCE_PX >= below.x1
-    })
-}
-
 /// **A preview of a hostile document runs none of the document's script, applies none of its
 /// stylesheet files, stays on its document after a scripted navigation and a meta refresh, and
 /// still runs the app's own scroll report.**
@@ -222,7 +215,7 @@ fn pt_spans_pane(extent: Option<SampleRect>, below: SampleRect) -> bool {
 /// | — | the frozen state holds a lone preview pane of [`PT_FILE`] | precondition |
 /// | PT1 | A holds no [`PT_SCRIPT_COLOUR`] extent | discriminator |
 /// | PT2 | A holds no [`PT_STYLE_COLOUR`] extent | discriminator |
-/// | PT3 | A holds no [`PT_AWAY_COLOUR`] extent, and its [`PREVIEW_DARK_BG`] extent spans the pane | discriminator |
+/// | PT3 | A holds no [`PT_AWAY_COLOUR`] extent, and at least [`PT_MIN_TEXT_INK_PX`] pixels of [`THEME_DARK_TEXT`] | discriminator |
 /// | PT4 | the frozen state's preview scroll lies in [`PT_SCROLL_RANGE`] | discriminator |
 ///
 /// ## Premises, measured on WebKitGTK and by this smoke's own runs
@@ -316,22 +309,24 @@ fn hostile_preview_runs_no_script_and_keeps_its_document_under_cage() {
         )
     });
     let away = extent(PT_AWAY_COLOUR);
-    let dark = extent(PREVIEW_DARK_BG);
+    let text = capture.count_exactly(below, THEME_DARK_TEXT);
+    eprintln!(
+        "{SMOKE} readings: #00ff00 extent {}; THEME_DARK_TEXT pixels below the strip {text}",
+        pt_extent_text(away)
+    );
     pt_check(
         &mut failures,
         "PT3",
-        away.is_none() && pt_spans_pane(dark, below),
+        away.is_none() && text >= PT_MIN_TEXT_INK_PX,
         || {
             format!(
-                "A holds a #00ff00 extent {} and a PREVIEW_DARK_BG extent {}, against the pane \
-                 {}..{}. A green extent means the pane navigated to {PT_AWAY_FILE}: the policy \
-                 handler let through a navigation the pane did not issue, the meta refresh or \
-                 the scripted one. No green and no spanning dark extent means the pane shows \
-                 neither its document nor the away page: blank, or painted over.",
-                pt_extent_text(away),
-                pt_extent_text(dark),
-                below.x0,
-                below.x1
+                "A holds a #00ff00 extent {} and {text} pixels of the document's body text \
+                 THEME_DARK_TEXT = {THEME_DARK_TEXT:?} in {below:?} (needs no extent and at least \
+                 {PT_MIN_TEXT_INK_PX}). A green extent means the pane navigated to \
+                 {PT_AWAY_FILE}: the policy handler let through a navigation the pane did not \
+                 issue, the meta refresh or the scripted one. No green and too little text means \
+                 the pane shows neither its document nor the away page: blank, or painted over.",
+                pt_extent_text(away)
             )
         },
     );
@@ -680,7 +675,7 @@ fn preview_images_load_through_the_scheme_under_cage() {
         format!(
             "the capture holds no #ff0000 extent: {IM_RED_FILE}, beside the source in the \
              project, did not load through the preview scheme, or the page did not render. The \
-             pane's dark extent is {}.",
+             pane's background extent is {}.",
             pt_extent_text(extent(PREVIEW_DARK_BG))
         )
     });

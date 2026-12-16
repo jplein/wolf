@@ -9,7 +9,7 @@
 use super::config::FULLWIDTH_SMOKE_FONT_PT;
 use super::extras::{saved_preview_scroll, Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
-use super::preview::{colour_extent, preview_theme_pane_area, PREVIEW_DARK_BG};
+use super::preview::{colour_extent, preview_theme_pane_area};
 use super::preview_render::CODEHL_PRE_BG;
 use super::*;
 
@@ -59,17 +59,9 @@ const PM_SCROLL_RANGE: std::ops::RangeInclusive<f64> = 0.05..=0.95;
 
 /// How many pixels of a colour a row or a column must carry for [`colour_extent`] to count it.
 ///
-/// An acceptance criterion: a side margin below the strip is several hundred rows tall, and
-/// the `pre` box is 144 rows and some 700 columns, each far above it, while a stray
-/// coincidence of either colour would have to line up this many pixels in one line.
+/// An acceptance criterion: the `pre` box is 144 rows and some 700 columns, far above it,
+/// while a stray coincidence of its colour would have to line up this many pixels in one line.
 const PM_EXTENT_MIN_RUN_PX: usize = 48;
-
-/// How far the dark extent's left edge may sit from the pane's: antialiasing at the edge.
-const PM_LEFT_EDGE_TOLERANCE_PX: usize = 2;
-
-/// How far the dark extent's right edge may sit from the pane's: a WebKit scrollbar, about
-/// fifteen pixels, which an overlay scrollbar shown at the capture would put there.
-const PM_RIGHT_EDGE_TOLERANCE_PX: usize = 16;
 
 /// How far an edge of the `pre` extent may sit from the grid rect's.
 ///
@@ -242,14 +234,6 @@ fn check(failures: &mut Vec<String>, id: &str, holds: bool, failure: impl FnOnce
     }
 }
 
-/// Whether `extent` spans the pane area `area` from edge to edge, within the edge tolerances.
-fn spans_pane(extent: Option<SampleRect>, below: SampleRect) -> bool {
-    extent.is_some_and(|e| {
-        e.x0 <= below.x0 + PM_LEFT_EDGE_TOLERANCE_PX
-            && e.x1 + PM_RIGHT_EDGE_TOLERANCE_PX >= below.x1
-    })
-}
-
 /// A pixel column as an `f64`, exactly: a capture is far narrower than `u32::MAX`.
 fn column(x: usize) -> f64 {
     f64::from(u32::try_from(x).expect("a capture column fits in a u32"))
@@ -279,12 +263,12 @@ fn on_grid(extent: Option<SampleRect>, grid: GridRect, area_x: f64) -> bool {
 ///
 /// Expected rects come from `editor_inset::grid_rect` at [`pm_cell`]'s cell, with the strip
 /// height derived as `strip_bands` in `preview.rs` derives it and the pane at
-/// `OVERLAY_ORIGIN_*`. The preview is located by [`colour_extent`] of [`PREVIEW_DARK_BG`] and
-/// the `pre` box by that of [`CODEHL_PRE_BG`], each over [`PmGeometry::below_strip`].
+/// `OVERLAY_ORIGIN_*`. The `pre` box is located by [`colour_extent`] of [`CODEHL_PRE_BG`] over
+/// [`PmGeometry::below_strip`].
 ///
 /// ## Assertions
 ///
-/// Preconditions panic first. The six assertions are each evaluated and collected, and the
+/// Preconditions panic first. The four assertions are each evaluated and collected, and the
 /// test fails at the end listing every failed one by its ID.
 ///
 /// | ID | assertion | kind |
@@ -292,19 +276,18 @@ fn on_grid(extent: Option<SampleRect>, grid: GridRect, area_x: f64) -> bool {
 /// | — | the scenario ran, every capture and the frozen state exist, the probe is on screen | precondition |
 /// | — | the cap binds: the capped grid is narrower than the pane less its padding | precondition |
 /// | — | the frozen state holds a lone preview pane of [`PM_FILE`] | precondition |
-/// | G4a | in A, the dark extent spans the pane: its left edge within [`PM_LEFT_EDGE_TOLERANCE_PX`] of the pane's, its right within [`PM_RIGHT_EDGE_TOLERANCE_PX`] | discriminator |
 /// | G5a | in A, the `pre` extent's columns are the capped grid rect's | guard |
-/// | G6a | in C, the dark extent spans the pane | discriminator |
 /// | G7a | in C, the `pre` extent's columns are the uncapped grid rect's, the pane less its padding | guard |
 /// | G8a | in D, the `pre` extent's columns are back on the capped grid rect | guard |
 /// | G9a | the frozen state's preview scroll lies in [`PM_SCROLL_RANGE`] | discriminator |
 ///
 /// ## Premises, measured by this smoke and by nothing else
 ///
-/// - The page's root has no background of its own, so CSS paints the body's
-///   [`PREVIEW_DARK_BG`] over the whole canvas, root padding and side margins included. A red
-///   G4a with a green G5a, the content capped and the margins some other colour, is this
-///   premise first.
+/// - The side margins are the page's own, so a wheel over one scrolls the page: the web view
+///   spans its pane, and the cap is the page's `max-width` inside it. The page's background is
+///   the editor's `Normal`, the pane's own colour, so no colour tells a margin of the page from
+///   one of the pane, and G9a is what discriminates them. A red G9a with a green G5a, the
+///   content capped and the wheel missing the page, is this premise first.
 /// - WebKitGTK's scrollbars overlay the page and take no width from its layout viewport. A
 ///   classic scrollbar would centre the capped content some seven pixels left and end the
 ///   full-width content that far short of the right padding, reddening G5a, G7a and G8a
@@ -384,8 +367,6 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
     let capture_a = decode_capture(&png_a, SMOKE, "capture A");
     let capture_c = decode_capture(&png_c, SMOKE, "capture C");
     let capture_d = decode_capture(&png_d, SMOKE, "capture D");
-    let dark =
-        |capture: &Capture| colour_extent(capture, below, PREVIEW_DARK_BG, PM_EXTENT_MIN_RUN_PX);
     let pre =
         |capture: &Capture| colour_extent(capture, below, CODEHL_PRE_BG, PM_EXTENT_MIN_RUN_PX);
     let capped_cols = (
@@ -397,22 +378,8 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
         area_x + geometry.full.x + geometry.full.w,
     );
 
-    // --- The six assertions, collected -------------------------------------------------
+    // --- The four assertions, collected ------------------------------------------------
     let mut failures = Vec::new();
-    let dark_a = dark(&capture_a);
-    check(&mut failures, "G4a", spans_pane(dark_a, below), || {
-        format!(
-            "in A the PREVIEW_DARK_BG extent is {}, not the pane {}..{}. A left edge at the \
-             capped content, about {:.0}, means the web view is framed to the capped grid rect \
-             again; one at the padding, {:.0}, means it is framed to the padded pane. Either way \
-             the margins are not the page's, and a wheel there misses it.",
-            extent_text(dark_a),
-            below.x0,
-            below.x1,
-            capped_cols.0,
-            area_x + EDITOR_PADDING_PX
-        )
-    });
     let pre_a = pre(&capture_a);
     check(
         &mut failures,
@@ -432,16 +399,6 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
             )
         },
     );
-    let dark_c = dark(&capture_c);
-    check(&mut failures, "G6a", spans_pane(dark_c, below), || {
-        format!(
-            "in C, full width, the PREVIEW_DARK_BG extent is {}, not the pane {}..{}: a \
-             full-width preview's web view is framed short of its pane.",
-            extent_text(dark_c),
-            below.x0,
-            below.x1
-        )
-    });
     let pre_c = pre(&capture_c);
     check(
         &mut failures,
@@ -493,7 +450,7 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
 
     assert!(
         failures.is_empty(),
-        "{SMOKE}: {} of the six assertions failed. Captures kept at {}, {} and {}; state at {}.\n{}",
+        "{SMOKE}: {} of the four assertions failed. Captures kept at {}, {} and {}; state at {}.\n{}",
         failures.len(),
         png_a.display(),
         png_c.display(),

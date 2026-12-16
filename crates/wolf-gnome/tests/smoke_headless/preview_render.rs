@@ -4,7 +4,7 @@
 use super::config::{APPEARANCE_FORCED_DARK, APPEARANCE_FORCED_LIGHT};
 use super::preview::{
     preview_theme_band_rows, preview_theme_editor_columns, preview_theme_pane_area,
-    preview_theme_preview_columns, preview_theme_scan_rows, PREVIEW_DARK_BG, PREVIEW_LIGHT_BG,
+    preview_theme_preview_columns, preview_theme_scan_rows, PREVIEW_DARK_BG,
     PREVIEW_OTHER_PANE_QUERY, PREVIEW_QUERY, PREVIEW_READBACK_PREFIX, PREVIEW_THEME_EXITS,
     PREVIEW_THEME_SCENARIO,
 };
@@ -35,14 +35,11 @@ const CODEHL_SOURCE_FILE: &str = "cbhl.md";
 
 /// The leading paragraph of [`codehl_source_body`]: NATO words, no markdown syntax.
 ///
-/// ## Why a leading paragraph is MANDATORY
+/// ## Why a leading paragraph
 ///
-/// `web_top` is located as the first row that is entirely [`PREVIEW_DARK_BG`] across
-/// the sampled columns. If the document's FIRST block were the `pre`, the first such
-/// row would be the 24 px gap BETWEEN the two blocks, and every rectangle derived
-/// from `web_top` would be one block too low. A paragraph guarantees a run of pure
-/// body background at the top of the document. The page's root padding adds a run of its own above
-/// the paragraph, so `web_top` is the view's top edge, at 139 by derivation.
+/// It puts a line of prose between the pane's statusbar strip and the first `pre`, so the
+/// first block's run starts well inside the scan, which begins at the pane area's top, and
+/// cannot merge with anything the strip draws.
 ///
 /// ## Why it carries no markdown syntax
 ///
@@ -206,8 +203,8 @@ const CODEHL_LANGTREE_OK: &str = "OK";
 /// pixels would make the assertion a comparison with itself.
 ///
 /// It is what LOCATES the two code blocks: a `pre` paints this colour across the
-/// document's whole content width, while the 24 px gap between two blocks is all
-/// [`PREVIEW_DARK_BG`] and none of this, so the gap breaks a run cleanly.
+/// document's whole content width, while the 24 px gap between two blocks is all the page's
+/// background and none of this, so the gap breaks a run cleanly.
 ///
 /// The colour is the bundled Lighthouse colorscheme's dark `slightHighlightBG`, copied into the
 /// theme's fixed palette. It is re-typed, and never read through `Lighthouse::from_env`, because
@@ -626,7 +623,7 @@ exit 0
 /// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
 /// | 2 | the PNG is present and decodes at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and what makes every derived rectangle mean what it says |
 /// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — a preview pane exists, and exactly two panes do |
-/// | 4 | `web_top` is locatable | precondition — the web view's own top edge, self-located from the pixels |
+/// | 4 | the block scan, the preview columns from the pane area's top to the sampled band's last row, lies inside the capture | precondition |
 /// | 5 | exactly TWO bridged majority-[`CODEHL_PRE_BG`] runs, gaps of up to [`CODEHL_MAX_INK_GAP_ROWS`] rows closed, of at least [`CODEHL_MIN_BLOCK_ROWS`] rows, of EQUAL height | precondition — BOTH fences rendered as `pre` blocks, and NEITHER was clipped by the scan limit. The run COUNT cannot see a clipped block: a truncated run is still exactly one run, and a control rect short of its subject can only LOWER claim 7's count, which would make the control read stronger than it is. |
 /// | 6 | run 1 carries at least [`CODEHL_MIN_CHROMA_PX`] chromatic pixels | **discriminator** — the vendored parsers reach the rendered document (feat-list row "Syntax-highlighted code blocks") |
 /// | 7 | run 2 carries at most [`CODEHL_MAX_CHROMA_PX`] chromatic pixels | **in-capture control** — the chroma in run 1 comes from the highlighter and not from the renderer |
@@ -638,7 +635,7 @@ exit 0
 /// Neovim's swap directory is keyed on it); [`require_smoke_env`]'s cage slot and runtime directory for the whole body; one
 /// `sh -c` string through [`cage_command`], the single environment helper and the only
 /// place the compositor is spawned; and a config directory of its own pinning the
-/// appearance the two theme colours are measured at.
+/// appearance its `pre` colour is measured at.
 ///
 /// It asserts no OCR term, so it contributes no row to `ASSERTED_OCR_TERMS`, and its
 /// one fixture is read as text by nothing — the sidebar draws its NAME, and a name
@@ -761,44 +758,27 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
 
     let preview_columns = preview_theme_preview_columns();
     let (preview_x0, preview_x1) = preview_columns;
-    let scan_rows = preview_theme_scan_rows();
+    let (scan_y0, _) = preview_theme_scan_rows();
     let (_, band_y1) = preview_theme_band_rows();
 
-    // Assertion 4 (precondition): self-located from the pixels, so a moved web view moves every
-    // rectangle below with it.
-    let web_top = capture
-        .first_uniform_row(preview_columns, scan_rows, PREVIEW_DARK_BG)
-        .unwrap_or_else(|| {
-            panic!(
-                "{SMOKE}: no row between {} and {} is entirely PREVIEW_DARK_BG = {PREVIEW_DARK_BG:?} \
-                 across columns {preview_x0}..{preview_x1}, so the web view's top edge could not be \
-                 located and nothing below has an origin. Two causes: the document is not rendering \
-                 at all (an empty page, or `about:blank`), or its FIRST block is not the \
-                 leading paragraph `CODEHL_PARAGRAPH` puts there — a document that starts with a \
-                 `pre` has no run of pure background above it, which is exactly why that paragraph \
-                 is mandatory. Capture kept at {}.",
-                scan_rows.0,
-                scan_rows.1,
-                out_png.display()
-            )
-        });
-
-    // --- Assertion 5 (precondition): BOTH fences rendered as `pre` blocks -----
+    // --- Assertion 4 (precondition): the block scan lies inside the capture -----
     let block_scan = SampleRect {
         x0: preview_x0,
         x1: preview_x1,
-        y0: web_top,
+        y0: scan_y0,
         y1: band_y1,
     };
     assert!(
         block_scan.y0 < block_scan.y1 && block_scan.y1 <= capture.height,
         "{SMOKE}: the block-scan rectangle {block_scan:?} is degenerate or runs off the bottom of \
-         the {}x{} capture. It spans from the located web view top ({web_top}) to \
-         `preview_theme_band_rows`'s last row, so this means the located top edge is below that \
-         row — far lower than the pane chrome can account for.",
+         the {}x{} capture. It spans from the pane area's top to `preview_theme_band_rows`'s last \
+         row, both derived from CAGE_OUTPUT_*_EXPECTED and OVERLAY_ORIGIN_*_EXPECTED, so two of \
+         those have crossed.",
         capture.width,
         capture.height
     );
+
+    // --- Assertion 5 (precondition): BOTH fences rendered as `pre` blocks -----
     let blocks = bridged_majority_runs(
         &capture,
         block_scan,
@@ -808,15 +788,15 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
     );
     let strips = majority_colour_runs(&capture, block_scan, CODEHL_PRE_BG, 1);
     eprintln!(
-        "{SMOKE} readings: web top {web_top}; CODEHL_PRE_BG bridged runs {blocks:?}; strips of \
-         any height, unbridged, {strips:?}"
+        "{SMOKE} readings: CODEHL_PRE_BG bridged runs {blocks:?}; strips of any height, \
+         unbridged, {strips:?}"
     );
     assert_eq!(
         blocks.len(),
         2,
         "{SMOKE}: found {} bridged majority-CODEHL_PRE_BG run(s) of at least \
          {CODEHL_MIN_BLOCK_ROWS} rows, gaps of up to CODEHL_MAX_INK_GAP_ROWS = \
-         {CODEHL_MAX_INK_GAP_ROWS} rows closed, below the web view's top edge (row {web_top}), \
+         {CODEHL_MAX_INK_GAP_ROWS} rows closed, below the pane area's top (row {scan_y0}), \
          expected exactly 2: {blocks:?}. The unbridged strips of any height are {strips:?}. ZERO \
          means no code block rendered as a `pre` at all — the document is not the fixture, or \
          `CODEHL_PRE_BG` = {CODEHL_PRE_BG:?} is no longer the `pre` background in \
@@ -1097,10 +1077,8 @@ const CODEBG_MAX_INK_GAP_ROWS: usize = 6;
 
 /// The whole body of [`CODEBG_SOURCE_FILE`]: [`CODEHL_PARAGRAPH`], then the fence.
 ///
-/// The leading paragraph is mandatory for the reason [`CODEHL_PARAGRAPH`] gives: `web_top` is
-/// the first row of pure body background, and a document that opened with the `pre` would
-/// have none above it. The same paragraph puts the block where the code-highlight smoke's first
-/// block lands, well clear of the scan's last row.
+/// The leading paragraph is there for the reason [`CODEHL_PARAGRAPH`] gives, and it puts the
+/// block where the code-highlight smoke's first block lands, well clear of the scan's last row.
 fn codebg_source_body() -> String {
     format!("{CODEHL_PARAGRAPH}\n\n```\n{CODEBG_FENCE_BODY}\n```")
 }
@@ -1143,10 +1121,6 @@ struct CodeBgLaunch<'a> {
     label: &'a str,
     /// The launch's decoded capture.
     capture: &'a Capture,
-    /// The body background this launch's appearance should have produced.
-    body_bg: Rgb8,
-    /// The const name of `body_bg`, for the failure message.
-    body_bg_name: &'a str,
     /// The `pre` background this launch's appearance should have produced.
     pre_bg: Rgb8,
     /// The const name of `pre_bg`, for the failure message.
@@ -1172,8 +1146,8 @@ struct CodeBgLaunch<'a> {
 ///
 /// ## It runs the appearance smoke's scenario verbatim
 ///
-/// [`PREVIEW_THEME_SCENARIO`] is reused unchanged against this smoke's own fixture, so the two
-/// launches are that smoke's two launches, exit codes included. Its cage log therefore carries
+/// [`PREVIEW_THEME_SCENARIO`] is reused unchanged against this smoke's own fixture, with no
+/// live capture path set, so the two launches are that smoke's two launches, exit codes included. Its cage log therefore carries
 /// that scenario's "preview-appearance" labels: a line naming that smoke in this smoke's output
 /// is expected, not a sign the wrong test ran. Its fixture is not reused, because
 /// `PREVIEW_THEME_SOURCE_BODY` must stay one paragraph for that smoke's band arithmetic and for
@@ -1196,7 +1170,7 @@ struct CodeBgLaunch<'a> {
 /// | 1 | `status.success()` | precondition — the two-launch cage scenario ran to completion |
 /// | 2 | both PNGs present, each decoding at the pinned output size | precondition |
 /// | 3 | each launch's `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — exactly two panes, the right one a preview |
-/// | 4 | `web_top`, the first row entirely the launch's body background across the preview columns, is locatable | precondition |
+/// | 4 | the block scan and the control, the preview's and the editor's columns from the pane area's top to the sampled band's last row, lie inside the capture | precondition |
 /// | 5 | no bridged majority run of the launch's `pre` colour, of at least [`CODEHL_MIN_BLOCK_ROWS`] rows, in the editor pane | control, self-checking |
 /// | 6a | exactly one bridged majority run of it in the preview pane, run 1 (dark) | **discriminator** |
 /// | 6b | the same, run 2 (light) | **discriminator** |
@@ -1350,8 +1324,6 @@ fn preview_code_block_background_follows_the_configured_appearance_under_cage() 
         CodeBgLaunch {
             label: "run 1 (appearance: dark)",
             capture: &dark,
-            body_bg: PREVIEW_DARK_BG,
-            body_bg_name: "PREVIEW_DARK_BG",
             pre_bg: CODEHL_PRE_BG,
             pre_bg_name: "CODEHL_PRE_BG",
             other_pre_bg: CODEBG_LIGHT_PRE_BG,
@@ -1360,8 +1332,6 @@ fn preview_code_block_background_follows_the_configured_appearance_under_cage() 
         CodeBgLaunch {
             label: "run 2 (appearance: light)",
             capture: &light,
-            body_bg: PREVIEW_LIGHT_BG,
-            body_bg_name: "PREVIEW_LIGHT_BG",
             pre_bg: CODEBG_LIGHT_PRE_BG,
             pre_bg_name: "CODEBG_LIGHT_PRE_BG",
             other_pre_bg: CODEHL_PRE_BG,
@@ -1380,33 +1350,16 @@ fn preview_code_block_background_follows_the_configured_appearance_under_cage() 
 fn assert_code_bg_launch(smoke: &str, launch: &CodeBgLaunch<'_>) {
     let label = launch.label;
     let capture = launch.capture;
-    let preview_columns = preview_theme_preview_columns();
-    let (preview_x0, preview_x1) = preview_columns;
+    let (preview_x0, preview_x1) = preview_theme_preview_columns();
     let (editor_x0, editor_x1) = preview_theme_editor_columns();
-    let scan_rows = preview_theme_scan_rows();
+    let (scan_y0, _) = preview_theme_scan_rows();
     let (_, band_y1) = preview_theme_band_rows();
 
-    // Assertion 4 (precondition): self-located from the pixels, so a moved web view moves every
-    // rectangle below with it.
-    let web_top = capture
-        .first_uniform_row(preview_columns, scan_rows, launch.body_bg)
-        .unwrap_or_else(|| {
-            panic!(
-                "{smoke}: {label}: no row between {} and {} is entirely {} = {:?} across columns \
-                 {preview_x0}..{preview_x1}, so the web view's top edge could not be located. \
-                 Three causes: the document is not rendering (an empty page, or \
-                 `about:blank`); the other appearance applied, so the body is the other palette's \
-                 background; or the document's first block is not the leading paragraph, which \
-                 `codebg_source_body` puts there because a `pre` first leaves no pure background \
-                 above it.",
-                scan_rows.0, scan_rows.1, launch.body_bg_name, launch.body_bg
-            )
-        });
-
+    // Assertion 4 (precondition): from the pane area's top, as the strip holds no `pre` colour.
     let block_scan = SampleRect {
         x0: preview_x0,
         x1: preview_x1,
-        y0: web_top,
+        y0: scan_y0,
         y1: band_y1,
     };
     let control_scan = SampleRect {
@@ -1421,9 +1374,9 @@ fn assert_code_bg_launch(smoke: &str, launch: &CodeBgLaunch<'_>) {
                 && rect.x1 <= capture.width
                 && rect.y1 <= capture.height,
             "{smoke}: {label}: the {what} rectangle {rect:?} is degenerate or falls outside the \
-             {}x{} capture. It spans from the located web view top ({web_top}) to \
-             `preview_theme_band_rows`'s last row, so the located top is below that row, or the \
-             derived columns have crossed.",
+             {}x{} capture. It spans from the pane area's top to `preview_theme_band_rows`'s last \
+             row, both derived from CAGE_OUTPUT_*_EXPECTED and OVERLAY_ORIGIN_*_EXPECTED, so two \
+             of those have crossed.",
             capture.width,
             capture.height
         );
@@ -1443,7 +1396,7 @@ fn assert_code_bg_launch(smoke: &str, launch: &CodeBgLaunch<'_>) {
     let other = bridged(block_scan, launch.other_pre_bg);
     let control = bridged(control_scan, launch.pre_bg);
     eprintln!(
-        "{smoke} readings: {label}: web top {web_top}; own {} bridged runs {own:?}; own strips of \
+        "{smoke} readings: {label}: from row {scan_y0}; own {} bridged runs {own:?}; own strips of \
          any height, unbridged, {own_strips:?}; other {} bridged runs {other:?}; control bridged \
          runs {control:?}",
         launch.pre_bg_name, launch.other_pre_bg_name
@@ -1453,7 +1406,7 @@ fn assert_code_bg_launch(smoke: &str, launch: &CodeBgLaunch<'_>) {
     assert!(
         control.is_empty(),
         "{smoke}: {label}: the EDITOR pane, columns {editor_x0}..{editor_x1} over rows \
-         {web_top}..{band_y1}, holds bridged majority runs of {} = {:?} of at least \
+         {scan_y0}..{band_y1}, holds bridged majority runs of {} = {:?} of at least \
          {CODEHL_MIN_BLOCK_ROWS} rows, gaps of up to CODEBG_MAX_INK_GAP_ROWS = \
          {CODEBG_MAX_INK_GAP_ROWS} rows closed: {control:?}. So the captive Neovim paints the \
          preview's `pre` colour itself, and a run in the preview pane no longer proves the theme \
@@ -1470,7 +1423,7 @@ fn assert_code_bg_launch(smoke: &str, launch: &CodeBgLaunch<'_>) {
         own.len(),
         1,
         "{smoke}: {label}: the PREVIEW pane, columns {preview_x0}..{preview_x1} over rows \
-         {web_top}..{band_y1}, holds {} bridged majority runs of {} = {:?} of at least \
+         {scan_y0}..{band_y1}, holds {} bridged majority runs of {} = {:?} of at least \
          {CODEHL_MIN_BLOCK_ROWS} rows, gaps of up to CODEBG_MAX_INK_GAP_ROWS = \
          {CODEBG_MAX_INK_GAP_ROWS} rows closed, expected exactly 1: {own:?}. Over the same \
          rectangle the other palette's {} = {:?} reads these bridged runs: {other:?}; and this \
@@ -1626,8 +1579,8 @@ const PICKOVER_SUFFIX: &str = "-pickover";
 /// whatever the stylesheet became.
 ///
 /// It is pure white, and nothing else these captures can contain is: the document's
-/// background is [`PREVIEW_DARK_BG`], its body text `#d4d4d4`, the editor pane's
-/// background `(20, 22, 27)` and the picker's own surface the colour
+/// background and the editor pane's are [`PREVIEW_DARK_BG`], the document's body text
+/// `#d4d4d4`, and the picker's own surface the colour
 /// [`pickover_fill_reference_band`] reads back. MEASURED inside the rectangle assertions
 /// 7 and 8 sample: over a thousand of these pixels on the control capture and none on the
 /// sample.
@@ -1663,15 +1616,14 @@ const PICKOVER_UNSTYLED_FILL: Rgb8 = (0x1d, 0x1d, 0x20);
 /// The least of the SAMPLED rectangle that must be [`PREVIEW_DARK_BG`] in the CONTROL
 /// capture.
 ///
-/// MEASURED above 0.95 across S, the rest, under five percent, being the heading's and
-/// the paragraph's ink. This floor leaves over fifteen points of
-/// headroom, which is more than a fixture whose paragraph grew by a line could
-/// consume and far above anything a rectangle aimed at the wrong region could reach:
-/// the editor pane's background reads `(20, 22, 27)` and the overlay box's own fill
-/// `(54, 54, 58)`, so neither contributes a single pixel to this count. Both are read
-/// off the retained captures rather than named anywhere this smoke asserts — see
-/// [`pickover_fill_reference_band`] for why the fill is empirical.
-pub(crate) const PICKOVER_CONTROL_MIN_DARK_FRACTION: f64 = 0.80;
+/// S is the page's background save for the heading's and the paragraph's ink, under a
+/// twentieth of it, so this floor leaves headroom for a fixture whose paragraph grew by a
+/// line. The editor pane reads the same colour, so this floor says S is over the page's or
+/// the editor's background and not over WebKit's white or the overlay box's own fill
+/// `(54, 54, 58)`; [`PICKOVER_CONTROL_MIN_INK_PX`] is what says it is the preview. The fill is
+/// read off the retained captures rather than named anywhere this smoke asserts — see
+/// [`pickover_fill_reference_band`] for why it is empirical.
+const PICKOVER_CONTROL_MIN_DARK_FRACTION: f64 = 0.80;
 
 /// The fewest [`PICKOVER_HEADING_INK`] pixels the SAMPLED rectangle must carry in the
 /// CONTROL capture.
@@ -2203,24 +2155,25 @@ exit 0
 /// row. When the preview is painted over the box no highlight reaches S's columns, S starts
 /// at `web_top`, and assertion 8's zeros fire as before.
 ///
-/// R's four edges come from two captures, each edge read where that boundary is actually
-/// visible — which is not the same capture for all four, and that asymmetry is the
-/// point:
+/// R's four edges are each read where that boundary is actually known:
 ///
-/// * `web_top` and `web_left` can only be read from the CONTROL capture, because the
-///   box covers both of those boundaries in the sample.
+/// * `web_top` is derived: the web view begins below its pane's statusbar strip, whose height
+///   `smoke_strip_layout` gives. The page's background is the editor's `Normal`, the same colour
+///   as the pane around the view, so no row of colour marks the view's top.
+/// * `web_left` is read from the CONTROL capture, because the box covers it in the sample:
+///   the first column right of the `gtk::Paned` separator whose band rows are uniformly the
+///   colour the preview shows at the preview band's first column. The separator is what stops
+///   the run, since the page's background and the editor's are the same colour.
 /// * `box_right` and `box_bottom` can only be read from the SAMPLE capture, because
 ///   there is no box in the control.
 ///
-/// The two CONTROL edges are located as a transition TO [`PREVIEW_DARK_BG`]: the first
-/// fully-dark row below the pane's chrome, and the first fully-dark column right of the
-/// pane midpoint. The two SAMPLE edges are located the other way round — the first
-/// column right of the web view's left edge, and the first row below the reference band,
-/// that stops being the box's own fill. That asymmetry is forced rather than chosen: the
-/// box carries an outset shadow which is NEITHER colour, so a scan for the dark side
-/// arriving reports an edge several lines past the surface and puts pixels the box never
-/// painted inside R. [`PICKOVER_EDGE_MIN_NON_FILL_PX`] carries the threshold those two
-/// scans use and the rounded corner it exists for.
+/// The two SAMPLE edges are located from the fill side — the first column right of the web
+/// view's left edge, and the first row below the reference band, that stops being the box's
+/// own fill. That is forced rather than chosen: the box carries an outset shadow which is
+/// NEITHER colour, so a scan for the preview's side arriving reports an edge several lines
+/// past the surface and puts pixels the box never painted inside R.
+/// [`PICKOVER_EDGE_MIN_NON_FILL_PX`] carries the threshold those two scans use and the
+/// rounded corner it exists for.
 ///
 /// The fill they scan for is the colour assertion 4 read out of the sample and proved
 /// absent from the control, so R's right and bottom edges are where the BOX's surface
@@ -2261,9 +2214,7 @@ exit 0
 /// read on a frame with no overlay open, must be the preview — a floor of the
 /// document's background AND a floor of its heading's ink. Without it the sample half
 /// is satisfied by any box drawn anywhere over anything, including over a web view
-/// that never rendered, which is the same shape
-/// `preview_document_follows_the_configured_appearance_under_cage`'s control band
-/// has and documents.
+/// that never rendered.
 ///
 /// ## Assertions, classified
 ///
@@ -2273,9 +2224,9 @@ exit 0
 /// | 2 | both PNGs present, each decoding at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and what makes every derived rectangle below mean what it says |
 /// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the other file | precondition — a preview pane exists and exactly two panes do, established BEFORE either capture |
 /// | 4 | the reference band is ONE colour in the sample, that colour appears ZERO times in the same band in the control, and it is none of [`PREVIEW_DARK_BG`], [`PICKOVER_HEADING_INK`] or [`PICKOVER_UNSTYLED_FILL`] | precondition in its first two halves — they make the fill EMPIRICAL rather than a pinned theme value, and say the colour belongs to the box rather than to the pane under it — and **discriminator** in the unstyled-fill half, which is the only reading in this binary that separates "the overlay stylesheet resolved" from "an opaque widget under the box painted something" |
-/// | 5 | all four edges of R are locatable | precondition — the web view's top and left in the control by the preview background arriving, the box's right and bottom in the sample by its own fill leaving |
+/// | 5 | the web view's left edge and the box's right and bottom edges are locatable | precondition — the view's left in the control by the separator ending the preview's colour, the box's right and bottom in the sample by its own fill leaving |
 /// | 6 | R — the TRUE overlap, before any inset — spans at least [`PICKOVER_MIN_OVERLAP_W_PX`] columns and [`PICKOVER_MIN_OVERLAP_H_PX`] rows | **discriminator, geometrical** — the box's VISIBLE surface reaches into the web view's own columns and rows at all. Passing it is also what makes S's subtraction safe, which is why S is built after this row rather than before it |
-/// | 7 | in the CONTROL, S is at least [`PICKOVER_CONTROL_MIN_DARK_FRACTION`] `PREVIEW_DARK_BG` and carries at least [`PICKOVER_CONTROL_MIN_INK_PX`] [`PICKOVER_HEADING_INK`] pixels | **paired control** — S really is inside a web view that really rendered the document. Without it the sample half holds over a blank pane. It reads S and not R because assertion 8 reads S: a control over a different rectangle would not cover the region the discriminator samples. |
+/// | 7 | in the CONTROL, S is at least [`PICKOVER_CONTROL_MIN_DARK_FRACTION`] `PREVIEW_DARK_BG` and carries at least [`PICKOVER_CONTROL_MIN_INK_PX`] [`PICKOVER_HEADING_INK`] pixels | **paired control** — S really is inside a web view that really rendered the document; the editor reads the same background, so the ink floor is what says so. Without it the sample half holds over a blank pane. It reads S and not R because assertion 8 reads S: a control over a different rectangle would not cover the region the discriminator samples. |
 /// | 8 | in the SAMPLE, S holds EXACTLY zero `PREVIEW_DARK_BG`, EXACTLY zero [`PICKOVER_HEADING_INK`], and at least [`PICKOVER_SAMPLE_MIN_FILL_FRACTION`] of the fill colour assertion 4 read back | **discriminator** — the fully-occluded part of the overlap is the picker's surface and nothing of the preview survives in it |
 /// | 9 | in the SAMPLE, the run of [`PICKOVER_ROW_HIGHLIGHT`] rows inside the box is at least [`PICKOVER_MIN_SELECTED_ROW_H_PX`] rows tall | **discriminator** — the SELECTED ROW is menu-sized, which is the half of the overlay appearance no other assertion here reads. Assertion 4's fill inequality sees the box's surface and is satisfied whatever the rows measure |
 ///
@@ -2285,7 +2236,7 @@ exit 0
 /// swap directory is keyed on it); [`require_smoke_env`]'s cage slot and runtime directory for the whole body; one `sh -c`
 /// string through [`cage_command`], the single environment helper and the only place
 /// the compositor is spawned; a config directory of its own pinning the appearance the
-/// two theme colours are measured at; and two exit codes naming two causes.
+/// colours it asserts are measured at; and two exit codes naming two causes.
 ///
 /// It asserts no OCR term, so it contributes no row to `ASSERTED_OCR_TERMS`, and its
 /// three files have no `RELAUNCH_FIXTURE_NAMES` row.
@@ -2493,49 +2444,34 @@ fn file_picker_covers_the_live_preview_under_cage() {
     // Assertion 5 (precondition): each edge of R from the capture where it shows; the sample's by the
     // fill leaving, since the shadow is neither colour. See PICKOVER_EDGE_MIN_NON_FILL_PX.
     let preview_columns = preview_theme_preview_columns();
-    let scan_rows = preview_theme_scan_rows();
+    let (_, editor_x1) = preview_theme_editor_columns();
     let (band_y0, band_y1) = preview_theme_band_rows();
 
-    let web_top = control
-        .first_uniform_row(preview_columns, scan_rows, PREVIEW_DARK_BG)
+    // The view's top is its strip's bottom; its left is located, the separator beside it.
+    let (_, area_y, _, _) = preview_theme_pane_area();
+    let web_top = pixel_index(
+        area_y + smoke_strip_layout(&cell_metrics_for_smoke()).height,
+        "the web view's top edge",
+    );
+    let interior = control.pixel(preview_columns.0, band_y0);
+    let interior_column = |x: usize| (band_y0..band_y1).all(|y| control.pixel(x, y) == interior);
+    let web_left = (editor_x1..=preview_columns.0)
+        .rev()
+        .take_while(|&x| interior_column(x))
+        .last()
+        .filter(|&x| x > editor_x1)
         .unwrap_or_else(|| {
             panic!(
-                "{SMOKE}: in {CONTROL_LABEL}, no row between {} and {} is entirely PREVIEW_DARK_BG \
-                 = {PREVIEW_DARK_BG:?} across columns {}..{}, so the web view's own top edge could \
-                 not be located and R has no top. Two causes: the document is not rendering at all \
-                 (an empty page, or `about:blank`), or its FIRST block is not a \
-                 paragraph — a document opening with a full-width `hr` or table has no run of pure \
-                 background at its top. Assertion 3 already passed, so a preview pane DOES exist. \
-                 Capture kept at {}.",
-                scan_rows.0,
-                scan_rows.1,
+                "{SMOKE}: in {CONTROL_LABEL}, no column run leftwards from the preview band's first \
+                 column ({}) is uniformly the colour {interior:?} the preview shows there across \
+                 rows {band_y0}..{band_y1} and stops at a column that is not, short of the editor \
+                 band's last column ({editor_x1}), so the web view's own left edge could not be \
+                 located and R has no left. The column at {} itself not uniform: ink reaches the \
+                 lower half of the pane, so the document grew — shorten PICKOVER_SOURCE_PARAGRAPH. \
+                 The run reaching the editor band: the `gtk::Paned` separator no longer differs \
+                 from the colour on both sides of it. Capture kept at {}.",
                 preview_columns.0,
-                preview_columns.1,
-                control_png.display()
-            )
-        });
-
-    let web_left = control
-        .first_uniform_column(
-            SampleRect {
-                x0: pane_mid_x,
-                x1: control.width,
-                y0: band_y0,
-                y1: band_y1,
-            },
-            PREVIEW_DARK_BG,
-        )
-        .unwrap_or_else(|| {
-            panic!(
-                "{SMOKE}: in {CONTROL_LABEL}, no column between the pane midpoint ({pane_mid_x}) \
-                 and the right edge of the {}-wide capture is entirely PREVIEW_DARK_BG = \
-                 {PREVIEW_DARK_BG:?} across rows {band_y0}..{band_y1}, so the web view's own left \
-                 edge could not be located and R has no left. Those rows are the lower half of the \
-                 pane, which the fixture is deliberately too short to reach, so ink there means the \
-                 document grew — shorten PICKOVER_SOURCE_PARAGRAPH. A preview that is in the LEFT \
-                 half instead would also read this way; assertion 3 cannot see which half. Capture \
-                 kept at {}.",
-                control.width,
+                preview_columns.0,
                 control_png.display()
             )
         });
@@ -2573,8 +2509,8 @@ fn file_picker_covers_the_live_preview_under_cage() {
     // this width reads 0 when the box is on screen but not over the preview.
     let overlap_w = box_right.saturating_sub(web_left);
     eprintln!(
-        "{SMOKE} readings: web top {web_top}; web left {web_left}; box right {box_right}; overlap \
-         width {overlap_w}"
+        "{SMOKE} readings: web top {web_top}; web left {web_left}, the preview interior \
+         {interior:?}; box right {box_right}; overlap width {overlap_w}"
     );
     assert!(
         overlap_w >= PICKOVER_MIN_OVERLAP_W_PX,
@@ -2685,7 +2621,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
     );
 
     // Assertion 7 (paired control): S is a live preview, so 8 is not vacuous. Two floors, since a blank
-    // view satisfies "dark"; it reads S because assertion 8 does.
+    // view and the editor both satisfy "dark"; it reads S because assertion 8 does.
     let control_dark = control.count_exactly(sampled, PREVIEW_DARK_BG);
     let control_dark_fraction = band_fraction(
         control_dark,
@@ -2702,16 +2638,15 @@ fn file_picker_covers_the_live_preview_under_cage() {
         control_dark_fraction >= PICKOVER_CONTROL_MIN_DARK_FRACTION,
         "{SMOKE}: in {CONTROL_LABEL}, only {control_dark_fraction:.4} of the sampled rectangle \
          {sampled:?} ({} pixels) is PREVIEW_DARK_BG = {PREVIEW_DARK_BG:?}, below the \
-         {PICKOVER_CONTROL_MIN_DARK_FRACTION} floor; the measurement is above 0.95. This is the CONTROL \
-         half of the pair, and its failure means the rectangle is not inside a live web view — so \
-         the sample half below, which was not evaluated, would have proved nothing whatever it \
-         read. Three readings, told apart by the size of the number. Near ZERO: the rectangle is \
-         over the editor pane (background `(20, 22, 27)`) rather than the preview, so the two panes \
-         are the wrong way round or the located edges are wrong. Somewhat below the floor: the \
-         document grew and its ink now fills rows this rectangle spans — shorten \
-         PICKOVER_SOURCE_PARAGRAPH rather than lowering the floor. Near zero with the ink floor \
-         below ALSO failing: the web view is showing something that is not the document at all. \
-         Captures kept at {} and {}.",
+         {PICKOVER_CONTROL_MIN_DARK_FRACTION} floor. This is the CONTROL half of the pair, and \
+         its failure means the rectangle is not over the page's background, Normal's — so the \
+         sample half below, which was not evaluated, would have proved nothing whatever it read. \
+         A rectangle over the editor reads the same background, so this floor does not say the \
+         rectangle is the preview; the ink floor below does. Two readings, told apart by the size \
+         of the number. Near ZERO: the page or the view shows another colour, such as its \
+         palette's own background or WebKit's white. Somewhat below the floor: the document grew \
+         and its ink now fills rows this rectangle spans — shorten PICKOVER_SOURCE_PARAGRAPH \
+         rather than lowering the floor. Captures kept at {} and {}.",
         sampled.pixels(),
         control_png.display(),
         sample_png.display()
@@ -2721,15 +2656,15 @@ fn file_picker_covers_the_live_preview_under_cage() {
         control_ink >= PICKOVER_CONTROL_MIN_INK_PX,
         "{SMOKE}: in {CONTROL_LABEL}, the sampled rectangle {sampled:?} carries only {control_ink} \
          pixels that are exactly PICKOVER_HEADING_INK = {PICKOVER_HEADING_INK:?}, below the \
-         {PICKOVER_CONTROL_MIN_INK_PX} floor; the measurement is over a thousand. The dark-background floor \
-         above just passed, so the rectangle IS the web view — which leaves a view that is showing \
-         a BLANK document. A count of ZERO is the named reading and means exactly that: \
-         core pushed no body, so the pane loaded an empty page, or the document rendered without \
-         its heading. That is the state this control exists to rule out, \
-         because a picker box drawn over a blank view satisfies every sample-side reading below. A \
-         SMALL non-zero count instead means the heading rendered but is narrower or shorter than \
-         measured — a fixture change, and the answer is to restore an eleven-letter `h1`, never to \
-         lower this floor. Captures kept at {} and {}.",
+         {PICKOVER_CONTROL_MIN_INK_PX} floor; the measurement is over a thousand. The \
+         dark-background floor above passed, which a blank view and the editor pane both read, so \
+         this count is what says the rectangle is a rendered preview. A count of ZERO is the named \
+         reading: core pushed no body, so the pane loaded an empty page, or the document rendered \
+         without its heading, or the rectangle is not over the preview at all. That is the state \
+         this control exists to rule out, because a picker box drawn over a blank view satisfies \
+         every sample-side reading below. A SMALL non-zero count instead means the heading \
+         rendered but is narrower or shorter than measured — a fixture change, and the answer is \
+         to restore an eleven-letter `h1`, never to lower this floor. Captures kept at {} and {}.",
         control_png.display(),
         sample_png.display()
     );

@@ -156,16 +156,16 @@ fn push_background(core: &CoreCell, dark: bool) {
 /// added. What is testable is the decision it carries out, which is
 /// [`appearance_decision`]'s six-row table.
 ///
-/// Both effects this function applies are observed end to end, by two compositor
-/// smokes, in `tests/smoke_headless/config.rs` and `tests/smoke_headless/preview.rs`:
+/// Both effects this function applies are observed end to end by compositor smokes, in
+/// `tests/smoke_headless/config.rs` and `tests/smoke_headless/preview_render.rs`:
 ///
 /// - `configured_appearance_reaches_neovims_background_under_cage` observes the
 ///   `push_background` call — that the configured value reaches Neovim's
 ///   `background`.
-/// - `preview_document_follows_the_configured_appearance_under_cage` observes the
-///   `set_color_scheme` call, by decoding the rendered preview's pixels at both
-///   configured appearances. Deleting that one line reddens it and nothing else
-///   in the repository, because nothing else observes it.
+/// - `preview_code_block_background_follows_the_configured_appearance_under_cage` observes the
+///   `set_color_scheme` call, by decoding the rendered preview's code-block colour at both
+///   configured appearances. Deleting that one line reddens it. The preview's background is
+///   `Normal`'s, which `push_background` moves, so no smoke that reads the background sees it.
 ///
 /// The step order this function must keep is in the module docs.
 pub fn apply_at_launch(config: &WolfConfig, core: &CoreCell) {

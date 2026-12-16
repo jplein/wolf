@@ -9,9 +9,8 @@ use super::frame_stats::{
 };
 use super::ink::channel_distance;
 use super::preview_render::{
-    PICKOVER_CONTROL_MIN_DARK_FRACTION, PICKOVER_CONTROL_MIN_INK_PX, PICKOVER_HEADING_INK,
-    PICKOVER_OTHER_FILE, PICKOVER_OTHER_HEADING, PICKOVER_SOURCE_FILE, PICKOVER_SOURCE_HEADING,
-    PICKOVER_SOURCE_PARAGRAPH,
+    PICKOVER_CONTROL_MIN_INK_PX, PICKOVER_HEADING_INK, PICKOVER_OTHER_FILE, PICKOVER_OTHER_HEADING,
+    PICKOVER_SOURCE_FILE, PICKOVER_SOURCE_HEADING, PICKOVER_SOURCE_PARAGRAPH,
 };
 use super::*;
 
@@ -695,8 +694,8 @@ pub(crate) const LINK_CUR_AFTER_NAME: &str = "lnkcurb.txt";
 /// colour.
 ///
 /// The dark theme's link colour is `#4ea1ff` (`wolf-core`'s
-/// `markdown/themes/default.css`) against a `#1b1b1b` background and `#d4d4d4` body
-/// text, and [`SMOKE_APPEARANCE`] pins the appearance to `dark`, so a high blue
+/// `markdown/themes/default.css`) against a page background of blue channel 27 and `#d4d4d4`
+/// body text, and [`SMOKE_APPEARANCE`] pins the appearance to `dark`, so a high blue
 /// channel alone already separates the link from everything else the document draws.
 const LINK_BLUE_MIN_B: u8 = 150;
 
@@ -2214,7 +2213,8 @@ pub(crate) const PREVIEW_THEME_SOURCE_FILE: &str = "pvtheme.md";
 /// lines of 16 px body text is about 96 px of content against a web view some 500 px
 /// tall, so the band sits far below the last line. Growing this fixture eats that
 /// margin; if more ink is ever needed at the TOP, make the LINE longer, not the
-/// document taller.
+/// document taller. A longer line also wraps further into assertion 4's band in the
+/// editor: see [`CONTROL_MIN_NORMAL_FRACTION`].
 pub(crate) const PREVIEW_THEME_SOURCE_BODY: &str =
     "alfa bravo charlie delta echo foxtrot golf hotel india \
                                          juliett kilo lima mike november oscar papa quebec romeo \
@@ -2234,8 +2234,8 @@ const PREVIEW_THEME_LIGHT_SUFFIX: &str = "-preview-light";
 
 /// Run 1's capture, taken with its preview pane live.
 ///
-/// Both captures live under `XDG_RUNTIME_DIR` rather than in the smoke's cwd, so the
-/// app's own `FileSearch` never lists them and neither becomes a tree-sidebar row.
+/// Every capture lives under `XDG_RUNTIME_DIR` rather than in the smoke's cwd, so the
+/// app's own `FileSearch` never lists them and none becomes a tree-sidebar row.
 /// Nothing here is OCR'd, so that is the sibling smokes' convention rather than a
 /// load-bearing property — but a PNG appearing in the sidebar would still change the
 /// page the EDITOR pane draws, which assertion 4 samples.
@@ -2244,66 +2244,98 @@ const PREVIEW_THEME_DARK_PNG_NAME: &str = "wolf_gnome_preview_theme_dark.png";
 /// Run 2's capture. See [`PREVIEW_THEME_DARK_PNG_NAME`].
 const PREVIEW_THEME_LIGHT_PNG_NAME: &str = "wolf_gnome_preview_theme_light.png";
 
+/// Run 1's capture after the live change of `Normal`. See [`PREVIEW_THEME_DARK_PNG_NAME`].
+const PREVIEW_THEME_DARK_LIVE_PNG_NAME: &str = "wolf_gnome_preview_theme_dark_live.png";
+
+/// Run 2's capture after the live change of `Normal`. See [`PREVIEW_THEME_DARK_PNG_NAME`].
+const PREVIEW_THEME_LIGHT_LIVE_PNG_NAME: &str = "wolf_gnome_preview_theme_light_live.png";
+
 /// File run 1's Neovim writes its window/buffer list into.
 const PREVIEW_THEME_DARK_WINS_NAME: &str = "wolf_gnome_preview_theme_wins_1.txt";
 
 /// File run 2's Neovim writes its window/buffer list into.
 const PREVIEW_THEME_LIGHT_WINS_NAME: &str = "wolf_gnome_preview_theme_wins_2.txt";
 
-/// The `background-color` `wolf_core`'s `markdown/themes/default.css` gives
-/// `body.wolf-markdown` in DARK, as `(r, g, b)`.
+/// The `Normal` background the checkout's captive Neovim reports under `background=dark`, as
+/// `(r, g, b)`: the colour its editor grid fills with, and so the preview page's background,
+/// which is `Normal`'s.
 ///
-/// RE-TYPED here as a literal, never imported from `wolf-core`, and that is the
-/// whole point rather than a stylistic preference: this smoke's claim is that the
-/// pixels on screen are THIS colour, and reading the value out of the crate that
-/// produced them would make the assertion a comparison with itself — it would hold
-/// for whatever the stylesheet became, including a stylesheet that stopped
-/// distinguishing the two appearances at all. [`PREVIEW_OCR_STATUS`] sets the same
-/// precedent for a string.
+/// RE-TYPED here as a literal, never read out of Neovim or `wolf-core`, and that is the whole
+/// point rather than a stylistic preference: a smoke's claim is that the pixels on screen are
+/// THIS colour, and reading the value out of what produced them would make the assertion a
+/// comparison with itself. [`PREVIEW_OCR_STATUS`] sets the same precedent for a string.
+///
+/// MEASURED on the Linux devShell: `tools/nvim-probe.sh` printed `#14161b` for
+/// `nvim_get_hl(0, {name = 'Normal'}).bg`, and the editor pane of every capture here reads it.
+pub(crate) const PREVIEW_DARK_BG: (u8, u8, u8) = (0x14, 0x16, 0x1b);
+
+/// The same under `background=light`: `#e0e2ea`, measured the same way after `set
+/// background=light`. See [`PREVIEW_DARK_BG`] for why it is re-typed.
+pub(crate) const PREVIEW_LIGHT_BG: (u8, u8, u8) = (0xe0, 0xe2, 0xea);
+
+/// The dark palette's own background in `wolf_core`'s `markdown/themes/default.css`, as
+/// `(r, g, b)`: what the page's body shows when its root carries no `Normal` background.
+/// Re-typed for the reason [`PREVIEW_DARK_BG`] gives.
 ///
 /// MEASURED against the real WebKitGTK, not read off the CSS:
 /// `getComputedStyle(body).backgroundColor` is `rgb(27, 27, 27)` with
 /// `StyleManager::set_color_scheme(ForceDark)` applied before any widget exists.
-pub(crate) const PREVIEW_DARK_BG: (u8, u8, u8) = (0x1b, 0x1b, 0x1b);
+const THEME_DARK_BG: (u8, u8, u8) = (0x1b, 0x1b, 0x1b);
 
 /// The same in LIGHT, from the `@media (prefers-color-scheme: light)` block. See
-/// [`PREVIEW_DARK_BG`] for why it is re-typed rather than imported.
+/// [`THEME_DARK_BG`].
 ///
 /// MEASURED the same way: `rgb(244, 244, 244)` under `ForceLight`, on a desktop that
 /// was reading DARK before the call — so the forced value OVERRIDES the ambient one
 /// rather than coinciding with it.
-pub(crate) const PREVIEW_LIGHT_BG: (u8, u8, u8) = (0xf4, 0xf4, 0xf4);
+const THEME_LIGHT_BG: (u8, u8, u8) = (0xf4, 0xf4, 0xf4);
 
-/// The most of assertion 4's CONTROL band that may be the launch's theme colour.
+/// The dark palette's body text, `#d4d4d4` in `markdown/themes/default.css`, as `(r, g, b)`.
+/// Re-typed for the reason [`PREVIEW_DARK_BG`] gives.
+pub(crate) const THEME_DARK_TEXT: (u8, u8, u8) = (0xd4, 0xd4, 0xd4);
+
+/// The `Normal` background the theme smoke sets live with a preview open, as `(r, g, b)`:
+/// Lighthouse's light one, `#f6f6f6`, which is neither appearance's `Normal` nor either
+/// palette's own, so a pane still showing any of those cannot pass for it.
+const LIVE_NORMAL_BG: (u8, u8, u8) = (0xf6, 0xf6, 0xf6);
+
+/// The least of the theme smoke's EDITOR band that must be the launch's `Normal`.
 ///
-/// A ceiling rather than an exact zero: the editor pane draws glyphs, and an
-/// antialiased edge between the editor's foreground and background sweeps a range of
-/// colours. 2% is far above any plausible coincidence and far below the ~100% a real
-/// collision would produce, so the two readings are never ambiguous.
-const CONTROL_MAX_THEME_FRACTION: f64 = 0.02;
+/// An acceptance criterion: the editor fills the band with its background save where it draws
+/// the source's text. The editor wraps [`PREVIEW_THEME_SOURCE_BODY`] in its monospace face down
+/// into the band, unlike the preview, so the floor sits well under what a correct editor reads
+/// there, and a longer fixture eats that margin. A band reading little of it is over something
+/// other than the editor's grid.
+const CONTROL_MIN_NORMAL_FRACTION: f64 = 0.75;
 
-/// The least of assertion 5's SAMPLE band that must be the launch's own theme
-/// colour.
+/// The least of the theme smoke's PREVIEW band that must be the launch's `Normal`.
 ///
 /// Not 100%: the band is inside the web view, and a document that grew — or a WebKit
-/// that drew a scrollbar — would put a little non-background ink in it. The
-/// dominant colour of a whole-screen preview frame measured about four fifths with
-/// the app chrome included; inside the pane, with the fixture deliberately short, the band
-/// is background almost everywhere.
+/// that drew a scrollbar — would put a little non-background ink in it. With the fixture
+/// deliberately short, the band is background almost everywhere.
 const SAMPLE_MIN_THEME_FRACTION: f64 = 0.90;
 
-/// The most of assertion 5's sample band that may be the OTHER appearance's theme
-/// colour.
+/// The most of the theme smoke's preview band that may be the OTHER appearance's `Normal`, and
+/// the most that may be this appearance's palette's own background.
 ///
-/// The half that makes assertion 5 a DISCRIMINATOR rather than a presence check: a
-/// launch that rendered the wrong appearance would put the other colour at ~100%
-/// here, and the two thresholds cannot both be satisfied by one frame.
+/// The half that makes assertion 5 a DISCRIMINATOR rather than a presence check: a page that
+/// kept its palette's background, or took the other appearance's, puts that colour at ~100%
+/// here, and the floor and this ceiling cannot both be satisfied by one frame.
 const SAMPLE_MAX_OTHER_FRACTION: f64 = 0.01;
+
+/// The fewest pixels that are not the launch's `Normal` the theme smoke's ink band must carry.
+///
+/// An acceptance criterion, as `packaged.rs`'s `PACKAGED_PREVIEW_MIN_DOC_INK_PX` is. The
+/// palette's body text alone, counted exactly, read a few hundred pixels at either appearance
+/// on the base code, too few to set a floor well under; the antialiased text draws many more
+/// pixels that are not the background. A page that drew no document, an empty page, an editor
+/// grid and a view that never painted all show `Normal`'s background there and read none.
+const THEME_MIN_INK_PX: usize = 200;
 
 /// Whether `pixel` is the rendered LINK's ink rather than body text or background.
 ///
 /// Both clauses are load-bearing and each rejects a different thing. `b >
-/// [`LINK_BLUE_MIN_B`]` rejects the dark theme's `#1b1b1b` background; the
+/// [`LINK_BLUE_MIN_B`]` rejects the page's dark background, blue channel 27; the
 /// blue-over-red margin rejects its `#d4d4d4` body text, whose blue channel is 212 and
 /// would sail past the first clause on its own. The theme's link colour `#4ea1ff`
 /// clears the first by 105 and the second by 177.
@@ -2457,10 +2489,11 @@ pub(crate) fn preview_theme_pane_area() -> (f64, f64, f64, f64) {
 
 /// The rows BOTH bands sample, as absolute output pixel indices `y0..y1`.
 ///
-/// It starts at the pane area's vertical MIDPOINT, which puts it below everything
-/// [`PREVIEW_THEME_SOURCE_BODY`] renders (about four wrapped lines, some 96 px, below
-/// content that starts about 160 px down the output), and ends
-/// [`BAND_BOTTOM_CLEARANCE_PX`] above the output's bottom edge.
+/// It starts at the pane area's vertical MIDPOINT, which puts it below everything the
+/// preview renders of [`PREVIEW_THEME_SOURCE_BODY`] (about four wrapped lines, some 96 px,
+/// below content that starts about 160 px down the output), and ends
+/// [`BAND_BOTTOM_CLEARANCE_PX`] above the output's bottom edge. The editor's monospace copy
+/// of the same source wraps into the band: see [`CONTROL_MIN_NORMAL_FRACTION`].
 ///
 /// Derived at the pinned output size: rows 384..600.
 pub(crate) fn preview_theme_band_rows() -> (usize, usize) {
@@ -2502,12 +2535,11 @@ pub(crate) fn preview_theme_editor_columns() -> (usize, usize) {
     (x0, x1)
 }
 
-/// The rows `preview_render.rs`'s code-block and picker smokes scan for the web view's own
-/// top edge, as `y0..y1`: from the pane area's top edge down to the sampled band's first row.
+/// The rows from the pane area's top edge down to the sampled band's first row, as `y0..y1`.
 ///
-/// It deliberately starts ABOVE the web view, in the preview pane's statusbar strip,
-/// so that "the first row that is entirely the theme colour" is a real transition
-/// rather than the first row it happened to look at.
+/// `preview_render.rs`'s code-block smokes scan for their blocks from its first row, in the
+/// preview pane's statusbar strip, which holds no `pre` colour, rather than from the web view's
+/// top: the page's background is the editor's own, so no row of it marks where the view begins.
 ///
 /// Derived at the pinned output size: rows 47..384.
 pub(crate) fn preview_theme_scan_rows() -> (usize, usize) {
@@ -2517,26 +2549,77 @@ pub(crate) fn preview_theme_scan_rows() -> (usize, usize) {
     (y0, band_y0)
 }
 
+/// The rectangle inside the preview pane where the rendered document's TEXT is: the preview
+/// band's columns, from the pane's text-grid line down to the band's first row.
+///
+/// ## The premise it rests on, stated rather than assumed
+///
+/// Its first row is [`PANE_ORIGIN_Y_EXPECTED`] — the EDITOR pane's text-grid corner —
+/// used here as a lower bound on where the preview pane's own chrome ends. Both panes
+/// carry the same statusbar strip and padding above their content, so the band starts
+/// below the web view's top and the page's root padding under it (`EDITOR_PADDING_PX`).
+/// That clearance is what keeps the statusbar's own glyphs — which are ink, and would
+/// satisfy an ink floor by themselves — out of the rectangle.
+///
+/// It is derived rather than located from the pixels, because the page's background is the
+/// editor's `Normal`, the same colour as the pane's padding around the view, so no colour marks
+/// where the view begins.
+pub(crate) fn preview_theme_ink_band() -> SampleRect {
+    let (x0, x1) = preview_theme_preview_columns();
+    let (band_y0, _) = preview_theme_band_rows();
+    SampleRect {
+        x0,
+        x1,
+        y0: pixel_index(PANE_ORIGIN_Y_EXPECTED, "the preview ink band's first row"),
+        y1: band_y0,
+    }
+}
+
 /// One launch's evidence, so the per-launch assertions read as ONE loop rather than
 /// as two copies that can drift.
 ///
-/// Named fields rather than a tuple: four of the six are `&str` and two are `Rgb8`,
-/// which is exactly the shape a positional literal transposes silently — and a
-/// transposed `own` / `other` would turn assertion 5 into its own negation while
-/// still compiling.
+/// Named fields rather than a tuple: most are `&str` or `Rgb8`, which is exactly the shape a
+/// positional literal transposes silently — and a transposed `own` / `other` would turn
+/// assertion 5 into its own negation while still compiling.
 struct ThemeLaunch<'a> {
     /// How a failure names this launch, matching the scenario's own stderr labels.
     label: &'a str,
-    /// The launch's decoded capture.
+    /// The launch's decoded capture, taken with the preview open.
     capture: &'a Capture,
-    /// The theme colour this launch's `appearance` should have produced.
+    /// The launch's capture after the live change of `Normal` to [`LIVE_NORMAL_BG`].
+    live: &'a Capture,
+    /// The `Normal` background this launch's `appearance` should have produced.
     own: Rgb8,
     /// The const name of `own`, for the failure message.
     own_name: &'a str,
-    /// The OTHER appearance's theme colour.
+    /// The OTHER appearance's `Normal` background.
     other: Rgb8,
     /// The const name of `other`, for the failure message.
     other_name: &'a str,
+    /// This appearance's palette's own background, which the page must not show.
+    theme: Rgb8,
+    /// The const name of `theme`, for the failure message.
+    theme_name: &'a str,
+}
+
+/// What [`read_preview_theme_launch`] read off one launch's two captures, each a count of
+/// exactly one colour.
+#[derive(Debug)]
+struct ThemeReadings {
+    /// The editor band's pixels of the launch's `Normal`.
+    control_own: usize,
+    /// The preview band's pixels of the launch's `Normal`.
+    sample_own: usize,
+    /// The preview band's pixels of the other appearance's `Normal`.
+    sample_other: usize,
+    /// The preview band's pixels of this appearance's palette's own background.
+    sample_theme: usize,
+    /// The ink band's pixels that are not the launch's `Normal`.
+    ink: usize,
+    /// The editor band's pixels of [`LIVE_NORMAL_BG`] in the live capture.
+    live_control: usize,
+    /// The preview band's pixels of [`LIVE_NORMAL_BG`] in the live capture.
+    live_sample: usize,
 }
 
 /// The two-launch PREVIEW-APPEARANCE scenario, run as one `sh -c` string inside ONE
@@ -2550,11 +2633,15 @@ struct ThemeLaunch<'a> {
 /// consequence of sharing is written out.
 ///
 /// The launch body is a shell FUNCTION rather than two copies, because the two runs
-/// must differ in nothing but their four paths and their two exit codes: a preview
+/// must differ in nothing but their paths and their two exit codes: a preview
 /// leg duplicated by hand is a preview leg that can be edited on one side only, and
 /// this smoke's whole design is that the two launches are the same run at two
-/// settings. Its seven positional parameters are saved into named variables
+/// settings. Its eight positional parameters are saved into named variables
 /// immediately, since `wait_ready` and `quit_app` rebind `$1`.
+///
+/// The eighth, the live capture's path, comes from `LIVE_PNG_DARK` or `LIVE_PNG_LIGHT`. When it
+/// is set, the launch then sets `Normal`'s background to `LIVE_NORMAL` with the preview open and
+/// captures again; a caller that sets neither runs the launch without that step.
 ///
 /// Exit codes are PER LAUNCH, `APPEARANCE_SCENARIO`'s scheme exactly: `11` run 1's
 /// app died before it was ready for input; `14` run 1's window-list readback never
@@ -2606,7 +2693,7 @@ wait_file() {
 # exit codes and are otherwise the same run -- which is the whole design of this
 # smoke, so the body must never be duplicated.
 #
-# The seven parameters are saved into named variables FIRST: wait_ready and
+# The eight parameters are saved into named variables FIRST: wait_ready and
 # quit_app below rebind the positional parameters for their own calls.
 run_launch() {
     cfg=$1
@@ -2616,6 +2703,7 @@ run_launch() {
     code_died=$5
     code_file=$6
     label=$7
+    live=$8
 
     # Both exports deliberately override what `cage_command` set: the helper's
     # directories are shared, and this smoke needs the appearance to be the one
@@ -2663,14 +2751,22 @@ run_launch() {
     wtype -k Return
     wait_file "$wins" || exit "$code_file"
 
+    # --- Step 5: a live change of Normal's background, the preview still open --
+    if [ -n "$live" ]; then
+        wtype -- ":hi Normal guibg=$LIVE_NORMAL"
+        wtype -k Return
+        sleep "$PREVIEW_SETTLE"
+        grim "$live"
+    fi
+
     quit_app "wolf-gnome preview-appearance smoke $label"
 }
 
 run_launch "$CONFIG_DIR_DARK" "$STATE_DIR_DARK" "$OUT_PNG_DARK" "$WINS_DARK" \
-    11 14 "run 1 (appearance: dark)"
+    11 14 "run 1 (appearance: dark)" "${LIVE_PNG_DARK:-}"
 
 run_launch "$CONFIG_DIR_LIGHT" "$STATE_DIR_LIGHT" "$OUT_PNG_LIGHT" "$WINS_LIGHT" \
-    15 18 "run 2 (appearance: light)"
+    15 18 "run 2 (appearance: light)" "${LIVE_PNG_LIGHT:-}"
 
 exit 0
 "#;
@@ -2681,38 +2777,22 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
      input. Exit 14: run 1's window-list readback never appeared. Exit 15 or 18: the same two for \
      run 2.";
 
-/// The rendered preview document's background follows the `appearance` in
-/// `wolf-config.yaml`.
+/// A preview's page shows the editor's `Normal` background under each configured `appearance`,
+/// with its palette's text over it, and follows a live change of `Normal`.
 ///
-/// ## What it proves that nothing else can
+/// ## The scenario
 ///
-/// It is the first test in this repository that observes
-/// `adw::StyleManager::set_color_scheme` at all, and the only one whose evidence is
-/// the COLOUR of a pixel. `tesseract` reads no colour — it cannot tell light-on-dark
-/// from dark-on-light — so every other smoke here is structurally incapable of the
-/// claim. Two launches inside ONE `cage`, at the two configured appearances, each
-/// opening the same document into a preview pane and each capturing its own PNG,
-/// which this test decodes with `cairo::ImageSurface::create_from_png` and samples at
-/// a derived rectangle.
+/// Two launches inside ONE `cage`, at the two configured appearances, each opening the same
+/// document into a preview pane beside its source and capturing its own PNG, then setting
+/// `Normal`'s background to [`LIVE_NORMAL_BG`] with `:hi` and capturing again. This test decodes
+/// each with `cairo::ImageSurface::create_from_png` and samples it at derived rectangles.
+/// `tesseract` reads no colour, so the evidence is the colour of pixels.
 ///
-/// ## THE PAIR IS WHAT DISCRIMINATES, AND A FUTURE EDIT MUST NOT DROP ONE LAUNCH
-///
-/// Under `cage` there is no settings portal and no xsettings bridge, so
-/// `adw::StyleManager::is_dark()` is HOST-DETERMINED and constant for the whole run.
-/// This binary may not assert a value for it and does not try to. The consequence is
-/// the design: with `set_color_scheme` removed, both launches render whatever the
-/// ambient scheme happens to be, so one of the two launches still reads the colour it
-/// expected — the WEAK half — and the other reads the opposite one and fires. WHICH
-/// of the two is the weak half is not knowable from inside this binary, because libadwaita
-/// resolves the ambient scheme off the session's own settings. Both are required, and a
-/// single green launch under that falsifier does not make the other one redundant.
-///
-/// This is a DIFFERENT argument from the one
-/// `configured_appearance_reaches_neovims_background_under_cage` makes, and the two
-/// must not be conflated. There, the weak half is fixed and knowable — `dark` is
-/// Neovim's own default under `--embed`, so run 1 is weak on every host. Here the
-/// weak half is whichever one the host's ambient scheme happens to agree with, and it
-/// can differ between machines and between GTK versions.
+/// The appearance reaching Neovim is `configured_appearance_reaches_neovims_background_under_cage`'s
+/// claim, and the appearance reaching the page's palette through libadwaita and WebKitGTK is
+/// `preview_code_block_background_follows_the_configured_appearance_under_cage`'s. This smoke
+/// claims what joins the page to the editor: its background is the `Normal` the grid fills
+/// with, not its palette's own, at both appearances and after a change made while it is open.
 ///
 /// ## Why the preview is deterministically the RIGHT half
 ///
@@ -2735,28 +2815,34 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
 ///    the sample band without reddening anything.
 ///
 /// So the new pane is the right half whatever Neovim's `'splitright'` says, and the
-/// source stays in the left one. Assertion 4 is what makes that self-checking rather
-/// than merely argued: if the two panes were the other way round, the "control" band
-/// would be inside the preview and would read ~100% of the theme colour.
+/// source stays in the left one. Assertion 5's ceiling on the palette's own background is
+/// what makes that self-checking: the editor never paints that colour, and the base code's
+/// page painted the whole band with it.
 ///
-/// ## What assertion 4 controls for assertion 5
+/// ## Why the background alone cannot show a document
 ///
-/// Assertion 5 reads its band as the document's background only if the theme colour is
-/// the document's own and not a colour the whole window paints. Assertion 4 reads the same
-/// rows in the EDITOR pane and finds the theme colour nearly absent there, so a
-/// theme-coloured sample is the rendered document's, which is why it is a named control
-/// rather than a formality.
+/// The page's background is the editor's own, and the web view's background before and around
+/// the page is too, so a pane showing an editor grid, an empty page or a view that never
+/// painted reads the same band as a rendered document. Assertion 5's ceiling on the palette's
+/// own background is what the page's background is judged by, and assertion 5c, ink over
+/// `Normal`'s background in the band above, is what shows a document rendered there.
+///
+/// ## Readings first
+///
+/// Both launches' readings are printed before any assertion runs, so a run red on the first
+/// launch still measures the second.
 ///
 /// ## Assertions, classified
 ///
 /// | # | assertion | kind |
 /// | --- | --- | --- |
 /// | 1 | `status.success()` | precondition — the two-launch cage scenario ran to completion |
-/// | 2 | both PNGs present, and each decodes at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and the one that makes every derived rectangle below mean what it says |
+/// | 2 | all four PNGs present, each decoding at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and the one that makes every derived rectangle below mean what it says |
 /// | 3 | each launch's `tabpagebuflist()` readback, sorted, is the preview scratch plus the source | precondition — a preview pane exists at all, and exactly two panes do |
-/// | 4 | fewer than [`CONTROL_MAX_THEME_FRACTION`] of the CONTROL band is this launch's theme colour | **control, self-checking** |
-/// | 5 | at least [`SAMPLE_MIN_THEME_FRACTION`] of the SAMPLE band is this launch's own theme colour, and at most [`SAMPLE_MAX_OTHER_FRACTION`] is the other appearance's | **discriminator** — the configured appearance reaches the rendered document |
-/// | 5b | the same, with the theme's own light palette removed | **discriminator** — the light palette is what `prefers-color-scheme: light` selects |
+/// | 4 | at least [`CONTROL_MIN_NORMAL_FRACTION`] of the EDITOR band is this launch's `Normal` | **control** — the colour assertion 5 wants is the one the editor shows |
+/// | 5 | at least [`SAMPLE_MIN_THEME_FRACTION`] of the PREVIEW band is this launch's `Normal`, and at most [`SAMPLE_MAX_OTHER_FRACTION`] each is the other appearance's `Normal` and this palette's own background | **discriminator** — the page's background is `Normal`'s, not its palette's |
+/// | 5c | the ink band carries at least [`THEME_MIN_INK_PX`] pixels that are not this launch's `Normal` | **discriminator** — the page rendered its document |
+/// | 6 | in the live capture, at least [`SAMPLE_MIN_THEME_FRACTION`] of the preview band and [`CONTROL_MIN_NORMAL_FRACTION`] of the editor band are [`LIVE_NORMAL_BG`] | **discriminator** — an open page follows a change of `Normal` |
 ///
 /// ## The conventions it obeys
 ///
@@ -2811,8 +2897,8 @@ fn preview_document_follows_the_configured_appearance_under_cage() {
         config_dark,
         config_light,
         "{SMOKE}: both runs were pointed at the SAME config directory {}, so they would read the \
-         same appearance and one of the two halves of assertion 5 could never hold. The two \
-         suffixes ({PREVIEW_THEME_DARK_SUFFIX:?} and {PREVIEW_THEME_LIGHT_SUFFIX:?}) must differ.",
+         same appearance and the two launches would be one run twice. The two suffixes \
+         ({PREVIEW_THEME_DARK_SUFFIX:?} and {PREVIEW_THEME_LIGHT_SUFFIX:?}) must differ.",
         config_dark.display()
     );
     assert_ne!(
@@ -2828,11 +2914,21 @@ fn preview_document_follows_the_configured_appearance_under_cage() {
 
     let png_dark = runtime_dir.join(PREVIEW_THEME_DARK_PNG_NAME);
     let png_light = runtime_dir.join(PREVIEW_THEME_LIGHT_PNG_NAME);
+    let live_dark = runtime_dir.join(PREVIEW_THEME_DARK_LIVE_PNG_NAME);
+    let live_light = runtime_dir.join(PREVIEW_THEME_LIGHT_LIVE_PNG_NAME);
     let wins_dark = runtime_dir.join(PREVIEW_THEME_DARK_WINS_NAME);
     let wins_light = runtime_dir.join(PREVIEW_THEME_LIGHT_WINS_NAME);
-    for path in [&png_dark, &png_light, &wins_dark, &wins_light] {
+    for path in [
+        &png_dark,
+        &png_light,
+        &live_dark,
+        &live_light,
+        &wins_dark,
+        &wins_light,
+    ] {
         clear_evidence(path, SMOKE);
     }
+    let (live_r, live_g, live_b) = LIVE_NORMAL_BG;
 
     let mut cmd = cage_command(PREVIEW_THEME_SCENARIO, &cwd, &runtime_dir);
     cmd.env("WOLF_BIN", bin)
@@ -2844,6 +2940,12 @@ fn preview_document_follows_the_configured_appearance_under_cage() {
         .env("STATE_DIR_LIGHT", &state_light)
         .env("OUT_PNG_DARK", &png_dark)
         .env("OUT_PNG_LIGHT", &png_light)
+        .env("LIVE_PNG_DARK", &live_dark)
+        .env("LIVE_PNG_LIGHT", &live_light)
+        .env(
+            "LIVE_NORMAL",
+            format!("#{live_r:02x}{live_g:02x}{live_b:02x}"),
+        )
         .env("WINS_DARK", &wins_dark)
         .env("WINS_LIGHT", &wins_light);
 
@@ -2870,10 +2972,13 @@ fn preview_document_follows_the_configured_appearance_under_cage() {
 
     // Assertion 2 (precondition): presence first, then `decode_capture`'s checks. Every rectangle here
     // is derived from the size it asserts, so read its doc comment first.
-    assert_png_present(SMOKE, &png_dark);
-    assert_png_present(SMOKE, &png_light);
+    for path in [&png_dark, &png_light, &live_dark, &live_light] {
+        assert_png_present(SMOKE, path);
+    }
     let dark = decode_capture(&png_dark, SMOKE, "run 1 (appearance: dark)");
     let light = decode_capture(&png_light, SMOKE, "run 2 (appearance: light)");
+    let dark_live = decode_capture(&live_dark, SMOKE, "run 1's live capture");
+    let light_live = decode_capture(&live_light, SMOKE, "run 2's live capture");
 
     // Assertion 3 (precondition): Neovim's own window buffer names, read before any pixel, since a band
     // inside a pane that never became a preview fails assertion 5 for nothing.
@@ -2907,145 +3012,212 @@ fn preview_document_follows_the_configured_appearance_under_cage() {
         );
     }
 
-    // Asserts per launch, so a red run reports only the first failing one; the second capture is on
-    // disk regardless, so read it before concluding it was green.
-    for launch in [
+    let launches = [
         ThemeLaunch {
             label: "run 1 (appearance: dark)",
             capture: &dark,
+            live: &dark_live,
             own: PREVIEW_DARK_BG,
             own_name: "PREVIEW_DARK_BG",
             other: PREVIEW_LIGHT_BG,
             other_name: "PREVIEW_LIGHT_BG",
+            theme: THEME_DARK_BG,
+            theme_name: "THEME_DARK_BG",
         },
         ThemeLaunch {
             label: "run 2 (appearance: light)",
             capture: &light,
+            live: &light_live,
             own: PREVIEW_LIGHT_BG,
             own_name: "PREVIEW_LIGHT_BG",
             other: PREVIEW_DARK_BG,
             other_name: "PREVIEW_DARK_BG",
+            theme: THEME_LIGHT_BG,
+            theme_name: "THEME_LIGHT_BG",
         },
-    ] {
-        assert_preview_theme_launch(SMOKE, &launch);
+    ];
+    let readings: Vec<ThemeReadings> = launches
+        .iter()
+        .map(|launch| read_preview_theme_launch(SMOKE, launch))
+        .collect();
+    for (launch, reading) in launches.iter().zip(&readings) {
+        assert_preview_theme_launch(SMOKE, launch, reading);
     }
 }
 
-/// Assertions 4 and 5 for ONE launch of
-/// [`preview_document_follows_the_configured_appearance_under_cage`].
+/// The theme smoke's rectangles: the editor and preview bands over the pane area's lower
+/// half, and the ink band above the preview band.
+struct ThemeBands {
+    /// The editor band, assertion 4's.
+    control: SampleRect,
+    /// The preview band, assertion 5's.
+    sample: SampleRect,
+    /// The ink band, assertion 5c's.
+    ink: SampleRect,
+}
+
+impl ThemeBands {
+    fn derive() -> Self {
+        let (band_y0, band_y1) = preview_theme_band_rows();
+        let (preview_x0, preview_x1) = preview_theme_preview_columns();
+        let (editor_x0, editor_x1) = preview_theme_editor_columns();
+        Self {
+            control: SampleRect {
+                x0: editor_x0,
+                x1: editor_x1,
+                y0: band_y0,
+                y1: band_y1,
+            },
+            sample: SampleRect {
+                x0: preview_x0,
+                x1: preview_x1,
+                y0: band_y0,
+                y1: band_y1,
+            },
+            ink: preview_theme_ink_band(),
+        }
+    }
+}
+
+/// Reads one launch of [`preview_document_follows_the_configured_appearance_under_cage`] and
+/// prints its readings, asserting only that each rectangle lies inside both captures.
+fn read_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) -> ThemeReadings {
+    let label = launch.label;
+    let bands = ThemeBands::derive();
+
+    // Non-vacuity: a collapsed or off-edge band would panic in the sampler or report clean percentages
+    // over nothing.
+    for capture in [launch.capture, launch.live] {
+        for (what, rect) in [
+            ("control", bands.control),
+            ("sample", bands.sample),
+            ("ink", bands.ink),
+        ] {
+            assert!(
+                rect.x0 < rect.x1
+                    && rect.y0 < rect.y1
+                    && rect.x1 <= capture.width
+                    && rect.y1 <= capture.height,
+                "{smoke}: {label}'s {what} band {rect:?} is degenerate or falls outside the \
+                 {}x{} capture. The bands are derived from CAGE_OUTPUT_*_EXPECTED, \
+                 OVERLAY_ORIGIN_*_EXPECTED, PANE_ORIGIN_Y_EXPECTED, BAND_X_INSET_PX and \
+                 BAND_BOTTOM_CLEARANCE_PX, so this means two of those have crossed — most likely \
+                 the overlay origin moved right or down past the inset. Re-measure the overlay \
+                 origin; do NOT shrink the insets, which are what keep the bands clear of the \
+                 `gtk::Paned` handle and the command-line strip.",
+                capture.width,
+                capture.height
+            );
+        }
+    }
+
+    let capture = launch.capture;
+    let reading = ThemeReadings {
+        control_own: capture.count_exactly(bands.control, launch.own),
+        sample_own: capture.count_exactly(bands.sample, launch.own),
+        sample_other: capture.count_exactly(bands.sample, launch.other),
+        sample_theme: capture.count_exactly(bands.sample, launch.theme),
+        ink: bands.ink.pixels() - capture.count_exactly(bands.ink, launch.own),
+        live_control: launch.live.count_exactly(bands.control, LIVE_NORMAL_BG),
+        live_sample: launch.live.count_exactly(bands.sample, LIVE_NORMAL_BG),
+    };
+    eprintln!(
+        "{smoke} readings: {label}: control band {} pixels, sample band {} pixels, ink band {} \
+         pixels; {reading:?}",
+        bands.control.pixels(),
+        bands.sample.pixels(),
+        bands.ink.pixels()
+    );
+    reading
+}
+
+/// Assertions 4 to 6 for ONE launch of
+/// [`preview_document_follows_the_configured_appearance_under_cage`], on the readings
+/// [`read_preview_theme_launch`] took.
 ///
 /// Split out so the two launches run the identical checks: a per-launch block written
 /// twice is a per-launch block that can be edited on one side only, and this smoke's
 /// whole design is that the two launches differ in exactly one setting.
-fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
+fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>, reading: &ThemeReadings) {
     let label = launch.label;
-    let capture = launch.capture;
-    let (band_y0, band_y1) = preview_theme_band_rows();
-    let (preview_x0, preview_x1) = preview_theme_preview_columns();
-    let (editor_x0, editor_x1) = preview_theme_editor_columns();
-
-    let control = SampleRect {
-        x0: editor_x0,
-        x1: editor_x1,
-        y0: band_y0,
-        y1: band_y1,
-    };
-    let sample = SampleRect {
-        x0: preview_x0,
-        x1: preview_x1,
-        y0: band_y0,
-        y1: band_y1,
+    let bands = ThemeBands::derive();
+    let fraction = |count: usize, rect: SampleRect, what: &str| {
+        band_fraction(count, rect.pixels(), &format!("{label}: {what}"))
     };
 
-    // Non-vacuity: a collapsed or off-edge band would panic in the sampler or report clean percentages
-    // over nothing.
-    for (what, rect) in [("control", control), ("sample", sample)] {
-        assert!(
-            rect.x0 < rect.x1
-                && rect.y0 < rect.y1
-                && rect.x1 <= capture.width
-                && rect.y1 <= capture.height,
-            "{smoke}: {label}'s {what} band {rect:?} is degenerate or falls outside the \
-             {}x{} capture. The bands are derived from CAGE_OUTPUT_*_EXPECTED, \
-             OVERLAY_ORIGIN_*_EXPECTED, BAND_X_INSET_PX and BAND_BOTTOM_CLEARANCE_PX, so this \
-             means two of those have crossed — most likely the overlay origin moved right or down \
-             past the inset. Re-measure the overlay origin; do NOT shrink the insets, which are \
-             what keep the bands clear of the `gtk::Paned` handle and the command-line strip.",
-            capture.width,
-            capture.height
-        );
-    }
-
-    // Assertion 4 (control, self-checking): the editor's background must differ from the theme colour
-    // that assertion 5 reads as the document's.
-    let control_hits = capture.count_exactly(control, launch.own);
-    let control_fraction = band_fraction(
-        control_hits,
-        control.pixels(),
-        "the control band's theme-colour fraction",
-    );
-    eprintln!(
-        "{smoke} readings: {label}: control {control_hits} of {} pixels, fraction \
-         {control_fraction:.4}",
-        control.pixels()
-    );
+    // --- Assertion 4 (control): the editor shows the Normal assertion 5 wants
+    let control_fraction = fraction(reading.control_own, bands.control, "the editor's Normal");
     assert!(
-        control_fraction < CONTROL_MAX_THEME_FRACTION,
-        "{smoke}: {label}: {control_fraction:.4} of the CONTROL band {control:?} — inside the \
-         LEFT, editor pane — is exactly {} = {:?}, which is at or above the \
-         {CONTROL_MAX_THEME_FRACTION} ceiling. Two readings are possible and they are told apart \
-         by the size of the number. A fraction near 1.0 means the two panes are the wrong way \
-         round: the preview landed LEFT, so this band is inside the web view and the smoke's whole \
-         geometry is inverted — check core's `apply_split`'s \
-         child order and `PaneTree::pane_rects`. A fraction just above the ceiling means the \
-         captive Neovim's own background has COLLIDED with the preview theme's, at which point \
-         assertion 5 below can no longer tell the editor's background from the document's. The response to \
-         either is to RE-DERIVE the two theme colours against a real render and to re-measure the \
-         editor background beside them. Do NOT raise this ceiling: it is not a tolerance, it is \
-         the statement that makes assertion 5 mean anything.",
+        control_fraction >= CONTROL_MIN_NORMAL_FRACTION,
+        "{smoke}: {label}: {control_fraction:.4} of the EDITOR band {:?} — inside the LEFT pane — \
+         is {} = {:?}, below the {CONTROL_MIN_NORMAL_FRACTION} floor. That colour is the `Normal` \
+         background the captive Neovim reports at this appearance, which assertion 5 wants the \
+         page to show, so it must be what the editor fills its grid with. Near zero with the \
+         sample band holding the same colour means the panes are the wrong way round — check \
+         core's `apply_split`'s child order and `PaneTree::pane_rects`. Near zero everywhere means \
+         the captive Neovim's `Normal` is another colour: re-measure PREVIEW_DARK_BG and \
+         PREVIEW_LIGHT_BG with `tools/nvim-probe.sh`. Well above zero but under the floor: \
+         the source's wrapped text covers more of the band, so shorten \
+         `PREVIEW_THEME_SOURCE_BODY` rather than lowering the floor. Captures are retained.",
+        bands.control,
         launch.own_name,
         launch.own
     );
 
-    // --- Assertion 5: the CONFIGURED appearance reached the DOM
-    let own_hits = capture.count_exactly(sample, launch.own);
-    let other_hits = capture.count_exactly(sample, launch.other);
-    let own_fraction = band_fraction(
-        own_hits,
-        sample.pixels(),
-        "the sample band's own-theme fraction",
-    );
-    let other_fraction = band_fraction(
-        other_hits,
-        sample.pixels(),
-        "the sample band's other-theme fraction",
-    );
-    eprintln!(
-        "{smoke} readings: {label}: sample of {} pixels, own {own_hits} ({own_fraction:.4}), \
-         other {other_hits} ({other_fraction:.4})",
-        sample.pixels()
-    );
+    // --- Assertion 5: the page's background is Normal's, not its palette's
+    let own_fraction = fraction(reading.sample_own, bands.sample, "the page's Normal");
+    let other_fraction = fraction(reading.sample_other, bands.sample, "the other Normal");
+    let theme_fraction = fraction(reading.sample_theme, bands.sample, "the palette's own");
     assert!(
-        own_fraction >= SAMPLE_MIN_THEME_FRACTION && other_fraction <= SAMPLE_MAX_OTHER_FRACTION,
-        "{smoke}: {label}: the SAMPLE band {sample:?} — inside the RIGHT, preview pane — is \
-         {own_fraction:.4} its own theme colour {} = {:?} (needs >= {SAMPLE_MIN_THEME_FRACTION}) \
-         and {other_fraction:.4} the other appearance's {} = {:?} (needs <= \
-         {SAMPLE_MAX_OTHER_FRACTION}). The likely causes, in order. (a) The OTHER colour is \
-         dominant: the configured appearance never reached WebKit, and the chain to check is \
-         `appearance::apply_at_launch` calling `StyleManager::set_color_scheme`, libadwaita \
-         propagating that to GtkSettings' `gtk-application-prefer-dark-theme` — which upstream \
-         does only while the running GTK is OLDER than 4.23.1 — and WebKitGTK reading that \
-         property for `prefers-color-scheme`. A GTK bump past 4.23.1 removes that propagation \
-         SILENTLY, and this assertion is the only thing in the repository that would notice. (b) \
-         NEITHER colour is dominant: the web view is showing something that is not the rendered \
-         document — `about:blank` (white), or an empty page because core pushed no body. (c) Both fractions are small but the band is not uniform: the fixture \
-         grew tall enough to reach the lower half of the pane, which is a fixture bug — shorten \
-         `PREVIEW_THEME_SOURCE_BODY` rather than lowering the threshold. Captures are retained; \
+        own_fraction >= SAMPLE_MIN_THEME_FRACTION
+            && other_fraction <= SAMPLE_MAX_OTHER_FRACTION
+            && theme_fraction <= SAMPLE_MAX_OTHER_FRACTION,
+        "{smoke}: {label}: the SAMPLE band {:?} — inside the RIGHT, preview pane — is \
+         {own_fraction:.4} this appearance's Normal {} = {:?} (needs >= \
+         {SAMPLE_MIN_THEME_FRACTION}), {other_fraction:.4} the other appearance's {} = {:?} and \
+         {theme_fraction:.4} this palette's own background {} = {:?} (each needs <= \
+         {SAMPLE_MAX_OTHER_FRACTION}). The palette's own colour dominant: the page's root carries \
+         no `--wolf-normal-bg`, or the theme's body does not read it. The other appearance's \
+         Normal dominant: the editor's appearance and the page's disagree. None of the three \
+         dominant: the band holds something that is not a page or a pane background, such as \
+         WebKit's white, or the fixture grew into the band — shorten \
+         `PREVIEW_THEME_SOURCE_BODY` rather than lowering a threshold. Captures are retained; \
          read the band's actual colours out of them before changing any number here.",
+        bands.sample,
         launch.own_name,
         launch.own,
         launch.other_name,
-        launch.other
+        launch.other,
+        launch.theme_name,
+        launch.theme
+    );
+
+    // --- Assertion 5c: the document rendered over Normal's background
+    assert!(
+        reading.ink >= THEME_MIN_INK_PX,
+        "{smoke}: {label}: the ink band {:?}, the preview columns above the sample band, carries \
+         {} pixels that are not this appearance's Normal {} = {:?}, below the \
+         {THEME_MIN_INK_PX} floor. Assertion 5 passed, so the pane shows Normal's background; \
+         this says nothing is drawn on it. An empty page, an editor grid over the preview \
+         scratch and a view that never painted all read so. Captures are retained.",
+        bands.ink,
+        reading.ink,
+        launch.own_name,
+        launch.own
+    );
+
+    // --- Assertion 6: the open page follows a live change of Normal
+    let live_sample = fraction(reading.live_sample, bands.sample, "the live page");
+    let live_control = fraction(reading.live_control, bands.control, "the live editor");
+    assert!(
+        live_sample >= SAMPLE_MIN_THEME_FRACTION && live_control >= CONTROL_MIN_NORMAL_FRACTION,
+        "{smoke}: {label}: after `:hi Normal guibg=` set LIVE_NORMAL_BG = {LIVE_NORMAL_BG:?} with \
+         the preview open, the live capture's preview band is {live_sample:.4} of it (needs >= \
+         {SAMPLE_MIN_THEME_FRACTION}) and its editor band {live_control:.4} (needs >= \
+         {CONTROL_MIN_NORMAL_FRACTION}). The editor band low too: the change never reached the \
+         grid, so the keys or the `:hi` were lost and nothing here is about the preview. The \
+         preview band alone low: the open page kept its old background, so the new root style \
+         was not sent to it when Normal changed. Captures are retained."
     );
 }
 
@@ -3078,16 +3250,6 @@ const NEWVIEW_SAMPLE_PNG_NAME: &str = "wolf_gnome_newview_sample.png";
 
 /// Name suffix of this smoke's config directory sibling.
 const NEWVIEW_SUFFIX: &str = "-newview";
-
-/// How many pixels of exactly [`PREVIEW_DARK_BG`] a row or a column of the pane area
-/// must carry before [`colour_extent`] counts it as part of the preview.
-///
-/// An acceptance criterion rather than a measurement. Nothing but a rendered preview
-/// paints that exact colour — the control capture asserts its extent lies in the
-/// preview's half — so a coincidence would have to line up this many pixels in one
-/// line; and a preview pane after the split, in a half of the 1029-pixel pane area cut
-/// in two either way, is still well over this wide and tall.
-const NEWVIEW_EXTENT_MIN_RUN_PX: usize = 96;
 
 /// The bus daemon's own name, which `ListActivatableNames` may report on a bus with no
 /// service directory. Re-typed, as every bus name in this binary is.
@@ -3295,22 +3457,20 @@ pub(crate) fn colour_extent(
 /// The claim is made on pixels, with a control taken in the same launch, and with the
 /// bus premise asserted rather than assumed.
 ///
-/// ## The pair, and the extent
+/// ## The pair, and the halves
 ///
 /// The control capture is taken with the preview live in the view it opened with; the
-/// sample after Edit in Another Pane has split the preview's pane. The split moves the
-/// preview, so neither capture is read at a fixed rectangle: in each, the preview is
-/// the [`colour_extent`] of [`PREVIEW_DARK_BG`] over the pane area above the cmdline
-/// strip, at [`NEWVIEW_EXTENT_MIN_RUN_PX`]. Inside it both captures must clear the
-/// same two floors, [`PICKOVER_CONTROL_MIN_DARK_FRACTION`] of that background and
-/// [`PICKOVER_CONTROL_MIN_INK_PX`] of [`PICKOVER_HEADING_INK`], the `h1`'s pure white.
+/// sample after Edit in Another Pane has split the preview's pane, which keeps the preview in
+/// the right window. In each, the pane area below the strips and above the cmdline strip is cut
+/// at its midpoint, and each half's pixels of [`PICKOVER_HEADING_INK`], the `h1`'s pure white,
+/// are counted. The right half must clear [`PICKOVER_CONTROL_MIN_INK_PX`], a floor reused from
+/// the picker smoke rather than re-measured.
 ///
-/// **Ink is the sole discriminator.** The 0×0-viewport view draws no document but does
-/// show its `PREVIEW_DARK_BG` across the whole pane, so it has an extent and passes the
-/// dark fraction — measured above 0.99 — and reads no white pixels. The extent only
-/// locates the preview and the dark fraction only says the extent is the preview; zero
-/// ink is the defect, or an empty document, which the control rules out for the same
-/// source. The floors are reused from the picker smoke rather than re-measured.
+/// **Ink is the sole discriminator.** The page's background is the editor's own `Normal`, and
+/// so is the view's background before the page paints, so no colour but the document's ink
+/// tells a rendered preview from a blank one. The 0×0-viewport view draws no document and reads
+/// no white pixels; zero ink is the defect, or an empty document, which the control rules out
+/// for the same source.
 ///
 /// A green sample does not prove the pin by itself: a dpi from anywhere else renders
 /// the view just as well. Assertion 9 is what ties the green to the pin — the cage log
@@ -3327,8 +3487,8 @@ pub(crate) fn colour_extent(
 /// | 4 | readback before is the preview scratch plus the other file | precondition — a preview exists in one of exactly two panes before the split |
 /// | 5 | readback alone is the preview scratch only | precondition — the other file's pane is closed, so the preview is a lone pane and the Edit leg must split it |
 /// | 6 | readback after is the preview scratch and the source | precondition — Edit in Another Pane split the preview's pane and kept the preview |
-/// | 7 | in the CONTROL, the extent lies in the right half and clears both floors | **paired control** — the view the preview opened with rendered the document, so a red sample is about the view created by the split and not the cold open |
-/// | 8 | in the SAMPLE, an extent exists and clears both floors | **discriminator** — the view created by the split renders its document |
+/// | 7 | in the CONTROL, the right half clears the ink floor and the left half holds no ink | **paired control** — the view the preview opened with rendered the document in the right pane, so a red sample is about the view created by the split and not the cold open |
+/// | 8 | in the SAMPLE, the right half clears the ink floor | **discriminator** — the view created by the split renders its document |
 /// | 9 | the cage log carries [`DPI_PIN_STDERR_PREFIX`] | **non-vacuity** — the pin ran, so a green assertion 8 is the pin's evidence and not a dpi from elsewhere |
 ///
 /// Without that pin, row 8 is red on every host, which is a finding rather than a flake.
@@ -3339,7 +3499,7 @@ pub(crate) fn colour_extent(
 ///
 /// A fresh temp working directory; [`require_smoke_env`]'s cage slot and runtime
 /// directory for the whole body; one `sh -c` string through [`cage_command`]; a config
-/// directory of its own pinning the dark appearance the two colours are measured at; and
+/// directory of its own pinning the dark appearance the heading's colour is measured at; and
 /// distinct exit codes for each readback and for the bus probe. It asserts no OCR term,
 /// so it contributes no `ASSERTED_OCR_TERMS` row and its names no
 /// `RELAUNCH_FIXTURE_NAMES` row; it reuses the picker smoke's two fixtures.
@@ -3367,7 +3527,7 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
         ],
     );
 
-    // Forced dark, for the picker smoke's reason: both colours read below are dark-palette values.
+    // Forced dark, for the picker smoke's reason: the heading's colour is a dark-palette value.
     let config = smoke_config_dir_at(
         &cwd,
         NEWVIEW_SUFFIX,
@@ -3526,73 +3686,68 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
          {want_after:?} (both sorted): {after_verdict}."
     );
 
-    // Assertions 7 and 8 find the preview in each capture the same way: the extent of its own
-    // background over the pane area, above the cmdline strip.
+    // Assertions 7 and 8 count the heading's ink in each half of the pane area, below the strips
+    // and above the cmdline strip.
     let (area_x, area_y, area_w, _) = preview_theme_pane_area();
     let (_, band_y1) = preview_theme_band_rows();
-    let pane_area = SampleRect {
+    let strip_h = smoke_strip_layout(&cell_metrics_for_smoke()).height;
+    let pane_mid_x = pixel_index(area_x + area_w / 2.0, "the pane area's horizontal midpoint");
+    let below_strip = pixel_index(area_y + strip_h, "the first row below the strips");
+    let left_half = SampleRect {
         x0: pixel_index(area_x, "the pane area's left edge"),
-        x1: control.width,
-        y0: pixel_index(area_y, "the pane area's top edge"),
+        x1: pane_mid_x,
+        y0: below_strip,
         y1: band_y1,
     };
-    let pane_mid_x = pixel_index(area_x + area_w / 2.0, "the pane area's horizontal midpoint");
-    let read = |capture: &Capture, what: &str| -> Option<(SampleRect, f64, usize)> {
-        let extent = colour_extent(
-            capture,
-            pane_area,
-            PREVIEW_DARK_BG,
-            NEWVIEW_EXTENT_MIN_RUN_PX,
-        )?;
-        let dark = capture.count_exactly(extent, PREVIEW_DARK_BG);
-        let ink = capture.count_exactly(extent, PICKOVER_HEADING_INK);
-        Some((extent, band_fraction(dark, extent.pixels(), what), ink))
+    let right_half = SampleRect {
+        x0: pane_mid_x,
+        x1: control.width,
+        ..left_half
+    };
+    let ink = |capture: &Capture| {
+        (
+            capture.count_exactly(left_half, PICKOVER_HEADING_INK),
+            capture.count_exactly(right_half, PICKOVER_HEADING_INK),
+        )
     };
 
     // --- Assertion 7 (paired control): the opening view rendered the document --
-    let control_reading = read(&control, "the control's dark fraction");
-    eprintln!("{SMOKE} readings: control (extent, dark fraction, ink) {control_reading:?}");
+    let (control_left, control_right) = ink(&control);
+    eprintln!(
+        "{SMOKE} readings: control ink, left half {left_half:?} {control_left}, right half \
+         {right_half:?} {control_right}"
+    );
     assert!(
-        control_reading.is_some_and(|(extent, dark, ink)| {
-            extent.x0 >= pane_mid_x
-                && dark >= PICKOVER_CONTROL_MIN_DARK_FRACTION
-                && ink >= PICKOVER_CONTROL_MIN_INK_PX
-        }),
-        "{SMOKE}: in {CONTROL_LABEL}, the extent of PREVIEW_DARK_BG = {PREVIEW_DARK_BG:?} over \
-         the pane area {pane_area:?}, its dark fraction and its PICKOVER_HEADING_INK count read \
-         {control_reading:?}. It must lie right of the pane midpoint ({pane_mid_x}), be at least \
-         {PICKOVER_CONTROL_MIN_DARK_FRACTION} background and carry at least \
-         {PICKOVER_CONTROL_MIN_INK_PX} white pixels. This is the CONTROL, taken in the view the \
-         preview opened with, before any split, so the sample below would prove nothing whatever \
-         it read. None: no preview background anywhere, so the cold open drew nothing. An extent \
-         reaching LEFT of the midpoint: something besides the preview paints that exact colour, \
-         and the extent cannot be trusted to be the preview. Ink of ZERO: an empty document. \
-         Capture kept at {}.",
+        control_right >= PICKOVER_CONTROL_MIN_INK_PX && control_left == 0,
+        "{SMOKE}: in {CONTROL_LABEL}, the right half of the pane area {right_half:?} carries \
+         {control_right} pixels of PICKOVER_HEADING_INK = {PICKOVER_HEADING_INK:?} (needs at \
+         least {PICKOVER_CONTROL_MIN_INK_PX}) and the left half {left_half:?} {control_left} \
+         (needs none). This is the CONTROL, taken in the view the preview opened with, before any \
+         split, so the sample below would prove nothing whatever it read. Little ink on the right \
+         and none on the left: the cold open drew no document. Ink on the left: the preview \
+         landed in the left pane, or something besides the preview paints that exact colour, and \
+         the halves cannot be trusted to tell the preview apart. Capture kept at {}.",
         control_png.display()
     );
 
     // --- Assertion 8: the view created by the split renders it --
-    let sample_reading = read(&sample, "the sample's dark fraction");
-    eprintln!("{SMOKE} readings: sample (extent, dark fraction, ink) {sample_reading:?}");
+    let (sample_left, sample_right) = ink(&sample);
+    eprintln!("{SMOKE} readings: sample ink, left half {sample_left}, right half {sample_right}");
     assert!(
-        sample_reading.is_some_and(|(_, dark, ink)| {
-            dark >= PICKOVER_CONTROL_MIN_DARK_FRACTION && ink >= PICKOVER_CONTROL_MIN_INK_PX
-        }),
-        "{SMOKE}: in {SAMPLE_LABEL}, the extent of PREVIEW_DARK_BG, its dark fraction and its \
-         PICKOVER_HEADING_INK count read {sample_reading:?}, against the control's \
-         {control_reading:?}; the floors are {PICKOVER_CONTROL_MIN_DARK_FRACTION} and \
-         {PICKOVER_CONTROL_MIN_INK_PX}. The control passed, so the document rendered before the \
-         split and this is the view the split created.\n\
-         Read the shape of the failure. An extent with a passing dark fraction and ZERO ink is \
-         the named cause — measured exactly so with the pin removed (dark above 0.99, no ink): GTK's \
-         `gtk-xft-dpi` is unset, which it is wherever no portal answers, and WebKitGTK laid the \
-         new view's page out at a 0×0 viewport because its host was not yet allocated when it \
-         first rendered, so the view's background shows and no document does. Check that the \
-         app's `gtk-xft-dpi` pin in crates/wolf-gnome/src/app.rs still runs before any preview \
-         view exists; an empty document reads the same, but the control drew this source. None \
-         means no preview background anywhere (the view drew white, or the editor's background \
-         shows through). A low dark fraction with ink present is an extent spanning more than \
-         the preview. Captures kept at {} and {}.",
+        sample_right >= PICKOVER_CONTROL_MIN_INK_PX,
+        "{SMOKE}: in {SAMPLE_LABEL}, the right half of the pane area {right_half:?} carries \
+         {sample_right} pixels of PICKOVER_HEADING_INK (needs at least \
+         {PICKOVER_CONTROL_MIN_INK_PX}), against the control's {control_right}; the left half, \
+         now the source's editor, carries {sample_left}. The control passed, so the document \
+         rendered before the split and this is the view the split created.\n\
+         Zero ink is the named reading — measured so with the pin removed: GTK's `gtk-xft-dpi` is \
+         unset, which it is wherever no portal answers, and WebKitGTK laid the new view's page \
+         out at a 0×0 viewport because its host was not yet allocated when it first rendered, so \
+         the view's background shows and no document does. Check that the app's `gtk-xft-dpi` \
+         pin in crates/wolf-gnome/src/app.rs still runs before any preview view exists; an empty \
+         document reads the same, but the control drew this source. Ink in the LEFT half instead \
+         means the split put the preview on the left, which assertion 6 cannot see. Captures \
+         kept at {} and {}.",
         control_png.display(),
         sample_png.display()
     );

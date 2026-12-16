@@ -38,6 +38,7 @@ use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 use wolf_core::markdown::{preview_page, PreviewTheme};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
+use wolf_core::Rgb;
 
 use crate::editor_inset::EDITOR_PADDING_PX;
 use crate::frame_metrics;
@@ -658,7 +659,7 @@ impl PaneInner {
 
     /// Frames pane `pane_id`'s web view to the whole pane below its statusbar strip, by
     /// margins on the overlay child, and sends its page the root style that caps the
-    /// content when that style changed.
+    /// content and carries `Normal`'s background when that style changed.
     ///
     /// The view spans the gutters and side margins so the page's scrollbar sits at the
     /// pane's edge and the margins scroll and click as the page. The cap is the page's,
@@ -667,7 +668,16 @@ impl PaneInner {
     /// from the pane's own cached `full_width`, which for a preview pane is
     /// [`wolf_core::PreviewInfo::source_full_width`]: the SOURCE buffer's flag, never the preview
     /// window's, whose entry describes a scratch buffer nobody reads.
+    ///
+    /// The background is the one the grid fills with, `resolve(0)`'s, and the view takes it as
+    /// its own too: WebKitGTK paints that before the page first renders and wherever the page
+    /// does not. Before Neovim reports one, the page keeps its theme's and the view WebKitGTK's.
     pub(super) fn apply_preview_frame(&self, pane_id: PaneId) {
+        let normal = self
+            .core
+            .borrow()
+            .as_ref()
+            .and_then(|core| core.read_snapshot().highlights.resolve(0).bg);
         let panes = self.panes.borrow();
         let Some(p) = panes.get(&pane_id) else {
             return;
@@ -680,12 +690,16 @@ impl PaneInner {
         view.set_margin_top(px(self.statusbar.height));
         view.set_margin_end(0);
         view.set_margin_bottom(0);
-        let style = preview_width::root_style(self.pane_cap(p.full_width.get()), EDITOR_PADDING_PX);
-        if *p.root_style.borrow() == style {
+        let style =
+            preview_width::root_style(self.pane_cap(p.full_width.get()), EDITOR_PADDING_PX, normal);
+        let Some(script) = preview_width::style_update(&p.root_style.borrow(), &style) else {
             return;
-        }
-        let script = preview_width::apply_root_style_js(&style);
+        };
         *p.root_style.borrow_mut() = style;
+        if let Some(Rgb { r, g, b }) = normal {
+            let channel = |c: u8| f32::from(c) / 255.0;
+            view.set_background_color(&gdk::RGBA::new(channel(r), channel(g), channel(b), 1.0));
+        }
         view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
             if let Err(err) = result {
                 stderr_line!("wolf-gnome: preview root style failed: {err}");

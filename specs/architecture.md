@@ -285,7 +285,9 @@ The title text takes no colour from the colorscheme. It is drawn in the toolkit'
 
 **OS appearance to Neovim.** The user-level `appearance` config key (`auto`, `dark`, `light`; default `auto`) is read in core's GUI-free config module. Both front-ends resolve it at launch and push the result as `:set background=dark|light`, which re-sources the colorscheme, so the existing theme notification repaints the grid and the chrome with no new surface. In `auto` a front-end also observes live OS appearance changes and re-pushes; `dark` and `light` force the value and also set the app's own chrome so it matches. The config value is read at startup, so only `auto`'s response is live.
 
-A preview document follows the same resolved appearance through its `prefers-color-scheme` block, and not the live Neovim colorscheme.
+A preview page's background is `Normal`'s, the one the grid fills with. Each front-end puts it on the page's root element as the `--wolf-normal-bg` custom property, in the root style it already sends for the [content width](#output-preview-core--front-end), and gives its web view the same background before and around the page. The theme's body reads that property, and its own palette's background only before Neovim reports `Normal`'s, so a live `:colorscheme` or `:set background` restyles an open page without reloading it.
+
+Every other colour of a preview document follows the same resolved appearance through the theme's `prefers-color-scheme` block, and not the live Neovim colorscheme.
 
 ## Build
 

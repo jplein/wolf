@@ -1,8 +1,8 @@
-//! The inline style on a preview page's root element that caps and centres its content, and the
-//! script that sets it live. Core's `wolf_core::markdown::preview_page` puts it on a full load's
-//! `<html>` tag.
+//! The inline style on a preview page's root element that caps and centres its content and
+//! carries `Normal`'s background, and the script that sets it live. Core's
+//! `wolf_core::markdown::preview_page` puts it on a full load's `<html>` tag.
 //!
-//! Its pure seams are `root_style` and `apply_root_style_js`.
+//! Its pure seams are `root_style`, `style_update` and `apply_root_style_js`.
 //!
 //! GTK-free, so the whole rulebook runs in the fast unit suite. The widget work lives in
 //! [`crate::pane_view`], whose web view spans its pane below the statusbar strip: the page's
@@ -15,11 +15,20 @@
 //! body's box: its zero padding is what the first-block margin rules and the baseline grid rest
 //! on. A style on `<body>` would override both.
 //!
+//! ## The background is a custom property
+//!
+//! The style carries `Normal`'s background as `--wolf-normal-bg`, never as the root's own
+//! `background`: the theme's body background paints the whole canvas, the root's padding
+//! included, so a root colour would show only where the body's does not reach. The theme reads
+//! the property before its palette's colour (`specs/architecture.md#theming`).
+//!
 //! ## The content can sit up to a pixel right of an editor's grid
 //!
 //! [`crate::editor_inset::grid_rect`] floors its centring offset, and the page centres at the
 //! exact, possibly fractional, offset. So a capped page's content starts up to 1 px right of the
 //! column a capped editor of the same pane would start at.
+
+use wolf_core::Rgb;
 
 use crate::editor_inset::ColumnCap;
 
@@ -31,8 +40,11 @@ use crate::editor_inset::ColumnCap;
 /// `n > 0` and a finite positive cell width), it adds a `max-width` of the capped columns plus both
 /// side paddings, centred by auto side margins. The content box then lands where the pane's
 /// capped grid rect does, give or take the floor the module doc describes.
+///
+/// With a `background`, `Normal`'s as the grid fills with it, it ends with that colour as
+/// `--wolf-normal-bg`, written `#rrggbb` in lowercase; with none the page keeps its theme's.
 #[must_use]
-pub fn root_style(cap: ColumnCap, padding: f64) -> String {
+pub fn root_style(cap: ColumnCap, padding: f64, background: Option<Rgb>) -> String {
     let mut style = format!("box-sizing:border-box;padding:{padding}px");
     if let Some(max_cols) = cap.max_cols {
         if max_cols > 0 && cap.cell_w.is_finite() && cap.cell_w > 0.0 {
@@ -42,7 +54,17 @@ pub fn root_style(cap: ColumnCap, padding: f64) -> String {
             ));
         }
     }
+    if let Some(Rgb { r, g, b }) = background {
+        style.push_str(&format!(";--wolf-normal-bg:#{r:02x}{g:02x}{b:02x}"));
+    }
     style
+}
+
+/// The script that brings a page whose root carries `applied` to `wanted`, or `None` when the
+/// two are equal, so a wake that moves neither the cap nor `Normal`'s background sends nothing.
+#[must_use]
+pub fn style_update(applied: &str, wanted: &str) -> Option<String> {
+    (applied != wanted).then(|| apply_root_style_js(wanted))
 }
 
 /// A script that sets the page's root element's `style` attribute to exactly `root_style`, the

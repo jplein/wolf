@@ -1,6 +1,7 @@
 //! Tests for `wolf_gnome::preview_width`: the inline style on a preview page's root element
-//! that caps and centres its content, and the script that sets it live. Core composes the page
-//! that carries the style in its `<html>` tag, which wolf-core's `preview_page.rs` tests.
+//! that caps and centres its content and carries `Normal`'s background, and the script that sets
+//! it live. Core composes the page that carries the style in its `<html>` tag, which wolf-core's
+//! `preview_page.rs` tests.
 //!
 //! Pure: no display, no Neovim and no compositor. The content box is laid out from the style by
 //! [`content_box`], a model of CSS block layout for the root element of a `border-box` page in a
@@ -15,11 +16,15 @@
 //! | G1 | [`capped_content_box_is_the_editors_capped_grid_rect`] | layout |
 //! | G2 | [`full_width_style_pads_and_caps_nothing`] | layout |
 //! | G12 | [`apply_root_style_js_sets_the_roots_style_to_exactly_the_style`] | script |
+//! | G13 | [`root_style_carries_normals_background`] | background |
+//! | G14 | [`root_style_without_normal_carries_no_background`] | background |
+//! | G15 | [`a_colorscheme_change_sends_the_new_background_once`] | update |
 
 use std::collections::HashMap;
 
+use wolf_core::Rgb;
 use wolf_gnome::editor_inset::{column_cap, grid_rect, GridRect, EDITOR_PADDING_PX, MAX_GRID_COLS};
-use wolf_gnome::preview_width::{apply_root_style_js, root_style};
+use wolf_gnome::preview_width::{apply_root_style_js, root_style, style_update};
 
 /// A cell width that is no whole number of pixels, and whose cap leaves an odd margin to centre,
 /// so the floor in `grid_rect` matters.
@@ -36,6 +41,20 @@ const WIDE_W: f64 = 1000.0;
 
 /// A pane narrower than the capped content.
 const NARROW_W: f64 = 600.0;
+
+/// The custom property the preview theme's body reads its background from, re-typed rather than
+/// taken from the module under test.
+const NORMAL_BG_PROPERTY: &str = "--wolf-normal-bg";
+
+/// A `Normal` background whose every channel takes a leading zero in hex.
+const PADDED_NORMAL: Rgb = Rgb {
+    r: 0x0a,
+    g: 0x0b,
+    b: 0x0c,
+};
+
+/// [`PADDED_NORMAL`] as the style writes it.
+const PADDED_NORMAL_HEX: &str = "#0a0b0c";
 
 /// The style's declarations, by name. Panics on a malformed one.
 fn declarations(style: &str) -> HashMap<String, String> {
@@ -150,7 +169,7 @@ fn capped_content_box_is_the_editors_capped_grid_rect() {
         ((WIDE_W - 2.0 * EDITOR_PADDING_PX - capped) / 2.0).fract() != 0.0,
         "premise: the wide pane's centring offset is fractional, so the floor is exercised"
     );
-    let style = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX);
+    let style = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX, None);
     for (name, pane_w) in [("a wide pane", WIDE_W), ("a narrow pane", NARROW_W)] {
         let css = content_box(&style, pane_w, STRIP_H, PANE_H - STRIP_H);
         let grid = grid_rect(
@@ -167,7 +186,7 @@ fn capped_content_box_is_the_editors_capped_grid_rect() {
 /// G2.
 #[test]
 fn full_width_style_pads_and_caps_nothing() {
-    let style = root_style(column_cap(true, CELL_W), EDITOR_PADDING_PX);
+    let style = root_style(column_cap(true, CELL_W), EDITOR_PADDING_PX, None);
     let decls = declarations(&style);
     assert!(
         !decls.contains_key("max-width") && !decls.contains_key("width"),
@@ -212,7 +231,7 @@ fn root_style_argument(js: &str) -> String {
 /// G12, the live script.
 #[test]
 fn apply_root_style_js_sets_the_roots_style_to_exactly_the_style() {
-    let real = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX);
+    let real = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX, None);
     for style in [real.as_str(), "a\"b\\c</script>\n"] {
         let js = apply_root_style_js(style);
         assert!(
@@ -227,4 +246,85 @@ fn apply_root_style_js_sets_the_roots_style_to_exactly_the_style() {
              interpolation or a different value"
         );
     }
+}
+
+/// G13, for a capped and a full-width source.
+#[test]
+fn root_style_carries_normals_background() {
+    for full_width in [false, true] {
+        let cap = column_cap(full_width, CELL_W);
+        let style = root_style(cap, EDITOR_PADDING_PX, Some(PADDED_NORMAL));
+        let mut with = declarations(&style);
+        assert_eq!(
+            with.remove(NORMAL_BG_PROPERTY).as_deref(),
+            Some(PADDED_NORMAL_HEX),
+            "full width {full_width}: {style:?} must carry Normal's background as \
+             {NORMAL_BG_PROPERTY}:{PADDED_NORMAL_HEX}, lowercase with every leading zero, which \
+             the theme's body reads. None means the page keeps the theme's own colour beside the \
+             editor's; a shorter value means a channel lost its leading zero"
+        );
+        assert_eq!(
+            with,
+            declarations(&root_style(cap, EDITOR_PADDING_PX, None)),
+            "full width {full_width}: {style:?}: the background must move no other declaration, \
+             or a colorscheme change shifts the page's content"
+        );
+    }
+}
+
+/// G14: before Neovim reports a `Normal` background.
+#[test]
+fn root_style_without_normal_carries_no_background() {
+    for full_width in [false, true] {
+        let style = root_style(column_cap(full_width, CELL_W), EDITOR_PADDING_PX, None);
+        assert!(
+            !declarations(&style).contains_key(NORMAL_BG_PROPERTY),
+            "full width {full_width}: with no Normal background {style:?} must carry no \
+             {NORMAL_BG_PROPERTY}, or it paints a colour Neovim never reported over the theme's"
+        );
+    }
+}
+
+/// G15: the update a colorscheme change produces, and none for a wake that changes nothing.
+#[test]
+fn a_colorscheme_change_sends_the_new_background_once() {
+    let cap = column_cap(false, CELL_W);
+    let dark = root_style(
+        cap,
+        EDITOR_PADDING_PX,
+        Some(Rgb {
+            r: 0x14,
+            g: 0x16,
+            b: 0x1b,
+        }),
+    );
+    let light = root_style(
+        cap,
+        EDITOR_PADDING_PX,
+        Some(Rgb {
+            r: 0xf6,
+            g: 0xf6,
+            b: 0xf6,
+        }),
+    );
+    let script = style_update(&dark, &light).unwrap_or_else(|| {
+        panic!(
+            "a change of Normal's background from {dark:?} to {light:?} must send the new style, \
+             or an open preview keeps the old background until its next full load"
+        )
+    });
+    assert_eq!(
+        root_style_argument(&script),
+        light,
+        "the update {script:?} must set the root's style to exactly the new one"
+    );
+    assert_eq!(
+        style_update(&light, &light),
+        None,
+        "a wake that moves neither the cap nor the background must send nothing"
+    );
+    assert!(
+        style_update("", &light).is_some(),
+        "a view that has been sent no style must be sent the first one"
+    );
 }

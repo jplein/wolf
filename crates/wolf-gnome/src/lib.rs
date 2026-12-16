@@ -57,7 +57,8 @@
 //! - [`mod@clipboard_ui`]: the Copy and Paste guards and what crosses each way.
 //! - [`mod@preview_link`]: the toast and the scroll script of a link clicked inside the preview.
 //! - [`mod@preview_ui`]: the Markdown preview's guards, reloads and statusbar lines.
-//! - [`mod@preview_width`]: the root style that caps and centres a preview page's content.
+//! - [`mod@preview_width`]: the root style that caps and centres a preview page's content and
+//!   carries `Normal`'s background.
 //! - [`mod@tabs_ui`]: the native tabs of one window, each with a captive Neovim of its own.
 //! - [`mod@session_ui`]: whether tabs attach to session servers, how a tab's core starts, what
 //!   a wake of an attached tab does, End Session's prompt and the session picker's rows.

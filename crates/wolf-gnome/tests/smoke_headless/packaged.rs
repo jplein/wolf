@@ -14,9 +14,9 @@
 use super::editor::{OCR_WORD, SCENARIO};
 use super::lighthouse::{Background, Lighthouse};
 use super::preview::{
-    preview_theme_band_rows, preview_theme_pane_area, preview_theme_preview_columns,
-    PREVIEW_DARK_BG, PREVIEW_OTHER_PANE_QUERY, PREVIEW_READBACK_PREFIX, PREVIEW_THEME_SOURCE_BODY,
-    PREVIEW_THEME_SOURCE_FILE,
+    preview_theme_band_rows, preview_theme_ink_band, preview_theme_pane_area,
+    preview_theme_preview_columns, PREVIEW_OTHER_PANE_QUERY, PREVIEW_READBACK_PREFIX,
+    PREVIEW_THEME_SOURCE_BODY, PREVIEW_THEME_SOURCE_FILE,
 };
 use super::sessions::{marking_exit, server_state_dir, wait_for_cage, EndServersOnDrop};
 use super::terminal_terminfo::{
@@ -1257,25 +1257,25 @@ const PACKAGED_PREVIEW_PNG_NAME: &str = "wolf_gnome_packaged_preview.png";
 /// P3's window-list readback.
 const PACKAGED_PREVIEW_WINS_NAME: &str = "wolf_gnome_packaged_preview_wins.txt";
 
-/// The least of [`packaged_preview_document_band`] that must be [`PREVIEW_DARK_BG`].
+/// The least of [`packaged_preview_document_band`] that must be
+/// [`packaged_lighthouse_normal_bg`], the editor's `Normal`, which the page's background takes.
 ///
-/// MEASURED on the packaged launch: all of that rectangle. What the floor rules out
-/// is a web view that is ALIVE and showing something which is not the rendered
-/// document — `about:blank`, and the empty page a pane loads when core pushed no
-/// body, both paint WHITE, so either reads as approximately zero here rather
-/// than as a near miss. It does NOT rule out a pane painted with the editor's own
-/// background, because for this binary that background is the same colour; that is
-/// what [`PACKAGED_PREVIEW_MIN_DOC_INK_PX`] is for, and neither half stands alone.
+/// What the floor rules out is a web view that is ALIVE and showing a background which is
+/// not `Normal`'s: WebKit's white, or the page's palette's own colour, so either reads as
+/// approximately zero here rather than as a near miss. It does NOT rule out a pane showing
+/// `Normal`'s background and nothing on it, as an empty page, a view that never painted and
+/// an editor grid over the empty preview scratch all do; that is what
+/// [`PACKAGED_PREVIEW_MIN_DOC_INK_PX`] is for, and neither half stands alone.
 const PACKAGED_PREVIEW_MIN_DOC_BG_FRACTION: f64 = 0.90;
 
-/// The fewest non-[`PREVIEW_DARK_BG`] pixels [`packaged_preview_ink_band`] must carry.
+/// The fewest pixels that are not [`packaged_lighthouse_normal_bg`] [`preview_theme_ink_band`]
+/// must carry.
 ///
-/// The other half of "the right pane renders the document": a pane that is dark but
-/// EMPTY reads zero here. That is exactly what an editor grid over the preview scratch
-/// buffer would look like — the scratch holds no text, and under the vendored
-/// colorscheme its background is [`packaged_lighthouse_normal_bg`], the same
-/// `#1b1b1b` — so without this count the background floor above would be satisfied by
-/// a launch whose web view never rendered anything at all.
+/// The other half of "the right pane renders the document": a pane that shows `Normal`'s
+/// background and nothing on it reads zero here. That is what an empty page, a view that never
+/// painted and an editor grid over the empty preview scratch buffer all look like, so without
+/// this count the background floor above would be satisfied by a launch whose web view never
+/// rendered anything at all.
 ///
 /// ACCEPTANCE CRITERION rather than a tuned number: it must sit far above stray
 /// antialiasing at a band edge and far below what real body text draws. This smoke's own
@@ -1294,35 +1294,6 @@ fn packaged_preview_document_band() -> SampleRect {
     let (x0, x1) = preview_theme_preview_columns();
     let (y0, y1) = preview_theme_band_rows();
     SampleRect { x0, x1, y0, y1 }
-}
-
-/// The rectangle inside the preview pane where the rendered document's TEXT is: the
-/// same columns, from the pane's text-grid line down to the background band.
-///
-/// ## The premise it rests on, stated rather than assumed
-///
-/// Its first row is [`PANE_ORIGIN_Y_EXPECTED`] — the EDITOR pane's text-grid corner —
-/// used here as a lower bound on where the preview pane's own chrome ends. Both panes
-/// carry the same statusbar strip and padding above their content, so the band starts
-/// below the checkout binary's web-view top and the page's root padding under it
-/// (`EDITOR_PADDING_PX`). That clearance is what keeps the statusbar's own glyphs —
-/// which are ink, and would satisfy the ink floor by themselves — out of the rectangle.
-///
-/// The band is deliberately NOT self-located from the pixels the way the `web_top` scan of
-/// `preview_render.rs`'s smokes is. That scan finds the first row entirely the theme colour, which
-/// works only where the editor's background differs from the document's; for the
-/// PACKAGED binary they are the same `#1b1b1b`, so the scan would stop on a row of
-/// pane padding above the view and the band would slide up into the chrome. See this
-/// smoke's doc comment.
-fn packaged_preview_ink_band() -> SampleRect {
-    let (x0, x1) = preview_theme_preview_columns();
-    let (band_y0, _) = preview_theme_band_rows();
-    SampleRect {
-        x0,
-        x1,
-        y0: pixel_index(PANE_ORIGIN_Y_EXPECTED, "the preview ink band's first row"),
-        y1: band_y0,
-    }
 }
 
 /// The single-launch PACKAGED PREVIEW scenario: `PREVIEW_THEME_SCENARIO`'s
@@ -1426,23 +1397,13 @@ exit 0
 /// This smoke stays as the thing that would notice if a WebKitGTK bump reintroduced
 /// the dependency.
 ///
-/// ## The appearance discriminator is NOT available here, and that is a measurement
+/// ## The appearance is NOT this smoke's claim
 ///
-/// The sibling smoke's `assert_preview_theme_launch` rests on the editor pane's
-/// background differing from the preview theme's: assertion 4 reads the EDITOR band as
-/// a named control for assertion 5's sample.
-///
-/// For the PACKAGED binary those two colours COINCIDE BY CONSTRUCTION. The vendored
-/// colorscheme's `Normal` background is [`packaged_lighthouse_normal_bg`] and the dark
-/// preview theme's is [`PREVIEW_DARK_BG`], and both are `#1b1b1b`. MEASURED in this
-/// smoke's own capture: the editor pane's band reads over four fifths of that colour
-/// and the preview pane's all of it, so the control band cannot discriminate anything.
-///
-/// So this smoke does not reuse those assertions, and the light/dark claim is
-/// NOT made here. It belongs to
-/// `preview_document_follows_the_configured_appearance_under_cage`, which makes it
-/// against the CHECKOUT binary — whose editor background is `#14161b` — with a two
-/// launch pair that packaging does not change.
+/// The page's background is the editor's `Normal`: under the vendored colorscheme that is
+/// [`packaged_lighthouse_normal_bg`], Lighthouse's dark `#1b1b1b`, which the page takes rather
+/// than coincides with. The light/dark claim is NOT made here. It belongs to
+/// `preview_document_follows_the_configured_appearance_under_cage`, which makes it against the
+/// CHECKOUT binary with a two-launch pair that packaging does not change.
 ///
 /// ## What this smoke does claim
 ///
@@ -1450,10 +1411,10 @@ exit 0
 /// infer it from the code: the scenario completes (assertion 1), the captive Neovim's
 /// windows hold both the source buffer and the preview scratch (assertion 3), and the
 /// RIGHT pane renders the document (assertions 4 and 5). The last is asserted from two
-/// sides that fail on different things — a floor of the document's own background over
-/// [`packaged_preview_document_band`], which a white `about:blank` reads as zero, and a
-/// floor of INK over [`packaged_preview_ink_band`], which a dark-but-empty pane reads
-/// as zero. Neither half stands alone.
+/// sides that fail on different things — a floor of `Normal`'s background over
+/// [`packaged_preview_document_band`], which WebKit's white reads as zero, and a floor of
+/// INK over [`preview_theme_ink_band`], which a pane showing that background and nothing on
+/// it reads as zero. Neither half stands alone.
 ///
 /// MEASURED for assertion 5 on this smoke's own capture: the background holds over nine
 /// tenths of the derived 70,800-pixel band, and thousands of pixels in a long spread of
@@ -1462,14 +1423,14 @@ exit 0
 /// background and the body colour is what text antialiasing draws, and not what a
 /// chrome edge draws — an edge shows two flat colours and a thin seam. So the band is
 /// measured to hold GLYPHS, which is the reading that confirms, for the PACKAGED
-/// binary, the clearance [`packaged_preview_ink_band`] infers from the checkout binary's
+/// binary, the clearance [`preview_theme_ink_band`] infers from the checkout binary's
 /// web-view top edge. Without that reading the clearance rests on an
 /// inference carried from one build to another.
 ///
 /// One launch and not two: the appearance pair is the sibling smoke's claim, and what
 /// is new here is only that the packaged app renders a document at all. The launch runs
-/// at the shared seeded [`SMOKE_APPEARANCE`], which is `dark`, so [`PREVIEW_DARK_BG`]
-/// is the document's background.
+/// at the shared seeded [`SMOKE_APPEARANCE`], which is `dark`, so the document's background
+/// is Lighthouse's dark `Normal`.
 ///
 /// ## Falsifiers
 ///
@@ -1477,10 +1438,11 @@ exit 0
 /// helpers stop resolving, and a helper that cannot be spawned takes the process with
 /// it rather than degrading, so assertion 1 fires with exit 13. Delete the
 /// `OpenPreview` arm from `shell::perform`: assertion 3 fires. Make
-/// `WolfCore::preview_page` answer the empty string: the view paints white,
-/// assertion 4 fires. Delete the `append_last` `<match>` from the `fonts.conf` heredoc
-/// in `flake.nix`'s `postInstall`: on a host with no `/etc/fonts`, such as regina's
-/// Linux worker, the web process then never paints the document, and assertion 4 fires.
+/// `WolfCore::preview_page` answer the empty string: the view shows its own background,
+/// `Normal`'s, and no document, so assertion 5 fires. Delete the `append_last` `<match>` from
+/// the `fonts.conf` heredoc in `flake.nix`'s `postInstall`: on a host with no `/etc/fonts`,
+/// such as regina's Linux worker, the web process then never paints the document, the view
+/// shows its own background, and assertion 5 fires.
 #[test]
 #[ignore = "drives the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
 fn the_packaged_binary_opens_a_preview_under_cage() {
@@ -1564,10 +1526,10 @@ fn the_packaged_binary_opens_a_preview_under_cage() {
          side-by-side panes."
     );
 
-    // Assertions 4 and 5: not `assert_preview_theme_launch`, whose control band needs the editor and
-    // preview backgrounds to differ; here both are `#1b1b1b`. See the doc comment above.
+    // Assertions 4 and 5: one launch, so not `assert_preview_theme_launch`. See the doc comment.
+    let normal_bg = packaged_lighthouse_normal_bg(SMOKE);
     let document = packaged_preview_document_band();
-    let ink = packaged_preview_ink_band();
+    let ink = preview_theme_ink_band();
     for (what, rect) in [("document", document), ("ink", ink)] {
         assert!(
             rect.x0 < rect.x1
@@ -1584,8 +1546,8 @@ fn the_packaged_binary_opens_a_preview_under_cage() {
         );
     }
 
-    // --- Assertion 4: the document's own background fills the pane ------------
-    let bg_hits = capture.count_exactly(document, PREVIEW_DARK_BG);
+    // --- Assertion 4: Normal's background fills the pane ----------------------
+    let bg_hits = capture.count_exactly(document, normal_bg);
     let bg_fraction = band_fraction(
         bg_hits,
         document.pixels(),
@@ -1594,33 +1556,33 @@ fn the_packaged_binary_opens_a_preview_under_cage() {
     assert!(
         bg_fraction >= PACKAGED_PREVIEW_MIN_DOC_BG_FRACTION,
         "{SMOKE}: only {bg_fraction:.4} of the document band {document:?} — inside the RIGHT, \
-         preview pane — is PREVIEW_DARK_BG = {PREVIEW_DARK_BG:?}, below the \
+         preview pane — is Lighthouse's dark Normal {normal_bg:?}, below the \
          {PACKAGED_PREVIEW_MIN_DOC_BG_FRACTION} floor. A reading near ZERO means the web view is \
-         alive and showing something that is not the rendered document: `about:blank`, or the \
-         empty page a pane loads when core pushed no body, both of which paint WHITE. A reading near zero also comes from a package `fonts.conf` whose rules give no \
-         generic family an installed face, as on a host with no `/etc/fonts`: the web process \
-         then paints nothing, so when the checkout binary's preview smokes pass, check the \
-         last-resort `<match>` in `flake.nix` first. A reading in between means the band is \
-         straddling the pane boundary, which is a geometry finding rather than a packaging one — \
-         the two panes are equal halves of the pane area, so check `PaneTree::split`'s weights \
-         before touching this number. Note what this assertion deliberately does NOT say: the \
-         editor's own background is the same `#1b1b1b` for this binary, so a dark band alone \
-         would not prove a document is there at all. Assertion 5 is the half that does. Capture \
-         kept at {}.",
+         alive and showing a background that is not Normal's: WebKit's white, or the page's \
+         palette's own colour when its root carries no Normal background. A reading in between \
+         means the band is straddling the pane boundary, which is a geometry finding rather than \
+         a packaging one — the two panes are equal halves of the pane area, so check \
+         `PaneTree::split`'s weights before touching this number. Note what this assertion \
+         deliberately does NOT say: the editor's own background, an empty page's and a view's \
+         that never painted are the same colour, so this band alone would not prove a document \
+         is there at all. Assertion 5 is the half that does. Capture kept at {}.",
         out_png.display()
     );
 
     // --- Assertion 5: and it carries the document's INK ------------------------
-    let ink_pixels = ink.pixels() - capture.count_exactly(ink, PREVIEW_DARK_BG);
+    let ink_pixels = ink.pixels() - capture.count_exactly(ink, normal_bg);
     assert!(
         ink_pixels >= PACKAGED_PREVIEW_MIN_DOC_INK_PX,
         "{SMOKE}: the ink band {ink:?} — the same preview columns, from the pane's text-grid line \
-         down to the document band — carries only {ink_pixels} non-PREVIEW_DARK_BG pixels, fewer \
-         than the {PACKAGED_PREVIEW_MIN_DOC_INK_PX} floor. Assertion 4 is green, so the pane IS \
-         `#1b1b1b`; this says nothing is drawn ON it. The failure this pairing exists to catch is \
-         a pane that is dark and EMPTY — an editor grid over the empty preview scratch buffer, \
-         whose background under the vendored colorscheme is exactly the same colour, so assertion \
-         4 alone would accept it. Two other readings are possible from the retained capture. If \
+         down to the document band — carries only {ink_pixels} pixels that are not Normal's \
+         {normal_bg:?}, fewer than the {PACKAGED_PREVIEW_MIN_DOC_INK_PX} floor. Assertion 4 is \
+         green, so the pane shows Normal's background; this says nothing is drawn ON it. An empty \
+         page, a view that never painted and an editor grid over the empty preview scratch buffer \
+         all read so, and assertion 4 alone would accept each. A package `fonts.conf` whose rules \
+         give no generic family an installed face, as on a host with no `/etc/fonts`, leaves the \
+         web process painting nothing: when the checkout binary's preview smokes pass, check the \
+         last-resort `<match>` in `flake.nix` first. Two other readings are possible from the \
+         retained capture. If \
          the document is visibly rendered but sits lower than this band, the pane chrome grew and \
          the band's premise (its first row is below the web view's top edge and the page's root padding) no longer \
          holds — re-measure, do not lower the floor. If every glyph is a box, the packaged \

@@ -208,10 +208,11 @@
 //!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the
 //!    inlined faces, and the HTML comment carrying
 //!    [`crate::licenses::FONT_LICENSE_NOTICES`]. A dark/light flip is a
-//!    `prefers-color-scheme` media query inside that constant CSS; only the body's
-//!    inline `style="color:#…"` highlight spans change. The swap matters because the
-//!    head inlines its woff2 faces as about 2.1 MiB of base64, which a navigation
-//!    would re-ship and re-parse on every keystroke.
+//!    `prefers-color-scheme` media query inside that constant CSS, and `Normal`'s
+//!    background reaches the page through its root element's style, never the head;
+//!    only the body's inline `style="color:#…"` highlight spans change. The swap
+//!    matters because the head inlines its woff2 faces as about 2.1 MiB of base64,
+//!    which a navigation would re-ship and re-parse on every keystroke.
 //!
 //! This module's own guarantee is unchanged and is the whole contract it owes that
 //! chain: the markers are present in the emitted HTML, their ids are stable, and `C`
@@ -366,16 +367,20 @@ pub const PREVIEW_CSP: &str = concat!(
 /// The available preview HTML/CSS themes.
 ///
 /// One variant exists ([`PreviewTheme::Default`], the default theme whose CSS
-/// carries a dark palette plus a `prefers-color-scheme: light` palette so it
-/// follows the app's resolved dark/light appearance — but is NOT wired to the live
-/// nvim colorscheme). The enum + [`theme_css`] + `include_str!`'d CSS files
-/// leave room for more themes and a config-driven selector; the call site
-/// hardcodes `PreviewTheme::Default`.
+/// carries a dark palette plus a `prefers-color-scheme: light` palette, so it
+/// follows the app's resolved dark/light appearance). A theme's body takes the live
+/// colorscheme's `Normal` background, which a front-end puts on the page's root
+/// element as the `--wolf-normal-bg` custom property (see [`preview_page`]), and its
+/// palette's own background only while the root carries none; every other colour is
+/// the palette's. The enum + [`theme_css`] + `include_str!`'d CSS files leave room for
+/// more themes and a config-driven selector; the call site hardcodes
+/// `PreviewTheme::Default`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PreviewTheme {
     /// The default preview theme. Its CSS ships a dark palette plus a
     /// `prefers-color-scheme: light` variant, so it follows the app's resolved
-    /// dark/light appearance.
+    /// dark/light appearance, and its body's background is `--wolf-normal-bg`
+    /// whenever the root element carries one.
     #[default]
     Default,
 }
@@ -618,9 +623,11 @@ fn build_head(theme: PreviewTheme) -> String {
 /// The preview page of `theme` around `body`, a [`render_body`] output:
 /// `<!doctype html><html style="{root_style}">{preview_head}<body class="wolf-markdown">{body}</body></html>`.
 ///
-/// `root_style` is the front-end's content-width style, put on the `<html>` tag alone
-/// with `&` and `"` escaped; an empty one adds no attribute. Everything from the head
-/// on is the same for every style.
+/// `root_style` is the front-end's style for the page's root: its content width, and
+/// `Normal`'s background as the `--wolf-normal-bg` custom property, which the theme's
+/// body reads (see [`PreviewTheme`]). It goes on the `<html>` tag alone with `&` and `"`
+/// escaped; an empty one adds no attribute. Everything from the head on is the same for
+/// every style.
 #[must_use]
 pub fn preview_page(theme: PreviewTheme, body: &str, root_style: &str) -> String {
     let root = if root_style.is_empty() {

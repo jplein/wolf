@@ -5484,54 +5484,11 @@ impl Capture {
             .collect()
     }
 
-    /// The first row in `rows` every one of whose sampled columns is exactly
-    /// `colour`, or `None` if there is none.
-    ///
-    /// This is how `preview_render.rs`'s code-block and picker smokes locate the web
-    /// view's own top edge without modelling the per-pane chrome above it. EVERY
-    /// column has to match, so a row of statusbar text — which is mostly the editor's
-    /// background with glyphs through it — can never be mistaken for the first row of
-    /// the document. A stray pixel in the web view's own first row costs one row of the
-    /// band and nothing more.
-    fn first_uniform_row(
-        &self,
-        columns: (usize, usize),
-        rows: (usize, usize),
-        colour: Rgb8,
-    ) -> Option<usize> {
-        let (x0, x1) = columns;
-        let (y0, y1) = rows;
-        (y0..y1).find(|&y| (x0..x1).all(|x| self.pixel(x, y) == colour))
-    }
-
-    /// The first COLUMN inside `rect` every one of whose sampled rows is exactly
-    /// `colour`, or `None` if there is none.
-    ///
-    /// [`Self::first_uniform_row`]'s transpose, and it exists for the same reason:
-    /// `file_picker_covers_the_live_preview_under_cage` has to locate a VERTICAL
-    /// edge — the web view's own left edge — without modelling the chrome to either
-    /// side of it. EVERY row has to match, so a column of statusbar or list-row text
-    /// can never be mistaken for the first column of a background.
-    ///
-    /// It takes a [`SampleRect`] rather than the two tuples its row-wise sibling
-    /// takes, per the rule on that struct: `x0..x1` is the range scanned and `y0..y1`
-    /// the span sampled, and a transposed pair of tuples would compile and search the
-    /// wrong axis.
-    ///
-    /// It locates a boundary by the colour that ARRIVES, which names the edge exactly
-    /// only where the two regions meet with nothing between them. The far edge of a
-    /// surface that carries a shadow or a rounded corner is
-    /// [`Self::first_column_past_surface`]'s job instead.
-    fn first_uniform_column(&self, rect: SampleRect, colour: Rgb8) -> Option<usize> {
-        (rect.x0..rect.x1).find(|&x| (rect.y0..rect.y1).all(|y| self.pixel(x, y) == colour))
-    }
-
     /// The first COLUMN inside `rect` at least `min_off` of whose sampled rows are NOT
     /// `colour`, or `None` if there is none.
     ///
     /// The far edge of a filled surface, located from the SURFACE side rather than from
-    /// whatever lies beyond it. [`Self::first_uniform_column`] locates an edge by the
-    /// colour that arrives, and an outset `box-shadow` is a band of NEITHER colour: a
+    /// whatever lies beyond it. An outset `box-shadow` is a band of NEITHER colour: a
     /// scan for the far side's exact value walks through the shadow and reports an edge
     /// several columns past the surface it was asked about, which is a rectangle that
     /// silently contains pixels the surface never painted.
@@ -5561,9 +5518,8 @@ impl Capture {
     /// `min_off` of whose sampled `columns` are NOT `colour`, or `None` if there is
     /// none. That doc comment carries the reasoning for both.
     ///
-    /// It takes the two tuples [`Self::first_uniform_row`] takes rather than a
-    /// [`SampleRect`], so the two row-wise scans read alike at their call sites: `rows`
-    /// is the range scanned and `columns` the span sampled.
+    /// It takes two tuples rather than a [`SampleRect`]: `rows` is the range scanned and
+    /// `columns` the span sampled.
     ///
     /// An EMPTY `columns` span makes every row read zero not-matching pixels, so the
     /// scan runs off the end of `rows` and answers `None` rather than answering its own

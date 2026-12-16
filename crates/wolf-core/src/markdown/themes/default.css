@@ -2,8 +2,11 @@
  * `background-color`. See specs/markdown-stylesheet.md#border-compensation */
 
 body.wolf-markdown {
+  --wolf-theme-bg: #1b1b1b;
   color: #d4d4d4;
-  background-color: #1b1b1b;
+  /* Normal's background, which the root element's style carries, else this palette's own.
+   * See specs/architecture.md#theming */
+  background-color: var(--wolf-normal-bg, var(--wolf-theme-bg));
   color-scheme: light dark;
 }
 
@@ -48,7 +51,7 @@ body.wolf-markdown hr {
 
 @media (prefers-color-scheme: light) {
   body.wolf-markdown {
-    background-color: #f4f4f4;
+    --wolf-theme-bg: #f4f4f4;
     color: #1f1f1f;
   }
 

@@ -469,7 +469,8 @@ fn default_theme_carries_dark_and_light_palettes() {
 /// and `pre code` stays transparent so that colour shows behind every line.
 ///
 /// The two values are literals on purpose: an expectation stated independently of the theme, and
-/// one a Lighthouse bump must not move, since the preview is not wired to the live colorscheme.
+/// one a Lighthouse bump must not move, since only the page's background follows the live
+/// colorscheme.
 ///
 /// Each palette is read by splitting the theme at its `@media` block, the second way around the
 /// construct [`style_block`] names. A substring check cannot stand in for the light half's
