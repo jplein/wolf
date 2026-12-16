@@ -191,7 +191,7 @@ impl WatchControl {
         } else {
             format!(
                 "a control watch started beside the session's saw no event for its file within \
-                 {waited:?} either, so this is a {backend} stall outside wolf; see \
+                 {waited:?} either, so this is an {backend} stall outside wolf; see \
                  notes/known-flakes.md"
             )
         }
