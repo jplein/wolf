@@ -32,7 +32,7 @@ A new file goes directly in this directory, by [the suites' rule](../README.md#a
 
 ## Cases shared with wolf-gnome
 
-Each of these files shares its cases with a wolf-gnome test, in one vocabulary of ids, bounds and helper names, so the two stay diffable, and a case added to one belongs in the other where the other can hold it. They are copies, never one file both suites read ([why](../../../../notes/crates-wolf-macos-Tests-WolfKeyMapTests-decisions.md#cases-kept-in-step-with-wolf-gnome)).
+Each of these Swift files, in this directory unless the bullet names another, shares its cases with a wolf-gnome test, in one vocabulary of ids, bounds and helper names, so the two stay diffable, and a case added to one belongs in the other where the other can hold it. They are copies, never one file both suites read ([why](../../../../notes/crates-wolf-macos-Tests-WolfKeyMapTests-decisions.md#cases-kept-in-step-with-wolf-gnome)).
 
 - `PickerSeamTests.swift`'s `nextSelection` and `restoredIndex` tables, with the tests of [`overlay_list.rs`](../../../wolf-gnome/src/overlays/overlay_list.rs).
 - `StatusbarTextTests.swift`, with `statusbar_text_table` in [`statusbar_layout.rs`](../../../wolf-gnome/src/statusbar_layout.rs).
@@ -50,6 +50,7 @@ Each of these files shares its cases with a wolf-gnome test, in one vocabulary o
 - `RestoreSeamTests.swift`'s RT5 and RT8, with [`app_state_seam.rs`](../../../wolf-gnome/tests/app_state_seam.rs).
 - `RemoteSeamTests.swift`'s RT6 and RT7 and `RefusalSeamTests.swift`'s RT9, with [`remote_ui.rs`](../../../wolf-gnome/tests/remote_ui.rs).
 - `TabFocusSeamTests.swift`'s CL1, with CL1 in [`tab_focus.rs`](../../../wolf-gnome/tests/tab_focus.rs).
+- [`StrikethroughPaintTests.swift`](../WolfMacOSTests/StrikethroughPaintTests.swift)'s ST1 and ST2, in WolfMacOSTests, with ST1 and ST2 in [`strikethrough_paint.rs`](../../../wolf-gnome/tests/strikethrough_paint.rs).
 
 ## What only a person checks
 
