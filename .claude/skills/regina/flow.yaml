@@ -96,6 +96,17 @@ gates:
   implementation: { scope: everything }
   documentation: { scope: { only: docs, except: tests } }
 
+# What an offscreen WKWebView needs to load a page and run script; every macOS task names it.
+# See notes/.claude-skills-regina-decisions.md#seatbelt-webkit
+profiles:
+  seatbelt-webkit:
+    extends: seatbelt-default
+    mach-global-names:
+      - com.apple.nsurlsessiond
+    mach-xpc-services:
+      - com.apple.WebKit.WebContent
+      - com.apple.WebKit.Networking
+
 start: merge
 
 states:
