@@ -368,12 +368,12 @@ pub const PREVIEW_CSP: &str = concat!(
 
 /// The available preview HTML/CSS themes.
 ///
-/// One variant exists ([`PreviewTheme::Default`]). A theme takes every colour from the
-/// custom properties [`preview_colour_properties`] writes and a front-end puts on the
-/// page's root element (see [`preview_page`]). Each colour of its palettes, a dark one and a
-/// `prefers-color-scheme: light` one, applies only while the root carries none. The enum + [`theme_css`] + `include_str!`'d CSS files leave room for
-/// more themes and a config-driven selector; the call site hardcodes
-/// `PreviewTheme::Default`.
+/// One variant exists ([`PreviewTheme::Default`]). A theme takes every colour from the custom
+/// properties [`preview_colour_properties`] writes and a front-end puts on the page's root element
+/// (see [`preview_page`]). Each colour of its palettes, a dark one and a
+/// `prefers-color-scheme: light` one, applies only while the root carries none. The enum +
+/// [`theme_css`] + `include_str!`'d CSS files leave room for more themes and a config-driven
+/// selector; the call site hardcodes `PreviewTheme::Default`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PreviewTheme {
     /// The default preview theme. Its colours are the root element's custom properties,
