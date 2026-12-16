@@ -112,7 +112,7 @@ For the same reason a `./result/bin/wolf-gnome` run from the repository root, wh
 
 `FONTCONFIG_FILE` replaces fontconfig's root configuration, so the `share/wolf/fonts.conf` fragment includes `/etc/fonts/fonts.conf` to stay additive, with its `<dir>` after the include so system fonts win ties. Fontconfig never scans `XDG_DATA_DIRS`, so the wrapper gets no font `--prefix`.
 
-The fragment ends with a last-resort `<match target="pattern">` that appends the bundled JetBrains Mono to every pattern's family list, at lowest priority. Without it, a host with no `/etc/fonts` leaves the fragment with no rules, and the web process never paints the preview document: the pane stays white for the window's whole life, with the process alive and silent.
+The fragment ends with a last-resort `<match target="pattern">` that appends the bundled JetBrains Mono to every pattern's family list, at lowest priority. Without it, a host with no `/etc/fonts` leaves the fragment with no rules, and the web process never paints the preview document: the pane shows only the view's own background for the window's whole life, with the process alive and silent.
 
 That is measured on regina's Linux worker with `the_packaged_binary_opens_a_preview_under_cage`, one rule apart on the same store build. A `serif` alias to JetBrains Mono paints, as does this match; aliases for `sans-serif` or `monospace` alone do not, nor does a `serif` alias to an absent face, nor an added DejaVu directory whose installed DejaVu Serif no rule names.
 

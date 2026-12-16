@@ -27,7 +27,7 @@ A smoke asserts on OCR of a capture or a crop of it, on raw pixels, or, for a cl
 
 ## The stylesheet's DOM tests
 
-`preview_dom.rs` holds a test for each fixture of wolf-core's `tests/testdata/stylesheet/`: its payload loads the fixture's page, as `preview_page` composes it, into a view from `pane_view::new_preview_view` and runs [`MEASURE_SCRIPT`](../../../wolf-core/src/markdown/README.md) on it, and the test asserts that `check` finds no violation ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_dom::` runs them.
+`preview_dom.rs` holds a test for each fixture of wolf-core's `tests/testdata/stylesheet/`: its payload loads the fixture's page, as `preview_page` composes it, into a view from `pane_view::new_preview_view` and runs [`MEASURE_SCRIPT`](../../../wolf-core/src/markdown/README.md) on it, and the test asserts that `check` finds no violation and the body's background is `Normal`'s or the theme's ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_dom::` runs them.
 
 A new fixture gets a test of its own here, and holds no image or link, since the view belongs to no pane.
 

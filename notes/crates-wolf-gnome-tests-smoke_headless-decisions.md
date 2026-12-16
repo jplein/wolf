@@ -56,7 +56,7 @@ A new scenario parks the cursor off the asserted row because the block cursor tu
 
 A `pango-view` render is no measure of an OCR term: it reads the search status's `failed:` intact, where the sidebar's capture reads `faile` on every run.
 
-A colour claim is read from pixels because OCR cannot tell light-on-dark from dark-on-light. A colour smoke's control band is what rules out a coincidence: without it, the editor's own background matching the theme's would satisfy the assertion.
+A colour claim is read from pixels because OCR cannot tell light-on-dark from dark-on-light. A colour smoke's control band is what rules out a coincidence: without it, a colour the whole window paints would satisfy the assertion. Where the colour is the editor's own, as a preview page's background is, ink in the page is what shows the document rendered.
 
 ## Evidence
 

@@ -175,10 +175,13 @@ One thing is deliberately not persisted on Linux: the window position, which Way
 | Typography tuning for the preview                  | `feat/typography` (`6838614`)          | [x]   | [x]   |
 | Syntax-highlighted code blocks                     | `feat/code-block-syntax-highlighting`  | [x]   | [x]   |
 | Preview of anonymous / unsaved buffers             | `feat/preview-anonymous-files`         | [x]   | [x]   |
+| Preview background follows the colorscheme         | —                                      | [x]   | [x]   |
 
 The rendering pipeline is entirely in `wolf-core` and stays GUI-free by design. `wolf-gnome` hosts the second kind of pane content in a `webkit6::WebView`, the GTK analogue of `WKWebView`: every pane leaf is an overlay whose main child is the editor's drawing area, so a preview replaces a pane's grid without replacing its widget, and a live edit reaches the DOM as a JSON-encoded body swap that preserves the reader's scroll offset where a full reload would not.
 
-The Linux boxes for the rendered document do not rest on the same evidence, and which is which matters. Light/dark is proved by a smoke that samples raw pixels out of its own `grim` captures at the two configured appearances, and that smoke also pins one of the typography commit's four observable changes: the removed body padding. The other three are absences, which no pixel can prove without vacuity, and stay pinned by `markdown_render.rs`'s CSS-text assertions.
+The Linux boxes for the rendered document do not rest on the same evidence, and which is which matters. Light/dark is proved by a smoke that samples a code block's raw pixels out of its own `grim` captures at the two configured appearances, since the page's background is `Normal`'s and the code block's is the palette's. One of the typography commit's four observable changes, the removed body padding, is measured in the loaded page by the stylesheet's DOM tests. The other three are absences, which no pixel can prove without vacuity, and stay pinned by `markdown_render.rs`'s CSS-text assertions.
+
+The background row rests on `preview_document_follows_the_configured_appearance_under_cage`, which reads the editor's `Normal` across the preview at both configured appearances and again after a typed `:hi Normal`, and on the stylesheet's DOM tests on both platforms, which read the body's computed background with and without `Normal`'s. On macOS, `PreviewBackgroundTests` also follows a `Normal` change into a loaded page without a reload.
 
 Math rests on a recorded measurement instead, and the bundled text faces on none, because the only decisive discriminator is deleting a face's `@font-face` rule from inside the running web view and re-measuring, and a smoke drives the app from outside. The smoke prints its own readings on its `readings:` lines, which `--nocapture` shows ([Diagnosing a smoke](../crates/wolf-gnome/tests/smoke_headless/README.md#diagnosing-a-smoke)); the font measurement lives in [What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-preview.md).
 
@@ -190,7 +193,7 @@ The pinned Neovim supplies seven of those — `c`, `lua`, `markdown`, `markdown_
 
 The Linux tick rests on raw pixels out of the running GTK application. A smoke renders one `go` fence and one unknown-language fence carrying byte-identical text and counts chromatic pixels in each: an unhighlighted block is neutral grey on grey, so the control counts zero, and the shared text holds every rendering variable except the highlighter's answer constant. `crates/wolf-ffi/tests/code_block_highlight.rs`, which asserts on the emitted HTML, corroborates it.
 
-The floating-panel row above is ticked on what draws over a preview. A smoke captures one window twice with nothing between the frames but the chord that opens the file picker, then reads the rectangle where the box meets the web view: 94 % of the document's background plus its heading ink with no overlay, and none of either — 100 % of the box's own fill — with the picker open.
+The floating-panel row above is ticked on what draws over a preview. A smoke captures one window twice with nothing between the frames but the chord that opens the file picker, then reads the rectangle where the box meets the web view: the document's background plus its heading ink with no overlay, and none of either — 100 % of the box's own fill — with the picker open.
 
 The file picker is the subject because it is the only one of the three overlays that row covers whose box has a fixed height; the palette's grows with its command list. macOS reaches the same result with a child window the window server composites in front of its parent's content; a Wayland client cannot place a child surface that way, and this front-end needs none.
 

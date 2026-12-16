@@ -53,6 +53,16 @@ The [scene breaks](../specs/markdown-stylesheet.md#scene-breaks) need the render
 
 The person chose one blank line between a scene end and a scene marker after it, the breaks' own. The scene end takes `wolf-precedes-p` for it rather than a class and a rule of its own, since that class's rule is the bottom margin alone. The person also chose that an HTML block of comments alone is no block, so a note left in the source, which the page does not show, moves no paragraph.
 
+## The page background
+
+Every page of a theme shares the head `preview_head` builds once, which is what lets a front-end swap a pushed body into a page it loaded, so a colour in the head would need a head per colour. A page's root style is its pane's own, and each front-end already sends it again when it changes, so `Normal`'s background rides there and a colorscheme change restyles an open page without reloading it.
+
+It is a custom property the theme reads, never the root's own `background`. The body's background paints the whole canvas, the root's padding included, because no stylesheet sets one on the root ([Edge rules](../specs/markdown-stylesheet.md#edge-rules)), so a root colour would show only where the body's does not reach. Each palette names its own colour `--wolf-theme-bg`, so one `background-color` declaration serves both palettes and holds the fallback in one place.
+
+Neovim reports a default background even for a `Normal` with none: black under `background=dark` and white under `light`, measured on the pinned Neovim. So the palette's own colour shows only before Neovim's first report.
+
+Only the background follows the colorscheme, and the text, heading, link, code and table colours stay the palette's for the app's appearance. A colorscheme that sets `background` itself can leave them unreadable: `:colorscheme desert` under the light appearance gives a `Normal` of `#333333` under the light palette's `#1f1f1f` text.
+
 ## Literal px values
 
 `line-height` is a length because a unitless 1.5 re-multiplies against each descendant's own font size, so inline `code`, `small` and superscripts would each declare a different line box; a length inherits as the computed 24px. The cost is that an element wanting other leading must declare it, as `h1`, `h2` and inline `code` do. A length equalizes only the declared value: inline `code` still needs its zero leading, for the reason [Inline code leading](../specs/markdown-stylesheet.md#inline-code-leading) gives.
