@@ -1,6 +1,6 @@
 # `gates.sh`
 
-Last verified at commit `cd80acffb25fdb93b3317d5cfa2562ed79c10b22`.
+Last verified at commit `c90c1dafcc98370724ebc682b92c8d97c534d1bb`.
 
 ## Dev shell entry
 
@@ -34,7 +34,7 @@ Prettier's scope, on both platforms, is `**/*.md` minus `.prettierignore`. The g
 
 `regina-sections` runs `tools/lint/regina_sections_check.sh`, which fails when two copies of a section or paragraph that [the agent definitions share](../.claude/skills/regina/README.md#agents) differ. `rust-version` runs `tools/lint/rust_version_check.sh`, which fails when `MODULE.bazel`, `flake.nix` and the Cargo manifests name different Rust versions.
 
-`markdown-size` runs `tools/lint/markdown_size_check.sh`, after `markdown` on Linux and after `rust-version` on macOS. It runs git in the checkout, which a Bazel test action has not, so it is a step of its own on both platforms rather than a member of `//tools/lint:check`. It judges the working tree against `HEAD`, tracked and untracked files alike, so a run on a clean tree checks nothing.
+`markdown-size` runs `tools/lint/markdown_size_check.sh`, just after `markdown` on Linux and just before `doc-lint` on macOS. It runs git in the checkout, which a Bazel test action has not, so it is a step of its own on both platforms rather than a member of `//tools/lint:check`. It judges the working tree against `HEAD`, tracked and untracked files alike, so a run on a clean tree checks nothing.
 
 Under regina the step judges the test writer's and the coder's change, which the macOS implementation gate finds uncommitted on the task's last commit. The Linux secondary checks out a snapshot commit of the workspace, whose tree holds the change, so there it finds nothing. Neither documentation gate of [`regina.conf.template`](../.claude/skills/regina/README.md#runs) runs `gates.sh`, so each runs `markdown_size_check.sh` after its markdown checker: on macOS it judges a technical writer's edit as the implementation gate judges the coder's, and on Linux it again finds nothing.
 
@@ -76,7 +76,7 @@ doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and 
 
 `wolf-gnome-wording` runs [the wording check](../tools/lint/README.md#what-wolf_gnome_wording-checks) over the checkout, and `wolf-gnome-wording-check-test` runs its test. On macOS both are members of `//tools/lint:check`, so they run under `lint`.
 
-`nvim-test-macro`, `falsifier-text`, `shared-helpers` and `macos-test-tmpdir` run [the test-source checks](../tools/lint/README.md#what-the-test-source-checks-check) over the checkout, and each step of the same name plus `-check-test` runs its checker's test. They read text and compile nothing, which is why the Swift checks run on Linux too. On macOS all eight are members of `//tools/lint:check`, under `lint`.
+`nvim-test-macro`, `falsifier-text`, `shared-helpers` and `macos-test-tmpdir` run [the test-source checks](../tools/lint/README.md#what-the-test-source-checks-check) over the checkout, and each step of the same name plus `-check-test` runs its checker's test. They read text and compile nothing, which is why the Swift checks run on Linux too. On macOS each is a member of `//tools/lint:check`, under `lint`.
 
 `rustfmt-files-test` runs [the rustfmt fixer's test](../tools/lint/rustfmt_files_test.sh) with the devShell's `rustfmt`, since Linux has no Bazel to stage the rules_rust one. On macOS it is a member of `//tools/lint:check` too.
 
@@ -89,6 +89,8 @@ doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and 
 `rustdoc-links` runs `tools/lint/rustdoc_links.sh`, which denies `rustdoc::broken_intra_doc_links` alone, so an unresolved or ambiguous link fails. It passes `--document-private-items` because without it rustdoc drops a library's private items before resolving their links, so a broken link in a private item passes. `rustdoc-links-test` runs the script's test, `tools/lint/rustdoc_links_test.sh`. `env` scopes `RUSTDOCFLAGS` to this one step, since exported for the run it would also reach the rustdoc invocations of `cargo test`'s doctests.
 
 `--no-deps` documents only the workspace's own crates, whose links are the only ones this repository can fix. With private items documented, a public doc's link to a private item resolves, so the script allows `rustdoc::private_intra_doc_links`, the warning such a link raises. A link to a private item in a private sibling module does not resolve even so, and rustdoc reports no item of that name in the module; making the item `pub(crate)` fixes it.
+
+An outer `///` doc comment on a `mod` declaration makes rustdoc resolve the module's own `//!` intra-doc links in the parent's scope, so that a bare link to one of the module's items fails, and one to the parent's resolves. A module's summary belongs in its own `//!`.
 
 The gate is Linux only because only Cargo builds wolf-gnome, the macOS dev shell has no `cargo`, and no Bazel target runs rustdoc.
 
