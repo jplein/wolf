@@ -5487,11 +5487,12 @@ impl Capture {
     /// The first row in `rows` every one of whose sampled columns is exactly
     /// `colour`, or `None` if there is none.
     ///
-    /// This is how assertion 6 locates the web view's own top edge without modelling
-    /// the per-pane chrome above it. EVERY column has to match, so a row of statusbar
-    /// text — which is mostly the editor's background with glyphs through it — can
-    /// never be mistaken for the first row of the document. A stray pixel in the web
-    /// view's own first row costs one row of the band and nothing more.
+    /// This is how `preview_render.rs`'s code-block and picker smokes locate the web
+    /// view's own top edge without modelling the per-pane chrome above it. EVERY
+    /// column has to match, so a row of statusbar text — which is mostly the editor's
+    /// background with glyphs through it — can never be mistaken for the first row of
+    /// the document. A stray pixel in the web view's own first row costs one row of the
+    /// band and nothing more.
     fn first_uniform_row(
         &self,
         columns: (usize, usize),

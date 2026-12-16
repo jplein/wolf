@@ -292,12 +292,19 @@ impl Fixture {
 /// A section of `specs/markdown-stylesheet.md`, which a [`Violation`] names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rule {
+    /// § Baseline grid: block edges on the 24 px grid, and the heading and paragraph table.
     BaselineGrid,
+    /// § Paragraphs: no space between regular paragraphs, and which of them are indented.
     Paragraphs,
+    /// § Scene breaks: centred scene markers, and the blank line after a scene end.
     SceneBreaks,
+    /// § Border compensation: the 24 px rule box and the table's 48N + 1 height.
     BorderCompensation,
+    /// § Inline code leading: a line carrying inline code keeps the body's line height.
     InlineCodeLeading,
+    /// § Edge rules: an unpadded body, with its first and last blocks flush with its edges.
     EdgeRules,
+    /// § Faces: each block's family and weight, and each bundled face the page uses loaded.
     Faces,
 }
 
@@ -340,7 +347,12 @@ pub enum CheckError {
     /// The metrics are not [`MEASURE_SCRIPT`]'s JSON.
     Metrics(serde_json::Error),
     /// An expectation's label is the label of `matches` paragraphs, not of exactly one.
-    Label { label: String, matches: usize },
+    Label {
+        /// The expectation's label.
+        label: String,
+        /// How many paragraphs carry the label.
+        matches: usize,
+    },
 }
 
 impl fmt::Display for CheckError {
