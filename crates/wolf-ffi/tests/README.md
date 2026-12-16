@@ -28,7 +28,7 @@ They also cover the theme and the vendored colorscheme, plugin and treesitter tr
 Cargo discovers every `tests/*.rs`. **Bazel does not.** A new file needs a matching target in [`../BUILD.bazel`](../BUILD.bazel) or it runs under `cargo test` alone, which makes it a silent macOS-only gap. Declare it by kind:
 
 - **Real-nvim** — `wolf_nvim_test(name = "<file stem>")`, the [macro](../../wolf-test-support/README.md#declaring-a-real-neovim-test) that supplies the harness, the staged nvim and `init.lua`, their env and `no-sandbox`. A call passes only what its test adds: `size`, a `data` entry with the `env` value naming it, or `deps`. [`nvim-test-macro`](../../../tools/lint/README.md#nvim_test_macro) fails a file with `mod common;` and no call, and a call whose file has none.
-- **Headless** — a plain `rust_test` with no `common/`, carrying only what its test adds: `deps`, `size`, a `data` entry with the `env` naming it, as `generated_bindings` stages `:gen_bindings`, or `compile_data`, as `dom_metrics_bridge` compiles in wolf-core's stylesheet fixtures. `open_requests` and `window_queries` also carry `no-sandbox`, since the macOS build sandbox forbids their sockets.
+- **Headless** — a plain `rust_test` with no `common/`, carrying only what its test adds: `deps`, `size`, a `data` entry with the `env` naming it, as `generated_bindings` stages `:gen_bindings` and `dom_metrics_bridge` wolf-core's stylesheet fixtures. `open_requests` and `window_queries` also carry `no-sandbox`, since the macOS build sandbox forbids their sockets.
 
 A test needing a vendored tree or tool adds it as `data` with the `env` its resolver reads, as `search` stages `rg` and the treesitter targets their trees. Every target is `//crates/wolf-ffi:<file stem>`.
 

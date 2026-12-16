@@ -1,6 +1,6 @@
 # `crates/wolf-core/tests/markdown_render.rs`
 
-Last verified at commit `424eef3a153bc61fb0b0de067367d689b784e6b8`.
+Last verified at commit `0d5c07901cf4f691a0bbc8320c9889570e91fb4e`.
 
 ## Stylesheet emission order
 
@@ -12,9 +12,9 @@ The markers are stable and each unique to one file. `--wolf-baseline` is base.cs
 
 The text audits cannot catch a declaration that exists, is spelled correctly and still applies to the wrong element. `MarkerInjector` flushes its column-zero `<span class="wolf-src">` anchors as raw HTML before each block's opening tag, and `wl-1-0` sits at byte offset 0, so the body's first child is an anchor rather than the first block.
 
-A naive `body.wolf-markdown > *:first-child { margin-top: 0 }` matches that span and leaves the opening `<h1>` with its full 24px margin-top. The body has no padding, so whether that margin collapses through the body's top edge or sits inside it, the heading lands 24px below the top edge.
+A naive `body.wolf-markdown > *:first-child { margin-top: 0 }` matches that span and leaves the opening `<h1>` with its full heading margin-top. The body has no padding, so whether that margin collapses through the body's top edge or sits inside it, the heading lands that far below the top edge.
 
-`base.css` spells the opening-block rule `body.wolf-markdown > *:not(.wolf-src):not(*:not(.wolf-src) ~ *)`: not an anchor, and no non-anchor sibling precedes it. That skips a leading anchor run of any length. `flush_before(usize::MAX)` emits trailing anchors after the last block, so a naive `:last-child` matches an anchor too. 24px is one baseline, so the grid sweep cannot see either failure.
+`base.css` spells the opening-block rule `body.wolf-markdown > *:not(.wolf-src):not(*:not(.wolf-src) ~ *)`: not an anchor, and no non-anchor sibling precedes it. That skips a leading anchor run of any length. `flush_before(usize::MAX)` emits trailing anchors after the last block, so a naive `:last-child` matches an anchor too. Each margin is a whole number of baselines, so the grid sweep cannot see either failure.
 
 These tests pin the outcome by parsing the emitted body into its child list and resolving the cascade against it. They are agnostic about how the outcome is achieved: any selector shape that skips the anchors passes, and so would a renderer that stopped emitting a leading anchor.
 
