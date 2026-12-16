@@ -81,7 +81,7 @@ Positions are compared to within `TOLERANCE_PX`, below WebKit's 1/64 px layout u
 
 A face counts as loaded only when its `FontFaceSet` entry's `status` reads `loaded` and `document.fonts.check()` agrees, because `check()` alone proves nothing. Measured on WebKitGTK 2.54.1, it answered true for a family no rule declares, for the italic of a family with only a normal face, with Source Serif 4's italic `@font-face` removed, and with Source Code Pro's italic given a corrupt payload, whose `status` read `error`.
 
-Which faces a page uses is read from the computed styles of the elements holding text of their own, because every `data:` face read `loaded` once `document.fonts.ready` settled, unused ones included. That a glyph is drawn from a loaded face is inferred from the font stack, not measured.
+Which faces a page uses is read from the computed styles of the elements holding text of their own, because on WebKitGTK 2.54.1 every `data:` face read `loaded` once `document.fonts.ready` settled, unused ones included. That a glyph is drawn from a loaded face is inferred from the font stack, not measured.
 
 ## Accepted residuals
 

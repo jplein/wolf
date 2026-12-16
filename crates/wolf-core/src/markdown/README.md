@@ -4,7 +4,7 @@ The stylesheets and font payloads that [`markdown.rs`](../markdown.rs) compiles 
 
 `themes/default.css` is the CSS of `PreviewTheme::Default`. It holds a dark palette and a `prefers-color-scheme: light` one, so the document follows its host web view's light or dark preference, which each front-end sets from the app's resolved appearance ([Theming](../../../../specs/architecture.md#theming)). `assets/` holds the preview's faces, raw and as base64 sidecars, beside their licence texts, which [`licenses.rs`](../licenses.rs) compiles in.
 
-`dom_metrics.rs` is the stylesheet's DOM-metric check: `MEASURE_SCRIPT`, which a front-end runs in a loaded preview page, and `check`, which judges the JSON it returns against the spec's rules for a fixture of wolf-core's [`tests/testdata/stylesheet/`](../../tests/README.md). wolf-gnome's [stylesheet DOM tests](../../../wolf-gnome/tests/smoke_headless/README.md#the-stylesheets-dom-tests) run them.
+`dom_metrics.rs` is the stylesheet's DOM-metric check: `MEASURE_SCRIPT`, which a front-end runs in a loaded preview page, and `check`, which judges the JSON it returns against the spec's rules for a fixture of wolf-core's [`tests/testdata/stylesheet/`](../../tests/README.md). wolf-gnome's [stylesheet DOM tests](../../../wolf-gnome/tests/smoke_headless/README.md#the-stylesheets-dom-tests) run them, and so does wolf-macos's [`PreviewStylesheetDomTests`](../../../wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift), through wolf-ffi.
 
 The module's own decisions are in [`../README.md`](../README.md#preview). The rationale for the decisions below, and the residuals the grid accepts, are in [the decisions of `src/markdown/`](../../../../notes/crates-wolf-core-src-markdown-decisions.md).
 

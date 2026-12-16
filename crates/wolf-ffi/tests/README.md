@@ -15,7 +15,7 @@ Each file's `//!` doc says what it covers.
 
 Together the files cover the handle's lifecycle, frames, wake routing and a panicking call; key, mouse, scroll and composed-character input; the command line, completion popup and toasts; panes, windows, the statusbar, and the published pane layout and its operations; commands, the command palette and the close answers; the file picker, file tree, content search, buffer picker, navigation history and recent folders; the preview, its links and images, and its other-pane commands; and terminal sessions.
 
-They also cover the theme and the vendored colorscheme, plugin and treesitter trees; the open channel with its window commands and queries, and Open Folder; a core's saved tab committed through the app-state builder; and, headlessly, frame and toast packing, the cell shapes' columns, config, licence notices and the application state.
+They also cover the theme and the vendored colorscheme, plugin and treesitter trees; the open channel with its window commands and queries, and Open Folder; a core's saved tab committed through the app-state builder; and, headlessly, frame and toast packing, the cell shapes' columns, the stylesheet check's answers, config, licence notices and the application state.
 
 - `bridge_smoke.rs` is the baseline: a core from start to shutdown with no Swift.
 - `generated_bindings.rs`, `guard_rule.rs`, `no_nvim.rs` and `state_isolation.rs` guard the bindings, the [guard rule](../src/README.md#crossing-the-boundary) and the harness.
@@ -28,7 +28,7 @@ They also cover the theme and the vendored colorscheme, plugin and treesitter tr
 Cargo discovers every `tests/*.rs`. **Bazel does not.** A new file needs a matching target in [`../BUILD.bazel`](../BUILD.bazel) or it runs under `cargo test` alone, which makes it a silent macOS-only gap. Declare it by kind:
 
 - **Real-nvim** — `wolf_nvim_test(name = "<file stem>")`, the [macro](../../wolf-test-support/README.md#declaring-a-real-neovim-test) that supplies the harness, the staged nvim and `init.lua`, their env and `no-sandbox`. A call passes only what its test adds: `size`, a `data` entry with the `env` value naming it, or `deps`. [`nvim-test-macro`](../../../tools/lint/README.md#nvim_test_macro) fails a file with `mod common;` and no call, and a call whose file has none.
-- **Headless** — a plain `rust_test` with no `common/`, carrying only what its test adds: `deps`, `size`, or a `data` entry with the `env` naming it, as `generated_bindings` stages `:gen_bindings`. `open_requests` and `window_queries` also carry `no-sandbox`, since the macOS build sandbox forbids their sockets.
+- **Headless** — a plain `rust_test` with no `common/`, carrying only what its test adds: `deps`, `size`, a `data` entry with the `env` naming it, as `generated_bindings` stages `:gen_bindings`, or `compile_data`, as `dom_metrics_bridge` compiles in wolf-core's stylesheet fixtures. `open_requests` and `window_queries` also carry `no-sandbox`, since the macOS build sandbox forbids their sockets.
 
 A test needing a vendored tree or tool adds it as `data` with the `env` its resolver reads, as `search` stages `rg` and the treesitter targets their trees. Every target is `//crates/wolf-ffi:<file stem>`.
 

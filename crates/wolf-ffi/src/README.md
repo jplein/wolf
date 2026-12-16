@@ -11,7 +11,6 @@ The rationale for these conventions is in [the bridge's decisions](../../../note
 ## Crossing the boundary
 
 - Anything returned inside a `Vec`, or carrying an owned `String`, is an opaque `extern "Rust"` type read through accessors. The transparent `swift_repr = "struct"` structs carry scalars and are re-exported at the crate root, so rlib consumers can name them ([why](../../../notes/crates-wolf-ffi-src-decisions.md#opaque-types-and-transparent-structs)).
-- The Swift signatures are in [`generated/wolf-ffi.swift`](../generated/wolf-ffi.swift).
 - Every entry point is infallible across the boundary. A shut-down core yields an empty-backed value — a `0x0` frame, an empty `Vec`, `""`, `false`, `0`.
 - Every function `mod ffi` declares, and every `extern "C"` function in `src/`, is one call of `guarded`, which catches a panic, logs it and returns the call's neutral value: what the call returns when it has nothing to give, as for a shut-down core. A `WolfCoreHandle` method passes it `Some(self)`, so a panic there also takes the core out and fires its wake. It kills the core as `kill` does, so `liveness` reads `DEAD` and `restart` answers `false`, or detaches a handle from a daemon's session, which then reads `connection_lost` ([Sessions](#sessions)). `//crates/wolf-ffi:guard_rule` checks both over every `.rs` file in `src/` ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-bridged-call-is-guarded)).
 - Colours reach Swift resolved in Rust against the snapshot's `HighlightTable`; Swift never re-resolves a highlight id.
@@ -45,7 +44,7 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 `mod command_kind` is the Rust side's record of each `wolf_core::Command` discriminant, contiguous from 0 but for its retired values. A removed command's value is retired: it joins `command_kind::RETIRED`, is never renumbered or reused, and Swift decodes it as it decodes any unknown value ([why](../../../notes/crates-wolf-ffi-src-decisions.md#discriminant-tables-are-append-only)).
 
-`//crates/wolf-ffi:commands` drains the `COMMAND_SPECS` rows as the values in order, past the retired ones, and `CommandSeamTests` checks Swift's decode through `wolf_ffi_command_kind_end`, `wolf_ffi_command_kind_retired` and `wolf_ffi_command_kind`, which the app does not call.
+`CommandSeamTests` checks Swift's decode through `wolf_ffi_command_kind_end`, `wolf_ffi_command_kind_retired` and `wolf_ffi_command_kind`, which the app does not call.
 
 ## Panes
 
@@ -54,6 +53,8 @@ A discriminant module declares its constants through `discriminants!`, which als
 ## Preview
 
 Core pushes a preview's body, and `FfiPreview.body_version` moves with each push. `preview_body` reads that body for an in-place swap and `preview_page` the page around it for a full load, both from the snapshot, with no Neovim call. `preview_asset` answers a `wolf-preview:` image request under core's guard ([Preview trust §5](../../../specs/preview-trust.md#5-the-image-url-scheme)). Swift keeps no copy of core's link classification, scheme or marker stride: it reads them through `wolf_ffi_classify_preview_link`, `wolf_ffi_preview_scheme` and `wolf_ffi_marker_column_stride`.
+
+`wolf_ffi_dom_measure_script`, `wolf_ffi_dom_fixture` and `wolf_ffi_dom_check` give the macOS stylesheet tests wolf-core's `MEASURE_SCRIPT`, a fixture by name and `check`'s violations; the app does not call them.
 
 `is_markdown_active()` is true from launch, because the startup buffer is the Markdown-typed `Untitled.md`, and it stays true across a Markdown-to-Markdown `:e`. So it never shows that a file opened: wait on `current_file()` for that.
 
