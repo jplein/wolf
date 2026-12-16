@@ -44,10 +44,15 @@ use wolf_core::{FileEntry, FileSearch, InputEvent, WakeFn, WolfCore};
 /// Upper bound for the MRU and settling polls, [`wait_for_mru_contains`] and [`wait_until`].
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Upper bound for a triggered rescan to land: covers the registry debounce
-/// (default 200 ms via `WOLF_RESCAN_DEBOUNCE_MS`) plus a full re-walk of a tiny
-/// temp tree plus nvim's autocmd -> notify latency.
+/// Upper bound for a rescan an nvim trigger drives to land: covers the registry
+/// debounce (default 200 ms via `WOLF_RESCAN_DEBOUNCE_MS`) plus a full re-walk of
+/// a tiny temp tree plus nvim's autocmd -> notify latency.
 const RESCAN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Upper bound for a rescan the filesystem watcher triggers to land. FSEvents can hold a
+/// watcher's events for many seconds and deliver them out of order, as `notes/known-flakes.md`
+/// records, so it is wider than [`RESCAN_TIMEOUT`], which bounds a rescan an nvim trigger drives.
+const WATCHER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long to block on a wake before re-checking the predicate (so we make
 /// progress even if a wake is missed/coalesced).
@@ -119,11 +124,17 @@ fn seed_primed_tree(cwd: &Path) {
 /// silence: writes `sentinel.md` with `std::fs`, polls until a watcher-driven
 /// rescan lists it, then [`settle`]s. Without this, a watcher that never
 /// started would pass (c) and (d) vacuously.
-fn prove_watcher_live(cwd: &Path, search: &FileSearch, wakes: &common::FlushWaiter) {
+fn prove_watcher_live(
+    cwd: &Path,
+    search: &FileSearch,
+    wakes: &common::FlushWaiter,
+    control: &mut common::WatchControl,
+) {
     write_file(&cwd.join("sentinel.md"), "s");
-    poll_search_until(
+    poll_watcher_until(
         search,
         wakes,
+        control,
         "sentinel.md to appear through the watcher (is the watch live?)",
         |view| view.entries.iter().any(|e| e.display == "sentinel.md"),
     );
@@ -226,18 +237,49 @@ fn wait_for_search_complete(search: &FileSearch, wakes: &common::FlushWaiter) ->
 /// Polls `search` until `pred` accepts its state (the rescan-landed check),
 /// waking on `wakes`, then returns a snapshot of the entries. Panics after
 /// [`RESCAN_TIMEOUT`] with `desc` and the entries seen last.
+///
+/// For a change only an nvim trigger surfaces, with the watcher off. A wait on
+/// the watcher uses [`poll_watcher_until`].
 fn poll_search_until(
     search: &FileSearch,
     wakes: &common::FlushWaiter,
     desc: &str,
-    mut pred: impl FnMut(&FileSearchState) -> bool,
+    pred: impl FnMut(&FileSearchState) -> bool,
 ) -> Vec<FileEntry> {
-    let deadline = Instant::now() + RESCAN_TIMEOUT;
+    poll_rescan(search, wakes, RESCAN_TIMEOUT, desc, pred)
+        .unwrap_or_else(|timeout| panic!("{timeout}"))
+}
+
+/// Polls as [`poll_search_until`] does, for a change only the filesystem watcher surfaces, for
+/// up to [`WATCHER_TIMEOUT`]. It writes `control`'s file as it starts, and its timeout panic
+/// appends the control's [`verdict`](common::WatchControl::verdict).
+fn poll_watcher_until(
+    search: &FileSearch,
+    wakes: &common::FlushWaiter,
+    control: &mut common::WatchControl,
+    desc: &str,
+    pred: impl FnMut(&FileSearchState) -> bool,
+) -> Vec<FileEntry> {
+    control.write();
+    poll_rescan(search, wakes, WATCHER_TIMEOUT, desc, pred)
+        .unwrap_or_else(|timeout| panic!("{timeout}; {}", control.verdict()))
+}
+
+/// The loop of [`poll_search_until`] and [`poll_watcher_until`]: the entries
+/// once `pred` accepts the state, or the timeout message after `bound`.
+fn poll_rescan(
+    search: &FileSearch,
+    wakes: &common::FlushWaiter,
+    bound: Duration,
+    desc: &str,
+    mut pred: impl FnMut(&FileSearchState) -> bool,
+) -> Result<Vec<FileEntry>, String> {
+    let deadline = Instant::now() + bound;
     loop {
         {
             let view = search.read();
             if pred(&view) {
-                return view.entries.to_vec();
+                return Ok(view.entries.to_vec());
             }
         }
         if Instant::now() >= deadline {
@@ -247,7 +289,9 @@ fn poll_search_until(
                 .iter()
                 .map(|e| e.display.clone())
                 .collect();
-            panic!("timed out after {RESCAN_TIMEOUT:?} waiting for: {desc}; entries={names:?}");
+            return Err(format!(
+                "timed out after {bound:?} waiting for: {desc}; entries={names:?}"
+            ));
         }
         let _ = wakes.wait_for_wake(POLL_INTERVAL);
     }
@@ -817,6 +861,7 @@ fn external_create_appears() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
+    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     assert!(
         displays(&baseline).contains("existing.md") && !displays(&baseline).contains("fresh.md"),
@@ -828,9 +873,10 @@ fn external_create_appears() {
 
     write_file(&cwd.join("fresh.md"), "f");
 
-    let entries = poll_search_until(
+    let entries = poll_watcher_until(
         &search,
         &wakes,
+        &mut control,
         "fresh.md to appear after an external create (a timeout means no watch is live \
          on the root, or its create event never reached the registry)",
         |view| view.entries.iter().any(|e| e.display == "fresh.md"),
@@ -879,6 +925,7 @@ fn external_delete_disappears() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
+    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     assert!(
         displays(&baseline).contains("doomed.md"),
@@ -889,9 +936,10 @@ fn external_delete_disappears() {
 
     fs::remove_file(cwd.join("doomed.md")).expect("failed to remove doomed.md");
 
-    let entries = poll_search_until(
+    let entries = poll_watcher_until(
         &search,
         &wakes,
+        &mut control,
         "doomed.md to disappear after an external delete (a timeout means no watch is \
          live, or the remove was not forwarded as force)",
         |view| !view.entries.iter().any(|e| e.display == "doomed.md"),
@@ -931,6 +979,7 @@ fn ignored_churn_leaves_version_unchanged() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
+    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     let listed = displays(&baseline);
     assert!(
@@ -943,7 +992,7 @@ fn ignored_churn_leaves_version_unchanged() {
          primed.md listed means it does not, and priming cannot work; got {listed:?}"
     );
     settle();
-    prove_watcher_live(&cwd, &search, &wakes);
+    prove_watcher_live(&cwd, &search, &wakes, &mut control);
     let v0 = prime(&cwd, &search);
 
     let build = cwd.join("build");
@@ -999,6 +1048,7 @@ fn external_modify_of_listed_file_leaves_version_unchanged() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
+    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     let listed = displays(&baseline);
     assert!(
@@ -1006,7 +1056,7 @@ fn external_modify_of_listed_file_leaves_version_unchanged() {
         "sanity: keep.md listed and primed.md hidden by `.git/info/exclude`; got {listed:?}"
     );
     settle();
-    prove_watcher_live(&cwd, &search, &wakes);
+    prove_watcher_live(&cwd, &search, &wakes, &mut control);
     let v0 = prime(&cwd, &search);
 
     let keep = cwd.join("keep.md");
@@ -1047,6 +1097,7 @@ fn gitignore_edit_refilters_listing() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
+    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     let listed = displays(&baseline);
     assert!(
@@ -1058,9 +1109,10 @@ fn gitignore_edit_refilters_listing() {
 
     append_to(&cwd.join(".gitignore"), "hide.md\n");
 
-    let entries = poll_search_until(
+    let entries = poll_watcher_until(
         &search,
         &wakes,
+        &mut control,
         "hide.md to disappear after `.gitignore` gained a rule for it (a timeout means the \
          `.gitignore` edit was not forwarded as force)",
         |view| !view.entries.iter().any(|e| e.display == "hide.md"),
@@ -1095,6 +1147,7 @@ fn rename_into_ignored_dir_disappears() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
+    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     let listed = displays(&baseline);
     assert!(
@@ -1106,9 +1159,10 @@ fn rename_into_ignored_dir_disappears() {
     fs::rename(cwd.join("moved.md"), cwd.join("build/moved.md"))
         .expect("failed to rename moved.md into build/");
 
-    let entries = poll_search_until(
+    let entries = poll_watcher_until(
         &search,
         &wakes,
+        &mut control,
         "moved.md to disappear after a rename into the ignored build/ (a timeout means the \
          rename was not forwarded as force)",
         |view| {

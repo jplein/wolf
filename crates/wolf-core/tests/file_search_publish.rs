@@ -7,26 +7,25 @@
 //!   entries before it publishes them as a new `version`.
 //! - `FileSearchState::tree`: the tree index of `entries`, published with every version, the
 //!   initial walk's and a rescan's swap alike, and `TreeIndex::rel_path_for`.
-//! - `WOLF_RESCAN_DEBOUNCE_MS`, read by `WolfCore::start`: a burst of watcher events is decided
-//!   once it has been quiet for the window, and no later than
+//! - `WOLF_RESCAN_DEBOUNCE_MS`, read by `WolfCore::start`: a burst of `wolf_fs_changed` events is
+//!   decided once it has been quiet for the window, and no later than
 //!   `wolf_core::files::RESCAN_MAX_WAIT_WINDOWS` windows after its first event.
 //!
 //! This is its own binary because those two variables are process-global. Every case starts its
 //! core through [`start_core_for`] and its search through [`start_listing`], which set or clear
 //! the variable under [`PUBLISH_ENV_LOCK`]; a direct start could read a value a parallel case set.
 //!
-//! `WOLF_FS_WATCH` stays unset, so the filesystem watcher is on, and the cases touch the tree
-//! only through `std::fs`. The timing cases rest on a premise about notify 8.2.0: it delivers
-//! events promptly, on inotify and on FSEvents alike, whose stream it creates with latency `0.0`
-//! and `kFSEventStreamCreateFlagNoDefer` (its `src/fsevent.rs`).
+//! [`start_listing`] starts every session with `WOLF_FS_WATCH=0`, so the filesystem watcher is
+//! off, and a case that needs a rescan asks for one with a `FocusGained` edge through
+//! `WolfCore::set_ui_focus`. The timing the cases assert is then the registry's alone: FSEvents
+//! can hold a watcher's events for many seconds and deliver them out of order, which would split
+//! a burst or stretch a bound (notes/crates-wolf-core-tests-decisions.md#fsevents-timing).
 
 mod common;
 
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -54,10 +53,6 @@ const LISTING_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the index case waits for a wake before it reads the session again.
 const WALK_POLL: Duration = Duration::from_millis(5);
 
-/// Settle after a walk completes, so the catch-up a new watch forwards has drained: well past
-/// the default rescan debounce plus a walk, as `file_search_rescan.rs`'s `DEBOUNCE_SETTLE` is.
-const DEBOUNCE_SETTLE: Duration = Duration::from_millis(1500);
-
 /// The rescan debounce of the burst case, in milliseconds.
 const BURST_DEBOUNCE_MS: u64 = 1000;
 
@@ -73,8 +68,8 @@ const BURST_QUIET: Duration = Duration::from_millis(2500);
 /// The rescan debounce of the churn case, in milliseconds.
 const CHURN_DEBOUNCE_MS: u64 = 200;
 
-/// The gap between two appends to the churned file, well inside [`CHURN_DEBOUNCE_MS`], so the
-/// churn never goes quiet for a window.
+/// The gap between two `FocusGained` edges of the churn case, well inside [`CHURN_DEBOUNCE_MS`],
+/// so the churn never goes quiet for a window.
 const CHURN_GAP: Duration = Duration::from_millis(50);
 
 /// How long the churn runs before the churn case removes its listed file.
@@ -82,10 +77,6 @@ const REMOVE_AFTER: Duration = Duration::from_millis(300);
 
 /// Slack past the debounce cap within which the removed file must leave the listing.
 const GONE_SLACK: Duration = Duration::from_secs(3);
-
-/// How long the churn goes on past the churn case's deadline, so the removal is decided while
-/// the churn still runs.
-const CHURN_OVERRUN: Duration = Duration::from_secs(2);
 
 /// Serializes every `{set or clear a variable; start; clear}` section of this binary.
 /// Mirrors `file_search_bounds.rs`'s `BOUNDS_ENV_LOCK`.
@@ -113,16 +104,6 @@ fn write_file(path: &Path, contents: &str) {
         fs::create_dir_all(parent).expect("failed to create parent dir");
     }
     fs::write(path, contents).expect("failed to write file");
-}
-
-/// Appends `contents` to `path` in place, so the watcher sees a modify of a listed file.
-fn append_to(path: &Path, contents: &str) {
-    let mut file = fs::OpenOptions::new()
-        .append(true)
-        .open(path)
-        .expect("failed to open file for append");
-    file.write_all(contents.as_bytes())
-        .expect("failed to append to file");
 }
 
 /// Writes [`TREE_FILE_COUNT`] files spread over two levels of directories.
@@ -159,17 +140,28 @@ fn start_core_for(cwd: &Path, debounce_ms: Option<u64>) -> WolfCore {
     core
 }
 
-/// Starts a file search on `core` with `WOLF_SEARCH_FLUSH_MS` set to `flush_ms`, or unset for
-/// `None`.
+/// Starts a file search on `core` with the filesystem watcher off (`WOLF_FS_WATCH=0`) and
+/// `WOLF_SEARCH_FLUSH_MS` set to `flush_ms`, or unset for `None`.
 fn start_listing(core: &WolfCore, wake: WakeFn, flush_ms: Option<u64>) -> FileSearch {
     let _env = lock_env();
+    std::env::set_var("WOLF_FS_WATCH", "0");
     match flush_ms {
         Some(ms) => std::env::set_var("WOLF_SEARCH_FLUSH_MS", ms.to_string()),
         None => std::env::remove_var("WOLF_SEARCH_FLUSH_MS"),
     }
     let search = core.start_file_search(wake);
     std::env::remove_var("WOLF_SEARCH_FLUSH_MS");
+    std::env::remove_var("WOLF_FS_WATCH");
     search
+}
+
+/// Forces an unfocused→focused edge on the captive nvim UI, which fires `FocusGained`:
+/// `init.lua`'s `WolfFsEvents` forwards it as a forced, pathless `wolf_fs_changed`. Nvim fires
+/// `FocusGained` only on the edge, so `false` goes first. Mirrors
+/// `file_search_rescan.rs::refocus_ui`.
+fn refocus_ui(core: &WolfCore) {
+    core.set_ui_focus(false);
+    core.set_ui_focus(true);
 }
 
 /// Polls `search` until `pred` accepts its state, waking on `wakes`, and panics with `desc` and
@@ -327,13 +319,13 @@ fn published_tree_indexes_the_published_entries() {
         );
     }
 
-    std::thread::sleep(DEBOUNCE_SETTLE);
     write_file(&cwd.join("late").join("new.md"), "n");
+    refocus_ui(&core);
     poll_listing(
         &search,
         &wakes,
         LISTING_TIMEOUT,
-        "late/new.md to be listed by a rescan after its create",
+        "late/new.md to be listed by a rescan after its create and a FocusGained edge",
         |listed| listed.contains("late/new.md"),
     );
 
@@ -420,8 +412,8 @@ fn short_flush_interval_publishes_before_the_walk_ends() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// (4) A burst of creates that lasts longer than the debounce window, with every gap inside it,
-/// is walked once, after it goes quiet.
+/// (4) A burst of creates, each followed by a `FocusGained` edge, that lasts longer than the
+/// debounce window, with every gap inside it, is walked once, after it goes quiet.
 #[test]
 fn burst_inside_the_debounce_window_walks_once() {
     let _ = common::require_nvim_bin();
@@ -450,12 +442,13 @@ fn burst_inside_the_debounce_window_walks_once() {
             std::thread::sleep(BURST_GAP);
         }
         write_file(&cwd.join(name), "b");
+        refocus_ui(&core);
     }
     poll_listing(
         &search,
         &wakes,
         LISTING_TIMEOUT,
-        "every burst file to be listed",
+        "every burst file to be listed after the burst's FocusGained edges",
         |listed| names.iter().all(|n| listed.contains(n)),
     );
     std::thread::sleep(BURST_QUIET);
@@ -472,9 +465,9 @@ fn burst_inside_the_debounce_window_walks_once() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// (5) Steady writes to a listed file, never quiet for a debounce window, do not hold back a
-/// pending rescan: a listed file removed during the churn leaves the listing within the cap of
-/// `RESCAN_MAX_WAIT_WINDOWS` windows, plus slack, while the churn still runs.
+/// (5) Steady `FocusGained` edges, never quiet for a debounce window, do not hold back a pending
+/// rescan: a listed file removed while they go on leaves the listing within the cap of
+/// `RESCAN_MAX_WAIT_WINDOWS` windows, plus slack, while the edges still go on.
 #[test]
 fn steady_churn_still_rescans_within_the_max_wait() {
     let _ = common::require_nvim_bin();
@@ -489,45 +482,37 @@ fn steady_churn_still_rescans_within_the_max_wait() {
     let (wake, wakes) = common::wake_channel();
     let search = start_listing(&core, wake, None);
     wait_listing_complete(&search, &wakes);
-    std::thread::sleep(DEBOUNCE_SETTLE);
 
-    let churn_ends = Instant::now() + REMOVE_AFTER + gone_within + CHURN_OVERRUN;
-    let stop = Arc::new(AtomicBool::new(false));
-    let churn = {
-        let stop = Arc::clone(&stop);
-        let path = cwd.join("churn.md");
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::SeqCst) && Instant::now() < churn_ends {
-                append_to(&path, "line\n");
-                std::thread::sleep(CHURN_GAP);
+    let churn_started = Instant::now();
+    let mut removed: Option<Instant> = None;
+    let listed = loop {
+        refocus_ui(&core);
+        if removed.is_none() && churn_started.elapsed() >= REMOVE_AFTER {
+            fs::remove_file(cwd.join("doomed.md")).expect("failed to remove doomed.md");
+            removed = Some(Instant::now());
+        }
+        let (version, listed) = {
+            let view = search.read();
+            (view.version, displays(&view.entries))
+        };
+        if let Some(at) = removed {
+            if !listed.contains("doomed.md") {
+                break listed;
             }
-        })
+            assert!(
+                at.elapsed() < gone_within,
+                "timed out after {gone_within:?} waiting for doomed.md to leave the listing \
+                 while a FocusGained edge fires every {CHURN_GAP:?} under a {debounce:?} \
+                 debounce; version {version}, {listed:?}"
+            );
+        }
+        std::thread::sleep(CHURN_GAP);
     };
-
-    std::thread::sleep(REMOVE_AFTER);
-    fs::remove_file(cwd.join("doomed.md")).expect("failed to remove doomed.md");
-    let (_, listed) = poll_listing(
-        &search,
-        &wakes,
-        gone_within,
-        &format!(
-            "doomed.md to leave the listing while churn.md is appended to every {CHURN_GAP:?} \
-             under a {debounce:?} debounce"
-        ),
-        |listed| !listed.contains("doomed.md"),
-    );
-    assert!(
-        !churn.is_finished(),
-        "premise: the churn must still run when doomed.md leaves the listing; it ended first, \
-         so the listing may have changed after the churn went quiet"
-    );
     assert!(
         listed.contains("keeper.md") && listed.contains("churn.md"),
         "the files left on disk must stay listed; got {listed:?}"
     );
 
-    stop.store(true, Ordering::SeqCst);
-    churn.join().expect("the churn thread panicked");
     drop(search);
     core.shutdown().expect("shutdown should be Ok");
 }
