@@ -13,8 +13,8 @@ import XCTest
 ///
 /// Premise: AppKit sends a scroll-wheel or mouse event to the view `hitTest(_:)` returns for its
 /// location, so a point that hit-tests to the web view, or a view inside it, is a point whose
-/// wheel scrolls the page. The page itself never loads where the gate runs (see
-/// `PreviewViewFixture`), so nothing here reads what it draws or how far it scrolls.
+/// wheel scrolls the page. Nothing here waits on the page, so nothing reads what it draws or how
+/// far it scrolls.
 ///
 /// | ID | Test | Kind |
 /// | --- | --- | --- |

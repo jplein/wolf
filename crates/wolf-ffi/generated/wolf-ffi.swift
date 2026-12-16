@@ -152,6 +152,15 @@ public func wolf_ffi_preview_scheme() -> RustString {
 public func wolf_ffi_classify_preview_link<GenericIntoRustString: IntoRustString>(_ uri: GenericIntoRustString, _ source_path: GenericIntoRustString) -> FfiPreviewLink {
     FfiPreviewLink(ptr: __swift_bridge__$wolf_ffi_classify_preview_link({ let rustString = uri.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = source_path.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
+public func wolf_ffi_dom_measure_script() -> RustString {
+    RustString(ptr: __swift_bridge__$wolf_ffi_dom_measure_script())
+}
+public func wolf_ffi_dom_fixture<GenericIntoRustString: IntoRustString>(_ name: GenericIntoRustString) -> RustString {
+    RustString(ptr: __swift_bridge__$wolf_ffi_dom_fixture({ let rustString = name.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
+public func wolf_ffi_dom_check<GenericIntoRustString: IntoRustString>(_ fixture: GenericIntoRustString, _ metrics: GenericIntoRustString) -> RustVec<RustString> {
+    RustVec(ptr: __swift_bridge__$wolf_ffi_dom_check({ let rustString = fixture.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = metrics.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
 public func wolf_ffi_cell_shapes_first() -> UInt32 {
     __swift_bridge__$wolf_ffi_cell_shapes_first()
 }

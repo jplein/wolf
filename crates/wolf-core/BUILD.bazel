@@ -378,11 +378,18 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+# The stylesheet fixtures, which wolf-ffi also compiles in for the macOS DOM tests.
+filegroup(
+    name = "stylesheet_fixtures",
+    srcs = glob(["tests/testdata/stylesheet/*.markdown"]),
+    visibility = ["//crates/wolf-ffi:__pkg__"],
+)
+
 rust_test(
     name = "markdown_dom_metrics",
     srcs = ["tests/markdown_dom_metrics.rs"],
     crate_root = "tests/markdown_dom_metrics.rs",
-    compile_data = glob(["tests/testdata/stylesheet/*.markdown"]),
+    compile_data = [":stylesheet_fixtures"],
     size = "small",
     edition = "2021",
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),

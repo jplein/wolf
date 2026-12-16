@@ -29,9 +29,9 @@ private final class StubNavigationAction: WKNavigationAction {
 /// A preview's `WKWebView` over a real core keeps a previewed document's script off and its pane
 /// on the document the container loaded (specs/preview-trust.md).
 ///
-/// No page loads where the gate runs (see `PreviewViewFixture`), so nothing here waits on one: the
-/// tests read the web view's configuration and ask its navigation delegate directly, with a stub
-/// action, reading the verdict it answers synchronously. The URLs sit under a directory nothing
+/// Nothing here waits on the page: the tests read the web view's configuration and ask its
+/// navigation delegate directly, with a stub action, reading the verdict it answers
+/// synchronously. The URLs sit under a directory nothing
 /// else loads, so none of the fixture's own loads can answer them.
 ///
 /// | ID | Test | Kind |

@@ -9,7 +9,7 @@ import XCTest
 /// Each test repeats what `PaneContainerView.previewInOtherPane()` and `editInOtherPane()`
 /// do — `otherPaneTarget(prefer:)`, then the bridge call with that target, then a wake —
 /// over a `TerminalViewFixture`, because AppKit routes no event to an offscreen window.
-/// No test waits on a page: the preview's web view is never asked to load anything here.
+/// No test waits on the preview's page.
 @MainActor
 final class OtherPaneFlowTests: XCTestCase {
 

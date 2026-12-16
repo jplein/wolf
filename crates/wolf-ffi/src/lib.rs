@@ -1375,6 +1375,15 @@ mod ffi {
         // A free fn needing no live core: core's classification of a link clicked in a preview,
         // `uri` as the web view resolved it, `source_path` the file the pane previews.
         fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPreviewLink;
+        // A free fn needing no live core, which the app does not call: the script a stylesheet
+        // test runs in a loaded preview page, `MEASURE_SCRIPT` of wolf-core's `dom_metrics`.
+        fn wolf_ffi_dom_measure_script() -> String;
+        // A free fn needing no live core, which the app does not call: the text of stylesheet
+        // fixture `name`, a file stem of wolf-core's `tests/testdata/stylesheet/`, or "" for none.
+        fn wolf_ffi_dom_fixture(name: String) -> String;
+        // A free fn needing no live core, which the app does not call: a line per violation of
+        // fixture `fixture` that `check` finds in `metrics`, or one saying why it judged nothing.
+        fn wolf_ffi_dom_check(fixture: String, metrics: String) -> Vec<String>;
         // A free fn needing no live core: the lowest code point `wolf_ffi_cell_shapes` draws,
         // `wolf_core::FIRST_SHAPED_CHAR`.
         fn wolf_ffi_cell_shapes_first() -> u32;
@@ -3536,6 +3545,98 @@ pub fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPr
     guarded(None, FfiPreviewLink::refused(), || {
         FfiPreviewLink::from_link(wolf_core::preview::link::classify(&uri, &source_path))
     })
+}
+
+/// The stylesheet fixtures of wolf-core's `tests/testdata/stylesheet/`, each by its file stem,
+/// which [`wolf_ffi_dom_fixture`] and [`wolf_ffi_dom_check`] serve.
+const DOM_FIXTURES: [(&str, &str); 6] = [
+    (
+        "headings",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/headings.markdown"),
+    ),
+    (
+        "paragraphs",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/paragraphs.markdown"),
+    ),
+    (
+        "scenes",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/scenes.markdown"),
+    ),
+    (
+        "inline-code",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/inline-code.markdown"),
+    ),
+    (
+        "borders",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/borders.markdown"),
+    ),
+    (
+        "faces",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/faces.markdown"),
+    ),
+];
+
+/// What [`wolf_ffi_dom_check`] answers when the check panics: a line, so that a panic never
+/// reads as the empty answer that passes.
+const DOM_CHECK_PANICKED: &str = "the stylesheet check panicked, so it judged nothing";
+
+/// Returns [`wolf_core::markdown::dom_metrics::MEASURE_SCRIPT`], which a stylesheet test runs in
+/// a loaded preview page as the body of an async function.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_dom_measure_script() -> String {
+    guarded(None, String::new(), || {
+        wolf_core::markdown::dom_metrics::MEASURE_SCRIPT.to_owned()
+    })
+}
+
+/// Returns the text of the stylesheet fixture `name`, a file stem of wolf-core's
+/// `tests/testdata/stylesheet/`, or the empty string when no fixture has that name.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_dom_fixture(name: String) -> String {
+    guarded(None, String::new(), || {
+        dom_fixture(&name).unwrap_or_default().to_owned()
+    })
+}
+
+/// Judges `metrics`, the JSON that [`wolf_core::markdown::dom_metrics::MEASURE_SCRIPT`] returned
+/// in a loaded preview page, against the stylesheet fixture `fixture`, a file stem as
+/// [`wolf_ffi_dom_fixture`] takes it, through [`wolf_core::markdown::dom_metrics::check`]. It
+/// answers one line per violation, the violation's `Display`.
+///
+/// An unknown fixture, a fixture that does not parse, metrics `check` cannot judge and a panic
+/// each answer one line saying so, so only the empty answer is a pass.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests call; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_dom_check(fixture: String, metrics: String) -> Vec<String> {
+    guarded(None, vec![DOM_CHECK_PANICKED.to_owned()], || {
+        let Some(text) = dom_fixture(&fixture) else {
+            return vec![format!("no stylesheet fixture is named {fixture:?}")];
+        };
+        let parsed = match wolf_core::markdown::dom_metrics::Fixture::parse(text) {
+            Ok(parsed) => parsed,
+            Err(e) => return vec![format!("fixture {fixture:?} does not parse: {e}")],
+        };
+        match wolf_core::markdown::dom_metrics::check(&parsed, &metrics) {
+            Ok(violations) => violations.iter().map(ToString::to_string).collect(),
+            Err(e) => vec![format!("the check could not judge the metrics: {e}")],
+        }
+    })
+}
+
+/// The text of the stylesheet fixture `name` in [`DOM_FIXTURES`], if any.
+fn dom_fixture(name: &str) -> Option<&'static str> {
+    DOM_FIXTURES
+        .iter()
+        .find(|&&(fixture, _)| fixture == name)
+        .map(|&(_, text)| text)
 }
 
 /// Returns [`wolf_core::FIRST_SHAPED_CHAR`], below which [`wolf_ffi_cell_shapes`] draws nothing,

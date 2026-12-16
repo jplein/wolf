@@ -305,8 +305,9 @@ final class ExtrasRestoreTests: XCTestCase {
   // MARK: - The views a restore seeds
 
   /// A restored tab's saved views are kept: the edit leaf's cursor and top line in the tab core
-  /// saves, and the preview leaf's scroll in `pendingSavedScrolls`, keyed by its window, which
-  /// no page loads offscreen to consume.
+  /// saves, and the preview leaf's scroll in `pendingSavedScrolls`, keyed by its window. The
+  /// preview's first finished load consumes that scroll, so it is read in the wake that ends the
+  /// restore's wait.
   func testARestoreSeedsTheSavedViewsAndAPreviewsScroll() {
     guard let dir = LiveCore.scratchDirectory(),
       let paths = write(["edited.md", "previewed.md"], lines: 30, in: dir)
@@ -328,8 +329,12 @@ final class ExtrasRestoreTests: XCTestCase {
     guard restoreSaved(fixture) else { return }
     let container = fixture.container
 
+    var seededScrolls: [Int64: Double]?
     let restored = fixture.wake {
-      container.published.restore == .restored && container.paneCount == 2
+      if seededScrolls == nil, ![.none, .waiting].contains(container.published.restore) {
+        seededScrolls = container.pendingSavedScrolls
+      }
+      return container.published.restore == .restored && container.paneCount == 2
     }
     XCTAssertTrue(
       restored,
@@ -352,10 +357,11 @@ final class ExtrasRestoreTests: XCTestCase {
         + " \(String(describing: savedView)). No cursor means the restore seeded no view, so the"
         + " next save drops the saved cursor and top line")
     XCTAssertEqual(
-      container.pendingSavedScrolls[previewWin], 0.5,
-      "the preview leaf's window \(previewWin) must hold its saved scroll 0.5; pending scrolls"
-        + " \(container.pendingSavedScrolls). An entry under another key means the scroll is"
-        + " keyed by something other than the leaf's window")
+      seededScrolls?[previewWin], 0.5,
+      "the preview leaf's window \(previewWin) must hold its saved scroll 0.5 in the pending"
+        + " scrolls of the wake that ended the restore's wait: \(seededScrolls ?? [:]). An entry"
+        + " under another key means the scroll is keyed by something other than the leaf's"
+        + " window")
   }
 
   // MARK: - A restore over more than one pane

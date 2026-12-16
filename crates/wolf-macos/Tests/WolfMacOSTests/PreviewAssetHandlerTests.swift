@@ -36,10 +36,9 @@ private final class RecordingSchemeTask: NSObject, WKURLSchemeTask {
 /// A preview's web view serves its document's images through `PreviewAssetHandler`, which asks
 /// core for them, and sits below the container's overlays (specs/preview-trust.md).
 ///
-/// No page loads where the gate runs (see `PreviewViewFixture`), so the handler is asked directly,
-/// with a recording task, for the URL a page beside the source would request: the preview's base
-/// URI with its last component replaced. That a loaded page's image request reaches the handler is
-/// a person's check.
+/// The handler is asked directly, with a recording task, for the URL a page beside the source
+/// would request: the preview's base URI with its last component replaced. That a loaded page's
+/// image request reaches the handler is a person's check.
 ///
 /// | ID | Test | Kind |
 /// | --- | --- | --- |

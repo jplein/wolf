@@ -7,15 +7,14 @@ import XCTest
 
 @testable import WolfMacOS
 
-/// A `TerminalViewFixture` whose container shows a Markdown preview as the active pane, hosted
-/// in a real `WKWebView`: by default in a two-pane split, its source in the other pane, or with
-/// `split: false` as the lone pane, which the preview replaces in place.
+/// A `TerminalViewFixture` whose container shows a preview of a Markdown source as the active
+/// pane, hosted in a real `WKWebView`: by default in a two-pane split, its source in the other
+/// pane, or with `split: false` as the lone pane, which the preview replaces in place.
 ///
-/// The page is never waited for, and no test may depend on it: where the gate runs, the
-/// worker's Seatbelt profile keeps WebKit from issuing the sandbox extensions its WebContent
-/// process needs, so no page loads and no script runs. The web view is still a real one, with
-/// its real responder chain. Every step that does not happen fails the calling test with a
-/// `premise:` message and makes `init` return `nil`.
+/// The page loads where the gate runs, under the worker's `seatbelt-webkit` Seatbelt profile,
+/// but only a test that calls `waitForPage()` may depend on it. The web view is a real one, with
+/// its real responder chain, configuration and scheme handler. Every step that does not happen
+/// fails the calling test with a `premise:` message and makes `init` return `nil`.
 @MainActor
 final class PreviewViewFixture {
   /// The fixture the container, window and core come from.
@@ -27,14 +26,23 @@ final class PreviewViewFixture {
   /// The absolute path of `probe.md`, the previewed source.
   let probePath: String
 
+  /// The source `init` previews when given none.
+  nonisolated static let probeSource = "# Probe\n\nA short document to preview.\n"
+
+  /// How long `waitForPage()` waits for the page, and `evaluateInPage(_:)` for a script's
+  /// answer. Widen it, never tighten it, when a loaded host misses it.
+  static let pageTimeout: TimeInterval = 30
+
   var container: PaneContainerView { base.container }
   var handle: WolfCoreHandle { base.handle }
   var window: OffscreenWindow { base.renderer.window }
 
-  /// Splits the editor, unless `split` is `false`, and previews `probe.md` in the current pane,
-  /// which becomes the active pane, over `initLua` when given.
+  /// Writes `source`, a Markdown source, to `probe.md`, splits the editor unless `split` is
+  /// `false`, and previews `probe.md` in the current pane, which becomes the active pane, over
+  /// `initLua` when given.
   init?(
-    initLua: String? = nil, split: Bool = true, file: StaticString = #filePath, line: UInt = #line
+    initLua: String? = nil, split: Bool = true, source: String = probeSource,
+    file: StaticString = #filePath, line: UInt = #line
   ) {
     guard let base = TerminalViewFixture(initLua: initLua, file: file, line: line) else {
       return nil
@@ -55,9 +63,8 @@ final class PreviewViewFixture {
       return nil
     }
     let probePath = (cwd as NSString).appendingPathComponent("probe.md")
-    let probe = "# Probe\n\nA short document to preview.\n"
     do {
-      try probe.write(toFile: probePath, atomically: true, encoding: .utf8)
+      try source.write(toFile: probePath, atomically: true, encoding: .utf8)
     } catch {
       XCTFail("premise: could not write \(probePath): \(error)", file: file, line: line)
       base.shutdown()
@@ -124,6 +131,54 @@ final class PreviewViewFixture {
     self.web = web
     self.previewWin = previewWin
     self.probePath = probePath
+  }
+
+  /// Runs render wakes until the preview's page has finished loading, and returns whether it
+  /// did within `pageTimeout`; when it did not, it fails the calling test with a `premise:`
+  /// message.
+  @discardableResult
+  func waitForPage(file: StaticString = #filePath, line: UInt = #line) -> Bool {
+    let loaded = base.live.waitFor(timeout: Self.pageTimeout) {
+      container.onRenderWake()
+      return container.previewLoadedWins.contains(previewWin)
+    }
+    if !loaded {
+      XCTFail(
+        "premise: the preview's page in window \(previewWin) did not finish loading within"
+          + " \(Self.pageTimeout) s, at \(String(describing: web.url)): the navigation failed or"
+          + " was cancelled, or WebKit's content process did not run, as under a Seatbelt profile"
+          + " without seatbelt-webkit's grants", file: file, line: line)
+    }
+    return loaded
+  }
+
+  /// Runs `script` in the loaded page as the body of an async function, in
+  /// `PaneContainerView.previewWorld`, and returns the string it answers; `nil`, with the
+  /// calling test failed, when it throws, answers anything but a string, or does not settle
+  /// within `pageTimeout`. No render wake runs meanwhile, so no reload replaces the page.
+  func evaluateInPage(_ script: String, file: StaticString = #filePath, line: UInt = #line)
+    -> String?
+  {
+    var answer: Result<Any, Error>?
+    web.callAsyncJavaScript(
+      script, arguments: [:], in: nil, in: PaneContainerView.previewWorld
+    ) { answer = $0 }
+    LiveCore.spin(timeout: Self.pageTimeout) { answer != nil }
+    switch answer {
+    case .success(let value as String):
+      return value
+    case .success(let value):
+      XCTFail(
+        "premise: the script answered \(String(describing: value)), not a string",
+        file: file, line: line)
+    case .failure(let error):
+      XCTFail("premise: the script failed in the page: \(error)", file: file, line: line)
+    case nil:
+      XCTFail(
+        "premise: the script did not settle within \(Self.pageTimeout) s", file: file,
+        line: line)
+    }
+    return nil
   }
 
   func shutdown() {

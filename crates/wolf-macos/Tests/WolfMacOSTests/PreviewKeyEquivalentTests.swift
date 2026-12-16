@@ -18,9 +18,9 @@ import XCTest
 /// shortcut. That is a premise read from WebKit's source (`WebViewImpl::performKeyEquivalent`,
 /// `executeSavedCommandBySelector` with `WKResponderChainSink`, `doneWithKeyEvent`).
 ///
-/// No WebContent process runs where the gate runs (see `PreviewViewFixture`), so the step in
-/// which the page answers the key cannot run. These tests model it by its known outcome: the
-/// page does not handle an unbound ⌘ chord, and its binding's command is `noop:`. Everything
+/// These tests do not wait on the page, so they model the step in which it answers the key by
+/// its known outcome: the page does not handle an unbound ⌘ chord, and its binding's command is
+/// `noop:`. Everything
 /// around that step runs on real objects: the web view, its responder chain, the production
 /// app menu and AppKit's menu matching. No window is key offscreen either, so where AppKit
 /// would route an event, the tests call the window's and the menu's `performKeyEquivalent`.
@@ -38,7 +38,7 @@ final class PreviewKeyEquivalentTests: XCTestCase {
 
   /// The web view passes a command it does not handle up its responder chain, and the
   /// container passes it on, so it reaches a sink hung at the chain's end as WebKit's
-  /// `WKResponderChainSink` is. No page is needed, so this runs without a web process.
+  /// `WKResponderChainSink` is. No page is needed, so this does not wait on one.
   func testAnUnhandledCommandFromThePreviewReachesTheEndOfTheResponderChain() {
     guard let fixture = PreviewViewFixture() else { return }
     defer { fixture.shutdown() }
@@ -61,12 +61,12 @@ final class PreviewKeyEquivalentTests: XCTestCase {
   /// With the preview's web view first responder, ⌘W reaches Close Pane and ⌘P reaches
   /// Command Palette….
   ///
-  /// WebKit's web-process step is modelled, since no WebContent process runs under the gate:
-  /// the page leaves the chord unhandled, so `noop:` goes up the web view's real responder
-  /// chain with a sink at its end, and only if the sink receives it is the event resent to
-  /// the real menu, as WebKit's resend through `NSApp.sendEvent` reaches it. Whether the
-  /// window's `performKeyEquivalent` claims the event is printed, not asserted: without a web
-  /// process the value pins WebKit internals the container does not decide.
+  /// WebKit's web-process step is modelled rather than awaited: the page leaves the chord
+  /// unhandled, so `noop:` goes up the web view's real responder chain with a sink at its end,
+  /// and only if the sink receives it is the event resent to the real menu, as WebKit's resend
+  /// through `NSApp.sendEvent` reaches it. Whether the window's `performKeyEquivalent` claims the
+  /// event is printed, not asserted: the value pins WebKit internals the container does not
+  /// decide.
   func testCommandWAndCommandPReachTheirMenuItemsWithThePreviewFirstResponder() {
     guard let fixture = PreviewViewFixture() else { return }
     defer { fixture.shutdown() }
