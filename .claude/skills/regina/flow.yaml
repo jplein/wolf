@@ -106,6 +106,7 @@ profiles:
     mach-xpc-services:
       - com.apple.WebKit.WebContent
       - com.apple.WebKit.Networking
+      - com.apple.WebKit.GPU
 
 start: merge
 
