@@ -4,6 +4,8 @@ The stylesheets and font payloads that [`markdown.rs`](../markdown.rs) compiles 
 
 `themes/default.css` is the CSS of `PreviewTheme::Default`. It holds a dark palette and a `prefers-color-scheme: light` one, so the document follows its host web view's light or dark preference, which each front-end sets from the app's resolved appearance ([Theming](../../../../specs/architecture.md#theming)). `assets/` holds the preview's faces, raw and as base64 sidecars, beside their licence texts, which [`licenses.rs`](../licenses.rs) compiles in.
 
+`dom_metrics.rs` is the stylesheet's DOM-metric check: `MEASURE_SCRIPT`, which a front-end runs in a loaded preview page, and `check`, which judges the JSON it returns against the spec's rules for a fixture of wolf-core's [`tests/testdata/stylesheet/`](../../tests/README.md). wolf-gnome's [stylesheet DOM tests](../../../wolf-gnome/tests/smoke_headless/README.md#the-stylesheets-dom-tests) run them.
+
 The module's own decisions are in [`../README.md`](../README.md#preview). The rationale for the decisions below, and the residuals the grid accepts, are in [the decisions of `src/markdown/`](../../../../notes/crates-wolf-core-src-markdown-decisions.md).
 
 ## Decisions
@@ -17,3 +19,5 @@ The module's own decisions are in [`../README.md`](../README.md#preview). The ra
 - `markdown.rs`, never a selector, decides which paragraphs the [paragraph rule](../../../../specs/markdown-stylesheet.md#paragraphs) and the [scene breaks](../../../../specs/markdown-stylesheet.md#scene-breaks) reach, and opens each with the classes `base.css` styles ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-paragraph-classes)).
 - Vertical values are literal px, never `calc()` over `--wolf-baseline` and never `rem`, and `line-height` is a length, never a unitless ratio ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#literal-px-values)).
 - The [edge rules](../../../../specs/markdown-stylesheet.md#edge-rules) keep each selector in its own rule, each unbounded in the anchor run it skips, and no fix to them comes from the `.wolf-src` side ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-edge-selectors)).
+- The stylesheet's rules are checked in the laid-out DOM of a real web view by `dom_metrics::check`, written once for both front-ends, each of which runs `MEASURE_SCRIPT` through its web view's call-async API. What the page cannot say, such as which paragraph is indented, tight or centred, is data in the fixture, never a rule in the checker ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#checking-the-stylesheet-from-the-dom)).
+- A face counts as loaded by its `FontFaceSet` entry's status and `document.fonts.check()` together, never the latter alone, and the faces a page uses are read from its computed styles ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#face-loading)).

@@ -1,6 +1,6 @@
 # wolf-core/src/markdown decisions
 
-Last verified at commit `a7ff41ffe13eadd295a109c5ae955ab5ccd837b4`.
+Last verified at commit `3f9c5b449e2bc6cc32f6bba767cc1f9868e7565f`.
 
 The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md).
 
@@ -67,6 +67,22 @@ Each is a `body.wolf-markdown > *` child selector, so an anchor placed inside a 
 
 No fix comes from the `.wolf-src` side: `:first-child` is structural, so nothing done to the anchor helps. The licence notices stay out of the body for the same reason ([Notices in the head](wolf-core/preview.md#notices-in-the-head)).
 
+## Checking the stylesheet from the DOM
+
+Screenshot smokes that count pixels of a colour per row test the stylesheet only indirectly: a face or theme change moves their counts with no rule broken, and every reading they quote has to be measured again. A page reports its own layout, through `getBoundingClientRect()`, `getComputedStyle()` and its `FontFaceSet`, so `MEASURE_SCRIPT` reads the boxes, styles and faces the rules constrain, and `check` compares them with what the rules say. `check` is pure and in wolf-core so that the rules are written once, for both front-ends, and its own tests can feed it hand-built metrics.
+
+What a rule needs to know about the source, such as which paragraph is indented, tight or centred, is data in the fixture, since deriving it in the checker would re-implement `markdown.rs`'s [paragraph classes](#the-paragraph-classes). The data sits in a comment-only HTML block, which the renderer treats as no block, so it moves nothing on the page it describes.
+
+The script runs through each front-end's call-async API, `call_async_javascript_function` on GNOME and `callAsyncJavaScript` on macOS, because it awaits `document.fonts.ready`, a promise `evaluate_javascript` cannot await. The page's `script-src 'none'` does not block a script the app injects: measured on WebKitGTK 2.54.1, the call returned its JSON under that policy.
+
+Positions are compared to within `TOLERANCE_PX`, below WebKit's 1/64 px layout unit, because a grown line shifts every block below it by a fraction. Measured on WebKitGTK 2.54.1, every block of a conforming page read a whole multiple of 24px from the body's top, and with `line-height: 24px` on inline code a one-line paragraph with code read 25px tall and the blocks below it shifted by half pixels.
+
+## Face loading
+
+A face counts as loaded only when its `FontFaceSet` entry's `status` reads `loaded` and `document.fonts.check()` agrees, because `check()` alone proves nothing. Measured on WebKitGTK 2.54.1, it answered true for a family no rule declares, for the italic of a family with only a normal face, with Source Serif 4's italic `@font-face` removed, and with Source Code Pro's italic given a corrupt payload, whose `status` read `error`.
+
+Which faces a page uses is read from the computed styles of the elements holding text of their own, because every `data:` face read `loaded` once `document.fonts.ready` settled, unused ones included. That a glyph is drawn from a loaded face is inferred from the font stack, not measured.
+
 ## Accepted residuals
 
-A table followed by a block whose `margin-top` exceeds 23px collapses against it and re-exposes that 1px, a constant error that does not accumulate. Images and display MathML have intrinsic heights that no CSS-only rule can snap to the grid, and no JavaScript re-snapping runs in the document.
+A table followed by a block whose `margin-top` exceeds 23px collapses against it and re-exposes that 1px, a constant error that does not accumulate. Images and display MathML have intrinsic heights that no CSS-only rule can snap to the grid, and no JavaScript re-snapping runs in the document. `check` does not excuse the table residual, so no stylesheet fixture puts such a block after a table.

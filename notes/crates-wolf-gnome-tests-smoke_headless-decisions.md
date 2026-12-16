@@ -20,7 +20,7 @@ With no portal GTK also leaves its font and xft settings unset, which leaves hos
 
 Every cage also gets a private mode-0700 `XDG_RUNTIME_DIR`, which separates its Wayland socket, WebKit's proxy sockets and its runtime files from every other cage's. It is defence in depth for the hand-off as well: the developer's own runtime directory holds their session `bus`, which GLib falls back to wherever no address is set.
 
-Every smoke holds one of a bounded number of cage slots for its whole body, because load stretches the scenarios' fixed settles; [Running the smokes](../crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) owns the count. Each scenario runs inside `cage` as a single shell command, since `cage` exports its `WAYLAND_DISPLAY` only to its own child process tree. And every smoke's environment comes from one helper, which is the only thing keeping a smoke run out of the developer's real state and configuration directories.
+Every smoke holds one of a bounded number of cage slots for its whole body, because load stretches the scenarios' fixed settles; [Running the smokes](../crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) owns the count. Two `cargo test` runs share no socket or file, but each sizes its slots for the whole host, so together they oversubscribe it. Each scenario runs inside `cage` as a single shell command, since `cage` exports its `WAYLAND_DISPLAY` only to its own child process tree. And every smoke's environment comes from one helper, which is the only thing keeping a smoke run out of the developer's real state and configuration directories.
 
 ## Launching
 
@@ -38,7 +38,7 @@ A session server process outlives the app that started it, holding its state dir
 
 `registry::socket_path` refuses a session socket path over `OPEN_SOCKET_PATH_MAX`, and `smoke_state_dir` sits under a parent no assertion bounds: under the Linux gate's `TMPDIR` a session socket there measured over the limit. `CageRuntime::fresh` asserts the runtime directory's length against `RUNTIME_DIR_MAX_BYTES`, which bounds a socket inside it, so a smoke of session servers keeps its state directory there.
 
-A `new-` command answers once its window has opened ([§3](../specs/wolf-command.md#3-commands)), not once its Neovim takes keys, and a key typed before the new window has the keyboard reaches the window that had it. A single typed attempt could then pass on the wrong Neovim or be lost, and a fixed sleep is the budget the launch rules keep out. So the readback names its Neovim, as `sc_type_until`'s `getcwd()` reads back the `--dir` session's directory, and is retried until it lands.
+A `new-` command answers once its window has opened ([§3](../specs/wolf-command.md#3-commands)), not once its Neovim takes keys, and a key typed before the new window has the keyboard reaches the window that had it. A single typed attempt could then pass on the wrong Neovim or be lost, and a fixed sleep is the budget the launch rules keep out. `wait_nvim_count` cannot stand in for the readback, since it counts only the app's own Neovim children, and a tab on a session server process has none. So the readback names its Neovim, as `sc_type_until`'s `getcwd()` reads back the `--dir` session's directory, and is retried until it lands.
 
 A one-window app's Quit commits the tree its last window's close would, so a relaunch smoke may end its first run with `quit_app`.
 
@@ -56,17 +56,27 @@ A new scenario parks the cursor off the asserted row because the block cursor tu
 
 A `pango-view` render is no measure of an OCR term: it reads the search status's `failed:` intact, where the sidebar's capture reads `faile` on every run.
 
-A colour smoke's control band is what rules out a coincidence: without it, the editor's own background matching the theme's would satisfy the assertion.
+A colour claim is read from pixels because OCR cannot tell light-on-dark from dark-on-light. A colour smoke's control band is what rules out a coincidence: without it, the editor's own background matching the theme's would satisfy the assertion.
 
 ## Evidence
+
+A doc or message gives a reading off a capture as a bound or an order of magnitude because an exact reading goes stale with every face, theme or chrome change while the claim it supports holds. A face change makes every exact reading a re-measurement, which cost a whole round in [regina-land-source-fonts](retrospectives/regina-land-source-fonts.md). A bound says what the assertion needs, so a render that moves inside it changes no prose.
 
 A red-run demonstration is a deliverable, not a formality, because a check can be aimed at the right property and still look somewhere the defect cannot appear. A press-and-release at two different cells enters visual mode by itself, so a drag assertion needs a round trip whose press and release are at the same cell to discriminate drag events at all. A wrapper that refuses to exec is never named `nvim`, so a child-name scan cannot see an uncapped retry loop, and a centered button spans the same midpoint whatever width it requests, so a center-derived click point is blind to a width regression. Only running the revert exposes any of them.
 
 An edit aimed at one leg can go red at an earlier one, since a scenario exits at its first failed readback and the Rust side stops at its first failing assertion. So a leg table records nothing a run decides, and exact readings stay out of it for the same reason. Its disabling edits and reds live in the plan and the coder's report, and [`falsifier-text`](../tools/lint/README.md#falsifier_text) keeps them out of the source, because there both go stale on the next change.
 
-A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive". Likewise "the app died with its Neovim", "not exactly one live child" and "the killed child never left the process table" are each distinct: folding two causes into one code destroys evidence.
+A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive". Frozen evidence is read before the exit status for the same reason: a later failure also exits non-zero. Likewise "the app died with its Neovim", "not exactly one live child" and "the killed child never left the process table" are each distinct: folding two causes into one code destroys evidence.
 
 A tab served inside the app asks its Neovim on close, which refuses while any of its buffers is modified, so a smoke clears the flag before it closes one. A focus chord is an intent core's pane model applies on a later wake's sync, while a click's `focus_win` rides the ordered input channel ahead of the keys that follow it, so only a click puts those keys in the pane.
+
+## The stylesheet's DOM tests
+
+Screenshot smokes that count pixels of a colour per row test the stylesheet's layout only indirectly: a face or theme change moves their counts with no rule broken. A page reports its own layout, so the DOM tests read the boxes, computed styles and faces the rules constrain, and the smokes keep what only the running app shows. Why the rules are checked from the DOM, and once for both front-ends, is in [the decisions of wolf-core's `src/markdown/`](crates-wolf-core-src-markdown-decisions.md#checking-the-stylesheet-from-the-dom).
+
+They live in this binary because a cage is spawned only through `cage_command`, as `cage_is_only_spawned_through_the_isolating_helper` enforces, and `CAGE_SLOTS` bounds concurrency only within its process. A web view needs the cage's display, which `cage` exports only to its own child process tree, so each test runs this binary again inside its cage on an `#[ignore]`d payload, as wolf-core's re-executed payloads do. The payload returns at once when its page variable is unset, so a run of the ignored tests outside a cage passes it.
+
+No app, Neovim or input runs, so the scenario waits for no readiness: its `exec` line carries arguments, which `is_launch_line` does not take for a launch. The view comes from the app's own `new_preview_view` and the page from `preview_page`, with the app's scheme, settings, script and content security policy, so the tests measure the page a pane loads rather than a copy of it. The payload also pins the dpi through the app's `pin_unset_xft_dpi`, without which a view created on a host not yet allocated reports a 0×0 viewport ([Pinning gtk-xft-dpi](crates/wolf-gnome/src/app.rs.md#pinning-gtk-xft-dpi)).
 
 ## Pixels and the pointer
 
@@ -89,5 +99,7 @@ Each cage has its own runtime directory, Wayland socket and session bus. What th
 ## Pointer injection
 
 Neovim's mouse API transports only the button code through the typeahead, while the position rides on globals the handler overwrites, so in-gesture commands landing a fraction of a millisecond apart all resolve at the last position. That is why they are paced, and why a flaking drag smoke wants a longer interval rather than a looser assertion.
+
+libwayland's client debug output prints `interface#id.event`, so a grep of it for `@` matches nothing, which reads like no events delivered.
 
 Each write through a fresh descriptor would close the FIFO and hand the helper a spurious end of file, which is why the scenario holds the write end open for its whole run. Its cleanup kills the helper before the app so that shutdown never races an event.
