@@ -155,6 +155,9 @@ public func wolf_ffi_classify_preview_link<GenericIntoRustString: IntoRustString
 public func wolf_ffi_dom_measure_script() -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_dom_measure_script())
 }
+public func wolf_ffi_dom_fixture_names() -> RustVec<RustString> {
+    RustVec(ptr: __swift_bridge__$wolf_ffi_dom_fixture_names())
+}
 public func wolf_ffi_dom_fixture<GenericIntoRustString: IntoRustString>(_ name: GenericIntoRustString) -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_dom_fixture({ let rustString = name.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }

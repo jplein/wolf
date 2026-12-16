@@ -1,13 +1,16 @@
-//! The preview stylesheet's DOM tests: each loads one fixture of wolf-core's
+//! The preview stylesheet's DOM tests: each loads a fixture of wolf-core's
 //! `tests/testdata/stylesheet/` into a preview web view built by the app's own constructor,
 //! reads the laid-out page with `MEASURE_SCRIPT`, and asserts that `check` finds no violation of
 //! specs/markdown-stylesheet.md in it, its colours included: each coloured element in the colour
-//! the root style carries for it, or in the theme's palette when the root carries none.
+//! the root style carries for it, or in the theme's palette when the root carries none. One test
+//! loads every fixture of the directory with no colour on the root, and DG1 and DG2 load the
+//! colours fixture under given root colours.
 //!
-//! No app runs. Each test runs this binary again inside its cage, on the `#[ignore]`d payload
-//! [`measure_page_payload`], which builds the view, loads the fixture's page as `preview_page`
-//! composes it, and writes the script's JSON into the cage's runtime directory; the test then
-//! judges that JSON against the fixture's expectations. Nothing is captured or OCRed.
+//! No app runs. Each fixture runs this binary again inside a cage of its own, on the `#[ignore]`d
+//! payload [`measure_page_payload`], which builds the view, loads the fixture's page as
+//! `preview_page` composes it, and writes the script's JSON into the cage's runtime directory;
+//! the test then judges that JSON against the fixture's expectations, its top-level blocks
+//! included. Nothing is captured or OCRed.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -93,7 +96,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
 /// It returns at once when `WOLF_DOM_PAGE` is unset, as wolf-core's re-executed payloads do, so
 /// a run of the ignored tests outside a DOM test's cage passes it.
 #[test]
-#[ignore = "the DOM tests' payload, run inside their cage by assert_fixture_holds"]
+#[ignore = "the DOM tests' payload, run inside their cage by fixture_failure"]
 fn measure_page_payload() {
     const PAYLOAD: &str = "preview_dom::measure_page_payload";
     let Some(page_path) = std::env::var_os(DOM_PAGE_ENV) else {
@@ -185,18 +188,24 @@ fn measure_page_payload() {
     }
 }
 
-/// Loads `fixture`'s page in its own cage through [`measure_page_payload`] and asserts that
-/// `check` finds no violation in the metrics the payload wrote, which judges each element's
-/// colour against `colours` on the root, or against the theme's palette when it is `None`.
+/// wolf-core's stylesheet fixtures, the directory every fixture is read from.
+fn fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../wolf-core/tests/testdata/stylesheet")
+}
+
+/// Loads `fixture`'s page in its own cage through [`measure_page_payload`] and returns why
+/// `check` does not pass the metrics the payload wrote, if it does not: its violations, judging
+/// each element's colour against `colours` on the root, or against the theme's palette when it
+/// is `None`, or the error that left it judging nothing, with the metrics. A cage that fails or
+/// writes no metrics panics.
 ///
 /// The page is the app's: `preview_page` around `render_body` of the whole fixture, the root
 /// style an uncapped pane gives with `colours`, and the base URI of the fixture's own path, so
 /// the content security policy, the inlined faces and the stylesheet are those a preview loads.
-fn assert_fixture_holds(test: &str, fixture: &str, colours: Option<&PreviewColours>) {
+/// The cage's slot is taken here and freed on return, so a caller holds none between fixtures.
+fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) -> Option<String> {
     let runtime_dir = require_smoke_env();
-    let source_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../wolf-core/tests/testdata/stylesheet")
-        .join(format!("{fixture}.markdown"));
+    let source_path = fixture_dir().join(format!("{fixture}.markdown"));
     let source_path = source_path.canonicalize().unwrap_or_else(|e| {
         panic!(
             "{test}: the fixture {} does not resolve: {e}",
@@ -239,22 +248,27 @@ fn assert_fixture_holds(test: &str, fixture: &str, colours: Option<&PreviewColou
         .unwrap_or_else(|e| panic!("{test}: failed to spawn `cage` for the DOM payload: {e}"));
     assert!(
         status.success(),
-        "{test}: the cage running the DOM payload exited {status}. A 101 is the payload \
-         panicking, and its message in the cage log names a failed load, a script error or the \
-         deadline; any other code is the cage, its bus or the scenario failing before or around \
-         the payload."
+        "{test}: the cage running the DOM payload on {fixture}.markdown exited {status}. A 101 \
+         is the payload panicking, and its message in the cage log names a failed load, a script \
+         error or the deadline; any other code is the cage, its bus or the scenario failing \
+         before or around the payload."
     );
     assert!(
         out.exists(),
-        "{test}: the cage exited 0 but the payload wrote no metrics to {}: its `--exact` name \
-         matched no test, so nothing loaded the page.",
+        "{test}: the cage exited 0 but the payload wrote no metrics of {fixture}.markdown to {}: \
+         its `--exact` name matched no test, so nothing loaded the page.",
         out.display()
     );
     let metrics = std::fs::read_to_string(&out)
         .unwrap_or_else(|e| panic!("{test}: failed to read {}: {e}", out.display()));
-    let violations = check(&parsed, &metrics).unwrap_or_else(|e| {
-        panic!("{test}: check could not judge the payload's metrics: {e}\n{metrics}")
-    });
+    let violations = match check(&parsed, &metrics) {
+        Ok(violations) => violations,
+        Err(e) => {
+            return Some(format!(
+                "{fixture}.markdown: check could not judge the payload's metrics: {e}\n{metrics}"
+            ))
+        }
+    };
 
     let readings: serde_json::Value = serde_json::from_str(&metrics)
         .unwrap_or_else(|e| panic!("{test}: the metrics check took are not JSON: {e}"));
@@ -271,111 +285,83 @@ fn assert_fixture_holds(test: &str, fixture: &str, colours: Option<&PreviewColou
         })
         .unwrap_or_default();
     eprintln!(
-        "{test} readings: {} block(s); scheme {}; body background {}, colour {}; used faces \
-         {used:?}; {} violation(s)",
+        "{test} {fixture} readings: {} block(s); scheme {}; body background {}, colour {}; used \
+         faces {used:?}; {} violation(s)",
         readings["blocks"].as_array().map_or(0, Vec::len),
         readings["scheme"],
         readings["body"]["background"],
         readings["body"]["color"],
         violations.len()
     );
+    if violations.is_empty() {
+        return None;
+    }
     let listed: Vec<String> = violations.iter().map(ToString::to_string).collect();
-    assert!(
-        violations.is_empty(),
-        "{test}: WebKitGTK's layout of {fixture}.markdown breaks the stylesheet's rules, each \
-         line a rule's anchor, the block and what it read against what the rule wants:\n{}",
+    Some(format!(
+        "WebKitGTK's layout of {fixture}.markdown breaks the stylesheet's rules, each line a \
+         rule's anchor, the block and what it read against what the rule wants:\n{}",
         listed.join("\n")
-    );
+    ))
 }
 
-/// Every heading level after a paragraph and after another heading, one line below the block
-/// before it, on the grid and in its face.
+/// Every fixture of wolf-core's stylesheet directory, each in a cage of its own with no colour
+/// on the root, keeps every rule: so a new fixture is loaded with no test written for it, and
+/// the colours fixture keeps the theme's palette, as before Neovim reports any colour.
 #[test]
-fn stylesheet_headings_hold_in_the_dom_under_cage() {
-    assert_fixture_holds(
-        "stylesheet_headings_hold_in_the_dom_under_cage",
-        "headings",
-        None,
+fn stylesheet_fixtures_hold_in_the_dom_under_cage() {
+    const TEST: &str = "stylesheet_fixtures_hold_in_the_dom_under_cage";
+    let dir = fixture_dir();
+    let mut stems: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{TEST}: failed to list {}: {e}", dir.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("{TEST}: failed to read {}: {e}", dir.display()))
+                .path()
+        })
+        .filter(|path| path.extension().is_some_and(|ext| ext == "markdown"))
+        .map(|path| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_else(|| panic!("{TEST}: {} has no UTF-8 stem", path.display()))
+                .to_string()
+        })
+        .collect();
+    stems.sort();
+    assert!(
+        !stems.is_empty(),
+        "{TEST}: premise: {} holds no `.markdown` fixture, so this test would load none",
+        dir.display()
     );
-}
 
-/// The paragraph rule: indents, closed gaps and kept space after every other block kind, inside
-/// a quote and a list item, and across a comment.
-#[test]
-fn stylesheet_paragraphs_hold_in_the_dom_under_cage() {
-    assert_fixture_holds(
-        "stylesheet_paragraphs_hold_in_the_dom_under_cage",
-        "paragraphs",
-        None,
+    let failures: Vec<String> = stems
+        .iter()
+        .filter_map(|stem| fixture_failure(TEST, stem, None))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{TEST}: {} of the {} fixture(s) {stems:?} fail in WebKitGTK:\n\n{}",
+        failures.len(),
+        stems.len(),
+        failures.join("\n\n")
     );
-}
-
-/// Scene markers centred on one line, and scene ends closing their gaps across comments.
-#[test]
-fn stylesheet_scenes_hold_in_the_dom_under_cage() {
-    assert_fixture_holds(
-        "stylesheet_scenes_hold_in_the_dom_under_cage",
-        "scenes",
-        None,
-    );
-}
-
-/// Inline code in paragraphs, headings and a list item grows no line box.
-#[test]
-fn stylesheet_inline_code_holds_in_the_dom_under_cage() {
-    assert_fixture_holds(
-        "stylesheet_inline_code_holds_in_the_dom_under_cage",
-        "inline-code",
-        None,
-    );
-}
-
-/// Tables and rules keep the grid below them through their compensation.
-#[test]
-fn stylesheet_borders_hold_in_the_dom_under_cage() {
-    assert_fixture_holds(
-        "stylesheet_borders_hold_in_the_dom_under_cage",
-        "borders",
-        None,
-    );
-}
-
-/// Every bundled face, upright and italic, is used and loaded from its inlined file.
-#[test]
-fn stylesheet_faces_hold_in_the_dom_under_cage() {
-    assert_fixture_holds("stylesheet_faces_hold_in_the_dom_under_cage", "faces", None);
 }
 
 /// DG1. A page whose root carries a colour for every element paints each element in its own.
 #[test]
 fn stylesheet_colours_hold_in_the_dom_under_cage() {
-    assert_fixture_holds(
-        "stylesheet_colours_hold_in_the_dom_under_cage",
-        "colours",
-        Some(&FULL),
-    );
+    const TEST: &str = "stylesheet_colours_hold_in_the_dom_under_cage";
+    let failure = fixture_failure(TEST, "colours", Some(&FULL));
+    assert!(failure.is_none(), "{TEST}: {}", failure.unwrap_or_default());
 }
 
 /// DG2. A link in no colour of its own, `Normal`'s, is underlined.
 #[test]
 fn stylesheet_link_without_a_colour_is_underlined_under_cage() {
+    const TEST: &str = "stylesheet_link_without_a_colour_is_underlined_under_cage";
     let underlined = PreviewColours {
         link_underlined: true,
         ..FULL
     };
-    assert_fixture_holds(
-        "stylesheet_link_without_a_colour_is_underlined_under_cage",
-        "colours",
-        Some(&underlined),
-    );
-}
-
-/// DG3. A page whose root carries no colour, before Neovim reports any, keeps the palette's.
-#[test]
-fn stylesheet_colours_keep_the_palette_without_neovims_under_cage() {
-    assert_fixture_holds(
-        "stylesheet_colours_keep_the_palette_without_neovims_under_cage",
-        "colours",
-        None,
-    );
+    let failure = fixture_failure(TEST, "colours", Some(&underlined));
+    assert!(failure.is_none(), "{TEST}: {}", failure.unwrap_or_default());
 }

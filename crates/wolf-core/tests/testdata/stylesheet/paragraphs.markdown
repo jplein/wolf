@@ -55,6 +55,7 @@ uniform follows a table.
 xray closes the page.
 
 <!-- expect
+blocks p p p p p p h4 p ul p blockquote p pre p hr p table p ul p
 alfa tight
 bravo indent tight
 charlie indent tight

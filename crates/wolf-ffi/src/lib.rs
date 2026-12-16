@@ -1381,6 +1381,9 @@ mod ffi {
         // A free fn needing no live core, which the app does not call: the script a stylesheet
         // test runs in a loaded preview page, `MEASURE_SCRIPT` of wolf-core's `dom_metrics`.
         fn wolf_ffi_dom_measure_script() -> String;
+        // A free fn needing no live core, which the app does not call: the file stem of each
+        // stylesheet fixture `wolf_ffi_dom_fixture` serves.
+        fn wolf_ffi_dom_fixture_names() -> Vec<String>;
         // A free fn needing no live core, which the app does not call: the text of stylesheet
         // fixture `name`, a file stem of wolf-core's `tests/testdata/stylesheet/`, or "" for none.
         fn wolf_ffi_dom_fixture(name: String) -> String;
@@ -3596,6 +3599,22 @@ const DOM_CHECK_PANICKED: &str = "the stylesheet check panicked, so it judged no
 pub fn wolf_ffi_dom_measure_script() -> String {
     guarded(None, String::new(), || {
         wolf_core::markdown::dom_metrics::MEASURE_SCRIPT.to_owned()
+    })
+}
+
+/// Returns the file stem of each stylesheet fixture [`wolf_ffi_dom_fixture`] serves, in the
+/// order the bridge holds them, so that a stylesheet test runs every fixture without a list of
+/// its own.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_dom_fixture_names() -> Vec<String> {
+    guarded(None, Vec::new(), || {
+        DOM_FIXTURES
+            .iter()
+            .map(|&(stem, _)| stem.to_owned())
+            .collect()
     })
 }
 

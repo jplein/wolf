@@ -41,3 +41,7 @@ sierra lima lima lima.
 uniform lima lima lima.
 
 ###### victor closes the page
+
+<!-- expect
+blocks h1 h2 p h3 h4 p h5 h6 p h1 h2 h3 p h4 h5 p h6 h1 p h2 p h6
+-->

@@ -64,6 +64,14 @@ fn marker_id(line: u32, col: u32) -> String {
     format!("id=\"wl-{line}-{col}\"")
 }
 
+/// `html` from its `<body` tag on, or a marker saying it has none: what a failure
+/// message prints of a rendered document, since its head inlines every face as
+/// base64 and would bury the message.
+fn shown_body(html: &str) -> &str {
+    html.find("<body")
+        .map_or("(the document has no `<body` tag)", |at| &html[at..])
+}
+
 /// The per-100-column marker stride (`MARKER_COLUMN_STRIDE = 100`), re-declared
 /// LOCALLY as a behavioral constant. The source const is public and could be
 /// imported, but pinning the literal here keeps the assertion independent of the
@@ -84,30 +92,31 @@ const MULTIBYTE_CHAR_COUNT: usize = 120;
 #[test]
 fn render_html_wraps_body_in_a_themed_document() {
     let html = render_html("# Title\n\nHello", PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     // The doctype + <style> + body-class document wrapper.
     assert!(
         html.to_ascii_lowercase().contains("<!doctype html"),
-        "rendered document must open with a doctype: {html}"
+        "rendered document must open with a doctype"
     );
     assert!(
         html.contains("<style"),
-        "rendered document must embed a <style> block: {html}"
+        "rendered document must embed a <style> block"
     );
     assert!(
         html.contains(r#"class="wolf-markdown""#),
-        "the <body> must carry class=\"wolf-markdown\": {html}"
+        "the <body> must carry class=\"wolf-markdown\": {shown}"
     );
 
     // The rendered Markdown body itself.
     assert!(
         html.contains("<h1"),
-        "`# Title` must render an <h1>: {html}"
+        "`# Title` must render an <h1>: {shown}"
     );
-    assert!(html.contains("<p>"), "`Hello` must render a <p>: {html}");
+    assert!(html.contains("<p>"), "`Hello` must render a <p>: {shown}");
     assert!(
         html.contains("Title") && html.contains("Hello"),
-        "the source text must survive into the body: {html}"
+        "the source text must survive into the body: {shown}"
     );
 }
 
@@ -147,17 +156,18 @@ fn render_html_with_highlights_emits_inline_styled_spans_via_public_api() {
         }],
     };
     let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
+    let shown = shown_body(&html);
     assert!(
         html.contains(r#"<span style="color:#ff8800;font-weight:bold;">package</span>"#),
-        "the `package` token must render as an inline-styled span (color + bold): {html}"
+        "the `package` token must render as an inline-styled span (color + bold): {shown}"
     );
     assert!(
         html.contains("<pre"),
-        "the highlighted block must still be wrapped in <pre>: {html}"
+        "the highlighted block must still be wrapped in <pre>: {shown}"
     );
     assert!(
         html.contains(r#"class="language-go""#),
-        "the highlighted block must keep its `class=\"language-go\"`: {html}"
+        "the highlighted block must keep its `class=\"language-go\"`: {shown}"
     );
 }
 
@@ -183,10 +193,11 @@ fn every_hard_line_yields_a_column_zero_marker() {
     assert_eq!(line_count, 3, "sanity: this fixture has three hard lines");
 
     let html = render_html(source, PreviewTheme::Default);
+    let shown = shown_body(&html);
     for line in 1..=line_count {
         assert!(
             html.contains(&marker_id(line, 0)),
-            "every hard line must yield a `wl-{line}-0` anchor: {html}"
+            "every hard line must yield a `wl-{line}-0` anchor: {shown}"
         );
     }
 }
@@ -199,17 +210,18 @@ fn markers_appear_in_source_order() {
     let line_count = source.split('\n').count() as u32;
 
     let html = render_html(source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let mut last = None;
     for line in 1..=line_count {
         let idx = html
             .find(&marker_id(line, 0))
-            .unwrap_or_else(|| panic!("missing `wl-{line}-0` anchor in: {html}"));
+            .unwrap_or_else(|| panic!("missing `wl-{line}-0` anchor in: {shown}"));
         if let Some(prev) = last {
             assert!(
                 prev < idx,
                 "anchors must appear in source order: `wl-{line}-0` at {idx} \
-                 should follow the previous anchor at {prev}: {html}"
+                 should follow the previous anchor at {prev}: {shown}"
             );
         }
         last = Some(idx);
@@ -222,17 +234,18 @@ fn heading_marker_sits_immediately_before_its_tag() {
     // can map line 3 to the heading's top.
     let source = "para\n\n# Heading\n";
     let html = render_html(source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let marker = marker_id(3, 0);
     let marker_idx = html
         .find(&marker)
-        .unwrap_or_else(|| panic!("missing `wl-3-0` anchor in: {html}"));
+        .unwrap_or_else(|| panic!("missing `wl-3-0` anchor in: {shown}"));
     let heading_idx = html
         .find("<h1")
-        .unwrap_or_else(|| panic!("missing <h1> in: {html}"));
+        .unwrap_or_else(|| panic!("missing <h1> in: {shown}"));
     assert!(
         marker_idx < heading_idx,
-        "`wl-3-0` (at {marker_idx}) must precede its <h1> (at {heading_idx}): {html}"
+        "`wl-3-0` (at {marker_idx}) must precede its <h1> (at {heading_idx}): {shown}"
     );
 
     // "Immediately before": nothing but whitespace between the anchor span's close
@@ -244,7 +257,7 @@ fn heading_marker_sits_immediately_before_its_tag() {
     let tail = after_marker[close + "</span>".len()..].trim_start();
     assert!(
         tail.starts_with("<h1"),
-        "the `wl-3-0` anchor must sit immediately before its <h1> (found: {:.40}): {html}",
+        "the `wl-3-0` anchor must sit immediately before its <h1> (found: {:.40}): {shown}",
         tail
     );
 }
@@ -261,19 +274,20 @@ fn long_line_earns_a_per_hundred_column_marker() {
     let source = format!("short\n\n{long_line}");
 
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     assert!(
         html.contains(&marker_id(3, COLUMN_STRIDE)),
-        "a {LONG_LINE_LEN}-char line must earn a `wl-3-100` per-100-column anchor: {html}"
+        "a {LONG_LINE_LEN}-char line must earn a `wl-3-100` per-100-column anchor: {shown}"
     );
     assert!(
         !html.contains(&marker_id(3, 2 * COLUMN_STRIDE)),
         "a {LONG_LINE_LEN}-char line must NOT earn a `wl-3-200` anchor \
-         (200 !< {LONG_LINE_LEN}): {html}"
+         (200 !< {LONG_LINE_LEN}): {shown}"
     );
     assert!(
         !html.contains(&marker_id(1, COLUMN_STRIDE)),
-        "the short hard line 1 must NOT earn a `wl-1-100` anchor: {html}"
+        "the short hard line 1 must NOT earn a `wl-1-100` anchor: {shown}"
     );
 }
 
@@ -283,13 +297,14 @@ fn no_marker_span_inside_a_fenced_code_block() {
     // `<pre><code>`, where they would corrupt the code.
     let source = "# Heading\n\n```\nfn main() {}\ncode two\n```\n";
     let html = render_html(source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let pre_start = html
         .find("<pre")
-        .unwrap_or_else(|| panic!("missing <pre> for the fenced code block in: {html}"));
+        .unwrap_or_else(|| panic!("missing <pre> for the fenced code block in: {shown}"));
     let pre_end = html
         .find("</pre>")
-        .unwrap_or_else(|| panic!("missing </pre> in: {html}"));
+        .unwrap_or_else(|| panic!("missing </pre> in: {shown}"));
     let code_block = &html[pre_start..pre_end];
     assert!(
         !code_block.contains("wolf-src"),
@@ -303,7 +318,7 @@ fn no_marker_span_inside_a_fenced_code_block() {
     // The code lines' anchors still EXIST (collapsed before the block).
     assert!(
         html.contains(&marker_id(4, 0)),
-        "the code line's `wl-4-0` anchor must still exist (collapsed before <pre>): {html}"
+        "the code line's `wl-4-0` anchor must still exist (collapsed before <pre>): {shown}"
     );
 }
 
@@ -313,11 +328,12 @@ fn multi_line_paragraph_collapses_its_markers_before_the_single_p() {
     // unique `wl-{L}-0` anchor, and all of them collapse to BEFORE the single <p>.
     let source = "foo\nbar\nbaz";
     let html = render_html(source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     assert_eq!(
         html.matches("<p>").count(),
         1,
-        "the three lines must render as exactly one <p>: {html}"
+        "the three lines must render as exactly one <p>: {shown}"
     );
     let p_idx = html.find("<p>").expect("the paragraph must render a <p>");
 
@@ -325,10 +341,10 @@ fn multi_line_paragraph_collapses_its_markers_before_the_single_p() {
         let marker = marker_id(line, 0);
         let idx = html
             .find(&marker)
-            .unwrap_or_else(|| panic!("missing `wl-{line}-0` anchor in: {html}"));
+            .unwrap_or_else(|| panic!("missing `wl-{line}-0` anchor in: {shown}"));
         assert!(
             idx < p_idx,
-            "`wl-{line}-0` (at {idx}) must collapse to before the single <p> (at {p_idx}): {html}"
+            "`wl-{line}-0` (at {idx}) must collapse to before the single <p> (at {p_idx}): {shown}"
         );
     }
 }
@@ -352,16 +368,17 @@ fn per_hundred_column_marker_counts_characters_not_bytes() {
     let source = format!("# Title\n\n{multibyte_line}");
 
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     assert!(
         html.contains(&marker_id(3, COLUMN_STRIDE)),
         "a >=100-CHARACTER line must earn a `wl-3-100` anchor even when its byte \
-         length far exceeds 100: {html}"
+         length far exceeds 100: {shown}"
     );
     assert!(
         !html.contains(&marker_id(3, 2 * COLUMN_STRIDE)),
         "a ~{MULTIBYTE_CHAR_COUNT}-CHARACTER line must NOT earn a `wl-3-200` anchor \
-         (columns count characters, not bytes): {html}"
+         (columns count characters, not bytes): {shown}"
     );
 }
 
@@ -371,10 +388,11 @@ fn container_collapses_interior_line_markers_before_its_opening_tag() {
     // not per item: all anchors exist but resolve to its top. The items sit on lines 3, 4 and 5.
     let source = "intro\n\n- item one\n- item two\n- item three\n";
     let html = render_html(source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let list_idx = html
         .find("<ul>")
-        .unwrap_or_else(|| panic!("missing the container's opening <ul> in: {html}"));
+        .unwrap_or_else(|| panic!("missing the container's opening <ul> in: {shown}"));
 
     // Each interior line (3, 4, 5) still has a unique anchor, and each collapses to
     // BEFORE the container's opening tag.
@@ -382,11 +400,11 @@ fn container_collapses_interior_line_markers_before_its_opening_tag() {
         let marker = marker_id(line, 0);
         let idx = html
             .find(&marker)
-            .unwrap_or_else(|| panic!("missing interior `wl-{line}-0` anchor in: {html}"));
+            .unwrap_or_else(|| panic!("missing interior `wl-{line}-0` anchor in: {shown}"));
         assert!(
             idx < list_idx,
             "the interior `wl-{line}-0` anchor (at {idx}) must collapse to before the \
-             container's <ul> (at {list_idx}): {html}"
+             container's <ul> (at {list_idx}): {shown}"
         );
     }
 }
@@ -397,30 +415,31 @@ fn latex_math_renders_mathml_with_inlined_fonts() {
     // Math inlined as a data URI. Assert on stable contracts, never exact MathML bytes.
     let source = "Inline $e=mc^2$ here.\n\n$$\\int_0^1 x\\,dx$$\n";
     let html = render_html(source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     assert!(
         html.contains("<math"),
-        "the LaTeX math must render a <math> element: {html}"
+        "the LaTeX math must render a <math> element: {shown}"
     );
     assert!(
         html.contains("</math>"),
-        "the LaTeX math must close its <math> element: {html}"
+        "the LaTeX math must close its <math> element: {shown}"
     );
     assert!(
         html.contains("display=\"block\""),
-        "the display `$$...$$` math must render `display=\"block\"`: {html}"
+        "the display `$$...$$` math must render `display=\"block\"`: {shown}"
     );
     assert!(
         html.contains("@font-face"),
-        "the document must inline an @font-face rule: {html}"
+        "the document must inline an @font-face rule"
     );
     assert!(
         html.contains("data:font/woff2"),
-        "fonts must be inlined as base64 data:font/woff2 URIs: {html}"
+        "fonts must be inlined as base64 data:font/woff2 URIs"
     );
     assert!(
         html.contains("Latin Modern Math"),
-        "the document must bundle + pin the `Latin Modern Math` font: {html}"
+        "the document must bundle + pin the `Latin Modern Math` font"
     );
 }
 
@@ -715,11 +734,11 @@ const COMPENSATION_ALLOWLIST: &[(&str, &str, i32)] = &[
 fn style_block(html: &str) -> &str {
     let open = html
         .find("<style>")
-        .unwrap_or_else(|| panic!("the rendered document must embed a <style> block: {html}"));
+        .unwrap_or_else(|| panic!("the rendered document must embed a <style> block"));
     let start = open + "<style>".len();
     let end = html[start..]
         .find("</style>")
-        .unwrap_or_else(|| panic!("the <style> block must be closed: {html}"));
+        .unwrap_or_else(|| panic!("the <style> block must be closed"));
     &html[start..start + end]
 }
 
@@ -860,7 +879,7 @@ fn baseline_unit_is_declared() {
     assert!(
         html.contains("--wolf-baseline: 24px"),
         "the stylesheet must declare the grid unit `--wolf-baseline: 24px` on \
-         body.wolf-markdown: {html}"
+         body.wolf-markdown"
     );
 }
 
@@ -1033,11 +1052,9 @@ fn headings_declare_their_spec_margins() {
                 Some(expected),
                 "`{selector}` {edge} must be {expected}px per the table under \
                  specs/markdown-stylesheet.md#baseline-grid, found `{declared}`. \
-                 The grid sweep cannot see this value: 0, 24 and 48 are all \
-                 whole multiples of the {BASELINE}px baseline, so only this \
-                 assertion pins the amount. Every heading has one baseline above \
-                 it and one below, so a margin-bottom of 0 hugs the block after \
-                 it and a margin-top of 48 leaves two lines above it: {decls:?}"
+                 The grid sweep cannot see this value, since it passes any whole \
+                 multiple of the {BASELINE}px baseline. Every heading has one \
+                 baseline above it and one below: {decls:?}"
             );
         }
     }
@@ -1102,7 +1119,7 @@ fn heading_bottom_rule_is_gone_from_base_and_theme() {
          remaining color declaration paints nothing. That is exactly what makes \
          it dangerous: it is invisible today and becomes a loaded gun for \
          whoever next adds a border. This single check covers BOTH the dark \
-         palette and the `prefers-color-scheme: light` block: {html}"
+         palette and the `prefers-color-scheme: light` block"
     );
 }
 
@@ -1147,7 +1164,7 @@ fn blockquote_keeps_its_indent_without_a_border() {
          — base.css no longer gives blockquote a left border, so the color \
          declaration paints nothing and merely lies in wait for the next person \
          to add one. Covers both the dark palette and the \
-         `prefers-color-scheme: light` block: {html}"
+         `prefers-color-scheme: light` block"
     );
 }
 
@@ -1192,21 +1209,22 @@ fn hr_occupies_whole_baselines_and_is_painted_by_its_border() {
     // Theme guard: emitted after base.css, a leftover `hr { background-color }` wins and paints the
     // 24px box as a solid bar. Substring checks, since `rule_decls` cannot reach `@media`.
     let html = render_html("---\n", PreviewTheme::Default);
+    let theme = theme_css(PreviewTheme::Default);
     assert!(
         html.contains("border-top-color: var(--wolf-rule, var(--wolf-theme-rule))"),
         "the theme must color the hr via `border-top-color: var(--wolf-rule, \
          var(--wolf-theme-rule))`, not `background-color`. base.css is emitted BEFORE the \
          theme, so a leftover `hr {{ background-color }}` wins the cascade and paints the hr's \
-         {BASELINE}px grid box as a SOLID BAR instead of a hairline: {html}"
+         {BASELINE}px grid box as a SOLID BAR instead of a hairline: {theme}"
     );
     assert!(
         html.contains("--wolf-theme-rule: #3a3a3a"),
-        "the DARK palette must give the hr's border its `--wolf-theme-rule: #3a3a3a`: {html}"
+        "the DARK palette must give the hr's border its `--wolf-theme-rule: #3a3a3a`: {theme}"
     );
     assert!(
         html.contains("--wolf-theme-rule: #d0d0d0"),
         "the LIGHT (`prefers-color-scheme: light`) palette must give the hr's border its \
-         `--wolf-theme-rule: #d0d0d0`: {html}"
+         `--wolf-theme-rule: #d0d0d0`: {theme}"
     );
 }
 
@@ -1616,16 +1634,17 @@ fn tag_classes(tag_text: &str) -> Vec<String> {
 /// child sequence — tag name and classes. Do not feed it tables, MathML, or raw
 /// HTML blocks; assert on something else instead.
 fn body_children(html: &str) -> Vec<BodyChild> {
+    let shown = shown_body(html);
     let open = html
         .find("<body")
-        .unwrap_or_else(|| panic!("the rendered document must contain a <body>: {html}"));
+        .unwrap_or_else(|| panic!("the rendered document must contain a <body>"));
     let open_end = html[open..]
         .find('>')
-        .unwrap_or_else(|| panic!("the <body> start tag must be closed: {html}"));
+        .unwrap_or_else(|| panic!("the <body> start tag must be closed: {shown}"));
     let start = open + open_end + 1;
     let end = html[start..]
         .find("</body>")
-        .unwrap_or_else(|| panic!("the <body> must be closed: {html}"));
+        .unwrap_or_else(|| panic!("the <body> must be closed: {shown}"));
 
     let mut children = Vec::new();
     let mut depth = 0usize;
@@ -2116,16 +2135,17 @@ fn anchor_note(children: &[BodyChild], idx: usize, leading: bool) -> String {
 fn first_child_margin_reset_reaches_the_opening_heading() {
     // A document that opens with a heading: the case the opening-block rule exists for.
     let html = render_html("# Title\n\nBody text.\n", PreviewTheme::Default);
+    let shown = shown_body(&html);
     let children = body_children(&html);
     assert!(
         !children.is_empty(),
-        "the rendered body must have element children: {html}"
+        "the rendered body must have element children: {shown}"
     );
 
     let idx = children
         .iter()
         .position(|c| !c.is_anchor())
-        .unwrap_or_else(|| panic!("the body must contain a content block: {html}"));
+        .unwrap_or_else(|| panic!("the body must contain a content block: {shown}"));
     assert_eq!(
         children[idx].tag,
         "h1",
@@ -2136,6 +2156,10 @@ fn first_child_margin_reset_reaches_the_opening_heading() {
 
     let css = style_block(&html).to_string();
     let (winner, unsupported) = winning_margin(&css, &children, idx, true);
+    let &(_, unreset, _) = HEADING_MARGINS
+        .iter()
+        .find(|&&(selector, _, _)| selector == "h1")
+        .expect("HEADING_MARGINS has an h1 row");
 
     let (selector, value) = winner.unwrap_or_else(|| {
         panic!(
@@ -2150,15 +2174,15 @@ fn first_child_margin_reset_reaches_the_opening_heading() {
         "the opening <h1>'s winning `margin-top` is `{value}` (from `{selector}`), \
          but it MUST resolve to 0.\n\n\
          Why: the body has NO padding — it is deliberately flush to the pane's \
-         edges — so an unreset 24px `margin-top` on the opening block resolves \
+         edges — so an unreset {unreset}px `margin-top` on the opening block resolves \
          one of two ways. Either it collapses out through the body's top edge \
          (the body has no border-top, no padding-top, no clearance and \
          establishes no BFC, so parent-child collapsing applies) and displaces \
-         the WHOLE document 24px down; or, if the leading anchor's anonymous \
-         block box blocks the collapse-through, the 24px sits inside the body \
+         the WHOLE document {unreset}px down; or, if the leading anchor's anonymous \
+         block box blocks the collapse-through, the {unreset}px sit inside the body \
          between that box and the heading. Which one it is depends on the \
          anonymous container's inherited strut and is engine-dependent — and it \
-         does not matter, because BOTH put the opening heading 24px below the \
+         does not matter, because BOTH put the opening heading {unreset}px below the \
          top edge and defeat flush-to-edge. (In the collapse-out case there is \
          no visible COLOR gap: neither base.css nor the theme sets a background \
          on `html`, so the body's background propagates to the canvas and paints \
@@ -2171,8 +2195,8 @@ fn first_child_margin_reset_reaches_the_opening_heading() {
          something structural — `:first-child` matches the first element child \
          whatever it is, so it lands on an anchor span that has no margin to \
          zero — or it has lost the cascade to a later/more specific \
-         `margin-top`. Note 24px is still a multiple of {BASELINE}, so the grid \
-         sweep passes and only this test can see the bug.\n\n\
+         `margin-top`. That margin is a multiple of {BASELINE}px, so the grid \
+         sweep passes.\n\n\
          The fix belongs in the SELECTOR — it must reach the first non-anchor \
          block — and must NOT touch the `.wolf-src` rule itself, whose \
          `font-size: 0` / `line-height: 0` is load-bearing for scroll-sync.\n\n\
@@ -2193,12 +2217,13 @@ fn first_child_margin_reset_survives_a_multi_anchor_leading_run() {
     // A leading anchor run longer than one: leading blank lines flush a marker per skipped line
     // before the <h1> (long-heading anchors go inside it), and opening blank lines are ordinary.
     let html = render_html("\n\n# Title\n\nBody.\n", PreviewTheme::Default);
+    let shown = shown_body(&html);
     let children = body_children(&html);
 
     let idx = children
         .iter()
         .position(|c| !c.is_anchor())
-        .unwrap_or_else(|| panic!("the body must contain a content block: {html}"));
+        .unwrap_or_else(|| panic!("the body must contain a content block: {shown}"));
     assert_eq!(
         children[idx].tag,
         "h1",
@@ -2232,7 +2257,7 @@ fn first_child_margin_reset_survives_a_multi_anchor_leading_run() {
         Some(0),
         "the opening <h1>'s winning `margin-top` is `{value}` (from `{selector}`), \
          but it MUST resolve to 0 — {}.\n\n\
-         This is the SAME 24px displacement as \
+         This is the SAME displacement as \
          `first_child_margin_reset_reaches_the_opening_heading`, re-exposed by a \
          LONGER leading anchor run. A NARROW selector of the form\n\n    \
          body.wolf-markdown > .wolf-src:first-child + *\n\n\
@@ -2254,16 +2279,17 @@ fn last_child_margin_reset_reaches_the_closing_block() {
     // A trailing newline, the common case, puts a `wolf-src` anchor after the final block via
     // `flush_before(usize::MAX)`.
     let html = render_html("# Title\n\nLast paragraph.\n", PreviewTheme::Default);
+    let shown = shown_body(&html);
     let children = body_children(&html);
     assert!(
         !children.is_empty(),
-        "the rendered body must have element children: {html}"
+        "the rendered body must have element children: {shown}"
     );
 
     let idx = children
         .iter()
         .rposition(|c| !c.is_anchor())
-        .unwrap_or_else(|| panic!("the body must contain a content block: {html}"));
+        .unwrap_or_else(|| panic!("the body must contain a content block: {shown}"));
     assert_eq!(
         children[idx].tag,
         "p",
@@ -2323,12 +2349,13 @@ fn last_child_margin_reset_reaches_a_closing_heading() {
         ("h6", "Body.\n\n###### Closing\n"),
     ] {
         let html = render_html(source, PreviewTheme::Default);
+        let shown = shown_body(&html);
         let children = body_children(&html);
 
         let idx = children
             .iter()
             .rposition(|c| !c.is_anchor())
-            .unwrap_or_else(|| panic!("the body must contain a content block: {html}"));
+            .unwrap_or_else(|| panic!("the body must contain a content block: {shown}"));
         assert_eq!(
             children[idx].tag,
             tag,
@@ -2532,21 +2559,22 @@ fn long_single_line_paragraph_anchors_inside_the_paragraph() {
     let source = format!("# Title\n\n{paragraph}");
 
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let p_open = html
         .find("<p>")
-        .unwrap_or_else(|| panic!("the long line must render one <p>: {html}"));
+        .unwrap_or_else(|| panic!("the long line must render one <p>: {shown}"));
     let p_close = html
         .find("</p>")
-        .unwrap_or_else(|| panic!("the <p> must be closed: {html}"));
+        .unwrap_or_else(|| panic!("the <p> must be closed: {shown}"));
 
     let zero = html
         .find(&marker_id(3, 0))
-        .unwrap_or_else(|| panic!("missing the `wl-3-0` anchor: {html}"));
+        .unwrap_or_else(|| panic!("missing the `wl-3-0` anchor: {shown}"));
     assert!(
         zero < p_open,
         "the column-ZERO anchor must keep its block-top placement: `wl-3-0` at \
-         {zero} must precede the <p> at {p_open}: {html}"
+         {zero} must precede the <p> at {p_open}: {shown}"
     );
 
     let mut previous = p_open;
@@ -2554,7 +2582,7 @@ fn long_single_line_paragraph_anchors_inside_the_paragraph() {
         let col = stride * COLUMN_STRIDE;
         let idx = html
             .find(&marker_id(3, col))
-            .unwrap_or_else(|| panic!("missing the `wl-3-{col}` anchor: {html}"));
+            .unwrap_or_else(|| panic!("missing the `wl-3-{col}` anchor: {shown}"));
         assert!(
             previous < idx && idx < p_close,
             "REGRESSION: the `wl-3-{col}` anchor (at {idx}) must sit INSIDE the \
@@ -2564,7 +2592,7 @@ fn long_single_line_paragraph_anchors_inside_the_paragraph() {
              instead, the preview reveals the START of the paragraph while the \
              user is typing at its END — the exact reported symptom: `#wl-3-{col}` \
              resolves, but its rect is the paragraph's top, so cursor-follow \
-             scrolls the wrong wrapped visual line into view.\n\n{html}"
+             scrolls the wrong wrapped visual line into view.\n\n{shown}"
         );
         previous = idx;
     }
@@ -2578,13 +2606,14 @@ fn inline_marker_never_lands_inside_a_fenced_code_block() {
     let source = format!("# H\n\n```\n{code_line}\ncode two\n```\n");
 
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let pre_start = html
         .find("<pre")
-        .unwrap_or_else(|| panic!("missing <pre> for the fenced code block: {html}"));
+        .unwrap_or_else(|| panic!("missing <pre> for the fenced code block: {shown}"));
     let pre_end = html
         .find("</pre>")
-        .unwrap_or_else(|| panic!("missing </pre>: {html}"));
+        .unwrap_or_else(|| panic!("missing </pre>: {shown}"));
     let inside = &html[pre_start..pre_end];
     assert!(
         !inside.contains("wolf-src"),
@@ -2597,7 +2626,7 @@ fn inline_marker_never_lands_inside_a_fenced_code_block() {
     assert!(
         html.contains(&marker_id(4, COLUMN_STRIDE)),
         "the code line's `wl-4-100` anchor must still EXIST outside the <pre> \
-         (excluded from the block, never dropped): {html}"
+         (excluded from the block, never dropped): {shown}"
     );
 }
 
@@ -2623,13 +2652,14 @@ fn inline_marker_never_lands_inside_a_highlighted_code_block() {
     };
 
     let html = render_html_with_highlights(&source, PreviewTheme::Default, &[Some(block)]);
+    let shown = shown_body(&html);
 
     let pre_start = html
         .find("<pre")
-        .unwrap_or_else(|| panic!("missing <pre> for the highlighted block: {html}"));
+        .unwrap_or_else(|| panic!("missing <pre> for the highlighted block: {shown}"));
     let pre_end = html
         .find("</pre>")
-        .unwrap_or_else(|| panic!("missing </pre>: {html}"));
+        .unwrap_or_else(|| panic!("missing </pre>: {shown}"));
     let inside = &html[pre_start..pre_end];
     assert!(
         !inside.contains("wolf-src"),
@@ -2641,11 +2671,11 @@ fn inline_marker_never_lands_inside_a_highlighted_code_block() {
     );
     assert!(
         html.contains(r#"class="language-rust""#),
-        "the highlighted block must keep its `class=\"language-rust\"`: {html}"
+        "the highlighted block must keep its `class=\"language-rust\"`: {shown}"
     );
     assert!(
         html.contains(&marker_id(4, COLUMN_STRIDE)),
-        "the code line's `wl-4-100` anchor must still EXIST outside the <pre>: {html}"
+        "the code line's `wl-4-100` anchor must still EXIST outside the <pre>: {shown}"
     );
 }
 
@@ -2655,13 +2685,14 @@ fn image_alt_attribute_never_receives_a_marker() {
     // dropping raw HTML, so a leaked marker would corrupt `alt="…"` or vanish.
     let source = format!("![{}](i.png)", "alt word ".repeat(20));
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let img_start = html
         .find("<img")
-        .unwrap_or_else(|| panic!("missing the <img> element: {html}"));
+        .unwrap_or_else(|| panic!("missing the <img> element: {shown}"));
     let img_len = html[img_start..]
         .find("/>")
-        .unwrap_or_else(|| panic!("the <img> element must be closed with `/>`: {html}"));
+        .unwrap_or_else(|| panic!("the <img> element must be closed with `/>`: {shown}"));
     let img_tag = &html[img_start..img_start + img_len + "/>".len()];
     assert!(
         !img_tag.contains("wolf-src"),
@@ -2675,7 +2706,7 @@ fn image_alt_attribute_never_receives_a_marker() {
         html.contains(&marker_id(1, COLUMN_STRIDE)),
         "the `wl-1-100` anchor must still exist in the document — if it is missing \
          it leaked into the image and was silently dropped while the alt attribute \
-         was built: {html}"
+         was built: {shown}"
     );
 }
 
@@ -2691,29 +2722,30 @@ fn escapes_and_entities_survive_inline_anchoring() {
     );
 
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     assert!(
         html.contains("*escaped*"),
         "the escaped `\\*escaped\\*` must render as the literal `*escaped*`, \
-         uninterrupted by an anchor span: {html}"
+         uninterrupted by an anchor span: {shown}"
     );
     assert!(
         !html.contains("<em>"),
-        "the backslash escapes must still suppress emphasis (no <em>): {html}"
+        "the backslash escapes must still suppress emphasis (no <em>): {shown}"
     );
     assert_eq!(
         html.matches("&amp;").count(),
         1,
-        "the source's single `&amp;` must render exactly once, un-split: {html}"
+        "the source's single `&amp;` must render exactly once, un-split: {shown}"
     );
     assert!(
         !html.contains("&amp;amp;"),
-        "the entity must not be double-escaped: {html}"
+        "the entity must not be double-escaped: {shown}"
     );
     assert!(
         html.contains(&marker_id(1, COLUMN_STRIDE)),
         "a marker that cannot be placed by splitting must still be emitted \
-         somewhere (never dropped): {html}"
+         somewhere (never dropped): {shown}"
     );
 }
 
@@ -2725,25 +2757,26 @@ fn column_zero_markers_still_collapse_to_the_block_top() {
     let source = format!("{long_first_line}\nsecond line\nthird line\n");
 
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     assert_eq!(
         html.matches("<p>").count(),
         1,
-        "the three hard lines must render as exactly one <p>: {html}"
+        "the three hard lines must render as exactly one <p>: {shown}"
     );
     let p_open = html.find("<p>").expect("the paragraph must render a <p>");
     let p_close = html
         .find("</p>")
-        .unwrap_or_else(|| panic!("the <p> must be closed: {html}"));
+        .unwrap_or_else(|| panic!("the <p> must be closed: {shown}"));
 
     for line in 1..=3u32 {
         let idx = html
             .find(&marker_id(line, 0))
-            .unwrap_or_else(|| panic!("missing the `wl-{line}-0` anchor: {html}"));
+            .unwrap_or_else(|| panic!("missing the `wl-{line}-0` anchor: {shown}"));
         assert!(
             idx < p_open,
             "`wl-{line}-0` (at {idx}) must still collapse to before the <p> (at \
-             {p_open}) — the tier-4 fallback sweep depends on it: {html}"
+             {p_open}) — the tier-4 fallback sweep depends on it: {shown}"
         );
     }
 
@@ -2751,10 +2784,10 @@ fn column_zero_markers_still_collapse_to_the_block_top() {
         let col = stride * COLUMN_STRIDE;
         let idx = html
             .find(&marker_id(1, col))
-            .unwrap_or_else(|| panic!("missing the `wl-1-{col}` anchor: {html}"));
+            .unwrap_or_else(|| panic!("missing the `wl-1-{col}` anchor: {shown}"));
         assert!(
             p_open < idx && idx < p_close,
-            "`wl-1-{col}` (at {idx}) must sit inside the <p> ({p_open}..{p_close}): {html}"
+            "`wl-1-{col}` (at {idx}) must sit inside the <p> ({p_open}..{p_close}): {shown}"
         );
     }
 }
@@ -2764,6 +2797,7 @@ fn every_marker_id_appears_exactly_once() {
     // None emitted twice, none dropped, over a fixture that drives every placement path.
     let source = mixed_marker_fixture();
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let found = marker_ids_in_document_order(&html);
     let unique: HashSet<&String> = found.iter().collect();
@@ -2780,13 +2814,13 @@ fn every_marker_id_appears_exactly_once() {
     assert!(
         missing.is_empty(),
         "every marker the scheme predicts must exist in the document; missing \
-         {missing:?} (deferring a marker must never drop it): {html}"
+         {missing:?} (deferring a marker must never drop it): {shown}"
     );
     let extra: Vec<&&String> = unique.difference(&expected_set).collect();
     assert!(
         extra.is_empty(),
         "the document must not carry anchors the scheme does not predict; extra \
-         {extra:?}: {html}"
+         {extra:?}: {shown}"
     );
 }
 
@@ -2796,11 +2830,12 @@ fn column_zero_markers_appear_in_ascending_document_order() {
     // decrease; interior anchors break global order, so never widen the sweep to all `.wolf-src`.
     let source = mixed_marker_fixture();
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let lines = column_zero_marker_lines(&html);
     assert!(
         !lines.is_empty(),
-        "fixture sanity: the document must carry column-zero anchors: {html}"
+        "fixture sanity: the document must carry column-zero anchors: {shown}"
     );
     for pair in lines.windows(2) {
         assert!(
@@ -2833,38 +2868,39 @@ fn inline_marker_lands_inside_its_own_list_item() {
     );
 
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let ul_open = html
         .find("<ul>")
-        .unwrap_or_else(|| panic!("the two items must render one <ul>: {html}"));
+        .unwrap_or_else(|| panic!("the two items must render one <ul>: {shown}"));
     let ul_close = html
         .find("</ul>")
-        .unwrap_or_else(|| panic!("the <ul> must be closed: {html}"));
+        .unwrap_or_else(|| panic!("the <ul> must be closed: {shown}"));
     let first_li_close = html
         .find("</li>")
-        .unwrap_or_else(|| panic!("missing the first item's </li>: {html}"));
+        .unwrap_or_else(|| panic!("missing the first item's </li>: {shown}"));
     let last_li_close = html
         .rfind("</li>")
-        .unwrap_or_else(|| panic!("missing the second item's </li>: {html}"));
+        .unwrap_or_else(|| panic!("missing the second item's </li>: {shown}"));
     assert!(
         first_li_close < last_li_close,
-        "fixture sanity: the list must render TWO <li> elements: {html}"
+        "fixture sanity: the list must render TWO <li> elements: {shown}"
     );
 
     // 1. Column-zero still collapses to the container's top (unchanged).
     let zero = html
         .find(&marker_id(2, 0))
-        .unwrap_or_else(|| panic!("missing the `wl-2-0` anchor: {html}"));
+        .unwrap_or_else(|| panic!("missing the `wl-2-0` anchor: {shown}"));
     assert!(
         zero < ul_open,
         "the column-ZERO anchor must still collapse to the container top: `wl-2-0` \
-         at {zero} must precede the <ul> at {ul_open}: {html}"
+         at {zero} must precede the <ul> at {ul_open}: {shown}"
     );
 
     // 2. The interior anchor belongs to the SECOND item, not the first.
     let interior = html
         .find(&marker_id(2, COLUMN_STRIDE))
-        .unwrap_or_else(|| panic!("missing the `wl-2-100` anchor: {html}"));
+        .unwrap_or_else(|| panic!("missing the `wl-2-100` anchor: {shown}"));
     assert!(
         first_li_close < interior && interior < last_li_close,
         "the `wl-2-100` anchor (at {interior}) must sit inside the SECOND <li> — \
@@ -2875,33 +2911,34 @@ fn inline_marker_lands_inside_its_own_list_item() {
          `End` must be bounded by that End's own `range.end`. A container claims \
          every item's markers at its own `Start`, so an UNBOUNDED drain at the \
          first item's `End` flushes item two's marker into item one — and the \
-         preview then scrolls to the wrong list item.\n\n{html}"
+         preview then scrolls to the wrong list item.\n\n{shown}"
     );
 
     // 3. And it never escapes the list.
     assert!(
         interior < ul_close,
         "the `wl-2-100` anchor (at {interior}) must not escape the list (</ul> at \
-         {ul_close}): {html}"
+         {ul_close}): {shown}"
     );
 }
 
 // --- Nested excluded blocks: a container's deferred markers must not drain inside them ---
 // See notes/crates/wolf-core/tests/markdown_render.rs.md#nested-excluded-blocks
 
-/// The slice of `html` from the first `open` to the first `close`, with `html` in
-/// the panic message when either is missing. Crude on purpose — the fixtures
-/// below emit exactly one code block / table each.
+/// The slice of `html` from the first `open` to the first `close`, with its
+/// [`shown_body`] in the panic message when either is missing. Crude on purpose —
+/// the fixtures below emit exactly one code block / table each.
 fn region_between<'a>(html: &'a str, open: &str, close: &str) -> &'a str {
+    let shown = shown_body(html);
     let start = html
         .find(open)
-        .unwrap_or_else(|| panic!("missing `{open}` in: {html}"));
+        .unwrap_or_else(|| panic!("missing `{open}` in: {shown}"));
     let end = html
         .find(close)
-        .unwrap_or_else(|| panic!("missing `{close}` in: {html}"));
+        .unwrap_or_else(|| panic!("missing `{close}` in: {shown}"));
     assert!(
         start < end,
-        "`{open}` (at {start}) must precede `{close}` (at {end}): {html}"
+        "`{open}` (at {start}) must precede `{close}` (at {end}): {shown}"
     );
     &html[start..end]
 }
@@ -2909,6 +2946,7 @@ fn region_between<'a>(html: &'a str, open: &str, close: &str) -> &'a str {
 /// The failure message shared by the three nested-exclusion tests: names the bug
 /// and the required placement. `container` / `nested` describe the fixture.
 fn nested_exclusion_failure(container: &str, nested: &str, region: &str, html: &str) -> String {
+    let shown = shown_body(html);
     format!(
         "an anchor span landed inside the {nested} nested in a {container}.\n\n\
          A container defers markers across its WHOLE range, including ones whose \
@@ -2917,7 +2955,7 @@ fn nested_exclusion_failure(container: &str, nested: &str, region: &str, html: &
          point the suppression depth is already back to 0). Every other \
          code-block/table test uses a TOP-LEVEL block, where nothing is ever \
          deferred, so only this test can see the bug.\n\n\
-         Region: {region}\n\nDocument: {html}"
+         Region: {region}\n\nBody: {shown}"
     )
 }
 
@@ -2929,6 +2967,7 @@ fn nested_code_block_in_a_blockquote_takes_no_inline_marker() {
     let source = format!("> ```\n> {long}\n> ```\n");
 
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let inside = region_between(&html, "<pre", "</pre>");
     assert!(
@@ -2947,7 +2986,7 @@ fn nested_code_block_in_a_blockquote_takes_no_inline_marker() {
         assert!(
             html.contains(&marker_id(2, col)),
             "the code line's `wl-2-{col}` anchor must still EXIST outside the <pre> \
-             — excluded from the block, never dropped: {html}"
+             — excluded from the block, never dropped: {shown}"
         );
     }
 }
@@ -2960,19 +2999,20 @@ fn nested_code_block_in_a_list_item_takes_no_inline_marker() {
     let source = format!("- ```\n  {long}\n  ```\n");
 
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let li_open = html
         .find("<li>")
-        .unwrap_or_else(|| panic!("fixture sanity: the source must render a <li>: {html}"));
+        .unwrap_or_else(|| panic!("fixture sanity: the source must render a <li>: {shown}"));
     let inside = region_between(&html, "<pre", "</pre>");
     let pre_start = html
         .find("<pre")
-        .unwrap_or_else(|| panic!("missing <pre>: {html}"));
+        .unwrap_or_else(|| panic!("missing <pre>: {shown}"));
     assert!(
         li_open < pre_start,
         "fixture sanity: the fenced block must be NESTED inside the list item \
          (<li> at {li_open}, <pre> at {pre_start}) — if it is not, the test is not \
-         exercising the deferred path at all: {html}"
+         exercising the deferred path at all: {shown}"
     );
 
     assert!(
@@ -2990,7 +3030,7 @@ fn nested_code_block_in_a_list_item_takes_no_inline_marker() {
         let col = stride * COLUMN_STRIDE;
         assert!(
             html.contains(&marker_id(2, col)),
-            "the code line's `wl-2-{col}` anchor must still EXIST outside the <pre>: {html}"
+            "the code line's `wl-2-{col}` anchor must still EXIST outside the <pre>: {shown}"
         );
     }
 }
@@ -3003,13 +3043,14 @@ fn nested_table_in_a_list_item_takes_no_inline_marker() {
     let source = format!("- | a | b |\n  | --- | --- |\n  | {long_cell} | y |\n");
 
     let html = render_html(&source, PreviewTheme::Default);
+    let shown = shown_body(&html);
 
     let li_open = html.find("<li>").unwrap_or_else(|| {
         panic!(
             "fixture sanity: the source must render a <li>. If pulldown-cmark stopped \
              parsing this indented table inside the list item, FIX THE FIXTURE (a \
              blockquote-wrapped table reaches the same code path) rather than \
-             deleting the test: {html}"
+             deleting the test: {shown}"
         )
     });
     let table_start = html.find("<table").unwrap_or_else(|| {
@@ -3017,13 +3058,13 @@ fn nested_table_in_a_list_item_takes_no_inline_marker() {
             "fixture sanity: the source must render a <table> nested in the list \
              item. If pulldown-cmark stopped parsing it, FIX THE FIXTURE (a \
              blockquote-wrapped table reaches the same code path) rather than \
-             deleting the test: {html}"
+             deleting the test: {shown}"
         )
     });
     assert!(
         li_open < table_start,
         "fixture sanity: the table must be NESTED inside the list item (<li> at \
-         {li_open}, <table> at {table_start}): {html}"
+         {li_open}, <table> at {table_start}): {shown}"
     );
 
     let inside = region_between(&html, "<table", "</table>");
@@ -3041,7 +3082,7 @@ fn nested_table_in_a_list_item_takes_no_inline_marker() {
     assert!(
         html.contains(&marker_id(3, COLUMN_STRIDE)),
         "the long cell's `wl-3-100` anchor must still EXIST outside the <table> \
-         — excluded from the block, never dropped: {html}"
+         — excluded from the block, never dropped: {shown}"
     );
 }
 
@@ -3660,7 +3701,7 @@ fn the_licence_notices_sit_in_the_document_head() {
     let html = render_html("# Hi\n\ntext", PreviewTheme::Default);
 
     let body_at = html.find("<body").unwrap_or_else(|| {
-        panic!("the rendered document has no `<body` tag at all: {html}");
+        panic!("the rendered document has no `<body` tag at all");
     });
 
     for (font, phrase) in LICENCE_PHRASES {
@@ -3715,7 +3756,7 @@ const POLICY_HEAD_PREFIX: &str = "<!doctype html><html><head><meta charset=\"utf
 /// The text of `html` through its first `</head>`, inclusive.
 fn document_head(html: &str) -> &str {
     let end = html.find("</head>").unwrap_or_else(|| {
-        panic!("the rendered document has no `</head>`, so it has no head to judge: {html}")
+        panic!("the rendered document has no `</head>`, so it has no head to judge")
     });
     &html[..end + "</head>".len()]
 }

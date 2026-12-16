@@ -25,6 +25,7 @@ golf ends a scene after a paragraph<br><br>
 hotel follows a marker after a scene end.
 
 <!-- expect
+blocks p p p h4 p p p p p p p
 delta tight
 echo tight
 foxtrot indent tight

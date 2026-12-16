@@ -9,7 +9,8 @@
 //!
 //! A fixture is Markdown that the page renders whole. What the rules cannot read from the page,
 //! such as which paragraph is indented, is data in the fixture's expectation block, whose
-//! grammar is [`Fixture::parse`]'s.
+//! grammar is [`Fixture::parse`]'s. So is the list of the page's top-level blocks, which
+//! [`check`] compares before any rule, so that a page other than the fixture's is never judged.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -224,6 +225,9 @@ const EXPECT_OPEN: &str = "<!-- expect";
 /// The closing line of a fixture's expectation block, trimmed.
 const EXPECT_CLOSE: &str = "-->";
 
+/// The expectation-block word that declares the tags of the page's top-level blocks, in order.
+const BLOCKS: &str = "blocks";
+
 /// The expectation-block word that asks for every bundled face to be used.
 const EVERY_FACE: &str = "every-face";
 
@@ -295,6 +299,7 @@ struct Marks {
 #[derive(Clone, Debug)]
 pub struct Fixture {
     source: String,
+    blocks: Vec<String>,
     every_face: bool,
     every_colour: bool,
     marks: BTreeMap<String, Marks>,
@@ -303,18 +308,21 @@ pub struct Fixture {
 impl Fixture {
     /// Parses a fixture's text.
     ///
-    /// The text may hold one expectation block: a line that reads `<!-- expect` and a later one
+    /// The text holds one expectation block: a line that reads `<!-- expect` and a later one
     /// that reads `-->`, each trimmed. It is an HTML comment, which the renderer treats as no
-    /// block. Each non-blank line between is `every-face`, which asks that the page use every
-    /// [`BUNDLED_FACES`] entry, `every-colour`, which asks that it hold every element
-    /// [`COLOUR_READINGS`] names, or a paragraph's label, the first word of its text, followed
-    /// by one or more of `indent`, `tight` and `centred`. A paragraph the block does not name is
-    /// expected to have none of them. An unknown word, a label, `every-face` or `every-colour`
-    /// given twice, a word after either, a label with no word after it, a second block or an
-    /// unclosed one is an error naming it.
+    /// block. Each non-blank line between is `blocks` followed by the tag of each top-level block
+    /// the page renders, in order; `every-face`, which asks that the page use every
+    /// [`BUNDLED_FACES`] entry; `every-colour`, which asks that it hold every element
+    /// [`COLOUR_READINGS`] names; or a paragraph's label, the first word of its text, followed by
+    /// one or more of `indent`, `tight` and `centred`. A paragraph the block does not name is
+    /// expected to have none of them. A text with no `blocks` line, an unknown word, a label,
+    /// `blocks`, `every-face` or `every-colour` given twice, a word after either of the last two,
+    /// `blocks` or a label with no word after it, a second block or an unclosed one is an error
+    /// naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
         let mut fixture = Fixture {
             source: text.to_string(),
+            blocks: Vec::new(),
             every_face: false,
             every_colour: false,
             marks: BTreeMap::new(),
@@ -341,6 +349,17 @@ impl Fixture {
             let Some(first) = words.next() else {
                 continue;
             };
+            if first == BLOCKS {
+                if !fixture.blocks.is_empty() {
+                    return Err(format!("`{BLOCKS}` given twice"));
+                }
+                let tags: Vec<String> = words.map(str::to_string).collect();
+                if tags.is_empty() {
+                    return Err(format!("`{BLOCKS}` with no tag after it"));
+                }
+                fixture.blocks = tags;
+                continue;
+            }
             if first == EVERY_FACE {
                 if fixture.every_face {
                     return Err(format!("`{EVERY_FACE}` given twice"));
@@ -383,6 +402,11 @@ impl Fixture {
         if open {
             return Err(format!(
                 "an expectation block with no closing `{EXPECT_CLOSE}`"
+            ));
+        }
+        if fixture.blocks.is_empty() {
+            return Err(format!(
+                "no `{BLOCKS}` line: a fixture declares the top-level blocks its page renders"
             ));
         }
         Ok(fixture)
@@ -465,6 +489,15 @@ impl fmt::Display for Violation {
 pub enum CheckError {
     /// The metrics are not [`MEASURE_SCRIPT`]'s JSON.
     Metrics(serde_json::Error),
+    /// The page's top-level blocks are not the ones the fixture declares, so the page is not the
+    /// fixture's, as with an empty body, an extra wrapper or a missing block, which may break no
+    /// rule.
+    Blocks {
+        /// The tags the fixture's `blocks` line declares, in order.
+        declared: Vec<String>,
+        /// The tags of the page's top-level blocks, in order.
+        read: Vec<String>,
+    },
     /// An expectation's label is the label of `matches` paragraphs, not of exactly one.
     Label {
         /// The expectation's label.
@@ -478,6 +511,11 @@ impl fmt::Display for CheckError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             CheckError::Metrics(e) => write!(f, "the metrics are not the script's JSON: {e}"),
+            CheckError::Blocks { declared, read } => write!(
+                f,
+                "the page's top-level blocks read {read:?}, and the fixture declares \
+                 {declared:?}"
+            ),
             CheckError::Label { label, matches } => write!(
                 f,
                 "the expectation for `{label}` must name exactly one paragraph, and names \
@@ -491,7 +529,7 @@ impl std::error::Error for CheckError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             CheckError::Metrics(e) => Some(e),
-            CheckError::Label { .. } => None,
+            CheckError::Blocks { .. } | CheckError::Label { .. } => None,
         }
     }
 }
@@ -690,12 +728,25 @@ impl Judge<'_> {
 ///
 /// Positions are compared to within a hundredth of a pixel, relative to the body's top, and
 /// each coloured element is judged against the root's custom properties, or its palette's when
-/// the root carries none. Every
-/// expectation's label must be the label of exactly one paragraph, else the result is
-/// [`CheckError::Label`]; metrics missing a key the script writes are [`CheckError::Metrics`].
+/// the root carries none. A page whose top-level blocks are not the tags of the fixture's
+/// `blocks` line is [`CheckError::Blocks`], judged by no rule. Every expectation's label must be
+/// the label of exactly one paragraph, else the result is [`CheckError::Label`]; metrics missing
+/// a key the script writes are [`CheckError::Metrics`].
 pub fn check(fixture: &Fixture, metrics: &str) -> Result<Vec<Violation>, CheckError> {
     let metrics: Metrics = serde_json::from_str(metrics).map_err(CheckError::Metrics)?;
     let blocks = &metrics.blocks;
+
+    let read: Vec<String> = blocks
+        .iter()
+        .filter(|block| block.parent.is_none())
+        .map(|block| block.tag.clone())
+        .collect();
+    if read != fixture.blocks {
+        return Err(CheckError::Blocks {
+            declared: fixture.blocks.clone(),
+            read,
+        });
+    }
 
     let mut marks: Vec<Marks> = vec![Marks::default(); blocks.len()];
     for (label, mark) in &fixture.marks {

@@ -22,3 +22,7 @@ lima follows a rule.
 ## mike follows a rule
 
 november closes the page.
+
+<!-- expect
+blocks p table p table p hr p hr h2 p
+-->

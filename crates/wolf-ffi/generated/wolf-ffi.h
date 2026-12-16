@@ -1051,6 +1051,7 @@ uint32_t __swift_bridge__$wolf_ffi_marker_column_stride(void);
 void* __swift_bridge__$wolf_ffi_preview_scheme(void);
 void* __swift_bridge__$wolf_ffi_classify_preview_link(void* uri, void* source_path);
 void* __swift_bridge__$wolf_ffi_dom_measure_script(void);
+void* __swift_bridge__$wolf_ffi_dom_fixture_names(void);
 void* __swift_bridge__$wolf_ffi_dom_fixture(void* name);
 void* __swift_bridge__$wolf_ffi_dom_check(void* fixture, void* metrics);
 uint32_t __swift_bridge__$wolf_ffi_cell_shapes_first(void);

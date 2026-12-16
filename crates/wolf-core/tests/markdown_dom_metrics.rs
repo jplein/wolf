@@ -37,41 +37,73 @@
 //! | K23 | [`a_page_whose_root_carries_no_colour_takes_its_palettes`] |
 //! | K24 | [`a_root_carrying_some_colours_breaks_the_colour_rule`] |
 //! | K25 | [`every_colour_asks_for_each_coloured_element`] |
+//! | K26 | [`a_code_box_outside_its_block_breaks_inline_code_leading`] |
+//! | K27 | [`a_code_box_shorter_than_its_font_breaks_inline_code_leading`] |
+//! | K28 | [`a_paragraph_off_the_table_breaks_the_baseline_grid`] |
+//! | K29 | [`a_scene_marker_line_off_centre_breaks_the_scene_breaks`] |
+//! | K30 | [`a_rule_off_its_border_or_margins_breaks_border_compensation`] |
+//! | K31 | [`a_last_block_off_the_bodys_bottom_breaks_the_edge_rules`] |
+//! | K32 | [`a_paragraph_in_another_family_breaks_the_faces`] |
+//! | K33 | [`a_heading_off_its_weight_breaks_the_faces`] |
+//! | K34 | [`a_page_whose_blocks_are_not_the_fixtures_is_an_error`] |
+//! | K35 | [`an_opening_heading_with_a_top_margin_breaks_the_grid_and_the_edge_rules`] |
+//! | K36 | [`parse_requires_one_blocks_line_with_its_tags`] |
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use wolf_core::markdown::dom_metrics::{check, CheckError, Fixture, Rule, BUNDLED_FACES};
 use wolf_core::markdown::{preview_head, PreviewTheme};
 
-/// Each stylesheet fixture's name and text, as the front-ends' DOM tests load them.
-const FIXTURES: [(&str, &str); 7] = [
-    (
-        "headings",
-        include_str!("testdata/stylesheet/headings.markdown"),
-    ),
-    (
-        "paragraphs",
-        include_str!("testdata/stylesheet/paragraphs.markdown"),
-    ),
-    (
-        "scenes",
-        include_str!("testdata/stylesheet/scenes.markdown"),
-    ),
-    (
-        "inline-code",
-        include_str!("testdata/stylesheet/inline-code.markdown"),
-    ),
-    (
-        "borders",
-        include_str!("testdata/stylesheet/borders.markdown"),
-    ),
-    ("faces", include_str!("testdata/stylesheet/faces.markdown")),
-    (
-        "colours",
-        include_str!("testdata/stylesheet/colours.markdown"),
-    ),
-];
+/// The variable Bazel names the stylesheet fixtures' runfiles in, separated by spaces.
+const FIXTURES_ENV: &str = "WOLF_TEST_STYLESHEET_FIXTURES";
+
+/// Every `.markdown` fixture of `testdata/stylesheet/` as (file stem, text), sorted by stem, as
+/// the front-ends' DOM tests load them: under Bazel the runfiles [`FIXTURES_ENV`] lists, relative
+/// to the test's working directory, else the directory beside `CARGO_MANIFEST_DIR`. Panics as a
+/// premise when it finds none, so that no test over them passes on an empty read.
+fn fixtures() -> Vec<(String, String)> {
+    let paths: Vec<PathBuf> = match std::env::var(FIXTURES_ENV) {
+        Ok(listed) if !listed.trim().is_empty() => {
+            listed.split_whitespace().map(PathBuf::from).collect()
+        }
+        _ => {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/testdata/stylesheet");
+            std::fs::read_dir(&dir)
+                .unwrap_or_else(|e| panic!("premise: failed to list {}: {e}", dir.display()))
+                .map(|entry| {
+                    entry
+                        .unwrap_or_else(|e| {
+                            panic!("premise: failed to read {}: {e}", dir.display())
+                        })
+                        .path()
+                })
+                .collect()
+        }
+    };
+    let mut found: Vec<(String, String)> = paths
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|ext| ext == "markdown"))
+        .map(|path| {
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_else(|| panic!("premise: {} has no UTF-8 stem", path.display()))
+                .to_string();
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("premise: failed to read {}: {e}", path.display()));
+            (stem, text)
+        })
+        .collect();
+    found.sort();
+    assert!(
+        !found.is_empty(),
+        "premise: no `.markdown` fixture was read, from {FIXTURES_ENV} under Bazel or from \
+         testdata/stylesheet/ under Cargo, so every test over the fixtures would pass on none"
+    );
+    found
+}
 
 /// Each colour the colour rule judges, re-typed from the spec's Colours table: the element as
 /// `MEASURE_SCRIPT` names it under `colours`, its computed style property, and the root's custom
@@ -204,10 +236,25 @@ fn palette_page(scheme: &str, style: &str) -> Value {
     page
 }
 
-/// The expectations [`conforming_page`] keeps: which of its paragraphs are tight, indented
-/// and centred, and that it uses every bundled face.
-const CONFORMING_FIXTURE: &str = "<!-- expect\nevery-face\nbravo tight\ncharlie indent\n\
-                                  delta tight\necho indent\n§ centred\n-->\n";
+/// The expectations [`conforming_page`] keeps: its top-level blocks, which of its paragraphs
+/// are tight, indented and centred, and that it uses every bundled face.
+const CONFORMING_FIXTURE: &str = "<!-- expect\nblocks h2 p p blockquote table p hr p p h3\n\
+                                  every-face\nbravo tight\ncharlie indent\ndelta tight\n\
+                                  echo indent\n§ centred\n-->\n";
+
+/// The tags of [`CONFORMING_FIXTURE`]'s `blocks` line, re-typed.
+const CONFORMING_TAGS: [&str; 10] = [
+    "h2",
+    "p",
+    "p",
+    "blockquote",
+    "table",
+    "p",
+    "hr",
+    "p",
+    "p",
+    "h3",
+];
 
 /// [`CONFORMING_FIXTURE`], parsed.
 fn conforming_fixture() -> Fixture {
@@ -483,16 +530,16 @@ fn bundled_faces_are_the_heads_text_faces() {
     }
 }
 
-/// K2: every fixture parses whole, only the faces fixture asks for every face, and only the
-/// colours fixture for every coloured element.
+/// K2: every fixture of `testdata/stylesheet/` parses whole, only the faces fixture asks for
+/// every face, and only the colours fixture for every coloured element.
 #[test]
 fn every_fixture_parses() {
-    for (name, text) in FIXTURES {
-        let fixture = Fixture::parse(text)
+    for (name, text) in fixtures() {
+        let fixture = Fixture::parse(&text)
             .unwrap_or_else(|e| panic!("fixture {name}.markdown must parse, but parse said: {e}"));
         assert_eq!(
             fixture.source(),
-            text,
+            text.as_str(),
             "fixture {name}.markdown: source() must be the whole text, expectation block \
              included, since the DOM tests render it whole; left is source(), right the file."
         );
@@ -516,13 +563,13 @@ fn every_fixture_parses() {
 /// K3: an expectation block with an unknown word, or a label given twice, is refused.
 #[test]
 fn parse_rejects_an_unknown_word_and_a_repeated_label() {
-    let unknown = "bravo lima.\n\n<!-- expect\nbravo wide\n-->\n";
+    let unknown = "bravo lima.\n\n<!-- expect\nblocks p\nbravo wide\n-->\n";
     assert!(
         Fixture::parse(unknown).is_err(),
         "an expectation of the unknown word `wide` parsed, so a misspelt expectation would be \
          dropped and its paragraph judged as if unmarked."
     );
-    let repeated = "bravo lima.\n\n<!-- expect\nbravo indent\nbravo indent\n-->\n";
+    let repeated = "bravo lima.\n\n<!-- expect\nblocks p\nbravo indent\nbravo indent\n-->\n";
     assert!(
         Fixture::parse(repeated).is_err(),
         "an expectation block naming `bravo` twice parsed, so one label's two lines could \
@@ -834,11 +881,11 @@ fn every_colour_asks_for_each_coloured_element() {
 
     for (text, what) in [
         (
-            "<!-- expect\nevery-colour\nevery-colour\n-->\n",
+            "<!-- expect\nblocks p\nevery-colour\nevery-colour\n-->\n",
             "given twice",
         ),
         (
-            "<!-- expect\nevery-colour now\n-->\n",
+            "<!-- expect\nblocks p\nevery-colour now\n-->\n",
             "with the word `now` after it",
         ),
     ] {
@@ -846,6 +893,247 @@ fn every_colour_asks_for_each_coloured_element() {
             Fixture::parse(text).is_err(),
             "an expectation block with `every-colour` {what} parsed, so a garbled block would \
              pass for a plain one"
+        );
+    }
+}
+
+/// K26: from the conforming page, a code box reaching above or below its paragraph's box breaks
+/// inline-code leading, at that paragraph.
+#[test]
+fn a_code_box_outside_its_block_breaks_inline_code_leading() {
+    for (case, edge, value) in [
+        ("K26 (a), the code box above its block", "top", 427.0),
+        ("K26 (b), the code box below its block", "bottom", 453.0),
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][9]["code"][edge] = json!(value);
+        assert_breaks(
+            case,
+            &page,
+            &[(Rule::InlineCodeLeading, "body>p #9 \"golf\"")],
+        );
+    }
+}
+
+/// K27: from the conforming page, a code box shorter than its font size breaks inline-code
+/// leading, at its paragraph.
+#[test]
+fn a_code_box_shorter_than_its_font_breaks_inline_code_leading() {
+    let mut page = conforming_page();
+    page["blocks"][9]["code"]["top"] = json!(440.0);
+    assert_breaks(
+        "K27, a code box 12 px tall at font size 14",
+        &page,
+        &[(Rule::InlineCodeLeading, "body>p #9 \"golf\"")],
+    );
+}
+
+/// K28: from the conforming page, a paragraph off the spec table's font size, line height or
+/// top margin breaks the baseline grid, at that paragraph.
+#[test]
+fn a_paragraph_off_the_table_breaks_the_baseline_grid() {
+    for (case, key, value) in [
+        ("K28 (a), font-size 15", "fontSize", 15.0),
+        ("K28 (b), line-height 25", "lineHeight", 25.0),
+        ("K28 (c), margin-top 24", "marginTop", 24.0),
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][7][key] = json!(value);
+        assert_breaks(
+            case,
+            &page,
+            &[(Rule::BaselineGrid, "body>p #7 \"foxtrot\"")],
+        );
+    }
+}
+
+/// K29: from the conforming page, a scene marker still set `center` whose one line sits off its
+/// block's centre, or which lays out two lines, breaks the scene breaks, at that marker.
+#[test]
+fn a_scene_marker_line_off_centre_breaks_the_scene_breaks() {
+    for (case, lines) in [
+        (
+            "K29 (a), the marker's line at the start of its block",
+            json!([line(477.0, 499.0, 20.0, 40.0)]),
+        ),
+        (
+            "K29 (b), the marker on two line boxes",
+            json!([
+                line(477.0, 488.0, 630.0, 650.0),
+                line(488.0, 499.0, 630.0, 650.0)
+            ]),
+        ),
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][10]["lines"] = lines;
+        assert_breaks(case, &page, &[(Rule::SceneBreaks, "body>p #10 \"§\"")]);
+    }
+}
+
+/// K30: from the conforming page, a rule with no top border, no top margin or a bottom margin
+/// breaks border compensation, at the rule.
+#[test]
+fn a_rule_off_its_border_or_margins_breaks_border_compensation() {
+    for (case, key, value) in [
+        ("K30 (a), border-top 0", "borderTop", 0.0),
+        ("K30 (b), margin-top 0", "marginTop", 0.0),
+        ("K30 (c), margin-bottom 24", "marginBottom", 24.0),
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][8][key] = json!(value);
+        assert_breaks(
+            case,
+            &page,
+            &[(Rule::BorderCompensation, "body>hr #8 \"\"")],
+        );
+    }
+}
+
+/// K31: from the conforming page, a last block whose bottom is not the body's, or which keeps a
+/// bottom margin, breaks the edge rules at that block; the margin breaks the heading row too.
+#[test]
+fn a_last_block_off_the_bodys_bottom_breaks_the_edge_rules() {
+    let mut page = conforming_page();
+    page["body"]["bottom"] = json!(572.0);
+    assert_breaks(
+        "K31 (a), the body's bottom a line below its last block",
+        &page,
+        &[(Rule::EdgeRules, "body>h3 #11 \"india\"")],
+    );
+
+    let mut page = conforming_page();
+    page["blocks"][11]["marginBottom"] = json!(24.0);
+    assert_breaks(
+        "K31 (b), the last block's margin-bottom 24",
+        &page,
+        &[
+            (Rule::BaselineGrid, "body>h3 #11 \"india\""),
+            (Rule::EdgeRules, "body>h3 #11 \"india\""),
+        ],
+    );
+}
+
+/// K32: from the conforming page, a paragraph set in a family other than the body face breaks
+/// the faces, at that paragraph.
+#[test]
+fn a_paragraph_in_another_family_breaks_the_faces() {
+    let mut page = conforming_page();
+    page["blocks"][1]["fontFamily"] = json!("Helvetica");
+    assert_breaks("K32", &page, &[(Rule::Faces, "body>p #1 \"bravo\"")]);
+}
+
+/// K33: from the conforming page, a heading at a weight other than 600 breaks the faces, at that
+/// heading.
+#[test]
+fn a_heading_off_its_weight_breaks_the_faces() {
+    let mut page = conforming_page();
+    page["blocks"][0]["fontWeight"] = json!(400.0);
+    assert_breaks("K33", &page, &[(Rule::Faces, "body>h2 #0 \"alfa\"")]);
+}
+
+/// K34: from the conforming page, a page whose top-level blocks are not the fixture's is an
+/// error naming both tag lists, never a judged page: an empty body, a missing last block, every
+/// block under one wrapper, and a block of another kind at the same count.
+#[test]
+fn a_page_whose_blocks_are_not_the_fixtures_is_an_error() {
+    let tags = |list: &[&str]| -> Vec<String> { list.iter().map(ToString::to_string).collect() };
+
+    let mut empty = conforming_page();
+    empty["blocks"] = json!([]);
+
+    let mut short = conforming_page();
+    short["blocks"]
+        .as_array_mut()
+        .expect("blocks is an array")
+        .pop();
+
+    let mut wrapped = conforming_page();
+    let blocks = wrapped["blocks"]
+        .as_array_mut()
+        .expect("blocks is an array");
+    for block in blocks.iter_mut() {
+        let parent = block["parent"].as_u64().map_or(0, |parent| parent + 1);
+        block["parent"] = json!(parent);
+    }
+    blocks.insert(0, block(None, "body>div", "alfa", 20.0, 548.0, json!({})));
+
+    let mut retagged = conforming_page();
+    retagged["blocks"][6]["tag"] = json!("div");
+    retagged["blocks"][6]["path"] = json!("body>div");
+    let mut fifth = CONFORMING_TAGS;
+    fifth[4] = "div";
+
+    for (case, page, read) in [
+        ("K34 (a), an empty body", empty, tags(&[])),
+        (
+            "K34 (b), the last block missing",
+            short,
+            tags(&CONFORMING_TAGS[..9]),
+        ),
+        (
+            "K34 (c), every block under one wrapper",
+            wrapped,
+            tags(&["div"]),
+        ),
+        ("K34 (d), the table read as a div", retagged, tags(&fifth)),
+    ] {
+        let result = check(&conforming_fixture(), &page.to_string());
+        let declared = tags(&CONFORMING_TAGS);
+        assert!(
+            matches!(
+                &result,
+                Err(CheckError::Blocks { declared: d, read: r }) if *d == declared && *r == read
+            ),
+            "{case}: check gave {result:?}, not Err(Blocks {{ declared: {declared:?}, read: \
+             {read:?} }}). An Ok means a page other than the fixture's is judged by the rules, \
+             which it may all keep; another Err, or other tag lists, names the wrong cause."
+        );
+    }
+}
+
+/// K35: from the conforming page, an opening heading with a top margin breaks both the heading
+/// row of the baseline grid and the edge rules, at that heading.
+#[test]
+fn an_opening_heading_with_a_top_margin_breaks_the_grid_and_the_edge_rules() {
+    let mut page = conforming_page();
+    page["blocks"][0]["marginTop"] = json!(24.0);
+    assert_breaks(
+        "K35",
+        &page,
+        &[
+            (Rule::BaselineGrid, "body>h2 #0 \"alfa\""),
+            (Rule::EdgeRules, "body>h2 #0 \"alfa\""),
+        ],
+    );
+}
+
+/// K36: an expectation block with no `blocks` line, with it twice, or with it naming no tag is
+/// refused, each with an error naming that fault.
+#[test]
+fn parse_requires_one_blocks_line_with_its_tags() {
+    for (text, fault, wording) in [
+        (
+            "bravo lima.\n\n<!-- expect\nbravo indent\n-->\n",
+            "no `blocks` line",
+            "no `blocks` line",
+        ),
+        (
+            "bravo lima.\n\n<!-- expect\nblocks p\nblocks p\nbravo indent\n-->\n",
+            "`blocks` given twice",
+            "given twice",
+        ),
+        (
+            "bravo lima.\n\n<!-- expect\nblocks\nbravo indent\n-->\n",
+            "`blocks` with no tag",
+            "with no tag after it",
+        ),
+    ] {
+        let result = Fixture::parse(text);
+        assert!(
+            matches!(&result, Err(e) if e.contains(wording)),
+            "K36: an expectation block with {fault} parsed to {result:?}, not an Err containing \
+             {wording:?}. An Ok means a fixture can leave its page's blocks unsaid or garbled; \
+             another Err names another fault."
         );
     }
 }

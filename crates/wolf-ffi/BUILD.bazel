@@ -258,12 +258,15 @@ rust_test(
     ],
 )
 
-# Headless (no nvim). Compiles in wolf-core's stylesheet fixtures to compare with the bridge's.
+# Headless (no nvim). Reads wolf-core's stylesheet fixtures at run time, to compare with the bridge.
 rust_test(
     name = "dom_metrics_bridge",
     srcs = ["tests/dom_metrics_bridge.rs"],
     crate_root = "tests/dom_metrics_bridge.rs",
-    compile_data = ["//crates/wolf-core:stylesheet_fixtures"],
+    data = ["//crates/wolf-core:stylesheet_fixtures"],
+    env = {
+        "WOLF_TEST_STYLESHEET_FIXTURES": "$(rootpaths //crates/wolf-core:stylesheet_fixtures)",
+    },
     size = "small",
     edition = "2021",
     deps = [

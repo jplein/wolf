@@ -43,5 +43,6 @@ whiskey follows a table.
 xray closes the page.
 
 <!-- expect
+blocks h1 p h2 p h3 p h4 p h5 p h6 p blockquote p pre p table p hr p
 every-colour
 -->

@@ -27,3 +27,7 @@ bravo *`charlie`* in italic and **`delta`** in bold.
 ~~~
 echo code block
 ~~~
+
+<!-- expect
+blocks p h2 p h3 p h4 p h6 p ul p pre
+-->

@@ -7,9 +7,9 @@ import XCTest
 
 @testable import WolfMacOS
 
-/// The preview stylesheet's DOM tests (specs/markdown-stylesheet.md): each previews one fixture
-/// of wolf-core's `tests/testdata/stylesheet/` alone in a pane, through the app's own path from
-/// the source buffer to the preview's `WKWebView`, and waits for the page. It then runs wolf-core's
+/// The preview stylesheet's DOM tests (specs/markdown-stylesheet.md): each previews a fixture of
+/// wolf-core's `tests/testdata/stylesheet/` alone in a pane, through the app's own path from the
+/// source buffer to the preview's `WKWebView`, and waits for the page. It then runs wolf-core's
 /// `MEASURE_SCRIPT` in `PaneContainerView.previewWorld`, with page script off as the app sets
 /// it, and asserts that `wolf_ffi_dom_check` answers no line for the reading.
 ///
@@ -18,53 +18,32 @@ import XCTest
 ///
 /// The check judges each coloured element against the custom property the container's root
 /// style carries for it, or against the theme's palette for the page's colour scheme when the
-/// root carries none. D7 to D9 set up each case on the `colours` fixture, which holds every
+/// root carries none. D7 to D10 set up each case on the `colours` fixture, which holds every
 /// coloured element.
 ///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
-/// | D1 | `testTheHeadingsFixtureHoldsInThePreview` | `headings` |
-/// | D2 | `testTheParagraphsFixtureHoldsInThePreview` | `paragraphs` |
-/// | D3 | `testTheScenesFixtureHoldsInThePreview` | `scenes` |
-/// | D4 | `testTheInlineCodeFixtureHoldsInThePreview` | `inline-code` |
-/// | D5 | `testTheBordersFixtureHoldsInThePreview` | `borders` |
-/// | D6 | `testTheFacesFixtureHoldsInThePreview` | `faces` |
+/// | D1 | `testEveryFixtureHoldsInThePreview` | each `wolf_ffi_dom_fixture_names()` gives |
 /// | D7 | `testThePageTakesNeovimsColours` | `colours` |
 /// | D8 | `testThePageKeepsThePaletteWithoutNeovimsColours` | `colours` |
 /// | D9 | `testALinkWithoutAColourIsUnderlined` | `colours` |
+/// | D10 | `testThePageKeepsTheDarkPaletteWithoutNeovimsColours` | `colours` |
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
-  /// Every heading level after a paragraph and after another heading, one line below the block
-  /// before it, on the grid and in its face.
-  func testTheHeadingsFixtureHoldsInThePreview() {
-    assertFixtureHolds("headings")
-  }
-
-  /// The paragraph rule: indents, closed gaps and kept space after every other block kind,
-  /// inside a quote and a list item, and across a comment.
-  func testTheParagraphsFixtureHoldsInThePreview() {
-    assertFixtureHolds("paragraphs")
-  }
-
-  /// Scene markers centred on one line, and scene ends closing their gaps across comments.
-  func testTheScenesFixtureHoldsInThePreview() {
-    assertFixtureHolds("scenes")
-  }
-
-  /// Inline code in paragraphs, headings and a list item grows no line box.
-  func testTheInlineCodeFixtureHoldsInThePreview() {
-    assertFixtureHolds("inline-code")
-  }
-
-  /// Tables and rules keep the grid below them through their compensation.
-  func testTheBordersFixtureHoldsInThePreview() {
-    assertFixtureHolds("borders")
-  }
-
-  /// Every bundled face, upright and italic, is used and loaded from its inlined file.
-  func testTheFacesFixtureHoldsInThePreview() {
-    assertFixtureHolds("faces")
+  /// Every fixture the bridge names, each previewed alone in a pane of its own, keeps the
+  /// stylesheet's rules, its top-level blocks included, so a new fixture is loaded with no test
+  /// written for it. XCTest goes on past a failing fixture, so each failure names its own.
+  func testEveryFixtureHoldsInThePreview() {
+    let names = wolf_ffi_dom_fixture_names().map { $0.as_str().toString() }
+    guard !names.isEmpty else {
+      XCTFail(
+        "premise: wolf_ffi_dom_fixture_names() named no fixture, so this test would load none")
+      return
+    }
+    for name in names {
+      assertFixtureHolds(name)
+    }
   }
 
   /// D7's colours: each group a chain reads first, with `Normal`, the attributes the test sets on
@@ -139,34 +118,26 @@ final class PreviewStylesheetDomTests: XCTestCase {
   func testThePageKeepsThePaletteWithoutNeovimsColours() {
     guard let fixture = loadedFixture("colours") else { return }
     defer { fixture.shutdown() }
-    guard
-      fixture.base.wake(until: {
-        (fixture.container.previewRootStyle(forWin: fixture.previewWin) ?? "")
-          .contains("--wolf-")
-      })
-    else {
-      XCTFail(
-        "premise: the preview's root style never carried a colour property to take off, so this"
-          + " reading would be the page the container loaded")
-      return
-    }
-    guard
-      let removed = fixture.evaluateInPage(
-        """
-        const root = document.documentElement;
-        const declarations = (root.getAttribute('style') ?? '').split(';');
-        const kept = declarations.filter((d) => !d.trim().startsWith('--wolf-'));
-        root.setAttribute('style', kept.join(';'));
-        return String(declarations.length - kept.length);
-        """)
-    else { return }
-    guard (Int(removed) ?? 0) > 0 else {
-      XCTFail(
-        "premise: the page's root carried no --wolf- declaration to take off (\(removed)), so"
-          + " this reading would be the page the container loaded")
-      return
-    }
+    guard takeColoursOff(fixture), let measured = measure(fixture) else { return }
+    assertNoLine("colours", measured.metrics)
+  }
+
+  /// With every colour property taken off the page's root and the hosting window in Dark Aqua,
+  /// every coloured element takes the theme's dark palette.
+  func testThePageKeepsTheDarkPaletteWithoutNeovimsColours() {
+    guard let fixture = loadedFixture("colours") else { return }
+    defer { fixture.shutdown() }
+    guard takeColoursOff(fixture) else { return }
+    fixture.window.appearance = NSAppearance(named: .darkAqua)
     guard let measured = measure(fixture) else { return }
+    let scheme = measured.reading["scheme"] as? String
+    guard scheme == "dark" else {
+      XCTFail(
+        "premise: with the hosting window in Dark Aqua the page must render in its dark colour"
+          + " scheme, but the reading's scheme is \(scheme.map { "'\($0)'" } ?? "missing"), so"
+          + " the check would judge the light palette again")
+      return
+    }
     assertNoLine("colours", measured.metrics)
   }
 
@@ -236,6 +207,42 @@ final class PreviewStylesheetDomTests: XCTestCase {
     return (metrics, reading)
   }
 
+  /// Waits for the container to put a `--wolf-` colour property on `fixture`'s page root, then
+  /// takes every one off, as the page is before Neovim reports a colour; false, with the test
+  /// failed, when there is none to take off.
+  private func takeColoursOff(
+    _ fixture: PreviewViewFixture, file: StaticString = #filePath, line: UInt = #line
+  ) -> Bool {
+    guard
+      fixture.base.wake(until: {
+        (fixture.container.previewRootStyle(forWin: fixture.previewWin) ?? "")
+          .contains("--wolf-")
+      })
+    else {
+      XCTFail(
+        "premise: the preview's root style never carried a colour property to take off, so this"
+          + " reading would be the page the container loaded", file: file, line: line)
+      return false
+    }
+    guard
+      let removed = fixture.evaluateInPage(
+        """
+        const root = document.documentElement;
+        const declarations = (root.getAttribute('style') ?? '').split(';');
+        const kept = declarations.filter((d) => !d.trim().startsWith('--wolf-'));
+        root.setAttribute('style', kept.join(';'));
+        return String(declarations.length - kept.length);
+        """, file: file, line: line)
+    else { return false }
+    guard (Int(removed) ?? 0) > 0 else {
+      XCTFail(
+        "premise: the page's root carried no --wolf- declaration to take off (\(removed)), so"
+          + " this reading would be the page the container loaded", file: file, line: line)
+      return false
+    }
+    return true
+  }
+
   /// Asserts that `wolf_ffi_dom_check` answers no line for the fixture `name` and `metrics`.
   private func assertNoLine(
     _ name: String, _ metrics: String, file: StaticString = #filePath, line: UInt = #line
@@ -256,9 +263,6 @@ final class PreviewStylesheetDomTests: XCTestCase {
 
   /// Previews the stylesheet fixture `name` alone in a pane, measures its loaded page and
   /// asserts that the check answers no line.
-  ///
-  /// The first block's label must be the fixture's opening word, so a page other than the
-  /// fixture's fails as a premise: an empty body breaks no rule of some fixtures.
   private func assertFixtureHolds(
     _ name: String, file: StaticString = #filePath, line: UInt = #line
   ) {
@@ -277,20 +281,9 @@ final class PreviewStylesheetDomTests: XCTestCase {
         wolf_ffi_dom_measure_script().toString(), file: file, line: line)
     else { return }
 
-    let opening =
-      source.split(whereSeparator: \.isWhitespace).first { $0.allSatisfy(\.isLetter) }
-      .map(String.init) ?? ""
     let reading =
       (try? JSONSerialization.jsonObject(with: Data(metrics.utf8))) as? [String: Any] ?? [:]
     let blocks = reading["blocks"] as? [[String: Any]] ?? []
-    let firstLabel = blocks.first?["label"] as? String
-    guard !opening.isEmpty, firstLabel == opening else {
-      XCTFail(
-        "premise: the page's first block must carry \(name)'s opening word '\(opening)', but"
-          + " it reads \(firstLabel.map { "'\($0)'" } ?? "no block"): the preview loaded a page"
-          + " other than the fixture's. Metrics: \(metrics.prefix(500))", file: file, line: line)
-      return
-    }
 
     let lines = wolf_ffi_dom_check(name, metrics).map { $0.as_str().toString() }
     let body = reading["body"] as? [String: Any] ?? [:]

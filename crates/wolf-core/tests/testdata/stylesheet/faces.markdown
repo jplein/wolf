@@ -9,5 +9,6 @@ lima code block
 ~~~
 
 <!-- expect
+blocks p h2 p pre
 every-face
 -->
