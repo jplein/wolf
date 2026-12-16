@@ -111,7 +111,7 @@ The rule holds for AppKit, through a scratch `swiftc` program; for WebKitGTK, th
 
 Wording the plan gives an agent to write rests on evidence too, since a review note on it costs a notes pass and the gates after it. Each sentence claims no more than the decision or the measurement it carries out, and matches the code it names, read there rather than recalled or copied from another doc: a sentence on when something happens is checked against the condition the code tests, not only the name it cites. A comment passes `CLAUDE.md`'s comment rules, the width counted from the marker, the two lines and the ban on counts among them.
 
-The ban on counts holds too for a fact the plan gives for a README or a `notes/` file, which names a set's members rather than counting them. A sentence over a set, such as "every test here does X" replacing per-file entries, is checked against each file it covers: the plan lists the files it checked or names the exceptions, after a search for the counter-case, such as a `git grep --untracked -L` for a file that lacks what the sentence says each holds. A README sentence that states a decision and links its decisions-file section names the members that section names, or says only what they share.
+The ban on counts holds too for a fact the plan gives for a README or a `notes/` file, which names a set's members rather than counting them. A count in existing text, a comment's or a document's, that the change makes false is cut rather than updated. A sentence over a set, such as "every test here does X" replacing per-file entries, is checked against each file it covers: the plan lists the files it checked or names the exceptions, after a search for the counter-case, such as a `git grep --untracked -L` for a file that lacks what the sentence says each holds. A README sentence that states a decision and links its decisions-file section names the members that section names, or says only what they share.
 
 Rust the plan quotes that the change creates, as code to write or as the line a disabling edit replaces, is the shape rustfmt gives it, or the plan says it is to be formatted: a line rustfmt rewraps can fail the gate, and a disabling edit quoting it then matches nothing. Quoted Markdown passes prettier and the markdown checker. Check quoted text as "Before you plan" says, and claim only the checks you ran, on the text you ran them on: rustfmt does not type-check, so a plan says the Rust it quotes is formatted, never that it compiles.
 
@@ -153,7 +153,7 @@ A claim the plan cuts from a README as false is swept the same way, through the 
 
    Each pair of one test and one such edit is a falsifier with an ID of its own: `C9a`, `C9b` and so on. The coder's report and the review key that falsifier's red, the failure output verbatim of its test under its edit, by this ID. One ID never covers several tests, and a test with an edit per direction gets an ID per edit. A later plan keeps the ID of every falsifier that stands, and never reuses an ID for a different test.
 
-   A disabling edit quotes the line it replaces, unique in its file, and the line that replaces it, which must still compile. Each falsifier the plan names is caught by a row its own test plan lists, and a smoke's falsifier is listed under the assertion its edit fails first. The plan names the edit and the assertion it should trip, never the text or the reading of its red, which goes stale in a test's table: the red is the coder's to record.
+   A disabling edit quotes the line it replaces, unique in its file, and the line that replaces it, which must still compile. One that disables a Neovim command a test types, by renaming it, shortens or garbles the name and never lengthens it, since Neovim runs a user command from any unique prefix of its name. Each falsifier the plan names is caught by a row its own test plan lists, and a smoke's falsifier is listed under the assertion its edit fails first. The plan names the edit and the assertion it should trip, never the text or the reading of its red, which goes stale in a test's table: the red is the coder's to record.
 
    Under an assertion that polls until a match, such as `assert_palette` in `crates/wolf-ffi/tests/terminal_lighthouse.rs`, the edit leaves no state the poll can read matching, the one from before the action included. An edit to the expected value alone can be met by that stale state, and the poll passes at its first look.
 
@@ -167,7 +167,7 @@ A claim the plan cuts from a README as false is swept the same way, through the 
 
 7. **Dependencies**: a new crate moves `Cargo.lock`, `Cargo.Bazel.lock` and `MODULE.bazel.lock`. The macOS worker has no `cargo`, so say where `Cargo.lock` comes from; prefer a task of its own.
 
-8. **Lint considerations**: clippy `-D warnings` on both platforms, rustfmt, swift-format, the comment limits and their mirrors, the Markdown rules, and `compile_data` for a new `include_str!` asset. A function the plan adds or gives a parameter takes at most seven parameters, `self` included, as many as `clippy::too_many_arguments` allows, or the plan says how it stays under.
+8. **Lint considerations**: clippy `-D warnings` on both platforms, rustfmt, swift-format, the comment limits and their mirrors, the Markdown rules, `rustdoc-links` on Linux when a Rust doc comment or an item one links changes, and `compile_data` for a new `include_str!` asset. A function the plan adds or gives a parameter takes at most seven parameters, `self` included, as many as `clippy::too_many_arguments` allows, or the plan says how it stays under.
 
 Also name every check only a person can run, such as the GUI on a display, or a run of `tools/wolf-package-smoke.sh` on a host whose fonts or graphics differ from the Linux worker's.
 
@@ -179,7 +179,7 @@ A dispute is a claim that the plan or a test is wrong. Decide it on its merits, 
 
 Work that is already done and correct stays. A later plan names what changes and what is decided, and marks what is done and stands, so the next agent neither redoes nor undoes it. For the work that stands it refers by number to the earlier plan that describes it, and does not restate it.
 
-When a gate failed in a test the change does not touch, the plan has the coder run that test about ten times on the worker it failed on before anything is decided. A failure rate near zero is a flake: the coder returns `passed` with nothing changed, and the gate runs again. A higher one is a cause to fix in the branch.
+When a gate failed in a test the change does not touch, and no entry of `notes/known-flakes.md` matches the failure, the plan has the coder run that test about ten times on the worker it failed on before anything is decided. A failure rate near zero is a flake: the coder returns `passed` with nothing changed, and the gate runs again. A higher one is a cause to fix in the branch. When an entry's signature matches each failure, the flake is known: the plan changes nothing and hands off to the coder, which runs the gate as its definition says.
 
 ## Who goes next
 

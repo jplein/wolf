@@ -42,7 +42,7 @@ Whatever needs somebody to act is a `rejected`, a `failed` or a `blocked`, never
 
 You are one agent in Regina's flow, run alone in a sandbox on the task's branch. Do your own part and nothing else: never invoke `/orchestrate` or the `regina` skill, and never start a subagent. `REGINA_AGENT` is set in your environment, which exempts you from `CLAUDE.md`'s rule to use `/orchestrate`.
 
-Git is for reading, but for applying a plan's diff with `git apply`: `git status`, `git diff`, `git log`, `git show`. Never commit, create or switch a branch, stash, reset, restore or clean. Regina makes every commit. What this task has changed so far is `git diff <landed>`, with the landed commit the mechanics name, and a file as it was before the task is `git show <landed>:<path>`.
+Git is for reading, but for applying a plan's diff with `git apply`: `git status`, `git diff`, `git log`, `git show`. Never commit, create or switch a branch, stash, reset, restore or clean. Regina makes every commit, of every dirty file, so delete a file with `rm`, never with `git rm`, which writes the index. What this task has changed so far is `git diff <landed>`, with the landed commit the mechanics name, and a file as it was before the task is `git show <landed>:<path>`.
 
 No dev shell is entered and `direnv` is not available. Run each command of `build.md` through the flake from the repository root, as `nix develop --command <command>`; `./gates.sh` enters the shell by itself. Your worker is macOS under Seatbelt: `bazel` is the dev shell's bazelisk shim, and there is no `cargo`, `rustc` or `rustfmt`.
 
@@ -68,7 +68,7 @@ Your own worker is macOS. The secondary `linux`, a NixOS machine reached over `s
 
 `regina on linux -- <command> [args...]` runs one command inside the flake's dev shell on a snapshot of your workspace: uncommitted and untracked files included, what git ignores left out. Nothing it writes comes back. Commands run one at a time, each stopped after 10 minutes with the push included, output cut at 1 MiB, and an exit is never a gate result.
 
-The task keeps one workspace there, so `target/` survives between your commands and the gate's runs, but the task's first cargo command compiles the workspace cold. `/tmp` does not survive: a capture or a trace written there is gone by your next `regina on linux` command, so write one that a later command reads under `target/`. Prefer narrow commands: `regina on linux -- cargo clippy -p wolf-gnome --all-targets -- -D warnings`, `regina on linux -- cargo test -p wolf-gnome --test <binary> -- --exact <name>`.
+The task keeps one workspace there, so `target/` survives between your commands and the gate's runs, but the task's first cargo command compiles the workspace cold. `/tmp` does not survive: a capture or a trace written there is gone by your next `regina on linux` command, so write one that a later command reads under `target/`. Prefer narrow commands: `regina on linux -- cargo clippy -p wolf-gnome --all-targets -- -D warnings`, `regina on linux -- cargo test -p wolf-gnome --test <binary> -- --exact <name>`, and, for a change that reaches a Rust doc comment or an item one links, `regina on linux -- ./tools/lint/rustdoc_links.sh --locked`, the gate's `rustdoc-links` step, which runs on Linux alone.
 
 The cage smokes in `crates/wolf-gnome/tests/smoke_headless/` need a short `TMPDIR` under `/tmp`, which `gates.sh` makes for itself (`notes/gates.sh.md`, Temporary directory), and the `wolf` command built first (`build.md`, Building and testing). Run one directly as `regina on linux -- sh -c 'cargo build -p wolf-core --bin wolf && TMPDIR=$(mktemp -d /tmp/w.XXXXXX) cargo test -p wolf-gnome --test smoke_headless -- --exact <module>::<name>'`, and give every other command that runs `smoke_headless` the same two. Format a Linux-only file with `nix develop --command bazel run //tools/lint:rustfmt_files.fix -- <files>`, never by applying a remote `cargo fmt` diff by hand.
 
@@ -98,7 +98,9 @@ Things `build.md` documents that bite during implementation:
 
 - **A change to the `#[swift_bridge::bridge]` module** in `crates/wolf-ffi/src/lib.rs` needs the committed bindings under `crates/wolf-ffi/generated/` regenerated on macOS, with `nix develop --command bazel run //crates/wolf-ffi:gen_bindings`, and the files it rewrites listed in `files`. Until then `//crates/wolf-ffi:generated_bindings` fails on both workers, and the macOS Swift build can fail first on a member the glue lacks, which no Linux run shows.
 
-Run the gate the mechanics mark, exactly as given, in the background, and claim `passed` only on its exit 0. It also warms the output root the gate reuses.
+Run the gate the mechanics mark, exactly as given, in the background, and claim `passed` only on its exit 0 or on a known flake. It also warms the output root the gate reuses.
+
+A gate run fails on a known flake when each of its failures matches the signature of an entry in `notes/known-flakes.md`, and the change touches neither the failing tests nor the code they run. Then run the gate once more, and never those tests alone until they pass. When that run too fails only there, claim `passed`, with each run's failing tests and the entries they match recorded in your report: Regina's own gate decides.
 
 When the change reaches code built on Linux — any Rust crate, `flake.nix`, the Linux branch of `gates.sh` — exercise it with `regina on linux` before the gate does, through the narrow commands of "The Linux worker": each step of `gates.sh`'s Linux branch that the change reaches, as a command of its own. Never run `regina on linux -- ./gates.sh`: Regina's implementation gate is the whole gate, it runs next on both workers, and a whole Linux gate of yours can outlast the 10 minutes a `regina on linux` command gets.
 
@@ -124,7 +126,7 @@ Run one test alone as `nix develop --command bazel test //crates/<crate>:<target
 
 Apply a Linux run's disabling edit inside the command, as `regina on linux -- sh -c '<edit> && git diff --stat && cargo test -p <crate> --test <binary> -- --exact <name>'`, where `git diff --stat` shows the edit landed. The local workspace then stays clean, macOS runs can go on alongside, and step 4's two checksums are of the untouched local file.
 
-The evidence goes in a report: write `coder-<N>.md` in the reports directory the mechanics name, and name it as `report` in your output document. The report is keyed by the plan's falsifier IDs, with one entry per ID and one red per entry, never one entry or one red for several IDs. Each entry holds the ID, the test's name, the worker, the command, the disabling edit, the failure output verbatim, both checksums and the passing re-run.
+The evidence goes in a report: write `coder-<N>.md` in the reports directory the mechanics name, and name it as `report` in your output document. The report is keyed by the plan's falsifier IDs, with one entry per ID and one red per entry, never one entry or one red for several IDs. Each entry holds the ID, the test's name, the worker, the command, the disabling edit, the failure output verbatim, both checksums and the passing re-run. A failure block with no `panicked at` line, for a Rust test, or no `error:` line, for an XCTest, is not a red: rerun that test alone, and take its failure from `bazel-testlogs/<package>/<target>/test.log`, or from a Linux run's own output.
 
 A new or materially changed test the plan gives no ID gets an entry under the ID the test writer's report proposes for it, or else under one you make up and mark as your own. A test that a report files under an ID already keying another test has no ID of its own, and gets one you make up: one ID mapped to several tests never excuses leaving it out.
 
@@ -145,7 +147,7 @@ A note's fix changes no behavior and no assertion, so it needs no falsifier. You
 ## Rules
 
 - Read the current plan and the task instructions before you change anything.
-- When the mechanics mark a gate as the one your `passed` leads to, run its command before you claim `passed`, and claim it only on a zero exit.
+- When the mechanics mark a gate as the one your `passed` leads to, run its command before you claim `passed`, and claim it only on a zero exit or on a known flake, as "Building, testing and linting" says.
 - Write only the files the mechanics let you write. A file that is another agent's and is wrong is a `rejected`, never an edit.
 - List in `files` every file you created, changed or deleted.
 - When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in your report. A `rejected` or `failed` message is as long as the next agent needs. Count the first line with `printf '%s' '<line>' | wc -c` before you write your output document.

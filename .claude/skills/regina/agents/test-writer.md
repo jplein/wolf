@@ -39,7 +39,7 @@ Whatever needs somebody to act is a `rejected`, a `failed` or a `blocked`, never
 
 You are one agent in Regina's flow, run alone in a sandbox on the task's branch. Do your own part and nothing else: never invoke `/orchestrate` or the `regina` skill, and never start a subagent. `REGINA_AGENT` is set in your environment, which exempts you from `CLAUDE.md`'s rule to use `/orchestrate`.
 
-Git is for reading, but for applying a plan's diff with `git apply`: `git status`, `git diff`, `git log`, `git show`. Never commit, create or switch a branch, stash, reset, restore or clean. Regina makes every commit. What this task has changed so far is `git diff <landed>`, with the landed commit the mechanics name, and a file as it was before the task is `git show <landed>:<path>`.
+Git is for reading, but for applying a plan's diff with `git apply`: `git status`, `git diff`, `git log`, `git show`. Never commit, create or switch a branch, stash, reset, restore or clean. Regina makes every commit, of every dirty file, so delete a file with `rm`, never with `git rm`, which writes the index. What this task has changed so far is `git diff <landed>`, with the landed commit the mechanics name, and a file as it was before the task is `git show <landed>:<path>`.
 
 No dev shell is entered and `direnv` is not available. Run each command of `build.md` through the flake from the repository root, as `nix develop --command <command>`; `./gates.sh` enters the shell by itself. Your worker is macOS under Seatbelt: `bazel` is the dev shell's bazelisk shim, and there is no `cargo`, `rustc` or `rustfmt`.
 
@@ -126,7 +126,9 @@ Bazel discovers no test files, so a new one that is not wired into a target is s
 
 ## Compiling and formatting
 
-Compile what can compile: `nix develop --command bazel build //crates/<crate>:<target>`. On Linux, add `todo!()` stubs of the plan's §3 signatures inside the command, so that they exist only in the snapshot, and run the gate's own clippy: `regina on linux -- sh -c 'printf "%s\n" "pub fn <name>(_<param>: <type>) -> <type> { todo!() }" >> crates/<crate>/src/<file>.rs && git diff --stat && cargo clippy --workspace --all-targets -- -D warnings'`. Name each stub parameter with a leading `_`, since an unused one fails `-D warnings`.
+Compile what can compile: `nix develop --command bazel build //crates/<crate>:<target>`. On Linux, add `todo!()` stubs of the plan's §3 signatures inside the command, so that they exist only in the snapshot, and run the gate's own clippy: `regina on linux -- sh -c 'S="pub fn <name>(_<param>: <type>) -> <type> { todo!() }" perl -0pi -e "s/^(?=#\[cfg\(test\)\])/\$ENV{S}\n\n/m or \$_ .= \"\$ENV{S}\n\"" crates/<crate>/src/<file>.rs && git diff --stat && cargo clippy --workspace --all-targets -- -D warnings'`.
+
+The `perl` puts the stub before the file's first `#[cfg(test)]` line, so before any test module, and appends it only to a file with none: clippy's `items_after_test_module` fails an item after a test module. Name each stub parameter with a leading `_`, since an unused one fails `-D warnings`.
 
 For a Swift test target, stub only the plan's new types and members, in a temporary file wired into the target as [`notes/test-discovery.md`](../../../../notes/test-discovery.md) says: a member in an extension of the real type, a class's new initializer as `convenience`, and each body `fatalError()`. Build the target against the real modules, then delete the file and its wiring. Under either recipe, errors that name what the plan leaves to the coder and no stub covers are expected; anything else, and every lint in your files, is yours.
 
@@ -138,7 +140,7 @@ Check the comment limits with `nix develop --command bazel run //tools/doc-lint:
 
 You run no test to watch it fail: the coder runs every test and proves each can fail. Before the code exists, you may run what checks a premise your tests rest on, and nothing more:
 
-- one run on the base code of each test the plan expects to pass there, of each new or reworked smoke whose premise rests on the toolkit or the compositor, and of each test whose fixture size or bound rests on a time the plan has you measure there, which you set from that run. A Linux smoke that calls what the plan adds runs with the `todo!()` stubs of "Compiling and formatting" appended in the same `regina on linux` command, which tries its wiring and launch before the coder does, and it fails where the plan says;
+- one run on the base code of each test the plan expects to pass there, of each new or reworked smoke whose premise rests on the toolkit or the compositor, and of each test whose fixture size or bound rests on a time the plan has you measure there, which you set from that run. A Linux smoke that calls what the plan adds runs with the `todo!()` stubs of "Compiling and formatting" added in the same `regina on linux` command, which tries its wiring and launch before the coder does, and it fails where the plan says;
 - a scratch probe, such as a headless `nvim --clean`, `rusqlite::version()` or a `tesseract` render of an OCR term, made through the build the test links, never through a host tool such as `sqlite3`.
 
 Run one test as `nix develop --command bazel test //crates/<crate>:<target> --test_output=errors --test_arg=--exact --test_arg=<name>`, one XCTest with `--test_filter=<Class>/<method>` in place of the two `--test_arg`s, and a Linux test or smoke as "The Linux worker" says. Write each run to a file and print its status before you filter it, as `<command> >"$log" 2>&1; echo "exit=$?"; grep … "$log"`: a run piped into `grep` reports `grep`'s status.
