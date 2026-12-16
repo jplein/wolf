@@ -28,11 +28,8 @@ struct GlyphPainter {
   /// Polyline segments per undercurl period; 8 keeps the sampled sine smooth at
   /// the 1-point stroke.
   private static let undercurlSamplesPerPeriod: CGFloat = 8
-  /// Underline / strikethrough stroke thickness, in points.
+  /// Underline and undercurl stroke thickness, in points.
   private static let decorationThickness: CGFloat = 1
-  /// Strikethrough height above the baseline as a fraction of the cell height
-  /// (roughly the x-height midline).
-  private static let strikethroughRatio: CGFloat = 0.3
 
   /// Draws one cell's glyph in `fg` using CoreText at the cell baseline, in the
   /// face `style.face` selects, and strokes any underline (straight or undercurl
@@ -86,6 +83,10 @@ struct GlyphPainter {
   ///     100 % `line_height`), the centre line is lifted to keep it inside: the
   ///     row below paints its background after this row and would overpaint it.
   ///
+  /// The strikethrough's place and thickness are the regular face's own,
+  /// `CellMetrics.strikethrough`, measured up from the baseline, so the line height never moves
+  /// it against the glyphs.
+  ///
   /// A cell inking no glyph, such as an underlined space, strokes its decorations
   /// through this alone.
   func drawDecorations(
@@ -109,7 +110,10 @@ struct GlyphPainter {
       ctx.strokePath()
     }
     if style.strikethrough {
-      let sy = y + metrics.cellHeight * Self.strikethroughRatio
+      let strike = metrics.strikethrough
+      let thickness = CGFloat(strike.thickness)
+      let sy = y + metrics.baseline - CGFloat(strike.top) + thickness / 2
+      ctx.setLineWidth(thickness)
       ctx.setStrokeColor(
         WolfColor.cgColor(style.strikethroughColor, fallback: WolfColor.fallbackFg))
       ctx.move(to: CGPoint(x: x, y: sy))

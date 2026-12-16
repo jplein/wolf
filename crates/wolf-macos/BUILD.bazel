@@ -104,6 +104,7 @@ swift_library(
         "Sources/WolfKeyMap/StatusbarLayout.swift",
         "Sources/WolfKeyMap/StatusbarText.swift",
         "Sources/WolfKeyMap/StatusbarTextSpan.swift",
+        "Sources/WolfKeyMap/StrikethroughMetrics.swift",
         "Sources/WolfKeyMap/TabFocusSeam.swift",
         "Sources/WolfKeyMap/Terminal/TerminalCellStyle.swift",
         "Sources/WolfKeyMap/Terminal/TerminalDamage.swift",

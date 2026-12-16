@@ -38,8 +38,31 @@ struct CellMetrics {
   /// keeps its parameters.
   var underlineThickness: CGFloat { CTFontGetUnderlineThickness(font) }
 
+  /// The regular face's strikethrough, from the baseline: its OS/2 `yStrikeoutPosition` and
+  /// `yStrikeoutSize`, the fields Pango takes its strikethrough from on Linux, which CoreText has
+  /// no accessor for. `StrikethroughMetrics` holds the fallbacks for a face without them.
+  /// Computed, so the memberwise initializer keeps its parameters.
+  var strikethrough: StrikethroughMetrics {
+    var size: Int16 = 0
+    var position: Int16 = 0
+    if let os2 = CTFontCopyTable(font, CTFontTableTag(kCTFontTableOS2), []) as Data?,
+      os2.count >= Self.os2StrikeoutPositionOffset + 2
+    {
+      size = Self.bigEndianInt16(os2, at: Self.os2StrikeoutSizeOffset)
+      position = Self.bigEndianInt16(os2, at: Self.os2StrikeoutPositionOffset)
+    }
+    return StrikethroughMetrics(
+      position: Double(position), size: Double(size),
+      pointsPerUnit: Double(CTFontGetSize(font)) / Double(CTFontGetUnitsPerEm(font)),
+      xHeight: Double(CTFontGetXHeight(font)), underlineThickness: Double(underlineThickness))
+  }
+
   /// Fallback monospaced family when the configured family cannot be resolved.
   private static let fallbackFamily = "Menlo"
+  /// The byte offset of the OS/2 table's `yStrikeoutSize`, a big-endian `Int16`.
+  private static let os2StrikeoutSizeOffset = 26
+  /// The byte offset of the OS/2 table's `yStrikeoutPosition`, a big-endian `Int16`.
+  private static let os2StrikeoutPositionOffset = 28
 
   /// Returns the cached CoreText font for `face`. All faces share the regular
   /// face's advance width (the grid is fixed-cell), so they paint into the same
@@ -219,6 +242,12 @@ struct CellMetrics {
     var advance = CGSize.zero
     _ = CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, &advance, 1)
     return ceil(advance.width)
+  }
+
+  /// The big-endian `Int16` at byte `offset` of `data`.
+  private static func bigEndianInt16(_ data: Data, at offset: Int) -> Int16 {
+    let i = data.startIndex + offset
+    return Int16(bitPattern: UInt16(data[i]) << 8 | UInt16(data[i + 1]))
   }
 }
 

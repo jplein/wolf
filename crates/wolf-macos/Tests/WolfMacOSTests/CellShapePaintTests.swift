@@ -364,7 +364,7 @@ final class CellShapePaintTests: XCTestCase {
           strongest = max(strongest, inkShare(p.color(x, y)))
         }
       }
-      // A 1-px decoration stroke covers at least half of some pixel row, wherever it lies.
+      // The thinnest decoration stroke, the face's strikethrough, covers over 0.4 of some pixel row.
       XCTAssertGreaterThanOrEqual(
         strongest, 0.4,
         "⠉ in cell (\(col), 0) is \(decoration), so some pixel of columns \(x0)..<\(x1) in rows"
