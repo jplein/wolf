@@ -35,7 +35,7 @@ They also cover the pure modules, the pane model's tree and rules, the redraw fo
 
 Cargo discovers every `tests/*.rs`. **Bazel does not.** A new file needs a matching target in [`../BUILD.bazel`](../BUILD.bazel) or it runs under `cargo test` alone, which makes it a silent macOS-only gap. Declare it by kind:
 
-- **Real-nvim** — `wolf_nvim_test(name = "<file stem>")`, the [macro](../../wolf-test-support/README.md#declaring-a-real-neovim-test) that supplies the harness, the staged nvim and `init.lua`, their env and `no-sandbox`. A call passes only what its test adds: `size`, a `data` entry with the `env` value naming it, or `env_inherit`. [`nvim-test-macro`](../../../tools/lint/README.md#nvim_test_macro) fails a file with `mod common;` and no call, and a call whose file has none.
+- **Real-nvim** — `wolf_nvim_test(name = "<file stem>")`, the [macro](../../wolf-test-support/README.md#declaring-a-real-neovim-test) that supplies the harness, the staged nvim and `init.lua`, their env and `no-sandbox`. A call passes only what its test adds: `size`, `flaky`, a `data` entry with the `env` value naming it, or `env_inherit`. [`nvim-test-macro`](../../../tools/lint/README.md#nvim_test_macro) fails a file with `mod common;` and no call, and a call whose file has none.
 - **Headless** — a plain `rust_test`, carrying only what its test adds, such as a `data` entry and its `env`. It carries `no-sandbox` only when it spawns a process or binds a socket, which the macOS build sandbox refuses too.
 
 Every target is `//crates/wolf-core:<file stem>`. Under Cargo, a real-nvim test needs `WOLF_NVIM_BIN`, which the flake devShell exports.
@@ -49,12 +49,14 @@ It re-exports the helpers wolf-core's, wolf-ffi's and wolf-gnome's tests share f
 A file with `mod common;` never defines a name the module defines or re-exports, and a helper with another contract takes another name; [`shared-helpers`](../../../tools/lint/README.md#shared_helpers) fails it.
 
 - A state the test's own input produces, one that arrives out of band, or one that spans flushes is read with `poll_until`, never once after one `wait_for_flush`. Its `observe` closure holds no snapshot guard past itself, for the reason `poll_until`'s doc gives.
+- A case that waits on the filesystem watcher starts a `WatchControl` beside its session. Its poll writes the control's file with the case's change, and a timeout panic carries the control's verdict, which names a stall of FSEvents, or inotify on Linux, when the control saw no event either ([why](../../../notes/crates-wolf-core-tests-decisions.md#fsevents-timing)).
 - A case that waits for an ended server to be gone waits on `registry::running`, as `registry::restart` does, never on a listing, which drops an ending server before its socket stops taking a connect.
 - A fixture that needs a swap file sits under `short_tempdir()`.
 
 ## Conventions
 
 - A settle, wedge or bound constant is widened, never tightened, when its case flakes ([why](../../../notes/crates-wolf-core-tests-decisions.md#widening-a-bound-that-flakes)).
+- A case that asserts when the rescan debounce decides starts its session with `WOLF_FS_WATCH=0` and asks for each rescan with a `FocusGained` edge ([why](../../../notes/crates-wolf-core-tests-decisions.md#fsevents-timing)).
 - Temp paths are canonicalized, or compared through `pwd -P` ([why](../../../notes/crates-wolf-core-tests-decisions.md#canonical-temp-paths)).
 - A case that binds an `OpenListener` names its state dir relative to a canonical temp dir that its binary enters once, as `wolf_wait.rs`'s `env` does ([why](../../../notes/crates-wolf-core-tests-decisions.md#relative-socket-paths)).
 - The startup buffer is a named `<cwd>/Untitled.md`. Reaching `[No Name]` needs a raw typed `:enew`, since `InputEvent::NewBuffer` names its buffer, and history depths and buffer counts are asserted relative to the startup buffer.

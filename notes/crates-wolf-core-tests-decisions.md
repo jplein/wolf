@@ -8,6 +8,12 @@ The rationale behind the conventions of [`crates/wolf-core/tests/README.md`](../
 
 A settle, wedge or bound constant that flakes is widened, never tightened. Tightening it makes a false pass likelier, or brings back the race the case pins.
 
+## FSEvents timing
+
+On macOS, FSEvents can hold a watcher's events for many seconds and deliver them out of order, and it can drop the events of a watch that predates a churn of the volume while a watch started after the churn gets its own ([measured](known-flakes.md#file_search_rescan-the-watcher-cases)).
+
+So a case that asserts when the rescan debounce decides feeds the registry through Neovim with the watcher off: a watcher's delivery would split a burst or stretch a bound, and no wider window covers a dropped event. A watcher case's control watch starts beside the session's and is written with the case's change, because a control started once the poll has timed out can get its event while the session's older watch lost its own.
+
 ## Canonical temp paths
 
 macOS `/tmp` and `/var` are symlinks, and Neovim names buffers and swap files by the resolved path, so a temp path compared as written misses the one Neovim reports. Paths are canonicalized, or compared through `pwd -P`.
