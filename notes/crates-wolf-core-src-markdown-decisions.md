@@ -17,6 +17,7 @@ The rule is `visibility: hidden` because a hidden element still generates a box 
 - Upstream's `@font-face` rules go, because their relative `url('font/…')` paths cannot resolve inside an inlined document. `markdown.rs` supplies the face as a data URI instead.
 - Every `m|…` selector is plain element form, without the `@namespace m` prefix, because the math DOM pulldown-latex emits is un-namespaced as WebKit sees it.
 - A `math, math *` family pin comes last, so math resolves to the bundled face rather than a host-installed one.
+- `mo.mop-negated`'s slash is `currentColor` where upstream's is black, so it shows on a dark page.
 
 ## The font sidecars
 
@@ -53,15 +54,15 @@ The [scene breaks](../specs/markdown-stylesheet.md#scene-breaks) need the render
 
 The person chose one blank line between a scene end and a scene marker after it, the breaks' own. The scene end takes `wolf-precedes-p` for it rather than a class and a rule of its own, since that class's rule is the bottom margin alone. The person also chose that an HTML block of comments alone is no block, so a note left in the source, which the page does not show, moves no paragraph.
 
-## The page background
+## The page colours
 
-Every page of a theme shares the head `preview_head` builds once, which is what lets a front-end swap a pushed body into a page it loaded, so a colour in the head would need a head per colour. A page's root style is its pane's own, and each front-end already sends it again when it changes, so `Normal`'s background rides there and a colorscheme change restyles an open page without reloading it.
+Every page of a theme shares the head `preview_head` builds once, which is what lets a front-end swap a pushed body into a page it loaded, so a colour in the head would need a head per colorscheme. A page's root style is its pane's own, and each front-end already sends it again when it changes, so the colours ride there and a colorscheme change restyles an open page without reloading it.
 
-It is a custom property the theme reads, never the root's own `background`. The body's background paints the whole canvas, the root's padding included, because no stylesheet sets one on the root ([Edge rules](../specs/markdown-stylesheet.md#edge-rules)), so a root colour would show only where the body's does not reach. Each palette names its own colour `--wolf-theme-bg`, so one `background-color` declaration serves both palettes and holds the fallback in one place.
+Each colour is a custom property the theme reads, never a declaration on the root itself. The body's background paints the whole canvas, the root's padding included, because no stylesheet sets one on the root ([Edge rules](../specs/markdown-stylesheet.md#edge-rules)), so a root background would show only where the body's does not reach. Each palette names its colours `--wolf-theme-*`, and the light block re-declares only those tokens, so one declaration per element holds its fallback for both palettes.
 
-Neovim reports a default background even for a `Normal` with none: black under `background=dark` and white under `light`, measured on the pinned Neovim. So the palette's own colour shows only before Neovim's first report.
+Core resolves the fallback chains, not `init.lua`, because every chain ends at `Normal`, and the `Normal` the grid paints is the one to match. For a `Normal` with no colours, `nvim_get_hl` reads an empty group, while Neovim's default colours report a fallback: black under `background=dark` and white under `light`, measured on the pinned Neovim. So the palette's own colours show only before Neovim's first report.
 
-Only the background follows the colorscheme, and the text, heading, link, code and table colours stay the palette's for the app's appearance. A colorscheme that sets `background` itself can leave them unreadable: `:colorscheme desert` under the light appearance gives a `Normal` of `#333333` under the light palette's `#1f1f1f` text.
+`OrlandoCodeBlock` leads the code backgrounds' chains, a choice of the person's, so that code in the preview matches the fenced blocks the editor paints. A link in `Normal`'s foreground is underlined so it stays distinct from the text around it. `color-scheme` is declared on `html`, whose inline style carries `--wolf-color-scheme`, and it is inherited, so the body follows the root's value.
 
 ## Literal px values
 
