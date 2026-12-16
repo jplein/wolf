@@ -263,11 +263,11 @@ use super::*;
 ///   a marker that smoke seeds itself — which no sidebar row and no `:e` toast can
 ///   move in either direction.
 /// * `preview_document_follows_the_configured_appearance_under_cage` is one of the
-///   entries here that DO capture — two PNGs — and still contribute nothing,
-///   because it runs `tesseract` over neither. Its observables are pixel COUNTS at
-///   a derived rectangle inside one pane, so no rendered word can satisfy or break
-///   an assertion of its: a filler row is text, and text is not the colour of the
-///   background it is drawn on.
+///   entries here that DO capture — four PNGs, each launch's capture and its live
+///   capture — and still contribute nothing, because it runs `tesseract` over none.
+///   Its observables are pixel COUNTS at derived rectangles in both panes, and the
+///   ink it counts is the document's own text, so no fixture name, from a sidebar
+///   row or a toast, reaches those rectangles.
 /// * `preview_link_click_repoints_the_pane_under_cage` is another, and for a
 ///   related reason: it captures twice and OCRs neither. Its evidence is the pair of
 ///   `tabpagebuflist()` readbacks either side of the click, and the one thing it does

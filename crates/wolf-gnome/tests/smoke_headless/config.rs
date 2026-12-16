@@ -475,9 +475,9 @@ exit 0
 /// to `set_color_scheme`, and nothing about the grid's colours, which are the
 /// captive Neovim's colorscheme responding to the option this smoke reads. That
 /// scoping is exact and stays; the colour claim belongs to a SIBLING —
-/// `preview_document_follows_the_configured_appearance_under_cage` decodes
-/// pixels instead of OCR'ing, and so observes
-/// `set_color_scheme`.
+/// `preview_code_block_background_follows_the_configured_appearance_under_cage`, in
+/// `tests/smoke_headless/preview_render.rs`, decodes pixels instead of OCR'ing, and so
+/// observes `set_color_scheme`.
 ///
 /// ## The conventions it obeys
 ///

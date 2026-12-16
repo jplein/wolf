@@ -1140,9 +1140,11 @@ struct CodeBgLaunch<'a> {
 ///
 /// ## The pair is what discriminates
 ///
-/// For the reason `preview_document_follows_the_configured_appearance_under_cage`'s doc comment
-/// gives under its own heading of that name: under `cage` the ambient scheme is host-determined,
-/// so either launch alone can be the weak half, and neither may be dropped as redundant.
+/// Under `cage` no settings portal answers, so `adw::StyleManager::is_dark()` is
+/// host-determined and constant for the whole run. With `set_color_scheme` removed, both
+/// launches render that ambient scheme, so one of them still reads the colour it expects and
+/// only the other fires. Which launch is the weak half cannot be known from inside this binary,
+/// so neither launch may be dropped as redundant.
 ///
 /// ## It runs the appearance smoke's scenario verbatim
 ///
