@@ -21,16 +21,16 @@ The unit is 24px (16px body text times 1.5), declared once as the `--wolf-baseli
 | element | font-size | line-height | margin-top | margin-bottom                          |
 | ------- | --------- | ----------- | ---------- | -------------------------------------- |
 | body, p | 16px      | 24px (1B)   | p: 0       | p: 24px (1B), 0 with `wolf-precedes-p` |
-| h1      | 32px      | 48px (2B)   | 48px (2B)  | 24px (1B)                              |
-| h2      | 24px      | 48px (2B)   | 48px (2B)  | 24px (1B)                              |
-| h3      | 20px      | 24px (1B)   | 48px (2B)  | 24px (1B)                              |
+| h1      | 32px      | 48px (2B)   | 24px (1B)  | 24px (1B)                              |
+| h2      | 24px      | 48px (2B)   | 24px (1B)  | 24px (1B)                              |
+| h3      | 20px      | 24px (1B)   | 24px (1B)  | 24px (1B)                              |
 | h4      | 18px      | 24px (1B)   | 24px (1B)  | 24px (1B)                              |
 | h5      | 16px      | 24px (1B)   | 24px (1B)  | 24px (1B)                              |
 | h6      | 14px      | 24px (1B)   | 24px (1B)  | 24px (1B)                              |
 
 h1 and h2 keep their 2em and 1.5em sizes. The 20/18/16/14 ramp for h3 to h6 bottoms out legibly, with h6 distinguished by weight 600 rather than by size. h2 takes 48px leading because the only other grid-legal value at a 24px font is 24px, a ratio of 1.0, where wrapped lines nearly touch.
 
-h1 to h3 have more space above than below, and h4 to h6 have equal space above and below. Every heading is followed by one baseline, and margin collapsing does the section spacing: a paragraph's 24px bottom margin against an h2's 48px top margin collapses to 48, which is 2B.
+Every heading has one line of space above it and one below it. Its 24px top margin collapses with the bottom margin of the block before it, which for a paragraph, a list, a quote, a code block, a table, a rule or a heading is 24px or less, so the heading sits one line below any of them. The first block has no space above it, as [Edge rules](#edge-rules) says.
 
 ## Paragraphs
 
@@ -63,7 +63,7 @@ A paragraph ends a scene when its content ends in two or more line breaks, with 
 
 A border is always folded into padding or an explicit height, never a margin, so the invariant survives margin collapsing: collapsing keeps the larger of two margins, and the larger of two multiples of B is one.
 
-`hr` gets an explicit 24px border-box height that absorbs the rule, drawn as `border-top`. The theme colors it through `border-top-color`, not `background-color`, because a background would fill the 24px box with a solid bar. The total is 24 (margin-top) + 24 (box) + 0 (margin-bottom) = 48px. Margins alone cannot fix a 1px-high `hr`: one before an h2 collapses to 48 and re-exposes the 1px.
+`hr` gets an explicit 24px border-box height that absorbs the rule, drawn as `border-top`. The theme colors it through `border-top-color`, not `background-color`, because a background would fill the 24px box with a solid bar. The total is 24 (margin-top) + 24 (box) + 0 (margin-bottom) = 48px. Margins alone cannot fix a 1px-high `hr`: one before a heading collapses to 24 and re-exposes the 1px.
 
 With `border-collapse: collapse`, adjacent table rows share one border, so an N-row table has N+1 horizontal lines. The row pitch is 12 (padding-top) + 24 (line-height) + 11 (padding-bottom) + 1 (shared border) = 48px; 47 is odd, so the padding cannot split evenly, and the 12/11 asymmetry is imperceptible. The whole table is 47N + (N+1) = 48N + 1, the trailing 1px being its own bottom outer border, and a 23px bottom margin brings the total to 48N + 24, exactly 2N+1 baselines.
 
@@ -85,11 +85,11 @@ The declared-value sweep in `markdown_render.rs` cannot see this excess, which e
 
 ## Edge rules
 
-The first block needs margin-top 0 and the last margin-bottom 0, because the body has no padding. An unreset 48px top margin on the opening block either collapses out through the body's top edge, since nothing blocks parent-child collapsing, and displaces the whole document 48px, or, if a leading anchor's anonymous block box blocks the collapse, sits inside the body between that box and the heading.
+The first block needs margin-top 0 and the last margin-bottom 0, because the body has no padding. An unreset 24px top margin on the opening block either collapses out through the body's top edge, since nothing blocks parent-child collapsing, and displaces the whole document 24px, or, if a leading anchor's anonymous block box blocks the collapse, sits inside the body between that box and the heading.
 
 The displacement is positional only: no stylesheet sets a background on `html`, so the body's background paints the whole canvas. Which way it resolves is engine-dependent, because it turns on whether the anonymous box is self-collapsing, a function of its inherited 24px strut, and both outcomes defeat the flush-to-edge body.
 
-48 is on the grid, so neither the sweep nor the grid rule of the [DOM tests](#tests) can see this; the edge tests of `markdown_render.rs` and the DOM tests' edge rule can. The bare `:first-child` and `:last-child` forms are inert, because marker anchors are flushed before the first block's opening tag and, for a source ending in a newline, after the last block's closing tag by `flush_before(usize::MAX)`. So the rules skip the anchors:
+24 is on the grid, so neither the sweep nor the grid rule of the [DOM tests](#tests) can see this; the edge tests of `markdown_render.rs` and the DOM tests' edge rule can. The bare `:first-child` and `:last-child` forms are inert, because marker anchors are flushed before the first block's opening tag and, for a source ending in a newline, after the last block's closing tag by `flush_before(usize::MAX)`. So the rules skip the anchors:
 
 - First: `> *:not(.wolf-src):not(*:not(.wolf-src) ~ *)`, an element that is not an anchor and has no non-anchor sibling before it.
 - Last: `> *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))`, an element that is not an anchor and has no non-anchor sibling after it.

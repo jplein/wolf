@@ -27,8 +27,8 @@ import XCTest
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
-  /// Every heading level after a paragraph and after another heading, on the grid and in its
-  /// face.
+  /// Every heading level after a paragraph and after another heading, one line below the block
+  /// before it, on the grid and in its face.
   func testTheHeadingsFixtureHoldsInThePreview() {
     assertFixtureHolds("headings")
   }

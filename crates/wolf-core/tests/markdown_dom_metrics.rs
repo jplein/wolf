@@ -31,6 +31,8 @@
 //! | K17 | [`a_label_no_paragraph_carries_is_an_error`] |
 //! | K18 | [`metrics_that_are_not_the_scripts_json_are_an_error`] |
 //! | K19 | [`an_every_face_page_missing_a_face_breaks_the_faces`] |
+//! | K20 | [`a_heading_two_lines_below_the_block_before_it_breaks_the_baseline_grid`] |
+//! | K21 | [`a_heading_flush_with_the_block_before_it_breaks_the_baseline_grid`] |
 
 use std::collections::BTreeSet;
 
@@ -127,7 +129,7 @@ fn block(
     block
 }
 
-/// A page that keeps every rule under [`CONFORMING_FIXTURE`]: a body from 20 to 500 below a
+/// A page that keeps every rule under [`CONFORMING_FIXTURE`]: a body from 20 to 548 below a
 /// 20 px root padding, every block's top and bottom 24 px apart in whole steps from the body's
 /// top (the table's bottom 1 px past, as its compensation wants), every bundled face used and
 /// loaded, and the math face declared but unused.
@@ -264,7 +266,22 @@ fn conforming_page() -> Value {
             json!({
                 "classes": ["wolf-scene-marker"],
                 "textAlign": "center",
+                "marginBottom": 24.0,
                 "lines": [line(477.0, 499.0, 630.0, 650.0)],
+            }),
+        ),
+        block(
+            None,
+            "body>h3",
+            "india",
+            524.0,
+            548.0,
+            json!({
+                "marginTop": 24.0,
+                "fontSize": 20.0,
+                "fontFamily": "Source Sans 3",
+                "fontWeight": 600.0,
+                "lines": [line(525.0, 547.0, 20.0, 200.0)],
             }),
         ),
     ];
@@ -272,7 +289,7 @@ fn conforming_page() -> Value {
         "root": { "top": 0.0, "paddingTop": 20.0 },
         "body": {
             "top": 20.0,
-            "bottom": 500.0,
+            "bottom": 548.0,
             "paddingTop": 0.0,
             "paddingBottom": 0.0,
             "background": "rgb(27, 27, 27)",
@@ -541,4 +558,34 @@ fn an_every_face_page_missing_a_face_breaks_the_faces() {
         .expect("used is an array")
         .retain(|u| !(u["family"] == "Source Code Pro" && u["style"] == "italic"));
     assert_breaks("K19", &page, &[(Rule::Faces, "Source Code Pro italic")]);
+}
+
+/// K20: a heading two lines below the block before it breaks the baseline grid, though its
+/// margins are the heading table's.
+#[test]
+fn a_heading_two_lines_below_the_block_before_it_breaks_the_baseline_grid() {
+    let mut page = conforming_page();
+    page["blocks"][11]["top"] = json!(548.0);
+    page["blocks"][11]["bottom"] = json!(572.0);
+    page["body"]["bottom"] = json!(572.0);
+    assert_breaks(
+        "K20",
+        &page,
+        &[(Rule::BaselineGrid, "body>h3 #11 \"india\"")],
+    );
+}
+
+/// K21: a heading flush with the block before it breaks the baseline grid, though its margins
+/// are the heading table's.
+#[test]
+fn a_heading_flush_with_the_block_before_it_breaks_the_baseline_grid() {
+    let mut page = conforming_page();
+    page["blocks"][11]["top"] = json!(500.0);
+    page["blocks"][11]["bottom"] = json!(524.0);
+    page["body"]["bottom"] = json!(524.0);
+    assert_breaks(
+        "K21",
+        &page,
+        &[(Rule::BaselineGrid, "body>h3 #11 \"india\"")],
+    );
 }

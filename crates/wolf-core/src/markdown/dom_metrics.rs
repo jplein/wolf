@@ -292,7 +292,8 @@ impl Fixture {
 /// A section of `specs/markdown-stylesheet.md`, which a [`Violation`] names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rule {
-    /// § Baseline grid: block edges on the 24 px grid, and the heading and paragraph table.
+    /// § Baseline grid: block edges on the 24 px grid, the heading and paragraph table, and the
+    /// line above each heading.
     BaselineGrid,
     /// § Paragraphs: no space between regular paragraphs, and which of them are indented.
     Paragraphs,
@@ -493,9 +494,9 @@ struct Used {
 /// A heading's row of the spec's table: font size, line height, margin top, margin bottom.
 fn heading_row(tag: &str) -> Option<[f64; 4]> {
     Some(match tag {
-        "h1" => [32.0, 48.0, 48.0, 24.0],
-        "h2" => [24.0, 48.0, 48.0, 24.0],
-        "h3" => [20.0, 24.0, 48.0, 24.0],
+        "h1" => [32.0, 48.0, 24.0, 24.0],
+        "h2" => [24.0, 48.0, 24.0, 24.0],
+        "h3" => [20.0, 24.0, 24.0, 24.0],
         "h4" => [18.0, 24.0, 24.0, 24.0],
         "h5" => [16.0, 24.0, 24.0, 24.0],
         "h6" => [14.0, 24.0, 24.0, 24.0],
@@ -546,6 +547,14 @@ impl Judge<'_> {
 
     fn rel(&self, y: f64) -> f64 {
         y - self.metrics.body.top
+    }
+
+    /// The last block before `index` with its parent, if any.
+    fn prev_sibling(&self, index: usize) -> Option<usize> {
+        let parent = self.metrics.blocks[index].parent;
+        (0..index)
+            .rev()
+            .find(|&j| self.metrics.blocks[j].parent == parent)
     }
 
     /// The next block after `index` with its parent, if any.
@@ -667,8 +676,9 @@ fn check_edges(judge: &mut Judge, first: Option<usize>, last: Option<usize>) {
     }
 }
 
-/// `BaselineGrid`: the block's edges are on the grid, and a heading or paragraph has the
-/// spec table's size, leading and margins.
+/// `BaselineGrid`: the block's edges are on the grid, a heading or paragraph has the spec
+/// table's size, leading and margins, and a heading's top is one line below the bottom of the
+/// sibling block before it.
 fn check_grid(judge: &mut Judge, i: usize, is_first: bool, at_end: bool) {
     let rule = Rule::BaselineGrid;
     let block = &judge.metrics.blocks[i];
@@ -704,6 +714,16 @@ fn check_grid(judge: &mut Judge, i: usize, is_first: bool, at_end: bool) {
             margin_bottom,
             if at_end { 0.0 } else { below },
         );
+        if let Some(prev) = judge.prev_sibling(i) {
+            let gap = block.rect.top - judge.metrics.blocks[prev].rect.bottom;
+            if !eq(gap, BASELINE_PX) {
+                let name = judge.name(i);
+                let detail = format!(
+                    "top reads {gap} below the bottom of the block before it, wants {BASELINE_PX}"
+                );
+                judge.fail(rule, name, detail);
+            }
+        }
     } else if block.tag == "p" {
         let (font_size, line_height, margin_top) =
             (block.font_size, block.line_height, block.margin_top);

@@ -549,9 +549,9 @@ const HEADING_SCALE: &[(&str, i32, i32)] = &[
 /// `base.css` fails [`headings_declare_their_spec_margins`] instead of moving
 /// the expectation with it.
 const HEADING_MARGINS: &[(&str, i32, i32)] = &[
-    ("h1", 48, 24),
-    ("h2", 48, 24),
-    ("h3", 48, 24),
+    ("h1", 24, 24),
+    ("h2", 24, 24),
+    ("h3", 24, 24),
     ("h4", 24, 24),
     ("h5", 24, 24),
     ("h6", 24, 24),
@@ -994,11 +994,9 @@ fn headings_declare_their_spec_margins() {
                  specs/markdown-stylesheet.md#baseline-grid, found `{declared}`. \
                  The grid sweep cannot see this value: 0, 24 and 48 are all \
                  whole multiples of the {BASELINE}px baseline, so only this \
-                 assertion pins the amount. Every heading is followed by one \
-                 baseline, so a margin-bottom of 0 means a heading hugs the block \
-                 after it. h4 to h6 have equal space above and below by design, \
-                 so their 24px margin-top is not a margin-bottom to shrink, nor \
-                 a margin-top to grow to 48: {decls:?}"
+                 assertion pins the amount. Every heading has one baseline above \
+                 it and one below, so a margin-bottom of 0 hugs the block after \
+                 it and a margin-top of 48 leaves two lines above it: {decls:?}"
             );
         }
     }
@@ -1125,7 +1123,7 @@ fn hr_occupies_whole_baselines_and_is_painted_by_its_border() {
         "`hr` must have an explicit {BASELINE}px height — with the inherited \
          `box-sizing: border-box` this ABSORBS its {BORDER}px rule structurally. \
          A 1px-tall hr plus margins totals 49px and margins alone cannot fix it \
-         (an hr before an h2 collapses to 48 and re-exposes the 1px): {decls:?}"
+         (an hr before a heading collapses to 24 and re-exposes the 1px): {decls:?}"
     );
     let border_top = decls
         .get("border-top")
@@ -1223,10 +1221,9 @@ fn table_cells_land_two_baselines_per_row() {
          {BASELINE} brings the total to 48N + {BASELINE} = exactly 2N+1 \
          baselines. Documented residual: whenever the table is immediately \
          followed by a block whose margin-top EXCEEDS {TABLE_MARGIN_BOTTOM}px — \
-         every heading (h1/h2/h3 at 48px, h4/h5/h6 at {BASELINE}px) and `hr` \
-         ({BASELINE}px) — the {TABLE_MARGIN_BOTTOM}px collapses away against the \
-         larger value and re-exposes the {BORDER}px; that error is constant, not \
-         accumulating: {table:?}"
+         every heading and `hr`, each at {BASELINE}px — the {TABLE_MARGIN_BOTTOM}px \
+         collapses away against the larger value and re-exposes the {BORDER}px; \
+         that error is constant, not accumulating: {table:?}"
     );
 }
 
@@ -2091,15 +2088,15 @@ fn first_child_margin_reset_reaches_the_opening_heading() {
         "the opening <h1>'s winning `margin-top` is `{value}` (from `{selector}`), \
          but it MUST resolve to 0.\n\n\
          Why: the body has NO padding — it is deliberately flush to the pane's \
-         edges — so an unreset 48px `margin-top` on the opening block resolves \
+         edges — so an unreset 24px `margin-top` on the opening block resolves \
          one of two ways. Either it collapses out through the body's top edge \
          (the body has no border-top, no padding-top, no clearance and \
          establishes no BFC, so parent-child collapsing applies) and displaces \
-         the WHOLE document 48px down; or, if the leading anchor's anonymous \
-         block box blocks the collapse-through, the 48px sits inside the body \
+         the WHOLE document 24px down; or, if the leading anchor's anonymous \
+         block box blocks the collapse-through, the 24px sits inside the body \
          between that box and the heading. Which one it is depends on the \
          anonymous container's inherited strut and is engine-dependent — and it \
-         does not matter, because BOTH put the opening heading 48px below the \
+         does not matter, because BOTH put the opening heading 24px below the \
          top edge and defeat flush-to-edge. (In the collapse-out case there is \
          no visible COLOR gap: neither base.css nor the theme sets a background \
          on `html`, so the body's background propagates to the canvas and paints \
@@ -2112,7 +2109,7 @@ fn first_child_margin_reset_reaches_the_opening_heading() {
          something structural — `:first-child` matches the first element child \
          whatever it is, so it lands on an anchor span that has no margin to \
          zero — or it has lost the cascade to a later/more specific \
-         `margin-top`. Note 48px is still a multiple of {BASELINE}, so the grid \
+         `margin-top`. Note 24px is still a multiple of {BASELINE}, so the grid \
          sweep passes and only this test can see the bug.\n\n\
          The fix belongs in the SELECTOR — it must reach the first non-anchor \
          block — and must NOT touch the `.wolf-src` rule itself, whose \
@@ -2173,7 +2170,7 @@ fn first_child_margin_reset_survives_a_multi_anchor_leading_run() {
         Some(0),
         "the opening <h1>'s winning `margin-top` is `{value}` (from `{selector}`), \
          but it MUST resolve to 0 — {}.\n\n\
-         This is the SAME 48px displacement as \
+         This is the SAME 24px displacement as \
          `first_child_margin_reset_reaches_the_opening_heading`, re-exposed by a \
          LONGER leading anchor run. A NARROW selector of the form\n\n    \
          body.wolf-markdown > .wolf-src:first-child + *\n\n\

@@ -255,7 +255,8 @@ fn assert_fixture_holds(test: &str, fixture: &str) {
     );
 }
 
-/// Every heading level after a paragraph and after another heading, on the grid and in its face.
+/// Every heading level after a paragraph and after another heading, one line below the block
+/// before it, on the grid and in its face.
 #[test]
 fn stylesheet_headings_hold_in_the_dom_under_cage() {
     assert_fixture_holds("stylesheet_headings_hold_in_the_dom_under_cage", "headings");
