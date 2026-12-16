@@ -1,0 +1,948 @@
+//! The preview stylesheet's DOM-metric check: [`MEASURE_SCRIPT`] reads a loaded preview page's
+//! laid-out blocks, computed styles and faces, and [`check`] judges that reading against the
+//! rules of `specs/markdown-stylesheet.md` for one stylesheet [`Fixture`].
+//!
+//! Each front-end runs `MEASURE_SCRIPT` through its web view's call-async API, which awaits the
+//! script's promise, in a preview page that has finished loading, and passes the string it
+//! returns to `check`. The rules are written here once, for both front-ends; a front-end's test
+//! asserts that `check` finds no violation.
+//!
+//! A fixture is Markdown that the page renders whole. What the rules cannot read from the page,
+//! such as which paragraph is indented, is data in the fixture's expectation block, whose
+//! grammar is [`Fixture::parse`]'s.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::Deserialize;
+
+/// The script a front-end runs in a loaded preview page, as the body of an async function: it
+/// awaits `document.fonts.ready`, then returns the page's metrics as a JSON string for
+/// [`check`].
+///
+/// It walks the body's blocks in pre-order, ignoring the `.wolf-src` position markers and
+/// descending into block quotes, lists and list items, and reports each block's border box,
+/// margins, paddings, indent, alignment, leading, face, first code element and line boxes. It
+/// reports every declared face's `FontFace` status beside `document.fonts.check()`, and the
+/// (first family, style) pairs computed for elements holding text of their own.
+pub const MEASURE_SCRIPT: &str = r#"await document.fonts.ready;
+const px = (value) => {
+  const n = parseFloat(value);
+  return Number.isFinite(n) ? n : null;
+};
+const unquote = (name) => name.trim().replace(/^["']|["']$/g, '');
+const firstFamily = (stack) => unquote(stack.split(',')[0]);
+const isBlock = (el) => {
+  if (el.classList.contains('wolf-src')) {
+    return false;
+  }
+  const display = getComputedStyle(el).display;
+  return !display.startsWith('inline') && display !== 'none' && display !== 'contents';
+};
+const box = (el) => {
+  const r = el.getBoundingClientRect();
+  return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+};
+const lineBoxes = (el) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const rects = Array.from(range.getClientRects())
+    .filter((r) => r.width > 0 && r.height > 0)
+    .sort((a, b) => a.top - b.top);
+  const lines = [];
+  for (const r of rects) {
+    const middle = (r.top + r.bottom) / 2;
+    const line = lines[lines.length - 1];
+    if (line && middle >= line.top && middle <= line.bottom) {
+      line.top = Math.min(line.top, r.top);
+      line.bottom = Math.max(line.bottom, r.bottom);
+      line.left = Math.min(line.left, r.left);
+      line.right = Math.max(line.right, r.right);
+    } else {
+      lines.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+    }
+  }
+  return lines;
+};
+const CONTAINERS = ['blockquote', 'ul', 'ol', 'li'];
+const blocks = [];
+const walk = (parentElement, parent) => {
+  for (const el of parentElement.children) {
+    if (!isBlock(el)) {
+      continue;
+    }
+    const tag = el.tagName.toLowerCase();
+    const style = getComputedStyle(el);
+    const index = blocks.length;
+    const code = el.querySelector('code');
+    const codeStyle = code && getComputedStyle(code);
+    blocks.push({
+      parent,
+      path: (parent === null ? 'body' : blocks[parent].path) + '>' + tag,
+      tag,
+      classes: Array.from(el.classList),
+      label: el.textContent.trim().split(/\s+/)[0],
+      ...box(el),
+      marginTop: px(style.marginTop),
+      marginBottom: px(style.marginBottom),
+      paddingTop: px(style.paddingTop),
+      paddingBottom: px(style.paddingBottom),
+      borderTop: px(style.borderTopWidth),
+      textIndent: px(style.textIndent),
+      textAlign: style.textAlign,
+      lineHeight: px(style.lineHeight),
+      fontSize: px(style.fontSize),
+      fontFamily: firstFamily(style.fontFamily),
+      fontStyle: style.fontStyle,
+      fontWeight: px(style.fontWeight),
+      rows: tag === 'table' ? el.rows.length : null,
+      code: code
+        ? {
+            ...box(code),
+            fontSize: px(codeStyle.fontSize),
+            fontFamily: firstFamily(codeStyle.fontFamily),
+            fontStyle: codeStyle.fontStyle,
+          }
+        : null,
+      lines: Array.from(el.children).some(isBlock) ? null : lineBoxes(el),
+    });
+    if (CONTAINERS.includes(tag)) {
+      walk(el, index);
+    }
+  }
+};
+walk(document.body, null);
+const used = new Map();
+for (const el of document.body.querySelectorAll('*')) {
+  const text = Array.from(el.childNodes).some(
+    (n) => n.nodeType === Node.TEXT_NODE && n.data.trim() !== '',
+  );
+  if (text) {
+    const style = getComputedStyle(el);
+    const family = firstFamily(style.fontFamily);
+    used.set(family + '\n' + style.fontStyle, { family, style: style.fontStyle });
+  }
+}
+const faces = [];
+document.fonts.forEach((face) => {
+  const family = unquote(face.family);
+  faces.push({
+    family,
+    style: face.style,
+    status: face.status,
+    check: document.fonts.check(face.style + ' 16px "' + family + '"'),
+  });
+});
+const root = getComputedStyle(document.documentElement);
+const body = getComputedStyle(document.body);
+const bodyBox = box(document.body);
+return JSON.stringify({
+  root: { top: box(document.documentElement).top, paddingTop: px(root.paddingTop) },
+  body: {
+    top: bodyBox.top,
+    bottom: bodyBox.bottom,
+    paddingTop: px(body.paddingTop),
+    paddingBottom: px(body.paddingBottom),
+    background: body.backgroundColor,
+    color: body.color,
+  },
+  blocks,
+  faces,
+  used: Array.from(used.values()),
+});
+"#;
+
+/// The baseline grid's unit, the spec's B.
+pub const BASELINE_PX: f64 = 24.0;
+
+/// The text faces the preview head inlines, as (family, style): each must be loaded from its
+/// bundled file wherever a page uses it.
+pub const BUNDLED_FACES: [(&str, &str); 6] = [
+    ("Source Serif 4", "normal"),
+    ("Source Serif 4", "italic"),
+    ("Source Sans 3", "normal"),
+    ("Source Sans 3", "italic"),
+    ("Source Code Pro", "normal"),
+    ("Source Code Pro", "italic"),
+];
+
+/// How far apart two positions may read and still be equal: below WebKit's 1/64 px layout
+/// unit, so a fractional shift from a grown line is never excused.
+const TOLERANCE_PX: f64 = 0.01;
+
+/// How far a scene marker's line may sit from its block's centre: well under the 12 px an
+/// indent would move it.
+const CENTRE_TOLERANCE_PX: f64 = 1.0;
+
+/// The opening line of a fixture's expectation block, trimmed.
+const EXPECT_OPEN: &str = "<!-- expect";
+
+/// The closing line of a fixture's expectation block, trimmed.
+const EXPECT_CLOSE: &str = "-->";
+
+/// The expectation-block word that asks for every bundled face to be used.
+const EVERY_FACE: &str = "every-face";
+
+/// What a fixture's expectation block says of one paragraph.
+#[derive(Clone, Copy, Debug, Default)]
+struct Marks {
+    /// The paragraph has a first-line indent.
+    indent: bool,
+    /// The paragraph has no bottom margin, and the next sibling sits on its bottom edge.
+    tight: bool,
+    /// The paragraph is a centred scene marker on one line.
+    centred: bool,
+}
+
+/// A stylesheet fixture: Markdown that a front-end's DOM test renders whole, and what its
+/// expectation block says that the page alone cannot.
+#[derive(Clone, Debug)]
+pub struct Fixture {
+    source: String,
+    every_face: bool,
+    marks: BTreeMap<String, Marks>,
+}
+
+impl Fixture {
+    /// Parses a fixture's text.
+    ///
+    /// The text may hold one expectation block: a line that reads `<!-- expect` and a later one
+    /// that reads `-->`, each trimmed. It is an HTML comment, which the renderer treats as no
+    /// block. Each non-blank line between is `every-face`, which asks that the page use every
+    /// [`BUNDLED_FACES`] entry, or a paragraph's label, the first word of its text, followed by
+    /// one or more of `indent`, `tight` and `centred`. A paragraph the block does not name is
+    /// expected to have none of them. An unknown word, a label or `every-face` given twice, a
+    /// label with no word after it, a second block or an unclosed one is an error naming it.
+    pub fn parse(text: &str) -> Result<Fixture, String> {
+        let mut fixture = Fixture {
+            source: text.to_string(),
+            every_face: false,
+            marks: BTreeMap::new(),
+        };
+        let mut seen_block = false;
+        let mut open = false;
+        for line in text.lines() {
+            let line = line.trim();
+            if !open {
+                if line == EXPECT_OPEN {
+                    if seen_block {
+                        return Err("a second expectation block".to_string());
+                    }
+                    seen_block = true;
+                    open = true;
+                }
+                continue;
+            }
+            if line == EXPECT_CLOSE {
+                open = false;
+                continue;
+            }
+            let mut words = line.split_whitespace();
+            let Some(first) = words.next() else {
+                continue;
+            };
+            if first == EVERY_FACE {
+                if fixture.every_face {
+                    return Err(format!("`{EVERY_FACE}` given twice"));
+                }
+                if let Some(word) = words.next() {
+                    return Err(format!("the word `{word}` after `{EVERY_FACE}`"));
+                }
+                fixture.every_face = true;
+                continue;
+            }
+            if fixture.marks.contains_key(first) {
+                return Err(format!("the label `{first}` given twice"));
+            }
+            let mut marks = Marks::default();
+            let mut any = false;
+            for word in words {
+                match word {
+                    "indent" => marks.indent = true,
+                    "tight" => marks.tight = true,
+                    "centred" => marks.centred = true,
+                    _ => return Err(format!("the unknown word `{word}` for the label `{first}`")),
+                }
+                any = true;
+            }
+            if !any {
+                return Err(format!("the label `{first}` with no word after it"));
+            }
+            fixture.marks.insert(first.to_string(), marks);
+        }
+        if open {
+            return Err(format!(
+                "an expectation block with no closing `{EXPECT_CLOSE}`"
+            ));
+        }
+        Ok(fixture)
+    }
+
+    /// The fixture's whole text, the expectation block included: what the page renders.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Whether the fixture asks that its page use every [`BUNDLED_FACES`] entry.
+    pub fn every_face(&self) -> bool {
+        self.every_face
+    }
+}
+
+/// A section of `specs/markdown-stylesheet.md`, which a [`Violation`] names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Rule {
+    BaselineGrid,
+    Paragraphs,
+    SceneBreaks,
+    BorderCompensation,
+    InlineCodeLeading,
+    EdgeRules,
+    Faces,
+}
+
+impl Rule {
+    /// The rule's section of the spec, as a root-relative path and anchor.
+    pub fn anchor(self) -> &'static str {
+        match self {
+            Rule::BaselineGrid => "specs/markdown-stylesheet.md#baseline-grid",
+            Rule::Paragraphs => "specs/markdown-stylesheet.md#paragraphs",
+            Rule::SceneBreaks => "specs/markdown-stylesheet.md#scene-breaks",
+            Rule::BorderCompensation => "specs/markdown-stylesheet.md#border-compensation",
+            Rule::InlineCodeLeading => "specs/markdown-stylesheet.md#inline-code-leading",
+            Rule::EdgeRules => "specs/markdown-stylesheet.md#edge-rules",
+            Rule::Faces => "specs/markdown-stylesheet.md#faces",
+        }
+    }
+}
+
+/// One comparison of a page's metrics that a rule fails.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Violation {
+    /// The spec section the comparison belongs to.
+    pub rule: Rule,
+    /// What failed it: a block as `<path> #<index> "<label>"`, `body` for the page, or a face
+    /// as `<family> <style>`.
+    pub block: String,
+    /// The value read and the value the rule wants.
+    pub detail: String,
+}
+
+impl fmt::Display for Violation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}: {}", self.rule.anchor(), self.block, self.detail)
+    }
+}
+
+/// Why [`check`] could not judge a page.
+#[derive(Debug)]
+pub enum CheckError {
+    /// The metrics are not [`MEASURE_SCRIPT`]'s JSON.
+    Metrics(serde_json::Error),
+    /// An expectation's label is the label of `matches` paragraphs, not of exactly one.
+    Label { label: String, matches: usize },
+}
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CheckError::Metrics(e) => write!(f, "the metrics are not the script's JSON: {e}"),
+            CheckError::Label { label, matches } => write!(
+                f,
+                "the expectation for `{label}` must name exactly one paragraph, and names \
+                 {matches}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CheckError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            CheckError::Metrics(e) => Some(e),
+            CheckError::Label { .. } => None,
+        }
+    }
+}
+
+// `deserialize_with` makes each `Option` key required, so a key the script dropped is an error.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Metrics {
+    root: Root,
+    body: Body,
+    blocks: Vec<Block>,
+    faces: Vec<Face>,
+    used: Vec<Used>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Root {
+    top: f64,
+    #[serde(deserialize_with = "Option::deserialize")]
+    padding_top: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Body {
+    top: f64,
+    bottom: f64,
+    #[serde(deserialize_with = "Option::deserialize")]
+    padding_top: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    padding_bottom: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct Rect {
+    top: f64,
+    bottom: f64,
+    left: f64,
+    right: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Code {
+    #[serde(flatten)]
+    rect: Rect,
+    #[serde(deserialize_with = "Option::deserialize")]
+    font_size: Option<f64>,
+    font_family: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Block {
+    #[serde(deserialize_with = "Option::deserialize")]
+    parent: Option<usize>,
+    path: String,
+    tag: String,
+    classes: Vec<String>,
+    label: String,
+    #[serde(flatten)]
+    rect: Rect,
+    #[serde(deserialize_with = "Option::deserialize")]
+    margin_top: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    margin_bottom: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    padding_top: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    padding_bottom: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    border_top: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    text_indent: Option<f64>,
+    text_align: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    line_height: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    font_size: Option<f64>,
+    font_family: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    font_weight: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    rows: Option<usize>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    code: Option<Code>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    lines: Option<Vec<Rect>>,
+}
+
+impl Block {
+    fn is_heading(&self) -> bool {
+        matches!(self.tag.as_str(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+    }
+
+    fn is_scene_paragraph(&self) -> bool {
+        self.classes
+            .iter()
+            .any(|c| c == "wolf-scene-marker" || c == "wolf-scene-end")
+    }
+}
+
+#[derive(Deserialize)]
+struct Face {
+    family: String,
+    style: String,
+    status: String,
+    check: bool,
+}
+
+#[derive(Deserialize)]
+struct Used {
+    family: String,
+    style: String,
+}
+
+/// A heading's row of the spec's table: font size, line height, margin top, margin bottom.
+fn heading_row(tag: &str) -> Option<[f64; 4]> {
+    Some(match tag {
+        "h1" => [32.0, 48.0, 48.0, 24.0],
+        "h2" => [24.0, 48.0, 48.0, 24.0],
+        "h3" => [20.0, 24.0, 48.0, 24.0],
+        "h4" => [18.0, 24.0, 24.0, 24.0],
+        "h5" => [16.0, 24.0, 24.0, 24.0],
+        "h6" => [14.0, 24.0, 24.0, 24.0],
+        _ => return None,
+    })
+}
+
+fn eq(a: f64, b: f64) -> bool {
+    (a - b).abs() <= TOLERANCE_PX
+}
+
+fn on_grid(v: f64) -> bool {
+    (v - BASELINE_PX * (v / BASELINE_PX).round()).abs() <= TOLERANCE_PX
+}
+
+/// Whether a value the script read is `want`; a `null` never is.
+fn reads(value: Option<f64>, want: f64) -> bool {
+    value.is_some_and(|v| eq(v, want))
+}
+
+/// Collects violations against one page.
+struct Judge<'a> {
+    metrics: &'a Metrics,
+    found: Vec<Violation>,
+}
+
+impl Judge<'_> {
+    fn name(&self, index: usize) -> String {
+        let block = &self.metrics.blocks[index];
+        format!("{} #{index} {:?}", block.path, block.label)
+    }
+
+    fn fail(&mut self, rule: Rule, block: String, detail: String) {
+        self.found.push(Violation {
+            rule,
+            block,
+            detail,
+        });
+    }
+
+    /// Records a violation of `rule` at block `index` unless `value` reads `want`.
+    fn want(&mut self, rule: Rule, index: usize, what: &str, value: Option<f64>, want: f64) {
+        if !reads(value, want) {
+            let block = self.name(index);
+            self.fail(rule, block, format!("{what} reads {value:?}, wants {want}"));
+        }
+    }
+
+    fn rel(&self, y: f64) -> f64 {
+        y - self.metrics.body.top
+    }
+
+    /// The next block after `index` with its parent, if any.
+    fn next_sibling(&self, index: usize) -> Option<usize> {
+        let parent = self.metrics.blocks[index].parent;
+        (index + 1..self.metrics.blocks.len()).find(|&j| self.metrics.blocks[j].parent == parent)
+    }
+}
+
+/// Judges `metrics`, [`MEASURE_SCRIPT`]'s JSON, against the spec's rules for `fixture`, and
+/// returns one violation per failed comparison, in no particular order.
+///
+/// Positions are compared to within a hundredth of a pixel, relative to the body's top. Every
+/// expectation's label must be the label of exactly one paragraph, else the result is
+/// [`CheckError::Label`]; metrics missing a key the script writes are [`CheckError::Metrics`].
+pub fn check(fixture: &Fixture, metrics: &str) -> Result<Vec<Violation>, CheckError> {
+    let metrics: Metrics = serde_json::from_str(metrics).map_err(CheckError::Metrics)?;
+    let blocks = &metrics.blocks;
+
+    let mut marks: Vec<Marks> = vec![Marks::default(); blocks.len()];
+    for (label, mark) in &fixture.marks {
+        let found: Vec<usize> = (0..blocks.len())
+            .filter(|&i| blocks[i].tag == "p" && blocks[i].label == *label)
+            .collect();
+        if found.len() != 1 {
+            return Err(CheckError::Label {
+                label: label.clone(),
+                matches: found.len(),
+            });
+        }
+        marks[found[0]] = *mark;
+    }
+
+    let top_level: Vec<usize> = (0..blocks.len())
+        .filter(|&i| blocks[i].parent.is_none())
+        .collect();
+    let first = top_level.first().copied();
+    let last = top_level.last().copied();
+    let quote_last = |index: usize| {
+        blocks[index].parent.is_some_and(|q| {
+            blocks[q].tag == "blockquote"
+                && !(index + 1..blocks.len()).any(|j| blocks[j].parent == Some(q))
+        })
+    };
+
+    let mut judge = Judge {
+        metrics: &metrics,
+        found: Vec::new(),
+    };
+    check_edges(&mut judge, first, last);
+    for (i, block) in blocks.iter().enumerate() {
+        let is_first = Some(i) == first;
+        let at_end = Some(i) == last || quote_last(i);
+        check_grid(&mut judge, i, is_first, at_end);
+        if block.tag == "p" {
+            check_paragraph(&mut judge, i, marks[i], at_end);
+        }
+        check_borders(&mut judge, i, is_first, Some(i) == last);
+        check_inline_code(&mut judge, i);
+        check_block_faces(&mut judge, i);
+    }
+    check_page_faces(&mut judge, fixture);
+    Ok(judge.found)
+}
+
+/// `EdgeRules`: the body is unpadded and sits on the root's padding, and the first and last
+/// blocks are flush with its edges.
+fn check_edges(judge: &mut Judge, first: Option<usize>, last: Option<usize>) {
+    let rule = Rule::EdgeRules;
+    let metrics = judge.metrics;
+    let body = &metrics.body;
+    for (what, value) in [
+        ("padding-top", body.padding_top),
+        ("padding-bottom", body.padding_bottom),
+    ] {
+        if !reads(value, 0.0) {
+            judge.fail(
+                rule,
+                "body".into(),
+                format!("{what} reads {value:?}, wants 0"),
+            );
+        }
+    }
+    let root = &metrics.root;
+    let inside = root.padding_top.map(|p| root.top + p);
+    if !inside.is_some_and(|y| eq(body.top, y)) {
+        judge.fail(
+            rule,
+            "body".into(),
+            format!(
+                "top reads {}, wants the root's top plus its padding, {inside:?}",
+                body.top
+            ),
+        );
+    }
+    if let Some(i) = first {
+        let block = &metrics.blocks[i];
+        if !eq(block.rect.top, body.top) {
+            let name = judge.name(i);
+            let detail = format!(
+                "top reads {}, wants the body's {}",
+                block.rect.top, body.top
+            );
+            judge.fail(rule, name, detail);
+        }
+        judge.want(rule, i, "margin-top", block.margin_top, 0.0);
+    }
+    if let Some(i) = last {
+        let block = &metrics.blocks[i];
+        if !eq(block.rect.bottom, body.bottom) {
+            let name = judge.name(i);
+            let detail = format!(
+                "bottom reads {}, wants the body's {}",
+                block.rect.bottom, body.bottom
+            );
+            judge.fail(rule, name, detail);
+        }
+        judge.want(rule, i, "margin-bottom", block.margin_bottom, 0.0);
+    }
+}
+
+/// `BaselineGrid`: the block's edges are on the grid, and a heading or paragraph has the
+/// spec table's size, leading and margins.
+fn check_grid(judge: &mut Judge, i: usize, is_first: bool, at_end: bool) {
+    let rule = Rule::BaselineGrid;
+    let block = &judge.metrics.blocks[i];
+    let mut edges = vec![("top", block.rect.top)];
+    if block.tag != "table" {
+        edges.push(("bottom", block.rect.bottom));
+    }
+    for (what, y) in edges {
+        let rel = judge.rel(y);
+        if !on_grid(rel) {
+            let name = judge.name(i);
+            let detail =
+                format!("{what} reads {rel} below the body's top, off the {BASELINE_PX} px grid");
+            judge.fail(rule, name, detail);
+        }
+    }
+    if let Some([size, leading, above, below]) = heading_row(&block.tag) {
+        let (font_size, line_height) = (block.font_size, block.line_height);
+        let (margin_top, margin_bottom) = (block.margin_top, block.margin_bottom);
+        judge.want(rule, i, "font-size", font_size, size);
+        judge.want(rule, i, "line-height", line_height, leading);
+        judge.want(
+            rule,
+            i,
+            "margin-top",
+            margin_top,
+            if is_first { 0.0 } else { above },
+        );
+        judge.want(
+            rule,
+            i,
+            "margin-bottom",
+            margin_bottom,
+            if at_end { 0.0 } else { below },
+        );
+    } else if block.tag == "p" {
+        let (font_size, line_height, margin_top) =
+            (block.font_size, block.line_height, block.margin_top);
+        judge.want(rule, i, "font-size", font_size, 16.0);
+        judge.want(rule, i, "line-height", line_height, BASELINE_PX);
+        judge.want(rule, i, "margin-top", margin_top, 0.0);
+    }
+}
+
+/// `Paragraphs`, or `SceneBreaks` for a scene marker or scene end: the indent, the bottom
+/// margin and the closed gap the fixture expects; and `SceneBreaks`' centring.
+fn check_paragraph(judge: &mut Judge, i: usize, marks: Marks, at_end: bool) {
+    let block = &judge.metrics.blocks[i];
+    let rule = if block.is_scene_paragraph() {
+        Rule::SceneBreaks
+    } else {
+        Rule::Paragraphs
+    };
+    let indent = match block.font_size {
+        Some(size) if marks.indent => Some(1.5 * size),
+        _ if marks.indent => None,
+        _ => Some(0.0),
+    };
+    let text_indent = block.text_indent;
+    match indent {
+        Some(want) => judge.want(rule, i, "text-indent", text_indent, want),
+        None => {
+            let name = judge.name(i);
+            judge.fail(
+                rule,
+                name,
+                "font-size reads null, so no indent can be wanted".into(),
+            );
+        }
+    }
+    let below = if marks.tight || at_end {
+        0.0
+    } else {
+        BASELINE_PX
+    };
+    judge.want(rule, i, "margin-bottom", block.margin_bottom, below);
+    if marks.tight {
+        if let Some(next) = judge.next_sibling(i) {
+            let next_top = judge.metrics.blocks[next].rect.top;
+            if !eq(next_top, block.rect.bottom) {
+                let name = judge.name(i);
+                let detail = format!(
+                    "the next sibling's top reads {next_top}, wants this bottom, {}",
+                    block.rect.bottom
+                );
+                judge.fail(rule, name, detail);
+            }
+        }
+    }
+
+    let rule = Rule::SceneBreaks;
+    let centred = block.text_align == "center";
+    if !marks.centred {
+        if centred {
+            let name = judge.name(i);
+            judge.fail(
+                rule,
+                name,
+                "text-align reads center on a paragraph not centred".into(),
+            );
+        }
+        return;
+    }
+    if !centred {
+        let name = judge.name(i);
+        let detail = format!("text-align reads {:?}, wants center", block.text_align);
+        judge.fail(rule, name, detail);
+    }
+    match block.lines.as_deref() {
+        Some([line]) => {
+            let middle = (line.left + line.right) / 2.0;
+            let centre = (block.rect.left + block.rect.right) / 2.0;
+            if (middle - centre).abs() > CENTRE_TOLERANCE_PX {
+                let name = judge.name(i);
+                let detail =
+                    format!("its line's centre reads {middle}, wants the block's {centre}");
+                judge.fail(rule, name, detail);
+            }
+        }
+        lines => {
+            let count = lines.map(<[Rect]>::len);
+            let name = judge.name(i);
+            judge.fail(rule, name, format!("line boxes read {count:?}, wants one"));
+        }
+    }
+}
+
+/// `BorderCompensation`: a table's and a rule's border folded into their boxes, with the
+/// margins that return the grid.
+fn check_borders(judge: &mut Judge, i: usize, is_first: bool, is_last: bool) {
+    let rule = Rule::BorderCompensation;
+    let block = &judge.metrics.blocks[i];
+    let height = block.rect.bottom - block.rect.top;
+    match block.tag.as_str() {
+        "table" => {
+            let Some(rows) = block.rows else {
+                let name = judge.name(i);
+                judge.fail(rule, name, "rows reads null".into());
+                return;
+            };
+            let want = 2.0 * BASELINE_PX * rows as f64 + 1.0;
+            if !eq(height, want) {
+                let name = judge.name(i);
+                let detail = format!("height reads {height}, wants {want} for {rows} row(s)");
+                judge.fail(rule, name, detail);
+            }
+            let below = if is_last { 0.0 } else { BASELINE_PX - 1.0 };
+            judge.want(rule, i, "margin-bottom", block.margin_bottom, below);
+        }
+        "hr" => {
+            if !eq(height, BASELINE_PX) {
+                let name = judge.name(i);
+                judge.fail(
+                    rule,
+                    name,
+                    format!("height reads {height}, wants {BASELINE_PX}"),
+                );
+            }
+            let (border, above, below) = (block.border_top, block.margin_top, block.margin_bottom);
+            judge.want(rule, i, "border-top", border, 1.0);
+            judge.want(
+                rule,
+                i,
+                "margin-top",
+                above,
+                if is_first { 0.0 } else { BASELINE_PX },
+            );
+            judge.want(rule, i, "margin-bottom", below, 0.0);
+        }
+        _ => {}
+    }
+}
+
+/// `InlineCodeLeading`: a block carrying inline code is as tall as its lines at its own
+/// leading, and the code box keeps its content area, inside a paragraph's or list item's box.
+fn check_inline_code(judge: &mut Judge, i: usize) {
+    let rule = Rule::InlineCodeLeading;
+    let block = &judge.metrics.blocks[i];
+    let (Some(code), Some(lines)) = (&block.code, &block.lines) else {
+        return;
+    };
+    if block.tag == "pre" {
+        return;
+    }
+    let content = match (block.padding_top, block.padding_bottom) {
+        (Some(top), Some(bottom)) => Some(block.rect.bottom - block.rect.top - top - bottom),
+        _ => None,
+    };
+    let want = block.line_height.map(|h| lines.len() as f64 * h);
+    let tall = match (content, want) {
+        (Some(content), Some(want)) => eq(content, want),
+        _ => false,
+    };
+    if !tall {
+        let name = judge.name(i);
+        let detail = format!(
+            "content height reads {content:?}, wants {} line(s) at its line-height, {want:?}",
+            lines.len()
+        );
+        judge.fail(rule, name, detail);
+    }
+    let code_height = code.rect.bottom - code.rect.top;
+    if !code.font_size.is_some_and(|size| code_height >= size) {
+        let name = judge.name(i);
+        let detail = format!(
+            "the code box reads {code_height} tall, wants at least its font-size, {:?}",
+            code.font_size
+        );
+        judge.fail(rule, name, detail);
+    }
+    if matches!(block.tag.as_str(), "p" | "li")
+        && (code.rect.top < block.rect.top - TOLERANCE_PX
+            || code.rect.bottom > block.rect.bottom + TOLERANCE_PX)
+    {
+        let name = judge.name(i);
+        let detail = format!(
+            "the code box reads {}..{}, outside the block's {}..{}",
+            code.rect.top, code.rect.bottom, block.rect.top, block.rect.bottom
+        );
+        judge.fail(rule, name, detail);
+    }
+}
+
+/// `Faces`: a block's own face and its code's.
+fn check_block_faces(judge: &mut Judge, i: usize) {
+    let rule = Rule::Faces;
+    let block = &judge.metrics.blocks[i];
+    let mut wrong = Vec::new();
+    if matches!(block.tag.as_str(), "p" | "li") && block.font_family != "Source Serif 4" {
+        wrong.push(format!(
+            "family reads {:?}, wants Source Serif 4",
+            block.font_family
+        ));
+    }
+    if block.is_heading() {
+        if block.font_family != "Source Sans 3" {
+            wrong.push(format!(
+                "family reads {:?}, wants Source Sans 3",
+                block.font_family
+            ));
+        }
+        if !reads(block.font_weight, 600.0) {
+            wrong.push(format!("weight reads {:?}, wants 600", block.font_weight));
+        }
+    }
+    if let Some(code) = &block.code {
+        if code.font_family != "Source Code Pro" {
+            wrong.push(format!(
+                "code family reads {:?}, wants Source Code Pro",
+                code.font_family
+            ));
+        }
+    }
+    for detail in wrong {
+        let name = judge.name(i);
+        judge.fail(rule, name, detail);
+    }
+}
+
+/// `Faces`: each bundled face a page uses is loaded from its file, and an `every-face` page
+/// uses them all.
+fn check_page_faces(judge: &mut Judge, fixture: &Fixture) {
+    let rule = Rule::Faces;
+    let metrics = judge.metrics;
+    for (family, style) in BUNDLED_FACES {
+        let used = metrics
+            .used
+            .iter()
+            .any(|u| u.family == family && u.style == style);
+        let name = format!("{family} {style}");
+        if used {
+            let declared: Vec<&Face> = metrics
+                .faces
+                .iter()
+                .filter(|f| f.family == family && f.style == style)
+                .collect();
+            if !declared.iter().any(|f| f.status == "loaded" && f.check) {
+                let read: Vec<String> = declared
+                    .iter()
+                    .map(|f| format!("status {} check {}", f.status, f.check))
+                    .collect();
+                let detail = format!("used, and its declared faces read {read:?}, wants loaded");
+                judge.fail(rule, name, detail);
+            }
+        } else if fixture.every_face {
+            judge.fail(rule, name, "no element with text uses it".into());
+        }
+    }
+}

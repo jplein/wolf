@@ -19,7 +19,9 @@
 //! evidence.
 //!
 //! Every `*_under_cage` test is a cage smoke: it launches the real binary under `cage`,
-//! and it runs in the standard suite. Every other test is a compositor-free guard, which
+//! and it runs in the standard suite. The `preview_dom` tests are the exception: under `cage`
+//! they launch this binary's `#[ignore]`d payload instead of the app. Every other test, that
+//! payload aside, is a compositor-free guard, which
 //! mechanically enforces an invariant the cage smokes depend on but cannot check
 //! themselves: none calls `require_smoke_env`, takes a global cage slot or spawns a
 //! subprocess, so they still guard on a machine where the compositor is unavailable.
@@ -186,6 +188,7 @@ mod packaged;
 mod panes;
 mod pointer;
 mod preview;
+mod preview_dom;
 mod preview_margins;
 mod preview_render;
 mod preview_trust;
@@ -5470,7 +5473,7 @@ impl Capture {
 
     /// For each row `rect.y0..rect.y1`, top to bottom, how many of its pixels in
     /// `rect.x0..rect.x1` are exactly `colour`: the count `preview_render.rs`'s
-    /// majority and exact-count run scans compare per row. [`row_hits_listing`] prints it.
+    /// majority run scan compares per row. [`row_hits_listing`] prints it.
     fn row_hits(&self, rect: SampleRect, colour: Rgb8) -> Vec<usize> {
         (rect.y0..rect.y1)
             .map(|y| {

@@ -144,6 +144,8 @@ use divider::{
 use paint::PaneSample;
 use statusbar_font::{strip_font, ui_font_family};
 
+pub use preview::new_preview_view;
+
 /// Divisor to convert an 8-bit color channel (0–255) to Cairo's 0.0–1.0 range.
 const RGB_MAX: f64 = 255.0;
 

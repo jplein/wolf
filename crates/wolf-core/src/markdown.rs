@@ -263,6 +263,8 @@ use pulldown_latex::{
     Parser as LatexParser, Storage,
 };
 
+pub mod dom_metrics;
+
 /// The extensions of a Markdown file, compared case-insensitively: what content
 /// search's Markdown-only mode searches. They are the extensions the pinned
 /// Neovim's filetype detection names `markdown`.

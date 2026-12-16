@@ -278,17 +278,9 @@ use super::*;
 ///   OCRed nowhere. Its observables are a CHROMATIC-PIXEL count inside each of two
 ///   self-located code blocks, plus the Neovim readback naming the injected langtree.
 ///   No rendered word is a colour, so no fixture filename can reach either half.
-/// * `preview_inline_code_keeps_the_baseline_grid_under_cage` is another, the
-///   same way: one capture, no OCR, and its observables are DISTANCES in pixel rows
-///   between self-located landmarks — the rule, and the paragraphs' and headings' chips —
-///   and a count of exact chip pixels. A filename can put text on the page; it cannot
-///   move a rule.
-/// * `preview_paragraph_rule_indents_a_follower_and_closes_its_gap_under_cage` is
-///   another: one capture, no OCR; its observables are self-located ink columns and rows
-///   inside the preview pane, measured against the rule's hairline.
-/// * `preview_scene_breaks_centre_a_marker_on_whole_lines_under_cage` is another: one capture,
-///   no OCR; its observables are self-located ink columns and rows inside the preview pane,
-///   measured against the rule's hairline.
+/// * The `preview_dom` tests capture nothing and OCR nothing: their observables are the
+///   metrics their payload's script returns from a page it loads itself, with no app, sidebar
+///   or cwd listing on screen for a filename to reach.
 /// * `file_picker_covers_the_live_preview_under_cage` is another: two captures,
 ///   OCRed neither. Its observables are pixel counts inside one self-located
 ///   rectangle, read once with the picker closed and once with it open, and the

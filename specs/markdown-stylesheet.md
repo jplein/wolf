@@ -73,15 +73,15 @@ No compensation is needed for `blockquote`, which has no border and no vertical 
 
 Inline code costs the grid through font metrics, not padding. The inherited 24px line-height makes the code box 24px tall, but an inline box distributes its leading as half-leading around its own face's metrics: with line-height L, ascent A and descent D, it extends (L + A − D) / 2 above its baseline and (L − A + D) / 2 below. The line box is the union of the boxes present, L + (max(A − D) − min(A − D)) / 2, which exceeds L whenever the body and monospace faces disagree on A − D.
 
-Every later block shifts with a line that grew, so the error accumulates. With the bundled faces, A − D is 0.701em for Source Serif 4 and 0.711em for Source Code Pro, about 11.2px at the body's 16px against 10.0px at the code's 14px before WebKit rounds them. Without the zero, `preview_inline_code_keeps_the_baseline_grid_under_cage` reads the paragraphs either side of its h3 122px apart, top to top, instead of 120, those either side of its h4 and its h6 97px apart instead of 96, and its closing rule 365px below the content's top instead of 360.
+Every later block shifts with a line that grew, so the error accumulates. With the bundled faces, A − D is 0.701em for Source Serif 4 and 0.711em for Source Code Pro, about 11.2px at the body's 16px against 10.0px at the code's 14px before WebKit rounds them. Without the zero, a line carrying code is taller than one without on Linux WebKitGTK, and the [DOM tests](#tests) report that line and every block below it off the grid.
 
-`line-height: 0` on the code element removes that union term, so a block carrying inline code keeps the body's line height and stays on the grid. `preview_inline_code_keeps_the_baseline_grid_under_cage` asserts the resulting grid against a real render. Overriding the code element's `font-family` to `inherit` instead is rejected: it loses the monospace face, and it falls short anyway, because the code element's `0.875em` size still gives its box an A − D different from the body's.
+`line-height: 0` on the code element removes that union term, so a block carrying inline code keeps the body's line height and stays on the grid. The [DOM tests](#tests) assert the resulting grid against a real render. Overriding the code element's `font-family` to `inherit` instead is rejected: it loses the monospace face, and it falls short anyway, because the code element's `0.875em` size still gives its box an A − D different from the body's.
 
-The chip's background survives, because an inline box's content area comes from its font metrics rather than from line-height: a paragraph line's chip pixels occupy a 22-row band inside its 24px line box, and a heading's chip follows the heading's font size. Glyphs do not overflow their line, even with deliberate descenders and tall ascenders. `preview_inline_code_keeps_the_baseline_grid_under_cage` pins both from a real render. The rule changes the document macOS renders too, and every number here is a Linux WebKitGTK reading; macOS is unmeasured.
+The chip's background survives, because an inline box's content area comes from its font metrics rather than from line-height: a paragraph line's code box sits inside its 24px line box, which the [DOM tests](#tests) check, and a heading's grows with the heading's font size. That glyphs do not overflow their line, even with deliberate descenders and tall ascenders, is a reading of a Linux WebKitGTK capture that no test repeats. The rule changes the document macOS renders too, and every number here is a Linux WebKitGTK reading; macOS is unmeasured.
 
 Do not undo it either way. Giving `pre code`, or the highlight spans inside it, a line-height reintroduces the union term on every line carrying a highlighted token, a per-token error, as `pre_code_declares_no_leading_of_its_own` pins. Deleting the zero because `pre` declares its own 24px deletes it for inline code in paragraphs and list items too, which is what the zero is for.
 
-The declared-value sweep in `markdown_render.rs` cannot see this excess: it exists only in the laid-out box, so a green sweep is not evidence that the grid holds line by line.
+The declared-value sweep in `markdown_render.rs` cannot see this excess, which exists only in the laid-out box, so the [DOM tests](#tests), which measure that box, are the evidence that the grid holds line by line.
 
 ## Edge rules
 
@@ -89,9 +89,13 @@ The first block needs margin-top 0 and the last margin-bottom 0, because the bod
 
 The displacement is positional only: no stylesheet sets a background on `html`, so the body's background paints the whole canvas. Which way it resolves is engine-dependent, because it turns on whether the anonymous box is self-collapsing, a function of its inherited 24px strut, and both outcomes defeat the flush-to-edge body.
 
-48 is on the grid, so the sweep cannot see this; only the DOM-level edge tests can. The bare `:first-child` and `:last-child` forms are inert, because marker anchors are flushed before the first block's opening tag and, for a source ending in a newline, after the last block's closing tag by `flush_before(usize::MAX)`. So the rules skip the anchors:
+48 is on the grid, so neither the sweep nor the grid rule of the [DOM tests](#tests) can see this; the edge tests of `markdown_render.rs` and the DOM tests' edge rule can. The bare `:first-child` and `:last-child` forms are inert, because marker anchors are flushed before the first block's opening tag and, for a source ending in a newline, after the last block's closing tag by `flush_before(usize::MAX)`. So the rules skip the anchors:
 
 - First: `> *:not(.wolf-src):not(*:not(.wolf-src) ~ *)`, an element that is not an anchor and has no non-anchor sibling before it.
 - Last: `> *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))`, an element that is not an anchor and has no non-anchor sibling after it.
 
 The naive `> *:last-child` also ships, ahead of the general rule, as a partial fallback that is cheap, Selectors 3, and right for a source that does not end in a newline. The general rule covers every case; neither is worth removing. Why each lives in its own rule, why the run is unbounded, and why mid-block anchors cannot match are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-edge-selectors).
+
+## Tests
+
+The stylesheet's tests are the DOM tests. `MEASURE_SCRIPT` in [`dom_metrics.rs`](../crates/wolf-core/src/markdown/dom_metrics.rs) reads a loaded preview page's laid-out blocks, their computed styles and its faces, and `check` there judges that reading against this spec's rules for a fixture of `crates/wolf-core/tests/testdata/stylesheet/`, each violation naming its section here. wolf-gnome's [`preview_dom.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_dom.rs) runs them in a WebKitGTK preview view, and `markdown_render.rs` checks the declared values.

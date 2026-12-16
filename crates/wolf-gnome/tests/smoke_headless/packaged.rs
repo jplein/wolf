@@ -343,8 +343,8 @@ const PACKAGED_ORLANDO_CODE_FILL_KEY: &str = "slightHighlightBG";
 /// hands the fill to `CursorLine`, and a bump like that re-derives the key, not a colour.
 ///
 /// MEASURED off launch B's retained capture, as the dominant colour of
-/// [`packaged_code_band`]: the fill, `#252525`, over 0.9443 of the band, against
-/// `#14161b` over 1.0000 of the same rectangle in launch A.
+/// [`packaged_code_band`]: the fill, `#252525`, over nine tenths of the band, against
+/// `#14161b` over the whole of the same rectangle in launch A.
 ///
 /// It must differ from [`packaged_lighthouse_normal_bg`], and assertion 9 checks that
 /// before it counts anything: if the fill and the editor's own background ever
@@ -362,10 +362,10 @@ fn packaged_orlando_code_fill(smoke: &str) -> Rgb8 {
 /// The fill CANNOT be uniform, and that is physics rather than a weak assertion. The
 /// front-end draws one background rectangle per CELL, and Cairo antialiases each
 /// rectangle's edges, so the band carries a one-pixel seam every cell. MEASURED: the
-/// seams sit 22-23 px apart, which is exactly the cell pitch —
+/// seams sit one cell pitch apart —
 /// [`PANE_ORIGIN_X_EXPECTED`] + 16 * `cell_w` = 640 gives `cell_w` = 22.477 at
 /// [`SMOKE_FONT_PT`] — so a row every one of whose cells is filled tops out at about
-/// 0.961, and the whole band at the 0.9443 actually measured (the remainder is the
+/// 0.961, and the whole band at over nine tenths, as measured (the remainder is the
 /// seams themselves, every one of them an intermediate between the fill and the
 /// background).
 ///
@@ -374,7 +374,7 @@ fn packaged_orlando_code_fill(smoke: &str) -> Rgb8 {
 /// sits below the measurement with room for a glyph's antialiasing at a band edge, and
 /// an order of magnitude above what an unfilled band reads, which is zero.
 ///
-/// The number is font-independent: it follows from the cell pitch. The 0.9443 reading
+/// The number is font-independent: it follows from the cell pitch. The reading
 /// was taken while this smoke still scrubbed `FONTCONFIG_FILE`; both launches keep it
 /// now (see `PACKAGED_SCRUB_FONT_STACK`), so both resolve the face the cell
 /// derivation above assumes and the fraction can only move TOWARDS the 0.961 ceiling.
@@ -387,8 +387,8 @@ const PACKAGED_ORLANDO_MIN_FILL_FRACTION: f64 = 0.90;
 ///
 /// The half that makes the floor above a DISCRIMINATOR rather than a presence check: a
 /// checkout binary with no orlando paints the fenced block exactly like the rows below
-/// it, so the fill colour cannot appear in this rectangle at all. MEASURED: 0.0000, the
-/// band being uniformly `#14161b`. The ceiling is not zero only because a glyph edge
+/// it, so the fill colour cannot appear in this rectangle at all. MEASURED: none of it,
+/// the band being uniformly `#14161b`. The ceiling is not zero only because a glyph edge
 /// could in principle antialias into the fill's exact value; anything approaching the
 /// floor above means the control has acquired the plugin, which readback lines 2 and 3
 /// would also have caught. Do NOT raise it.
@@ -816,8 +816,8 @@ exit 0
 /// [`PACKAGED_ORLANDO_MIN_FILL_FRACTION`].
 ///
 /// **The orlando band's discriminating power is MEASURED, not inferred**: the fill
-/// over 0.9443 of the band in the packaged launch against `#14161b` over 1.0000 of the
-/// same rectangle in the control. So the feature row rests on pixels as well as on
+/// over nine tenths of the band in the packaged launch against `#14161b` over the whole of
+/// the same rectangle in the control. So the feature row rests on pixels as well as on
 /// readback lines 2 and 3, and neither is ticked on what the `hl_eol` mechanism
 /// implies.
 ///
@@ -880,7 +880,7 @@ exit 0
 /// through that run, so the failure is attributable to the band alone:
 ///
 /// ```text
-/// launch B (the store binary): only 0.0000 of the code band
+/// launch B (the store binary): none of the code band
 /// SampleRect { x0: 640, x1: 1200, y0: 206, y1: 382 } is
 /// … (37, 37, 37), below the 0.9 floor;
 /// the prose band beside it reads (27, 27, 27).
@@ -1259,7 +1259,7 @@ const PACKAGED_PREVIEW_WINS_NAME: &str = "wolf_gnome_packaged_preview_wins.txt";
 
 /// The least of [`packaged_preview_document_band`] that must be [`PREVIEW_DARK_BG`].
 ///
-/// MEASURED on the packaged launch: 1.0000 of that rectangle. What the floor rules out
+/// MEASURED on the packaged launch: all of that rectangle. What the floor rules out
 /// is a web view that is ALIVE and showing something which is not the rendered
 /// document — `about:blank`, and the empty page a pane loads when core pushed no
 /// body, both paint WHITE, so either reads as approximately zero here rather
@@ -1277,14 +1277,10 @@ const PACKAGED_PREVIEW_MIN_DOC_BG_FRACTION: f64 = 0.90;
 /// `#1b1b1b` — so without this count the background floor above would be satisfied by
 /// a launch whose web view never rendered anything at all.
 ///
-/// ACCEPTANCE CRITERION rather than a tuned number, and the same one
-/// `MIN_FLUSH_INK_PX` uses, for the same reason: it must sit far above stray
-/// antialiasing at a band edge and far below what real body text draws. MEASURED by
-/// `preview_document_follows_the_configured_appearance_under_cage` across these same
-/// 354 columns: 1,934 non-theme pixels in ONE 24-row line box. The band here is 200
-/// rows tall — room for some eight such boxes, of which [`PREVIEW_THEME_SOURCE_BODY`]'s
-/// wrapped paragraph fills about three — so the floor sits an order of magnitude below
-/// what a SINGLE rendered line contributes.
+/// ACCEPTANCE CRITERION rather than a tuned number: it must sit far above stray
+/// antialiasing at a band edge and far below what real body text draws. This smoke's own
+/// band reads thousands of non-background pixels, an order of magnitude above the floor,
+/// across [`PREVIEW_THEME_SOURCE_BODY`]'s wrapped paragraph.
 const PACKAGED_PREVIEW_MIN_DOC_INK_PX: usize = 200;
 
 /// The rectangle inside the PREVIEW (right) pane that the rendered document's own
@@ -1307,15 +1303,13 @@ fn packaged_preview_document_band() -> SampleRect {
 ///
 /// Its first row is [`PANE_ORIGIN_Y_EXPECTED`] — the EDITOR pane's text-grid corner —
 /// used here as a lower bound on where the preview pane's own chrome ends. Both panes
-/// carry the same statusbar strip and padding above their content, and
-/// `preview_document_follows_the_configured_appearance_under_cage` MEASURED the web
-/// view's own top edge at absolute row 159 against this constant's 184, so the band
-/// starts 25 rows inside the view. That clearance is what keeps the statusbar's own
-/// glyphs — which are ink, and would satisfy the ink floor by themselves — out of the
-/// rectangle.
+/// carry the same statusbar strip and padding above their content, so the band starts
+/// below the checkout binary's web-view top and the page's root padding under it
+/// (`EDITOR_PADDING_PX`). That clearance is what keeps the statusbar's own glyphs —
+/// which are ink, and would satisfy the ink floor by themselves — out of the rectangle.
 ///
-/// The band is deliberately NOT self-located from the pixels the way that smoke's
-/// `web_top` scan is. That scan finds the first row entirely the theme colour, which
+/// The band is deliberately NOT self-located from the pixels the way the `web_top` scan of
+/// `preview_render.rs`'s smokes is. That scan finds the first row entirely the theme colour, which
 /// works only where the editor's background differs from the document's; for the
 /// PACKAGED binary they are the same `#1b1b1b`, so the scan would stop on a row of
 /// pane padding above the view and the band would slide up into the chrome. See this
@@ -1436,18 +1430,15 @@ exit 0
 ///
 /// The sibling smoke's `assert_preview_theme_launch` rests on the editor pane's
 /// background differing from the preview theme's: assertion 4 reads the EDITOR band as
-/// a named control, and assertion 6's `web_top` scan is only meaningful because the
-/// chrome above the web view is a different colour from the document behind it.
+/// a named control for assertion 5's sample.
 ///
 /// For the PACKAGED binary those two colours COINCIDE BY CONSTRUCTION. The vendored
 /// colorscheme's `Normal` background is [`packaged_lighthouse_normal_bg`] and the dark
 /// preview theme's is [`PREVIEW_DARK_BG`], and both are `#1b1b1b`. MEASURED in this
-/// smoke's own capture: the editor pane's band reads 0.8177 of that colour and the
-/// preview pane's 1.0000, so the control band cannot discriminate anything and the
-/// `web_top` scan would stop on a row of pane padding above the view rather than on
-/// the view's own top edge.
+/// smoke's own capture: the editor pane's band reads over four fifths of that colour
+/// and the preview pane's all of it, so the control band cannot discriminate anything.
 ///
-/// So this smoke does not reuse those three assertions, and the light/dark claim is
+/// So this smoke does not reuse those assertions, and the light/dark claim is
 /// NOT made here. It belongs to
 /// `preview_document_follows_the_configured_appearance_under_cage`, which makes it
 /// against the CHECKOUT binary — whose editor background is `#14161b` — with a two
@@ -1464,16 +1455,15 @@ exit 0
 /// floor of INK over [`packaged_preview_ink_band`], which a dark-but-empty pane reads
 /// as zero. Neither half stands alone.
 ///
-/// MEASURED for assertion 5 on this smoke's own capture, as the ink band's five
-/// commonest colours: `#1b1b1b` 66,781 pixels, `#d4d4d4` 481, `#1e1e1e` 135,
-/// `#4c4c4c` 102, `#1c1c1c` 88, over a 70,800-pixel band. That leaves 4,019 pixels
-/// which are not the document's background, against the floor of 200. The SHAPE of
+/// MEASURED for assertion 5 on this smoke's own capture: the background holds over nine
+/// tenths of the derived 70,800-pixel band, and thousands of pixels in a long spread of
+/// shades are not the document's background, against the floor of 200. The SHAPE of
 /// that tail settles more than the count does: a long spread of shades between the
 /// background and the body colour is what text antialiasing draws, and not what a
 /// chrome edge draws — an edge shows two flat colours and a thin seam. So the band is
 /// measured to hold GLYPHS, which is the reading that confirms, for the PACKAGED
-/// binary, the 25-row clearance [`packaged_preview_ink_band`] infers from the checkout
-/// binary's measured web-view top edge. Without that reading the clearance rests on an
+/// binary, the clearance [`packaged_preview_ink_band`] infers from the checkout binary's
+/// web-view top edge. Without that reading the clearance rests on an
 /// inference carried from one build to another.
 ///
 /// One launch and not two: the appearance pair is the sibling smoke's claim, and what
@@ -1632,7 +1622,7 @@ fn the_packaged_binary_opens_a_preview_under_cage() {
          whose background under the vendored colorscheme is exactly the same colour, so assertion \
          4 alone would accept it. Two other readings are possible from the retained capture. If \
          the document is visibly rendered but sits lower than this band, the pane chrome grew and \
-         the band's premise (its first row is 25 rows inside the web view, measured) no longer \
+         the band's premise (its first row is below the web view's top edge and the page's root padding) no longer \
          holds — re-measure, do not lower the floor. If every glyph is a box, the packaged \
          FONTCONFIG_FILE resolved no usable face, which \
          `packaged_binary_renders_typed_text_under_cage` would also have caught in the editor. \

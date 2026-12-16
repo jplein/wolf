@@ -123,7 +123,7 @@ fn activate(app: &adw::Application, cell: &Rc<RefCell<Option<Coordinator>>>) {
 /// Only a value present when this runs is kept. Once pinned, the setting outranks any
 /// value the session supplies later, for the life of the process, because GTK ranks an
 /// application-set value above its settings backends.
-fn pin_unset_xft_dpi() {
+pub fn pin_unset_xft_dpi() {
     let Some(settings) = gtk::Settings::default() else {
         return;
     };

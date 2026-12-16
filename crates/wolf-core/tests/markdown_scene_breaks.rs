@@ -4,7 +4,8 @@
 //! those classes skip (specs/markdown-stylesheet.md#scene-breaks).
 //!
 //! Pure: no Neovim. What `base.css` declares for the classes is `markdown_render.rs`'s to test,
-//! and how a page lays them out is the GNOME cage smokes'.
+//! and how a page lays them out is the stylesheet's DOM tests', whose checker
+//! `markdown_dom_metrics.rs` tests.
 //!
 //! | ID | Test |
 //! | --- | --- |

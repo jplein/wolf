@@ -379,6 +379,16 @@ rust_test(
 )
 
 rust_test(
+    name = "markdown_dom_metrics",
+    srcs = ["tests/markdown_dom_metrics.rs"],
+    crate_root = "tests/markdown_dom_metrics.rs",
+    compile_data = glob(["tests/testdata/stylesheet/*.markdown"]),
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "preview_page",
     srcs = ["tests/preview_page.rs"],
     crate_root = "tests/preview_page.rs",

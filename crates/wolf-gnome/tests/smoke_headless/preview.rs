@@ -663,7 +663,7 @@ const LINK_TARGET_HREF: &str = "lnkinto.md";
 /// [`LINK_CLICK_X`] / [`LINK_CLICK_Y`] were derived against.
 ///
 /// The link TEXT is what decides the rendered rectangle; the href is not drawn at
-/// all. Twenty-four `L`s at the preview stylesheet's 16 px body size span 220 px, and
+/// all. Twenty-four `L`s at the preview stylesheet's 16 px body size span some two hundred px, and
 /// `L` is chosen because it is a tall, unambiguous glyph whose stroke gives the
 /// blue-dominant predicate plenty of pixels to find. **Changing the link text moves
 /// the cluster and invalidates the click constants**; the calibration assertion is
@@ -717,8 +717,8 @@ const LINK_BLUE_MIN_MARGIN: u16 = 60;
 /// pass for any click point at all — which is what [`LINK_CLUSTER_MAX_W_PX`] fires on.
 ///
 /// **[`BAND_X_INSET_PX`] cannot be reused here**, and the reason is measured: it is 80
-/// px, while the link's first glyph sits 22 px right of the pane boundary, so an 80 px
-/// inset would start the search 57 px INSIDE the link and cut the cluster in half. Ten
+/// px, while the link's first glyph sits about twenty px right of the pane boundary, so an
+/// 80 px inset would start the search tens of px INSIDE the link and cut the cluster in half. Ten
 /// pixels clears the boundary and still leaves the whole link inside.
 const LINK_SEARCH_INSET_X_PX: f64 = 10.0;
 
@@ -726,7 +726,7 @@ const LINK_SEARCH_INSET_X_PX: f64 = 10.0;
 ///
 /// The same boundary clearance as [`LINK_SEARCH_INSET_X_PX`], with more room because
 /// there is nothing to lose: the pane's top edge is at y = 47 and the link's first row
-/// is at y = 166, so 40 px of clearance costs nothing and keeps the pane's own top
+/// is well over 40 px below it, so 40 px of clearance costs nothing and keeps the pane's own top
 /// boundary well outside the rectangle. The search's BOTTOM is
 /// [`BAND_BOTTOM_CLEARANCE_PX`] above the output, which that constant's own doc comment
 /// explains — it clears the window's full-width command-line strip, where a Neovim
@@ -777,8 +777,8 @@ const LINK_CLICK_Y: i64 = 171;
 /// The widest the located link cluster may be, in pixels.
 ///
 /// An ACCEPTANCE CRITERION rather than a tuned number, and the half that stops the
-/// containment assertion below from holding vacuously: the measured cluster is 220 px
-/// wide, while any pane-spanning blue would produce something near the search
+/// containment assertion below from holding vacuously: the measured cluster is some two
+/// hundred px wide, while any pane-spanning blue would produce something near the search
 /// rectangle's own ~484 px. 400 sits far above the one and below the other, so the two
 /// readings are never ambiguous.
 const LINK_CLUSTER_MAX_W_PX: usize = 400;
@@ -786,8 +786,8 @@ const LINK_CLUSTER_MAX_W_PX: usize = 400;
 /// The tallest the located link cluster may be, in pixels.
 ///
 /// The same criterion on the other axis, and the sharper of the two: the link is ONE
-/// line of 16 px body text and measured 11 rows tall, while anything spanning the
-/// pane's height would be hundreds. 48 is over four times the measurement and an order of
+/// line of 16 px body text and measured about a dozen rows tall, while anything spanning
+/// the pane's height would be hundreds. 48 is several times the measurement and an order of
 /// magnitude below the alternative.
 const LINK_CLUSTER_MAX_H_PX: usize = 48;
 
@@ -1911,7 +1911,7 @@ fn preview_link_click_repoints_the_pane_under_cage() {
         cluster.width() <= LINK_CLUSTER_MAX_W_PX && cluster.height() <= LINK_CLUSTER_MAX_H_PX,
         "{SMOKE}: the blue-dominant cluster in capture A spans {}x{} pixels (x [{}, {}], y [{}, \
          {}], {} pixels), which exceeds the {LINK_CLUSTER_MAX_W_PX}x{LINK_CLUSTER_MAX_H_PX} a \
-         SINGLE LINE of link text can occupy. The measured cluster is 220x11. A box this large \
+         SINGLE LINE of link text can occupy. The measured cluster is about two hundred px by a dozen rows. A box this large \
          means the search picked up something other than the link: the suspect is a \
          pane-spanning mark satisfying the same blue-dominant predicate — chrome drawn at the \
          pane's own edge, or a second styled element in the document. The containment \
@@ -2199,24 +2199,13 @@ pub(crate) const PREVIEW_THEME_SOURCE_FILE: &str = "pvtheme.md";
 /// The whole body of [`PREVIEW_THEME_SOURCE_FILE`]: ONE paragraph, long enough to
 /// soft-wrap across the preview pane's content width, and nothing else.
 ///
-/// ## Why a paragraph and NOT a heading, which is the load-bearing choice
-///
-/// Assertion 6 asks whether the document's first line box sits flush against the top
-/// of the web view. That question is only about `body.wolf-markdown`'s own padding if
-/// nothing ELSE can push the first block down, and `base.css` gives `p` a flat
-/// `margin: 0 0 24px` — a zero top margin on EVERY paragraph, not just the first. A
-/// heading would instead carry `margin-top: 48px` and depend on the edge-rule
-/// selector (`body.wolf-markdown > *:not(.wolf-src):not(...)`) to reset it, so a
-/// heading-led fixture would fail assertion 6 for either of TWO causes and the
-/// assertion could not name which. With a paragraph, the body's padding is the only
-/// term left.
-///
 /// ## Why it must WRAP
 ///
-/// The sampled columns are a band across the middle of the preview pane, not the
-/// whole of it, so a short first line would put its ink to the LEFT of everything
-/// assertion 6 looks at and the band would read empty on a perfectly good render.
-/// A paragraph that soft-wraps fills the content width edge to edge.
+/// `packaged.rs`'s ink band reads [`preview_theme_preview_columns`], a band across the
+/// middle of the preview pane, not the whole of it, so a short first line would put its
+/// ink to the LEFT of everything that band looks at and it would read empty on a
+/// perfectly good render. A paragraph that soft-wraps fills the content width edge to
+/// edge.
 ///
 /// ## Why it must stay SHORT overall
 ///
@@ -2285,55 +2274,6 @@ pub(crate) const PREVIEW_DARK_BG: (u8, u8, u8) = (0x1b, 0x1b, 0x1b);
 /// rather than coinciding with it.
 pub(crate) const PREVIEW_LIGHT_BG: (u8, u8, u8) = (0xf4, 0xf4, 0xf4);
 
-/// How many rows below the top of the page's content assertion 6 counts ink in: the web
-/// view's own top edge plus the root padding `preview_width::root_style` gives the page.
-///
-/// ONE baseline unit, re-typed rather than imported from `base.css`'s
-/// `--wolf-baseline`, because the document's first line box is exactly that tall:
-/// `body.wolf-markdown` sets `line-height: 24px` as a LENGTH, so every line box in
-/// the body is 24 px whatever font size sits inside it.
-///
-/// ## Why not more, and why not less
-///
-/// The defect it is sized against is `padding-top: 48px` on `body.wolf-markdown` — TWO
-/// baseline units — so any band up to 48 rows tall is emptied by it. Stopping at 24 leaves a
-/// factor of two in hand on the defect's side, which is where the discrimination
-/// lives. Going below 24 would start to depend on where inside its line box the
-/// first line's ink falls, which is a font-metric question this binary must not take a
-/// position on.
-///
-/// ## The premise it rests on, stated rather than assumed
-///
-/// That the leading `.wolf-src` marker span `markdown.rs` flushes at the top of the
-/// first block costs NO vertical space. It is an empty, zero-size inline anchor, so
-/// per CSS 2.1 §10.8 the anonymous block box around it holds a line box that must be
-/// treated as not existing — but specs/markdown-stylesheet.md#edge-rules calls that
-/// corner engine-dependent, so it is checked rather than reasoned: assertion 6 of
-/// [`preview_document_follows_the_configured_appearance_under_cage`] re-checks it on every
-/// run. If a leading anchor ever did cost a line box, the first ink would land at offset 24
-/// and this band would read empty on a good render.
-///
-/// The first line's ink falls well inside the band, leaving most of the first line box in
-/// hand, so 24 stands and is NOT raised towards 48 — raising it would only weaken the
-/// discrimination against that padding.
-const FLUSH_BAND_PX: f64 = 24.0;
-
-/// The fewest non-theme pixels assertion 6 accepts inside the flush band.
-///
-/// ACCEPTANCE CRITERION, not a tuned number: it must sit far above what stray
-/// antialiasing at a band edge could produce, and far below what a wrapped line of
-/// 16 px body text across the sampled columns really draws. The estimate behind the
-/// value: the first line box's glyph rows are roughly two thirds of its 24, the
-/// sampled columns are 354 wide, and text covers something like a fifth of that
-/// area — order 1,000 pixels, so 200 is a fivefold margin.
-///
-/// MEASURED (actual ink count in a green run): 1,934 non-theme pixels on run 1
-/// (dark) and 1,953 on run 2 (light) — just under TEN times this floor, and twice
-/// the order-1,000 estimate above. The two documents differ only in colour, and the two
-/// counts differ by under 1 %. With `padding-top: 48px` on the
-/// body both counts read 0. No change to the fixture is needed.
-const MIN_FLUSH_INK_PX: usize = 200;
-
 /// The most of assertion 4's CONTROL band that may be the launch's theme colour.
 ///
 /// A ceiling rather than an exact zero: the editor pane draws glyphs, and an
@@ -2347,8 +2287,8 @@ const CONTROL_MAX_THEME_FRACTION: f64 = 0.02;
 ///
 /// Not 100%: the band is inside the web view, and a document that grew — or a WebKit
 /// that drew a scrollbar — would put a little non-background ink in it. The
-/// dominant colour of a whole-screen preview frame measured 79.8% with the app
-/// chrome included; inside the pane, with the fixture deliberately short, the band
+/// dominant colour of a whole-screen preview frame measured about four fifths with
+/// the app chrome included; inside the pane, with the fixture deliberately short, the band
 /// is background almost everywhere.
 const SAMPLE_MIN_THEME_FRACTION: f64 = 0.90;
 
@@ -2380,7 +2320,7 @@ fn is_link_blue(pixel: Rgb8) -> bool {
 /// pixels went into it.
 ///
 /// The bounds are INCLUSIVE on both axes, matching how the measurement recorded them
-/// (`x [788, 1007]`), so [`Self::width`] and [`Self::height`] add one.
+/// (`x [left, right]`), so [`Self::width`] and [`Self::height`] add one.
 struct LinkCluster {
     /// Leftmost column carrying link ink.
     x0: usize,
@@ -2470,8 +2410,7 @@ fn find_link_cluster(capture: &Capture, rect: SampleRect) -> Option<LinkCluster>
 /// does.
 ///
 /// Derived at the pinned output size: `x 776..1270`, `y 87..600`. The MEASURED link
-/// cluster is `x [788, 1007]`, `y [166, 176]`, which sits inside it with room on every
-/// side.
+/// cluster sits inside it with room on every side.
 fn link_search_rect() -> SampleRect {
     let (area_x, area_y, area_w, _) = preview_theme_pane_area();
     let output_w = exact_f64(CAGE_OUTPUT_W_EXPECTED, "CAGE_OUTPUT_W_EXPECTED");
@@ -2563,8 +2502,8 @@ pub(crate) fn preview_theme_editor_columns() -> (usize, usize) {
     (x0, x1)
 }
 
-/// The rows assertion 6 scans for the web view's own top edge, as `y0..y1`: from the
-/// pane area's top edge down to the sampled band's first row.
+/// The rows `preview_render.rs`'s code-block and picker smokes scan for the web view's own
+/// top edge, as `y0..y1`: from the pane area's top edge down to the sampled band's first row.
 ///
 /// It deliberately starts ABOVE the web view, in the preview pane's statusbar strip,
 /// so that "the first row that is entirely the theme colour" is a real transition
@@ -2743,7 +2682,7 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
      run 2.";
 
 /// The rendered preview document's background follows the `appearance` in
-/// `wolf-config.yaml`, and the document sits FLUSH against the top of the web view.
+/// `wolf-config.yaml`.
 ///
 /// ## What it proves that nothing else can
 ///
@@ -2800,35 +2739,13 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
 /// than merely argued: if the two panes were the other way round, the "control" band
 /// would be inside the preview and would read ~100% of the theme colour.
 ///
-/// ## Why assertion 4 is read FIRST, and what it licenses
+/// ## What assertion 4 controls for assertion 5
 ///
-/// Assertion 6 locates the web view's top edge by scanning DOWN the sampled columns
-/// for the first row that is entirely the theme colour. Everything above the web view
-/// in those columns is the preview pane's statusbar strip, painted with the EDITOR's
-/// background — so the scan only means what it says if the editor's
-/// background is not the theme colour. Assertion 4 is exactly that measurement, taken
-/// in the other pane, which is why it is a named control rather than a formality.
-///
-/// ## Assertion 6 is deliberately INSENSITIVE to `pane_view::preview::apply_preview_frame`
-///
-/// `web_top` is self-located, so a change to where the pane puts its web view moves
-/// the band WITH the view and cannot redden anything. State that plainly, or the next
-/// reader tries `apply_preview_frame` as a revert, sees green and concludes the
-/// assertion is vacuous. The band starts `EDITOR_PADDING_PX` below `web_top`, at the
-/// top of the root padding `preview_width::root_style` gives the page, so what
-/// assertion 6 measures is the distance from the content's top to the document's
-/// first ink: a property of `base.css`, given that padding.
-///
-/// ## What assertion 6 does and does NOT pin of the typography row
-///
-/// It pins ONE of that commit's four observable changes: the removed `body` padding,
-/// which is the only one that is a positive pixel statement. The other three — the
-/// `h1`/`h2` bottom borders and their padding, and the `blockquote` left border — are
-/// ABSENCES, and proving an absence from a screenshot is the vacuity trap this
-/// harness's conventions exist to prevent (an absent border and an unrendered
-/// document look identical). Those three stay pinned by `markdown_render.rs`'s
-/// CSS-text assertions in the fast suite, and this smoke deliberately does not
-/// restate them.
+/// Assertion 5 reads its band as the document's background only if the theme colour is
+/// the document's own and not a colour the whole window paints. Assertion 4 reads the same
+/// rows in the EDITOR pane and finds the theme colour nearly absent there, so a
+/// theme-coloured sample is the rendered document's, which is why it is a named control
+/// rather than a formality.
 ///
 /// ## Assertions, classified
 ///
@@ -2840,7 +2757,6 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
 /// | 4 | fewer than [`CONTROL_MAX_THEME_FRACTION`] of the CONTROL band is this launch's theme colour | **control, self-checking** |
 /// | 5 | at least [`SAMPLE_MIN_THEME_FRACTION`] of the SAMPLE band is this launch's own theme colour, and at most [`SAMPLE_MAX_OTHER_FRACTION`] is the other appearance's | **discriminator** — the configured appearance reaches the rendered document |
 /// | 5b | the same, with the theme's own light palette removed | **discriminator** — the light palette is what `prefers-color-scheme: light` selects |
-/// | 6 | with `web_top` self-located from the pixels, the first [`FLUSH_BAND_PX`] rows from `web_top + EDITOR_PADDING_PX` carry at least [`MIN_FLUSH_INK_PX`] non-theme pixels | **discriminator** — the document is flush against the top of its root padding |
 ///
 /// ## The conventions it obeys
 ///
@@ -3015,7 +2931,7 @@ fn preview_document_follows_the_configured_appearance_under_cage() {
     }
 }
 
-/// Assertions 4, 5 and 6 for ONE launch of
+/// Assertions 4 and 5 for ONE launch of
 /// [`preview_document_follows_the_configured_appearance_under_cage`].
 ///
 /// Split out so the two launches run the identical checks: a per-launch block written
@@ -3060,8 +2976,8 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
         );
     }
 
-    // Assertion 4 (control, self-checking): read first, since 6's `web_top` scan needs the editor's
-    // background to differ from the preview theme's colour.
+    // Assertion 4 (control, self-checking): the editor's background must differ from the theme colour
+    // that assertion 5 reads as the document's.
     let control_hits = capture.count_exactly(control, launch.own);
     let control_fraction = band_fraction(
         control_hits,
@@ -3083,10 +2999,10 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
          geometry is inverted — check core's `apply_split`'s \
          child order and `PaneTree::pane_rects`. A fraction just above the ceiling means the \
          captive Neovim's own background has COLLIDED with the preview theme's, at which point \
-         assertion 6 below can no longer tell the pane chrome from the document. The response to \
+         assertion 5 below can no longer tell the editor's background from the document's. The response to \
          either is to RE-DERIVE the two theme colours against a real render and to re-measure the \
          editor background beside them. Do NOT raise this ceiling: it is not a tolerance, it is \
-         the statement that makes assertion 6 mean anything.",
+         the statement that makes assertion 5 mean anything.",
         launch.own_name,
         launch.own
     );
@@ -3130,71 +3046,6 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
         launch.own,
         launch.other_name,
         launch.other
-    );
-
-    // Assertion 6: `web_top` is self-located, so this measures the view's top edge to
-    // the first ink. See the smoke's doc comment.
-    let scan_rows = preview_theme_scan_rows();
-    let web_top = capture
-        .first_uniform_row((preview_x0, preview_x1), scan_rows, launch.own)
-        .unwrap_or_else(|| {
-            panic!(
-                "{smoke}: {label}: no row between {} and {} is entirely {} = {:?} across columns \
-                 {preview_x0}..{preview_x1}, so the web view's own top edge could not be located \
-                 and assertion 6 has nothing to measure from. Assertion 5 just passed, so the band \
-                 lower down IS the theme colour — which leaves a document that starts with \
-                 full-width ink at its very first row (an `hr` or a table as the first block would \
-                 do it, and neither belongs in this fixture) or a web view whose top edge is below \
-                 the scan's end at row {}.",
-                scan_rows.0, scan_rows.1, launch.own_name, launch.own, scan_rows.1
-            )
-        });
-
-    let flush_height = pixel_index(FLUSH_BAND_PX, "FLUSH_BAND_PX");
-    let content_top = web_top
-        + pixel_index(
-            wolf_gnome::editor_inset::EDITOR_PADDING_PX,
-            "the page's root padding",
-        );
-    let flush = SampleRect {
-        x0: preview_x0,
-        x1: preview_x1,
-        y0: content_top,
-        y1: content_top + flush_height,
-    };
-    assert!(
-        flush.y1 <= capture.height,
-        "{smoke}: {label}: the flush band {flush:?} runs off the bottom of the {}x{} capture. The \
-         web view's located top edge is row {web_top}, which is far lower than the pane chrome can \
-         account for.",
-        capture.width,
-        capture.height
-    );
-
-    let flush_ink = flush.pixels() - capture.count_exactly(flush, launch.own);
-    eprintln!(
-        "{smoke} readings: {label}: web top {web_top}; content top {content_top}; flush ink \
-         {flush_ink}"
-    );
-    assert!(
-        flush_ink >= MIN_FLUSH_INK_PX,
-        "{smoke}: {label}: the first {FLUSH_BAND_PX} rows below the content's top (row \
-         {content_top}, the web view's own top edge at {web_top} plus the page's root padding) \
-         carry only {flush_ink} non-{} pixels, fewer than the {MIN_FLUSH_INK_PX} floor. The \
-         document is NOT flush against the top of its root padding: something above the first \
-         line box is painting pure background where the first line's ink should be. The named \
-         cause is `body.wolf-markdown` regaining vertical padding in `wolf-core`'s \
-         `markdown/base.css` — the body is flush BY DESIGN, and the inset is the root padding \
-         `preview_width::root_style` sets. A larger padding-top in that style pushes the content \
-         down and reddens this the same way. It is not a change to \
-         `pane_view::preview::apply_preview_frame`: {web_top} is located from the pixels, so \
-         moving the web view moves this band with it and cannot redden it. Nor is it the first \
-         block's own \
-         top margin: the fixture's first block is a PARAGRAPH, and `base.css` gives `p` a flat \
-         `margin: 0 0 24px`, so no edge-rule selector is on this path. If a green run ever \
-         measures the first ink BELOW row {FLUSH_BAND_PX}, re-measure and raise FLUSH_BAND_PX \
-         towards 48 with the reason recorded — do not lower this floor.",
-        launch.own_name
     );
 }
 
@@ -3456,7 +3307,7 @@ pub(crate) fn colour_extent(
 ///
 /// **Ink is the sole discriminator.** The 0×0-viewport view draws no document but does
 /// show its `PREVIEW_DARK_BG` across the whole pane, so it has an extent and passes the
-/// dark fraction — measured at 0.9994 — and reads ZERO white pixels. The extent only
+/// dark fraction — measured above 0.99 — and reads no white pixels. The extent only
 /// locates the preview and the dark fraction only says the extent is the preview; zero
 /// ink is the defect, or an empty document, which the control rules out for the same
 /// source. The floors are reused from the picker smoke rather than re-measured.
@@ -3733,7 +3584,7 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
          {PICKOVER_CONTROL_MIN_INK_PX}. The control passed, so the document rendered before the \
          split and this is the view the split created.\n\
          Read the shape of the failure. An extent with a passing dark fraction and ZERO ink is \
-         the named cause — measured exactly so with the pin removed (dark 0.9994, ink 0): GTK's \
+         the named cause — measured exactly so with the pin removed (dark above 0.99, no ink): GTK's \
          `gtk-xft-dpi` is unset, which it is wherever no portal answers, and WebKitGTK laid the \
          new view's page out at a 0×0 viewport because its host was not yet allocated when it \
          first rendered, so the view's background shows and no document does. Check that the \

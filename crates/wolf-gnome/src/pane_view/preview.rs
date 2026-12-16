@@ -74,6 +74,37 @@ fn register_preview_scheme() {
     SCHEME_REGISTERED.set(true);
 }
 
+/// Builds a preview web view: [`PREVIEW_SCHEME`] registered, a `webkit6::UserContentManager`
+/// running [`preview_ui::SCROLL_REPORT_JS`] with its handler registered, the settings of
+/// [`preview_ui::preview_settings`], and no focus. Every preview view comes from here, the
+/// stylesheet's DOM tests' view included, so they load a page as a pane does.
+///
+/// It connects no signal: a caller connects `script-message-received` on the view's content
+/// manager, and whatever else it needs, itself.
+pub fn new_preview_view() -> webkit6::WebView {
+    register_preview_scheme();
+    let content = webkit6::UserContentManager::new();
+    content.add_script(&webkit6::UserScript::new(
+        preview_ui::SCROLL_REPORT_JS,
+        webkit6::UserContentInjectedFrames::TopFrame,
+        webkit6::UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    ));
+    if !content.register_script_message_handler(preview_ui::SCROLL_REPORT_HANDLER, None) {
+        stderr_line!("wolf-gnome: the preview scroll report handler could not be registered");
+    }
+    let view = webkit6::WebView::builder()
+        .user_content_manager(&content)
+        .settings(&preview_ui::preview_settings())
+        .build();
+    // No focus may enter the view, matching its host: a focusable widget under `pane_area` that a
+    // rebuild destroys is the wedge `focus_inside_pane_area` guards against.
+    view.set_focusable(false);
+    view.set_can_focus(false);
+    view
+}
+
 /// Answers a [`PREVIEW_SCHEME`] request with the image core serves for it, or a not-found
 /// error when core refuses it or the request's view is no preview's.
 fn serve_preview_asset(request: &webkit6::URISchemeRequest) {
@@ -272,8 +303,8 @@ impl PaneInner {
     /// than the `Rc`, since the view outlives nothing but is owned by a `PaneWidgets`
     /// this `PaneInner` owns.
     ///
-    /// The view is built with [`preview_ui::preview_settings`], so a document's own
-    /// script never runs.
+    /// The view comes from [`new_preview_view`], so it is built with
+    /// [`preview_ui::preview_settings`] and a document's own script never runs.
     ///
     /// [`Weak`]: std::rc::Weak
     fn sync_preview_view(self: &Rc<Self>, pane_id: PaneId) {
@@ -287,21 +318,8 @@ impl PaneInner {
             return;
         }
         if wants {
-            register_preview_scheme();
-            let content = webkit6::UserContentManager::new();
-            content.add_script(&webkit6::UserScript::new(
-                preview_ui::SCROLL_REPORT_JS,
-                webkit6::UserContentInjectedFrames::TopFrame,
-                webkit6::UserScriptInjectionTime::Start,
-                &[],
-                &[],
-            ));
-            if !content.register_script_message_handler(preview_ui::SCROLL_REPORT_HANDLER, None) {
-                stderr_line!(
-                    "wolf-gnome: the preview scroll report handler could not be registered"
-                );
-            }
-            {
+            let view = new_preview_view();
+            if let Some(content) = view.user_content_manager() {
                 let weak = Rc::downgrade(self);
                 content.connect_script_message_received(
                     Some(preview_ui::SCROLL_REPORT_HANDLER),
@@ -312,14 +330,6 @@ impl PaneInner {
                     },
                 );
             }
-            let view = webkit6::WebView::builder()
-                .user_content_manager(&content)
-                .settings(&preview_ui::preview_settings())
-                .build();
-            // No focus may enter the view, matching its host: a focusable widget under `pane_area` that a
-            // rebuild destroys is the wedge `focus_inside_pane_area` guards against.
-            view.set_focusable(false);
-            view.set_can_focus(false);
             {
                 let weak = Rc::downgrade(self);
                 view.connect_decide_policy(move |_view, decision, decision_type| {
