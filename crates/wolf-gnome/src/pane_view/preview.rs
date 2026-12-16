@@ -659,7 +659,7 @@ impl PaneInner {
 
     /// Frames pane `pane_id`'s web view to the whole pane below its statusbar strip, by
     /// margins on the overlay child, and sends its page the root style that caps the
-    /// content and carries `Normal`'s background when that style changed.
+    /// content and carries the page's colours when that style changed.
     ///
     /// The view spans the gutters and side margins so the page's scrollbar sits at the
     /// pane's edge and the margins scroll and click as the page. The cap is the page's,
@@ -669,15 +669,18 @@ impl PaneInner {
     /// [`wolf_core::PreviewInfo::source_full_width`]: the SOURCE buffer's flag, never the preview
     /// window's, whose entry describes a scratch buffer nobody reads.
     ///
-    /// The background is the one the grid fills with, `resolve(0)`'s, and the view takes it as
-    /// its own too: WebKitGTK paints that before the page first renders and wherever the page
-    /// does not. Before Neovim reports one, the page keeps its theme's and the view WebKitGTK's.
+    /// The colours come from [`wolf_core::Snapshot::preview_colours`]. The view takes the
+    /// background the grid fills with, `resolve(0)`'s, as its own: WebKitGTK paints that before
+    /// the page first renders and wherever the page does not. Before Neovim reports them, the
+    /// page keeps its theme's colours and the view WebKitGTK's background.
     pub(super) fn apply_preview_frame(&self, pane_id: PaneId) {
-        let normal = self
-            .core
-            .borrow()
-            .as_ref()
-            .and_then(|core| core.read_snapshot().highlights.resolve(0).bg);
+        let (normal, colours) = self.core.borrow().as_ref().map_or((None, None), |core| {
+            let snapshot = core.read_snapshot();
+            (
+                snapshot.highlights.resolve(0).bg,
+                snapshot.preview_colours(),
+            )
+        });
         let panes = self.panes.borrow();
         let Some(p) = panes.get(&pane_id) else {
             return;
@@ -690,8 +693,11 @@ impl PaneInner {
         view.set_margin_top(px(self.statusbar.height));
         view.set_margin_end(0);
         view.set_margin_bottom(0);
-        let style =
-            preview_width::root_style(self.pane_cap(p.full_width.get()), EDITOR_PADDING_PX, normal);
+        let style = preview_width::root_style(
+            self.pane_cap(p.full_width.get()),
+            EDITOR_PADDING_PX,
+            colours.as_ref(),
+        );
         let Some(script) = preview_width::style_update(&p.root_style.borrow(), &style) else {
             return;
         };

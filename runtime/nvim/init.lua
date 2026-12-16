@@ -653,7 +653,26 @@ function _G.wolf_setup_theme_tracking(chan)
 		return color
 	end
 
-	local function emit()
+	-- The groups a preview's colours fall back through, in the order core decodes them.
+	local preview_groups = {
+		"@markup.heading.1.markdown",
+		"@markup.heading.2.markdown",
+		"@markup.heading.3.markdown",
+		"@markup.heading.4.markdown",
+		"@markup.heading.5.markdown",
+		"@markup.heading.6.markdown",
+		"@markup.link.label.markdown_inline",
+		"@markup.link.markdown_inline",
+		"@markup.raw.markdown_inline",
+		"OrlandoCodeBlock",
+		"@markup.raw.block.markdown",
+		"@markup.quote.markdown",
+		"WinSeparator",
+		"StatusLine",
+	}
+
+	local last_sent = nil
+	local function emit(changed_only)
 		local cursor = group("WolfCursor")
 		local titlebar = group("WolfTitlebar")
 		local float = group("NormalFloat")
@@ -668,6 +687,17 @@ function _G.wolf_setup_theme_tracking(chan)
 		for n = 0, 15 do
 			payload[#payload + 1] = terminal_color(n)
 		end
+		for _, name in ipairs(preview_groups) do
+			local h = group(name)
+			payload[#payload + 1] = h.fg or -1
+			payload[#payload + 1] = h.bg or -1
+		end
+		payload[#payload + 1] = vim.o.background
+		local key = table.concat(payload, ",")
+		if changed_only and key == last_sent then
+			return
+		end
+		last_sent = key
 		vim.rpcnotify(chan, "wolf_theme", (table.unpack or unpack)(payload))
 	end
 
@@ -675,16 +705,31 @@ function _G.wolf_setup_theme_tracking(chan)
 	vim.api.nvim_create_autocmd("ColorScheme", {
 		group = group_id,
 		pattern = "*",
-		callback = emit,
+		callback = function()
+			emit(false)
+		end,
 	})
 	-- A background flip under Neovim's built-in colorscheme fires no ColorScheme, only this.
 	vim.api.nvim_create_autocmd("OptionSet", {
 		group = group_id,
 		pattern = "background",
-		callback = emit,
+		callback = function()
+			emit(false)
+		end,
+	})
+	-- Orlando links OrlandoCodeBlock only once it attaches to a markdown buffer. Only a change is
+	-- sent, since core drops its code-block highlights at every wolf_theme.
+	vim.api.nvim_create_autocmd("FileType", {
+		group = group_id,
+		pattern = "markdown",
+		callback = function()
+			vim.schedule(function()
+				emit(true)
+			end)
+		end,
 	})
 	-- Initial emit so the startup colorscheme is reflected without a change.
-	emit()
+	emit(false)
 end
 
 -- Never return an empty table for a block (msgpack reads it as a map): use false. Module level on

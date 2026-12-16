@@ -207,10 +207,9 @@
 //!    That body-only swap is sound because every page of a theme carries the one
 //!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the
 //!    inlined faces, and the HTML comment carrying
-//!    [`crate::licenses::FONT_LICENSE_NOTICES`]. A dark/light flip is a
-//!    `prefers-color-scheme` media query inside that constant CSS, and `Normal`'s
-//!    background reaches the page through its root element's style, never the head;
-//!    only the body's inline `style="color:#…"` highlight spans change. The swap
+//!    [`crate::licenses::FONT_LICENSE_NOTICES`]. A colorscheme change reaches the page
+//!    through its root element's style, never the head; only the body's inline
+//!    `style="color:#…"` highlight spans change. The swap
 //!    matters because the head inlines its woff2 faces as about 2.1 MiB of base64,
 //!    which a navigation would re-ship and re-parse on every keystroke.
 //!
@@ -263,6 +262,8 @@ use pulldown_latex::{
     mathml::push_mathml,
     Parser as LatexParser, Storage,
 };
+
+use crate::render::{PreviewColours, Rgb};
 
 pub mod dom_metrics;
 
@@ -351,7 +352,8 @@ const MATH_FONT_FACE: &str = concat!(
 
 /// The MathML styling for pulldown-latex's `<math>` output, adapted from its
 /// `styles.css` (@font-face rules dropped, `m|…` namespaced selectors rewritten to
-/// plain elements, and a final `Latin Modern Math` font pin appended). Embedded
+/// plain elements, a final `Latin Modern Math` font pin appended, and the negation
+/// slash drawn in `currentColor`). Embedded
 /// AFTER [`BASE_CSS`] in the rendered document. See `markdown/math.css`.
 const MATH_CSS: &str = include_str!("markdown/math.css");
 
@@ -366,21 +368,17 @@ pub const PREVIEW_CSP: &str = concat!(
 
 /// The available preview HTML/CSS themes.
 ///
-/// One variant exists ([`PreviewTheme::Default`], the default theme whose CSS
-/// carries a dark palette plus a `prefers-color-scheme: light` palette, so it
-/// follows the app's resolved dark/light appearance). A theme's body takes the live
-/// colorscheme's `Normal` background, which a front-end puts on the page's root
-/// element as the `--wolf-normal-bg` custom property (see [`preview_page`]), and its
-/// palette's own background only while the root carries none; every other colour is
-/// the palette's. The enum + [`theme_css`] + `include_str!`'d CSS files leave room for
+/// One variant exists ([`PreviewTheme::Default`]). A theme takes every colour from the
+/// custom properties [`preview_colour_properties`] writes and a front-end puts on the
+/// page's root element (see [`preview_page`]). Each colour of its palettes, a dark one and a
+/// `prefers-color-scheme: light` one, applies only while the root carries none. The enum + [`theme_css`] + `include_str!`'d CSS files leave room for
 /// more themes and a config-driven selector; the call site hardcodes
 /// `PreviewTheme::Default`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PreviewTheme {
-    /// The default preview theme. Its CSS ships a dark palette plus a
-    /// `prefers-color-scheme: light` variant, so it follows the app's resolved
-    /// dark/light appearance, and its body's background is `--wolf-normal-bg`
-    /// whenever the root element carries one.
+    /// The default preview theme. Its colours are the root element's custom properties,
+    /// and its dark palette and `prefers-color-scheme: light` one apply only while the
+    /// root carries none.
     #[default]
     Default,
 }
@@ -623,9 +621,9 @@ fn build_head(theme: PreviewTheme) -> String {
 /// The preview page of `theme` around `body`, a [`render_body`] output:
 /// `<!doctype html><html style="{root_style}">{preview_head}<body class="wolf-markdown">{body}</body></html>`.
 ///
-/// `root_style` is the front-end's style for the page's root: its content width, and
-/// `Normal`'s background as the `--wolf-normal-bg` custom property, which the theme's
-/// body reads (see [`PreviewTheme`]). It goes on the `<html>` tag alone with `&` and `"`
+/// `root_style` is the front-end's style for the page's root: its content width, and the
+/// page's colours as the custom properties [`preview_colour_properties`] writes, which the
+/// theme reads (see [`PreviewTheme`]). It goes on the `<html>` tag alone with `&` and `"`
 /// escaped; an empty one adds no attribute. Everything from the head on is the same for
 /// every style.
 #[must_use]
@@ -640,6 +638,41 @@ pub fn preview_page(theme: PreviewTheme, body: &str, root_style: &str) -> String
         "<!doctype html><html{root}>{head}<body class=\"wolf-markdown\">{body}</body></html>",
         head = preview_head(theme),
     )
+}
+
+/// The custom properties of a preview page's root style that carry `colours`, as
+/// `specs/markdown-stylesheet.md#colours` names them: `name:value` declarations joined by `;`,
+/// with no spaces and no trailing `;`, each colour written `#rrggbb` in lowercase.
+#[must_use]
+pub fn preview_colour_properties(colours: &PreviewColours) -> String {
+    let hex = |Rgb { r, g, b }: Rgb| format!("#{r:02x}{g:02x}{b:02x}");
+    let [h1, h2, h3, h4, h5, h6] = colours.headings.map(hex);
+    let decoration = if colours.link_underlined {
+        "underline"
+    } else {
+        "none"
+    };
+    let scheme = if colours.dark { "dark" } else { "light" };
+    [
+        format!("--wolf-normal-fg:{}", hex(colours.text)),
+        format!("--wolf-normal-bg:{}", hex(colours.background)),
+        format!("--wolf-h1:{h1}"),
+        format!("--wolf-h2:{h2}"),
+        format!("--wolf-h3:{h3}"),
+        format!("--wolf-h4:{h4}"),
+        format!("--wolf-h5:{h5}"),
+        format!("--wolf-h6:{h6}"),
+        format!("--wolf-link:{}", hex(colours.link)),
+        format!("--wolf-link-decoration:{decoration}"),
+        format!("--wolf-code-fg:{}", hex(colours.code_text)),
+        format!("--wolf-code-bg:{}", hex(colours.code_background)),
+        format!("--wolf-pre-bg:{}", hex(colours.block_background)),
+        format!("--wolf-quote:{}", hex(colours.quote)),
+        format!("--wolf-rule:{}", hex(colours.rule)),
+        format!("--wolf-th-bg:{}", hex(colours.header_background)),
+        format!("--wolf-color-scheme:{scheme}"),
+    ]
+    .join(";")
 }
 
 /// The invisible marker span for hard line `line` (1-based) and 0-based CHARACTER

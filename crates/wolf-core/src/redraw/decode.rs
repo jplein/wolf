@@ -14,7 +14,8 @@ use crate::command::Command;
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::render::{
     Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, MarkdownCursor, ModeInfo,
-    PreviewInfo, Pum, PumItem, Rgb, TabFiles, ThemeColors, ThemeGroup, Viewport, WinBuffer,
+    PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, TabFiles, ThemeColors, ThemeGroup, Viewport,
+    WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -63,14 +64,23 @@ const END_SESSION_EVENT: &str = "wolf_end_session";
 const CWD_EVENT: &str = "wolf_cwd";
 
 /// Name of the out-of-band notification carrying the effective colors of the
-/// optional `WolfCursor` / `WolfTitlebar` app-theme highlight groups and of `NormalFloat`,
-/// emitted by the `WolfTheme` `ColorScheme` and `OptionSet background` autocmds in
-/// `runtime/nvim/init.lua` (and once immediately at setup). The payload is flat integers
+/// optional `WolfCursor` / `WolfTitlebar` app-theme highlight groups, of `NormalFloat` and of
+/// the preview's groups, emitted by the `WolfTheme` `ColorScheme` and `OptionSet background`
+/// autocmds in `runtime/nvim/init.lua` (once immediately at setup, and at a markdown buffer's
+/// `FileType` when the payload changed). The payload is flat integers
 /// (`cursor_fg, cursor_bg, titlebar_fg, titlebar_bg, float_fg, float_bg`, then
-/// `g:terminal_color_0` to `_15`), each a packed `0xRRGGBB` color or `-1` for an unset
-/// channel. It lands in [`Snapshot::theme`](crate::render::Snapshot::theme); the cursor
+/// `g:terminal_color_0` to `_15`, then each preview group's `fg, bg` in the field order of
+/// [`PreviewGroups`]), each a packed `0xRRGGBB` color or `-1` for an unset channel, and last
+/// `&background`. It lands in [`Snapshot::theme`](crate::render::Snapshot::theme); the cursor
 /// background and the sixteen terminal colours also go to the terminal sessions.
 const THEME_EVENT: &str = "wolf_theme";
+
+/// The [`THEME_EVENT`] argument holding the first preview group's foreground, after the Wolf
+/// groups' channels and the terminal colours.
+const THEME_PREVIEW_AT: usize = 22;
+
+/// The [`THEME_EVENT`] argument holding `&background`, after the preview groups' channels.
+const THEME_BACKGROUND_AT: usize = 50;
 
 /// Name of the out-of-band notification carrying a `[source_bufnr, changedtick]`
 /// pair for a previewed Markdown source buffer, sent by the
@@ -737,7 +747,7 @@ fn windows(args: &[Value]) -> Vec<WindowReport> {
 
 /// Decodes a `wolf_theme` notification. A value is a colour only when it is a valid 24-bit
 /// colour (`0..=0xFF_FFFF`); anything else, the `-1` sentinel and a missing argument included,
-/// maps to `None`.
+/// maps to `None`. A `background` other than `dark` or `light` gives no `dark`.
 fn theme(args: &[Value]) -> Event {
     /// Maps one flat payload scalar to a color: in-range 24-bit values are
     /// colors; `-1` (and anything else) means unset.
@@ -750,19 +760,31 @@ fn theme(args: &[Value]) -> Event {
         }
     }
 
+    let group = |at: usize| ThemeGroup {
+        fg: channel(args.get(at)),
+        bg: channel(args.get(at + 1)),
+    };
+    let preview = |n: usize| group(THEME_PREVIEW_AT + 2 * n);
     Event::Theme {
         theme: ThemeColors {
-            cursor: ThemeGroup {
-                fg: channel(args.first()),
-                bg: channel(args.get(1)),
+            cursor: group(0),
+            titlebar: group(2),
+            normal_float: group(4),
+            preview: PreviewGroups {
+                headings: std::array::from_fn(preview),
+                link_label: preview(6),
+                link: preview(7),
+                inline_code: preview(8),
+                code_block: preview(9),
+                raw_block: preview(10),
+                quote: preview(11),
+                separator: preview(12),
+                status_line: preview(13),
             },
-            titlebar: ThemeGroup {
-                fg: channel(args.get(2)),
-                bg: channel(args.get(3)),
-            },
-            normal_float: ThemeGroup {
-                fg: channel(args.get(4)),
-                bg: channel(args.get(5)),
+            dark: match args.get(THEME_BACKGROUND_AT).and_then(Value::as_str) {
+                Some("dark") => Some(true),
+                Some("light") => Some(false),
+                _ => None,
             },
         },
         ansi: std::array::from_fn(|i| channel(args.get(6 + i))),

@@ -18,6 +18,7 @@ use crate::{
     FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
+use wolf_core::markdown::preview_colour_properties;
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
@@ -1539,6 +1540,22 @@ impl WolfCoreHandle {
                 .borrow()
                 .as_ref()
                 .map_or_else(String::new, |c| c.preview_page(source_bufnr, &root_style))
+        })
+    }
+
+    /// The colour custom properties of a preview page's root style, as
+    /// [`wolf_core::markdown::preview_colour_properties`] writes the snapshot's
+    /// [`wolf_core::Snapshot::preview_colours`]; empty until Neovim has reported them, and once
+    /// the core is shut down.
+    #[must_use]
+    pub fn preview_colour_properties(&self) -> String {
+        guarded(Some(self), String::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return String::new();
+            };
+            let colours = core.read_snapshot().preview_colours();
+            colours.map_or_else(String::new, |colours| preview_colour_properties(&colours))
         })
     }
 

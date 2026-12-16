@@ -602,6 +602,9 @@ mod ffi {
         // The whole page around that body with `root_style` on its `<html>` tag, for a full load.
         // A snapshot read; empty before a push or when the core is gone.
         fn preview_page(&self, source_bufnr: i64, root_style: String) -> String;
+        // The colour custom properties of a preview page's root style, from core's resolved
+        // preview colours; `""` until Neovim reports them.
+        fn preview_colour_properties(&self) -> String;
         // The image `uri` (a `wolf-preview:` URI) preview window `win` asked for, under core's
         // guard. Reads the file; not found on a refusal or when the core is gone.
         fn preview_asset(&self, win: i64, uri: String) -> FfiPreviewAsset;
@@ -3549,7 +3552,7 @@ pub fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPr
 
 /// The stylesheet fixtures of wolf-core's `tests/testdata/stylesheet/`, each by its file stem,
 /// which [`wolf_ffi_dom_fixture`] and [`wolf_ffi_dom_check`] serve.
-const DOM_FIXTURES: [(&str, &str); 6] = [
+const DOM_FIXTURES: [(&str, &str); 7] = [
     (
         "headings",
         include_str!("../../wolf-core/tests/testdata/stylesheet/headings.markdown"),
@@ -3573,6 +3576,10 @@ const DOM_FIXTURES: [(&str, &str); 6] = [
     (
         "faces",
         include_str!("../../wolf-core/tests/testdata/stylesheet/faces.markdown"),
+    ),
+    (
+        "colours",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/colours.markdown"),
     ),
 ];
 

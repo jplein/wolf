@@ -45,8 +45,8 @@ const CODEHL_SOURCE_FILE: &str = "cbhl.md";
 ///
 /// A heading or a link would put a second colour into the document, and the whole
 /// discriminator here is that the only CHROMATIC ink on the page comes from the
-/// highlighter. The theme's five dark palette entries are all neutral (r = g = b), so
-/// plain prose contributes no chroma at any threshold.
+/// highlighter. Prose is `Normal`'s `#e0e2ea` on `#14161b`, chroma 10 and 7, so it contributes
+/// none at [`CODEHL_CHROMA_MIN`].
 ///
 /// At the pinned output this paragraph WRAPS, which pushes both `pre` blocks down. Nothing
 /// asserts that offset — the blocks are located from the pixels — but a longer paragraph
@@ -195,8 +195,9 @@ const CODEHL_LANGTREE_NAME: &str = "wolf_gnome_code_highlight_langtree.txt";
 /// its own crate, and the two files state the same contract independently on purpose.
 const CODEHL_LANGTREE_OK: &str = "OK";
 
-/// The `background-color` `wolf_core`'s `markdown/themes/default.css` gives
-/// `body.wolf-markdown pre` in DARK, as `(r, g, b)`.
+/// The `background-color` of `body.wolf-markdown pre` in DARK, as `(r, g, b)`: the built-in
+/// colorscheme's dark `CursorLine` background, which [`CODE_BLOCK_SEED`] links `OrlandoCodeBlock`
+/// to, as orlando does.
 ///
 /// RE-TYPED here as a literal, never imported, for the reason [`PREVIEW_DARK_BG`]'s
 /// doc comment gives at length: reading the value out of the crate that produced the
@@ -206,19 +207,32 @@ const CODEHL_LANGTREE_OK: &str = "OK";
 /// document's whole content width, while the 24 px gap between two blocks is all the page's
 /// background and none of this, so the gap breaks a run cleanly.
 ///
-/// The colour is the bundled Lighthouse colorscheme's dark `slightHighlightBG`, copied into the
-/// theme's fixed palette. It is re-typed, and never read through `Lighthouse::from_env`, because
-/// a Lighthouse bump does not change the preview's palette: reading it from the pin would move
-/// this expectation with a colour the preview does not follow.
-pub(crate) const CODEHL_PRE_BG: Rgb8 = (0x25, 0x25, 0x25);
+/// MEASURED on the pinned Neovim under `--clean`: `nvim_get_hl` reads `CursorLine`'s bg as
+/// `#2c2e33` under `background=dark`, and through the seeded link `OrlandoCodeBlock`'s too.
+///
+/// A `pre` shows it only under that seed. Without it, no group of the code background's chain
+/// sets a background under the built-in colorscheme, measured under the app's `init.lua`, and a
+/// `pre` paints `Normal`'s, so a smoke that locates a `pre` by this colour seeds it.
+pub(crate) const CODEHL_PRE_BG: Rgb8 = (0x2c, 0x2e, 0x33);
+
+/// The Lua each smoke that locates a `pre` by [`CODEHL_PRE_BG`] appends to its Neovim's
+/// `init_user.lua`, through [`seed_smoke_highlights`].
+///
+/// The first line is orlando's own default, which no checkout runs: `OrlandoCodeBlock` linked to
+/// `CursorLine`, so a code block's background is `CursorLine`'s. The second gives code text a
+/// neutral colour: under the built-in colorscheme `@markup.raw.markdown_inline` resolves to the
+/// chromatic `#8cf8f7`, which would put chroma into an unhighlighted block.
+pub(crate) const CODE_BLOCK_SEED: &str = "vim.api.nvim_set_hl(0, \"OrlandoCodeBlock\", \
+     { link = \"CursorLine\", default = true })\n\
+     vim.api.nvim_set_hl(0, \"@markup.raw.markdown_inline\", { fg = 0xe6e6e6 })";
 
 /// The least CHROMA a pixel must carry to count as highlighter ink.
 ///
 /// `chroma = max(r, g, b) - min(r, g, b)`, so a neutral pixel is 0 whatever its
-/// brightness. Every colour in an UNHIGHLIGHTED block is neutral — `#e6e6e6` ink on
-/// `#252525`, both r = g = b — and blending two neutral colours channel-independently
-/// yields another neutral colour, so an unhighlighted block cannot produce chroma at
-/// ALL: the control block MEASURES none at every threshold down to `>= 1`.
+/// brightness. Every colour in an UNHIGHLIGHTED block is near neutral — [`CODE_BLOCK_SEED`]'s
+/// `#e6e6e6` ink on [`CODEHL_PRE_BG`], chroma 0 and 7 — and a blend of two colours carries no
+/// more chroma than the more chromatic of them, so an unhighlighted block cannot produce chroma
+/// at this threshold.
 ///
 /// ## What this threshold separates is NOT antialiasing
 ///
@@ -240,11 +254,11 @@ pub(crate) const CODEHL_PRE_BG: Rgb8 = (0x25, 0x25, 0x25);
 ///
 /// Only ONE of the two ways to get this wrong is self-announcing on this host. Too HIGH
 /// — past 67 — and the count collapses towards zero, which fires on the highlighted
-/// block in the GREEN run. Too LOW does NOT fire here, because this host's antialiasing
-/// is grayscale and its control reads 0 at every threshold; it becomes self-announcing
-/// only on a host whose subpixel antialiasing puts colour on glyph edges, where the
-/// control's count lifts through [`CODEHL_MAX_CHROMA_PX`]. On this host the [11, 67]
-/// window is what protects the choice, not the control.
+/// block in the GREEN run. Too LOW fires on the control only at or below 7, the chroma of the
+/// [`CODEHL_PRE_BG`] its whole background carries; above that, this host's antialiasing is
+/// grayscale, and it becomes self-announcing only on a host whose subpixel antialiasing puts
+/// colour on glyph edges, where the control's count lifts through [`CODEHL_MAX_CHROMA_PX`].
+/// Between the two the [11, 67] window is what protects the choice, not the control.
 const CODEHL_CHROMA_MIN: u16 = 32;
 
 /// The fewest chromatic pixels the HIGHLIGHTED block must carry.
@@ -266,8 +280,10 @@ const CODEHL_MIN_CHROMA_PX: usize = 300;
 /// The most chromatic pixels the CONTROL block may carry.
 ///
 /// MEASURED none — at every threshold down to `>= 1`, over all 50,976 pixels of the
-/// block. This host's antialiasing is grayscale and contributes no chroma at all, so
-/// the separation between the two blocks is unbounded rather than merely sufficient,
+/// block, when its ink and background were both of chroma 0; [`CODEHL_PRE_BG`]'s chroma of 7
+/// is below [`CODEHL_CHROMA_MIN`]. This host's antialiasing is grayscale and contributes no
+/// chroma at all, so the separation between the two blocks is unbounded rather than merely
+/// sufficient,
 /// and the "not at least 5x apart, therefore not shippable" clause the design
 /// reserved never fired.
 ///
@@ -678,8 +694,9 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
     let cwd = make_temp_cwd();
     let body = codehl_source_body();
     write_relaunch_fixtures(SMOKE, &cwd, &[(CODEHL_SOURCE_FILE, body.as_str())]);
+    seed_smoke_highlights(&smoke_state_dir(&cwd), CODE_BLOCK_SEED);
 
-    // Its own config at a forced dark appearance: the asserted colours are the dark palette's, so a
+    // Its own config at a forced dark appearance: the asserted colours are Neovim's dark ones, so a
     // re-pin of the shared seeded value would sample a light document while still finding rows.
     let config = smoke_config_dir_at(
         &cwd,
@@ -799,8 +816,8 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
          {CODEHL_MAX_INK_GAP_ROWS} rows closed, below the pane area's top (row {scan_y0}), \
          expected exactly 2: {blocks:?}. The unbridged strips of any height are {strips:?}. ZERO \
          means no code block rendered as a `pre` at all — the document is not the fixture, or \
-         `CODEHL_PRE_BG` = {CODEHL_PRE_BG:?} is no longer the `pre` background in \
-         `wolf-core`'s `markdown/themes/default.css`, or the appearance is not dark. ONE means the \
+         `CODEHL_PRE_BG` = {CODEHL_PRE_BG:?}, the seeded `OrlandoCodeBlock`'s, is not the `pre` \
+         background, or the appearance is not dark. ONE means the \
          two blocks merged, which needs the 24 px inter-block gap to have shrunk to \
          CODEHL_MAX_INK_GAP_ROWS or below — or means one fence did not render as a block, which \
          for the {CODEHL_PLAIN_LANG:?} one would say `render_source_html` stopped degrading an \
@@ -1102,13 +1119,13 @@ const CODEBG_DARK_WINS_NAME: &str = "wolf_gnome_code_bg_wins_1.txt";
 /// Run 2's window-list readback. See [`CODEBG_DARK_PNG_NAME`].
 const CODEBG_LIGHT_WINS_NAME: &str = "wolf_gnome_code_bg_wins_2.txt";
 
-/// The `background-color` `wolf_core`'s `markdown/themes/default.css` gives
-/// `body.wolf-markdown pre` in LIGHT, from its `@media (prefers-color-scheme: light)` block, as
-/// `(r, g, b)`. The dark one is [`CODEHL_PRE_BG`].
+/// The `background-color` of `body.wolf-markdown pre` in LIGHT, as `(r, g, b)`: the built-in
+/// colorscheme's light `CursorLine` background, through [`CODE_BLOCK_SEED`]'s link. The dark one
+/// is [`CODEHL_PRE_BG`].
 ///
-/// The bundled Lighthouse colorscheme's light `slightHighlightBG`, copied into the theme's fixed
-/// palette. Re-typed and never read from Lighthouse, for the reason [`CODEHL_PRE_BG`] gives.
-const CODEBG_LIGHT_PRE_BG: Rgb8 = (0xff, 0xff, 0xff);
+/// MEASURED on the pinned Neovim under `--clean`: `nvim_get_hl` reads `CursorLine`'s bg as
+/// `#c4c6cd` under `background=light`, and through the seeded link `OrlandoCodeBlock`'s too.
+const CODEBG_LIGHT_PRE_BG: Rgb8 = (0xc4, 0xc6, 0xcd);
 
 /// One launch's evidence, so the per-launch assertions read as one loop rather than two copies
 /// that can drift.
@@ -1131,20 +1148,19 @@ struct CodeBgLaunch<'a> {
     other_pre_bg_name: &'a str,
 }
 
-/// The rendered preview's fenced code block is painted `#252525` under `appearance: dark` and
-/// `#ffffff` under `appearance: light`, behind every line of its text.
+/// The rendered preview's fenced code block is painted in Neovim's code-block colour, `#2c2e33`
+/// under `appearance: dark` and `#c4c6cd` under `appearance: light`, behind every line of its
+/// text.
 ///
-/// Both values are the bundled Lighthouse colorscheme's `slightHighlightBG`, copied into the
-/// preview theme's fixed palette. [`CODEHL_PRE_BG`] and [`CODEBG_LIGHT_PRE_BG`] state them as
-/// literals, so a Lighthouse bump moves neither expectation.
+/// The configured appearance reaches the page's code background through Neovim's `background`,
+/// which recolours `CursorLine`, the seeded `OrlandoCodeBlock`'s link, and through the page's
+/// `--wolf-pre-bg`. [`CODEHL_PRE_BG`] and [`CODEBG_LIGHT_PRE_BG`] state both as literals.
 ///
 /// ## The pair is what discriminates
 ///
-/// Under `cage` no settings portal answers, so `adw::StyleManager::is_dark()` is
-/// host-determined and constant for the whole run. With `set_color_scheme` removed, both
-/// launches render that ambient scheme, so one of them still reads the colour it expects and
-/// only the other fires. Which launch is the weak half cannot be known from inside this binary,
-/// so neither launch may be dropped as redundant.
+/// Without `push_background` both launches render Neovim's own `background`, so one of them
+/// still reads the colour it expects and only the other fires. Neither launch may be dropped as
+/// redundant: a push stuck at either value fails only the launch of the other.
 ///
 /// ## It runs the appearance smoke's scenario verbatim
 ///
@@ -1159,10 +1175,10 @@ struct CodeBgLaunch<'a> {
 ///
 /// Assertion 6 reads bridged majority-colour rows across the preview pane. Assertion 5 reads the
 /// same rows across the editor pane and requires no run of the launch's `pre` colour there. That is
-/// not a formality: orlando fills a fenced block's rows with Lighthouse's `slightHighlightBG`,
-/// so an editor running Lighthouse and orlando would draw the source's fence in exactly the
-/// colour asserted on. Under this harness the captive Neovim runs its default colorscheme, whose
-/// backgrounds are neither value; assertion 5 measures that premise rather than assuming it.
+/// not a formality: orlando fills a fenced block's rows with `OrlandoCodeBlock`, so an editor
+/// running orlando would draw the source's fence in exactly the colour asserted on. Under this
+/// harness no orlando runs and `cursorline` is off, so the editor paints `CursorLine` nowhere;
+/// assertion 5 measures that premise rather than assuming it.
 ///
 /// ## Assertions, classified
 ///
@@ -1229,6 +1245,8 @@ fn preview_code_block_background_follows_the_configured_appearance_under_cage() 
     );
     let state_dark = smoke_state_dir_at(&cwd, CODEBG_DARK_SUFFIX);
     let state_light = smoke_state_dir_at(&cwd, CODEBG_LIGHT_SUFFIX);
+    seed_smoke_highlights(&state_dark, CODE_BLOCK_SEED);
+    seed_smoke_highlights(&state_light, CODE_BLOCK_SEED);
 
     assert_ne!(
         config_dark,
@@ -1412,15 +1430,15 @@ fn assert_code_bg_launch(smoke: &str, launch: &CodeBgLaunch<'_>) {
          {CODEHL_MIN_BLOCK_ROWS} rows, gaps of up to CODEBG_MAX_INK_GAP_ROWS = \
          {CODEBG_MAX_INK_GAP_ROWS} rows closed: {control:?}. So the captive Neovim paints the \
          preview's `pre` colour itself, and a run in the preview pane no longer proves the theme \
-         painted it. The likely cause is the editor running Lighthouse with orlando, which fills \
-         a fenced block with the same `slightHighlightBG`; a single run spanning the whole scan \
+         painted it. The likely cause is the editor running orlando, which fills a fenced block \
+         with `OrlandoCodeBlock`, or drawing `cursorline`; a single run spanning the whole scan \
          instead means the panes are the wrong way round. Re-derive the fixture or the columns; \
          do not drop this control.",
         launch.pre_bg_name,
         launch.pre_bg
     );
 
-    // --- Assertion 6: one block of this palette's colour, behind every line
+    // --- Assertion 6: one block of this appearance's colour, behind every line
     assert_eq!(
         own.len(),
         1,
@@ -1428,16 +1446,16 @@ fn assert_code_bg_launch(smoke: &str, launch: &CodeBgLaunch<'_>) {
          {scan_y0}..{band_y1}, holds {} bridged majority runs of {} = {:?} of at least \
          {CODEHL_MIN_BLOCK_ROWS} rows, gaps of up to CODEBG_MAX_INK_GAP_ROWS = \
          {CODEBG_MAX_INK_GAP_ROWS} rows closed, expected exactly 1: {own:?}. Over the same \
-         rectangle the other palette's {} = {:?} reads these bridged runs: {other:?}; and this \
-         palette's colour reads these unbridged runs of any height: {own_strips:?}. Read them \
-         in this order. (a) One run of the OTHER colour: the other palette's `pre` applied, so \
-         the configured appearance did not reach the document or this palette lost its `pre` \
-         rule. (b) Several own strips, separated by gaps taller than CODEBG_MAX_INK_GAP_ROWS, \
+         rectangle the other appearance's {} = {:?} reads these bridged runs: {other:?}; and \
+         this appearance's colour reads these unbridged runs of any height: {own_strips:?}. Read \
+         them in this order. (a) One run of the OTHER colour: the configured appearance did not \
+         reach Neovim's `background`, or the page kept the colour it was first sent. (b) Several \
+         own strips, separated by gaps taller than CODEBG_MAX_INK_GAP_ROWS, \
          and no long run: the `pre` is this colour but something is painted behind each line \
          of text, which is `base.css`'s `pre code` losing `background: transparent` or a \
-         highlight span gaining a background. (c) Nothing of either colour: `wolf-core`'s \
-         `markdown/themes/default.css` no longer gives `body.wolf-markdown pre` this colour, or \
-         no block rendered. (d) More than one long run: something else on the page paints this \
+         highlight span gaining a background. (c) Nothing of either colour: the page's `pre` does \
+         not take Neovim's code-block colour, `--wolf-pre-bg`, through the seeded \
+         `OrlandoCodeBlock`, or no block rendered. (d) More than one long run: something else on the page paints this \
          colour across the sampled width, or a line's ink starved more consecutive rows than \
          the bridge closes, which shows as a gap of a few rows inside the block in the own \
          strips. Re-measure those strips before widening CODEBG_MAX_INK_GAP_ROWS, because \
@@ -1496,10 +1514,10 @@ pub(crate) const PICKOVER_SOURCE_FILE: &str = "pvovsrc.md";
 /// Heading written into [`PICKOVER_SOURCE_FILE`], and the ONLY source of white pixels
 /// anywhere in this smoke's sampled rectangle.
 ///
-/// An `h1`, and that is load-bearing rather than stylistic: `wolf_core`'s
-/// `markdown/themes/default.css` gives `h1` the pure white [`PICKOVER_HEADING_INK`] in
-/// dark while `body` text is `#d4d4d4`, so a count of exactly white pixels is a count
-/// of rendered heading glyphs and of nothing else on the page.
+/// An `h1`, and that is load-bearing rather than stylistic: [`PICKOVER_HEADING_SEED`] gives
+/// `h1` the pure white [`PICKOVER_HEADING_INK`] while `body` text is `Normal`'s `#e0e2ea`, so a
+/// count of exactly white pixels is a count of rendered heading glyphs and of nothing else on
+/// the page.
 ///
 /// ELEVEN capital letters, and the count is part of the measurement: the MEASURED white
 /// pixels inside the sampled rectangle, over a thousand, are a reading of that many glyphs
@@ -1509,7 +1527,7 @@ pub(crate) const PICKOVER_SOURCE_HEADING: &str = "# ZZOVERROMEO";
 
 /// The paragraph under [`PICKOVER_SOURCE_HEADING`].
 ///
-/// It is `#d4d4d4` body text, so it contributes no white pixel and cannot help the
+/// It is `Normal`'s `#e0e2ea` body text, so it contributes no white pixel and cannot help the
 /// control's ink floor. What it does is keep the rendered document from being a lone
 /// heading on an otherwise blank page, and it is deliberately SHORT so that every row
 /// of the sampled rectangle below it is pure background — which is what the dark
@@ -1528,7 +1546,11 @@ pub(crate) const PICKOVER_OTHER_FILE: &str = "pvovoth.md";
 
 /// Heading written into [`PICKOVER_OTHER_FILE`]. Drawn by the editor grid, which no
 /// rectangle in this smoke samples, so it is asserted on in neither capture.
-pub(crate) const PICKOVER_OTHER_HEADING: &str = "# ZZOVERUNIFORM";
+///
+/// Level 2, never 1: the editor draws a level-1 heading in [`PICKOVER_HEADING_SEED`]'s white,
+/// and `preview_created_after_launch_renders_without_a_portal_under_cage` counts that white in
+/// the pane showing this file, where it needs none.
+pub(crate) const PICKOVER_OTHER_HEADING: &str = "## ZZOVERUNIFORM";
 
 /// Typed into the file picker's search entry once Ctrl+Shift+O has opened it.
 ///
@@ -1572,8 +1594,8 @@ const PICKOVER_SAMPLE_PNG_NAME: &str = "wolf_gnome_pickover_sample.png";
 /// Name suffix of this smoke's config directory sibling.
 const PICKOVER_SUFFIX: &str = "-pickover";
 
-/// The `color` `wolf_core`'s `markdown/themes/default.css` gives
-/// `body.wolf-markdown h1` in DARK, as `(r, g, b)`.
+/// The `color` of `body.wolf-markdown h1`, as `(r, g, b)`: the heading group's foreground
+/// [`PICKOVER_HEADING_SEED`] sets.
 ///
 /// RE-TYPED here as a literal, never imported, for the reason [`PREVIEW_DARK_BG`]'s
 /// doc comment gives at length: reading the value out of the crate that produced the
@@ -1581,12 +1603,24 @@ const PICKOVER_SUFFIX: &str = "-pickover";
 /// whatever the stylesheet became.
 ///
 /// It is pure white, and nothing else these captures can contain is: the document's
-/// background and the editor pane's are [`PREVIEW_DARK_BG`], the document's body text
-/// `#d4d4d4`, and the picker's own surface the colour
-/// [`pickover_fill_reference_band`] reads back. MEASURED inside the rectangle assertions
+/// background and the editor pane's are [`PREVIEW_DARK_BG`], the document's body text and the
+/// editor's level-2 [`PICKOVER_OTHER_HEADING`] `#e0e2ea`, and the picker's own surface the
+/// colour [`pickover_fill_reference_band`] reads back. MEASURED inside the rectangle assertions
 /// 7 and 8 sample: over a thousand of these pixels on the control capture and none on the
 /// sample.
 pub(crate) const PICKOVER_HEADING_INK: Rgb8 = (0xff, 0xff, 0xff);
+
+/// The Lua the smokes that count [`PICKOVER_HEADING_INK`] append to their Neovim's
+/// `init_user.lua`, through [`seed_smoke_highlights`]: `@markup.heading.1.markdown`'s
+/// foreground, which an `h1` takes, as that ink. Under the built-in colorscheme the group reads
+/// `Title`'s `#e0e2ea`, the body text's colour.
+///
+/// Neovim's treesitter highlighter draws an editor's level-1 Markdown heading in the same
+/// group, so an editor pane showing one carries the ink too, while a level-2 heading's
+/// `@markup.heading.2.markdown` keeps `#e0e2ea`: measured under the app's `init.lua` with this
+/// seed applied.
+pub(crate) const PICKOVER_HEADING_SEED: &str =
+    "vim.api.nvim_set_hl(0, \"@markup.heading.1.markdown\", { fg = 0xffffff })";
 
 /// The colour the overlay box reads when `overlay_style::apply` reaches nothing: the
 /// `GtkListBox`'s own `@view_bg_color`, as `(r, g, b)`.
@@ -2262,8 +2296,9 @@ fn file_picker_covers_the_live_preview_under_cage() {
             (PICKOVER_OTHER_FILE, PICKOVER_OTHER_HEADING),
         ],
     );
+    seed_smoke_highlights(&smoke_state_dir(&cwd), PICKOVER_HEADING_SEED);
 
-    // Its own config at a forced dark appearance: the asserted colours are the dark palette's, so a
+    // Its own config at a forced dark appearance: the asserted colours are Neovim's dark ones, so a
     // re-pin of the shared seeded value would sample a light document while still finding edges.
     let config = smoke_config_dir_at(
         &cwd,

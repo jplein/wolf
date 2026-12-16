@@ -1,6 +1,6 @@
 //! The preview stylesheet's DOM-metric check: [`MEASURE_SCRIPT`] reads a loaded preview page's
-//! laid-out blocks, computed styles and faces, and [`check`] judges that reading against the
-//! rules of `specs/markdown-stylesheet.md` for one stylesheet [`Fixture`].
+//! laid-out blocks, computed styles, faces and colours, and [`check`] judges that reading
+//! against the rules of `specs/markdown-stylesheet.md` for one stylesheet [`Fixture`].
 //!
 //! Each front-end runs `MEASURE_SCRIPT` through its web view's call-async API, which awaits the
 //! script's promise, in a preview page that has finished loading, and passes the string it
@@ -25,7 +25,10 @@ use serde::Deserialize;
 /// margins, paddings, indent, alignment, leading, face, first code element and line boxes. It
 /// reports every declared face's `FontFace` status beside `document.fonts.check()`, the
 /// (first family, style) pairs computed for elements holding text of their own, and as `scheme`
-/// whether the page renders in its `light` or its `dark` colour scheme.
+/// whether the page renders in its `light` or its `dark` colour scheme. It reports the root's
+/// `style` attribute, and under `colours` each element [`COLOUR_READINGS`] names, its first on
+/// the page, or `null`, with the computed properties that table reads; its list of elements and
+/// properties is that table's, re-typed.
 pub const MEASURE_SCRIPT: &str = r#"await document.fonts.ready;
 const px = (value) => {
   const n = parseFloat(value);
@@ -137,8 +140,46 @@ document.fonts.forEach((face) => {
 const root = getComputedStyle(document.documentElement);
 const body = getComputedStyle(document.body);
 const bodyBox = box(document.body);
+const colours = {};
+for (const [name, prop] of [
+  ['root', 'colorScheme'],
+  ['body', 'color'],
+  ['body', 'backgroundColor'],
+  ['h1', 'color'],
+  ['h2', 'color'],
+  ['h3', 'color'],
+  ['h4', 'color'],
+  ['h5', 'color'],
+  ['h6', 'color'],
+  ['a', 'color'],
+  ['a', 'textDecorationLine'],
+  ['code', 'color'],
+  ['code', 'backgroundColor'],
+  ['pre', 'backgroundColor'],
+  ['blockquote', 'color'],
+  ['th', 'borderTopColor'],
+  ['th', 'backgroundColor'],
+  ['td', 'borderTopColor'],
+  ['hr', 'borderTopColor'],
+]) {
+  const el = name === 'root'
+    ? document.documentElement
+    : name === 'body'
+      ? document.body
+      : document.querySelector(name === 'code' ? ':not(pre) > code' : name);
+  if (!(name in colours)) {
+    colours[name] = el ? {} : null;
+  }
+  if (el) {
+    colours[name][prop] = getComputedStyle(el)[prop];
+  }
+}
 return JSON.stringify({
-  root: { top: box(document.documentElement).top, paddingTop: px(root.paddingTop) },
+  root: {
+    top: box(document.documentElement).top,
+    paddingTop: px(root.paddingTop),
+    style: document.documentElement.getAttribute('style') ?? '',
+  },
   body: {
     top: bodyBox.top,
     bottom: bodyBox.bottom,
@@ -151,6 +192,7 @@ return JSON.stringify({
   faces,
   used: Array.from(used.values()),
   scheme: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
+  colours,
 });
 "#;
 
@@ -185,6 +227,58 @@ const EXPECT_CLOSE: &str = "-->";
 /// The expectation-block word that asks for every bundled face to be used.
 const EVERY_FACE: &str = "every-face";
 
+/// The expectation-block word that asks for every element [`COLOUR_READINGS`] names to be on
+/// the page.
+const EVERY_COLOUR: &str = "every-colour";
+
+/// Each colour [`Rule::Colours`] judges: the element as [`MEASURE_SCRIPT`] names it under
+/// `colours`, its computed style property, and the custom property of the page's root that gives
+/// it.
+const COLOUR_READINGS: [(&str, &str, &str); 19] = [
+    ("root", "colorScheme", "--wolf-color-scheme"),
+    ("body", "color", "--wolf-normal-fg"),
+    ("body", "backgroundColor", "--wolf-normal-bg"),
+    ("h1", "color", "--wolf-h1"),
+    ("h2", "color", "--wolf-h2"),
+    ("h3", "color", "--wolf-h3"),
+    ("h4", "color", "--wolf-h4"),
+    ("h5", "color", "--wolf-h5"),
+    ("h6", "color", "--wolf-h6"),
+    ("a", "color", "--wolf-link"),
+    ("a", "textDecorationLine", "--wolf-link-decoration"),
+    ("code", "color", "--wolf-code-fg"),
+    ("code", "backgroundColor", "--wolf-code-bg"),
+    ("pre", "backgroundColor", "--wolf-pre-bg"),
+    ("blockquote", "color", "--wolf-quote"),
+    ("th", "borderTopColor", "--wolf-rule"),
+    ("th", "backgroundColor", "--wolf-th-bg"),
+    ("td", "borderTopColor", "--wolf-rule"),
+    ("hr", "borderTopColor", "--wolf-rule"),
+];
+
+/// Each custom property's value in the theme's dark and light palettes, as WebKit computes it:
+/// what a page whose root carries none of them shows. Re-typed from `themes/default.css`, never
+/// read from it.
+const PALETTE: [(&str, &str, &str); 17] = [
+    ("--wolf-color-scheme", "light dark", "light dark"),
+    ("--wolf-normal-fg", "rgb(212, 212, 212)", "rgb(31, 31, 31)"),
+    ("--wolf-normal-bg", "rgb(27, 27, 27)", "rgb(244, 244, 244)"),
+    ("--wolf-h1", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-h2", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-h3", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-h4", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-h5", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-h6", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-link", "rgb(78, 161, 255)", "rgb(9, 105, 218)"),
+    ("--wolf-link-decoration", "none", "none"),
+    ("--wolf-code-fg", "rgb(230, 230, 230)", "rgb(31, 31, 31)"),
+    ("--wolf-code-bg", "rgb(43, 43, 43)", "rgb(232, 232, 232)"),
+    ("--wolf-pre-bg", "rgb(37, 37, 37)", "rgb(255, 255, 255)"),
+    ("--wolf-quote", "rgb(168, 168, 168)", "rgb(101, 101, 101)"),
+    ("--wolf-rule", "rgb(58, 58, 58)", "rgb(208, 208, 208)"),
+    ("--wolf-th-bg", "rgb(38, 38, 38)", "rgb(234, 234, 234)"),
+];
+
 /// What a fixture's expectation block says of one paragraph.
 #[derive(Clone, Copy, Debug, Default)]
 struct Marks {
@@ -202,6 +296,7 @@ struct Marks {
 pub struct Fixture {
     source: String,
     every_face: bool,
+    every_colour: bool,
     marks: BTreeMap<String, Marks>,
 }
 
@@ -211,14 +306,17 @@ impl Fixture {
     /// The text may hold one expectation block: a line that reads `<!-- expect` and a later one
     /// that reads `-->`, each trimmed. It is an HTML comment, which the renderer treats as no
     /// block. Each non-blank line between is `every-face`, which asks that the page use every
-    /// [`BUNDLED_FACES`] entry, or a paragraph's label, the first word of its text, followed by
-    /// one or more of `indent`, `tight` and `centred`. A paragraph the block does not name is
-    /// expected to have none of them. An unknown word, a label or `every-face` given twice, a
-    /// label with no word after it, a second block or an unclosed one is an error naming it.
+    /// [`BUNDLED_FACES`] entry, `every-colour`, which asks that it hold every element
+    /// [`COLOUR_READINGS`] names, or a paragraph's label, the first word of its text, followed
+    /// by one or more of `indent`, `tight` and `centred`. A paragraph the block does not name is
+    /// expected to have none of them. An unknown word, a label, `every-face` or `every-colour`
+    /// given twice, a word after either, a label with no word after it, a second block or an
+    /// unclosed one is an error naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
         let mut fixture = Fixture {
             source: text.to_string(),
             every_face: false,
+            every_colour: false,
             marks: BTreeMap::new(),
         };
         let mut seen_block = false;
@@ -251,6 +349,16 @@ impl Fixture {
                     return Err(format!("the word `{word}` after `{EVERY_FACE}`"));
                 }
                 fixture.every_face = true;
+                continue;
+            }
+            if first == EVERY_COLOUR {
+                if fixture.every_colour {
+                    return Err(format!("`{EVERY_COLOUR}` given twice"));
+                }
+                if let Some(word) = words.next() {
+                    return Err(format!("the word `{word}` after `{EVERY_COLOUR}`"));
+                }
+                fixture.every_colour = true;
                 continue;
             }
             if fixture.marks.contains_key(first) {
@@ -289,6 +397,11 @@ impl Fixture {
     pub fn every_face(&self) -> bool {
         self.every_face
     }
+
+    /// Whether the fixture asks that its page hold every element [`COLOUR_READINGS`] names.
+    pub fn every_colour(&self) -> bool {
+        self.every_colour
+    }
 }
 
 /// A section of `specs/markdown-stylesheet.md`, which a [`Violation`] names.
@@ -309,6 +422,8 @@ pub enum Rule {
     EdgeRules,
     /// § Faces: each block's family and weight, and each bundled face the page uses loaded.
     Faces,
+    /// § Colours: each coloured element in its root custom property's colour, or its palette's.
+    Colours,
 }
 
 impl Rule {
@@ -322,6 +437,7 @@ impl Rule {
             Rule::InlineCodeLeading => "specs/markdown-stylesheet.md#inline-code-leading",
             Rule::EdgeRules => "specs/markdown-stylesheet.md#edge-rules",
             Rule::Faces => "specs/markdown-stylesheet.md#faces",
+            Rule::Colours => "specs/markdown-stylesheet.md#colours",
         }
     }
 }
@@ -389,6 +505,8 @@ struct Metrics {
     blocks: Vec<Block>,
     faces: Vec<Face>,
     used: Vec<Used>,
+    scheme: String,
+    colours: BTreeMap<String, Option<BTreeMap<String, String>>>,
 }
 
 #[derive(Deserialize)]
@@ -397,6 +515,7 @@ struct Root {
     top: f64,
     #[serde(deserialize_with = "Option::deserialize")]
     padding_top: Option<f64>,
+    style: String,
 }
 
 #[derive(Deserialize)]
@@ -569,7 +688,9 @@ impl Judge<'_> {
 /// Judges `metrics`, [`MEASURE_SCRIPT`]'s JSON, against the spec's rules for `fixture`, and
 /// returns one violation per failed comparison, in no particular order.
 ///
-/// Positions are compared to within a hundredth of a pixel, relative to the body's top. Every
+/// Positions are compared to within a hundredth of a pixel, relative to the body's top, and
+/// each coloured element is judged against the root's custom properties, or its palette's when
+/// the root carries none. Every
 /// expectation's label must be the label of exactly one paragraph, else the result is
 /// [`CheckError::Label`]; metrics missing a key the script writes are [`CheckError::Metrics`].
 pub fn check(fixture: &Fixture, metrics: &str) -> Result<Vec<Violation>, CheckError> {
@@ -619,6 +740,7 @@ pub fn check(fixture: &Fixture, metrics: &str) -> Result<Vec<Violation>, CheckEr
         check_block_faces(&mut judge, i);
     }
     check_page_faces(&mut judge, fixture);
+    check_colours(&mut judge, fixture);
     Ok(judge.found)
 }
 
@@ -977,6 +1099,66 @@ fn check_page_faces(judge: &mut Judge, fixture: &Fixture) {
             }
         } else if fixture.every_face {
             judge.fail(rule, name, "no element with text uses it".into());
+        }
+    }
+}
+
+/// A custom property's value as WebKit computes the colour it gives: `#rrggbb` as
+/// `rgb(r, g, b)`, and any other value as it is.
+fn computed(value: &str) -> String {
+    let hex = value.len() == 7 && value.starts_with('#');
+    let channel = |at: usize| u8::from_str_radix(value.get(at..at + 2)?, 16).ok();
+    match (hex, channel(1), channel(3), channel(5)) {
+        (true, Some(r), Some(g), Some(b)) => format!("rgb({r}, {g}, {b})"),
+        _ => value.to_string(),
+    }
+}
+
+/// `Colours`: each element [`COLOUR_READINGS`] names computes the colour its root's custom
+/// property gives it, or its palette's for the page's scheme when the root carries none, and the
+/// page holds each such element when the fixture asks for `every-colour`.
+fn check_colours(judge: &mut Judge, fixture: &Fixture) {
+    let rule = Rule::Colours;
+    let metrics = judge.metrics;
+    let carried: BTreeMap<&str, &str> = metrics
+        .root
+        .style
+        .split(';')
+        .filter_map(|declaration| declaration.split_once(':'))
+        .map(|(name, value)| (name.trim(), value.trim()))
+        .filter(|(name, _)| PALETTE.iter().any(|(property, _, _)| property == name))
+        .collect();
+    let missing: Vec<&str> = PALETTE
+        .iter()
+        .map(|(property, _, _)| *property)
+        .filter(|property| !carried.contains_key(property))
+        .collect();
+    if !carried.is_empty() && !missing.is_empty() {
+        let detail = format!("carries some colour properties but not {missing:?}");
+        judge.fail(rule, "root".to_string(), detail);
+        return;
+    }
+    let dark = metrics.scheme == "dark";
+    for (element, style, property) in COLOUR_READINGS {
+        let Some(reading) = metrics.colours.get(element).and_then(Option::as_ref) else {
+            if fixture.every_colour {
+                judge.fail(rule, element.to_string(), "is not on the page".to_string());
+            }
+            continue;
+        };
+        let want = match carried.get(property) {
+            Some(value) => computed(value),
+            None => PALETTE
+                .iter()
+                .find(|(name, _, _)| *name == property)
+                .map(|&(_, dark_value, light_value)| if dark { dark_value } else { light_value })
+                .unwrap_or_default()
+                .to_string(),
+        };
+        let got = reading.get(style).map(String::as_str);
+        if got != Some(want.as_str()) {
+            let detail = format!("{style} reads {got:?}, wants {want}");
+            judge.fail(rule, element.to_string(), detail);
         }
     }
 }

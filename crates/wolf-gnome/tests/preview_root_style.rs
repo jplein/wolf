@@ -1,6 +1,6 @@
 //! Tests for `wolf_gnome::preview_width`: the inline style on a preview page's root element
-//! that caps and centres its content and carries `Normal`'s background, and the script that sets
-//! it live. Core composes the page that carries the style in its `<html>` tag, which wolf-core's
+//! that caps and centres its content and carries the page's colours, and the script that sets it
+//! live. Core composes the page that carries the style in its `<html>` tag, which wolf-core's
 //! `preview_page.rs` tests.
 //!
 //! Pure: no display, no Neovim and no compositor. The content box is laid out from the style by
@@ -16,13 +16,14 @@
 //! | G1 | [`capped_content_box_is_the_editors_capped_grid_rect`] | layout |
 //! | G2 | [`full_width_style_pads_and_caps_nothing`] | layout |
 //! | G12 | [`apply_root_style_js_sets_the_roots_style_to_exactly_the_style`] | script |
-//! | G13 | [`root_style_carries_normals_background`] | background |
-//! | G14 | [`root_style_without_normal_carries_no_background`] | background |
-//! | G15 | [`a_colorscheme_change_sends_the_new_background_once`] | update |
+//! | G13 | [`root_style_carries_the_preview_colours`] | colours |
+//! | G14 | [`root_style_without_colours_carries_no_colour_property`] | colours |
+//! | G15 | [`a_colorscheme_change_sends_the_new_style_once`] | update |
 
 use std::collections::HashMap;
 
-use wolf_core::Rgb;
+use wolf_core::markdown::preview_colour_properties;
+use wolf_core::{PreviewColours, Rgb};
 use wolf_gnome::editor_inset::{column_cap, grid_rect, GridRect, EDITOR_PADDING_PX, MAX_GRID_COLS};
 use wolf_gnome::preview_width::{apply_root_style_js, root_style, style_update};
 
@@ -42,19 +43,37 @@ const WIDE_W: f64 = 1000.0;
 /// A pane narrower than the capped content.
 const NARROW_W: f64 = 600.0;
 
-/// The custom property the preview theme's body reads its background from, re-typed rather than
-/// taken from the module under test.
-const NORMAL_BG_PROPERTY: &str = "--wolf-normal-bg";
+/// The prefix of every custom property the preview theme reads its colours from, re-typed rather
+/// than taken from the module under test.
+const COLOUR_PROPERTY_PREFIX: &str = "--wolf-";
 
-/// A `Normal` background whose every channel takes a leading zero in hex.
-const PADDED_NORMAL: Rgb = Rgb {
-    r: 0x0a,
-    g: 0x0b,
-    b: 0x0c,
+/// A page's colours, each distinct, with channels that take a leading zero in hex.
+const COLOURS: PreviewColours = PreviewColours {
+    text: rgb(0xe0, 0xe2, 0xea),
+    background: rgb(0x0a, 0x0b, 0x0c),
+    headings: [
+        rgb(0xf1, 0x01, 0x01),
+        rgb(0xf2, 0x02, 0x02),
+        rgb(0xf3, 0x03, 0x03),
+        rgb(0xf4, 0x04, 0x04),
+        rgb(0xf5, 0x05, 0x05),
+        rgb(0xf6, 0x06, 0x06),
+    ],
+    link: rgb(0x4e, 0xa1, 0xff),
+    link_underlined: false,
+    code_text: rgb(0x6d, 0xce, 0xeb),
+    code_background: rgb(0x2b, 0x2b, 0x2c),
+    block_background: rgb(0x25, 0x25, 0x26),
+    quote: rgb(0xff, 0xde, 0x9b),
+    rule: rgb(0x7f, 0x7f, 0x8c),
+    header_background: rgb(0xc2, 0xbf, 0xa5),
+    dark: true,
 };
 
-/// [`PADDED_NORMAL`] as the style writes it.
-const PADDED_NORMAL_HEX: &str = "#0a0b0c";
+/// An [`Rgb`] of three channels.
+const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
+    Rgb { r, g, b }
+}
 
 /// The style's declarations, by name. Panics on a malformed one.
 fn declarations(style: &str) -> HashMap<String, String> {
@@ -250,81 +269,84 @@ fn apply_root_style_js_sets_the_roots_style_to_exactly_the_style() {
 
 /// G13, for a capped and a full-width source.
 #[test]
-fn root_style_carries_normals_background() {
+fn root_style_carries_the_preview_colours() {
+    let properties = preview_colour_properties(&COLOURS);
+    assert!(
+        !properties.is_empty(),
+        "premise: wolf-core writes some declarations for the page's colours"
+    );
     for full_width in [false, true] {
         let cap = column_cap(full_width, CELL_W);
-        let style = root_style(cap, EDITOR_PADDING_PX, Some(PADDED_NORMAL));
-        let mut with = declarations(&style);
-        assert_eq!(
-            with.remove(NORMAL_BG_PROPERTY).as_deref(),
-            Some(PADDED_NORMAL_HEX),
-            "full width {full_width}: {style:?} must carry Normal's background as \
-             {NORMAL_BG_PROPERTY}:{PADDED_NORMAL_HEX}, lowercase with every leading zero, which \
-             the theme's body reads. None means the page keeps the theme's own colour beside the \
-             editor's; a shorter value means a channel lost its leading zero"
+        let style = root_style(cap, EDITOR_PADDING_PX, Some(&COLOURS));
+        let tail = format!(";{properties}");
+        assert!(
+            style.ends_with(&tail),
+            "full width {full_width}: {style:?} must end with `;` and the page's colours as \
+             wolf-core writes them, {properties:?}, which the theme reads. Without them the page \
+             keeps the theme's palette beside the editor's colours"
         );
+        let layout = declarations(&style[..style.len() - tail.len()]);
         assert_eq!(
-            with,
+            layout,
             declarations(&root_style(cap, EDITOR_PADDING_PX, None)),
-            "full width {full_width}: {style:?}: the background must move no other declaration, \
-             or a colorscheme change shifts the page's content"
+            "full width {full_width}: {style:?}: the colours must move no layout declaration, \
+             or a colorscheme change shifts the page's content; left is the style's declarations \
+             ahead of the colours, right the style without colours"
         );
     }
 }
 
-/// G14: before Neovim reports a `Normal` background.
+/// G14: before Neovim reports the page's colours.
 #[test]
-fn root_style_without_normal_carries_no_background() {
+fn root_style_without_colours_carries_no_colour_property() {
     for full_width in [false, true] {
         let style = root_style(column_cap(full_width, CELL_W), EDITOR_PADDING_PX, None);
         assert!(
-            !declarations(&style).contains_key(NORMAL_BG_PROPERTY),
-            "full width {full_width}: with no Normal background {style:?} must carry no \
-             {NORMAL_BG_PROPERTY}, or it paints a colour Neovim never reported over the theme's"
+            !style.ends_with(';'),
+            "full width {full_width}: with no colours {style:?} must end with no `;`, which \
+             starts an empty declaration"
+        );
+        let colours: Vec<String> = declarations(&style)
+            .into_keys()
+            .filter(|name| name.starts_with(COLOUR_PROPERTY_PREFIX))
+            .collect();
+        assert!(
+            colours.is_empty(),
+            "full width {full_width}: with no colours {style:?} must carry no \
+             {COLOUR_PROPERTY_PREFIX} property, or it paints a colour Neovim never reported over \
+             the theme's; it carries {colours:?}"
         );
     }
 }
 
 /// G15: the update a colorscheme change produces, and none for a wake that changes nothing.
 #[test]
-fn a_colorscheme_change_sends_the_new_background_once() {
+fn a_colorscheme_change_sends_the_new_style_once() {
     let cap = column_cap(false, CELL_W);
-    let dark = root_style(
-        cap,
-        EDITOR_PADDING_PX,
-        Some(Rgb {
-            r: 0x14,
-            g: 0x16,
-            b: 0x1b,
-        }),
-    );
-    let light = root_style(
-        cap,
-        EDITOR_PADDING_PX,
-        Some(Rgb {
-            r: 0xf6,
-            g: 0xf6,
-            b: 0xf6,
-        }),
-    );
-    let script = style_update(&dark, &light).unwrap_or_else(|| {
+    let other = PreviewColours {
+        background: rgb(0xf6, 0xf6, 0xf6),
+        ..COLOURS
+    };
+    let before = root_style(cap, EDITOR_PADDING_PX, Some(&COLOURS));
+    let after = root_style(cap, EDITOR_PADDING_PX, Some(&other));
+    let script = style_update(&before, &after).unwrap_or_else(|| {
         panic!(
-            "a change of Normal's background from {dark:?} to {light:?} must send the new style, \
-             or an open preview keeps the old background until its next full load"
+            "a change of the page's background from {before:?} to {after:?} must send the new \
+             style, or an open preview keeps the old colours until its next full load"
         )
     });
     assert_eq!(
         root_style_argument(&script),
-        light,
+        after,
         "the update {script:?} must set the root's style to exactly the new one"
     );
     assert_eq!(
-        style_update(&light, &light),
+        style_update(&after, &after),
         None,
-        "a wake that moves neither the cap nor the background must send nothing"
+        "a wake that moves neither the cap nor a colour must send nothing"
     );
     assert!(
-        style_update("", &light).is_some(),
+        style_update("", &after).is_some(),
         "a view that has been sent no style must be sent the first one"
     );
 }

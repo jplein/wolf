@@ -10,7 +10,7 @@ use super::config::FULLWIDTH_SMOKE_FONT_PT;
 use super::extras::{saved_preview_scroll, Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
 use super::preview::{colour_extent, preview_theme_pane_area};
-use super::preview_render::CODEHL_PRE_BG;
+use super::preview_render::{CODEHL_PRE_BG, CODE_BLOCK_SEED};
 use super::*;
 
 use wolf_gnome::editor_inset::{column_cap, grid_rect, GridRect, EDITOR_PADDING_PX};
@@ -264,7 +264,8 @@ fn on_grid(extent: Option<SampleRect>, grid: GridRect, area_x: f64) -> bool {
 /// Expected rects come from `editor_inset::grid_rect` at [`pm_cell`]'s cell, with the strip
 /// height derived as `strip_bands` in `preview.rs` derives it and the pane at
 /// `OVERLAY_ORIGIN_*`. The `pre` box is located by [`colour_extent`] of [`CODEHL_PRE_BG`] over
-/// [`PmGeometry::below_strip`].
+/// [`PmGeometry::below_strip`], a colour the page shows because the smoke seeds
+/// [`CODE_BLOCK_SEED`].
 ///
 /// ## Assertions
 ///
@@ -303,6 +304,7 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
     let cwd = make_temp_cwd();
     let body = pm_body();
     write_relaunch_fixtures(SMOKE, &cwd, &[(PM_FILE, body.as_str())]);
+    seed_smoke_highlights(&smoke_state_dir(&cwd), CODE_BLOCK_SEED);
 
     let png_a = runtime_dir.join("wolf_gnome_pm_a.png");
     let png_c = runtime_dir.join("wolf_gnome_pm_c.png");

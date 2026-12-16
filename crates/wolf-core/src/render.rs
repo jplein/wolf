@@ -499,8 +499,7 @@ pub struct WinInfo {
     pub hidden: bool,
 }
 
-/// The effective colors of one highlight group the `wolf_theme` notification reports
-/// (`WolfCursor`, `WolfTitlebar` or `NormalFloat`).
+/// The effective colors of one highlight group the `wolf_theme` notification reports.
 ///
 /// Both channels are `Option` because a colorscheme may leave either unset (or
 /// define no group at all / clear it); [`ThemeColors`] says what each group's unset
@@ -513,10 +512,64 @@ pub struct ThemeGroup {
     pub bg: Option<Rgb>,
 }
 
+/// The highlight groups a preview page's colours come from, each as Neovim resolves it, links
+/// followed; [`Snapshot::preview_colours`] resolves the fallbacks between them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreviewGroups {
+    /// `@markup.heading.N.markdown`, for levels 1 to 6 in order.
+    pub headings: [ThemeGroup; 6],
+    /// `@markup.link.label.markdown_inline`.
+    pub link_label: ThemeGroup,
+    /// `@markup.link.markdown_inline`.
+    pub link: ThemeGroup,
+    /// `@markup.raw.markdown_inline`.
+    pub inline_code: ThemeGroup,
+    /// `OrlandoCodeBlock`, the background the editor paints behind a fenced code block.
+    pub code_block: ThemeGroup,
+    /// `@markup.raw.block.markdown`.
+    pub raw_block: ThemeGroup,
+    /// `@markup.quote.markdown`.
+    pub quote: ThemeGroup,
+    /// `WinSeparator`.
+    pub separator: ThemeGroup,
+    /// `StatusLine`.
+    pub status_line: ThemeGroup,
+}
+
+/// A preview page's colours, each resolved down its fallback chain to `Normal`'s, as
+/// `specs/markdown-stylesheet.md#colours` gives them; see [`Snapshot::preview_colours`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewColours {
+    /// Body text.
+    pub text: Rgb,
+    /// The page background.
+    pub background: Rgb,
+    /// Heading text, for levels 1 to 6 in order.
+    pub headings: [Rgb; 6],
+    /// Link text.
+    pub link: Rgb,
+    /// Whether a link is always underlined, which it is when no link group sets a foreground.
+    pub link_underlined: bool,
+    /// Inline code text.
+    pub code_text: Rgb,
+    /// Inline code background.
+    pub code_background: Rgb,
+    /// A fenced code block's background.
+    pub block_background: Rgb,
+    /// Block quote text.
+    pub quote: Rgb,
+    /// Table cell borders and the horizontal rule.
+    pub rule: Rgb,
+    /// A table header's background.
+    pub header_background: Rgb,
+    /// Whether Neovim's `&background` is `dark`, which gives the page's `color-scheme`.
+    pub dark: bool,
+}
+
 /// The theme colors core learns outside the grid: the optional `WolfCursor` /
-/// `WolfTitlebar` highlight groups and the standard `NormalFloat` (see
-/// [`crate::redraw`]'s `wolf_theme` handling). All-`None` by default; a front-end
-/// falls back to its existing behavior for an unset Wolf group's channel, and to
+/// `WolfTitlebar` highlight groups, the standard `NormalFloat`, the preview's groups and
+/// `&background` (see [`crate::redraw`]'s `wolf_theme` handling). All-`None` by default; a
+/// front-end falls back to its existing behavior for an unset Wolf group's channel, and to
 /// `Normal`'s for an unset `NormalFloat` channel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThemeColors {
@@ -529,6 +582,11 @@ pub struct ThemeColors {
     /// `NormalFloat`, read through its links: the message toast's colours, as Neovim draws
     /// a message window, a float, in them; see [`Snapshot::toast_style`].
     pub normal_float: ThemeGroup,
+    /// The groups a preview page's colours come from; see [`Snapshot::preview_colours`].
+    pub preview: PreviewGroups,
+    /// `&background`: `Some(true)` for `dark`, `Some(false)` for `light`, and `None` until a
+    /// `wolf_theme` reports it.
+    pub dark: Option<bool>,
 }
 
 /// Where a preview pane's source Markdown lives, learned from the `wolf_windows`
@@ -873,7 +931,8 @@ pub struct Snapshot {
     /// Defaults to empty.
     pub win_buffers: HashMap<i64, WinBuffer>,
     /// The theme colors from the optional `WolfCursor` / `WolfTitlebar`
-    /// highlight groups and from `NormalFloat`. Updated out-of-band from the redraw
+    /// highlight groups, from `NormalFloat`, from the preview's groups and from
+    /// `&background`. Updated out-of-band from the redraw
     /// stream via the `wolf_theme` notification (`ColorScheme` and `OptionSet`
     /// autocmds plus an emit-once installed by `runtime/nvim/init.lua`; see
     /// [`crate::redraw`]); all-`None` by default and whenever a group is
@@ -1193,6 +1252,34 @@ impl Snapshot {
     pub fn toast_style(&self, attr_id: u64) -> ResolvedStyle {
         self.highlights
             .resolve_over(attr_id, self.theme.normal_float)
+    }
+
+    /// A preview page's colours, each resolved down its fallback chain to `Normal`'s, as
+    /// `specs/markdown-stylesheet.md#colours` gives them: `None` until Neovim has reported
+    /// `Normal`'s foreground and background and a `wolf_theme`.
+    #[must_use]
+    pub fn preview_colours(&self) -> Option<PreviewColours> {
+        let text = self.highlights.defaults.fg?;
+        let background = self.highlights.defaults.bg?;
+        let dark = self.theme.dark?;
+        let groups = &self.theme.preview;
+        let link = groups.link_label.fg.or(groups.link.fg);
+        let code_block = groups.code_block.bg.or(groups.raw_block.bg);
+        let block_background = code_block.unwrap_or(background);
+        Some(PreviewColours {
+            text,
+            background,
+            headings: groups.headings.map(|heading| heading.fg.unwrap_or(text)),
+            link: link.unwrap_or(text),
+            link_underlined: link.is_none(),
+            code_text: groups.inline_code.fg.unwrap_or(text),
+            code_background: groups.inline_code.bg.unwrap_or(block_background),
+            block_background,
+            quote: groups.quote.fg.unwrap_or(text),
+            rule: groups.separator.fg.unwrap_or(text),
+            header_background: groups.status_line.bg.unwrap_or(background),
+            dark,
+        })
     }
 
     /// Returns the grid id bound to window handle `win`, if any window maps to it.

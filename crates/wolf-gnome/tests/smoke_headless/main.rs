@@ -1503,7 +1503,9 @@ end
 /// launch also suppresses the template the app would otherwise write there.
 ///
 /// Called from [`smoke_state_dir_at`], the one place smoke state dirs are derived,
-/// and from the typed-`:cd` smoke, which builds its own.
+/// and from the typed-`:cd` smoke, which builds its own. A file it has already seeded is left
+/// as it is, so what [`seed_smoke_highlights`] appends survives every later derivation of the
+/// same state dir, [`cage_command`]'s included.
 fn seed_smoke_spell_override(state_dir: &Path) {
     let dir = state_dir.join("runtime_user");
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| {
@@ -1515,10 +1517,42 @@ fn seed_smoke_spell_override(state_dir: &Path) {
         )
     });
     let file = dir.join("init_user.lua");
+    let seeded =
+        std::fs::read_to_string(&file).is_ok_and(|text| text.starts_with(SMOKE_INIT_USER_LUA));
+    if seeded {
+        return;
+    }
     std::fs::write(&file, SMOKE_INIT_USER_LUA).unwrap_or_else(|e| {
         panic!(
             "failed to seed the smoke init_user.lua at {}: {e}. See \
              `seed_smoke_spell_override`.",
+            file.display()
+        )
+    });
+}
+
+/// Gives the Neovim of a smoke whose state dir is `state_dir` the highlight definitions `lua`
+/// sets, by appending it to the seeded `init_user.lua`.
+///
+/// `init_user.lua` runs at Neovim's startup, before core sets up theme tracking, so the first
+/// `wolf_theme` already carries the groups and a preview's colours follow them from its first
+/// page. A group set here keeps its colour across a `background` flip under the built-in
+/// colorscheme, measured on the pinned Neovim, so a seeded link such as `OrlandoCodeBlock`'s to
+/// `CursorLine` follows the flip.
+fn seed_smoke_highlights(state_dir: &Path, lua: &str) {
+    seed_smoke_spell_override(state_dir);
+    let file = state_dir.join("runtime_user").join("init_user.lua");
+    let mut text = std::fs::read_to_string(&file).unwrap_or_else(|e| {
+        panic!(
+            "failed to read the seeded smoke init_user.lua at {}: {e}",
+            file.display()
+        )
+    });
+    text.push_str(lua);
+    text.push('\n');
+    std::fs::write(&file, text).unwrap_or_else(|e| {
+        panic!(
+            "failed to append highlights to the smoke init_user.lua at {}: {e}",
             file.display()
         )
     });

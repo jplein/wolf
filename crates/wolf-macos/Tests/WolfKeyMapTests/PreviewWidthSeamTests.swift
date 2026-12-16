@@ -12,8 +12,8 @@ import XCTest
 /// the root element of a `border-box` page: a used width of the viewport's, capped by any
 /// `max-width`, centred by two `auto` side margins and then inset by the padding. Every expected
 /// rect is the editor's own, from `EditorInset` and `PaneGeometry`, so the tests hold the page's
-/// content on the grid rect an editor pane of that size paints. The same style carries `Normal`'s
-/// background, which `styleUpdate` sends again when a colorscheme changes it.
+/// content on the grid rect an editor pane of that size paints. The same style carries the page's
+/// colours, which `styleUpdate` sends again when a colorscheme changes them.
 final class PreviewWidthSeamTests: XCTestCase {
   /// The tolerance for comparing lengths, which the style carries as printed decimals.
   private let eps = 1e-6
@@ -29,13 +29,14 @@ final class PreviewWidthSeamTests: XCTestCase {
   private let strip = 30.0
   /// The divider band.
   private let band = 4.0
-  /// The custom property the preview theme's body reads its background from, re-typed rather
-  /// than taken from the seam under test.
-  private let normalProperty = "--wolf-normal-bg"
-  /// A packed `Normal` background whose every channel takes a leading zero in hex.
-  private let paddedNormal: UInt32 = 0x0a_0b0c
-  /// `paddedNormal` as the style writes it.
-  private let paddedNormalHex = "#0a0b0c"
+  /// The prefix of every custom property the preview theme reads its colours from, re-typed
+  /// rather than taken from the seam under test.
+  private let colourPropertyPrefix = "--wolf-"
+  /// The page's colours as wolf-core's `preview_colour_properties` writes them, re-typed: some of
+  /// its declarations, which the seam carries without reading them.
+  private let colours =
+    "--wolf-normal-fg:#e0e2ea;--wolf-normal-bg:#14161b;--wolf-link:#4a7001;"
+    + "--wolf-link-decoration:none;--wolf-color-scheme:dark"
 
   // MARK: - Helpers
 
@@ -174,7 +175,7 @@ final class PreviewWidthSeamTests: XCTestCase {
         pane: c.pane, area: c.area, statusbarHeight: strip, dividerBand: band)
       let style = PreviewWidthSeam.rootStyle(
         maxCols: maxCols, cellWidth: cellW, padding: padding, placement: placement,
-        background: nil)
+        colours: "")
       assertRect(
         contentBox(style, in: placement.frame), editorGrid(pane: c.pane, maxCols: maxCols),
         "\(c.name), style \(style.debugDescription) in the frame \(placement.frame): a wider"
@@ -193,7 +194,7 @@ final class PreviewWidthSeamTests: XCTestCase {
         pane: c.pane, area: c.area, statusbarHeight: strip, dividerBand: band)
       let style = PreviewWidthSeam.rootStyle(
         maxCols: nil, cellWidth: cellW, padding: padding, placement: placement,
-        background: nil)
+        colours: "")
       let decls = declarations(style)
       XCTAssertNil(
         decls["max-width"],
@@ -213,7 +214,7 @@ final class PreviewWidthSeamTests: XCTestCase {
       pane: pane, area: pane, statusbarHeight: strip, dividerBand: band)
     let style = PreviewWidthSeam.rootStyle(
       maxCols: maxCols, cellWidth: 0, padding: padding, placement: placement,
-      background: nil)
+      colours: "")
     XCTAssertNil(
       declarations(style)["max-width"],
       "a zero cell width must cap nothing, as PaneGeometry caps nothing then; a max-width of the"
@@ -285,7 +286,7 @@ final class PreviewWidthSeamTests: XCTestCase {
       pane: pane, area: pane, statusbarHeight: strip, dividerBand: band)
     let real = PreviewWidthSeam.rootStyle(
       maxCols: maxCols, cellWidth: cellW, padding: padding, placement: placement,
-      background: nil)
+      colours: "")
     for style in [real, "a\"b\\c</script>\n"] {
       let js = PreviewWidthSeam.applyRootStyleJS(style)
       XCTAssertFalse(
@@ -298,78 +299,87 @@ final class PreviewWidthSeamTests: XCTestCase {
     }
   }
 
-  // MARK: - M12 to M14: the background
+  // MARK: - M12 to M14: the colours
 
   /// M12, for a capped and a full-width source.
-  func testRootStyleCarriesNormalsBackground() {
+  func testRootStyleCarriesThePagesColours() {
     let pane = Rect(x: 0, y: 0, w: 1200, h: 800)
     let placement = PreviewWidthSeam.placement(
       pane: pane, area: pane, statusbarHeight: strip, dividerBand: band)
     for cap in [maxCols, nil] {
       let style = PreviewWidthSeam.rootStyle(
-        maxCols: cap, cellWidth: cellW, padding: padding, placement: placement,
-        background: paddedNormal)
-      var with = declarations(style)
+        maxCols: cap, cellWidth: cellW, padding: padding, placement: placement, colours: colours)
+      let tail = ";" + colours
+      XCTAssertTrue(
+        style.hasSuffix(tail),
+        "cap \(String(describing: cap)): \(style.debugDescription) must end with `;` and the"
+          + " page's colours, \(colours.debugDescription), which the theme reads. Without them"
+          + " the page keeps the theme's palette beside the editor's colours")
+      guard style.hasSuffix(tail) else { continue }
       XCTAssertEqual(
-        with.removeValue(forKey: normalProperty), paddedNormalHex,
-        "cap \(String(describing: cap)): \(style.debugDescription) must carry Normal's"
-          + " background as \(normalProperty):\(paddedNormalHex), lowercase with every leading"
-          + " zero, which the theme's body reads. nil means the page keeps the theme's own colour"
-          + " beside the editor's; a shorter value means a channel lost its leading zero")
-      XCTAssertEqual(
-        with,
+        declarations(String(style.dropLast(tail.count))),
         declarations(
           PreviewWidthSeam.rootStyle(
             maxCols: cap, cellWidth: cellW, padding: padding, placement: placement,
-            background: nil)),
-        "cap \(String(describing: cap)): \(style.debugDescription): the background must move no"
-          + " other declaration, or a colorscheme change shifts the page's content")
+            colours: "")),
+        "cap \(String(describing: cap)): \(style.debugDescription): the colours must move no"
+          + " layout declaration, or a colorscheme change shifts the page's content; the first"
+          + " is the style's declarations ahead of the colours, the second the style without"
+          + " colours")
     }
   }
 
-  /// M13: before Neovim reports a `Normal` background.
-  func testRootStyleWithoutNormalCarriesNoBackground() {
+  /// M13: before Neovim reports the page's colours.
+  func testRootStyleWithoutColoursCarriesNoColourProperty() {
     let pane = Rect(x: 0, y: 0, w: 1200, h: 800)
     let placement = PreviewWidthSeam.placement(
       pane: pane, area: pane, statusbarHeight: strip, dividerBand: band)
     for cap in [maxCols, nil] {
       let style = PreviewWidthSeam.rootStyle(
-        maxCols: cap, cellWidth: cellW, padding: padding, placement: placement, background: nil)
-      XCTAssertNil(
-        declarations(style)[normalProperty],
-        "cap \(String(describing: cap)): with no Normal background \(style.debugDescription)"
-          + " must carry no \(normalProperty), or it paints a colour Neovim never reported over"
-          + " the theme's")
+        maxCols: cap, cellWidth: cellW, padding: padding, placement: placement, colours: "")
+      XCTAssertFalse(
+        style.hasSuffix(";"),
+        "cap \(String(describing: cap)): with no colours \(style.debugDescription) must end"
+          + " with no `;`, which starts an empty declaration")
+      let carried = declarations(style).keys.filter { $0.hasPrefix(colourPropertyPrefix) }
+      XCTAssertTrue(
+        carried.isEmpty,
+        "cap \(String(describing: cap)): with no colours \(style.debugDescription) must carry"
+          + " no \(colourPropertyPrefix) property, or it paints a colour Neovim never reported"
+          + " over the theme's; it carries \(carried.sorted())")
     }
   }
 
   /// M14: the update a colorscheme change produces, and none for a wake that changes nothing.
-  func testAColorschemeChangeSendsTheNewBackgroundOnce() {
+  func testAColorschemeChangeSendsTheNewStyleOnce() {
     let pane = Rect(x: 0, y: 0, w: 1200, h: 800)
     let placement = PreviewWidthSeam.placement(
       pane: pane, area: pane, statusbarHeight: strip, dividerBand: band)
-    let style = { (background: UInt32) in
+    let style = { (colours: String) in
       PreviewWidthSeam.rootStyle(
         maxCols: self.maxCols, cellWidth: self.cellW, padding: self.padding,
-        placement: placement, background: background)
+        placement: placement, colours: colours)
     }
-    let dark = style(0x14_161b)
-    let light = style(0xf6_f6f6)
-    guard let script = PreviewWidthSeam.styleUpdate(applied: dark, wanted: light) else {
+    let before = style(colours)
+    let after = style(
+      colours.replacingOccurrences(
+        of: "--wolf-normal-bg:#14161b", with: "--wolf-normal-bg:#f6f6f6"))
+    XCTAssertNotEqual(before, after, "premise: the two colour sets differ in the background")
+    guard let script = PreviewWidthSeam.styleUpdate(applied: before, wanted: after) else {
       XCTFail(
-        "a change of Normal's background from \(dark.debugDescription) to"
-          + " \(light.debugDescription) must send the new style, or an open preview keeps the old"
-          + " background until its next full load")
+        "a change of the page's background from \(before.debugDescription) to"
+          + " \(after.debugDescription) must send the new style, or an open preview keeps the"
+          + " old colours until its next full load")
       return
     }
     XCTAssertEqual(
-      rootStyleArgument(script), light,
+      rootStyleArgument(script), after,
       "the update \(script.debugDescription) must set the root's style to exactly the new one")
     XCTAssertNil(
-      PreviewWidthSeam.styleUpdate(applied: light, wanted: light),
-      "a wake that moves neither the cap nor the background must send nothing")
+      PreviewWidthSeam.styleUpdate(applied: after, wanted: after),
+      "a wake that moves neither the cap nor a colour must send nothing")
     XCTAssertNotNil(
-      PreviewWidthSeam.styleUpdate(applied: nil, wanted: light),
+      PreviewWidthSeam.styleUpdate(applied: nil, wanted: after),
       "a view that has been sent no style must be sent the first one")
   }
 

@@ -156,7 +156,7 @@ The remaining facets arrive out-of-band from [`wolf_*` notifications](init-lua-c
 - `markdown_ticks: HashMap<i64, u64>` — a `changedtick` per source buffer number.
 - `preview_bodies: HashMap<i64, PreviewBody>` — the body core last rendered per previewed source buffer number. Core's own renderer writes it, not a notification, and each publish advances `generation` and fires the wake like a facet.
 - `tab_cwd: Option<PathBuf>`, `open_files: Option<TabFiles>` — the tab's working directory and its open files, each `None` until Neovim first reports it.
-- `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors and `NormalFloat`'s (see "Theming"); every channel is `Option`.
+- `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors, `NormalFloat`'s, the groups a preview page's colours fall back through, and Neovim's `background` (see "Theming"); every channel is `Option`.
 
 Each of these facets is replaced wholesale on its notification, `markdown_ticks` alone upserting, so a closed window vanishes rather than going stale.
 
@@ -283,11 +283,11 @@ The message toast takes `NormalFloat`'s colors, as Neovim draws a message window
 
 The title text takes no colour from the colorscheme. It is drawn in the toolkit's title colours, focused or not, for the app's resolved appearance ("OS appearance to Neovim" below), not the OS's.
 
-**OS appearance to Neovim.** The user-level `appearance` config key (`auto`, `dark`, `light`; default `auto`) is read in core's GUI-free config module. Both front-ends resolve it at launch and push the result as `:set background=dark|light`, which re-sources the colorscheme, so the existing theme notification repaints the grid and the chrome with no new surface. In `auto` a front-end also observes live OS appearance changes and re-pushes; `dark` and `light` force the value and also set the app's own chrome so it matches. The config value is read at startup, so only `auto`'s response is live.
+**OS appearance to Neovim.** The user-level `appearance` config key (`auto`, `dark`, `light`; default `auto`) is read in core's GUI-free config module. Both front-ends resolve it at launch and push the result as `:set background=dark|light`, which re-sources the colorscheme, so the existing theme notification repaints the grid, the chrome and an open preview with no new surface. In `auto` a front-end also observes live OS appearance changes and re-pushes; `dark` and `light` force the value and also set the app's own chrome so it matches. The config value is read at startup, so only `auto`'s response is live.
 
-A preview page's background is `Normal`'s, the one the grid fills with. Each front-end puts it on the page's root element as the `--wolf-normal-bg` custom property, in the root style it already sends for the [content width](#output-preview-core--front-end), and gives its web view the same background before and around the page. The theme's body reads that property, and its own palette's background only before Neovim reports `Normal`'s, so a live `:colorscheme` or `:set background` restyles an open page without reloading it.
+A preview page takes every colour from the live colorscheme, its background the `Normal` the grid fills with, so it matches the editor beside it. Core resolves each colour from the groups `wolf_theme` reports and `Normal`'s, in one place, and one wolf-core function writes them as custom properties ([Colours](markdown-stylesheet.md#colours)): wolf-gnome calls it, and wolf-macos reaches it through wolf-ffi.
 
-Every other colour of a preview document follows the same resolved appearance through the theme's `prefers-color-scheme` block, and not the live Neovim colorscheme.
+Each front-end puts those properties on the page's root element in the root style it already sends for the [content width](#output-preview-core--front-end), and gives its web view `Normal`'s background before and around the page. A live `:colorscheme` or `:set background` therefore restyles an open page without reloading it. The theme's own palettes, which follow the resolved appearance through `prefers-color-scheme`, show only before Neovim's first report.
 
 ## Build
 

@@ -1,11 +1,11 @@
 // Pure placement of a preview's web view in its pane, and the root style that caps its page and
-// carries its background.
+// carries its colours.
 
 import Foundation
 
 /// Where a Markdown preview's web view sits in its pane, and the inline style on the page's
-/// root element `<html>` that caps and centres the content inside it and carries `Normal`'s
-/// background as `--wolf-normal-bg`, which the page's theme reads before its own palette's.
+/// root element `<html>` that caps and centres the content inside it and carries the page's
+/// colours as custom properties, which the page's theme reads before its own palette's.
 ///
 /// The web view spans its pane below the statusbar strip, so the page's scrollbar sits at the
 /// pane's edge and the margins scroll as the page. The column cap is the page's: a `max-width`
@@ -56,11 +56,11 @@ public enum PreviewWidthSeam {
   /// `PaneGeometry` caps, it adds a `max-width` of the capped columns plus the side padding,
   /// centred by auto side margins; `nil` is a full-width source.
   ///
-  /// With a `background`, `Normal`'s packed `0x00RRGGBB` as the grid fills with it, it ends with
-  /// that colour as `--wolf-normal-bg`, written `#rrggbb` in lowercase; with `nil` the page keeps
-  /// its theme's.
+  /// It ends with `colours`, the page's colours as the declarations core's
+  /// `preview_colour_properties` writes them; with `""`, before Neovim reports them, the page
+  /// keeps its theme's.
   public static func rootStyle(
-    maxCols: Int?, cellWidth: Double, padding: Double, placement: Placement, background: UInt32?
+    maxCols: Int?, cellWidth: Double, padding: Double, placement: Placement, colours: String
   ) -> String {
     let side = max(0, padding - placement.sideInset)
     let bottom = max(0, padding - placement.bottomInset)
@@ -76,15 +76,15 @@ public enum PreviewWidthSeam {
       declarations.append("margin-left:auto")
       declarations.append("margin-right:auto")
     }
-    if let background {
-      declarations.append(String(format: "--wolf-normal-bg:#%06x", background & 0xFF_FFFF))
+    if !colours.isEmpty {
+      declarations.append(colours)
     }
     return declarations.joined(separator: ";")
   }
 
   /// The script that brings a page whose root carries `applied`, `nil` when none has been sent,
-  /// to `wanted`, or `nil` when the two are equal, so a wake that moves neither the cap nor
-  /// `Normal`'s background sends nothing.
+  /// to `wanted`, or `nil` when the two are equal, so a wake that moves neither the cap nor the
+  /// page's colours sends nothing.
   public static func styleUpdate(applied: String?, wanted: String) -> String? {
     applied == wanted ? nil : applyRootStyleJS(wanted)
   }

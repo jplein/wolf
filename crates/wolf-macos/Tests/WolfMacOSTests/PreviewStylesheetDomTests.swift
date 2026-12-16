@@ -16,9 +16,10 @@ import XCTest
 /// A loaded page also shows that WebKit asked about the container's `loadHTMLString` as `.other`
 /// at its base URL, since `PreviewNavigationDelegate` cancels every other navigation.
 ///
-/// D7 and D8 read the body's background in the same reading: `Normal`'s, which the container's
-/// root style carries, and the theme's own for the page's colour scheme once the root carries
-/// none.
+/// The check judges each coloured element against the custom property the container's root
+/// style carries for it, or against the theme's palette for the page's colour scheme when the
+/// root carries none. D7 to D9 set up each case on the `colours` fixture, which holds every
+/// coloured element.
 ///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
@@ -28,8 +29,9 @@ import XCTest
 /// | D4 | `testTheInlineCodeFixtureHoldsInThePreview` | `inline-code` |
 /// | D5 | `testTheBordersFixtureHoldsInThePreview` | `borders` |
 /// | D6 | `testTheFacesFixtureHoldsInThePreview` | `faces` |
-/// | D7 | `testThePageTakesNormalsBackground` | `headings` |
-/// | D8 | `testThePageKeepsTheThemeBackgroundWithoutNormal` | `headings` |
+/// | D7 | `testThePageTakesNeovimsColours` | `colours` |
+/// | D8 | `testThePageKeepsThePaletteWithoutNeovimsColours` | `colours` |
+/// | D9 | `testALinkWithoutAColourIsUnderlined` | `colours` |
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
@@ -65,52 +67,129 @@ final class PreviewStylesheetDomTests: XCTestCase {
     assertFixtureHolds("faces")
   }
 
-  /// The body takes the `Normal` background the container's root style carries.
-  func testThePageTakesNormalsBackground() {
-    guard let fixture = loadedFixture("headings") else { return }
+  /// D7's colours: each group a chain reads first, with `Normal`, the attributes the test sets on
+  /// it, and the root-style declarations they give. Every colour is distinct from every other
+  /// and from both palettes', so an element that ignores its property shows another colour.
+  private static let neovimColours: [(group: String, attributes: String, declarations: [String])] =
+    [
+      (
+        "Normal", "fg = 0xe1e3eb, bg = 0x15171c",
+        ["--wolf-normal-fg:#e1e3eb", "--wolf-normal-bg:#15171c"]
+      ),
+      ("@markup.heading.1.markdown", "fg = 0xf10101", ["--wolf-h1:#f10101"]),
+      ("@markup.heading.2.markdown", "fg = 0xf20202", ["--wolf-h2:#f20202"]),
+      ("@markup.heading.3.markdown", "fg = 0xf30303", ["--wolf-h3:#f30303"]),
+      ("@markup.heading.4.markdown", "fg = 0xf40404", ["--wolf-h4:#f40404"]),
+      ("@markup.heading.5.markdown", "fg = 0xf50505", ["--wolf-h5:#f50505"]),
+      ("@markup.heading.6.markdown", "fg = 0xf60606", ["--wolf-h6:#f60606"]),
+      (
+        "@markup.link.label.markdown_inline", "fg = 0x4a7001",
+        ["--wolf-link:#4a7001", "--wolf-link-decoration:none"]
+      ),
+      (
+        "@markup.raw.markdown_inline", "fg = 0x6dce01, bg = 0x2d2e01",
+        ["--wolf-code-fg:#6dce01", "--wolf-code-bg:#2d2e01"]
+      ),
+      ("OrlandoCodeBlock", "bg = 0x252501", ["--wolf-pre-bg:#252501"]),
+      ("@markup.quote.markdown", "fg = 0xffde01", ["--wolf-quote:#ffde01"]),
+      ("WinSeparator", "fg = 0x7f7f8c", ["--wolf-rule:#7f7f8c"]),
+      ("StatusLine", "bg = 0xc2bfa5", ["--wolf-th-bg:#c2bfa5"]),
+    ]
+
+  /// With a colour set on `Normal` and on each chain's first group, the container's root style
+  /// carries each under its property, and every coloured element of the page takes it.
+  func testThePageTakesNeovimsColours() {
+    guard let fixture = loadedFixture("colours") else { return }
     defer { fixture.shutdown() }
-    let normal = fixture.handle.default_bg()
-    guard normal.set else {
-      XCTFail("premise: Neovim reported no Normal background, so the page has none to take")
+    let script = (fixture.probePath as NSString).deletingLastPathComponent + "/colours.lua"
+    let lua = Self.neovimColours.map {
+      "vim.api.nvim_set_hl(0, \"\($0.group)\", { \($0.attributes) })"
+    }
+    do {
+      try lua.joined(separator: "\n").write(toFile: script, atomically: true, encoding: .utf8)
+    } catch {
+      XCTFail("premise: could not write \(script): \(error)")
       return
     }
-    guard let reading = measure(fixture) else { return }
-    let want = Self.computed(normal.rgb)
-    XCTAssertEqual(
-      Self.bodyBackground(reading), want,
-      "the body's background must be Normal's, \(want), which the container's root style carries"
-        + " as --wolf-normal-bg. The theme's own colour means the style carries no background or"
-        + " the theme's body does not read it")
+    fixture.base.typeEx("luafile \(script)")
+    fixture.base.typeEx("doautocmd ColorScheme")
+    let wanted = Self.neovimColours.flatMap(\.declarations)
+    var style = ""
+    let carried = fixture.base.wake(until: {
+      style = fixture.container.previewRootStyle(forWin: fixture.previewWin) ?? ""
+      return Self.missing(wanted, from: style).isEmpty
+    })
+    XCTAssertTrue(
+      carried,
+      "the preview's root style must carry each colour set in Neovim under its property, as"
+        + " wolf-core writes them; it lacks \(Self.missing(wanted, from: style)) in"
+        + " \(style.debugDescription). All of them missing means the container sends no colours")
+    guard carried, let measured = measure(fixture) else { return }
+    let root = (measured.reading["root"] as? [String: Any])?["style"] as? String ?? ""
+    XCTAssertTrue(
+      Self.missing(wanted, from: root).isEmpty,
+      "premise: the measured page's root must carry the colours the container sent, or the check"
+        + " judges it against others; it lacks \(Self.missing(wanted, from: root)) in"
+        + " \(root.debugDescription)")
+    assertNoLine("colours", measured.metrics)
   }
 
-  /// With the property gone from the root, the body takes the theme's own background for the
-  /// page's colour scheme.
-  func testThePageKeepsTheThemeBackgroundWithoutNormal() {
-    guard let fixture = loadedFixture("headings") else { return }
+  /// With every colour property taken off the page's root, as before Neovim reports any, every
+  /// coloured element takes the theme's palette for the page's colour scheme.
+  func testThePageKeepsThePaletteWithoutNeovimsColours() {
+    guard let fixture = loadedFixture("colours") else { return }
     defer { fixture.shutdown() }
     guard
+      fixture.base.wake(until: {
+        (fixture.container.previewRootStyle(forWin: fixture.previewWin) ?? "")
+          .contains("--wolf-")
+      })
+    else {
+      XCTFail(
+        "premise: the preview's root style never carried a colour property to take off, so this"
+          + " reading would be the page the container loaded")
+      return
+    }
+    guard
       let removed = fixture.evaluateInPage(
-        "return document.documentElement.style.removeProperty('--wolf-normal-bg');")
+        """
+        const root = document.documentElement;
+        const declarations = (root.getAttribute('style') ?? '').split(';');
+        const kept = declarations.filter((d) => !d.trim().startsWith('--wolf-'));
+        root.setAttribute('style', kept.join(';'));
+        return String(declarations.length - kept.length);
+        """)
     else { return }
-    guard !removed.isEmpty else {
+    guard (Int(removed) ?? 0) > 0 else {
       XCTFail(
-        "premise: the page's root carried no --wolf-normal-bg to remove, so this reading would be"
-          + " the page the container loaded")
+        "premise: the page's root carried no --wolf- declaration to take off (\(removed)), so"
+          + " this reading would be the page the container loaded")
       return
     }
-    guard let reading = measure(fixture) else { return }
-    let scheme = reading["scheme"] as? String
-    let themes = ["dark": "rgb(27, 27, 27)", "light": "rgb(244, 244, 244)"]
-    guard let want = scheme.flatMap({ themes[$0] }) else {
+    guard let measured = measure(fixture) else { return }
+    assertNoLine("colours", measured.metrics)
+  }
+
+  /// Under a colorscheme whose link groups set no foreground, a link takes `Normal`'s and is
+  /// underlined.
+  func testALinkWithoutAColourIsUnderlined() {
+    guard let fixture = loadedFixture("colours") else { return }
+    defer { fixture.shutdown() }
+    let underline = "--wolf-link-decoration:underline"
+    var style = ""
+    guard
+      fixture.base.wake(until: {
+        style = fixture.container.previewRootStyle(forWin: fixture.previewWin) ?? ""
+        return style.split(separator: ";").contains { $0 == underline }
+      })
+    else {
       XCTFail(
-        "premise: the reading names the colour scheme \(scheme ?? "nil"), neither dark nor light,"
-          + " so MEASURE_SCRIPT reports no scheme to choose the theme's colour by")
+        "premise: under the test Neovim's colorscheme no link group sets a foreground, so the"
+          + " root style must carry \(underline); it reads \(style.debugDescription)")
       return
     }
-    XCTAssertEqual(
-      Self.bodyBackground(reading), want,
-      "with no Normal background on the root the body must take the theme's own \(want) for its"
-        + " \(scheme ?? "") scheme. rgba(0, 0, 0, 0) means the theme's background has no fallback")
+    guard let measured = measure(fixture) else { return }
+    assertNoLine("colours", measured.metrics)
   }
 
   // MARK: - Helpers
@@ -137,11 +216,11 @@ final class PreviewStylesheetDomTests: XCTestCase {
     return fixture
   }
 
-  /// `MEASURE_SCRIPT`'s reading of `fixture`'s loaded page, decoded; `nil`, with the test failed,
-  /// when the script does not answer JSON.
+  /// `MEASURE_SCRIPT`'s reading of `fixture`'s loaded page, as the script answered it and
+  /// decoded; `nil`, with the test failed, when the script does not answer JSON.
   private func measure(
     _ fixture: PreviewViewFixture, file: StaticString = #filePath, line: UInt = #line
-  ) -> [String: Any]? {
+  ) -> (metrics: String, reading: [String: Any])? {
     guard
       let metrics = fixture.evaluateInPage(
         wolf_ffi_dom_measure_script().toString(), file: file, line: line)
@@ -154,17 +233,25 @@ final class PreviewStylesheetDomTests: XCTestCase {
         "premise: the reading is no JSON object: \(metrics.prefix(500))", file: file, line: line)
       return nil
     }
-    return reading
+    return (metrics, reading)
   }
 
-  /// The body's computed background in `reading`.
-  private static func bodyBackground(_ reading: [String: Any]) -> String? {
-    (reading["body"] as? [String: Any])?["background"] as? String
+  /// Asserts that `wolf_ffi_dom_check` answers no line for the fixture `name` and `metrics`.
+  private func assertNoLine(
+    _ name: String, _ metrics: String, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let lines = wolf_ffi_dom_check(name, metrics).map { $0.as_str().toString() }
+    XCTAssertTrue(
+      lines.isEmpty,
+      "WebKit's page of \(name).markdown breaks the stylesheet's rules. Each line is a rule's"
+        + " anchor, the element or block and what it read against what the rule wants, or why the"
+        + " check judged nothing:\n\(lines.joined(separator: "\n"))", file: file, line: line)
   }
 
-  /// The packed `0x00RRGGBB` `rgb` as WebKit computes an opaque colour: `rgb(r, g, b)`.
-  private static func computed(_ rgb: UInt32) -> String {
-    "rgb(\((rgb >> 16) & 0xFF), \((rgb >> 8) & 0xFF), \(rgb & 0xFF))"
+  /// The declarations of `wanted` that `style`, `;`-separated, does not hold.
+  private static func missing(_ wanted: [String], from style: String) -> [String] {
+    let declared = Set(style.split(separator: ";").map(String.init))
+    return wanted.filter { !declared.contains($0) }
   }
 
   /// Previews the stylesheet fixture `name` alone in a pane, measures its loaded page and

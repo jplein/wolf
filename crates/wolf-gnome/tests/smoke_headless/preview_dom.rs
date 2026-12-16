@@ -1,8 +1,8 @@
 //! The preview stylesheet's DOM tests: each loads one fixture of wolf-core's
 //! `tests/testdata/stylesheet/` into a preview web view built by the app's own constructor,
 //! reads the laid-out page with `MEASURE_SCRIPT`, and asserts that `check` finds no violation of
-//! specs/markdown-stylesheet.md in it, and that the body's background is the `Normal` background
-//! the root style carries, or the theme's own when it carries none.
+//! specs/markdown-stylesheet.md in it, its colours included: each coloured element in the colour
+//! the root style carries for it, or in the theme's palette when the root carries none.
 //!
 //! No app runs. Each test runs this binary again inside its cage, on the `#[ignore]`d payload
 //! [`measure_page_payload`], which builds the view, loads the fixture's page as `preview_page`
@@ -21,7 +21,7 @@ use webkit6::prelude::WebViewExt;
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
 use wolf_core::markdown::{preview_page, render_body, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
-use wolf_core::Rgb;
+use wolf_core::{PreviewColours, Rgb};
 use wolf_gnome::editor_inset::{ColumnCap, EDITOR_PADDING_PX};
 use wolf_gnome::preview_width::root_style;
 
@@ -56,21 +56,34 @@ const DOM_DEADLINE: Duration = Duration::from_secs(60);
 /// reaches [`DOM_DEADLINE`].
 const DOM_TICK: Duration = Duration::from_millis(100);
 
-/// The body's computed background in the theme's dark palette with no `Normal` background on the
-/// root, `#1b1b1b` as WebKitGTK writes it: re-typed from `themes/default.css`, never read from it,
-/// so the assertion is no comparison of the stylesheet with itself.
-const THEME_DARK_BACKGROUND: &str = "rgb(27, 27, 27)";
-
-/// The same in the light palette, `#f4f4f4`. See [`THEME_DARK_BACKGROUND`].
-const THEME_LIGHT_BACKGROUND: &str = "rgb(244, 244, 244)";
-
-/// The `Normal` background [`stylesheet_page_takes_normals_background_under_cage`] puts on the
-/// root: Lighthouse's light one, which is neither palette's own.
-const NORMAL_BACKGROUND: Rgb = Rgb {
-    r: 0xf6,
-    g: 0xf6,
-    b: 0xf6,
+/// The page's colours DG1 puts on the root, each distinct from every other and from both
+/// palettes' colours, so an element that ignores its property shows another colour.
+const FULL: PreviewColours = PreviewColours {
+    text: rgb(0xe0, 0xe2, 0xea),
+    background: rgb(0x14, 0x16, 0x1b),
+    headings: [
+        rgb(0xf1, 0x01, 0x01),
+        rgb(0xf2, 0x02, 0x02),
+        rgb(0xf3, 0x03, 0x03),
+        rgb(0xf4, 0x04, 0x04),
+        rgb(0xf5, 0x05, 0x05),
+        rgb(0xf6, 0x06, 0x06),
+    ],
+    link: rgb(0x4a, 0x70, 0x01),
+    link_underlined: false,
+    code_text: rgb(0x6d, 0xce, 0x01),
+    code_background: rgb(0x2d, 0x2e, 0x01),
+    block_background: rgb(0x25, 0x25, 0x01),
+    quote: rgb(0xff, 0xde, 0x01),
+    rule: rgb(0x7f, 0x7f, 0x8c),
+    header_background: rgb(0xc2, 0xbf, 0xa5),
+    dark: true,
 };
+
+/// An [`Rgb`] of three channels.
+const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
+    Rgb { r, g, b }
+}
 
 /// The payload each DOM test runs inside its cage: loads the page `WOLF_DOM_PAGE` names under
 /// the base URI `WOLF_DOM_BASE` into a view from `wolf_gnome::pane_view::new_preview_view`, in a
@@ -173,14 +186,13 @@ fn measure_page_payload() {
 }
 
 /// Loads `fixture`'s page in its own cage through [`measure_page_payload`] and asserts that
-/// `check` finds no violation in the metrics the payload wrote, and that the body's background is
-/// `normal`, or the theme's own for the page's colour scheme when `normal` is `None`.
+/// `check` finds no violation in the metrics the payload wrote, which judges each element's
+/// colour against `colours` on the root, or against the theme's palette when it is `None`.
 ///
 /// The page is the app's: `preview_page` around `render_body` of the whole fixture, the root
-/// style an uncapped pane gives with `normal` as its background, and the base URI of the
-/// fixture's own path, so the content security policy, the inlined faces and the stylesheet are
-/// those a preview loads.
-fn assert_fixture_holds(test: &str, fixture: &str, normal: Option<Rgb>) {
+/// style an uncapped pane gives with `colours`, and the base URI of the fixture's own path, so
+/// the content security policy, the inlined faces and the stylesheet are those a preview loads.
+fn assert_fixture_holds(test: &str, fixture: &str, colours: Option<&PreviewColours>) {
     let runtime_dir = require_smoke_env();
     let source_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../wolf-core/tests/testdata/stylesheet")
@@ -207,7 +219,7 @@ fn assert_fixture_holds(test: &str, fixture: &str, normal: Option<Rgb>) {
     let page = preview_page(
         PreviewTheme::Default,
         &render_body(parsed.source(), &[]),
-        &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, normal),
+        &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, colours),
     );
 
     let page_path = runtime_dir.join(DOM_PAGE_NAME);
@@ -274,29 +286,6 @@ fn assert_fixture_holds(test: &str, fixture: &str, normal: Option<Rgb>) {
          line a rule's anchor, the block and what it read against what the rule wants:\n{}",
         listed.join("\n")
     );
-
-    let background = readings["body"]["background"].as_str().unwrap_or_default();
-    let scheme = readings["scheme"].as_str().unwrap_or_default();
-    let want = match (normal, scheme) {
-        (Some(Rgb { r, g, b }), _) => format!("rgb({r}, {g}, {b})"),
-        (None, "dark") => THEME_DARK_BACKGROUND.to_owned(),
-        (None, "light") => THEME_LIGHT_BACKGROUND.to_owned(),
-        (None, other) => panic!(
-            "{test}: the metrics give the colour scheme {other:?}, neither dark nor light, so the \
-             theme's own background cannot be chosen: MEASURE_SCRIPT reports no `scheme`"
-        ),
-    };
-    let source = if normal.is_some() {
-        "the root style's Normal background, which the theme's body reads as --wolf-normal-bg"
-    } else {
-        "the theme's own for the page's scheme, as the root carries no Normal background"
-    };
-    assert_eq!(
-        background, want,
-        "{test}: the body's background reads {background:?} where it must be {want:?}, {source}. \
-         The theme's own colour beside a Normal background means the body does not read the \
-         property; `rgba(0, 0, 0, 0)` means its background resolved to nothing."
-    );
 }
 
 /// Every heading level after a paragraph and after another heading, one line below the block
@@ -357,13 +346,36 @@ fn stylesheet_faces_hold_in_the_dom_under_cage() {
     assert_fixture_holds("stylesheet_faces_hold_in_the_dom_under_cage", "faces", None);
 }
 
-/// A page whose root carries a `Normal` background paints its body in it, whichever palette the
-/// page renders in.
+/// DG1. A page whose root carries a colour for every element paints each element in its own.
 #[test]
-fn stylesheet_page_takes_normals_background_under_cage() {
+fn stylesheet_colours_hold_in_the_dom_under_cage() {
     assert_fixture_holds(
-        "stylesheet_page_takes_normals_background_under_cage",
-        "headings",
-        Some(NORMAL_BACKGROUND),
+        "stylesheet_colours_hold_in_the_dom_under_cage",
+        "colours",
+        Some(&FULL),
+    );
+}
+
+/// DG2. A link in no colour of its own, `Normal`'s, is underlined.
+#[test]
+fn stylesheet_link_without_a_colour_is_underlined_under_cage() {
+    let underlined = PreviewColours {
+        link_underlined: true,
+        ..FULL
+    };
+    assert_fixture_holds(
+        "stylesheet_link_without_a_colour_is_underlined_under_cage",
+        "colours",
+        Some(&underlined),
+    );
+}
+
+/// DG3. A page whose root carries no colour, before Neovim reports any, keeps the palette's.
+#[test]
+fn stylesheet_colours_keep_the_palette_without_neovims_under_cage() {
+    assert_fixture_holds(
+        "stylesheet_colours_keep_the_palette_without_neovims_under_cage",
+        "colours",
+        None,
     );
 }

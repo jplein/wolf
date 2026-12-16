@@ -12,8 +12,13 @@
 //! | H3 | [`an_empty_style_adds_no_attribute_and_quotes_are_escaped`] |
 //! | H4 | [`a_body_carries_none_of_the_head`] |
 //! | H5 | [`two_bodies_share_one_head`] |
+//! | H6 | [`the_colour_properties_carry_each_colour_by_name`] |
+//! | H7 | [`the_link_decoration_and_the_scheme_follow_the_colours`] |
 
-use wolf_core::markdown::{preview_head, preview_page, render_body, PreviewTheme};
+use wolf_core::markdown::{
+    preview_colour_properties, preview_head, preview_page, render_body, PreviewTheme,
+};
+use wolf_core::{PreviewColours, Rgb};
 
 /// The tag a page's body opens with.
 const BODY_TAG: &str = "<body class=\"wolf-markdown\">";
@@ -23,6 +28,43 @@ const SOURCE: &str = "# Probe Heading\n\nOne paragraph.\n";
 
 /// A root style of the shape a front-end sends, with nothing to escape.
 const PLAIN_STYLE: &str = "box-sizing:border-box;padding:16px;max-width:800px";
+
+/// Page colours each distinct from every other, with channels that need a leading zero and
+/// channels with hex letters.
+const COLOURS: PreviewColours = PreviewColours {
+    text: rgb(0x01, 0x02, 0x0a),
+    background: rgb(0x0b, 0x0c, 0x0d),
+    headings: [
+        rgb(0x10, 0x0a, 0x01),
+        rgb(0x20, 0x0a, 0x02),
+        rgb(0x30, 0x0a, 0x03),
+        rgb(0x40, 0x0a, 0x04),
+        rgb(0x50, 0x0a, 0x05),
+        rgb(0x60, 0x0a, 0x06),
+    ],
+    link: rgb(0x0a, 0x70, 0x01),
+    link_underlined: false,
+    code_text: rgb(0x0a, 0x80, 0x02),
+    code_background: rgb(0x0a, 0x90, 0x03),
+    block_background: rgb(0x0a, 0xa0, 0x04),
+    quote: rgb(0x0a, 0xb0, 0x05),
+    rule: rgb(0x0a, 0xc0, 0x06),
+    header_background: rgb(0x0a, 0xd0, 0x07),
+    dark: true,
+};
+
+/// [`COLOURS`]' properties, typed out: each property's value is the colour of the field
+/// specs/markdown-stylesheet.md#colours maps it to.
+const COLOURS_PROPERTIES: &str = "--wolf-normal-fg:#01020a;--wolf-normal-bg:#0b0c0d;\
+     --wolf-h1:#100a01;--wolf-h2:#200a02;--wolf-h3:#300a03;--wolf-h4:#400a04;--wolf-h5:#500a05;\
+     --wolf-h6:#600a06;--wolf-link:#0a7001;--wolf-link-decoration:none;--wolf-code-fg:#0a8002;\
+     --wolf-code-bg:#0a9003;--wolf-pre-bg:#0aa004;--wolf-quote:#0ab005;--wolf-rule:#0ac006;\
+     --wolf-th-bg:#0ad007;--wolf-color-scheme:dark";
+
+/// An [`Rgb`] of three channels.
+const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
+    Rgb { r, g, b }
+}
 
 /// The body of [`SOURCE`], rendered plain.
 fn body() -> String {
@@ -189,4 +231,47 @@ fn two_bodies_share_one_head() {
         short_prefix.len(),
         expected.len()
     );
+}
+
+/// H6.
+#[test]
+fn the_colour_properties_carry_each_colour_by_name() {
+    let properties = preview_colour_properties(&COLOURS);
+    let got: Vec<&str> = properties.split(';').collect();
+    let want: Vec<&str> = COLOURS_PROPERTIES.split(';').collect();
+    let missing: Vec<&&str> = want.iter().filter(|d| !got.contains(d)).collect();
+    let extra: Vec<&&str> = got.iter().filter(|d| !want.contains(d)).collect();
+    assert!(
+        properties == COLOURS_PROPERTIES,
+        "the colours must be written as exactly the declarations on the right, `name:value` \
+         joined by `;` with no spaces and no trailing `;`, each colour lowercase `#rrggbb`. \
+         Left is what preview_colour_properties wrote; it lacks {missing:?} and adds {extra:?}, \
+         and when both are empty the declarations are in another order.\n  left: \
+         {properties}\n right: {COLOURS_PROPERTIES}"
+    );
+}
+
+/// H7.
+#[test]
+fn the_link_decoration_and_the_scheme_follow_the_colours() {
+    let colours = PreviewColours {
+        link_underlined: true,
+        dark: false,
+        ..COLOURS
+    };
+    let properties = preview_colour_properties(&colours);
+    let declared: Vec<&str> = properties.split(';').collect();
+    for (want, other) in [
+        (
+            "--wolf-link-decoration:underline",
+            "--wolf-link-decoration:none",
+        ),
+        ("--wolf-color-scheme:light", "--wolf-color-scheme:dark"),
+    ] {
+        assert!(
+            declared.contains(&want) && !declared.contains(&other),
+            "colours with `link_underlined: true` and `dark: false` must declare {want:?} and not \
+             {other:?}; the declarations are {declared:?}"
+        );
+    }
 }

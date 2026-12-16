@@ -329,7 +329,8 @@ pub enum InputEvent {
     /// Both front-ends push the resolved appearance at launch and, in
     /// `auto` mode, live when the OS toggles. `:set background=…` fires the
     /// `OptionSet` → `wolf_theme` path, and the `ColorScheme` one when it re-sources a
-    /// named colorscheme, so the grid, the titlebar and the toast follow automatically.
+    /// named colorscheme, so the grid, the titlebar, the toast and an open preview follow
+    /// automatically.
     /// Enqueued on the ordered input channel so it never races ahead of or behind
     /// pending input.
     SetBackground {

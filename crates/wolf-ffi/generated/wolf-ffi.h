@@ -753,6 +753,7 @@ int64_t __swift_bridge__$WolfCoreHandle$edit_source(void* self);
 int64_t __swift_bridge__$WolfCoreHandle$open_preview(void* self);
 void* __swift_bridge__$WolfCoreHandle$preview_body(void* self, int64_t source_bufnr);
 void* __swift_bridge__$WolfCoreHandle$preview_page(void* self, int64_t source_bufnr, void* root_style);
+void* __swift_bridge__$WolfCoreHandle$preview_colour_properties(void* self);
 void* __swift_bridge__$WolfCoreHandle$preview_asset(void* self, int64_t win, void* uri);
 int64_t __swift_bridge__$WolfCoreHandle$preview_file(void* self, int64_t win, void* path);
 int64_t __swift_bridge__$WolfCoreHandle$preview_buffer(void* self, int64_t win, int64_t bufnr);

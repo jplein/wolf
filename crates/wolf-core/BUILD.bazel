@@ -507,6 +507,8 @@ wolf_nvim_test(name = "tabpages")
 
 wolf_nvim_test(name = "theme")
 
+wolf_nvim_test(name = "preview_colours")
+
 wolf_nvim_test(name = "appearance")
 
 wolf_nvim_test(name = "cmdline_pum")

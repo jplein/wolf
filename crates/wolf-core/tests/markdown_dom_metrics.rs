@@ -33,15 +33,19 @@
 //! | K19 | [`an_every_face_page_missing_a_face_breaks_the_faces`] |
 //! | K20 | [`a_heading_two_lines_below_the_block_before_it_breaks_the_baseline_grid`] |
 //! | K21 | [`a_heading_flush_with_the_block_before_it_breaks_the_baseline_grid`] |
+//! | K22 | [`a_colour_off_its_root_property_breaks_the_colour_rule`] |
+//! | K23 | [`a_page_whose_root_carries_no_colour_takes_its_palettes`] |
+//! | K24 | [`a_root_carrying_some_colours_breaks_the_colour_rule`] |
+//! | K25 | [`every_colour_asks_for_each_coloured_element`] |
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 use wolf_core::markdown::dom_metrics::{check, CheckError, Fixture, Rule, BUNDLED_FACES};
 use wolf_core::markdown::{preview_head, PreviewTheme};
 
 /// Each stylesheet fixture's name and text, as the front-ends' DOM tests load them.
-const FIXTURES: [(&str, &str); 6] = [
+const FIXTURES: [(&str, &str); 7] = [
     (
         "headings",
         include_str!("testdata/stylesheet/headings.markdown"),
@@ -63,7 +67,142 @@ const FIXTURES: [(&str, &str); 6] = [
         include_str!("testdata/stylesheet/borders.markdown"),
     ),
     ("faces", include_str!("testdata/stylesheet/faces.markdown")),
+    (
+        "colours",
+        include_str!("testdata/stylesheet/colours.markdown"),
+    ),
 ];
+
+/// Each colour the colour rule judges, re-typed from the spec's Colours table: the element as
+/// `MEASURE_SCRIPT` names it under `colours`, its computed style property, and the root's custom
+/// property that gives it.
+const COLOUR_READINGS: [(&str, &str, &str); 19] = [
+    ("root", "colorScheme", "--wolf-color-scheme"),
+    ("body", "color", "--wolf-normal-fg"),
+    ("body", "backgroundColor", "--wolf-normal-bg"),
+    ("h1", "color", "--wolf-h1"),
+    ("h2", "color", "--wolf-h2"),
+    ("h3", "color", "--wolf-h3"),
+    ("h4", "color", "--wolf-h4"),
+    ("h5", "color", "--wolf-h5"),
+    ("h6", "color", "--wolf-h6"),
+    ("a", "color", "--wolf-link"),
+    ("a", "textDecorationLine", "--wolf-link-decoration"),
+    ("code", "color", "--wolf-code-fg"),
+    ("code", "backgroundColor", "--wolf-code-bg"),
+    ("pre", "backgroundColor", "--wolf-pre-bg"),
+    ("blockquote", "color", "--wolf-quote"),
+    ("th", "borderTopColor", "--wolf-rule"),
+    ("th", "backgroundColor", "--wolf-th-bg"),
+    ("td", "borderTopColor", "--wolf-rule"),
+    ("hr", "borderTopColor", "--wolf-rule"),
+];
+
+/// The colour custom properties [`conforming_page`]'s root carries, each distinct from every
+/// other and from its palette value: the property, its value on the root, and what WebKit
+/// computes from it.
+const CARRIED: [Row; 17] = [
+    ("--wolf-color-scheme", "dark", "dark"),
+    ("--wolf-normal-fg", "#d0d1d2", "rgb(208, 209, 210)"),
+    ("--wolf-normal-bg", "#101112", "rgb(16, 17, 18)"),
+    ("--wolf-h1", "#e10101", "rgb(225, 1, 1)"),
+    ("--wolf-h2", "#e20202", "rgb(226, 2, 2)"),
+    ("--wolf-h3", "#e30303", "rgb(227, 3, 3)"),
+    ("--wolf-h4", "#e40404", "rgb(228, 4, 4)"),
+    ("--wolf-h5", "#e50505", "rgb(229, 5, 5)"),
+    ("--wolf-h6", "#e60606", "rgb(230, 6, 6)"),
+    ("--wolf-link", "#4a7001", "rgb(74, 112, 1)"),
+    ("--wolf-link-decoration", "underline", "underline"),
+    ("--wolf-code-fg", "#6dce01", "rgb(109, 206, 1)"),
+    ("--wolf-code-bg", "#2d2e01", "rgb(45, 46, 1)"),
+    ("--wolf-pre-bg", "#252501", "rgb(37, 37, 1)"),
+    ("--wolf-quote", "#ffde01", "rgb(255, 222, 1)"),
+    ("--wolf-rule", "#7f7f8c", "rgb(127, 127, 140)"),
+    ("--wolf-th-bg", "#c2bfa5", "rgb(194, 191, 165)"),
+];
+
+/// Each colour property's palette value as WebKit computes it, dark then light: what a page
+/// whose root carries none of them shows. Re-typed from `themes/default.css`.
+const PALETTE: [Row; 17] = [
+    ("--wolf-color-scheme", "light dark", "light dark"),
+    ("--wolf-normal-fg", "rgb(212, 212, 212)", "rgb(31, 31, 31)"),
+    ("--wolf-normal-bg", "rgb(27, 27, 27)", "rgb(244, 244, 244)"),
+    ("--wolf-h1", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-h2", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-h3", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-h4", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-h5", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-h6", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
+    ("--wolf-link", "rgb(78, 161, 255)", "rgb(9, 105, 218)"),
+    ("--wolf-link-decoration", "none", "none"),
+    ("--wolf-code-fg", "rgb(230, 230, 230)", "rgb(31, 31, 31)"),
+    ("--wolf-code-bg", "rgb(43, 43, 43)", "rgb(232, 232, 232)"),
+    ("--wolf-pre-bg", "rgb(37, 37, 37)", "rgb(255, 255, 255)"),
+    ("--wolf-quote", "rgb(168, 168, 168)", "rgb(101, 101, 101)"),
+    ("--wolf-rule", "rgb(58, 58, 58)", "rgb(208, 208, 208)"),
+    ("--wolf-th-bg", "rgb(38, 38, 38)", "rgb(234, 234, 234)"),
+];
+
+/// The layout declarations a front-end's root style carries ahead of any colour.
+const LAYOUT_STYLE: &str = "box-sizing:border-box;padding:20px 20px 0;max-width:1280px";
+
+/// [`LAYOUT_STYLE`] followed by each of `carried`'s properties at its root value.
+fn root_style(carried: &[Row]) -> String {
+    std::iter::once(LAYOUT_STYLE.to_string())
+        .chain(
+            carried
+                .iter()
+                .map(|(property, value, _)| format!("{property}:{value}")),
+        )
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// `MEASURE_SCRIPT`'s `colours` object with every element present, each reading
+/// [`COLOUR_READINGS`] names given by `reading` from its property.
+fn colour_readings(reading: impl Fn(&str) -> String) -> Value {
+    let mut elements: BTreeMap<&str, serde_json::Map<String, Value>> = BTreeMap::new();
+    for (element, style, property) in COLOUR_READINGS {
+        elements
+            .entry(element)
+            .or_default()
+            .insert(style.to_string(), json!(reading(property)));
+    }
+    json!(elements)
+}
+
+/// A row of [`CARRIED`] or [`PALETTE`]: a property and two values.
+type Row = (&'static str, &'static str, &'static str);
+
+/// A row's first value: [`CARRIED`]'s root value, or [`PALETTE`]'s dark one.
+fn first(row: &Row) -> &'static str {
+    row.1
+}
+
+/// A row's second value: [`CARRIED`]'s computed value, or [`PALETTE`]'s light one.
+fn second(row: &Row) -> &'static str {
+    row.2
+}
+
+/// The value `table` gives `property` in the column `pick` takes. Panics when it has none.
+fn value_of(table: &[Row], property: &str, pick: fn(&Row) -> &'static str) -> String {
+    let row = table
+        .iter()
+        .find(|row| row.0 == property)
+        .unwrap_or_else(|| panic!("the table holds no {property}"));
+    pick(row).to_string()
+}
+
+/// [`conforming_page`] with no colour property on its root, under `scheme`, its elements in
+/// that scheme's palette colours.
+fn palette_page(scheme: &str, style: &str) -> Value {
+    let pick: fn(&Row) -> &'static str = if scheme == "dark" { first } else { second };
+    let mut page = conforming_page();
+    page["root"]["style"] = json!(style);
+    page["scheme"] = json!(scheme);
+    page["colours"] = colour_readings(|property| value_of(&PALETTE, property, pick));
+    page
+}
 
 /// The expectations [`conforming_page`] keeps: which of its paragraphs are tight, indented
 /// and centred, and that it uses every bundled face.
@@ -132,7 +271,9 @@ fn block(
 /// A page that keeps every rule under [`CONFORMING_FIXTURE`]: a body from 20 to 548 below a
 /// 20 px root padding, every block's top and bottom 24 px apart in whole steps from the body's
 /// top (the table's bottom 1 px past, as its compensation wants), every bundled face used and
-/// loaded, and the math face declared but unused.
+/// loaded, and the math face declared but unused. Its root carries every colour property of
+/// [`CARRIED`], under the dark scheme, and every coloured element is on it in its property's
+/// colour.
 fn conforming_page() -> Value {
     let faces: Vec<Value> = BUNDLED_FACES
         .iter()
@@ -286,7 +427,7 @@ fn conforming_page() -> Value {
         ),
     ];
     json!({
-        "root": { "top": 0.0, "paddingTop": 20.0 },
+        "root": { "top": 0.0, "paddingTop": 20.0, "style": root_style(&CARRIED) },
         "body": {
             "top": 20.0,
             "bottom": 548.0,
@@ -298,6 +439,8 @@ fn conforming_page() -> Value {
         "blocks": blocks,
         "faces": faces,
         "used": used,
+        "scheme": "dark",
+        "colours": colour_readings(|property| value_of(&CARRIED, property, second)),
     })
 }
 
@@ -340,7 +483,8 @@ fn bundled_faces_are_the_heads_text_faces() {
     }
 }
 
-/// K2: every fixture parses whole, and only the faces fixture asks for every face.
+/// K2: every fixture parses whole, only the faces fixture asks for every face, and only the
+/// colours fixture for every coloured element.
 #[test]
 fn every_fixture_parses() {
     for (name, text) in FIXTURES {
@@ -358,6 +502,13 @@ fn every_fixture_parses() {
             "fixture {name}.markdown: every_face() read {}, and only faces.markdown declares \
              `every-face`.",
             fixture.every_face()
+        );
+        assert_eq!(
+            fixture.every_colour(),
+            name == "colours",
+            "fixture {name}.markdown: every_colour() read {}, and only colours.markdown declares \
+             `every-colour`.",
+            fixture.every_colour()
         );
     }
 }
@@ -588,4 +739,113 @@ fn a_heading_flush_with_the_block_before_it_breaks_the_baseline_grid() {
         &page,
         &[(Rule::BaselineGrid, "body>h3 #11 \"india\"")],
     );
+}
+
+/// K22: each coloured element computing a colour other than its root property's breaks the
+/// colour rule, at that element alone. The wrong colour is the dark palette's, which an element
+/// whose stylesheet ignores the root's property shows.
+#[test]
+fn a_colour_off_its_root_property_breaks_the_colour_rule() {
+    for (element, style, property) in COLOUR_READINGS {
+        let wrong = value_of(&PALETTE, property, first);
+        let mut page = conforming_page();
+        page["colours"][element][style] = json!(wrong);
+        assert_breaks(
+            &format!(
+                "K22, {element}'s {style} read {wrong} where the root's {property} gives another"
+            ),
+            &page,
+            &[(Rule::Colours, element)],
+        );
+    }
+}
+
+/// K23: a page whose root carries no colour property is judged against the palette of its
+/// scheme, dark and light, and one element off that palette breaks the colour rule.
+#[test]
+fn a_page_whose_root_carries_no_colour_takes_its_palettes() {
+    let dark = palette_page("dark", "");
+    assert_breaks("K23, an empty root style and the dark palette", &dark, &[]);
+    let mut off = dark.clone();
+    off["colours"]["blockquote"]["color"] = json!(value_of(&PALETTE, "--wolf-quote", second));
+    assert_breaks(
+        "K23, a dark page's quote in the light palette's colour",
+        &off,
+        &[(Rule::Colours, "blockquote")],
+    );
+
+    let light = palette_page("light", LAYOUT_STYLE);
+    assert_breaks(
+        "K23, a root style of layout alone and the light palette",
+        &light,
+        &[],
+    );
+    let mut off = light.clone();
+    off["colours"]["pre"]["backgroundColor"] = json!(value_of(&PALETTE, "--wolf-pre-bg", first));
+    assert_breaks(
+        "K23, a light page's code block in the dark palette's background",
+        &off,
+        &[(Rule::Colours, "pre")],
+    );
+}
+
+/// K24: a root that carries some colour properties but not all breaks the colour rule, at the
+/// root alone.
+#[test]
+fn a_root_carrying_some_colours_breaks_the_colour_rule() {
+    let partial: Vec<Row> = CARRIED
+        .into_iter()
+        .filter(|(property, _, _)| *property != "--wolf-quote")
+        .collect();
+    let mut page = conforming_page();
+    page["root"]["style"] = json!(root_style(&partial));
+    assert_breaks(
+        "K24, a root style carrying every colour property but --wolf-quote",
+        &page,
+        &[(Rule::Colours, "root")],
+    );
+}
+
+/// K25: under `every-colour`, a page missing a coloured element breaks the colour rule at that
+/// element, and without the word the same page breaks nothing; the word is refused given twice
+/// or with a word after it.
+#[test]
+fn every_colour_asks_for_each_coloured_element() {
+    let mut page = conforming_page();
+    page["colours"]["hr"] = Value::Null;
+    let asking =
+        Fixture::parse(&CONFORMING_FIXTURE.replace("every-face\n", "every-face\nevery-colour\n"))
+            .unwrap_or_else(|e| {
+                panic!("the conforming fixture with `every-colour` must parse: {e}")
+            });
+    let found = violations(&asking, &page);
+    let expected: BTreeSet<(Rule, String)> = [(Rule::Colours, "hr".to_string())].into();
+    assert_eq!(
+        found, expected,
+        "K25: a page with no hr under `every-colour` must break the colour rule at hr alone; \
+         left is what check found. An empty left means the word asks for nothing."
+    );
+    let found = violations(&conforming_fixture(), &page);
+    assert!(
+        found.is_empty(),
+        "K25: without `every-colour` a page with no hr is judged on the elements it has, yet \
+         check found {found:?}"
+    );
+
+    for (text, what) in [
+        (
+            "<!-- expect\nevery-colour\nevery-colour\n-->\n",
+            "given twice",
+        ),
+        (
+            "<!-- expect\nevery-colour now\n-->\n",
+            "with the word `now` after it",
+        ),
+    ] {
+        assert!(
+            Fixture::parse(text).is_err(),
+            "an expectation block with `every-colour` {what} parsed, so a garbled block would \
+             pass for a plain one"
+        );
+    }
 }

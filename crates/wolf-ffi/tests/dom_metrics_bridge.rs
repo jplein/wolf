@@ -14,7 +14,7 @@ use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
 use wolf_ffi::{wolf_ffi_dom_check, wolf_ffi_dom_fixture, wolf_ffi_dom_measure_script};
 
 /// Each stylesheet fixture of wolf-core's `tests/testdata/stylesheet/`, by its file stem.
-const FIXTURES: [(&str, &str); 6] = [
+const FIXTURES: [(&str, &str); 7] = [
     (
         "headings",
         include_str!("../../wolf-core/tests/testdata/stylesheet/headings.markdown"),
@@ -39,13 +39,19 @@ const FIXTURES: [(&str, &str); 6] = [
         "faces",
         include_str!("../../wolf-core/tests/testdata/stylesheet/faces.markdown"),
     ),
+    (
+        "colours",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/colours.markdown"),
+    ),
 ];
 
-/// The metrics of a page with no block and no face.
-const EMPTY_PAGE: &str = r#"{"root":{"top":0,"paddingTop":0},"body":{"top":0,"bottom":0,"paddingTop":0,"paddingBottom":0},"blocks":[],"faces":[],"used":[]}"#;
+/// The metrics of a page with no block and no face, whose root carries no colour and whose root
+/// and body are in the dark palette's colours.
+const EMPTY_PAGE: &str = r#"{"root":{"top":0,"paddingTop":0,"style":""},"body":{"top":0,"bottom":0,"paddingTop":0,"paddingBottom":0},"blocks":[],"faces":[],"used":[],"scheme":"dark","colours":{"root":{"colorScheme":"light dark"},"body":{"color":"rgb(212, 212, 212)","backgroundColor":"rgb(27, 27, 27)"},"h1":null,"h2":null,"h3":null,"h4":null,"h5":null,"h6":null,"a":null,"code":null,"pre":null,"blockquote":null,"th":null,"td":null,"hr":null}}"#;
 
-/// The metrics of a page whose one paragraph, `alfa`, names a parent past the block list.
-const ORPHAN_PAGE: &str = r#"{"root":{"top":0,"paddingTop":0},"body":{"top":0,"bottom":24,"paddingTop":0,"paddingBottom":0},"blocks":[{"parent":7,"path":"body>p","tag":"p","classes":[],"label":"alfa","top":0,"bottom":24,"left":0,"right":100,"marginTop":0,"marginBottom":0,"paddingTop":0,"paddingBottom":0,"borderTop":0,"textIndent":0,"textAlign":"start","lineHeight":24,"fontSize":16,"fontFamily":"Source Serif 4","fontStyle":"normal","fontWeight":400,"rows":null,"code":null,"lines":null}],"faces":[],"used":[]}"#;
+/// The metrics of a page whose one paragraph, `alfa`, names a parent past the block list, its
+/// colours as [`EMPTY_PAGE`]'s.
+const ORPHAN_PAGE: &str = r#"{"root":{"top":0,"paddingTop":0,"style":""},"body":{"top":0,"bottom":24,"paddingTop":0,"paddingBottom":0},"blocks":[{"parent":7,"path":"body>p","tag":"p","classes":[],"label":"alfa","top":0,"bottom":24,"left":0,"right":100,"marginTop":0,"marginBottom":0,"paddingTop":0,"paddingBottom":0,"borderTop":0,"textIndent":0,"textAlign":"start","lineHeight":24,"fontSize":16,"fontFamily":"Source Serif 4","fontStyle":"normal","fontWeight":400,"rows":null,"code":null,"lines":null}],"faces":[],"used":[],"scheme":"dark","colours":{"root":{"colorScheme":"light dark"},"body":{"color":"rgb(212, 212, 212)","backgroundColor":"rgb(27, 27, 27)"},"h1":null,"h2":null,"h3":null,"h4":null,"h5":null,"h6":null,"a":null,"code":null,"pre":null,"blockquote":null,"th":null,"td":null,"hr":null}}"#;
 
 /// The fixture `name` as core parses it.
 fn parsed(name: &str) -> Fixture {

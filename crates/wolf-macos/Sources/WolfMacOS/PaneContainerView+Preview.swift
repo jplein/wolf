@@ -110,9 +110,9 @@ extension PaneContainerView {
   /// `.preview` span and the draw loop's occlusion test read that same rect, which
   /// `web.frame` contains, so the style and those two must change together.
   ///
-  /// The same style carries `Normal`'s background, `default_bg()`, which the web view's
-  /// `underPageBackgroundColor` takes too, and the window's `PreviewCurtainView` covers the web
-  /// view in it until the page first finishes loading.
+  /// The same style carries the page's colours, `preview_colour_properties()`. The web view's
+  /// `underPageBackgroundColor` takes `Normal`'s background, `default_bg()`, and the window's
+  /// `PreviewCurtainView` covers the web view in it until the page first finishes loading.
   ///
   /// ATOMICITY, LOAD-BEARING: this one function both rebuilds `previewNamesByGrid`
   /// (cleared and repopulated below) and sets the webview frames, in the SAME pass,
@@ -145,6 +145,7 @@ extension PaneContainerView {
     // Neovim always reports a `Normal` background, so `nil` is only the moment before it does.
     let normal = handle.default_bg()
     let background: UInt32? = normal.set ? normal.rgb : nil
+    let colours = handle.preview_colour_properties().toString()
 
     // `previews()` yields borrowed refs valid only in the loop body, so consume each one inside its
     // own iteration, copying scalars and strings out.
@@ -187,7 +188,7 @@ extension PaneContainerView {
       web.isHidden = false
       let style = PreviewWidthSeam.rootStyle(
         maxCols: sourceFullWidth ? nil : Self.maxGridCols, cellWidth: Double(metrics.cellWidth),
-        padding: EditorInset.padding, placement: placement, background: background)
+        padding: EditorInset.padding, placement: placement, colours: colours)
       if let script = PreviewWidthSeam.styleUpdate(applied: previewRootStyles[win], wanted: style) {
         previewRootStyles[win] = style
         evaluatePreviewJS(script, in: web)

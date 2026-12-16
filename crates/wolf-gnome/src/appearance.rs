@@ -157,15 +157,16 @@ fn push_background(core: &CoreCell, dark: bool) {
 /// [`appearance_decision`]'s six-row table.
 ///
 /// Both effects this function applies are observed end to end by compositor smokes, in
-/// `tests/smoke_headless/config.rs` and `tests/smoke_headless/preview_render.rs`:
+/// `tests/smoke_headless/config.rs`, `tests/smoke_headless/preview_render.rs` and
+/// `tests/smoke_headless/titlebar.rs`:
 ///
 /// - `configured_appearance_reaches_neovims_background_under_cage` observes the
 ///   `push_background` call — that the configured value reaches Neovim's
-///   `background`.
-/// - `preview_code_block_background_follows_the_configured_appearance_under_cage` observes the
-///   `set_color_scheme` call, by decoding the rendered preview's code-block colour at both
-///   configured appearances. Deleting that one line reddens it. The preview's background is
-///   `Normal`'s, which `push_background` moves, so no smoke that reads the background sees it.
+///   `background`. `preview_code_block_background_follows_the_configured_appearance_under_cage`
+///   observes it too, through Neovim's `CursorLine` on the preview's code block.
+/// - The titlebar smokes, such as
+///   `header_bar_and_tab_bar_take_the_editor_background_dark_under_cage`, observe the
+///   `set_color_scheme` call through the title's ink. Deleting that one line reddens them.
 ///
 /// The step order this function must keep is in the module docs.
 pub fn apply_at_launch(config: &WolfConfig, core: &CoreCell) {

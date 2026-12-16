@@ -1,6 +1,8 @@
 //! Tests for `wolf-core`'s theme tracking: `Snapshot.theme: ThemeColors` holds the colours of the
 //! optional `WolfCursor` and `WolfTitlebar` groups and of the standard `NormalFloat`, each
-//! channel an `Option<Rgb>`, `None` when the group leaves it unset or is cleared.
+//! channel an `Option<Rgb>`, `None` when the group leaves it unset or is cleared. The groups a
+//! preview page's colours fall back through, and `background`, which `ThemeColors` holds too, are
+//! `preview_colours.rs`'s subject.
 //!
 //! They arrive in the `wolf_theme` notification, whose payload `specs/init-lua-contract.md`
 //! gives under `wolf_setup_theme_tracking(chan)`. Its autocmds fire on `ColorScheme` and on

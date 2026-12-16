@@ -1,5 +1,5 @@
 //! The inline style on a preview page's root element that caps and centres its content and
-//! carries `Normal`'s background, and the script that sets it live. Core's
+//! carries the page's colours, and the script that sets it live. Core's
 //! `wolf_core::markdown::preview_page` puts it on a full load's `<html>` tag.
 //!
 //! Its pure seams are `root_style`, `style_update` and `apply_root_style_js`.
@@ -15,12 +15,12 @@
 //! body's box: its zero padding is what the first-block margin rules and the baseline grid rest
 //! on. A style on `<body>` would override both.
 //!
-//! ## The background is a custom property
+//! ## The colours are custom properties
 //!
-//! The style carries `Normal`'s background as `--wolf-normal-bg`, never as the root's own
+//! The style carries the page's colours as custom properties, never as the root's own
 //! `background`: the theme's body background paints the whole canvas, the root's padding
 //! included, so a root colour would show only where the body's does not reach. The theme reads
-//! the property before its palette's colour (`specs/architecture.md#theming`).
+//! each property before its palette's colour (`specs/markdown-stylesheet.md#colours`).
 //!
 //! ## The content can sit up to a pixel right of an editor's grid
 //!
@@ -28,7 +28,8 @@
 //! exact, possibly fractional, offset. So a capped page's content starts up to 1 px right of the
 //! column a capped editor of the same pane would start at.
 
-use wolf_core::Rgb;
+use wolf_core::markdown::preview_colour_properties;
+use wolf_core::PreviewColours;
 
 use crate::editor_inset::ColumnCap;
 
@@ -41,10 +42,10 @@ use crate::editor_inset::ColumnCap;
 /// side paddings, centred by auto side margins. The content box then lands where the pane's
 /// capped grid rect does, give or take the floor the module doc describes.
 ///
-/// With a `background`, `Normal`'s as the grid fills with it, it ends with that colour as
-/// `--wolf-normal-bg`, written `#rrggbb` in lowercase; with none the page keeps its theme's.
+/// With `colours`, the page's colours as core resolves them, it ends with the custom properties
+/// [`preview_colour_properties`] writes for them; with none the page keeps its theme's.
 #[must_use]
-pub fn root_style(cap: ColumnCap, padding: f64, background: Option<Rgb>) -> String {
+pub fn root_style(cap: ColumnCap, padding: f64, colours: Option<&PreviewColours>) -> String {
     let mut style = format!("box-sizing:border-box;padding:{padding}px");
     if let Some(max_cols) = cap.max_cols {
         if max_cols > 0 && cap.cell_w.is_finite() && cap.cell_w > 0.0 {
@@ -54,14 +55,16 @@ pub fn root_style(cap: ColumnCap, padding: f64, background: Option<Rgb>) -> Stri
             ));
         }
     }
-    if let Some(Rgb { r, g, b }) = background {
-        style.push_str(&format!(";--wolf-normal-bg:#{r:02x}{g:02x}{b:02x}"));
+    let colours = colours.map(preview_colour_properties).unwrap_or_default();
+    if !colours.is_empty() {
+        style.push(';');
+        style.push_str(&colours);
     }
     style
 }
 
 /// The script that brings a page whose root carries `applied` to `wanted`, or `None` when the
-/// two are equal, so a wake that moves neither the cap nor `Normal`'s background sends nothing.
+/// two are equal, so a wake that moves neither the cap nor the page's colours sends nothing.
 #[must_use]
 pub fn style_update(applied: &str, wanted: &str) -> Option<String> {
     (applied != wanted).then(|| apply_root_style_js(wanted))

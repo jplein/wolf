@@ -1259,8 +1259,9 @@ impl NvimProcess {
     /// a Lua vararg. The helper registers `ColorScheme` and `OptionSet background`
     /// autocmds (covering `:colorscheme` and `:set background=...`) that `rpcnotify`
     /// `wolf_theme` with the effective `WolfCursor`, `WolfTitlebar` and `NormalFloat`
-    /// colors, and emits once immediately so the startup colorscheme is reflected
-    /// without a change.
+    /// colors, the terminal colours, the preview's highlight groups and `&background`, and
+    /// emits once immediately so the startup colorscheme is reflected without a change. A
+    /// `FileType` autocmd for `markdown` sends it again when its payload changed.
     pub async fn setup_theme_tracking(&self) -> Result<(), NvimError> {
         let info = self
             .nvim

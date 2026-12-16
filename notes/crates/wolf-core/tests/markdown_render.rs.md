@@ -4,9 +4,9 @@ Last verified at commit `424eef3a153bc61fb0b0de067367d689b784e6b8`.
 
 ## Stylesheet emission order
 
-base.css, math.css and the theme share one `<style>` block at equal specificity, so on any conflicting property the last one wins. math.css is vendored and must not be edited, so it overrides base.css on anything it touches. base.css sets `background: transparent` on the 24px `hr` box and the theme, emitted after it, could repaint that box, which is why the theme colours the `hr` through `border-top-color` and never `background-color`. Reordered, the grid's compensation rules lose cascades silently, with no other test noticing.
+base.css, math.css and the theme share one `<style>` block at equal specificity, so on any conflicting property the last one wins. math.css, emitted after base.css, overrides it on anything it touches. base.css sets `background: transparent` on the 24px `hr` box and the theme, emitted after it, could repaint that box, which is why the theme colours the `hr` through `border-top-color` and never `background-color`. Reordered, the grid's compensation rules lose cascades silently, with no other test noticing.
 
-The markers are stable and each unique to one file. `--wolf-baseline` is base.css's grid token, asserted by `baseline_unit_is_declared`; `menv-cases` is a vendored pulldown-latex class in math.css that this repo does not author; `color-scheme: light dark` is the theme declaration `default_theme_carries_dark_and_light_palettes` pins. None can be edited away without failing another test first.
+The markers are stable and each unique to one file. `--wolf-baseline` is base.css's grid token, asserted by `baseline_unit_is_declared`; `menv-cases` is a vendored pulldown-latex class in math.css that this repo does not author; `color-scheme: var(--wolf-color-scheme` is the start of the theme declaration `default_theme_carries_dark_and_light_palettes` pins. None can be edited away without failing another test first.
 
 ## Edge resets skip leading anchors
 

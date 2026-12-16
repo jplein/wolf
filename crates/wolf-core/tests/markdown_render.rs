@@ -432,45 +432,82 @@ fn theme_css_default_is_non_empty() {
     );
 }
 
+/// The theme's media query for its light palette.
+const LIGHT_MEDIA: &str = "@media (prefers-color-scheme: light)";
+
+/// Each palette token the theme names on `body.wolf-markdown`, with its dark and its light value:
+/// the colours a page shows while its root carries none of Neovim's. Re-typed, never read from
+/// `themes/default.css`.
+const PALETTE_TOKENS: [(&str, &str, &str); 10] = [
+    ("--wolf-theme-fg", "#d4d4d4", "#1f1f1f"),
+    ("--wolf-theme-bg", "#1b1b1b", "#f4f4f4"),
+    ("--wolf-theme-heading", "#ffffff", "#111111"),
+    ("--wolf-theme-link", "#4ea1ff", "#0969da"),
+    ("--wolf-theme-code-fg", "#e6e6e6", "#1f1f1f"),
+    ("--wolf-theme-code-bg", "#2b2b2b", "#e8e8e8"),
+    ("--wolf-theme-pre-bg", "#252525", "#ffffff"),
+    ("--wolf-theme-quote", "#a8a8a8", "#656565"),
+    ("--wolf-theme-rule", "#3a3a3a", "#d0d0d0"),
+    ("--wolf-theme-th-bg", "#262626", "#eaeaea"),
+];
+
+/// The Default theme split at [`LIGHT_MEDIA`]: the part before it, and the media block's inside
+/// with its own opening brace dropped, each flat for [`rule_decls`].
+fn theme_halves(theme: &str) -> (&str, &str) {
+    let (dark, light_block) = theme.split_once(LIGHT_MEDIA).unwrap_or_else(|| {
+        panic!(
+            "the Default theme must carry a `{LIGHT_MEDIA}` block for its light palette: {theme}"
+        )
+    });
+    let open = light_block.find('{').unwrap_or_else(|| {
+        panic!("the `{LIGHT_MEDIA}` block must open with a brace: {light_block}")
+    });
+    (dark, &light_block[open + 1..])
+}
+
+/// The page's `color-scheme` is the custom property Neovim's `background` gives, else both
+/// schemes, and each palette names every colour as a token on `body.wolf-markdown`, the light
+/// one inside [`LIGHT_MEDIA`].
 #[test]
 fn default_theme_carries_dark_and_light_palettes() {
-    // Default keeps dark as the unconditional default plus a light `@media` block; the document
-    // must embed both palettes and `color-scheme: light dark`, which makes the web view honor them.
-    let html = render_html("# Title\n\ntext", PreviewTheme::Default);
+    let theme = theme_css(PreviewTheme::Default);
+    let (dark, light) = theme_halves(theme);
 
-    assert!(
-        html.contains("#1b1b1b"),
-        "the dark background `#1b1b1b` must remain the unconditional default: {html}"
+    let root = rule_decls(dark, "html");
+    assert_eq!(
+        root.get("color-scheme").map(String::as_str),
+        Some("var(--wolf-color-scheme, light dark)"),
+        "the theme's `html` rule must take its `color-scheme` from `--wolf-color-scheme`, else \
+         `light dark`. A plain `light dark` keeps the scrollbars on the app's appearance, not \
+         Neovim's `background`; `None` means the rule moved off the root. Found: {root:?}"
     );
-    assert!(
-        html.contains("prefers-color-scheme: light"),
-        "the theme must include a `prefers-color-scheme: light` media query: {html}"
-    );
-    assert!(
-        html.contains("#f4f4f4"),
-        "the light media query must set the light-mode background `#f4f4f4`: {html}"
-    );
-    assert!(
-        html.contains("color-scheme: light dark"),
-        "the theme must declare `color-scheme: light dark` so both schemes are honored: {html}"
-    );
-    assert!(
-        html.contains("#0969da"),
-        "the light media query must mirror the light-mode link color `#0969da`: {html}"
-    );
-    assert!(
-        html.contains("#111111"),
-        "the light media query must mirror the light-mode heading color `#111111`: {html}"
-    );
+
+    let dark_body = rule_decls(dark, "body.wolf-markdown");
+    let light_body = rule_decls(light, "body.wolf-markdown");
+    for (token, dark_value, light_value) in PALETTE_TOKENS {
+        assert_eq!(
+            dark_body.get(token).map(String::as_str),
+            Some(dark_value),
+            "the dark palette's `body.wolf-markdown` must declare `{token}: {dark_value}`, \
+             before `{LIGHT_MEDIA}`. Found: {dark_body:?}"
+        );
+        assert_eq!(
+            light_body.get(token).map(String::as_str),
+            Some(light_value),
+            "the light palette's `body.wolf-markdown`, inside `{LIGHT_MEDIA}`, must declare \
+             `{token}: {light_value}`; `None` leaves light mode on the dark token. \
+             Found: {light_body:?}"
+        );
+    }
 }
 
 /// The fenced code block's background in each palette is the bundled Lighthouse colorscheme's
-/// `slightHighlightBG`, `#252525` dark and `#ffffff` light, copied into the theme's fixed palette,
-/// and `pre code` stays transparent so that colour shows behind every line.
+/// `slightHighlightBG`, `#252525` dark and `#ffffff` light, copied into the theme's palette
+/// tokens, and `pre code` stays transparent so that colour shows behind every line.
 ///
 /// The two values are literals on purpose: an expectation stated independently of the theme, and
-/// one a Lighthouse bump must not move, since only the page's background follows the live
-/// colorscheme.
+/// one a Lighthouse bump must not move, since the palette shows only before Neovim reports a code
+/// background.
 ///
 /// Each palette is read by splitting the theme at its `@media` block, the second way around the
 /// construct [`style_block`] names. A substring check cannot stand in for the light half's
@@ -478,33 +515,36 @@ fn default_theme_carries_dark_and_light_palettes() {
 #[test]
 fn code_block_background_is_slight_highlight_in_both_palettes() {
     let theme = theme_css(PreviewTheme::Default);
-    let media = "@media (prefers-color-scheme: light)";
-    let (dark, light_block) = theme.split_once(media).unwrap_or_else(|| {
-        panic!("the Default theme must carry a `{media}` block for its light palette: {theme}")
-    });
-    let open = light_block
-        .find('{')
-        .unwrap_or_else(|| panic!("the `{media}` block must open with a brace: {light_block}"));
-    let light = &light_block[open + 1..];
+    let (dark, light) = theme_halves(theme);
 
     let dark_pre = rule_decls(dark, "pre");
     assert_eq!(
         dark_pre.get("background-color").map(String::as_str),
-        Some("#252525"),
-        "the dark palette's `body.wolf-markdown pre` must paint Lighthouse's dark \
-         `slightHighlightBG`, `#252525`. `#161616` is the colour this replaced; \
-         `None` means the rule or its `background-color` is gone from the part \
-         of the theme before the `@media` block. Found: {dark_pre:?}"
+        Some("var(--wolf-pre-bg, var(--wolf-theme-pre-bg))"),
+        "the theme's `body.wolf-markdown pre` must paint Neovim's code-block background, \
+         `--wolf-pre-bg`, else the palette's `--wolf-theme-pre-bg`. `None` means the rule or \
+         its `background-color` is gone from the part of the theme before the `@media` block. \
+         Found: {dark_pre:?}"
     );
 
-    let light_pre = rule_decls(light, "pre");
+    let dark_body = rule_decls(dark, "body.wolf-markdown");
     assert_eq!(
-        light_pre.get("background-color").map(String::as_str),
+        dark_body.get("--wolf-theme-pre-bg").map(String::as_str),
+        Some("#252525"),
+        "the dark palette's `--wolf-theme-pre-bg` must be Lighthouse's dark \
+         `slightHighlightBG`, `#252525`. `#161616` is the colour this replaced; \
+         `None` means the token is gone from the part of the theme before the \
+         `@media` block. Found: {dark_body:?}"
+    );
+
+    let light_body = rule_decls(light, "body.wolf-markdown");
+    assert_eq!(
+        light_body.get("--wolf-theme-pre-bg").map(String::as_str),
         Some("#ffffff"),
-        "the light palette's `body.wolf-markdown pre`, inside `{media}`, must paint \
+        "the light palette's `--wolf-theme-pre-bg`, inside `{LIGHT_MEDIA}`, must be \
          Lighthouse's light `slightHighlightBG`, `#ffffff`. `#eaeaea` is the colour \
-         this replaced; `None` means the light block lost its `pre` rule, so light \
-         mode would inherit the dark `pre` colour. Found: {light_pre:?}"
+         this replaced; `None` means the light block lost the token, so light \
+         mode would inherit the dark one. Found: {light_body:?}"
     );
 
     let css = rendered_stylesheet();
@@ -666,9 +706,9 @@ const COMPENSATION_ALLOWLIST: &[(&str, &str, i32)] = &[
 /// - a theme rule is read one of two ways around it: the `hr` assertions in
 ///   [`hr_occupies_whole_baselines_and_is_painted_by_its_border`] use plain
 ///   substring checks against the whole document, NOT [`rule_decls`], and
-///   [`code_block_background_is_slight_highlight_in_both_palettes`] splits
-///   [`theme_css`] at the `@media` line and drops the block's own opening
-///   brace, so each half is flat and [`rule_decls`] reads it correctly.
+///   [`theme_halves`] splits [`theme_css`] at the `@media` line and drops the
+///   block's own opening brace, so each half is flat and [`rule_decls`] reads
+///   it correctly.
 ///
 /// Do not grow these helpers into a general CSS parser; if a future stylesheet
 /// needs nesting, the tests should assert on something else instead.
@@ -1153,17 +1193,20 @@ fn hr_occupies_whole_baselines_and_is_painted_by_its_border() {
     // 24px box as a solid bar. Substring checks, since `rule_decls` cannot reach `@media`.
     let html = render_html("---\n", PreviewTheme::Default);
     assert!(
-        html.contains("border-top-color: #3a3a3a"),
-        "the DARK theme must color the hr via `border-top-color: #3a3a3a`, not \
-         `background-color`. base.css is emitted BEFORE the theme, so a leftover \
-         `hr {{ background-color }}` wins the cascade and paints the hr's {BASELINE}px \
-         grid box as a SOLID BAR instead of a hairline: {html}"
+        html.contains("border-top-color: var(--wolf-rule, var(--wolf-theme-rule))"),
+        "the theme must color the hr via `border-top-color: var(--wolf-rule, \
+         var(--wolf-theme-rule))`, not `background-color`. base.css is emitted BEFORE the \
+         theme, so a leftover `hr {{ background-color }}` wins the cascade and paints the hr's \
+         {BASELINE}px grid box as a SOLID BAR instead of a hairline: {html}"
     );
     assert!(
-        html.contains("border-top-color: #d0d0d0"),
-        "the LIGHT (`prefers-color-scheme: light`) theme must color the hr via \
-         `border-top-color: #d0d0d0`, not `background-color` — otherwise the hr \
-         renders as a solid {BASELINE}px bar in light mode only: {html}"
+        html.contains("--wolf-theme-rule: #3a3a3a"),
+        "the DARK palette must give the hr's border its `--wolf-theme-rule: #3a3a3a`: {html}"
+    );
+    assert!(
+        html.contains("--wolf-theme-rule: #d0d0d0"),
+        "the LIGHT (`prefers-color-scheme: light`) palette must give the hr's border its \
+         `--wolf-theme-rule: #d0d0d0`: {html}"
     );
 }
 
@@ -1403,9 +1446,11 @@ fn stylesheets_are_emitted_in_base_then_math_then_theme_order() {
     let math = html
         .find("menv-cases")
         .unwrap_or_else(|| panic!("expected math.css's vendored `menv-cases` selector"));
-    let theme = html.find("color-scheme: light dark").unwrap_or_else(|| {
-        panic!("expected themes/default.css's `color-scheme: light dark` declaration")
-    });
+    let theme = html
+        .find("color-scheme: var(--wolf-color-scheme")
+        .unwrap_or_else(|| {
+            panic!("expected themes/default.css's `color-scheme: var(--wolf-color-scheme` value")
+        });
 
     assert!(
         base < math,
@@ -1426,6 +1471,22 @@ fn stylesheets_are_emitted_in_base_then_math_then_theme_order() {
          is why the theme paints `hr` with `border-top-color` rather than \
          `background-color` — after base.css gave it a 24px grid box, a theme \
          `background-color` would win the cascade and paint a solid bar"
+    );
+}
+
+/// A negated operator's slash, which math.css paints as a gradient stop, takes the text's colour,
+/// so it shows on a dark page as on a light one.
+#[test]
+fn the_negated_operators_slash_is_drawn_in_the_text_colour() {
+    let html = render_html("Inline $a \\not= b$ here.\n", PreviewTheme::Default);
+    let decls = rule_decls(style_block(&html), "mo.mop-negated");
+    let background = decls.get("background").unwrap_or_else(|| {
+        panic!("math.css must paint `mo.mop-negated`'s slash with `background`: {decls:?}")
+    });
+    assert!(
+        background.contains("currentColor") && !background.contains("rgba(0, 0, 0, 1)"),
+        "`mo.mop-negated`'s gradient must draw its slash in `currentColor` and hold no opaque \
+         black `rgba(0, 0, 0, 1)` stop: a black slash vanishes on a dark page. Found: {background}"
     );
 }
 

@@ -15,7 +15,7 @@
 
 use super::extras::{saved_preview_scroll, Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
-use super::preview::{colour_extent, preview_theme_pane_area, PREVIEW_DARK_BG, THEME_DARK_TEXT};
+use super::preview::{colour_extent, preview_theme_pane_area, PREVIEW_DARK_BG, PREVIEW_DARK_FG};
 use super::*;
 use wolf_core::preview::link::SCHEME_REFUSAL;
 use wolf_gnome::preview_link::refusal_message;
@@ -97,7 +97,7 @@ const PT_SCROLL_RANGE: std::ops::RangeInclusive<f64> = 0.05..=0.95;
 /// to line up this many pixels in one line.
 const PT_EXTENT_MIN_RUN_PX: usize = 48;
 
-/// The fewest pixels of the dark palette's body text, [`THEME_DARK_TEXT`], the pane below its
+/// The fewest pixels of the page's body text, `Normal`'s [`PREVIEW_DARK_FG`], the pane below its
 /// strip must carry for PT3: the document's paragraphs, drawn.
 ///
 /// An acceptance criterion, set well under the base code's reading. The away page draws no
@@ -215,7 +215,7 @@ pub(crate) fn pt_check(
 /// | — | the frozen state holds a lone preview pane of [`PT_FILE`] | precondition |
 /// | PT1 | A holds no [`PT_SCRIPT_COLOUR`] extent | discriminator |
 /// | PT2 | A holds no [`PT_STYLE_COLOUR`] extent | discriminator |
-/// | PT3 | A holds no [`PT_AWAY_COLOUR`] extent, and at least [`PT_MIN_TEXT_INK_PX`] pixels of [`THEME_DARK_TEXT`] | discriminator |
+/// | PT3 | A holds no [`PT_AWAY_COLOUR`] extent, and at least [`PT_MIN_TEXT_INK_PX`] pixels of [`PREVIEW_DARK_FG`] | discriminator |
 /// | PT4 | the frozen state's preview scroll lies in [`PT_SCROLL_RANGE`] | discriminator |
 ///
 /// ## Premises, measured on WebKitGTK and by this smoke's own runs
@@ -309,9 +309,9 @@ fn hostile_preview_runs_no_script_and_keeps_its_document_under_cage() {
         )
     });
     let away = extent(PT_AWAY_COLOUR);
-    let text = capture.count_exactly(below, THEME_DARK_TEXT);
+    let text = capture.count_exactly(below, PREVIEW_DARK_FG);
     eprintln!(
-        "{SMOKE} readings: #00ff00 extent {}; THEME_DARK_TEXT pixels below the strip {text}",
+        "{SMOKE} readings: #00ff00 extent {}; PREVIEW_DARK_FG pixels below the strip {text}",
         pt_extent_text(away)
     );
     pt_check(
@@ -321,7 +321,7 @@ fn hostile_preview_runs_no_script_and_keeps_its_document_under_cage() {
         || {
             format!(
                 "A holds a #00ff00 extent {} and {text} pixels of the document's body text \
-                 THEME_DARK_TEXT = {THEME_DARK_TEXT:?} in {below:?} (needs no extent and at least \
+                 PREVIEW_DARK_FG = {PREVIEW_DARK_FG:?} in {below:?} (needs no extent and at least \
                  {PT_MIN_TEXT_INK_PX}). A green extent means the pane navigated to \
                  {PT_AWAY_FILE}: the policy handler let through a navigation the pane did not \
                  issue, the meta refresh or the scripted one. No green and too little text means \

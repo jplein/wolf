@@ -1,96 +1,92 @@
 /* PreviewTheme::Default: colors only, over base.css. `hr` is painted by `border-top-color`, never
  * `background-color`. See specs/markdown-stylesheet.md#border-compensation */
 
-body.wolf-markdown {
-  --wolf-theme-bg: #1b1b1b;
-  color: #d4d4d4;
-  /* Normal's background, which the root element's style carries, else this palette's own.
-   * See specs/architecture.md#theming */
-  background-color: var(--wolf-normal-bg, var(--wolf-theme-bg));
-  color-scheme: light dark;
+/* Each colour is Neovim's, from a custom property on the root element, else this palette's own.
+ * See specs/markdown-stylesheet.md#colours */
+html {
+  color-scheme: var(--wolf-color-scheme, light dark);
 }
 
-body.wolf-markdown h1,
-body.wolf-markdown h2,
-body.wolf-markdown h3,
-body.wolf-markdown h4,
-body.wolf-markdown h5,
+body.wolf-markdown {
+  --wolf-theme-fg: #d4d4d4;
+  --wolf-theme-bg: #1b1b1b;
+  --wolf-theme-heading: #ffffff;
+  --wolf-theme-link: #4ea1ff;
+  --wolf-theme-code-fg: #e6e6e6;
+  --wolf-theme-code-bg: #2b2b2b;
+  --wolf-theme-pre-bg: #252525;
+  --wolf-theme-quote: #a8a8a8;
+  --wolf-theme-rule: #3a3a3a;
+  --wolf-theme-th-bg: #262626;
+  color: var(--wolf-normal-fg, var(--wolf-theme-fg));
+  background-color: var(--wolf-normal-bg, var(--wolf-theme-bg));
+}
+
+body.wolf-markdown h1 {
+  color: var(--wolf-h1, var(--wolf-theme-heading));
+}
+
+body.wolf-markdown h2 {
+  color: var(--wolf-h2, var(--wolf-theme-heading));
+}
+
+body.wolf-markdown h3 {
+  color: var(--wolf-h3, var(--wolf-theme-heading));
+}
+
+body.wolf-markdown h4 {
+  color: var(--wolf-h4, var(--wolf-theme-heading));
+}
+
+body.wolf-markdown h5 {
+  color: var(--wolf-h5, var(--wolf-theme-heading));
+}
+
 body.wolf-markdown h6 {
-  color: #ffffff;
+  color: var(--wolf-h6, var(--wolf-theme-heading));
 }
 
 body.wolf-markdown a {
-  color: #4ea1ff;
+  color: var(--wolf-link, var(--wolf-theme-link));
 }
 
 body.wolf-markdown code {
-  background-color: #2b2b2b;
-  color: #e6e6e6;
+  background-color: var(--wolf-code-bg, var(--wolf-theme-code-bg));
+  color: var(--wolf-code-fg, var(--wolf-theme-code-fg));
 }
 
 body.wolf-markdown pre {
-  background-color: #252525;
+  background-color: var(--wolf-pre-bg, var(--wolf-theme-pre-bg));
 }
 
 body.wolf-markdown blockquote {
-  color: #a8a8a8;
+  color: var(--wolf-quote, var(--wolf-theme-quote));
 }
 
 body.wolf-markdown th,
 body.wolf-markdown td {
-  border-color: #3a3a3a;
+  border-color: var(--wolf-rule, var(--wolf-theme-rule));
 }
 
 body.wolf-markdown th {
-  background-color: #262626;
+  background-color: var(--wolf-th-bg, var(--wolf-theme-th-bg));
 }
 
 body.wolf-markdown hr {
-  border-top-color: #3a3a3a;
+  border-top-color: var(--wolf-rule, var(--wolf-theme-rule));
 }
 
 @media (prefers-color-scheme: light) {
   body.wolf-markdown {
+    --wolf-theme-fg: #1f1f1f;
     --wolf-theme-bg: #f4f4f4;
-    color: #1f1f1f;
-  }
-
-  body.wolf-markdown h1,
-  body.wolf-markdown h2,
-  body.wolf-markdown h3,
-  body.wolf-markdown h4,
-  body.wolf-markdown h5,
-  body.wolf-markdown h6 {
-    color: #111111;
-  }
-
-  body.wolf-markdown a {
-    color: #0969da;
-  }
-
-  body.wolf-markdown code {
-    background-color: #e8e8e8;
-    color: #1f1f1f;
-  }
-
-  body.wolf-markdown pre {
-    background-color: #ffffff;
-  }
-
-  body.wolf-markdown blockquote {
-    color: #656565;
-  }
-
-  body.wolf-markdown th,
-  body.wolf-markdown td {
-    border-color: #d0d0d0;
-  }
-
-  body.wolf-markdown th {
-    background-color: #eaeaea;
-  }
-
-  body.wolf-markdown hr {
-    border-top-color: #d0d0d0;
+    --wolf-theme-heading: #111111;
+    --wolf-theme-link: #0969da;
+    --wolf-theme-code-fg: #1f1f1f;
+    --wolf-theme-code-bg: #e8e8e8;
+    --wolf-theme-pre-bg: #ffffff;
+    --wolf-theme-quote: #656565;
+    --wolf-theme-rule: #d0d0d0;
+    --wolf-theme-th-bg: #eaeaea;
   }
 }

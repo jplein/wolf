@@ -9,8 +9,9 @@ use super::frame_stats::{
 };
 use super::ink::channel_distance;
 use super::preview_render::{
-    PICKOVER_CONTROL_MIN_INK_PX, PICKOVER_HEADING_INK, PICKOVER_OTHER_FILE, PICKOVER_OTHER_HEADING,
-    PICKOVER_SOURCE_FILE, PICKOVER_SOURCE_HEADING, PICKOVER_SOURCE_PARAGRAPH,
+    PICKOVER_CONTROL_MIN_INK_PX, PICKOVER_HEADING_INK, PICKOVER_HEADING_SEED, PICKOVER_OTHER_FILE,
+    PICKOVER_OTHER_HEADING, PICKOVER_SOURCE_FILE, PICKOVER_SOURCE_HEADING,
+    PICKOVER_SOURCE_PARAGRAPH,
 };
 use super::*;
 
@@ -693,19 +694,27 @@ pub(crate) const LINK_CUR_AFTER_NAME: &str = "lnkcurb.txt";
 /// The BLUE channel a pixel must exceed to be a candidate for the rendered link
 /// colour.
 ///
-/// The dark theme's link colour is `#4ea1ff` (`wolf-core`'s
-/// `markdown/themes/default.css`) against a page background of blue channel 27 and `#d4d4d4`
-/// body text, and [`SMOKE_APPEARANCE`] pins the appearance to `dark`, so a high blue
-/// channel alone already separates the link from everything else the document draws.
+/// The link colour is [`LINK_GROUP_FG`], which the smoke gives its Neovim's link group, against
+/// `Normal`'s page background of blue channel 27 and `#e0e2ea` body text under
+/// [`SMOKE_APPEARANCE`]'s `dark`, so a high blue channel alone already separates the link from
+/// everything else on the page but the text.
 const LINK_BLUE_MIN_B: u8 = 150;
 
 /// How far the blue channel must exceed the RED channel for a pixel to count as link
 /// ink.
 ///
-/// This is the half that rejects the theme's near-grey body text: `#d4d4d4` has a
-/// blue channel of 212, comfortably over [`LINK_BLUE_MIN_B`], and only the
+/// This is the half that rejects `Normal`'s near-grey body text: `#e0e2ea` has a
+/// blue channel of 234, comfortably over [`LINK_BLUE_MIN_B`], and only the
 /// blue-over-red margin tells it apart from the link. `#4ea1ff` clears it by 177.
 const LINK_BLUE_MIN_MARGIN: u16 = 60;
+
+/// The foreground the link smoke gives `@markup.link.label.markdown_inline`, the group a
+/// preview's link takes its colour from, as a packed `0xRRGGBB`.
+///
+/// Neovim's built-in colorscheme sets no link foreground, so a link there is drawn in `Normal`'s
+/// `#e0e2ea`, whose blue clears red by 10, short of [`LINK_BLUE_MIN_MARGIN`]. Seeded through
+/// [`seed_smoke_highlights`], it gives the page the blue [`is_link_blue`] finds.
+const LINK_GROUP_FG: u32 = 0x004e_a1ff;
 
 /// How far inside the preview pane's LEFT and RIGHT edges the link search starts.
 ///
@@ -1777,6 +1786,13 @@ fn preview_link_click_repoints_the_pane_under_cage() {
     );
 
     let cwd = make_temp_cwd();
+    seed_smoke_highlights(
+        &smoke_state_dir(&cwd),
+        &format!(
+            "vim.api.nvim_set_hl(0, \"@markup.link.label.markdown_inline\", \
+             {{ fg = {LINK_GROUP_FG} }})"
+        ),
+    );
     // `write_relaunch_fixtures` creates no parents. Made here, where this layout is load-bearing.
     let fixture_dir = cwd.join(LINK_FIXTURE_DIR);
     std::fs::create_dir_all(&fixture_dir).unwrap_or_else(|e| {
@@ -1883,10 +1899,10 @@ fn preview_link_click_repoints_the_pane_under_cage() {
              pane is an ordinary editor and assertion 4 below is red too — check that \
              `:WolfPreviewInOtherPane` still resolves and still splits; (b) the document \
              rendered but the link was not styled \
-             as one, i.e. `markdown.rs` stopped emitting an `<a>` or the theme's link colour \
-             changed; (c) the appearance is not `dark`, so the light palette's link colour is on \
-             screen instead — {SMOKE_APPEARANCE:?} is what `write_smoke_config` seeds. PNG kept \
-             at {}.",
+             as one, i.e. `markdown.rs` stopped emitting an `<a>`, or the link group seeded at \
+             LINK_GROUP_FG = {LINK_GROUP_FG:#08x} no longer reaches the page's link colour; (c) \
+             the page shows a palette's link colour, so Neovim's colours never reached its root \
+             style. PNG kept at {}.",
             rect.x0,
             rect.x1,
             rect.y0,
@@ -2269,6 +2285,11 @@ const PREVIEW_THEME_LIGHT_WINS_NAME: &str = "wolf_gnome_preview_theme_wins_2.txt
 /// `nvim_get_hl(0, {name = 'Normal'}).bg`, and the editor pane of every capture here reads it.
 pub(crate) const PREVIEW_DARK_BG: (u8, u8, u8) = (0x14, 0x16, 0x1b);
 
+/// The `Normal` foreground the checkout's captive Neovim reports under `background=dark`,
+/// `#e0e2ea`, measured as [`PREVIEW_DARK_BG`] is: the preview page's body text, which is
+/// `Normal`'s. Re-typed for the reason [`PREVIEW_DARK_BG`] gives.
+pub(crate) const PREVIEW_DARK_FG: (u8, u8, u8) = (0xe0, 0xe2, 0xea);
+
 /// The same under `background=light`: `#e0e2ea`, measured the same way after `set
 /// background=light`. See [`PREVIEW_DARK_BG`] for why it is re-typed.
 pub(crate) const PREVIEW_LIGHT_BG: (u8, u8, u8) = (0xe0, 0xe2, 0xea);
@@ -2289,10 +2310,6 @@ const THEME_DARK_BG: (u8, u8, u8) = (0x1b, 0x1b, 0x1b);
 /// was reading DARK before the call — so the forced value OVERRIDES the ambient one
 /// rather than coinciding with it.
 const THEME_LIGHT_BG: (u8, u8, u8) = (0xf4, 0xf4, 0xf4);
-
-/// The dark palette's body text, `#d4d4d4` in `markdown/themes/default.css`, as `(r, g, b)`.
-/// Re-typed for the reason [`PREVIEW_DARK_BG`] gives.
-pub(crate) const THEME_DARK_TEXT: (u8, u8, u8) = (0xd4, 0xd4, 0xd4);
 
 /// The `Normal` background the theme smoke sets live with a preview open, as `(r, g, b)`:
 /// Lighthouse's light one, `#f6f6f6`, which is neither appearance's `Normal` nor either
@@ -2336,8 +2353,8 @@ const THEME_MIN_INK_PX: usize = 200;
 ///
 /// Both clauses are load-bearing and each rejects a different thing. `b >
 /// [`LINK_BLUE_MIN_B`]` rejects the page's dark background, blue channel 27; the
-/// blue-over-red margin rejects its `#d4d4d4` body text, whose blue channel is 212 and
-/// would sail past the first clause on its own. The theme's link colour `#4ea1ff`
+/// blue-over-red margin rejects its `#e0e2ea` body text, whose blue channel is 234 and
+/// would sail past the first clause on its own. The link's [`LINK_GROUP_FG`], `#4ea1ff`,
 /// clears the first by 105 and the second by 177.
 ///
 /// The margin is computed in `u16` rather than `u8` so a red channel near 255 cannot
@@ -2778,7 +2795,7 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
      run 2.";
 
 /// A preview's page shows the editor's `Normal` background under each configured `appearance`,
-/// with its palette's text over it, and follows a live change of `Normal`.
+/// with text over it, and follows a live change of `Normal`.
 ///
 /// ## The scenario
 ///
@@ -2789,8 +2806,8 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
 /// `tesseract` reads no colour, so the evidence is the colour of pixels.
 ///
 /// The appearance reaching Neovim is `configured_appearance_reaches_neovims_background_under_cage`'s
-/// claim, and the appearance reaching the page's palette through libadwaita and WebKitGTK is
-/// `preview_code_block_background_follows_the_configured_appearance_under_cage`'s. This smoke
+/// claim, and `preview_code_block_background_follows_the_configured_appearance_under_cage` reads
+/// Neovim's code-block colour on the page at both appearances. This smoke
 /// claims what joins the page to the editor: its background is the `Normal` the grid fills
 /// with, not its palette's own, at both appearances and after a change made while it is open.
 ///
@@ -3466,6 +3483,10 @@ pub(crate) fn colour_extent(
 /// are counted. The right half must clear [`PICKOVER_CONTROL_MIN_INK_PX`], a floor reused from
 /// the picker smoke rather than re-measured.
 ///
+/// The editor draws a level-1 heading in that white too, as [`PICKOVER_HEADING_SEED`] says. The
+/// control's left pane shows [`PICKOVER_OTHER_HEADING`], at level 2, and must hold no ink; the
+/// sample's left half shows the source's own `h1` in that white, and no assertion reads it.
+///
 /// **Ink is the sole discriminator.** The page's background is the editor's own `Normal`, and
 /// so is the view's background before the page paints, so no colour but the document's ink
 /// tells a rendered preview from a blank one. The 0×0-viewport view draws no document and reads
@@ -3526,8 +3547,9 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
             (PICKOVER_OTHER_FILE, PICKOVER_OTHER_HEADING),
         ],
     );
+    seed_smoke_highlights(&smoke_state_dir(&cwd), PICKOVER_HEADING_SEED);
 
-    // Forced dark, for the picker smoke's reason: the heading's colour is a dark-palette value.
+    // Forced dark, for the picker smoke's reason: the page's other colours are Neovim's dark ones.
     let config = smoke_config_dir_at(
         &cwd,
         NEWVIEW_SUFFIX,
@@ -3725,8 +3747,10 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
          (needs none). This is the CONTROL, taken in the view the preview opened with, before any \
          split, so the sample below would prove nothing whatever it read. Little ink on the right \
          and none on the left: the cold open drew no document. Ink on the left: the preview \
-         landed in the left pane, or something besides the preview paints that exact colour, and \
-         the halves cannot be trusted to tell the preview apart. Capture kept at {}.",
+         landed in the left pane, or something besides the preview paints that exact colour, \
+         such as an editor's level-1 heading, which PICKOVER_HEADING_SEED colours as it does the \
+         page's (PICKOVER_OTHER_HEADING is level 2 for that reason), and the halves cannot be \
+         trusted to tell the preview apart. Capture kept at {}.",
         control_png.display()
     );
 
@@ -3745,9 +3769,9 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
          out at a 0×0 viewport because its host was not yet allocated when it first rendered, so \
          the view's background shows and no document does. Check that the app's `gtk-xft-dpi` \
          pin in crates/wolf-gnome/src/app.rs still runs before any preview view exists; an empty \
-         document reads the same, but the control drew this source. Ink in the LEFT half instead \
-         means the split put the preview on the left, which assertion 6 cannot see. Captures \
-         kept at {} and {}.",
+         document reads the same, but the control drew this source. The left half's count is \
+         the source's editor drawing its own `h1` in the seeded white, so it cannot say where \
+         the preview went. Captures kept at {} and {}.",
         control_png.display(),
         sample_png.display()
     );
