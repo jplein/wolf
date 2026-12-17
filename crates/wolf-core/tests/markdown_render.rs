@@ -72,6 +72,27 @@ fn shown_body(html: &str) -> &str {
         .map_or("(the document has no `<body` tag)", |at| &html[at..])
 }
 
+/// `head` with the text of each `<style>` element cut to a marker: what a failure
+/// message prints of a document's head, whose style inlines every face as base64 and
+/// would bury the charset, the policy meta and any `<script` or meta refresh.
+fn shown_head(head: &str) -> String {
+    let mut shown = String::new();
+    let mut rest = head;
+    while let Some(open) = rest.find("<style") {
+        let Some(text) = rest[open..].find('>').map(|at| open + at + 1) else {
+            break;
+        };
+        let Some(close) = rest[text..].find("</style>").map(|at| text + at) else {
+            break;
+        };
+        shown.push_str(&rest[..text]);
+        shown.push_str("(the style's text, cut)");
+        rest = &rest[close..];
+    }
+    shown.push_str(rest);
+    shown
+}
+
 /// The per-100-column marker stride (`MARKER_COLUMN_STRIDE = 100`), re-declared
 /// LOCALLY as a behavioral constant. The source const is public and could be
 /// imported, but pinning the literal here keeps the assertion independent of the
@@ -3769,11 +3790,15 @@ fn policy_directives(head: &str) -> Vec<(String, Vec<String>)> {
             "the head does not open with the charset and then the policy meta \
              ({POLICY_HEAD_PREFIX:?}). No policy meta means a previewed document's script, \
              frames and forms are refused by nothing in the page; a meta after other head \
-             content means it is no longer the first thing the head says: {head}"
+             content means it is no longer the first thing the head says: {}",
+            shown_head(head)
         )
     });
     let value = &rest[..rest.find('"').unwrap_or_else(|| {
-        panic!("the policy meta's `content` attribute is never closed: {head}")
+        panic!(
+            "the policy meta's `content` attribute is never closed: {}",
+            shown_head(head)
+        )
     })];
     let mut directives: Vec<(String, Vec<String>)> = value
         .split(';')
@@ -3791,12 +3816,13 @@ fn policy_directives(head: &str) -> Vec<(String, Vec<String>)> {
 fn hostile_document_renders_with_the_policy_in_its_head() {
     let html = render_html(HOSTILE_SOURCE, PreviewTheme::Default);
     let head = document_head(&html);
+    let shown = shown_head(head);
 
     assert!(
         head.starts_with(POLICY_HEAD_PREFIX),
         "the head must open with the charset and then the content security policy meta \
          ({POLICY_HEAD_PREFIX:?}). Without it every script, frame and form a previewed \
-         document carries is refused by nothing in the page itself: {head}"
+         document carries is refused by nothing in the page itself: {shown}"
     );
 
     let directives = policy_directives(head);
@@ -3847,7 +3873,7 @@ fn hostile_document_renders_with_the_policy_in_its_head() {
         !lower_head.contains("<script") && !lower_head.contains("http-equiv=\"refresh\""),
         "the head must carry no `<script` and no meta refresh: the document's raw HTML \
          belongs in the body, and a head copy of it would be read before the policy \
-         applies to anything: {head}"
+         applies to anything: {shown}"
     );
     let body = &html[head.len()..];
     assert!(
