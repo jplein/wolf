@@ -634,8 +634,9 @@ const OPENRECENT_START_HEADING: &str = "# ZZORBASE";
 /// renders the constant `~/orzulu`, and so does its sidebar's root row.
 ///
 /// Because it IS drawn, it must not contain [`OPENRECENT_OCR_PRESENT`]: the title
-/// would then satisfy assertion 5 with no sidebar rooted there. That crossed pair is
-/// asserted in `restore_fixture_names_cannot_satisfy_their_own_assertions`.
+/// would then satisfy `open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage`'s
+/// assertion 5 with no sidebar rooted there. That crossed pair is asserted in
+/// `restore_fixture_names_cannot_satisfy_their_own_assertions`.
 pub(crate) const OPENRECENT_TARGET_DIR: &str = "orzulu";
 
 /// The file dropped inside [`OPENRECENT_TARGET_DIR`]. Its **name** is the asserted

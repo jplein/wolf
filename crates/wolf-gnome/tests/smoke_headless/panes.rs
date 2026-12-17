@@ -778,7 +778,7 @@ pub(crate) const STATUS_FIXTURE_BODY: &str = "# ZZCHROMEBODY";
 ///
 /// The file lives outside the search root, so no sidebar row bears it; the cmdline
 /// carries [`STATUS_OCR_MARKER`] by capture time, not an `:e` path; and Neovim draws
-/// no statusline of its own (assertion 3).
+/// no statusline of its own (the per-pane statusbar smoke's assertion 3).
 pub(crate) const STATUS_OCR_A: &str = "statusalfa";
 
 /// Lowercased substring OCR MUST find: [`STATUS_FILE_B`]'s name, drawn by the SPLIT
@@ -793,7 +793,8 @@ pub(crate) const STATUS_OCR_B: &str = "statusbravo";
 /// * it replaces the `:e $STATUS_FILE_B` toast in the cmdline strip, which would
 ///   otherwise put [`STATUS_OCR_B`] on the page with no status bar drawn at all;
 /// * it is this capture's PROOF OF LIFE — the window was still painting when `grim`
-///   ran — which is why assertion 4 is a precondition with no revert.
+///   ran — which is why the per-pane statusbar smoke's assertion 4 is a precondition
+///   with no revert.
 pub(crate) const STATUS_OCR_MARKER: &str = "statusready";
 
 /// Name of the file the captive Neovim writes its `winheight(0)` and `&laststatus`
@@ -2148,11 +2149,11 @@ pub(crate) const TABS_READ_F_NAME: &str = "tb_readf.txt";
 /// open under `gtk-titlebar-style: native`.
 ///
 /// MEASURED with [`TAB_BAR_HEIGHT_EXPECTED`], through the same geometry log: the bar
-/// spans the whole 1280 px output (it is above the `gtk::Paned`, not inside the
-/// pane area) and two pages split it evenly, so the centres are at x = 320 and
-/// x = 960. A quarter of the width is therefore the first tab's centre and is 320 px
-/// clear of the boundary between them — the widest margin available, which is what
-/// makes "this click selects tab ONE" robust rather than lucky.
+/// spans the whole output (it is above the `gtk::Paned`, not inside the pane area)
+/// and two pages split it evenly. A quarter of the width is therefore the first tab's
+/// centre, a quarter of the output clear of the boundary between them — the widest
+/// margin available, which is what makes "this click selects tab ONE" robust rather
+/// than lucky.
 ///
 /// Unlike the crash overlay's button, a CENTRE is the right target here: what the
 /// click has to discriminate is WHICH tab, not how wide one is.
