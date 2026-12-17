@@ -10,11 +10,12 @@ import XCTest
 /// or while it asks, which answers the route as Cancel, so a `wolf` command it carries out is
 /// answered rather than left to wait out its timeout (`specs/sessions.md#versions`).
 ///
-/// Premises, measured offscreen on the worker by the plan that added these tests: a sheet begun
-/// on a never-shown window returns at once, and AppKit calls its handler neither when the window
-/// closes under it nor for a sheet begun on a closed window. `close()` posts the window's
-/// `willCloseNotification` before it returns, and `endSheet(_:returnCode:)` calls the handler
-/// with that code before it returns. Whether a window on a display behaves alike is PC10's.
+/// Premises, measured offscreen on the macOS worker
+/// (`notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#a-session-of-another-version`):
+/// a sheet begun on a never-shown window returns at once, and AppKit calls its handler neither
+/// when the window closes under it nor for a sheet begun on a closed window. `close()` posts the
+/// window's `willCloseNotification` before it returns, and `endSheet(_:returnCode:)` calls the
+/// handler with that code before it returns. Whether a window on a display behaves alike is PC10's.
 @MainActor
 final class RestartPromptTests: XCTestCase {
 
