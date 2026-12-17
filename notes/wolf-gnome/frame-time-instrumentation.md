@@ -4,7 +4,7 @@ Last verified at commit `6298d01fb761da1bfdd64a0a25671a40b9d4e525`.
 
 A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
 
-`WOLF_FRAME_STATS` arms an off-by-default measurement of the keystroke-to-pixel path, split the way everything here is split: a pure seam and a process-global glue module, each described in its module doc, [`frame_stats.rs`](../../crates/wolf-gnome/src/frame_stats.rs)'s and [`frame_metrics.rs`](../../crates/wolf-gnome/src/frame_metrics.rs)'s. [`build.md`](../../build.md) owns how to run one.
+`WOLF_FRAME_STATS` arms an off-by-default measurement of the keystroke-to-pixel path, split the way everything here is split: a pure seam and a process-global glue module, each described in its module doc, [`frame_stats.rs`](../../crates/wolf-gnome/src/frame_stats.rs)'s and [`frame_metrics.rs`](../../crates/wolf-gnome/src/frame_metrics.rs)'s. [Measuring frame times](../build-recipes.md#measuring-frame-times) has how to run one.
 
 **The bucket set is derived from the GTK draw path rather than transliterated from macOS, and it has two top-level families rather than one tree.** `queue_draw` only marks a widget dirty; GTK invokes the draw funcs from the frame clock after the wake handler has returned, so the `draw.*` buckets sit beside `wake` and not inside it. Summing the two families double-counts nothing; summing a parent with its own children counts those children twice.
 

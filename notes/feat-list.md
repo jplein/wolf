@@ -1,6 +1,6 @@
 # Feature list: macOS vs Linux
 
-Last verified at commit `cc60afb1257ee0c5474105e363d0d452ba050afb`.
+Last verified at commit `5f184d91a066448627a0e7e84558c34000824820`.
 
 A per-feature parity ledger for the two front-ends, `wolf-macos` (AppKit/Swift, over the `wolf-ffi` swift-bridge surface) and `wolf-gnome` (GTK 4 / libadwaita, consuming `wolf-core` directly). Its purpose is to be a task list for bringing the Linux application up to the macOS application.
 
@@ -64,7 +64,7 @@ Horizontal scroll, non-primary buttons over an editor pane and kinetic scrolling
 
 The content cap, its centred grid, the full-width toggle and the synthetic scrollbar land together on Linux, with two deliberate divergences from macOS. Only the thumb is drawn and it never fades, because a fade needs the periodic timer [Threading and the wake](crates-wolf-gnome-src-decisions.md#threading-and-the-wake) forbids. And the centring offset is floored to whole device pixels, because a half-pixel `cr.translate` resamples every glyph and this front-end has no HiDPI story.
 
-Pointer input is verified at two levels — the seams through a live Neovim, and four cage smokes injecting real pointer events into the running application via [`wolf-pointer-inject`](../tools/wolf-pointer-inject/README.md). What that leaves unproven is listed in [What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-pointer-and-drawing.md).
+Pointer input is verified at two levels — the seams through a live Neovim, and cage smokes injecting real pointer events into the running application via [`wolf-pointer-inject`](../tools/wolf-pointer-inject/README.md). What that leaves unproven is listed in [What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-pointer-and-drawing.md).
 
 Composition is where the two front-ends' mechanisms differ most, so the ticked row means different things on each side. In an editor pane macOS composes through a Carbon `UCKeyTranslate` wrapper that threads dead-key state across keystrokes, and only in option-as-option mode: its subject is one key. Text inserted there with no keystroke, from the emoji picker or dictation, reaches Neovim as one modifier-free character event each, as Linux's commits do.
 
@@ -183,7 +183,9 @@ The Linux boxes for the rendered document do not rest on the same evidence, and 
 
 The colours row rests on the stylesheet's DOM tests on both platforms, whose colour rule reads each coloured element with and without Neovim's colours, and on `preview_colours.rs`, which reads each chain's resolved colours from a real Neovim. For `Normal`'s background it also rests on `preview_document_follows_the_configured_appearance_under_cage`, which reads the editor's `Normal` across the preview at both configured appearances and again after a typed `:hi Normal`. On macOS, `PreviewBackgroundTests` also follows a `Normal` change into a loaded page without a reload.
 
-Math rests on a recorded measurement instead, and the bundled text faces on none, because the only decisive discriminator is deleting a face's `@font-face` rule from inside the running web view and re-measuring, and a smoke drives the app from outside. The smoke prints its own readings on its `readings:` lines, which `--nocapture` shows ([Diagnosing a smoke](../crates/wolf-gnome/tests/smoke_headless/README.md#diagnosing-a-smoke)); the font measurement lives in [What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-preview.md).
+The bundled text faces rest on the stylesheet's DOM tests on both platforms. Their `faces` fixture asks that an element with text use every bundled face, and each face a page uses must read `loaded` in its `FontFaceSet` entry with `document.fonts.check()` agreeing. That a glyph is drawn from that face is inferred from the font stack, not measured ([Face loading](crates-wolf-core-src-markdown-decisions.md#face-loading)).
+
+Math rests on a recorded measurement instead, because the only decisive discriminator is deleting a face's `@font-face` rule from inside the running web view and re-measuring, and a smoke drives the app from outside. The smoke prints its own readings on its `readings:` lines, which `--nocapture` shows ([Diagnosing a smoke](../crates/wolf-gnome/tests/smoke_headless/README.md#diagnosing-a-smoke)); the font measurement lives in [What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-preview.md).
 
 Link following and the anonymous-buffer preview are ticked on different evidence again. Link following is proved by a pointer smoke that clicks a rendered link and reads `tabpagebuflist()` back out of the captive Neovim, with the click point re-derived from the smoke's own capture so a stale constant cannot pass; its fixtures sit in a subdirectory precisely so a missing base URI cannot be answered by the working directory instead. The anonymous-buffer row is proved by a never-written `Untitled 2.md` reaching a bound preview, which one readback string establishes for the naming autocmd, the Markdown filetype gate and the preview binding at once.
 

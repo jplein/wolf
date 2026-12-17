@@ -34,7 +34,7 @@ Core's pane model holds the drawer outside its tree ([Focus](../specs/pane-model
 
 ## Frame-time instrumentation
 
-Recording a frame-time sample never changes what is painted, and with `WOLF_FRAME_STATS` unset the cost at each call site is one `Bool` test. [Frame-time instrumentation](../build.md#frame-time-instrumentation) gives the variables and the capture path.
+Recording a frame-time sample never changes what is painted, and with `WOLF_FRAME_STATS` unset the cost at each call site is one `Bool` test. [Frame-time instrumentation](../build.md#frame-time-instrumentation) gives the variables, and [Measuring frame times](build-recipes.md#macos) the capture path.
 
 `bazel run //crates/wolf-macos:WolfRelease` launches the app with the environment passed through too, since the rules_apple runner invokes the inner binary as a direct child, but it is a poor measurement. It unzips a temporary copy to a path that changes every launch, which macOS treats as a different app for TCC prompts and saved window state, and its output interleaves with Bazel's client output.
 

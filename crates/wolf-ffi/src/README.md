@@ -44,8 +44,6 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 `mod command_kind` is the Rust side's record of each `wolf_core::Command` discriminant, contiguous from 0 but for its retired values. A removed command's value is retired: it joins `command_kind::RETIRED`, is never renumbered or reused, and Swift decodes it as it decodes any unknown value ([why](../../../notes/crates-wolf-ffi-src-decisions.md#discriminant-tables-are-append-only)).
 
-`CommandSeamTests` checks Swift's decode through `wolf_ffi_command_kind_end`, `wolf_ffi_command_kind_retired` and `wolf_ffi_command_kind`, which the app does not call.
-
 ## Panes
 
 `sync_panes`, `pane_layout` and the `pane_*` operations bridge core's [pane model](../../../specs/pane-model.md), which says when a front-end calls each. `FfiPaneLayout` crosses the published tree in pre-order as parallel columns of per-node values, and the bound panes as parallel columns of their own.
@@ -54,21 +52,19 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 Core pushes a preview's body, and `FfiPreview.body_version` moves with each push. `preview_body` reads that body for an in-place swap and `preview_page` the page around it for a full load, both from the snapshot, with no Neovim call. `preview_asset` answers a `wolf-preview:` image request under core's guard ([Preview trust §5](../../../specs/preview-trust.md#5-the-image-url-scheme)). Swift keeps no copy of core's link classification, scheme or marker stride: it reads them through `wolf_ffi_classify_preview_link`, `wolf_ffi_preview_scheme` and `wolf_ffi_marker_column_stride`.
 
-The `wolf_ffi_dom_` functions give the macOS stylesheet tests wolf-core's `MEASURE_SCRIPT`, the stylesheet fixtures' names and texts, and `check`'s violations; the app does not call them.
-
 `is_markdown_active()` is true from launch, because the startup buffer is the Markdown-typed `Untitled.md`, and it stays true across a Markdown-to-Markdown `:e`. So it never shows that a file opened: wait on `current_file()` for that.
 
 ## The open channel
 
 `wolf_ffi_open_listen` binds core's listener and has it take the `new-`, `close-` and `focus-` commands, which `wolf_ffi_open_drain` drains with the open requests, in arrival order. Each `FfiOpenItem` is an open request or a command, which `command()`'s `mod window_command` discriminant tells apart.
 
-An open request's `session_id()` is the `WOLF_SESSION_ID` its `wolf` ran with, and a `new-` command's `command_session()` and `command_dir()` are its `--session` and `--dir`. An item's `machine()` is `--host`'s machine, `""` for this one, and an open request's `kind()` and `path()` are then that machine's, as `wolf` resolved them through its broker. A command's item answers it once, through `answer`, which takes the session of the tab it opened, `answer_not_found` or `answer_refused`, and an item dropped unanswered answers it `unreachable`.
+A command's item answers it once, through `answer`, which takes the session of the tab it opened, `answer_not_found` or `answer_refused`, and an item dropped unanswered answers it `unreachable`.
 
 `wolf_ffi_open_answer_windows` has the bound listener answer `list-` and `get-` from the shared app-state store, and `wolf_ffi_app_state_set_focused` records the focused window there, saving nothing. Attaching the store is a call of its own, so binding the listener opens no store ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-open-channel)).
 
 ## Application state
 
-The windows a commit submits cross as a builder of free functions; `wolf_ffi_app_state_begin`'s doc gives the order of calls. A tab a core holds goes by its tab ID alone, since `assign_tab_id` has its core post its own tab to the shared store, and only a saved tab no core holds replays its tree, in post order ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-application-state-builder)). What only the front-end holds of a tab, its folder flag, sidebar and preview scrolls, it hands the core through the handle's setters, and `capture_views` captures every pane at the moments the front-end owns.
+The windows a commit submits cross as a builder of free functions; `wolf_ffi_app_state_begin`'s doc gives the order of calls. A tab a core holds goes by its tab ID alone, and only a saved tab no core holds replays its tree, in post order ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-application-state-builder)). What only the front-end holds of a tab, its folder flag, sidebar and preview scrolls, it hands the core through the handle's setters, and `capture_views` captures every pane at the moments the front-end owns.
 
 Every window shares one process-wide store, and `shutdown` does not flush it: the final write is the front-end's `wolf_ffi_app_state_flush`, before any Neovim exits.
 
@@ -80,12 +76,6 @@ An `FfiAttach` gives its handle once through `take_handle()`, else says why in `
 
 `session_ended()` reads that the server announced the session's end, and `connection_lost()` that the connection dropped otherwise, so a front-end closes the tab on the first and reconnects on the second. `end_session` is the client's `end`, and `session_ender` hands out an `FfiSessionEnder`, whose own `end_session` is the same off the main thread. `is_driver` and `take_driver` are [the driver](../../../specs/sessions.md#the-driver)'s.
 
-`assign_tab_id` on a detaching handle makes its tab name the session in the shared store, through `AppStateStore::serve_tab`, so the store writes neither that session's row nor its directory's project state, which the server writes. `wolf_ffi_app_state_serve_tab` does the same for a saved tab whose attach failed, and `wolf_ffi_app_state_tab_session` reads the session a tab's reference names.
-
 A handle from `wolf_ffi_attach_remote` names its machine in `machine()`, which is `""` for every other handle. Its `record_recent_dir` records the folder with its machine, which `wolf_ffi_recent_folders` and the palette's Open Recent rows list among every machine's, and its `assign_tab_id` names the machine in the store through `AppStateStore::serve_remote_tab`, which `wolf_ffi_app_state_tab_machine` reads back ([why](../../../notes/crates-wolf-ffi-src-decisions.md#a-handle-on-another-machine)).
 
-On a handle that is not attached, `assign_tab_id` gives the session the store holds for the tab, `AppStateStore::session_of`, as the ID its terminals carry, and `terminal_session_id` reads the ID a handle's terminals carry ([`WOLF_SESSION_ID`](../../../specs/cli-and-file-open.md#wolf_session_id)).
-
-The registry's free functions, `wolf_ffi_session_open`, `wolf_ffi_session_ensure`, `wolf_ffi_session_running`, `wolf_ffi_find_session` and `wolf_ffi_list_sessions`, block on sockets and on a server's start and touch no handle, so they may run off the main thread, and `wolf_ffi_list_sessions` should, since it waits on a wedged server. `wolf_ffi_session_restart` must, since it waits for the session's end.
-
-The broker's free functions, `wolf_ffi_remote_open`, `wolf_ffi_remote_ensure` and `wolf_ffi_remote_running`, wait on `ssh` and touch no handle, so a front-end calls them off the main thread once a window shows. They and `wolf_ffi_attach_remote` share one process-wide `Remotes`, built on first use with the `remote-wolf` paths of the configuration `wolf_ffi_load_config` loaded before it.
+The doc of each registry and broker free function, `wolf_ffi_session_*`, `wolf_ffi_list_sessions` and `wolf_ffi_remote_*`, says what it waits on and whether to call it off the main thread. The broker's functions and `wolf_ffi_attach_remote` share one process-wide `Remotes`, built on first use with the `remote-wolf` paths of the configuration `wolf_ffi_load_config` loaded before it.

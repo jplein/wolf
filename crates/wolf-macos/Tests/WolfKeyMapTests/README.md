@@ -30,28 +30,6 @@ A new file goes directly in this directory, by [the suites' rule](../README.md#a
 - A test that probes a decoder with a value outside its module reads `firstUnknownDiscriminant(_:)` from `BridgeTables.swift`, which follows the module, never a fixed literal: a value appended to the module would turn a literal probe into a known value.
 - A case that matches a generated script asserts the whole text it expects, never a fragment the script holds elsewhere: `contains("true")` would also match `PreviewCopySeam`'s own `pending = true`.
 
-## Cases shared with wolf-gnome
-
-Each of these Swift files, in this directory unless the bullet names another, shares its cases with a wolf-gnome test, in one vocabulary of ids, bounds and helper names, so the two stay diffable, and a case added to one belongs in the other where the other can hold it. They are copies, never one file both suites read ([why](../../../../notes/crates-wolf-macos-Tests-WolfKeyMapTests-decisions.md#cases-kept-in-step-with-wolf-gnome)).
-
-- `PickerSeamTests.swift`'s `nextSelection` and `restoredIndex` tables, with the tests of [`overlay_list.rs`](../../../wolf-gnome/src/overlays/overlay_list.rs).
-- `StatusbarTextTests.swift`, with `statusbar_text_table` in [`statusbar_layout.rs`](../../../wolf-gnome/src/statusbar_layout.rs).
-- `PreviewScrollSeamTests.swift`'s `arrives` table, with `a_load_arrives_on_a_first_load_or_a_source_switch` in [`pane_views.rs`](../../../wolf-gnome/tests/pane_views.rs).
-- `PaneZoomTests.swift`'s K10, with K10 in [`pane_render.rs`](../../../wolf-gnome/tests/pane_render.rs).
-- `TerminalPickerSeamTests.swift`, with [`terminal_picker.rs`](../../../wolf-gnome/tests/terminal_picker.rs).
-- `WakePassTests.swift`, with [`wake_pass.rs`](../../../wolf-gnome/tests/wake_pass.rs).
-- `WindowCloseSeamTests.swift`, with [`tab_close.rs`](../../../wolf-gnome/tests/tab_close.rs).
-- `CloseTabSeamTests.swift`'s M1, with M1 in [`tab_close.rs`](../../../wolf-gnome/tests/tab_close.rs).
-- `AttachSeamTests.swift`'s M3, M4 and RT1, `EndSessionSeamTests.swift`, `SessionPickerSeamTests.swift` and `RestartSeamTests.swift`, with [`session_ui.rs`](../../../wolf-gnome/tests/session_ui.rs).
-- `SessionSeamTests.swift`'s LR1, with LR1 in [`app_state_seam.rs`](../../../wolf-gnome/tests/app_state_seam.rs).
-- `OpenFolderSeamTests.swift`, with [`open_folder.rs`](../../../wolf-gnome/tests/open_folder.rs).
-- `FileOpenSeamTests.swift`, with [`open_request.rs`](../../../wolf-gnome/tests/open_request.rs).
-- `CwdTitleSeamTests.swift`'s RT2, with [`tab_titles.rs`](../../../wolf-gnome/tests/tab_titles.rs).
-- `RestoreSeamTests.swift`'s RT5 and RT8, with [`app_state_seam.rs`](../../../wolf-gnome/tests/app_state_seam.rs).
-- `RemoteSeamTests.swift`'s RT6 and RT7 and `RefusalSeamTests.swift`'s RT9, with [`remote_ui.rs`](../../../wolf-gnome/tests/remote_ui.rs).
-- `TabFocusSeamTests.swift`'s CL1, with CL1 in [`tab_focus.rs`](../../../wolf-gnome/tests/tab_focus.rs).
-- [`StrikethroughPaintTests.swift`](../WolfMacOSTests/StrikethroughPaintTests.swift)'s ST1 and ST2, in WolfMacOSTests, with ST1 and ST2 in [`strikethrough_paint.rs`](../../../wolf-gnome/tests/strikethrough_paint.rs).
-
 ## What only a person checks
 
 A seam's wiring into the app is `WolfMacOS`'s: [`WolfMacOSTests/`](../WolfMacOSTests/README.md) drives it where an offscreen window reaches it, and lists [what only a person checks](../WolfMacOSTests/README.md#what-only-a-person-checks). [wolf-ffi's tests](../../../wolf-ffi/tests/README.md) cover the Neovim side of a route, such as `:edit`, a preview or the other pane, against a real Neovim. No test checks these on screen, so they are a person's checks too:

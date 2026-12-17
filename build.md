@@ -93,9 +93,7 @@ nix develop --command cargo test --release -p wolf-gnome --test smoke_headless -
           preview::preview_pane_renders_and_edit_source_returns_under_cage
 ```
 
-What each of them covers belongs with the tests, in [`wolf-gnome/tests/smoke_headless`](crates/wolf-gnome/tests/smoke_headless/README.md).
-
-Outside the devShell the binary resolves every library it links through store RPATHs, but lacks the environment, and fails along two paths. With no display it prints `Gtk-WARNING: Failed to open display` and exits 1. With a display but none of the devShell's exports it logs a `GLib-GIO-CRITICAL` about `g_settings_schema_source_lookup`, which is no abort, then `failed to start core: WOLF_NVIM_BIN is not set`, and exits 0 having opened no window.
+What each of them covers belongs with the tests, in [`wolf-gnome/tests/smoke_headless`](crates/wolf-gnome/tests/smoke_headless/README.md). Outside the devShell the binary fails, as [Running the release binary outside the dev shell](notes/build-recipes.md#running-the-release-binary-outside-the-dev-shell) says.
 
 ### The Nix package
 
@@ -225,14 +223,7 @@ For both targets `macos_application` declares `Wolf.zip` as its output; the unzi
 
 `WolfRelease` is tagged [`manual`](#running-the-tests), so its first build is a full rebuild in a second configuration — every Rust crate, both Swift modules, the treesitter parsers, actool, code signing — which roughly doubles the on-disk output footprint. Incremental rebuilds within either configuration are unaffected.
 
-Nothing automated guards the transition, and the failure mode is silent: a broken one launches a working `-Onone` app. Two checks:
-
-```sh
-bazel aquery --output=text 'mnemonic("ExecutableSymlink", //crates/wolf-macos:WolfRelease)'
-ls -l "$APP/Contents/MacOS/Wolf"
-```
-
-The aquery action's input path must contain `-opt-`; a `-fastbuild-` input is the bug. The action's own configuration reads `darwin_arm64-fastbuild`, which is the top-level target's config and is expected. The size check is the conclusive one: the main binary is about 8.26 MB optimized against about 25.4 MB for fastbuild, roughly three times smaller.
+Nothing automated guards the transition, and a broken one silently launches a working `-Onone` app; the docstring of [`release.bzl`](crates/wolf-macos/release.bzl) gives the two checks that tell.
 
 ### Installing the app
 
@@ -310,16 +301,7 @@ ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/<crate>-<version>
 
 The C headers a `-sys` crate binds come from the dev shell: `pkg-config --variable=includedir gtk4` prints GTK's include directory.
 
-## Compiling a scratch Rust probe
-
-On macOS, the stable Rust toolchain that `MODULE.bazel` pins compiles a scratch file outside the checkout, such as a probe of how a system call behaves. Fetch its repository as a crate's is fetched, then print the `bin/` directory that holds its `rustc` and `clippy-driver`. The repository's name carries the host, here an Apple silicon Mac's:
-
-```sh
-nix develop --command bazel fetch --lockfile_mode=error --repo=@@rules_rust++rust+rust_macos_aarch64__aarch64-apple-darwin__stable_tools
-nix develop --command sh -c 'echo "$(bazel info --lockfile_mode=error output_base)/external/rules_rust++rust+rust_macos_aarch64__aarch64-apple-darwin__stable_tools/bin"'
-```
-
-Run either binary through `nix develop --command` with `--edition 2021`, the edition `MODULE.bazel` sets: `rustc` compiles the file, and `clippy-driver` compiles it with clippy's lints.
+On macOS the Rust toolchain `MODULE.bazel` pins also compiles a scratch file outside the checkout, as [Compiling a scratch Rust probe](notes/build-recipes.md#compiling-a-scratch-rust-probe) shows.
 
 ## Running the tests
 
@@ -419,58 +401,7 @@ The default `warn` level surfaces the RPC-timeout warning naming the wedged call
 
 Both front-ends carry an off-by-default measurement of the keystroke-to-pixel path, over the same three variables: `WOLF_FRAME_STATS=1` arms it, `WOLF_FRAME_STATS_INTERVAL` sets the report period in seconds, and `WOLF_FRAME_STATS_FILE` appends every report to a file as well as writing it to stderr. The line prefix and the column layout are identical on both, so two reports `diff` as text. Reports are activity-gated, so an idle application prints the enabled header and nothing more.
 
-### macOS
-
-The bucket set, the report format and most per-bucket caveats are on [`FrameStats.swift`](crates/wolf-macos/Sources/WolfKeyMap/FrameStats.swift)'s doc comments; the caveats on reading `wakes/key` and `prev.html` are in [WolfKeyMap's decisions](notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#frame-time-instrumentation).
-
-**Double-clicking `Wolf.app` shows nothing.** A bundle launched from the Finder is started by `launchd`, so it inherits `launchd`'s stderr, which reaches no terminal, and it does not inherit the shell environment either — so the flag would not even be set.
-
-**Measure `WolfRelease`, not `:Wolf`.** Numbers from the development build are `-Onone` Swift and unoptimized Rust; several buckets differ by three to ten times ([the measured penalty](notes/crates-wolf-macos-decisions.md#the-measured-penalty)), so they are comparable to nothing captured under `-c opt`.
-
-The capture path is to exec the bundle's inner binary directly. It inherits the terminal's stderr and environment while `Bundle.main` still resolves to the `.app`, so the bundled Neovim, fonts and `init.lua` load normally:
-
-```sh
-bazel build //crates/wolf-macos:WolfRelease
-ZIP=$(bazel cquery --output=files //crates/wolf-macos:WolfRelease 2>/dev/null)
-APP="${ZIP%.zip}_archive-root/Wolf.app"
-WOLF_FRAME_STATS=1 "$APP/Contents/MacOS/Wolf"
-```
-
-For an app that is genuinely double-clicked, or for a persistent log to `diff` between runs, write to a file and tail it:
-
-```sh
-WOLF_FRAME_STATS=1 WOLF_FRAME_STATS_FILE=/tmp/wolf-frame-stats.txt \
-  "$APP/Contents/MacOS/Wolf" &
-tail -f /tmp/wolf-frame-stats.txt
-```
-
-**A headless measure.** With `WOLF_FRAME_STATS=1`, [`EditorPaneRepaintTests`](crates/wolf-macos/Tests/WolfMacOSTests/EditorPaneRepaintTests.swift)' `testEveryRowOfATextFullGridInksItsGlyphs` prints a report of its full draws and one of a replaced cell's repaint. Tests run in the default configuration, not `-c opt` ([why](notes/crates-wolf-macos-decisions.md#tests-run-in-the-default-configuration)), so its numbers compare only with another run of itself. `--nocache_test_results` keeps a cached pass from printing nothing:
-
-```sh
-bazel test //crates/wolf-macos:WolfMacOSTests --nocache_test_results \
-  --test_env=WOLF_FRAME_STATS=1 --test_output=all \
-  '--test_filter=^EditorPaneRepaintTests/testEveryRowOfATextFullGridInksItsGlyphs'
-```
-
-### Linux
-
-The bucket set is [`frame_stats.rs`](crates/wolf-gnome/src/frame_stats.rs)'s; the cadence, the `wakes/key` caveat, and the measured reading with the headless recipe it came from are [Frame-time instrumentation](notes/wolf-gnome/frame-time-instrumentation.md)'s.
-
-**Measure the release binary, and leave it where cargo put it.** A `dev` build's numbers mean nothing, and a checkout binary reaches its captive `init.lua` through the `CARGO_MANIFEST_DIR` branch, so a copy moved elsewhere — with no installed `share/wolf/nvim/` beside it and no `WOLF_INIT_LUA` naming one — is launched against a path to nothing.
-
-```sh
-nix develop --command cargo build --release
-nix develop --command env WOLF_FRAME_STATS=1 ./target/release/wolf-gnome
-```
-
-For a log to `diff` between runs, write to a file and tail it:
-
-```sh
-nix develop --command env WOLF_FRAME_STATS=1 WOLF_FRAME_STATS_INTERVAL=2 \
-  WOLF_FRAME_STATS_FILE=/tmp/wolf-frame-stats.txt \
-  ./target/release/wolf-gnome &
-tail -f /tmp/wolf-frame-stats.txt
-```
+[Measuring frame times](notes/build-recipes.md#measuring-frame-times) has each platform's capture commands, and where its buckets are documented.
 
 ## Linting and formatting
 

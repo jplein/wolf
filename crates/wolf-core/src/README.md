@@ -26,27 +26,27 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 - Input rides one ordered channel to the input pump, where a blocking query takes its turn behind the input queued before it ([§7](../../../specs/command-lifecycle.md#7-the-editor-affecting-path-back-into-nvim)). A step that must follow queued input is queued too, as `queue_bind_terminal` is ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - A `WolfCore` method reads the snapshot when it holds the answer, and a hot-path one rides the input channel and answers nothing. Any other is a blocking query, once per user action, falling back to empty, zero or `NoAnswer` on an error or timeout ([why](../../../notes/wolf-core/threading.md#which-calls-block)).
-- No pending nvim-rs call is dropped: `block_on_rpc` detaches one that outlives `WOLF_RPC_TIMEOUT_MS`, and the pump keeps its call pinned. Every method reachable from that path returns `impl Future<..> + Send + 'static` over a cloned handle and owned arguments, never `async fn(&self)`.
+- No pending nvim-rs call is dropped: `block_on_rpc` detaches one that outlives `WOLF_RPC_TIMEOUT_MS`, and the pump keeps its call pinned.
 - Ids, modes and paths reach `nvim_exec_lua` as varargs, never in the code, and a path reaches an Ex command only through `init.lua`'s `wolf_path_cmd` or `wolf_buf_path_cmd` ([why](../../../specs/init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods)).
 - Core calls an `init.lua` helper only through a `LuaHelper` variant's Lua code, never a typed name, and decodes what `init.lua` sends only through `LuaNotification::from_name` and `LuaRequest::from_name`, matched with no wildcard arm ([why](../../../notes/crates-wolf-core-src-decisions.md#the-initlua-name-lists)).
 
 ## Liveness and restart
 
 - Liveness changes only through its transition helpers, each waking once per real change, and only `reset_alive` leaves `Dead`.
-- A restart starts the render state over, but for the commands queue, and the terminal sessions live on; core reopens the open files in the directory Neovim had moved to ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)). The restart generation stamped on each input, not liveness, decides what a restart drops.
-- Core decides automatic restarts: a front-end asks `may_auto_restart` and keeps no count, and the user's `restart_nvim` never asks.
+- A restart starts the render state over, but for the commands queue, and the terminal sessions live on ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)). The restart generation stamped on each input, not liveness, decides what a restart drops.
+- Core decides automatic restarts through `may_auto_restart`, and a front-end keeps no count.
 - `shutdown` quits Neovim with `qa!`; a close Neovim did not check takes `kill`, which keeps the swap files ([why](../../../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim)).
 
 ## The render state
 
-- `Snapshot` holds only flushed redraw state, each grid an immutable `GridFrame` behind an `Arc`, under the one `SharedSnapshot` lock. [The core↔front-end contract](../../../specs/architecture.md#the-corefront-end-contract) says what wakes and what advances `generation` and `seq`.
-- The pure `RedrawFold` applies each decoded `Event` and returns the `FoldOutcome` the handler carries out. Its state is the whole snapshot, out-of-band facets included, and it makes no RPC, channel send, clock read or I/O ([why](../../../notes/crates-wolf-core-src-decisions.md#the-redraw-handlers-decode-fold-and-effects)).
+- `Snapshot` holds only flushed redraw state, under the one `SharedSnapshot` lock. [The core↔front-end contract](../../../specs/architecture.md#the-corefront-end-contract) says what wakes and what advances `generation` and `seq`.
+- The pure `RedrawFold` applies each decoded `Event` and returns the `FoldOutcome` the handler carries out, and makes no RPC, channel send, clock read or I/O ([why](../../../notes/crates-wolf-core-src-decisions.md#the-redraw-handlers-decode-fold-and-effects)).
 - `default_colors_set` marks every row of every grid changed, and `hl_attr_define` none ([why](../../../notes/crates-wolf-core-src-decisions.md#row-stamps-on-a-colour-change)).
 
 ## The pane model
 
 - `pane_model.rs` and its children carry out [Pane model](../../../specs/pane-model.md) purely: each step takes an owned `View` of core and returns `PaneEffect`s for `api/panes.rs` to carry out ([why](../../../notes/wolf-core/pane-model.md#why-core-keeps-the-pane-model)).
-- `sync_panes` holds no model borrow while an effect runs, and a caller that reads `pane_layout` never calls `drain_intents` ([why](../../../notes/wolf-core/pane-model.md#the-model-advances-on-the-callers-thread)).
+- `sync_panes` holds no model borrow while an effect runs ([why](../../../notes/wolf-core/pane-model.md#the-model-advances-on-the-callers-thread)).
 - Each intent is stamped with the count of `wolf_windows` reports applied before it, and a pane closes on a later report that lacks its window ([why](../../../notes/wolf-core/pane-model.md#a-pane-closes-on-a-report-that-lacks-its-window)).
 - A focus request ends on Neovim's answer to its `FocusWin`, matched by the ticket `FocusLedger` issues ([why](../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
 - A restore advances through `RestorePhase`, every failure ending `Failed`, and placed files wait for its rebuild, never its reopened drawer ([why](../../../notes/wolf-core/pane-model.md#the-restores-phases)).
@@ -54,20 +54,19 @@ The rationale for the decisions below, and the present limitations, are in [the 
 ## Launching Neovim
 
 - Core locates Neovim only through `WOLF_NVIM_BIN`, launches it hermetic with swap files on, and speaks untyped `Neovim::call` RPC, never nvim-rs's typed API ([why](../../../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim)). The `wolf` binary, not the library, defaults it and the rest of a session server's runtime from beside itself ([why](../../../notes/crates-wolf-core-src-decisions.md#the-binary-finds-its-runtime)).
-- `nvim::launch` runs the attach and the setup chain within `start_timeout`, and kills and reaps the process on a failed step ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 
 ## State on disk
 
 - What Wolf creates under `state_dir()` is private, but the user's `runtime_user/` and `parsers_user/` are never narrowed ([why](../../../notes/crates-wolf-core-src-decisions.md#private-state), [why](../../../notes/crates-wolf-core-src-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users)).
-- A project's swap directory is named by `swap_dir_name`, a toolchain-independent hash, and `migrate_legacy_swap_dir` runs before anything creates it ([why](../../../notes/crates-wolf-core-src-decisions.md#naming-the-swap-directories)).
+- A project's swap directory is named by `swap_dir_name`, a toolchain-independent hash ([why](../../../notes/crates-wolf-core-src-decisions.md#naming-the-swap-directories)).
 - `wolf.sqlite` is reached only through `db.rs`'s `Table`, by [§1](../../../specs/application-state.md#1-storage), and a heal deletes only the file the failing connection opened ([why](../../../notes/wolf-core/layout-and-state.md#the-heal-guard)).
-- A core's `MruStore`, `RecentDirs` and `CommandMru` share one connection ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)), and every store is infallible and silent. `RecentDirs` and `CommandMru` order by a `seq` stamped in one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#one-transaction-per-recency-record)).
-- A front-end opens one `AppStateStore` per process, which keeps the window `set_focused` names unwritten. Each write is one immediate transaction and deletes no row it did not write ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)). Each core posts its own tab, which the store joins with the windows a front-end submits ([why](../../../notes/wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
+- A core's `MruStore`, `RecentDirs` and `CommandMru` share one connection ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)). `RecentDirs` and `CommandMru` order by a `seq` stamped in one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#one-transaction-per-recency-record)).
+- A front-end opens one `AppStateStore` per process. Each write is one immediate transaction and deletes no row it did not write ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)). Each core posts its own tab, which the store joins with the windows a front-end submits ([why](../../../notes/wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
 - `app_state::tab_rebuild_spec` renders the document `WolfCore::rebuild_layout` takes, so no front-end hand-rolls it, and a saved zoom is a depth-first pane index ([why](../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format), [why](../../../notes/wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
 
 ## Sessions
 
-- File search (`files.rs`), content search (`search.rs`) and terminal sessions (`terminal.rs`) follow the snapshot-and-wake pattern, which a new streaming capability adopts ([why](../../../notes/crates-wolf-core-src-decisions.md#the-snapshot-and-wake-session-pattern)).
+- File search, content search and terminal sessions follow the snapshot-and-wake pattern, which a new streaming capability adopts ([why](../../../notes/crates-wolf-core-src-decisions.md#the-snapshot-and-wake-session-pattern)).
 - The first walk and the rescan run `walk_files`, and `WatchFilter` replays its rules, so a change to the walk's options needs the same change to the filter ([the gitignore chain](../../../notes/crates/wolf-core/src/files.rs.md#the-gitignore-chain), [the rescan](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
 - The walk and content search's `rg` take their ignore rules from `files::PROJECT_IGNORE`, and the Markdown-only search its extensions from `markdown::MARKDOWN_EXTENSIONS` ([why](../../../notes/wolf-core/search.md#what-a-project-contains)).
 - A file search publishes on the `SearchBounds::flush` timer, with the tree its walk's thread builds ([why](../../../notes/wolf-core/search.md#publishing-a-file-search)).
@@ -77,19 +76,18 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 ## Pure modules
 
-- `rank`, `buffer_picker`, `palette`, `tree`, `search_tree`, `pane_status`, `nav_history`, `pane_model`, `saved_tab` and `cell_shapes` do no IO, so they are tested headlessly.
-- One matcher, `rank.rs`'s, ranks the file pickers, the buffer picker and the palette, and the file pickers take its bounded form, `rank_matches_top_n`.
+- One matcher, `rank.rs`'s, ranks the file pickers, the buffer picker and the palette.
 - A tree view reads the published `FileSearchState::tree`, never the free `children_of`.
 - `cell_shapes` defines the shapes of [the characters drawn from code](../../../specs/architecture.md#cells-drawn-from-code) once, in pixels relative to the cell; its sextant and octant tables follow the characters' Unicode names ([why](../../../notes/crates-wolf-core-src-decisions.md#cells-drawn-from-code)).
 
 ## Preview
 
-- `markdown.rs` purely renders a preview's body and its page, under a head built once that carries `PREVIEW_CSP` ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)) and the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)). Its position markers are one contract ([why](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract)).
+- `markdown.rs` purely renders a preview's body and its page, whose head, built once, carries the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)). Its position markers follow [one contract](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract).
 - `highlight_cache.rs` keeps code-block highlights until a `wolf_theme` or new default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
 - `preview.rs` pushes each previewed body, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). `preview/link.rs` classifies a clicked link for both front-ends ([why](../../../notes/wolf-core/preview.md#link-classification)).
 
 ## Opening files from outside Wolf
 
-- `bin/wolf/` is the command, and `wolf internal-server`, outside its tables, a session server, run on macOS from a per-version copy ([why](../../../notes/crates-wolf-core-src-decisions.md#the-per-version-copy)). Its parser, help and reserved words read one table of flags and one of commands, so a command or a flag is added there alone ([why](../../../notes/wolf-core/opening-files.md#the-command-line)). It answers the session commands itself and sends an in-session open to the session's server ([why](../../../notes/wolf-core/opening-files.md#the-session-commands-and-the-in-session-open)).
-- One `OpenListener` serves an app process, on std threads rather than a core's runtime. It answers `list-` and `get-` from the store `answer_windows_from` attaches, and queues `new-`, `close-` and `focus-` only after `take_window_commands` ([why](../../../notes/wolf-core/opening-files.md#window-and-tab-commands)).
+- `bin/wolf/` is the command, and `wolf internal-server`, outside its tables, a session server, run on macOS from a per-version copy ([why](../../../notes/crates-wolf-core-src-decisions.md#the-per-version-copy)). Its parser, help and reserved words read one table of flags and one of commands, so a command or a flag is added there alone ([why](../../../notes/wolf-core/opening-files.md#the-command-line)).
+- One `OpenListener` serves an app process, on std threads rather than a core's runtime ([why](../../../notes/wolf-core/opening-files.md#window-and-tab-commands)).
 - `file_open` compares paths lexically, in the form `OpenTarget::of` gives, and recognises a linked worktree by reading `.git`, never by running `git`.

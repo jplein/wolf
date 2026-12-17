@@ -34,7 +34,7 @@ What it forwards, and why its runfiles merge must stay, is in `release.bzl`'s do
 
 ## The measured penalty
 
-Why a measurement takes `:WolfRelease`: measured on the dev host with [the frame-time capture](../build.md#macos), a steady-state window and typing only, fastbuild against `-c opt`:
+Why a measurement takes `:WolfRelease`: measured on the dev host with [the frame-time capture](build-recipes.md#macos), a steady-state window and typing only, fastbuild against `-c opt`:
 
 | bucket        | default (`-Onone`) | `-c opt` (`-O`) | change |
 | ------------- | ------------------ | --------------- | ------ |
