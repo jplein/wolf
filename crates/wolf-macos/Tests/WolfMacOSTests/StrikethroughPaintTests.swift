@@ -1,4 +1,5 @@
-// Paints struck-through and plain rows of `x` and checks the strike lies through the letters.
+// Paints struck-through and plain rows of `x` and checks the strike lies through the letters,
+// and checks the strike the shipped face's own metrics give.
 
 import AppKit
 import CoreText
@@ -9,10 +10,12 @@ import XCTest
 
 /// Where `GlyphPainter` strikes through lowercase letters, at the shipped font and 180 % line
 /// height, which leaves the cell far taller than the face: in an editor pane and a terminal pane
-/// over a real core.
+/// over a real core. ST4 starts no core and paints nothing: it reads the place and thickness
+/// `CellMetrics` gives the shipped face's strike.
 ///
-/// Each test paints two rows of eight `x` in the same colours, one struck through and one plain,
-/// two cell rows apart, and compares them pixel row by pixel row, counted from each row's top.
+/// Each painting test paints two rows of eight `x` in the same colours, one struck through and
+/// one plain, two cell rows apart, and compares them pixel row by pixel row, counted from each
+/// row's top.
 /// An ink row is one where some pixel of the plain row is not the background, so the ink rows
 /// run from the `x`'s top to its baseline. A stroke row is one where some pixel of the struck row
 /// is not the plain row's pixel at the same place, so the stroke rows are the strike alone. The
@@ -31,6 +34,19 @@ final class StrikethroughPaintTests: XCTestCase {
   private static let columns = 8
   /// How far two colours may lie apart and still count as the same pixel.
   private static let tolerance: CGFloat = 0.02
+
+  /// The shipped point size on macOS, `DEFAULT_FONT_SIZE_MACOS` in
+  /// `crates/wolf-core/src/config.rs`, at which `expectedTop` and `expectedThickness` hold.
+  private static let shippedPointSize: CGFloat = 14
+  /// The shipped face's strike top above the baseline at `shippedPointSize`, in points: its OS/2
+  /// `yStrikeoutPosition`, 309 at 1000 units per em, as measured from the vendored TTF.
+  private static let expectedTop = 4.326
+  /// The shipped face's strike thickness at `shippedPointSize`, in points: its OS/2
+  /// `yStrikeoutSize`, 60 at 1000 units per em, as measured from the vendored TTF. The face's
+  /// underline, which a face with no `yStrikeoutSize` takes instead, is as thick.
+  private static let expectedThickness = 0.84
+  /// How far a strike's measure may lie from the expected one, in points.
+  private static let strikeAccuracy = 1e-9
 
   /// The `:lua` line the editor test types: `x` rows on buffer lines 1 and 3, struck and plain
   /// in otherwise equal highlights, spell off so no undercurl inks below the baseline, and the
@@ -209,6 +225,42 @@ final class StrikethroughPaintTests: XCTestCase {
       background: srgbColour(Self.bgRGB))
     assertStrikesThroughTheXHeight(
       bands, baseline: metrics.baseline * p.scale, pane: "the terminal pane")
+  }
+
+  /// ST4.
+  func testDefaultFaceStrikesAtItsOS2Values() {
+    guard LiveCore.stageFonts() else { return }
+    let metrics = CellMetrics.measured(
+      family: Self.defaultFamily, pointSize: Self.shippedPointSize, lineHeightPercent: 180)
+    let font = metrics.font
+    let family = CTFontCopyFamilyName(font) as String
+    guard family == Self.defaultFamily else {
+      XCTFail(
+        "premise: \(Self.defaultFamily) measured as \(family): its staged tree was not registered"
+          + " with CoreText, so the Menlo fallback was measured")
+      return
+    }
+    let fallback = StrikethroughMetrics(
+      position: 0, size: 0,
+      pointsPerUnit: Double(CTFontGetSize(font)) / Double(CTFontGetUnitsPerEm(font)),
+      xHeight: Double(CTFontGetXHeight(font)),
+      underlineThickness: Double(metrics.underlineThickness))
+    guard abs(fallback.top - Self.expectedTop) > Self.strikeAccuracy else {
+      XCTFail(
+        "premise: the fallback top, \(fallback.top) pt, centred on half the x-height, is the"
+          + " expected \(Self.expectedTop) pt, so the top cannot tell the OS/2 read from it")
+      return
+    }
+    let strike = metrics.strikethrough
+    XCTAssertEqual(
+      strike.top, Self.expectedTop, accuracy: Self.strikeAccuracy,
+      "\(Self.defaultFamily) at \(Self.shippedPointSize) pt must strike \(Self.expectedTop) pt"
+        + " above the baseline, its OS/2 yStrikeoutPosition scaled, but strikes \(strike.top) pt;"
+        + " \(fallback.top) pt is the fallback, the stroke centred on half the x-height")
+    XCTAssertEqual(
+      strike.thickness, Self.expectedThickness, accuracy: Self.strikeAccuracy,
+      "\(Self.defaultFamily) at \(Self.shippedPointSize) pt must strike \(Self.expectedThickness)"
+        + " pt thick, its OS/2 yStrikeoutSize scaled, but strikes \(strike.thickness) pt thick")
   }
 
   // MARK: - Premises and measures

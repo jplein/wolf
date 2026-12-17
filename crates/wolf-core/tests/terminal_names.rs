@@ -12,9 +12,10 @@
 //! ## Premises about the components
 //!
 //! - A terminal's program name is the basename of the path it was started by, so the pinned
-//!   `/bin/sh` is `sh` and `/bin/sleep` is `sleep`, as `terminal_list.rs` measures for `sh`.
-//! - `/bin/sleep` exists on both workers: a regular file on macOS, and on Linux a link to
-//!   `coreutils`, which runs as `sleep` by the name it is called by.
+//!   `/bin/sh` is `sh` and the `sleep` found on `PATH` is `sleep`, as `terminal_list.rs` measures
+//!   for `sh`.
+//! - `sleep` is the first on `PATH`, since a NixOS host has no `/bin/sleep`. In the Linux dev
+//!   shell it is a link to `coreutils`, which runs as `sleep` by the name it is called by.
 //! - A terminal split names the window it splits, never `win: 0`, Neovim's current window, which
 //!   after the drawer opens is the drawer's.
 //! - A killed terminal's shell exits, and core then closes the pane that showed it
@@ -56,6 +57,15 @@ fn serve_in(cwd: PathBuf, opts: ServerOptions) -> Served {
 /// [`serve_in`] a fresh cwd, keeping no saved state.
 fn served() -> Served {
     serve_in(canonical_cwd(), ServerOptions::default())
+}
+
+/// The `sleep` on the test's `PATH`, panicking when there is none.
+fn sleep() -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("sleep"))
+        .find(|sleep| sleep.is_file())
+        .unwrap_or_else(|| panic!("premise: no sleep on PATH {path:?}"))
 }
 
 /// Another client of `server`, with its own waiter, once its replica holds the first flush.
@@ -285,19 +295,26 @@ fn another_program_takes_its_name_and_the_next_number() {
     let (client, waiter) = (&served.client, &served.waiter);
     let first = first_window(client, waiter);
     let a = open(client, TerminalTarget::Window(first));
-    let sleep = TerminalCommand {
-        program: PathBuf::from("/bin/sleep"),
+    let program = sleep();
+    let command = TerminalCommand {
+        program: program.clone(),
         args: vec!["1000".to_owned()],
     };
     let other = client
-        .open_terminal(split_of(first), Some(sleep))
-        .expect("open_terminal of /bin/sleep returned None: no program started or bound");
+        .open_terminal(split_of(first), Some(command))
+        .unwrap_or_else(|| {
+            panic!(
+                "open_terminal of {} returned None: no program started or bound",
+                program.display()
+            )
+        });
     let names = names_of(client, waiter, &[a, other]);
     assert_eq!(
         names,
         ["sh", "sleep (2)"],
-        "a shell's terminal then one running /bin/sleep must be named as the right side; the \
-         left side is what terminal_list named them"
+        "a shell's terminal then one running {} must be named as the right side; the left side \
+         is what terminal_list named them",
+        program.display()
     );
     served.end();
 }

@@ -189,7 +189,7 @@ if [ "$platform" = linux ]; then
   # See notes/gates.sh.md#linux-gates
   run fmt cargo fmt --all -- --check
   run fmt-doc-lint cargo fmt --manifest-path tools/doc-lint/Cargo.toml -- --check
-  run prettier prettier --check "**/*.md"
+  run prettier prettier --check "**/*.md" "**/*.css"
   run prettier-claude ./tools/lint/prettier_claude.sh
   run regina-sections ./tools/lint/regina_sections_check.sh
   run rust-version ./tools/lint/rust_version_check.sh
@@ -252,7 +252,7 @@ else
   bazel_flags=(--keep_going --color=no --curses=no --show_progress_rate_limit=30
     --lockfile_mode=error)
   test_flags=(--test_output=errors --test_summary=short)
-  run prettier prettier --check "**/*.md"
+  run prettier prettier --check "**/*.md" "**/*.css"
   run prettier-claude ./tools/lint/prettier_claude.sh
   run regina-sections ./tools/lint/regina_sections_check.sh
   run rust-version ./tools/lint/rust_version_check.sh
