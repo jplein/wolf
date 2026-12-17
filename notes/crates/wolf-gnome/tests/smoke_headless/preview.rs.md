@@ -11,11 +11,3 @@ The live edit runs after the Edit leg because only a second load into a live web
 Editing needs the source in a window. Edit in Another Pane binds it into the other pane, over the other file, and that reuse is the leg's discriminator; the in-place Edit replaces the preview it is fired from. The marker is typed there, so the other file is opened over it again before capture B, leaving only the preview to draw it. A live edit before the Edit leg needs a `:e` of the source that would satisfy that leg's readback alone.
 
 Neither file name contains a heading term, and both names and the two readbacks are in `RELAUNCH_FIXTURE_NAMES`. `PREVIEW_OCR_STATUS` is an ordinary word, so the fixture guard also checks that nothing this smoke puts on screen spells it.
-
-## Preview link click fixtures
-
-Its click target is a link WebKit drew, where the click-then-chords and page-click smokes click the page's plain text. All three share `POINTER_PREAMBLE` with the other `pointer_scenario` bodies.
-
-The cwd is not the directory the link resolves in. With `load_html(html, None)`, WebKitGTK hands the handler the raw relative href (`uri="lnkinto.md"`), core's `wolf_core::preview::link::classify` takes its schemeless row, and `WolfCore::preview_file` passes the relative path to Lua's `filereadable`, which resolves it against the captive Neovim's working directory. With the fixtures at the project root that is the source's directory, so the follow succeeds by coincidence and the base URI is invisible. `LINK_FIXTURE_DIR` separates the two answers.
-
-No fixture path contains an `ASSERTED_OCR_TERMS` entry, `preview` included. The registered names carry the `LINK_FIXTURE_DIR` prefix, so the guard's substring loop covers the directory with no exemption block. The smoke's observables are raw pixels in the preview pane, a `tabpagebuflist()` readback and a current-window readback, which no sidebar row can move.

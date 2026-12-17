@@ -13,10 +13,10 @@
 
 use super::editor::{OCR_WORD, SCENARIO};
 use super::lighthouse::{Background, Lighthouse};
-use super::preview::{
+use super::preview::{PREVIEW_OTHER_PANE_QUERY, PREVIEW_READBACK_PREFIX};
+use super::preview_appearance::{
     preview_theme_band_rows, preview_theme_ink_band, preview_theme_pane_area,
-    preview_theme_preview_columns, PREVIEW_OTHER_PANE_QUERY, PREVIEW_READBACK_PREFIX,
-    PREVIEW_THEME_SOURCE_BODY, PREVIEW_THEME_SOURCE_FILE,
+    preview_theme_preview_columns, PREVIEW_THEME_SOURCE_BODY, PREVIEW_THEME_SOURCE_FILE,
 };
 use super::sessions::{marking_exit, server_state_dir, wait_for_cage, EndServersOnDrop};
 use super::terminal_terminfo::{

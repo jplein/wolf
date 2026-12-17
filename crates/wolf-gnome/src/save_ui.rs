@@ -1734,7 +1734,7 @@ mod tests {
     ///
     /// **This test has no falsifier in `src/` by construction.** It is a tripwire on a
     /// PIN, the same shape as
-    /// `smoke_headless::the_shared_smoke_config_pins_the_appearance_every_ocr_smoke_assumes`:
+    /// `smoke_headless::smoke_dirs::the_shared_smoke_config_pins_the_appearance_every_ocr_smoke_assumes`:
     /// both of its red runs are edits to the constant it guards, not to behaviour.
     /// MEASURED with the const re-pinned to `"Untitled 1.md"`: red, and ISOLATED —
     /// this test alone, 366 passed / 1 failed, `left: "Untitled 1.md"`, `right:

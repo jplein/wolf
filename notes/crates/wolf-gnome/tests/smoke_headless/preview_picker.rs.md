@@ -1,6 +1,6 @@
-# `crates/wolf-gnome/tests/smoke_headless/preview_render.rs`
+# `crates/wolf-gnome/tests/smoke_headless/preview_picker.rs`
 
-Last verified at commit `4a59bc529caf4dafa1ef281e7305aa807ebf54a7`.
+Last verified at commit `0646836106379fee6fb4d293cc6126217a0890d0`.
 
 ## Picker over preview geometry
 

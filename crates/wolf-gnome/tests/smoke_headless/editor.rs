@@ -4,8 +4,7 @@
 
 use super::config::APPEARANCE_FORCED_DARK;
 use super::ink::channel_distance;
-use super::preview::colour_extent;
-use super::preview_render::{
+use super::preview_picker::{
     pickover_fill_reference_band, rgb_within, PICKOVER_MIN_SELECTED_ROW_H_PX,
     PICKOVER_ROW_CLASSIFY_MIN_PX, PICKOVER_ROW_HIGHLIGHT, PICKOVER_ROW_HIGHLIGHT_TOLERANCE,
 };
@@ -4610,7 +4609,7 @@ exit 0
 /// `pickover_fill_reference_band`'s columns are within `PICKOVER_ROW_HIGHLIGHT_TOLERANCE` of
 /// `PICKOVER_ROW_HIGHLIGHT`; a run is a maximal stretch of such rows, of any height. Those
 /// values were measured on the file picker's selected row by
-/// `preview_render::file_picker_covers_the_live_preview_under_cage`, over a box at the same
+/// `preview_picker::file_picker_covers_the_live_preview_under_cage`, over a box at the same
 /// place, and the band's columns lie inside the box.
 fn selected_row_runs(capture: &Capture) -> Vec<(usize, usize)> {
     let band = pickover_fill_reference_band();

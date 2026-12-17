@@ -12,7 +12,7 @@ use wolf_gnome::overlay_list::scroll_to_show;
 use wolf_gnome::picker::{picker_rows, PICKER_MAX_ROWS};
 
 /// One row's height in the scroll table, in pixels: the picker's selected row as
-/// `smoke_headless/preview_render.rs` measured it.
+/// `smoke_headless/preview_picker.rs` measured it.
 const ROW_H: f64 = 34.0;
 
 /// The view's height in the scroll table, in pixels: ten rows and a part, so a row can sit

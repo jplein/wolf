@@ -619,7 +619,7 @@ mod tests {
     /// handler RAW — `uri="lnkinto.md"` — rather than resolved against `about:blank`,
     /// which is row 9 exactly. Row 9 is one `load_html` argument away from being live,
     /// and it is what the second falsifier on wolf-gnome's
-    /// `smoke_headless::preview::preview_link_click_repoints_the_pane_under_cage` exercises. The
+    /// `smoke_headless::preview_link::preview_link_click_repoints_the_pane_under_cage` exercises. The
     /// five rows are kept because a guard whose reachability rests on one Lua `if` and
     /// one function argument is worth keeping — not because nothing could ever reach
     /// them, and not because they are "the nameless-buffer path", which they are not.

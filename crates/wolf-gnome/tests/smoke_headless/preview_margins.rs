@@ -9,7 +9,7 @@
 use super::config::FULLWIDTH_SMOKE_FONT_PT;
 use super::extras::{saved_preview_scroll, Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
-use super::preview::{colour_extent, preview_theme_pane_area};
+use super::preview_appearance::preview_theme_pane_area;
 use super::preview_render::seed_code_block;
 use super::*;
 
@@ -162,7 +162,7 @@ fn pm_cell() -> CellMetrics {
 struct PmGeometry {
     /// The pane area, as [`preview_theme_pane_area`] gives it: `(x, y, w, h)`.
     area: (f64, f64, f64, f64),
-    /// The statusbar strip's height, as `strip_bands` in `preview.rs` derives it.
+    /// The statusbar strip's height, as `strip_bands` in `preview_click.rs` derives it.
     strip_h: f64,
     /// The capped grid rect, pane-local.
     capped: GridRect,
@@ -283,7 +283,7 @@ fn on_grid(extent: Option<SampleRect>, grid: GridRect, area_x: f64) -> bool {
 /// the prelude's `quit_app` and freezes the state.
 ///
 /// Expected rects come from `editor_inset::grid_rect` at [`pm_cell`]'s cell, with the strip
-/// height derived as `strip_bands` in `preview.rs` derives it and the pane at
+/// height derived as `strip_bands` in `preview_click.rs` derives it and the pane at
 /// `OVERLAY_ORIGIN_*`. The `pre` box is located by [`colour_extent`] over
 /// [`PmGeometry::below_strip`] of the colour each capture shows at [`PmGeometry::pre_probe`].
 /// [`seed_code_block`] gives the box a background of its own, and no value of it is asserted, so

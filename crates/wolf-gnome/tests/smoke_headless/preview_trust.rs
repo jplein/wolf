@@ -15,7 +15,7 @@
 
 use super::extras::{saved_preview_scroll, Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
-use super::preview::{colour_extent, preview_theme_pane_area, PREVIEW_DARK_BG, PREVIEW_DARK_FG};
+use super::preview_appearance::{preview_theme_pane_area, PREVIEW_DARK_BG, PREVIEW_DARK_FG};
 use super::*;
 use wolf_core::preview::link::SCHEME_REFUSAL;
 use wolf_gnome::preview_link::refusal_message;

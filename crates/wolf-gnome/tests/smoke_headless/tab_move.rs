@@ -43,7 +43,7 @@ use super::close_tab::READBACK_HELPERS;
 use super::extras::{plant_window_state, planted_window, Evidence, EXTRAS_HELPERS};
 use super::ink::channel_distance;
 use super::open_folder::make_dir;
-use super::preview::preview_theme_pane_area;
+use super::preview_appearance::preview_theme_pane_area;
 use super::recovery::with_nvim_pid_helper;
 use super::terminal::{drawer_paned_at, drawer_strip_edges};
 use super::*;
@@ -371,8 +371,8 @@ fn tm_read(path: &Path) -> TmRead {
 const SMOKE: &str = "a_tab_moves_between_windows_with_its_neovim_under_cage";
 
 /// The band of the preview pane's page M2 counts ink in, in output pixels: the right half of
-/// F0's `Vertical[edit, preview]` split, inset as `preview.rs`'s bands are, between the pane's
-/// statusbar strip and the open drawer's handle.
+/// F0's `Vertical[edit, preview]` split, inset as `preview_appearance.rs`'s bands are, between
+/// the pane's statusbar strip and the open drawer's handle.
 ///
 /// Its columns sit inside the preview whether or not the window shows the sidebar, since the
 /// pane area then only widens leftward.
