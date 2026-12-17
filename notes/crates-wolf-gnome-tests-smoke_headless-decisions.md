@@ -58,7 +58,7 @@ A `pango-view` render is no measure of an OCR term: it reads the search status's
 
 A colour claim is read from pixels because OCR cannot tell light-on-dark from dark-on-light. A colour smoke's control band is what rules out a coincidence: without it, a colour the whole window paints would satisfy the assertion. Where the colour is the editor's own, as a preview page's background is, ink in the page is what shows the document rendered.
 
-A seeded highlight group colours the editor as well as the page, because the preview's colours are the editor's by design: Neovim's treesitter highlighter draws an editor's level-1 Markdown heading in `@markup.heading.1.markdown`, the group a page's `h1` takes. No group colours one and not the other, so a control half over an editor pane that shows the seeded element reads the page's ink, which is why `PICKOVER_OTHER_HEADING` is a level-2 heading.
+A seeded highlight group that the editor draws in as well as the page, as every treesitter group is, colours both, because the preview's colours are the editor's by design: Neovim's treesitter highlighter draws an editor's level-1 Markdown heading in `@markup.heading.1.markdown`, the group a page's `h1` takes. So a control half over an editor pane that shows the seeded element reads the page's ink, which is why `PICKOVER_OTHER_HEADING` is a level-2 heading.
 
 ## Evidence
 
