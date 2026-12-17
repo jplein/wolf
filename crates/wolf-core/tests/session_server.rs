@@ -33,10 +33,10 @@ use std::sync::{Barrier, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use common::{
-    config, enter_server_base, internal_server, open_session, poll_layout, poll_until, serve,
-    server_cwd, server_state_dir, sh_script, split_by_op, wait_first_pane, wolf_bin,
-    write_marked_init_lua, write_nvim_script, write_wolf_copy, RawConnection, ServerChild,
-    DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL, RUNTIME_VARS,
+    config, enter_server_base, internal_server, link_wolf_copy, open_session, poll_layout,
+    poll_until, serve, server_cwd, server_state_dir, sh_script, split_by_op, wait_first_pane,
+    wolf_bin, write_marked_init_lua, write_nvim_script, RawConnection, ServerChild, DEFAULT_COLS,
+    DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL, RUNTIME_VARS,
 };
 use wolf_core::app_state::{ProjectState, Tab};
 use wolf_core::session::protocol::{ClientMessage, End, Hello, ServerMessage, PROTOCOL_VERSION};
@@ -164,7 +164,7 @@ struct Markers {
 fn write_layout(case: &Path, markers: &Markers) -> PathBuf {
     let bin = case.join("layout").join("bin");
     let wolf = bin.join("wolf");
-    write_wolf_copy(&wolf);
+    link_wolf_copy(&wolf);
     write_nvim_script(&bin.join(NVIM_BESIDE), Some(&markers.b_nvim));
     write_marked_init_lua(&bin.join(INIT_LUA_BESIDE), &markers.b_init);
     wolf
@@ -821,7 +821,7 @@ fn version_copies(state: &Path) -> Vec<PathBuf> {
 /// bundle a later server copies.
 #[cfg(target_os = "macos")]
 fn write_bundle(resources: &Path, init_marker: &Path, nvim_body: Option<&str>) {
-    write_wolf_copy(&resources.join("bin").join("wolf"));
+    link_wolf_copy(&resources.join("bin").join("wolf"));
     write_marked_init_lua(&resources.join("init.lua"), init_marker);
     let nvim = resources.join("nvim").join("bin").join("nvim");
     match nvim_body {

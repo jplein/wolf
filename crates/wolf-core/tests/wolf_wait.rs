@@ -45,16 +45,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
-    ex_command, key, probe_values, require_nvim_bin, resolve_test_runfile, settle_for,
-    start_core_at, type_str, write_executable, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
+    ex_command, key, link_wolf_copy, probe_values, require_nvim_bin, settle_for, start_core_at,
+    type_str, wolf_bin, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::{
     CloseTabAnswer, Command as CoreCommand, InputEvent, Key, Liveness, OpenListener, OpenTarget,
     OpenWait, WakeFn, WolfCore,
 };
-
-/// The variable Bazel names the `wolf` runfile in.
-const WOLF_BIN_ENV: &str = "WOLF_TEST_WOLF_BIN";
 
 /// The state dir every `wolf` is given, relative to its case's `work` or `repo` directory.
 const STATE_FROM_CASE: &str = "../s";
@@ -80,7 +77,7 @@ struct Env {
     base: PathBuf,
 }
 
-/// The binary, copied into the base dir, and the base dir, entered once per test binary.
+/// The binary, linked into the base dir, and the base dir, entered once per test binary.
 ///
 /// The pinned Neovim and the `wolf` runfile resolve before the working directory changes, since
 /// a runfiles path can be relative to it.
@@ -90,18 +87,7 @@ fn env() -> &'static Env {
         // Before any core starts, as setenv races a spawn; the drawer runs the default shell.
         common::pin_default_shell();
         require_nvim_bin();
-        let bin = option_env!("CARGO_BIN_EXE_wolf")
-            .map(PathBuf::from)
-            .or_else(|| resolve_test_runfile(WOLF_BIN_ENV))
-            .unwrap_or_else(|| {
-                panic!(
-                    "no wolf binary: Cargo sets CARGO_BIN_EXE_wolf for src/bin/wolf/main.rs, \
-                     and Bazel names the :wolf runfile in {WOLF_BIN_ENV}. Neither means the \
-                     binary or the target's data and env wiring is missing."
-                )
-            });
-        let built = std::fs::canonicalize(&bin)
-            .unwrap_or_else(|e| panic!("the wolf binary {} does not resolve: {e}", bin.display()));
+        wolf_bin();
         let kept = tempfile::Builder::new()
             .prefix("wolf-wait")
             .tempdir()
@@ -109,12 +95,8 @@ fn env() -> &'static Env {
             .keep();
         let base = std::fs::canonicalize(&kept).expect("failed to canonicalize the base dir");
         std::env::set_current_dir(&base).expect("failed to enter the base dir");
-        let dir = base.join("bin");
-        std::fs::create_dir_all(&dir).expect("failed to create the binary's dir");
-        let copy = dir.join("wolf");
-        let file = std::fs::File::open(&built)
-            .unwrap_or_else(|e| panic!("failed to open the wolf binary {}: {e}", built.display()));
-        write_executable(&copy, file);
+        let copy = base.join("bin").join("wolf");
+        link_wolf_copy(&copy);
         Env { bin: copy, base }
     })
 }

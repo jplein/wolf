@@ -959,7 +959,8 @@ fn every_cage_gets_a_private_runtime_dir_and_no_host_session() {
 ///
 /// ## What it closes
 ///
-/// The cage slots are the only thing between the smokes and an oversubscribed host.
+/// Under `cargo test`, the cage slots are the only thing between the smokes and an
+/// oversubscribed host.
 /// A semaphore that admits one cage too many passes on an idle machine and stretches
 /// every fixed settle on a loaded one, so its failures arrive as scattered flakes in
 /// unrelated smokes rather than as a failure naming it. A parse that drops the

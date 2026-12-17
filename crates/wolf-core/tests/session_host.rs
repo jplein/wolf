@@ -40,8 +40,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use common::{
-    enter_server_base, hermetic_state_dir, internal_server, poll_until, require_nvim_bin,
-    server_cwd, server_init_lua, wake_channel, wolf_bin, write_executable, write_wolf_copy,
+    enter_server_base, hermetic_state_dir, internal_server, link_wolf_copy, poll_until,
+    require_nvim_bin, server_cwd, server_init_lua, wake_channel, wolf_bin, write_executable,
     FlushWaiter, ServerChild, FLUSH_TIMEOUT, POLL_INTERVAL, SERVER_START_WAIT,
 };
 use serde_json::{json, Map, Value};
@@ -137,12 +137,12 @@ fn host_base() -> &'static Path {
     })
 }
 
-/// The copy of the built `wolf` at `bin/wolf` in the base, written once per binary.
+/// The copy of the built `wolf` at `bin/wolf` in the base, linked once per binary.
 fn wolf_copy() -> PathBuf {
     static COPY: OnceLock<PathBuf> = OnceLock::new();
     COPY.get_or_init(|| {
         let copy = host_base().join("bin").join("wolf");
-        write_wolf_copy(&copy);
+        link_wolf_copy(&copy);
         copy
     })
     .clone()

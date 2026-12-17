@@ -372,6 +372,8 @@
         linuxShell = pkgs.mkShell {
           packages = [
             rustToolchain
+            # The runner of gates.sh's test step; plain `cargo test` needs nothing more.
+            pkgs.cargo-nextest
             wolfNeovim
             wolfRipgrep
             pkgs.pkg-config
@@ -411,7 +413,7 @@
             pkgs.jetbrains-mono
             iaWriterMono
 
-            # Gate-required: the smoke_headless cage smokes run under plain `cargo test`. `dbus-run-session`
+            # Gate-required: the smoke_headless cage smokes run in the standard suite. `dbus-run-session`
             # keeps each cage on a private bus, off the developer's; one smoke also runs `dbus-send`.
             pkgs.cage
             pkgs.dbus

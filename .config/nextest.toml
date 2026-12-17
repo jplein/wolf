@@ -1,0 +1,17 @@
+# The Linux gate's test runner. It runs each test in a process of its own, where libtest's thread
+# count bounds nothing, so these settings do. See crates/wolf-test-support/README.md#test-threads
+
+[profile.default]
+# At most `.cargo/config.toml`'s RUST_TEST_THREADS, which wolf-core's test_threads.rs checks.
+test-threads = 16
+
+[test-groups]
+# DEFAULT_SMOKE_JOBS_CAP in crates/wolf-gnome/tests/smoke_headless/main.rs, whose require_smoke_env
+# fails a cage smoke run outside this group or at a group slot past that cap.
+cage-smokes = { max-threads = 16 }
+
+# The cage smokes are the slowest tests, so they start first and the short tests fill the end.
+[[profile.default.overrides]]
+filter = 'binary_id(wolf-gnome::smoke_headless)'
+test-group = 'cage-smokes'
+priority = 100

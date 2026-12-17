@@ -326,7 +326,8 @@ done_run
 for branch in Linux Darwin; do
   if [[ "${branch}" == Linux ]]; then
     build_re='^cargo build( |$)'
-    test_re='^cargo test --locked --workspace --no-fail-fast$'
+    test_re='^cargo nextest run --locked --workspace --no-fail-fast$'
+    doctest_re='^cargo test --locked --workspace --doc --no-fail-fast$'
   else
     build_re='^bazel build( .*)? //\.\.\.$'
     test_re='^bazel test( .*)? //\.\.\.$'
@@ -350,6 +351,12 @@ for branch in Linux Darwin; do
   done
   want_calls "G1 ${branch}" no build "${build_re}" "a Markdown-only change must not build"
   want_calls "G1 ${branch}" no test "${test_re}" "a Markdown-only change must not run the tests"
+  if [[ "${branch}" == Linux ]]; then
+    want_out_line "G1 ${branch}" "doctest skipped" \
+      "a Markdown-only change must skip doctest and say so in place of its exit status"
+    want_calls "G1 ${branch}" no doctest "${doctest_re}" \
+      "a Markdown-only change must not run the doctests"
+  fi
   done_run
 
   fresh
@@ -368,6 +375,12 @@ for branch in Linux Darwin; do
   want_out_line "G2 ${branch}" "test 0" "a change with a non-Markdown file must run the tests"
   want_calls "G2 ${branch}" yes build "${build_re}" "build 0 must come from the build command"
   want_calls "G2 ${branch}" yes test "${test_re}" "test 0 must come from the test command"
+  if [[ "${branch}" == Linux ]]; then
+    want_out_line "G2 ${branch}" "doctest 0" \
+      "nextest runs no doctest, so a change with a non-Markdown file must run them as a step"
+    want_calls "G2 ${branch}" yes doctest "${doctest_re}" \
+      "doctest 0 must come from the doctest command"
+  fi
   done_run
 
   fresh

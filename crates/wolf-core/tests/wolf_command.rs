@@ -18,7 +18,7 @@
 //!
 //! Every test runs a copy of the binary at `bin/wolf` in the base, never the build's own: on
 //! Linux the command starts the `wolf-gnome` beside it when nothing listens, and Cargo builds
-//! the real app beside `CARGO_BIN_EXE_wolf`. The launcher's test puts a fake one beside a copy
+//! the real app beside `CARGO_BIN_EXE_wolf`. The launcher's test puts a fake one beside a `wolf`
 //! of its own.
 //!
 //! A usage error must exit 2 before connecting. Exit 2 alone cannot show that, since a `wolf` that
@@ -49,7 +49,9 @@ use wolf_core::{
     AppStateStore, ErrorCode, OpenListener, OpenReply, OpenRequest, OpenTarget, Queued, SessionId,
     TabId, TakenRequest, WakeFn, WindowCommand, WindowId,
 };
-use wolf_test_support::{resolve_test_runfile, write_executable};
+#[cfg(target_os = "linux")]
+use wolf_test_support::write_executable;
+use wolf_test_support::{link_executable, resolve_test_runfile};
 
 /// The variable Bazel names the `wolf` runfile in.
 const WOLF_BIN_ENV: &str = "WOLF_TEST_WOLF_BIN";
@@ -78,7 +80,7 @@ struct Env {
     base: PathBuf,
 }
 
-/// The binary, copied into the base dir, and the base dir, entered once per test binary.
+/// The binary, linked into the base dir, and the base dir, entered once per test binary.
 fn env() -> &'static Env {
     static ENV: OnceLock<Env> = OnceLock::new();
     ENV.get_or_init(|| {
@@ -101,18 +103,15 @@ fn env() -> &'static Env {
             .keep();
         let base = std::fs::canonicalize(&kept).expect("failed to canonicalize the base dir");
         std::env::set_current_dir(&base).expect("failed to enter the base dir");
-        let bin = copy_wolf(&built, &base.join("bin"));
+        let bin = link_wolf(&built, &base.join("bin"));
         Env { bin, base }
     })
 }
 
-/// Copies `built` to `dir/wolf`, creating `dir`, and returns the copy.
-fn copy_wolf(built: &Path, dir: &Path) -> PathBuf {
-    std::fs::create_dir_all(dir).expect("failed to create the binary's dir");
+/// Links the temp dir's one copy of `built` at `dir/wolf`, creating `dir`, and returns the link.
+fn link_wolf(built: &Path, dir: &Path) -> PathBuf {
     let copy = dir.join("wolf");
-    let file = std::fs::File::open(built)
-        .unwrap_or_else(|e| panic!("failed to open the wolf binary {}: {e}", built.display()));
-    write_executable(&copy, file);
+    link_executable(&copy, built);
     copy
 }
 
@@ -532,7 +531,7 @@ fn launch_records(log: &Path) -> Vec<String> {
 fn a_missing_listener_starts_the_wolf_gnome_beside_it() {
     let case = new_case();
     let case_dir = case.work.parent().expect("a case's work dir has a parent");
-    let wolf = copy_wolf(&env().bin, &case_dir.join("bin"));
+    let wolf = link_wolf(&env().bin, &case_dir.join("bin"));
     let gnome = wolf.with_file_name("wolf-gnome");
     write_executable(&gnome, FAKE_GNOME.as_bytes());
     let log = case_dir.join("launch.log");
@@ -1825,7 +1824,7 @@ fn run_without_launch(case: &Case, wolf: &Path, log: &Path, args: &[&str]) -> Ou
 fn only_new_commands_start_the_wolf_gnome_beside_it() {
     let case = new_case();
     let case_dir = case.work.parent().expect("a case's work dir has a parent");
-    let wolf = copy_wolf(&env().bin, &case_dir.join("bin"));
+    let wolf = link_wolf(&env().bin, &case_dir.join("bin"));
     write_executable(&wolf.with_file_name("wolf-gnome"), FAKE_GNOME.as_bytes());
     let log = case_dir.join("launch.log");
     std::fs::create_dir_all(&case.state).expect("failed to create the state dir");
@@ -2124,7 +2123,7 @@ printf '%s\n%s\n' "$out" "$err" >> "$WOLF_TEST_LAUNCH_LOG"
 #[cfg(target_os = "linux")]
 fn launched_streams(case: &Case, stdout: Stdio, stderr: Stdio, what: &str) -> (String, String) {
     let case_dir = case.work.parent().expect("a case's work dir has a parent");
-    let wolf = copy_wolf(&env().bin, &case_dir.join("bin"));
+    let wolf = link_wolf(&env().bin, &case_dir.join("bin"));
     write_executable(
         &wolf.with_file_name("wolf-gnome"),
         FAKE_GNOME_STREAMS.as_bytes(),

@@ -105,9 +105,11 @@
 //! suite command does not run is a silently-skipped test.
 //!
 //! They are, however, the slowest part of the suite: each drives a real
-//! compositor. They run at most [`smoke_jobs`] at a time, each in a [`CageSlots`] slot
-//! and a private runtime directory; `WOLF_SMOKE_JOBS=<n>` overrides the count, and `1`
-//! runs them one at a time.
+//! compositor. Under `cargo test` they run at most [`smoke_jobs`] at a time, each in a
+//! [`CageSlots`] slot and a private runtime directory; `WOLF_SMOKE_JOBS=<n>` overrides the
+//! count, and `1` runs them one at a time. Under `cargo nextest run` each smoke is a process of
+//! its own, where `.config/nextest.toml`'s [`CAGE_TEST_GROUP`] bounds them instead, and
+//! [`require_smoke_env`] fails a smoke run outside that group.
 //!
 //! ```text
 //! nix develop --command cargo test -p wolf-gnome --test smoke_headless
@@ -277,7 +279,9 @@ const DEFAULT_SMOKE_JOBS_CPUS_PER_CAGE: usize = 2;
 /// that the work does not grow with concurrency.
 ///
 /// `.cargo/config.toml`'s `RUST_TEST_THREADS` must be no lower than this cap, or
-/// libtest's pool holds the default below it.
+/// libtest's pool holds the default below it. Under nextest, `.config/nextest.toml`'s
+/// [`CAGE_TEST_GROUP`] runs at most this many smokes at once, as [`require_smoke_env`]
+/// checks.
 const DEFAULT_SMOKE_JOBS_CAP: usize = 16;
 
 /// The cage-slot count for a [`SMOKE_JOBS_ENV`] value `raw` (`None` when unset) on
@@ -335,10 +339,12 @@ fn smoke_jobs() -> usize {
 ///   across them, which is why the docs still say not to overlap runs.
 /// - A smoke holds its slot for its whole body, OCR included, because `tesseract`
 ///   competes for the same cores as the next cage's fixed settles.
-/// - Concurrency is `min(`[`SMOKE_JOBS_ENV`]`, --test-threads)`: libtest's own
-///   thread pool is the outer bound, and a slot only throttles below it. The pool is
-///   `RUST_TEST_THREADS` from the root `.cargo/config.toml`, unless `--test-threads`
-///   or an exported `RUST_TEST_THREADS` overrides it.
+/// - Under `cargo test`, concurrency is `min(`[`SMOKE_JOBS_ENV`]`, --test-threads)`:
+///   libtest's own thread pool is the outer bound, and a slot only throttles below it.
+///   The pool is `RUST_TEST_THREADS` from the root `.cargo/config.toml`, unless
+///   `--test-threads` or an exported `RUST_TEST_THREADS` overrides it.
+/// - Under `cargo nextest run` every test is a process of its own, so a smoke always
+///   finds a slot here, and the [`CAGE_TEST_GROUP`] test group bounds the cages instead.
 /// - A poisoned mutex is recovered with `into_inner`, so one panicking smoke does
 ///   not fail the rest; the counter is only ever changed under the lock.
 struct CageSlots {
@@ -393,6 +399,86 @@ impl Drop for CageSlotGuard<'_> {
 /// The cage slots every smoke in this process takes through [`require_smoke_env`].
 static CAGE_SLOTS: CageSlots = CageSlots::new();
 
+/// `.config/nextest.toml`'s test group for this binary, which bounds the cage smokes under
+/// `cargo nextest run`, where [`CAGE_SLOTS`] bounds one process holding one smoke.
+const CAGE_TEST_GROUP: &str = "cage-smokes";
+
+/// The variable nextest sets in every test process to the way it runs tests, unset outside it.
+const NEXTEST_EXECUTION_MODE_ENV: &str = "NEXTEST_EXECUTION_MODE";
+
+/// The [`NEXTEST_EXECUTION_MODE_ENV`] value of a run that gives each test a process of its own.
+const NEXTEST_PROCESS_PER_TEST: &str = "process-per-test";
+
+/// The variable nextest sets to the test group a test runs in, `@global` outside any.
+const NEXTEST_TEST_GROUP_ENV: &str = "NEXTEST_TEST_GROUP";
+
+/// The variable nextest sets to the test's slot in its group: the smallest free one, from 0
+/// and below the group's `max-threads`, so slot `n` means at least `n` other smokes of the
+/// group are running (nextest's glossary, "Slot numbers").
+const NEXTEST_TEST_GROUP_SLOT_ENV: &str = "NEXTEST_TEST_GROUP_SLOT";
+
+/// Under nextest, panics unless this smoke runs in [`CAGE_TEST_GROUP`] at a slot below
+/// [`DEFAULT_SMOKE_JOBS_CAP`]; outside nextest it does nothing.
+///
+/// A smoke outside the group fails rather than skips, because no bound at all holds its cage
+/// there. The slot is checked against [`DEFAULT_SMOKE_JOBS_CAP`] and not [`smoke_jobs`],
+/// because the group's size is fixed whatever the host, where [`smoke_jobs`] follows the
+/// host's threads.
+fn require_nextest_cage_group() {
+    match std::env::var(NEXTEST_EXECUTION_MODE_ENV) {
+        Err(std::env::VarError::NotPresent) => return,
+        Ok(mode) if mode == NEXTEST_PROCESS_PER_TEST => {}
+        Ok(mode) => panic!(
+            "wolf-gnome headless smoke test: {NEXTEST_EXECUTION_MODE_ENV} is {mode:?}, neither \
+             unset nor {NEXTEST_PROCESS_PER_TEST:?}: in a mode whose smokes may share a process, \
+             the harness cannot tell whether the test group or CAGE_SLOTS bounds the cages"
+        ),
+        Err(std::env::VarError::NotUnicode(raw)) => panic!(
+            "wolf-gnome headless smoke test: {NEXTEST_EXECUTION_MODE_ENV} is {raw:?}, not \
+             Unicode: the harness cannot tell which runner started it, so it cannot tell what \
+             bounds the cages"
+        ),
+    }
+
+    let group = std::env::var(NEXTEST_TEST_GROUP_ENV).unwrap_or_else(|e| {
+        panic!(
+            "wolf-gnome headless smoke test: nextest runs this smoke but {NEXTEST_TEST_GROUP_ENV} \
+             is not readable ({e}), so whether the {CAGE_TEST_GROUP:?} group bounds its cage \
+             cannot be checked"
+        )
+    });
+    assert!(
+        group == CAGE_TEST_GROUP,
+        "wolf-gnome headless smoke test: nextest runs this smoke in test group {group:?}, not \
+         {CAGE_TEST_GROUP:?}. CAGE_SLOTS bounds one process, which under nextest holds this smoke \
+         alone, so outside that group nothing bounds the cages running at once. \
+         `.config/nextest.toml`'s override must put the binary `wolf-gnome::smoke_headless` in \
+         the {CAGE_TEST_GROUP:?} group"
+    );
+
+    let raw_slot = std::env::var(NEXTEST_TEST_GROUP_SLOT_ENV).unwrap_or_else(|e| {
+        panic!(
+            "wolf-gnome headless smoke test: nextest runs this smoke in {group:?} but \
+             {NEXTEST_TEST_GROUP_SLOT_ENV} is not readable ({e}), so how many cages run beside it \
+             cannot be checked"
+        )
+    });
+    let slot = raw_slot.trim().parse::<usize>().unwrap_or_else(|e| {
+        panic!(
+            "wolf-gnome headless smoke test: {NEXTEST_TEST_GROUP_SLOT_ENV} is {raw_slot:?}, not a \
+             slot number ({e}), so how many cages run beside this one cannot be checked"
+        )
+    });
+    assert!(
+        slot < DEFAULT_SMOKE_JOBS_CAP,
+        "wolf-gnome headless smoke test: this smoke drew slot {slot} of the {CAGE_TEST_GROUP:?} \
+         group, counted from 0, against a DEFAULT_SMOKE_JOBS_CAP of {DEFAULT_SMOKE_JOBS_CAP}: \
+         at least {} cages ran at once, more than the measured cap, so the group's \
+         `max-threads` in `.config/nextest.toml` is above it",
+        slot + 1
+    );
+}
+
 /// External binaries the scenario shells out to. All come from the flake's
 /// smoke toolchain; absence means the devShell was not entered.
 ///
@@ -428,6 +514,9 @@ fn tool_on_path(tool: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Under `cargo nextest run`, first checks through [`require_nextest_cage_group`] that
+/// [`CAGE_TEST_GROUP`] bounds this smoke's cage, at a slot below [`DEFAULT_SMOKE_JOBS_CAP`].
+///
 /// Takes one of this process's [`CAGE_SLOTS`] (blocking until one is free), then
 /// panics with an actionable message unless every smoke precondition holds: the seven
 /// [`REQUIRED_TOOLS`] are on `PATH`, and `WOLF_NVIM_BIN` and `WOLF_RG_BIN`
@@ -446,6 +535,7 @@ fn tool_on_path(tool: &str) -> bool {
 /// is already complete with zero matches. Checking unconditionally is what turns
 /// "the result list stayed empty" into "the devShell was not entered".
 fn require_smoke_env() -> CageRuntime<'static> {
+    require_nextest_cage_group();
     let slot = CAGE_SLOTS.acquire(smoke_jobs());
 
     let missing: Vec<&str> = REQUIRED_TOOLS

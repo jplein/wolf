@@ -11,23 +11,43 @@
 //! open for writing by this process at the fork and closed before it runs, must be busy. A
 //! control that runs means the held child does not hold this process's descriptors, and the
 //! fork case then proves nothing about the helper.
+//!
+//! The tests of `link_executable` check that links to one built file, made by two processes,
+//! share one copy that runs, and that a built file rewritten after a link gets a copy of its own.
+//! The second process is this binary, re-executed on an `#[ignore]`d payload that does nothing
+//! when [`LINK_DIR_ENV`] is unset.
 
 use std::fs::File;
 use std::io::{Read, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
 use std::thread::JoinHandle;
 
-use wolf_test_support::{unique_temp_dir, write_executable, FLUSH_TIMEOUT};
+use wolf_test_support::{
+    assert_child_passed, link_executable, run_child, unique_temp_dir, write_executable,
+    FLUSH_TIMEOUT,
+};
 
 /// A script whose run prints [`RAN`].
 const SCRIPT: &str = "#!/bin/sh\necho ran\n";
 
 /// What a run of [`SCRIPT`] prints.
 const RAN: &[u8] = b"ran\n";
+
+/// A script of another length than [`SCRIPT`], whose run prints [`RAN_AGAIN`]: a rebuilt binary.
+const SCRIPT_AGAIN: &str = "#!/bin/sh\necho ran again\n";
+
+/// What a run of [`SCRIPT_AGAIN`] prints.
+const RAN_AGAIN: &[u8] = b"ran again\n";
+
+/// Names the directory whose `built` the [`link_payload`] child links at `theirs/script`.
+const LINK_DIR_ENV: &str = "WOLF_TEST_LINK_DIR";
+
+/// The ignored test [`links_from_two_processes_share_one_copy_that_runs`] re-executes.
+const LINK_PAYLOAD: &str = "link_payload";
 
 /// Whether `run` started the file and it printed [`RAN`] and exited 0.
 fn ran(run: &std::io::Result<Output>) -> bool {
@@ -155,5 +175,77 @@ fn a_fork_while_the_contents_are_read_leaves_the_file_runnable() {
         ran(&run),
         "a fork while write_executable read the contents must leave the file runnable, printing \
          `ran` and exiting 0; the run gave {run:?}"
+    );
+}
+
+/// The device and inode of the file at `path`.
+fn file_id(path: &Path) -> (u64, u64) {
+    let meta = std::fs::metadata(path)
+        .unwrap_or_else(|e| panic!("failed to stat {}: {e}", path.display()));
+    (meta.dev(), meta.ino())
+}
+
+#[test]
+fn links_from_two_processes_share_one_copy_that_runs() {
+    let dir = unique_temp_dir("wolf-link-executable");
+    let built = dir.join("built");
+    write_executable(&built, SCRIPT.as_bytes());
+    let ours = dir.join("ours").join("script");
+    link_executable(&ours, &built);
+
+    let out = run_child(LINK_PAYLOAD, &dir, Some((LINK_DIR_ENV, &dir)));
+    assert_child_passed(LINK_PAYLOAD, &out);
+    let theirs = dir.join("theirs").join("script");
+
+    assert_eq!(
+        file_id(&ours),
+        file_id(&theirs),
+        "links to one built file made by two processes must share one copy, so that a run \
+         writes its bytes once (left: this process's link, right: the child's)"
+    );
+    for link in [&ours, &theirs] {
+        let run = Command::new(link).output();
+        assert!(
+            ran(&run),
+            "the link {} must run the built script, print `ran` and exit 0; the run gave {run:?}",
+            link.display()
+        );
+    }
+}
+
+/// The child half of [`links_from_two_processes_share_one_copy_that_runs`]: links the `built` of
+/// the directory [`LINK_DIR_ENV`] names at its `theirs/script`. Nothing to do when it is unset.
+#[test]
+#[ignore = "re-executed by links_from_two_processes_share_one_copy_that_runs in a child process"]
+fn link_payload() {
+    let Some(dir) = std::env::var_os(LINK_DIR_ENV).map(PathBuf::from) else {
+        return;
+    };
+    link_executable(&dir.join("theirs").join("script"), &dir.join("built"));
+}
+
+#[test]
+fn a_built_file_rewritten_after_a_link_gets_a_copy_of_its_own() {
+    let dir = unique_temp_dir("wolf-link-executable");
+    let built = dir.join("built");
+    write_executable(&built, SCRIPT.as_bytes());
+    let before = dir.join("before").join("script");
+    link_executable(&before, &built);
+
+    write_executable(&built, SCRIPT_AGAIN.as_bytes());
+    let after = dir.join("after").join("script");
+    link_executable(&after, &built);
+
+    let run = Command::new(&after).output();
+    assert!(
+        matches!(&run, Ok(out) if out.status.success() && out.stdout == RAN_AGAIN),
+        "a link made after `built` was rewritten must run the rewritten script and print \
+         `ran again`; `ran` means it shares the copy made before the rewrite. The run gave {run:?}"
+    );
+    let run = Command::new(&before).output();
+    assert!(
+        ran(&run),
+        "a link made before `built` was rewritten must still run the script as it was and print \
+         `ran`; `ran again` means the link names `built` itself, not a copy. The run gave {run:?}"
     );
 }

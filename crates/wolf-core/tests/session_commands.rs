@@ -40,9 +40,9 @@ use std::time::{Duration, Instant};
 
 use common::{
     enter_server_base, ex_command, frame_text, hermetic_state_dir, insert_text, interactive_sh,
-    internal_server, open_session, poll_until, require_nvim_bin, run_line, server_cwd,
-    server_init_lua, server_state_dir, settle_for, sh_script, wait_for_text, wait_running,
-    wake_channel, write_wolf_copy, FlushWaiter, ServerChild, FLUSH_TIMEOUT, POLL_INTERVAL,
+    internal_server, link_wolf_copy, open_session, poll_until, require_nvim_bin, run_line,
+    server_cwd, server_init_lua, server_state_dir, settle_for, sh_script, wait_for_text,
+    wait_running, wake_channel, FlushWaiter, ServerChild, FLUSH_TIMEOUT, POLL_INTERVAL,
     SERVER_START_WAIT,
 };
 use serde_json::{json, Map, Value};
@@ -70,12 +70,12 @@ const SID_DONE: &str = "|sid-done";
 /// The marker before the status of the `wolf` a terminal's shell ran.
 const WOLF_EXIT: &str = "wolf-exit=";
 
-/// The copy of the built `wolf` at `bin/wolf` in the base, written once per binary.
+/// The copy of the built `wolf` at `bin/wolf` in the base, linked once per binary.
 fn wolf_copy() -> PathBuf {
     static COPY: OnceLock<PathBuf> = OnceLock::new();
     COPY.get_or_init(|| {
         let copy = enter_server_base().join("bin").join("wolf");
-        write_wolf_copy(&copy);
+        link_wolf_copy(&copy);
         copy
     })
     .clone()

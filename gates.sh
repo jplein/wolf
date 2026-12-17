@@ -116,6 +116,7 @@ run() {
 # See notes/gates.sh.md#failure-output
 excerpt_patterns='^---- .* stdout ----$|^error(\[E[0-9]+\])?: |^(ERROR|FAIL): '
 excerpt_patterns="$excerpt_patterns"'|^==================== Test output for |^Diff in |^\[warn\] '
+excerpt_patterns="$excerpt_patterns"'|^ *(FAIL|FAIL \+ LEAK|LEAK-FAIL|TIMEOUT|XFAIL|ABORT|SIG[A-Z0-9]+) \[|^  stderr '
 
 print_failure() {
   local name=$1
@@ -232,7 +233,10 @@ if [ "$platform" = linux ]; then
   # Flush the build's output first, or the tests' file operations stall behind its writeback.
   # See notes/gates.sh.md#linux-gates
   run writeback sync
-  run test cargo test --locked --workspace --no-fail-fast
+  # nextest runs each test in a process of its own, within .config/nextest.toml's bounds, and runs
+  # no doctest, so the doctest step does. See notes/gates.sh.md#linux-gates
+  run test cargo nextest run --locked --workspace --no-fail-fast
+  run doctest cargo test --locked --workspace --doc --no-fail-fast
   # See notes/gates.sh.md#local-hop
   run local-hop cargo run --locked --release -p wolf-core --example local_hop
   # The package and its #[ignore]d tests last, each a step of its own.

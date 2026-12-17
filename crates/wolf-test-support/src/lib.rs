@@ -7,7 +7,8 @@
 //! reads terminal sessions. It also holds the re-exec harness of the state-isolation guards,
 //! which re-run a test binary under a scratch `HOME`, and the Lighthouse colour oracle, which
 //! reads a test's expected colours from the pinned `lighthouse.lua`. Every script or binary a
-//! test runs is written through [`write_executable`].
+//! test runs is written through [`write_executable`], and a built binary that a test runs from a
+//! path of its own is linked through [`link_executable`], which shares one copy across processes.
 //!
 //! Each consumer re-exports what its tests use through its own `tests/common/mod.rs`, and keeps
 //! its crate-specific helpers there. It is a dev-dependency only, never a normal dependency of a
@@ -25,7 +26,7 @@ mod wake;
 use std::time::Duration;
 
 pub use core_config::{config, config_in, fresh_cwd, hermetic_state_dir, unique_temp_dir};
-pub use executable::write_executable;
+pub use executable::{link_executable, write_executable};
 pub use lighthouse::{rgb8, Background, Lighthouse, LIGHTHOUSE_DIR_ENV};
 pub use reexec::{
     assert_child_passed, list_tree, plant_home, planted_home_or_return, run_child, ScratchDir,

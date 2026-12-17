@@ -1806,13 +1806,10 @@ impl Drop for ServerChild {
     }
 }
 
-/// Writes a copy of [`wolf_bin`] at `path`, creating its directory.
-pub fn write_wolf_copy(path: &Path) {
-    create_parent(path);
-    let built = wolf_bin();
-    let file = std::fs::File::open(&built)
-        .unwrap_or_else(|e| panic!("failed to open the wolf binary {}: {e}", built.display()));
-    write_executable(path, file);
+/// Puts at `path` a link to the temp dir's one copy of [`wolf_bin`], creating its directory,
+/// through `wolf_test_support::link_executable`.
+pub fn link_wolf_copy(path: &Path) {
+    wolf_test_support::link_executable(path, &wolf_bin());
 }
 
 /// Writes at `path`, creating its directory, a script that creates `marker`, when given, and
