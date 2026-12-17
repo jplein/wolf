@@ -116,7 +116,9 @@ The server's thread carries every client's traffic, and a commit to the `wolf.sq
 
 `end` and `kill` drop what is pending and delete the row, so a row outlives only a server that died, which is what lists a session that lost its server as saved ([Saved state](session-implementation-plan.md#saved-state)). A writer dropped without either writes what is pending and keeps the row, since nothing ended the session.
 
-The write holds the row and its directory's project state in one transaction, so the project state Open Folder reads is the tab a session wrote last, whether a server or a front-end's store wrote it ([Saved state](session-implementation-plan.md#saved-state)). A frame is a client's, and a server knows no window, so it keeps the frame the project state holds, and writes none when the row held none. `ProjectState.frame` is optional for that, and `project_state` keeps its version: a build that requires a frame reads a frameless row as no project state and opens a fresh tab there, where a new version would freeze the whole table for that build.
+The write holds the row and its directory's project state in one transaction, so the project state Open Folder reads is the tab a session wrote last, whether a server or a front-end's store wrote it ([Saved state](session-implementation-plan.md#saved-state)).
+
+A frame is a client's, and a server knows no window, so it keeps the frame the project state holds, and writes none when the row held none. `ProjectState.frame` is optional for that, and `project_state` keeps its version: a build that requires a frame reads a frameless row as no project state and opens a fresh tab there, where a new version would freeze the whole table for that build.
 
 A tab served inside its application has a row its store writes and no server process, so `list_sessions` lists its session as saved while the app runs, and `delete-session` deletes that row only until the store's next write.
 
@@ -136,7 +138,9 @@ A tab served inside its application has a row its store writes and no server pro
 
 ## Ended reaches every client
 
-A client whose connection drops cannot tell from the drop whether the session ended or its server died, and a front-end must close the tab on the first and reconnect on the second ([Failures](session-implementation-plan.md#failures)). So the server sends `ended` to every attached client whenever the session ends, by `end`, `kill` or a quit in its Neovim, before it closes the connections, and the client records it before the drop. `end` answers its sender through its reply, which carries the reasons a refusal gives, so `announce_end` passes over the sender; `kill` has no reply, and announces to every client, the killer included. A refused `end` answers its sender alone, since nothing ended for the others.
+A client whose connection drops cannot tell from the drop whether the session ended or its server died, and a front-end must close the tab on the first and reconnect on the second ([Failures](session-implementation-plan.md#failures)). So the server sends `ended` to every attached client whenever the session ends, by `end`, `kill` or a quit in its Neovim, before it closes the connections, and the client records it before the drop.
+
+`end` answers its sender through its reply, which carries the reasons a refusal gives, so `announce_end` passes over the sender; `kill` has no reply, and announces to every client, the killer included. A refused `end` answers its sender alone, since nothing ended for the others.
 
 ## The driver
 
@@ -176,7 +180,9 @@ Neovim's `wolf_end_session` becomes an end request the server takes on its wake,
 
 ## Starting a server from an application
 
-An application sets launch defaults in its own environment, such as `WOLF_NVIM_BIN` at its bundled Neovim, and records them in `WOLF_LAUNCH_ENV`, so a terminal's shell takes them out. A server it starts must find the runtime of its own binary, which [Finding the runtime](../specs/sessions.md#finding-the-runtime) resolves from the environment first: inheriting them, it would take Neovim from the bundle and defeat [the per-version copy](crates-wolf-core-src-decisions.md#the-per-version-copy). So `registry::start_server` undoes the record as a terminal's spawn does, through the same `launch_env_undo`.
+An application sets launch defaults in its own environment, such as `WOLF_NVIM_BIN` at its bundled Neovim, and records them in `WOLF_LAUNCH_ENV`, so a terminal's shell takes them out.
+
+A server it starts must find the runtime of its own binary, which [Finding the runtime](../specs/sessions.md#finding-the-runtime) resolves from the environment first: inheriting them, it would take Neovim from the bundle and defeat [the per-version copy](crates-wolf-core-src-decisions.md#the-per-version-copy). So `registry::start_server` undoes the record as a terminal's spawn does, through the same `launch_env_undo`.
 
 `open_dir` and `ensure` take the directory's find-or-create lock, so two clients opening a folder, or a launch's cold start racing an Open Folder, start one server, and `ensure` probes the socket again under it.
 

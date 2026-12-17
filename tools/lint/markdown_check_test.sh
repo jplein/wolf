@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs markdown_check.sh over testdata/markdown (exit status, rule finding counts), then over
-# scratch files of exact sizes (the size warnings).
+# scratch files of exact sizes (the size warnings) and of exact line lengths (long-line).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -226,6 +226,85 @@ done_case
 run_size 15001 ./sub/README.md
 expect_exit0
 expect_readme "" "a line means the variable does not raise the limit from 15000 to 15001"
+done_case
+
+# ---- long-line --------------------------------------------------------------
+
+lines="${scratch}/lines"
+mkdir -p "${lines}"
+
+# xs N: prints N lowercase x, which no rule but long-line finds anything in.
+xs() {
+  awk -v n="$1" 'BEGIN { for (i = 0; i < n; i++) printf "x" }'
+}
+
+{ printf '# L\n\n'; xs 601; printf '\n'; } >"${lines}/line-601.md"
+{ printf '# L\n\n'; xs 600; printf '\n'; } >"${lines}/line-600.md"
+{ printf '# L\n\n| '; xs 597; printf ' |\n'; } >"${lines}/table-601.md"
+{ printf '# L\n\n```\n'; xs 601; printf '\n```\n'; } >"${lines}/fence-601.md"
+
+# FILE:LINE:LENGTH of the line each case below measures.
+LENGTHS=("line-601.md:3:601" "line-600.md:3:600" "table-601.md:3:601" "fence-601.md:4:601")
+for l in "${LENGTHS[@]}"; do
+  file="${l%%:*}"
+  rest="${l#*:}"
+  got="$(awk -v n="${rest%%:*}" 'FNR == n { print length($0) }' "${lines}/${file}")"
+  if [[ "${got}" != "${rest#*:}" ]]; then
+    echo "FAIL: line ${rest%%:*} of ${file} is '${got}' bytes, want ${rest#*:}: the cases below" \
+      "would test the wrong lengths" >&2
+    exit 1
+  fi
+done
+
+# run_line FILE: runs the checker on FILE from ${lines} into ${out} and ${err}, with
+# WOLF_MD_MAX_LINE unset, so that the default limit is the one measured.
+run_line() {
+  label="markdown_check.sh $1"
+  cases=$((cases + 1))
+  before="${failures}"
+  status=0
+  (
+    cd "${lines}"
+    unset WOLF_MD_MAX_LINE
+    exec bash "${checker}" "$1"
+  ) </dev/null >"${out}" 2>"${err}" || status=$?
+}
+
+# expect_findings STATUS WANT WHY...: the exit status is STATUS and the finding lines are exactly
+# WANT, or none if it is empty.
+expect_findings() {
+  local want_status="$1" want="$2" got
+  shift 2
+  if [[ "${status}" -ne "${want_status}" ]]; then
+    fail "${label}: exit status ${status}, want ${want_status}: $*"
+  fi
+  got="$(grep -E '^[^ ]+:[0-9]+: \[[a-z-]+\] ' "${out}" || true)"
+  if [[ "${got}" != "${want}" ]]; then
+    fail "${label}: the finding lines are '${got}', want '${want}': $*"
+  fi
+}
+
+# L1. A 601-byte line fails at the default limit.
+run_line ./line-601.md
+expect_findings 1 \
+  "./line-601.md:3: [long-line] line is 601 chars (max 600); split the paragraph" \
+  "exit 0 and no line mean the default limit is over 600; another line that the path, the line," \
+  "the length or the limit is misreported"
+done_case
+
+# L2. A 600-byte line is within it.
+run_line ./line-600.md
+expect_findings 0 "" "a [long-line] line means a 600-byte line fails at the default limit"
+done_case
+
+# L3, L4. A table row and a line in a fenced code block are exempt.
+run_line ./table-601.md
+expect_findings 0 "" "a [long-line] line means a 601-byte table row is held to the line limit"
+done_case
+
+run_line ./fence-601.md
+expect_findings 0 "" \
+  "a [long-line] line means a 601-byte line in a fenced code block is held to the line limit"
 done_case
 
 if [[ "${failures}" -gt 0 ]]; then

@@ -184,7 +184,9 @@ The store keeps the session of each tab whose server runs inside the application
 
 A tab attached to a session server names that server's session, whose row and whose directory's project state the server writes, so the store writes neither ([sessions.md](sessions.md#saved-state)), and its reference names that server's machine when it is another. The row outlives the server and goes when the session ends.
 
-A tab whose live state cannot be read yet, such as one whose Neovim is dead, whose panes are not bound or whose saved tab waits to be rebuilt, contributes its last known state rather than an empty one: the tab it last captured, else the saved tab it was restored from. Otherwise one launch that has not finished restoring would overwrite a saved layout with nothing. A tab whose restore failed goes on contributing the tab it was restored from, and so does one restored empty because its directory was missing (§5), until it opens a folder. A tab with no known state contributes nothing, and a window none of whose tabs contributes is left out.
+A tab whose live state cannot be read yet, such as one whose Neovim is dead, whose panes are not bound or whose saved tab waits to be rebuilt, contributes its last known state rather than an empty one: the tab it last captured, else the saved tab it was restored from. Otherwise one launch that has not finished restoring would overwrite a saved layout with nothing.
+
+A tab whose restore failed goes on contributing the tab it was restored from, and so does one restored empty because its directory was missing (§5), until it opens a folder. A tab with no known state contributes nothing, and a window none of whose tabs contributes is left out.
 
 JSON cannot hold a number that is not finite, so such a number is saved as unknown where the model allows it, a frame's `x` and `y` and a preview's `scroll`, and otherwise as `0`, except that a layout holding a weight that is not finite is saved with equal weights.
 
@@ -215,7 +217,9 @@ A tab's directory is its Neovim's working directory, so `:cd` moves a tab to ano
 
 Launch reads the window state and each reference's saved tab, and recreates every window in stacking order, the first one frontmost and focused, and minimized windows minimized. The project state plays no part.
 
-A folder tab attaches to its reference's session (§8): to its server when one runs, else to a server Wolf starts under the session's ID, which restores the saved tab itself by the rules below ([sessions.md](sessions.md#saved-state)). A tab whose session can be neither reached nor started is left out, and every save keeps its reference, so the next launch tries again. A tab of another machine reaches its session through that machine's broker ([sessions.md](sessions.md#the-broker)), whose `wolf.sqlite` holds the session's row, so its tab is restored by that machine's server alone. No cap bounds how many tabs a launch restores.
+A folder tab attaches to its reference's session (§8): to its server when one runs, else to a server Wolf starts under the session's ID, which restores the saved tab itself by the rules below ([sessions.md](sessions.md#saved-state)). A tab whose session can be neither reached nor started is left out, and every save keeps its reference, so the next launch tries again.
+
+A tab of another machine reaches its session through that machine's broker ([sessions.md](sessions.md#the-broker)), whose `wolf.sqlite` holds the session's row, so its tab is restored by that machine's server alone. No cap bounds how many tabs a launch restores.
 
 A tab whose session's server speaks another version of Wolf is left out of the windows launch opens, and its reference is kept. Once they show, Wolf restarts each such session as [sessions.md](sessions.md#versions) gives, one at a time, so each prompt names one folder, and opens the restarted session's tab in the window it was saved in while that window is open, else in a new window. A session it does not restart keeps its tab's reference, so the next launch tries again.
 

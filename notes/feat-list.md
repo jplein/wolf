@@ -70,7 +70,9 @@ Composition is where the two front-ends' mechanisms differ most, so the ticked r
 
 Linux puts a `gtk::IMMulticontext` on each window's key controller and offers every press to it before translating, which is wider — dead keys, compose sequences, `AltGr` levels and any input method that commits all reach Neovim, as one modifier-free character event each. Neither front-end draws anything over an editor pane while a sequence is pending.
 
-Two Linux limitations are live. A composed sequence is invisible until it commits, because GTK's own compose path reports an empty preedit string at every step, so there is no preedit display and no `set_cursor_location` to place one with. And while a sequence is pending, a plain `Ctrl+<letter>` press is claimed by the input method and does not reach Neovim; a bound chord is unaffected, because the capture-phase chord controller matches it first. [Present limitations](wolf-gnome/present-limitations.md) holds both, with what is measured, what follows from the code, and the measurement the repair owes.
+Two Linux limitations are live. A composed sequence is invisible until it commits, because GTK's own compose path reports an empty preedit string at every step, so there is no preedit display and no `set_cursor_location` to place one with. And while a sequence is pending, a plain `Ctrl+<letter>` press is claimed by the input method and does not reach Neovim; a bound chord is unaffected, because the capture-phase chord controller matches it first.
+
+[Present limitations](wolf-gnome/present-limitations.md) holds both, with what is measured, what follows from the code, and the measurement the repair owes.
 
 ## Command line, messages, completion
 
@@ -112,7 +114,9 @@ On both platforms project search is a sidebar panel switched with the file tree,
 
 Both front-ends surface the per-pane navigation history as two toolbar buttons and as menu items — `⌘[` / `⌘]` on macOS, `Alt+Left` / `Alt+Right` on Linux. The one difference left is the jump list: the macOS History menu also lists the active pane's recently visited files, where the GTK menu carries Back and Forward alone, for the reason recorded in [Present limitations](wolf-gnome/present-limitations.md).
 
-The GTK command palette lists the registry commands `wolf-gnome` performs, one Open Recent row per usable recent folder of any machine, another machine's named `<machine>:<path>`, and one Switch to Window row per other open window. An Open Recent row is Open Folder, as the dialog is, or Open Remote Folder for another machine's folder, and can focus a background tab of another window; a Switch to Window row raises the other window as it stands, so a single directory can honestly appear as both. Raising is best-effort on Wayland: a client cannot raise itself, and the headless compositor the smokes run under declines it.
+The GTK command palette lists the registry commands `wolf-gnome` performs, one Open Recent row per usable recent folder of any machine, another machine's named `<machine>:<path>`, and one Switch to Window row per other open window.
+
+An Open Recent row is Open Folder, as the dialog is, or Open Remote Folder for another machine's folder, and can focus a background tab of another window; a Switch to Window row raises the other window as it stands, so a single directory can honestly appear as both. Raising is best-effort on Wayland: a client cannot raise itself, and the headless compositor the smokes run under declines it.
 
 On Linux all three dialogs are native. Save and Save As are front-end-only action rows carrying no registry command, so they reach the user from the primary menu and — Save alone — `Ctrl+Shift+S`, and not from the command palette, whose rows come from the registry.
 
@@ -153,7 +157,9 @@ The GNOME counterpart to the macOS menu bar is a header-bar primary menu driven 
 
 That header bar is also the unified toolbar: Back and Forward and the sidebar's Files and Search toggles at the start, the primary menu at the end, and the window title between them. Under `gtk-titlebar-style: tabs`, the default, a window of two tabs or more draws its tab bar there in place of the title; `native` keeps the bar in a row of its own, and macOS ignores the key.
 
-The application-state store is read and written. `wolf-gnome` submits on every wake without a timer or debounce, which is affordable because `AppStateStore::submit` ignores an unchanged tree and the writer thread coalesces; the window state carries every open window and every tab of it in stacking order, and a launch restores each saved window's size, active tab and minimized flag, and each tab's directory, sidebar preference, page, query and toggles, pane layout, zoom, focus, drawer and share, and each pane's cursor, top line or preview scroll, mapping the windows backmost first, each after the one behind it.
+The application-state store is read and written.
+
+`wolf-gnome` submits on every wake without a timer or debounce, which is affordable because `AppStateStore::submit` ignores an unchanged tree and the writer thread coalesces; the window state carries every open window and every tab of it in stacking order, and a launch restores each saved window's size, active tab and minimized flag, and each tab's directory, sidebar preference, page, query and toggles, pane layout, zoom, focus, drawer and share, and each pane's cursor, top line or preview scroll, mapping the windows backmost first, each after the one behind it.
 
 The single-pane fix is structural: the layout is suppressed by a content predicate, never by leaf arity, which is what made the original bug swallow the commonest shape of all — one window, one tab, one pane, one file.
 
@@ -179,7 +185,9 @@ One thing is deliberately not persisted on Linux: the window position, which Way
 
 The rendering pipeline is entirely in `wolf-core` and stays GUI-free by design. `wolf-gnome` hosts the second kind of pane content in a `webkit6::WebView`, the GTK analogue of `WKWebView`: every pane leaf is an overlay whose main child is the editor's drawing area, so a preview replaces a pane's grid without replacing its widget, and a live edit reaches the DOM as a JSON-encoded body swap that preserves the reader's scroll offset where a full reload would not.
 
-The Linux boxes for the rendered document do not rest on the same evidence, and which is which matters. Light/dark is proved by a smoke that samples a code block's raw pixels out of its own `grim` captures at the two configured appearances, where a seeded `OrlandoCodeBlock` link gives the block Neovim's `CursorLine` for each. One of the typography commit's four observable changes, the removed body padding, is measured in the loaded page by the stylesheet's DOM tests. The other three are absences, which no pixel can prove without vacuity, and stay pinned by `markdown_render.rs`'s CSS-text assertions.
+The Linux boxes for the rendered document do not rest on the same evidence, and which is which matters. Light/dark is proved by a smoke that samples a code block's raw pixels out of its own `grim` captures at the two configured appearances, where a seeded `OrlandoCodeBlock` link gives the block Neovim's `CursorLine` for each.
+
+One of the typography commit's four observable changes, the removed body padding, is measured in the loaded page by the stylesheet's DOM tests. The other three are absences, which no pixel can prove without vacuity, and stay pinned by `markdown_render.rs`'s CSS-text assertions.
 
 The colours row rests on the stylesheet's DOM tests on both platforms, whose colour rule reads each coloured element with and without Neovim's colours, and on `preview_colours.rs`, which reads each chain's resolved colours from a real Neovim. For `Normal`'s background it also rests on `preview_document_follows_the_configured_appearance_under_cage`, which reads the editor's `Normal` across the preview at both configured appearances and again after a typed `:hi Normal`. On macOS, `PreviewBackgroundTests` also follows a `Normal` change into a loaded page without a reload.
 
@@ -187,7 +195,9 @@ The bundled text faces rest on the stylesheet's DOM tests on both platforms. The
 
 Math rests on a recorded measurement instead, because the only decisive discriminator is deleting a face's `@font-face` rule from inside the running web view and re-measuring, and a smoke drives the app from outside. The smoke prints its own readings on its `readings:` lines, which `--nocapture` shows ([Diagnosing a smoke](../crates/wolf-gnome/tests/smoke_headless/README.md#diagnosing-a-smoke)); the font measurement lives in [What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-preview.md).
 
-Link following and the anonymous-buffer preview are ticked on different evidence again. Link following is proved by a pointer smoke that clicks a rendered link and reads `tabpagebuflist()` back out of the captive Neovim, with the click point re-derived from the smoke's own capture so a stale constant cannot pass; its fixtures sit in a subdirectory precisely so a missing base URI cannot be answered by the working directory instead. The anonymous-buffer row is proved by a never-written `Untitled 2.md` reaching a bound preview, which one readback string establishes for the naming autocmd, the Markdown filetype gate and the preview binding at once.
+Link following and the anonymous-buffer preview are ticked on different evidence again. Link following is proved by a pointer smoke that clicks a rendered link and reads `tabpagebuflist()` back out of the captive Neovim, with the click point re-derived from the smoke's own capture so a stale constant cannot pass; its fixtures sit in a subdirectory precisely so a missing base URI cannot be answered by the working directory instead.
+
+The anonymous-buffer row is proved by a never-written `Untitled 2.md` reaching a bound preview, which one readback string establishes for the naming autocmd, the Markdown filetype gate and the preview binding at once.
 
 Syntax-highlighted code blocks turns on parser coverage rather than on a code path: `wolf_highlight_code_blocks` is defined at module level in the captive `init.lua`, outside the vendored-tree gate, so it runs on every platform and answers false for a fence whose language has no parser and `highlights` query on the runtimepath.
 
@@ -220,13 +230,17 @@ The package carries both families under `share/fonts/` beside a fontconfig fragm
 
 The `appearance` key resolves on both front-ends, and on Linux it reaches two places: the captive Neovim, as `:set background=dark|light`, and the GTK chrome, as an `adw::ColorScheme` — `auto` following libadwaita's own live reading and a forced value overriding it. Neither front-end reads an OS colour into Neovim's highlight groups ([Theming](../specs/architecture.md#theming)).
 
-Baseline-grid typography is the 24px CSS grid inside the rendered preview document, so it belongs with the Markdown-preview rows above: it is a property of the document `wolf-core` renders, not of the GTK pane that displays it. What the grid guarantees is every value the stylesheet declares, plus the laid-out boxes the stylesheet's DOM tests measure on Linux WebKitGTK and in the macOS app's preview web view, every block's edges on the 24px unit but a table's bottom. What buys that is one declaration, zero leading on the inline `code` element. See [`specs/markdown-stylesheet.md`](../specs/markdown-stylesheet.md).
+Baseline-grid typography is the 24px CSS grid inside the rendered preview document, so it belongs with the Markdown-preview rows above: it is a property of the document `wolf-core` renders, not of the GTK pane that displays it.
+
+What the grid guarantees is every value the stylesheet declares, plus the laid-out boxes the stylesheet's DOM tests measure on Linux WebKitGTK and in the macOS app's preview web view, every block's edges on the 24px unit but a table's bottom. What buys that is one declaration, zero leading on the inline `code` element. See [`specs/markdown-stylesheet.md`](../specs/markdown-stylesheet.md).
 
 Both front-ends align a status bar's text with the grid text below it, out of one inset; the macOS `StatusbarTextSpan` seam has no Linux counterpart, because `editor_inset::grid_rect` carries the centring offset in its own `x` and the painter, the pointer translation and the strip's text all read that one origin by construction.
 
 All three vendored plugin assets reach both platforms, each built its own way. Bazel bundles `orlando` and `lighthouse` into `Wolf.app`; the Nix package installs them as siblings of the captive `init.lua` under `share/wolf/nvim/`, which is the whole activation mechanism — that file self-locates each tree from its own directory and gates it on an `fs_stat`, so the derivation supplies two paths and no Lua. `crates/wolf-gnome/tests/vendored_pins.rs` keeps the Nix and Bazel commits and hashes equal, because each side fetches against its own sha256 and a one-sided bump reddens nothing anywhere.
 
-The Linux evidence is an A/B inside one compositor: the store binary against the checkout binary, which has no sibling trees. `vim.g.colors_name`, `vim.g.loaded_orlando` and `pcall(require, "orlando")` all answer in the packaged launch and none of them in the control, and two pixel bands agree — lighthouse's `#1b1b1b` over the prose band, and orlando's code-block fill over the fence's right margin, both absent from the control. `crates/wolf-ffi/tests/orlando_load.rs` and `lighthouse_load.rs` corroborate it against a reconstructed layout, and assert on Linux inside the devShell rather than skipping.
+The Linux evidence is an A/B inside one compositor: the store binary against the checkout binary, which has no sibling trees. `vim.g.colors_name`, `vim.g.loaded_orlando` and `pcall(require, "orlando")` all answer in the packaged launch and none of them in the control, and two pixel bands agree — lighthouse's `#1b1b1b` over the prose band, and orlando's code-block fill over the fence's right margin, both absent from the control.
+
+`crates/wolf-ffi/tests/orlando_load.rs` and `lighthouse_load.rs` corroborate it against a reconstructed layout, and assert on Linux inside the devShell rather than skipping.
 
 The application-icon row is ticked on what a store output can be read for, which does not include a desktop. The package installs the light hicolor set at 48, 64, 128 and 256 px plus a scalable SVG under `org.wolf.Wolf`; `desktop-file-validate` runs in the derivation, and a layout test decodes each PNG and requires the pixel size its directory names, then pins `Exec` to the packaged `wolf` command with `%f`, and `MimeType` to Markdown files and folders.
 
@@ -287,7 +301,9 @@ The sidebar full-tree load row records a guarantee rather than a repair: the mac
 
 Two limits are worth stating. The pane topology does not survive a restart — only the Tier-1 file set and the working directory do, which core puts back on both platforms — so a crash while the window was split returns one pane, on either platform.
 
-`NotResponding` is reachable from `wolf-gnome`. `wolf-core` marks a stall from a blocking query's timeout, and the GTK side issues such queries: the layout rebuild a restored tab issues, plus those a running window issues, which [Crash and stall recovery](wolf-gnome/crash-and-stall-recovery.md) enumerates and keeps current. The preview render is the one a burst of typed text reaches, and it is coalesced rather than issued per keystroke. The overlay's presentation has end-to-end coverage — a cage smoke `SIGSTOP`s the captive Neovim and presses the chord. Paste adds none, because the clipboard read is asynchronous and the insert is fire-and-forget.
+`NotResponding` is reachable from `wolf-gnome`. `wolf-core` marks a stall from a blocking query's timeout, and the GTK side issues such queries: the layout rebuild a restored tab issues, plus those a running window issues, which [Crash and stall recovery](wolf-gnome/crash-and-stall-recovery.md) enumerates and keeps current.
+
+The preview render is the one a burst of typed text reaches, and it is coalesced rather than issued per keystroke. The overlay's presentation has end-to-end coverage — a cage smoke `SIGSTOP`s the captive Neovim and presses the chord. Paste adds none, because the clipboard read is asynchronous and the insert is fire-and-forget.
 
 The second limit is that a stall does not clear itself on the GTK side. Every blocking call a running window issues refuses to run unless the core it calls into reads `Alive`, so a wedged Neovim is never re-probed, and core's own auto-clear rides the success of a later synchronous call while a timed-out one is detached. The route back is the overlay's Restart button, which force-kills.
 
@@ -297,6 +313,8 @@ What it does not measure is worth as much. The report rides the render wake rath
 
 The measurement indicted two buckets and both are repaired. `draw.grid` came down about 17 % in both measured scenarios, on a `render::paint` that builds one Pango layout per paint rather than one per cell.
 
-`prev.render` came down further, on a coalescer that collapses a burst of edits into a leading edge, a staleness cap and one trailing render. With both binaries alternated in one session, typing beside a live Markdown preview falls from 11.9 % of wall clock to 0.4 %, and `wake`'s p95 median from about 8.5 ms to about 0.2 ms. The worst interval does not move, because it lives in the cold preview open rather than in typing, and the freed main thread is largely spent painting a smoother editor rather than going idle. [Frame-time instrumentation](wolf-gnome/frame-time-instrumentation.md) holds the conditions and both baselines.
+`prev.render` came down further, on a coalescer that collapses a burst of edits into a leading edge, a staleness cap and one trailing render. With both binaries alternated in one session, typing beside a live Markdown preview falls from 11.9 % of wall clock to 0.4 %, and `wake`'s p95 median from about 8.5 ms to about 0.2 ms.
+
+The worst interval does not move, because it lives in the cold preview open rather than in typing, and the freed main thread is largely spent painting a smoother editor rather than going idle. [Frame-time instrumentation](wolf-gnome/frame-time-instrumentation.md) holds the conditions and both baselines.
 
 Both front-ends' optimized builds hand over a self-contained artifact: `WolfRelease` produces the `.app`, and `nix build .#wolf-gnome` produces a store output carrying its own Neovim, captive `init.lua`, vendored Lua trees, fonts, icons and desktop entry. A `cargo build --release` binary is a third thing and resolves its `init.lua` from the checkout it was compiled in, which is what keeps a development run and every compositor smoke working. The resolution rule is [Platform and build](crates-wolf-gnome-decisions.md#platform-and-build)'s; the commands are [`build.md`](../build.md)'s.

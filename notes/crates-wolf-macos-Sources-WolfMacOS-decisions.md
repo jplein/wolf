@@ -2,7 +2,9 @@
 
 Last verified at commit `3a62e0a429331b259be6cf829d920fdd22556c56`.
 
-The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md). Two parts hold sections of their own: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; and [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
+The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md).
+
+Two parts hold sections of their own: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; and [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
 
 ## Text input
 
@@ -84,7 +86,9 @@ Scroll state is pushed out of the page, never pulled. A full load destroys `wind
 
 Three script-message handlers ride on one preview web view's content controller — click-to-focus, scroll state, and selection — under three names that must differ, as `PreviewCopySeam.selectionHandlerName`'s doc comment says. Every one of them must be removed at teardown, or the controller keeps the container alive. They live in the preview world, and `removeScriptMessageHandler(forName:)` clears only the page world, so teardown calls `removeAllScriptMessageHandlers()`.
 
-Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously on both document-replacement paths rather than trusting the page to report the collapse; a push landing before WebKit commits the replacement can still re-populate it, which is benign because such a push reads the live selection. The rules behind the channel and the copy-source decision are [`PreviewCopySeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift)'s.
+Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously on both document-replacement paths rather than trusting the page to report the collapse; a push landing before WebKit commits the replacement can still re-populate it, which is benign because such a push reads the live selection.
+
+The rules behind the channel and the copy-source decision are [`PreviewCopySeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift)'s.
 
 Navigations are counted, not flagged. Two can straddle one page load, because the reload coalescer does not wait for `didFinish`, and WebKit reports the superseded one as a failure — so a failure callback is a routine part of the typing path, not an error path. A count lets a superseded callback decline to commit anything; a flag would let one clear the gate out from under a still-navigating load, which flickers the pane.
 

@@ -12,7 +12,10 @@ The rationale for these conventions is in [the bridge's decisions](../../../note
 
 - Anything returned inside a `Vec`, or carrying an owned `String`, is an opaque `extern "Rust"` type read through accessors. The transparent `swift_repr = "struct"` structs carry scalars and are re-exported at the crate root, so rlib consumers can name them ([why](../../../notes/crates-wolf-ffi-src-decisions.md#opaque-types-and-transparent-structs)).
 - Every entry point is infallible across the boundary. A shut-down core yields an empty-backed value — a `0x0` frame, an empty `Vec`, `""`, `false`, `0`.
-- Every function `mod ffi` declares, and every `extern "C"` function in `src/`, is one call of `guarded`, which catches a panic, logs it and returns the call's neutral value: what the call returns when it has nothing to give, as for a shut-down core. A `WolfCoreHandle` method passes it `Some(self)`, so a panic there also takes the core out and fires its wake. It kills the core as `kill` does, so `liveness` reads `DEAD` and `restart` answers `false`, or detaches a handle from a daemon's session, which then reads `connection_lost` ([Sessions](#sessions)). `//crates/wolf-ffi:guard_rule` checks both over every `.rs` file in `src/` ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-bridged-call-is-guarded)).
+- Every function `mod ffi` declares, and every `extern "C"` function in `src/`, is one call of `guarded`, which catches a panic, logs it and returns the call's neutral value: what the call returns when it has nothing to give, as for a shut-down core.
+
+  A `WolfCoreHandle` method passes it `Some(self)`, so a panic there also takes the core out and fires its wake. It kills the core as `kill` does, so `liveness` reads `DEAD` and `restart` answers `false`, or detaches a handle from a daemon's session, which then reads `connection_lost` ([Sessions](#sessions)). `//crates/wolf-ffi:guard_rule` checks both over every `.rs` file in `src/` ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-bridged-call-is-guarded)).
+
 - Colours reach Swift resolved in Rust against the snapshot's `HighlightTable`; Swift never re-resolves a highlight id.
 - A `wolf_ffi_*` free function needs no core, but those that make a handle: `wolf_ffi_start_served`, `wolf_ffi_attach`, `wolf_ffi_attach_remote`, and `wolf_ffi_start` and `attach_stream`, which the bridge does not declare.
 - `WolfCoreHandle` is main-thread-only, since `WolfCore` is not `Send`, and so are the session handles `FfiFileSearch`, `FfiSearch`, `FfiCommandPalette` and `FfiBufferPicker`. An `FfiSessionEnder` may be used on any thread.
@@ -64,13 +67,17 @@ A command's item answers it once, through `answer`, which takes the session of t
 
 ## Application state
 
-The windows a commit submits cross as a builder of free functions; `wolf_ffi_app_state_begin`'s doc gives the order of calls. A tab a core holds goes by its tab ID alone, a saved tab the store read goes back whole, as the `FfiAppTab` it was read as, and only a saved tab the front-end builds replays its tree, in post order ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-application-state-builder)). What only the front-end holds of a tab, its folder flag, sidebar and preview scrolls, it hands the core through the handle's setters, and `capture_views` captures every pane at the moments the front-end owns.
+The windows a commit submits cross as a builder of free functions; `wolf_ffi_app_state_begin`'s doc gives the order of calls. A tab a core holds goes by its tab ID alone, a saved tab the store read goes back whole, as the `FfiAppTab` it was read as, and only a saved tab the front-end builds replays its tree, in post order ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-application-state-builder)).
+
+What only the front-end holds of a tab, its folder flag, sidebar and preview scrolls, it hands the core through the handle's setters, and `capture_views` captures every pane at the moments the front-end owns.
 
 Every window shares one process-wide store, and `shutdown` does not flush it: the final write is the front-end's `wolf_ffi_app_state_flush`, before any Neovim exits.
 
 ## Sessions
 
-A `WolfCoreHandle` drives a `HandleCore`: the client of a session server the handle owns, from `wolf_ffi_start_served`, whose session ends with the handle; the client of a daemon's [session](../../../specs/sessions.md), from `wolf_ffi_attach`'s `FfiAttach`, or of one on another machine, from `wolf_ffi_attach_remote`'s, each of which `detaches()`; or a `WolfCore` in process, from `wolf_ffi_start`, which only wolf-ffi's tests call. Every core method reaches each alike through `CoreApi`. `shutdown`, `kill` and a caught panic end an owned server's session or an in-process core with the handle, and detach a daemon's client, leaving its session running ([why](../../../notes/crates-wolf-ffi-src-decisions.md#a-handles-core)).
+A `WolfCoreHandle` drives a `HandleCore`: the client of a session server the handle owns, from `wolf_ffi_start_served`, whose session ends with the handle; the client of a daemon's [session](../../../specs/sessions.md), from `wolf_ffi_attach`'s `FfiAttach`, or of one on another machine, from `wolf_ffi_attach_remote`'s, each of which `detaches()`; or a `WolfCore` in process, from `wolf_ffi_start`, which only wolf-ffi's tests call.
+
+Every core method reaches each alike through `CoreApi`. `shutdown`, `kill` and a caught panic end an owned server's session or an in-process core with the handle, and detach a daemon's client, leaving its session running ([why](../../../notes/crates-wolf-ffi-src-decisions.md#a-handles-core)).
 
 An `FfiAttach` gives its handle once through `take_handle()`, else says why in `error()` and, in `other_version()`, whether the session's server speaks another protocol version, which `wolf_ffi_session_restart` mends on either machine ([Versions](../../../specs/sessions.md#versions), [why](../../../notes/crates-wolf-ffi-src-decisions.md#an-attach-says-why)).
 

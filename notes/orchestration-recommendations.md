@@ -71,7 +71,9 @@ Where the revert is not a one-line edit (a missing capability rather than a wron
 
 **Change to `.claude/agents/coder.md`:**
 
-> For every test you add or materially change, you must demonstrate it can fail. Run it green; then disable the feature under test with the smallest possible edit (never by touching the test or its assertions); re-run that test alone and capture the verbatim failure; restore the source file and confirm the restoration with a checksum; re-run and confirm green. Report the captured failure output for each test. A test you have only ever seen pass is not evidence and must not be reported as coverage. If a test cannot be made to fail, say so plainly and explain why — that is a finding, not a formality to skip.
+> For every test you add or materially change, you must demonstrate it can fail. Run it green; then disable the feature under test with the smallest possible edit (never by touching the test or its assertions); re-run that test alone and capture the verbatim failure; restore the source file and confirm the restoration with a checksum; re-run and confirm green.
+>
+> Report the captured failure output for each test. A test you have only ever seen pass is not evidence and must not be reported as coverage. If a test cannot be made to fail, say so plainly and explain why — that is a finding, not a formality to skip.
 
 ## Recommendation 2 — never accept a tool's exit code as proof of its effect
 

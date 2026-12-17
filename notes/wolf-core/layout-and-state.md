@@ -16,7 +16,9 @@ Leaf order is the other half of the contract. Children are emitted depth-first, 
 
 ## A saved view is applied twice
 
-The rebuild applies each edit leaf's saved cursor and top line at the size Neovim gives the window, and a front-end sizes each grid only afterwards. Under Neovim's default `splitkeep=cursor`, a change of a window's inner height re-scrolls it to keep the cursor's relative row, so a saved top line survives only when the cursor sat on the window's top row. A front-end that sizes its grids after the rebuild therefore applies each view again with `WolfCore::set_window_cursor` once they have settled, as GNOME's pane view does. The call is fire-and-forget on the ordered input channel, so it lands behind every resize queued before it, and the rebuild still applies the views so the first frames show the restored region.
+The rebuild applies each edit leaf's saved cursor and top line at the size Neovim gives the window, and a front-end sizes each grid only afterwards. Under Neovim's default `splitkeep=cursor`, a change of a window's inner height re-scrolls it to keep the cursor's relative row, so a saved top line survives only when the cursor sat on the window's top row.
+
+A front-end that sizes its grids after the rebuild therefore applies each view again with `WolfCore::set_window_cursor` once they have settled, as GNOME's pane view does. The call is fire-and-forget on the ordered input channel, so it lands behind every resize queued before it, and the rebuild still applies the views so the first frames show the restored region.
 
 `splitkeep=topline` in `init.lua` is rejected: it is global, changing how every split scrolls on both platforms, and under it Neovim moves the cursor when a window shrinks past it, so a restored cursor could be lost instead. Re-applying on a window's first `WinResized` is rejected too. It depends on the event firing, while `nvim_ui_try_resize_grid` changes only the inner size and `WinResized` compares the layout size, which was read in Neovim's source rather than measured; and only the front-end knows when its sizes are final.
 
@@ -24,7 +26,9 @@ The rebuild applies each edit leaf's saved cursor and top line at the size Neovi
 
 A tab's `zoomed` is a depth-first pane index, as [the spec's JSON](../../specs/application-state.md#2-the-state-model) has it. The index is safe because `app_state::restored_tab` drops no pane: a pane it cannot restore becomes an empty edit pane in the same position, so no index shifts, and a zoom on that pane is dropped. A zoom is dropped for a replaced pane only, never because a pane was saved with an empty path, which restores as it was saved. A terminal pane restores whether or not its directory exists, so its zoom is kept.
 
-The rebuild document carries `zoomed` on every leaf, and `wolf_rebuild_layout` ends with Neovim's current window on the first zoomed leaf, else on the focused one. Under the contract, Neovim reporting another pane is a focus move, which unzooms. A `focus_win` sent after the rebuild would leave a round trip in which a wake reads the last rebuilt window and unzooms the restore; making the window current inside the rebuild leaves no focus move in flight when `rebuild_layout` returns. A focused pane is made current inside the rebuild for the same reason, and a zoom wins over a focus, since the zoomed pane is the one shown.
+The rebuild document carries `zoomed` on every leaf, and `wolf_rebuild_layout` ends with Neovim's current window on the first zoomed leaf, else on the focused one. Under the contract, Neovim reporting another pane is a focus move, which unzooms.
+
+A `focus_win` sent after the rebuild would leave a round trip in which a wake reads the last rebuilt window and unzooms the restore; making the window current inside the rebuild leaves no focus move in flight when `rebuild_layout` returns. A focused pane is made current inside the rebuild for the same reason, and a zoom wins over a focus, since the zoomed pane is the one shown.
 
 ## The application-state store
 
@@ -36,7 +40,9 @@ The focused window a front-end reports with `set_focused` lives in the store's c
 
 The join leaves out a core entry with nothing posted and a window with no entry left, and a join with no window left changes nothing. A tab no core has captured or been seeded with has nothing to write, and writing its window anyway would put an empty tab, or an empty session, over a good save.
 
-The window state holds a reference per tab, and a folder tab's saved tab is its session's `session_state` row ([§2](../../specs/application-state.md#2-the-state-model)), the row a session server writes for its own session. For a tab served inside the app, the front-end's store writes the row in the transaction that writes the references, so no reference it writes names a row that transaction left out unless `session_state` is newer or `AppStateStore::serve_tab` marked the tab's session as a server's. An empty tab has no session ([wolf-command.md §3](../../specs/wolf-command.md#3-commands)), so its reference keeps its sidebar, which no row holds: a GNOME empty tab's sidebar preference must outlive a relaunch ([New Tab](../wolf-gnome/application-state.md#new-tab)).
+The window state holds a reference per tab, and a folder tab's saved tab is its session's `session_state` row ([§2](../../specs/application-state.md#2-the-state-model)), the row a session server writes for its own session. For a tab served inside the app, the front-end's store writes the row in the transaction that writes the references, so no reference it writes names a row that transaction left out unless `session_state` is newer or `AppStateStore::serve_tab` marked the tab's session as a server's.
+
+An empty tab has no session ([wolf-command.md §3](../../specs/wolf-command.md#3-commands)), so its reference keeps its sidebar, which no row holds: a GNOME empty tab's sidebar preference must outlive a relaunch ([New Tab](../wolf-gnome/application-state.md#new-tab)).
 
 The store keeps each tab's session in its cell: the one its reference named when `window_state` read it, else one the store mints the first time a join holds the tab. A relaunch therefore writes each tab under the session it was saved with, rather than ending every session and starting another.
 
@@ -103,6 +109,8 @@ A heal deletes `wolf.sqlite` and its sidecars only while the path names the devi
 - Size is not compared. A healthy file grows after the connection opens it, so a recorded size would make a single process's `with_conn` heal skip the removal it needs.
 - Dropping a stale connection beside a live replacement is safe. SQLite's close checks `SQLITE_FCNTL_HAS_MOVED` and then neither checkpoints nor deletes the path's sidecars (`databaseIsUnmoved` in the bundled 3.45.0).
 
-Before each use, `Table::with_conn` compares the device and inode the path names with its connection's, and when they differ, or the path names no file, drops the connection and opens what the path names, removing nothing. The app-state store, every tab's core and every session server each hold a connection to `wolf.sqlite`, so a heal through one unlinks the file under the others, in its own process or another. Every process compares the same device and inode, so the guard holds across processes as it does within one, which `state_processes.rs` covers. A connection that never met the fault would otherwise go on reading and writing the deleted file, where no new connection sees its writes. The cost is one `stat` per use.
+Before each use, `Table::with_conn` compares the device and inode the path names with its connection's, and when they differ, or the path names no file, drops the connection and opens what the path names, removing nothing. The app-state store, every tab's core and every session server each hold a connection to `wolf.sqlite`, so a heal through one unlinks the file under the others, in its own process or another.
+
+Every process compares the same device and inode, so the guard holds across processes as it does within one, which `state_processes.rs` covers. A connection that never met the fault would otherwise go on reading and writing the deleted file, where no new connection sees its writes. The cost is one `stat` per use.
 
 Its limitations: the comparison and the unlink are separate calls, because POSIX has no unlink conditioned on an inode. The check and the use are separate calls too, so a heal between them loses that use's write, and the next use reopens.

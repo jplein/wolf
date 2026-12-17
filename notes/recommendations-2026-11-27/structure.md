@@ -20,7 +20,9 @@ The editor grid has none of that. The redraw handler mutates one shared snapshot
 
 ### A2. The front-ends know things only core should know
 
-Partly done: the terminal-key row's core half, by session-b task 3, in which `terminal_text` routes one printable character as a key. That row's macOS half, which drops its own copy of the rule: session-b task 4. Its GNOME half: session-b task 5. The restart-directory row: session-b task 6. The saved-session row: what a saved tab holds by session-b task 6; how much of a saved session to restore: macOS's, session-c task 4, which has no caps and keeps `RestoreSeam`'s directory rule; GNOME's: session-c task 5, which has no caps and keeps `workspace::launch_decision`'s directory rule. The preview document's byte shape, `MARKER_COLUMN_STRIDE` and preview-link rows: session-b task 7.
+Partly done: the terminal-key row's core half, by session-b task 3, in which `terminal_text` routes one printable character as a key. That row's macOS half, which drops its own copy of the rule: session-b task 4. Its GNOME half: session-b task 5. The restart-directory row: session-b task 6.
+
+The saved-session row: what a saved tab holds by session-b task 6; how much of a saved session to restore: macOS's, session-c task 4, which has no caps and keeps `RestoreSeam`'s directory rule; GNOME's: session-c task 5, which has no caps and keeps `workspace::launch_decision`'s directory rule. The preview document's byte shape, `MARKER_COLUMN_STRIDE` and preview-link rows: session-b task 7.
 
 The close-gate row's core half: session-c task 2, whose close requests ask no Neovim that is not `Alive`. Its front-end gates for a tab on a session server, where such a tab detaches unasked: macOS's, session-c task 4, and GNOME's, session-c task 5. For a tab whose Neovim ends with it, macOS's and GNOME's: Open; folded into c7.
 

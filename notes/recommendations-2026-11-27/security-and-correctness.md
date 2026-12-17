@@ -128,7 +128,9 @@ Partly done: changes 1 to 3 by review-1 task 2. Change 4, a modified-buffer mirr
 
 Three behaviours chain together.
 
-**A waiting Neovim looks hung.** Neovim does not answer an ordinary request while it waits on a keystroke: after `<C-w>`, a count, an operator, or at a prompt such as the overwrite question from `:w`. [`wolf-core/threading.md`](../wolf-core/threading.md#threading-and-locking) records this, and the input pump handles it by probing `nvim_get_mode`. `block_on_rpc` does not: it waits the full `RPC_TIMEOUT_DEFAULT` of 5 s on the UI thread, then marks the tab `NotResponding` (`crates/wolf-core/src/api.rs:2236`). So typing `<C-w>` and then clicking another tab freezes the app for 5 s and raises "Neovim stopped responding" over a healthy Neovim, because the tab switch captures the cursor with a blocking call (`AppDelegate.swift:418`).
+**A waiting Neovim looks hung.** Neovim does not answer an ordinary request while it waits on a keystroke: after `<C-w>`, a count, an operator, or at a prompt such as the overwrite question from `:w`. [`wolf-core/threading.md`](../wolf-core/threading.md#threading-and-locking) records this, and the input pump handles it by probing `nvim_get_mode`.
+
+`block_on_rpc` does not: it waits the full `RPC_TIMEOUT_DEFAULT` of 5 s on the UI thread, then marks the tab `NotResponding` (`crates/wolf-core/src/api.rs:2236`). So typing `<C-w>` and then clicking another tab freezes the app for 5 s and raises "Neovim stopped responding" over a healthy Neovim, because the tab switch captures the cursor with a blocking call (`AppDelegate.swift:418`).
 
 **No answer means close.** Both close seams treat a timeout, and any liveness other than `Alive`, as "close unchecked" (`CloseTabSeam.swift`, `crates/wolf-gnome/src/tabs_ui.rs:111`), and Close Window and Quit count such a tab as clean. A tab falsely marked stalled is not asked at all.
 

@@ -14,13 +14,17 @@ The input must not lag the host. The GTK process dlopens the host's Mesa from `/
 
 ## Rust toolchain pin
 
-One Rust version builds both platforms. `rustToolchain` names it as `rust-bin.stable."<version>"` for the devShell and the package, `MODULE.bazel` as `rust.toolchain`'s `versions`, and the workspace `Cargo.toml`, whose members inherit it, and `tools/doc-lint/Cargo.toml` as `rust-version`. A lint or API one platform's compiler accepts is then one the other's accepts, cargo refuses an older compiler, and resolver 3 prefers dependencies whose `rust-version` the pin satisfies. `gates.sh`'s `rust-version` step runs [`rust_version_check.sh`](../tools/lint/rust_version_check.sh), which fails when they differ.
+One Rust version builds both platforms. `rustToolchain` names it as `rust-bin.stable."<version>"` for the devShell and the package, `MODULE.bazel` as `rust.toolchain`'s `versions`, and the workspace `Cargo.toml`, whose members inherit it, and `tools/doc-lint/Cargo.toml` as `rust-version`.
+
+A lint or API one platform's compiler accepts is then one the other's accepts, cargo refuses an older compiler, and resolver 3 prefers dependencies whose `rust-version` the pin satisfies. `gates.sh`'s `rust-version` step runs [`rust_version_check.sh`](../tools/lint/rust_version_check.sh), which fails when they differ.
 
 The version is the newest stable that the pinned rules_rust ships archive hashes for, in its `rust/private/known_shas.bzl`, and that rust-overlay's locked revision provides. A later one moves them together. One that rules_rust has no hashes for needs a rules_rust bump, which moves crate_universe's own cargo and so the `Cargo.Bazel.lock` checksum, and owes the fixture query in [`notes/tools/lint/BUILD.bazel.md`](tools/lint/BUILD.bazel.md#the-rustfmt-writers-fixture-query). One that rust-overlay's lock lacks needs `nix flake update rust-overlay`, which by itself moves no toolchain.
 
 ## Darwin eval laziness
 
-`rustToolchain`, `wolfPointerInject`, `iaWriterMono`, `wolfNerdFontsSymbols`, the three treesitter bindings, `wolfNeovim`, `wolfRipgrep`, `wolfOrlando`, `wolfLighthouse`, `wolfGhosttyVtDeps`, `wolfGhosttyVt`, `wolfGnomePackage`, `wolfPackage` and the GTK and Neovim packages are forced only when `linuxShell` or the package output is evaluated. On Darwin `devShells.default` resolves to `darwinShell`, which references none of them, so laziness keeps them off the Darwin eval path. `wolfPointerInject` is a Wayland program that cannot build on Darwin at all; `iaWriterMono` and `wolfNerdFontsSymbols` are arch-independent data and the grammars are ordinary C, so for those the argument is the weaker "safer there than here", but the rule is the same.
+`rustToolchain`, `wolfPointerInject`, `iaWriterMono`, `wolfNerdFontsSymbols`, the three treesitter bindings, `wolfNeovim`, `wolfRipgrep`, `wolfOrlando`, `wolfLighthouse`, `wolfGhosttyVtDeps`, `wolfGhosttyVt`, `wolfGnomePackage`, `wolfPackage` and the GTK and Neovim packages are forced only when `linuxShell` or the package output is evaluated.
+
+On Darwin `devShells.default` resolves to `darwinShell`, which references none of them, so laziness keeps them off the Darwin eval path. `wolfPointerInject` is a Wayland program that cannot build on Darwin at all; `iaWriterMono` and `wolfNerdFontsSymbols` are arch-independent data and the grammars are ordinary C, so for those the argument is the weaker "safer there than here", but the rule is the same.
 
 Do not add a top-level reference to any of them, and do not wrap any of them in a `lib.optional` guard, which would imply the laziness argument is unsound.
 
@@ -70,7 +74,9 @@ Each `nvim-treesitter.parsers.<lang>` derivation contains exactly `parser/<lang>
 
 ## Treesitter plugin tree
 
-Upstream nvim-treesitter keeps its queries at `runtime/queries/` while `lua/` and `plugin/` sit at the archive root, and a runtimepath entry must expose all three at its top level, so the tree is assembled. `${pkgs.vimPlugins.nvim-treesitter}/runtime` satisfies the query lookup and silently drops the other two: `vim.cmd.runtime("plugin/nvim-treesitter.lua")` finds nothing, `:TSInstall` never registers, and the pcall'd `require("nvim-treesitter").setup` becomes a no-op, so the durable `parsers_user/` install dir is reachable on macOS and not on Linux. `crates/wolf-core/tests/parsers_user.rs` catches it.
+Upstream nvim-treesitter keeps its queries at `runtime/queries/` while `lua/` and `plugin/` sit at the archive root, and a runtimepath entry must expose all three at its top level, so the tree is assembled.
+
+`${pkgs.vimPlugins.nvim-treesitter}/runtime` satisfies the query lookup and silently drops the other two: `vim.cmd.runtime("plugin/nvim-treesitter.lua")` finds nothing, `:TSInstall` never registers, and the pcall'd `require("nvim-treesitter").setup` becomes a no-op, so the durable `parsers_user/` install dir is reachable on macOS and not on Linux. `crates/wolf-core/tests/parsers_user.rs` catches it.
 
 The remap mirrors `bazel/nvim-treesitter/extensions.bzl`, which lifts `runtime/queries` back to `queries` and globs `lua/**` and `plugin/**`, so both platforms present the same tree shape.
 
@@ -100,7 +106,9 @@ As a session server, `bin/wolf` finds its runtime beside itself instead ([Findin
 
 Those tree links sit outside `share/wolf/nvim/` because `init.lua` takes a sibling tree before its variable ([sibling first](runtime-nvim-decisions.md#sibling-first)). Beside `init.lua`, a tree would win over this wrapper's `--set-default` values and a developer's export in the app; outside it, only a session server reads them, through the variables it sets to them when they are unset.
 
-`postFixup` wraps with `makeShellWrapper`'s `wrapProgramShell`, not the hook's `wrapGApp`, whose wrapper is a compiled `makeBinaryWrapper` binary. Its first flag is a `--run` that records the launch environment, as [Terminal sessions](../specs/terminal-panes.md#terminal-sessions) names it, before any later flag changes a variable, so terminal panes can undo the wrapper. The binary wrapper has no `--run`, and its `--prefix` moves or keeps a value already present, so subtracting what it added cannot tell that from the user's own value. The record names each variable a `--set`, `--set-default`, `--unset`, `--prefix` or `--suffix` in the array touches, so a flag of another kind added to the array goes unrecorded.
+`postFixup` wraps with `makeShellWrapper`'s `wrapProgramShell`, not the hook's `wrapGApp`, whose wrapper is a compiled `makeBinaryWrapper` binary. Its first flag is a `--run` that records the launch environment, as [Terminal sessions](../specs/terminal-panes.md#terminal-sessions) names it, before any later flag changes a variable, so terminal panes can undo the wrapper.
+
+The binary wrapper has no `--run`, and its `--prefix` moves or keeps a value already present, so subtracting what it added cannot tell that from the user's own value. The record names each variable a `--set`, `--set-default`, `--unset`, `--prefix` or `--suffix` in the array touches, so a flag of another kind added to the array goes unrecorded.
 
 Every flag is `--set-default`, for reasons that differ by group. `WOLF_NVIM_BIN`, `WOLF_RG_BIN` and `WOLF_TERMINFO_DIR` are macOS parity: `TabCore.swift` sets each only when it is unset, so a developer's own export wins there too. The treesitter directories follow for consistency, and so a developer testing a work-in-progress query tree can point the packaged binary at one. `FONTCONFIG_FILE` follows so the devShell's exclusionary pin keeps winning inside `nix develop`, which keeps `paint_golden.rs` and every OCR smoke reproducible; outside the shell the packaged additive config applies.
 
@@ -122,7 +130,9 @@ There `fc-match` answers JetBrains Mono for every generic family and every famil
 
 ## Terminfo entry
 
-`wolfGhosttyVt`'s `postInstall` compiles Ghostty's `xterm-ghostty` entry from the same release tarball it builds the library from: `bazel/ghostty-vt/terminfo.zig` writes the release's `src/terminfo/ghostty.zig` as terminfo source, and nixpkgs' `tic -x` compiles it into `$out/share/terminfo`, in ncurses' letter layout (`x/xterm-ghostty`). A libghostty-vt `zig build` skips Ghostty's resources, so nothing else builds the entry. It runs inside this derivation rather than one of its own so that Zig stays a build input of the library's derivation only, as [Building libghostty-vt](../specs/terminal-panes.md#building-libghostty-vt) states. `-x` keeps the extended capabilities such as `setrgbf`, which Neovim reads for truecolour.
+`wolfGhosttyVt`'s `postInstall` compiles Ghostty's `xterm-ghostty` entry from the same release tarball it builds the library from: `bazel/ghostty-vt/terminfo.zig` writes the release's `src/terminfo/ghostty.zig` as terminfo source, and nixpkgs' `tic -x` compiles it into `$out/share/terminfo`, in ncurses' letter layout (`x/xterm-ghostty`).
+
+A libghostty-vt `zig build` skips Ghostty's resources, so nothing else builds the entry. It runs inside this derivation rather than one of its own so that Zig stays a build input of the library's derivation only, as [Building libghostty-vt](../specs/terminal-panes.md#building-libghostty-vt) states. `-x` keeps the extended capabilities such as `setrgbf`, which Neovim reads for truecolour.
 
 `wolfRuntimeInstall` copies the entry to the private `$out/share/wolf/terminfo`, in each package, not `$out/share/terminfo`, so it cannot collide with Ghostty's own `share/terminfo` when both are installed into one profile, and the wrapper points `WOLF_TERMINFO_DIR` there.
 

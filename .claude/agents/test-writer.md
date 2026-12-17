@@ -45,7 +45,9 @@ Before writing an assertion, ask what else could satisfy it besides the feature 
 - **An observable adjacent to the behavior.** Counting processes by name misses one that dies before its `exec`; clicking a rect's centre passes for any size, since a centred widget stays centred.
 - **An unverified premise about a dependency.** The most expensive kind, because the assertion is well-formed and the fixture is clean, and only the belief underneath is wrong. State any premise about how Neovim, GTK or the compositor behaves in the test's documentation, and have it measured against the real component rather than assumed.
 
-Give every assertion a message that says what a failure would mean, enumerating the distinguishable outcomes where there is more than one. That forces the question above at the time of writing, and it makes the eventual failure diagnosable without re-deriving the test's intent. The message prints the values it compared and what each one is, such as a baseline, a count and the excess, and names no cause those values cannot tell from another, such as which code leaked. A rule for reading the values goes in the test's doc instead: it is written before any red has tested it, and a red that contradicts a failure message sends the test back.
+Give every assertion a message that says what a failure would mean, enumerating the distinguishable outcomes where there is more than one. That forces the question above at the time of writing, and it makes the eventual failure diagnosable without re-deriving the test's intent.
+
+The message prints the values it compared and what each one is, such as a baseline, a count and the excess, and names no cause those values cannot tell from another, such as which code leaked. A rule for reading the values goes in the test's doc instead: it is written before any red has tested it, and a red that contradicts a failure message sends the test back.
 
 ## Wiring a new file
 

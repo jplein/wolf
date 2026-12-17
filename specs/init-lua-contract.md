@@ -56,7 +56,9 @@ The one-shot startup emit carries a distinguishing second argument `true`; `DirC
 
 #### `wolf_setup_theme_tracking(chan)`
 
-Notifies **`wolf_theme`** with flat integers, never a table, on `ColorScheme` and on `OptionSet` for `background`: `cursor_fg`, `cursor_bg`, `titlebar_fg`, `titlebar_bg`, `float_fg` and `float_bg`, read from the optional `WolfCursor` and `WolfTitlebar` highlight groups and from `NormalFloat`, then `g:terminal_color_0` to `g:terminal_color_15`, each through `nvim_get_color_by_name`, then the `fg` and `bg` of each group a preview's colours fall back through, and last `&background`, a string. A `:set background=…` re-sources a named colorscheme, which fires both events, while Neovim's built-in colorscheme recolors its groups and fires only `OptionSet`. Each integer is a packed `0xRRGGBB` color or `-1` for an unset channel.
+Notifies **`wolf_theme`** with flat integers, never a table, on `ColorScheme` and on `OptionSet` for `background`: `cursor_fg`, `cursor_bg`, `titlebar_fg`, `titlebar_bg`, `float_fg` and `float_bg`, read from the optional `WolfCursor` and `WolfTitlebar` highlight groups and from `NormalFloat`, then `g:terminal_color_0` to `g:terminal_color_15`, each through `nvim_get_color_by_name`, then the `fg` and `bg` of each group a preview's colours fall back through, and last `&background`, a string.
+
+A `:set background=…` re-sources a named colorscheme, which fires both events, while Neovim's built-in colorscheme recolors its groups and fires only `OptionSet`. Each integer is a packed `0xRRGGBB` color or `-1` for an unset channel.
 
 The preview's groups are `@markup.heading.1.markdown` to `@markup.heading.6.markdown`, `@markup.link.label.markdown_inline`, `@markup.link.markdown_inline`, `@markup.raw.markdown_inline`, `OrlandoCodeBlock`, `@markup.raw.block.markdown`, `@markup.quote.markdown`, `WinSeparator` and `StatusLine`, in that order. `init.lua` resolves no fallback between them: core resolves each colour's chain, down to `Normal`'s, as [Colours](markdown-stylesheet.md#colours) gives.
 
@@ -132,7 +134,9 @@ wolf-core drives these over `nvim_exec_lua`. They take no channel id.
 
 Highlights the Markdown preview's code blocks. Takes one array of `{ text, lang }` pairs and returns an array of the same length, so a whole batch costs one round-trip. Core sends only the fenced blocks whose info string names a language, with `lang` its first word lowercased, and of those only the ones its [highlight cache](../crates/wolf-core/src/highlight_cache.rs) does not hold. An indented block or a bare fence is never sent and renders plain, but the helper still answers `false` for a `lang` of `""`.
 
-`results[i]` is either the scalar `false`, never an empty array, which msgpack cannot tell from an empty map — unknown language, missing parser or `highlights` query, parse failure, or no resolved spans — or an array of 7-element span tuples `{ row, start_col, end_col, fg, bold, italic, underline }`. A span is a single-line, non-overlapping run: `row` is 0-based within the block text, `start_col` and `end_col` are 0-based half-open byte columns, `fg` is a packed `0xRRGGBB` integer or `-1`, and the three attributes are booleans. Capture names resolve through `@`-prefixed groups with dotted-prefix fallback, and later or higher-priority captures win a byte, matching nvim's precedence.
+`results[i]` is either the scalar `false`, never an empty array, which msgpack cannot tell from an empty map — unknown language, missing parser or `highlights` query, parse failure, or no resolved spans — or an array of 7-element span tuples `{ row, start_col, end_col, fg, bold, italic, underline }`.
+
+A span is a single-line, non-overlapping run: `row` is 0-based within the block text, `start_col` and `end_col` are 0-based half-open byte columns, `fg` is a packed `0xRRGGBB` integer or `-1`, and the three attributes are booleans. Capture names resolve through `@`-prefixed groups with dotted-prefix fallback, and later or higher-priority captures win a byte, matching nvim's precedence.
 
 It is defined at module level, outside the conditional treesitter block, so it runs on every platform and gates per language: a fence in a language the pinned Neovim ships highlights with nothing vendored.
 
@@ -156,7 +160,9 @@ Realizes a saved pane-split tree in the current tabpage's lone window and return
 
 `spec_json` is a JSON string: a leaf is `{ leaf = true, path, preview, terminal, zoomed }`, where an edit leaf may add `cursor = { line, col }` and `top_line`, the focused leaf adds `focused = true`, and a split is `{ orientation = "h"|"v", weights, children }`. A terminal leaf may also hold `number` and `name`, which core alone reads. Core's `app_state` builds it ([why](../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format)).
 
-A preview leaf with a path becomes a preview of that source in place, keeping its window's handle; a plain leaf with a path is `:edit`ed and takes its cursor and `top_line` under [`wolf_set_window_cursor`](#wolf_set_window_cursorwin-line-col-top_line)'s clamps; an empty leaf keeps its inherited buffer. A terminal leaf's window is returned untouched, since its `path` is a directory: core binds the leaf's session there. nvim supplies no sizes: the front-end drives them from its own weights, then applies each view again ([why](../notes/wolf-core/layout-and-state.md#a-saved-view-is-applied-twice)).
+A preview leaf with a path becomes a preview of that source in place, keeping its window's handle; a plain leaf with a path is `:edit`ed and takes its cursor and `top_line` under [`wolf_set_window_cursor`](#wolf_set_window_cursorwin-line-col-top_line)'s clamps; an empty leaf keeps its inherited buffer.
+
+A terminal leaf's window is returned untouched, since its `path` is a directory: core binds the leaf's session there. nvim supplies no sizes: the front-end drives them from its own weights, then applies each view again ([why](../notes/wolf-core/layout-and-state.md#a-saved-view-is-applied-twice)).
 
 It then makes the first zoomed leaf's window current, else the first focused leaf's ([why](../notes/wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
 
@@ -170,15 +176,21 @@ It shares one local function with `wolf_rebuild_layout`'s edit leaves, so their 
 
 #### `wolf_close_tab()`
 
-Close Tab's check, [`wolf_refuse_unsaved`](#wolf_refuse_unsaved), which `:qa` runs too. It returns `false` when the check refused with E37 or E162, and otherwise notifies `close_tab` and returns `true`. It ends no wait, so it must not reuse `do_quit`: Close Tab closes no window, so the shutdown's `1` answers each wait, as [§6](cli-and-file-open.md#6-waiting) gives, and `EDITOR="wolf --wait"` sees a failed editor. Core's caller is `WolfCore::request_close_tab`, which a front-end runs before a user's close of a tab whose Neovim ends with it. Defined by `wolf_setup_layout`, as a closure over its channel.
+Close Tab's check, [`wolf_refuse_unsaved`](#wolf_refuse_unsaved), which `:qa` runs too. It returns `false` when the check refused with E37 or E162, and otherwise notifies `close_tab` and returns `true`. It ends no wait, so it must not reuse `do_quit`: Close Tab closes no window, so the shutdown's `1` answers each wait, as [§6](cli-and-file-open.md#6-waiting) gives, and `EDITOR="wolf --wait"` sees a failed editor.
+
+Core's caller is `WolfCore::request_close_tab`, which a front-end runs before a user's close of a tab whose Neovim ends with it. Defined by `wolf_setup_layout`, as a closure over its channel.
 
 #### `wolf_close_pane()`
 
-Close Pane's action, which core's `InputEvent::ClosePane` runs. A pane that can close, the drawer or any pane but the tab's last, closes as `wolf_do_close` closes it. The tab's last pane takes `:q`'s path, `do_quit`, not `wolf_close_tab`'s: it ends every wait of the tab with `0` and notifies `close_tab`, unless it refuses with E37 or E162 and notifies nothing, which it never does in a session server's Neovim. Vim's own `:close` refuses the last window, so a typed close never closes a tab, but Close Pane there closes the buffer's last window, which [§6](cli-and-file-open.md#6-waiting) counts as a close that also closes its tab. Defined by `wolf_setup_layout`.
+Close Pane's action, which core's `InputEvent::ClosePane` runs. A pane that can close, the drawer or any pane but the tab's last, closes as `wolf_do_close` closes it. The tab's last pane takes `:q`'s path, `do_quit`, not `wolf_close_tab`'s: it ends every wait of the tab with `0` and notifies `close_tab`, unless it refuses with E37 or E162 and notifies nothing, which it never does in a session server's Neovim.
+
+Vim's own `:close` refuses the last window, so a typed close never closes a tab, but Close Pane there closes the buffer's last window, which [§6](cli-and-file-open.md#6-waiting) counts as a close that also closes its tab. Defined by `wolf_setup_layout`.
 
 #### `wolf_refuse_unsaved()`
 
-Whether closing the tab must be refused for unsaved changes. At the first modified buffer of this Neovim, which is the tab's ([§8](application-state.md#8-one-neovim-per-tab)), it echoes Vim's refusal as an `ErrorMsg` and returns `true`; with none it echoes nothing and returns `false`. `do_quit` runs the same check, passing over its own window's buffer for a forced `:q` and skipping it for a forced `:qa` and for `:q` in a session server's Neovim, and core reaches it through [`wolf_close_tab`](#wolf_close_tab) and through `WolfCore::show_unsaved`, which echoes for the tab a refused Close Window or Quit shows.
+Whether closing the tab must be refused for unsaved changes. At the first modified buffer of this Neovim, which is the tab's ([§8](application-state.md#8-one-neovim-per-tab)), it echoes Vim's refusal as an `ErrorMsg` and returns `true`; with none it echoes nothing and returns `false`.
+
+`do_quit` runs the same check, passing over its own window's buffer for a forced `:q` and skipping it for a forced `:qa` and for `:q` in a session server's Neovim, and core reaches it through [`wolf_close_tab`](#wolf_close_tab) and through `WolfCore::show_unsaved`, which echoes for the tab a refused Close Window or Quit shows.
 
 The search takes the order of Neovim's `check_changed_any`. The current buffer gives `E37`, and any other `E162` with the name Vim gives. Unlike native `:qa`, it does not show the refused buffer, because a refusal changes nothing.
 
@@ -214,7 +226,9 @@ The helper, not a front-end, decides whether the drawer is the active pane, by N
 
 #### `wolf_terminal_bind(id, win, split)`
 
-Shows core terminal `id` in window `win` (`0` for the current one), splitting it first through `wolf_do_split` when `split` is `"h"` or `"v"`, and returns the window or `0`. It reuses a buffer already tagged with `id`, or creates the placeholder [Terminal panes](terminal-panes.md#terminal-panes-in-the-pane-tree) specifies, but returns `0` and changes nothing for an `id` [`wolf_terminal_exited`](#wolf_terminal_exitedid) has handled, since ids are never reused. Before it shows the placeholder, every other window showing it falls back to its alternate buffer, or to a new empty buffer when that is missing, gone or a placeholder, and a drawer window showing it closes instead. It ends with `wolf_sync_windows`, so core's snapshot holds the binding and each fallback when the call returns.
+Shows core terminal `id` in window `win` (`0` for the current one), splitting it first through `wolf_do_split` when `split` is `"h"` or `"v"`, and returns the window or `0`. It reuses a buffer already tagged with `id`, or creates the placeholder [Terminal panes](terminal-panes.md#terminal-panes-in-the-pane-tree) specifies, but returns `0` and changes nothing for an `id` [`wolf_terminal_exited`](#wolf_terminal_exitedid) has handled, since ids are never reused.
+
+Before it shows the placeholder, every other window showing it falls back to its alternate buffer, or to a new empty buffer when that is missing, gone or a placeholder, and a drawer window showing it closes instead. It ends with `wolf_sync_windows`, so core's snapshot holds the binding and each fallback when the call returns.
 
 #### `wolf_terminal_exited(id)`
 
@@ -236,7 +250,9 @@ It exists because coalescing cannot fix a multi-step window build: a `botright s
 
 #### `wolf_ensure_preview_buf(source_buf, source_path)`
 
-Creates or reuses the preview scratch buffer for `source_buf` and returns its bufnr, memoized in `_G.wolf_preview_bufs` keyed by source buffer number. The buffer is an unlisted scratch, is named `Preview: <cwd-relative path>`, is `nomodifiable`, and carries `b:wolf_preview_source` (the source's absolute path) and `b:wolf_preview_source_bufnr`. Those two variables are what the path-based trackers skip on and what the preview window scan reads. A rename of the source, as `:saveas`, rewrites the scratch's `b:wolf_preview_source` and its name, through a `BufFilePost` autocmd [`wolf_setup_preview`](#wolf_setup_previewchan) installs.
+Creates or reuses the preview scratch buffer for `source_buf` and returns its bufnr, memoized in `_G.wolf_preview_bufs` keyed by source buffer number. The buffer is an unlisted scratch, is named `Preview: <cwd-relative path>`, is `nomodifiable`, and carries `b:wolf_preview_source` (the source's absolute path) and `b:wolf_preview_source_bufnr`. Those two variables are what the path-based trackers skip on and what the preview window scan reads.
+
+A rename of the source, as `:saveas`, rewrites the scratch's `b:wolf_preview_source` and its name, through a `BufFilePost` autocmd [`wolf_setup_preview`](#wolf_setup_previewchan) installs.
 
 Unlisted is deliberate: the buffer picker lists one row per file, the source buffer, which [`wolf_preview_file`](#wolf_preview_filewin-path) lists on success, so the scratch contributes no `Preview: ` row and its name serves only the window title. Two sources sharing a cwd-relative path get a bufnr-disambiguated name, so the second preview still opens.
 

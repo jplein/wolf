@@ -6,7 +6,9 @@ The rationale behind the decisions of [`crates/wolf-gnome/src/preview/README.md`
 
 ## The preview's content width
 
-A preview's web view spans its pane below the statusbar strip, through its margins on the host overlay, and the page caps its own content. A view framed to the capped grid rect puts the page's scrollbar beside the content and leaves the margins and padding gutters to the drawing area, dead to the wheel. The page instead carries an inline style on its root element, [`preview_width.rs`](../crates/wolf-gnome/src/preview/preview_width.rs)'s: the pane padding, plus a `max-width` of the column cap centred by auto side margins unless the source is full width, under the same `pane_cap` an editor's grid takes.
+A preview's web view spans its pane below the statusbar strip, through its margins on the host overlay, and the page caps its own content. A view framed to the capped grid rect puts the page's scrollbar beside the content and leaves the margins and padding gutters to the drawing area, dead to the wheel.
+
+The page instead carries an inline style on its root element, [`preview_width.rs`](../crates/wolf-gnome/src/preview/preview_width.rs)'s: the pane padding, plus a `max-width` of the column cap centred by auto side margins unless the source is full width, under the same `pane_cap` an editor's grid takes.
 
 The style goes on `<html>`, never `<body>`, because `base.css` owns the body's box: its zero padding is what the first-block margin rules and the baseline grid rest on. Every full load carries it in the `<html>` tag of the page core composes around the body, so a load never paints uncapped, and a script sets it on each change and once more after each finished load, which lands a change made while that load was in flight. It stays out of the head every page shares, so the in-place body swap stays sound.
 

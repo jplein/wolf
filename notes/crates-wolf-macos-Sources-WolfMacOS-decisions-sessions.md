@@ -6,7 +6,9 @@ A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.
 
 ## Modes
 
-`TabCore.attachesSessions`, read once, decides for the whole run: folder tabs attach to session servers when the bundle holds an executable `Contents/Resources/bin/wolf`, and otherwise run their core in a session server inside the app through `wolf_ffi_start_served`, as every empty tab does ([the next section](#empty-tabs-keep-a-server-of-the-apps)). No tab runs a core in process, since the applications have no in-process mode ([Decisions taken](session-implementation-plan.md#decisions-taken)). A bundle that cannot start a server process serves its folder tabs rather than refusing them, so that such a build keeps its folder tabs, whose sessions then end with the app.
+`TabCore.attachesSessions`, read once, decides for the whole run: folder tabs attach to session servers when the bundle holds an executable `Contents/Resources/bin/wolf`, and otherwise run their core in a session server inside the app through `wolf_ffi_start_served`, as every empty tab does ([the next section](#empty-tabs-keep-a-server-of-the-apps)).
+
+No tab runs a core in process, since the applications have no in-process mode ([Decisions taken](session-implementation-plan.md#decisions-taken)). A bundle that cannot start a server process serves its folder tabs rather than refusing them, so that such a build keeps its folder tabs, whose sessions then end with the app.
 
 An xctest bundle has no `bin/wolf`, so every `WolfMacOSTests` tab is served inside the test process, and so is every `LiveCore` handle. The app smoke's bundle attaches its folder tab, so the smoke kills that session's server after each run, for the reason the docstring of [`tools/wolf-macos-app-smoke.py`](../tools/wolf-macos-app-smoke.py) gives.
 

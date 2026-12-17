@@ -47,7 +47,9 @@ Keep scratch files under `${TMPDIR:-/tmp}`, never a literal `/tmp`: a macOS work
 
 In a macOS worker `/usr/bin/diff` cannot read a pipe: compare two files, or pipe into the dev shell's `diff`. Its `/usr/bin/sed`, the `sed` outside `nix develop`, has no `\b`, which it reads as a plain `b` without an error, and no `-i` without an argument. `perl -pi -e` works the same on both workers.
 
-Quote a separator, as `echo '====='`: zsh expands an unquoted word that begins with `=` as a command path. Its builtin `echo` interprets backslashes, turning `\b` into a backspace, so write a pattern to a file with `printf '%s\n'` or a quoted heredoc, never with `echo`. An unquoted `$var` is one word in zsh, never split, so run a command held in a variable as `${=var}`, from an array, or through `sh -c`. A colon after a bare name starts a history modifier: `$B:crates/x` expands as `${B}rates/x`, its `:c` taken for one, so write `git show "${B}:<path>"`. A `[` after a name subscripts it, in double quotes too: `"$n[a-z]"` expands to nothing, so write `"${n}[a-z]"`.
+Quote a separator, as `echo '====='`: zsh expands an unquoted word that begins with `=` as a command path. Its builtin `echo` interprets backslashes, turning `\b` into a backspace, so write a pattern to a file with `printf '%s\n'` or a quoted heredoc, never with `echo`. An unquoted `$var` is one word in zsh, never split, so run a command held in a variable as `${=var}`, from an array, or through `sh -c`.
+
+A colon after a bare name starts a history modifier: `$B:crates/x` expands as `${B}rates/x`, its `:c` taken for one, so write `git show "${B}:<path>"`. A `[` after a name subscripts it, in double quotes too: `"$n[a-z]"` expands to nothing, so write `"${n}[a-z]"`.
 
 Run commands from the repository. A Seatbelt worker may not list the task directory above it, where `ls` fails with `Operation not permitted`; so does an `import` under `/usr/bin/python3 -c` started there, which puts the working directory on `sys.path`. `nix develop --command python3` is the flake's own `pkgs.python3`, on both workers. A non-raw Python string joins a line ending in `\` to the next, so edit Rust or shell with the Edit tool.
 
@@ -61,7 +63,9 @@ Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embed
 
 `CLAUDE.md` holds the project's rules, and all of them bind you except its rule to use `/orchestrate`: documentation is the source of truth; who owns which document and how it is written; the comment limits and the `notes/` mirrors; and a new test file runs only once it is wired into its target. Read it first. Start any investigation with the documentation, then `notes/`, whose statements are leads to verify against the code.
 
-Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`. Documentation is every `README.md`, `build.md` and `notes/`. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too.
+Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`.
+
+Documentation is every `README.md`, `build.md` and `notes/`. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too.
 
 Which agent writes which document is the table under "Who writes which document" in [`.claude/skills/regina/README.md`](../README.md). Read it before you write a document or give one to an agent.
 

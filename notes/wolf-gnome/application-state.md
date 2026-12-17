@@ -6,7 +6,9 @@ A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisi
 
 The saved state is the `window_state`, `session_state` and `project_state` rows of `wolf.sqlite`, written through the one `wolf_core::AppStateStore` in the model [application-state.md](../../specs/application-state.md) defines. The model is shared with the macOS front-end, so a Linux-only change to it is a macOS re-verification obligation. `wolf_core::state_dir()` is the single resolution point, and `WOLF_STATE_DIR` overrides it.
 
-Each tab's core captures its own tab, from its own Neovim's snapshot, and posts it to the store, so a background tab's saved tab is as current as the selected one's ([why](../wolf-core/layout-and-state.md#core-captures-the-saved-tab)). The coordinator submits every window on every render wake of any tab, with no timer and no debounce, and once more as the first thing a window's close handler does. Each window names its tabs by their cores' tab IDs, in tab order, with its tab recency, and a wake records only the waking window's sidebar. Nothing is submitted while a tab is between two windows ([why](the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
+Each tab's core captures its own tab, from its own Neovim's snapshot, and posts it to the store, so a background tab's saved tab is as current as the selected one's ([why](../wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
+
+The coordinator submits every window on every render wake of any tab, with no timer and no debounce, and once more as the first thing a window's close handler does. Each window names its tabs by their cores' tab IDs, in tab order, with its tab recency, and a wake records only the waking window's sidebar. Nothing is submitted while a tab is between two windows ([why](the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 
 That is affordable because two coalescers already sit beneath it: the store is a no-op on a tree it has already written, and the writer thread coalesces before it writes. The crate's no-polling property survives, and a kill loses at most one coalesce window.
 
@@ -34,7 +36,9 @@ An empty selected tab whose live cwd is still its own canonical launch cwd neith
 
 An empty tab and its window are titled "Wolf", `title::WINDOW_TITLE_FALLBACK`, never by its Neovim's cwd: that is home, which is no folder. The tab sets no tooltip of its own. Both hold while a file opened into the tab from outside shows, since `TabHandle::hide_empty_state` leaves the tab empty. A folder tab is titled by its own Neovim's cwd, as the window title renders it.
 
-**The stacking order is kept from events, because Wayland lets a client query neither which window is in front nor which is minimized.** The coordinator's `stacking::StackingOrder` moves a window to the front when its `is-active` turns true. GTK 4 never sets `GDK_TOPLEVEL_STATE_MINIMIZED` on Wayland, and `xdg_toplevel`'s `suspended` state also means occluded or on another workspace (GTK merge request 6013), so only Wolf's own Minimize marks a window minimized, and any focus unmarks it. A window not yet ranked, such as a New Window before it gains focus, ranks after every ranked window of its class, in registry order.
+**The stacking order is kept from events, because Wayland lets a client query neither which window is in front nor which is minimized.** The coordinator's `stacking::StackingOrder` moves a window to the front when its `is-active` turns true.
+
+GTK 4 never sets `GDK_TOPLEVEL_STATE_MINIMIZED` on Wayland, and `xdg_toplevel`'s `suspended` state also means occluded or on another workspace (GTK merge request 6013), so only Wolf's own Minimize marks a window minimized, and any focus unmarks it. A window not yet ranked, such as a New Window before it gains focus, ranks after every ranked window of its class, in registry order.
 
 A focus or a minimize during a quit updates the order and commits nothing, since the quit path has already committed the whole session. Restore seeds the order from the plans, frontmost first with each window's minimized flag, once every window is built and before any is presented. On a compositor that focuses each window as it maps, those focuses then re-rank the windows in map order, and the restore's present chain makes that order the saved one ([The coordinator and its windows](the-coordinator-and-its-windows.md)).
 
@@ -50,7 +54,9 @@ The `wolf` command's `list-` and `get-` read the windows the coordinator last su
 
 ## New Tab
 
-**New Tab captures what the sidebar shows, not the preference.** It opens New Window's empty tab, planned by the same `restore_plans` call so the two cannot diverge, and takes one value from the selected tab: `state_seam::sidebar_is_shown` of its preference and emptiness, so a New Tab from an empty tab captures hidden. The value is taken at New Tab, because the origin may close or change before a folder opens into the new tab, and it is kept in that tab's `TabInner`, in memory only. `open_folder::plan` applies it only to a fill whose folder has no project state; a stored tab keeps its own setting.
+**New Tab captures what the sidebar shows, not the preference.** It opens New Window's empty tab, planned by the same `restore_plans` call so the two cannot diverge, and takes one value from the selected tab: `state_seam::sidebar_is_shown` of its preference and emptiness, so a New Tab from an empty tab captures hidden.
+
+The value is taken at New Tab, because the origin may close or change before a folder opens into the new tab, and it is kept in that tab's `TabInner`, in memory only. `open_folder::plan` applies it only to a fill whose folder has no project state; a stored tab keeps its own setting.
 
 A typed `:cd` out of that empty tab is not Open Folder and ignores the captured value: the tab shows the sidebar by its own preference, which New Window's plan sets to shown.
 

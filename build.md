@@ -82,7 +82,9 @@ nix develop --command ./target/release/wolf-gnome  # no cargo in the process tre
 
 The profile is optimized, unwinding, and carries the line tables a profiler and a release panic backtrace need to resolve a `file:line`. The per-key reasons, and the list of keys deliberately left unset, are in [the `Cargo.toml` notes](notes/Cargo.toml.md#release-profile), which the comment above `[profile.release]` links — read them before retuning anything.
 
-No cargo step of [the verification gate](#the-verification-gate) builds this profile into `target/release`. `cargo test`, `cargo clippy --workspace --all-targets` and `cargo build --workspace --all-targets` all select `dev` and `test`, so an optimized build never sweeps into an ordinary run — the Linux counterpart of `WolfRelease`'s `manual` tag. The Linux gate's `package` and `package-wolf` steps build it only inside the Nix builds of [the packages](#the-nix-package), which reuse nothing from `target/`, and `package-smokes` launches the application's binary. `cargo test --release` reuses the `target/release` artifacts, for the reason those notes give.
+No cargo step of [the verification gate](#the-verification-gate) builds this profile into `target/release`. `cargo test`, `cargo clippy --workspace --all-targets` and `cargo build --workspace --all-targets` all select `dev` and `test`, so an optimized build never sweeps into an ordinary run — the Linux counterpart of `WolfRelease`'s `manual` tag.
+
+The Linux gate's `package` and `package-wolf` steps build it only inside the Nix builds of [the packages](#the-nix-package), which reuse nothing from `target/`, and `package-smokes` launches the application's binary. `cargo test --release` reuses the `target/release` artifacts, for the reason those notes give.
 
 Two commands are the release evidence:
 
@@ -173,7 +175,9 @@ The same `.envrc` selects the Darwin shell:
 direnv allow
 ```
 
-The Darwin shell supplies bazelisk (exposed as both `bazelisk` and a `bazel` shim), git, starpls, prettier and `python3`, and exports `DEVELOPER_DIR`. It deliberately carries no C toolchain, so `cc`, `strip`, `xcrun` and the SDK all resolve to Xcode ([why](notes/flake.nix.md#darwin-shell)), and no Rust toolchain and no GUI packages: `rules_rust` downloads rustc at the version the Linux shell's is pinned to, and the Rust dependencies resolve from the workspace `Cargo.toml` and `Cargo.lock` through `crate_universe`. It carries no Zig either: Bazel downloads the pinned Zig and builds libghostty-vt with it in a build action, [`//bazel/ghostty-vt`](bazel/ghostty-vt/README.md). Every command below is written `bazel`, which is the bazelisk shim.
+The Darwin shell supplies bazelisk (exposed as both `bazelisk` and a `bazel` shim), git, starpls, prettier and `python3`, and exports `DEVELOPER_DIR`. It deliberately carries no C toolchain, so `cc`, `strip`, `xcrun` and the SDK all resolve to Xcode ([why](notes/flake.nix.md#darwin-shell)), and no Rust toolchain and no GUI packages: `rules_rust` downloads rustc at the version the Linux shell's is pinned to, and the Rust dependencies resolve from the workspace `Cargo.toml` and `Cargo.lock` through `crate_universe`.
+
+It carries no Zig either: Bazel downloads the pinned Zig and builds libghostty-vt with it in a build action, [`//bazel/ghostty-vt`](bazel/ghostty-vt/README.md). Every command below is written `bazel`, which is the bazelisk shim.
 
 bazelisk reads the Bazel version from `.bazelversion` and fetches it. `MODULE.bazel` (bzlmod) pins the rule sets and is authoritative for their versions; `MODULE.bazel.lock` and `Cargo.Bazel.lock` are committed, so a clean checkout builds without resolving anything.
 
@@ -268,7 +272,9 @@ Run the built binary by its path from the directory a relative `PATH` should res
 
 On macOS, `:Wolf` and `:WolfRelease` bundle it at `Wolf.app/Contents/Resources/bin/wolf`, through the `:wolf_cli_tree` copy of `//crates/wolf-core:wolf`, and the app's Install `wolf` Command links `/usr/local/bin/wolf` to it ([`crates/wolf-macos`](crates/wolf-macos/README.md#the-wolf-command-and-finder)).
 
-The command reaches Wolf through a socket in `state_dir()`, which `WOLF_STATE_DIR` overrides, and both apps listen on it from launch. With nothing listening, `wolf [PATH]`, `open-file`, `new-window` and `new-tab` launch `Wolf.app` on macOS by bundle identifier unless `WOLF_STATE_DIR` is set, and on Linux they start the `wolf-gnome` beside the command, whatever `WOLF_STATE_DIR` says; with no `wolf-gnome` there they exit `2` saying Wolf is not running. A `list-` or `get-` command never launches Wolf and reports no window, and a `close-` or `focus-` command exits `2` ([why](notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)).
+The command reaches Wolf through a socket in `state_dir()`, which `WOLF_STATE_DIR` overrides, and both apps listen on it from launch. With nothing listening, `wolf [PATH]`, `open-file`, `new-window` and `new-tab` launch `Wolf.app` on macOS by bundle identifier unless `WOLF_STATE_DIR` is set, and on Linux they start the `wolf-gnome` beside the command, whatever `WOLF_STATE_DIR` says; with no `wolf-gnome` there they exit `2` saying Wolf is not running.
+
+A `list-` or `get-` command never launches Wolf and reports no window, and a `close-` or `focus-` command exits `2` ([why](notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)).
 
 ## Running the pinned Neovim
 
@@ -465,7 +471,9 @@ The exit status is 0 when every gate passed and 1 when any failed. It is 2 for a
 
 ### Under regina
 
-`WOLF_GATES_DOCS_PENDING=1 ./gates.sh` is the implementation gate of a regina run, with `WOLF_GATES_BASE` set to `refs/regina/integration` on macOS and to `HEAD^` on Linux; on macOS it then builds `//crates/wolf-macos:WolfRelease`, unless the change since that base is Markdown alone ([why](notes/.claude-skills-regina-decisions.md#markdown-only-changes)). Regina starts every gate of a `workflow = nix` project inside `nix develop`, so `gates.sh` runs its gates directly there. The base branch must hold `gates.sh` with mode `100755` and the `WOLF_DEV_SHELL` export in `flake.nix`. The harness that runs this repository's tasks through regina — its configuration, flow and agent definitions — is [`.claude/skills/regina`](.claude/skills/regina/README.md).
+`WOLF_GATES_DOCS_PENDING=1 ./gates.sh` is the implementation gate of a regina run, with `WOLF_GATES_BASE` set to `refs/regina/integration` on macOS and to `HEAD^` on Linux; on macOS it then builds `//crates/wolf-macos:WolfRelease`, unless the change since that base is Markdown alone ([why](notes/.claude-skills-regina-decisions.md#markdown-only-changes)).
+
+Regina starts every gate of a `workflow = nix` project inside `nix develop`, so `gates.sh` runs its gates directly there. The base branch must hold `gates.sh` with mode `100755` and the `WOLF_DEV_SHELL` export in `flake.nix`. The harness that runs this repository's tasks through regina — its configuration, flow and agent definitions — is [`.claude/skills/regina`](.claude/skills/regina/README.md).
 
 On macOS the Xcode a worker reads, regina's `xcode` key or else whatever `xcode-select -p` names, must resolve to `/Applications/Xcode.app`, the one the dev shell and `.bazelrc` name, or `gates.sh` exits 2. Regina gives each task its own Bazel output root and shares the repository cache and a disk cache between tasks, so a task's first gate starts from an empty output root and takes from the disk cache what an earlier task built. Bazel's `darwin-sandbox` cannot nest inside Seatbelt and falls back to the process-wrapper sandbox by itself, so no sandbox flag is needed.
 

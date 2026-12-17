@@ -10,6 +10,8 @@ A root whose watch fails is excluded from the outermost set, so the roots under 
 
 ## The gitignore chain
 
-`WatchFilter::ignored` reproduces `ignore` 0.4.26's `Ignore::matched_ignore` for the options `walk_files` sets: over the directories from the path's parent up to `/`, deepest first, the first `.gitignore` match and the first `.git/info/exclude` match are kept separately, and the verdict is the `.gitignore` match, else the exclude match, else the global excludes. Under `require_git(false)` no `.git` directory stops the chain, and `info/exclude` is read from `<dir>/.git` whether or not it is a repository. The walk prunes an ignored directory and never looks inside it, so `admits` checks each directory on the way down before the path itself.
+`WatchFilter::ignored` reproduces `ignore` 0.4.26's `Ignore::matched_ignore` for the options `walk_files` sets: over the directories from the path's parent up to `/`, deepest first, the first `.gitignore` match and the first `.git/info/exclude` match are kept separately, and the verdict is the `.gitignore` match, else the exclude match, else the global excludes.
+
+Under `require_git(false)` no `.git` directory stops the chain, and `info/exclude` is read from `<dir>/.git` whether or not it is a repository. The walk prunes an ignored directory and never looks inside it, so `admits` checks each directory on the way down before the path itself.
 
 `watch_filter_admits_exactly_what_the_walk_lists` holds the filter to the walk on a fixture with a whitelist, a nested `.gitignore`, an exclude file, the depth cap and `skip_dirs`. A change to the walk's options needs the same change here, or the filter drops events the walk would list.

@@ -2,13 +2,19 @@
 
 Last verified at commit `edbaae9a8d566fb58a14f9dd2fbbb55d58b8da38`.
 
-A part of [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions.md), the rationale behind the decisions of [`crates/wolf-gnome/src/README.md`](../crates/wolf-gnome/src/README.md#sessions) that concern tabs attached to session servers. [Sessions](../specs/sessions.md) owns the protocol, and [application-state §8](../specs/application-state.md#8-one-neovim-per-tab) and [§9](../specs/application-state.md#9-closing-a-window-and-quitting) what a tab's session means to the user. The macOS front-end takes the same decisions, with [its own rationale](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md).
+A part of [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions.md), the rationale behind the decisions of [`crates/wolf-gnome/src/README.md`](../crates/wolf-gnome/src/README.md#sessions) that concern tabs attached to session servers.
+
+[Sessions](../specs/sessions.md) owns the protocol, and [application-state §8](../specs/application-state.md#8-one-neovim-per-tab) and [§9](../specs/application-state.md#9-closing-a-window-and-quitting) what a tab's session means to the user. The macOS front-end takes the same decisions, with [its own rationale](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md).
 
 ## Modes
 
-`tab_core::attaches_sessions`, read once, decides for the whole run, by `session_ui::attaches_sessions` over the process: folder tabs attach to session servers when an executable `wolf` sits beside the app's executable and that `wolf` would find a captive `init.lua` for a server. Otherwise a folder tab's core runs in a session server inside the app, as an empty tab's always does. No tab runs a `WolfCore` in the app, since the applications have no in-process mode ([Decisions taken](session-implementation-plan.md#decisions-taken)). A build that cannot start a server process serves its folder tabs rather than refusing them, so that a development build and the default smokes keep their folder tabs, whose sessions then end with the app.
+`tab_core::attaches_sessions`, read once, decides for the whole run, by `session_ui::attaches_sessions` over the process: folder tabs attach to session servers when an executable `wolf` sits beside the app's executable and that `wolf` would find a captive `init.lua` for a server. Otherwise a folder tab's core runs in a session server inside the app, as an empty tab's always does.
 
-The `init.lua` condition is GNOME's own, forced by the build layout rather than by GTK. `registry::start_server` undoes the launch record, and the server resolves `WOLF_INIT_LUA`, else `../share/wolf/nvim/init.lua` beside its `bin/wolf` ([`runtime.rs`](../crates/wolf-core/src/bin/wolf/runtime.rs)). The dev shell exports no `WOLF_INIT_LUA`, and `target/debug/wolf` has no `share/` beside it, so without the condition a `cargo run -p wolf-gnome` after a workspace build would start servers that fail and refuse every folder tab. With it, a development build serves its folder tabs inside the app, and the package, which installs `share/wolf/nvim/init.lua` and whose wrapper never sets `WOLF_INIT_LUA`, attaches.
+No tab runs a `WolfCore` in the app, since the applications have no in-process mode ([Decisions taken](session-implementation-plan.md#decisions-taken)). A build that cannot start a server process serves its folder tabs rather than refusing them, so that a development build and the default smokes keep their folder tabs, whose sessions then end with the app.
+
+The `init.lua` condition is GNOME's own, forced by the build layout rather than by GTK. `registry::start_server` undoes the launch record, and the server resolves `WOLF_INIT_LUA`, else `../share/wolf/nvim/init.lua` beside its `bin/wolf` ([`runtime.rs`](../crates/wolf-core/src/bin/wolf/runtime.rs)).
+
+The dev shell exports no `WOLF_INIT_LUA`, and `target/debug/wolf` has no `share/` beside it, so without the condition a `cargo run -p wolf-gnome` after a workspace build would start servers that fail and refuse every folder tab. With it, a development build serves its folder tabs inside the app, and the package, which installs `share/wolf/nvim/init.lua` and whose wrapper never sets `WOLF_INIT_LUA`, attaches.
 
 An empty tab's core is `SessionClient::start_in_process`, a session server inside the app, in either mode, since its Neovim gives the window its colours. It has no socket, writes no saved state and ends with the tab, so its close keeps the unsaved check of a tab whose Neovim ends with it. Open Folder into it replaces the tab, as a fill always does, so the folder's session takes the place of the app's server.
 
@@ -16,7 +22,9 @@ An empty tab's core is `SessionClient::start_in_process`, a session server insid
 
 ## Explicit sessions attach in either mode
 
-`session_ui::core_start` attaches a tab that names a session, `TabSession::Start` or `TabSession::Running`, even when the app does not attach, so the session picker opens a running session with no `wolf` beside the app, as it attaches over a socket alone. A saved session needs `wolf` to start it, and its row refuses through `session_ui::session_not_opened` without one. The launch names a reference's session only in attach mode (`session_ui::launch_session`), so an app that does not attach serves every launch tab of this machine inside itself, while a tab of another machine attaches there in either mode.
+`session_ui::core_start` attaches a tab that names a session, `TabSession::Start` or `TabSession::Running`, even when the app does not attach, so the session picker opens a running session with no `wolf` beside the app, as it attaches over a socket alone.
+
+A saved session needs `wolf` to start it, and its row refuses through `session_ui::session_not_opened` without one. The launch names a reference's session only in attach mode (`session_ui::launch_session`), so an app that does not attach serves every launch tab of this machine inside itself, while a tab of another machine attaches there in either mode.
 
 ## Ended or lost
 
@@ -32,7 +40,9 @@ Reconnecting replaces the tab through `WindowHandle::replace_tab`, rather than i
 
 ## A session of another version
 
-A route attaches on the main thread, since `TabsInner::open_tab` builds the tab's widgets around the core it starts, and tab opening hands its `tab_core::NotStarted` back to the route rather than refusing itself, because only the route knows whether to refuse, answer a command `refused` or restart. `Coordinator::restart_session` runs the restart off the main thread, since it waits for the old server to end, up to `registry::RESTART_WAIT`, and then for a new one to start. Its prompt is a `gtk::AlertDialog`, as [End Session's](#end-sessions-dialog) is, modal to the route's window, else the frontmost.
+A route attaches on the main thread, since `TabsInner::open_tab` builds the tab's widgets around the core it starts, and tab opening hands its `tab_core::NotStarted` back to the route rather than refusing itself, because only the route knows whether to refuse, answer a command `refused` or restart.
+
+`Coordinator::restart_session` runs the restart off the main thread, since it waits for the old server to end, up to `registry::RESTART_WAIT`, and then for a new one to start. Its prompt is a `gtk::AlertDialog`, as [End Session's](#end-sessions-dialog) is, modal to the route's window, else the frontmost.
 
 Once the session restarted, the route runs again from the top with `restarted` set, rather than resuming a stored continuation, so it re-resolves a target that changed while the restart ran, such as a current tab that closed. `restarted` makes a route restart a session at most once, so a server that comes back on another version still refuses rather than looping.
 

@@ -26,7 +26,9 @@ On regina's Linux worker each command runs in a fresh rootless Podman container.
 
 Every gate runs even after one fails, so one run reports every failure, and they run fast to slow, so a formatting slip shows within seconds. The format and Markdown checks compile nothing, nor do the other `tools/lint/` scripts that run as steps of their own, the tests among them, but for `rustdoc-links-test`, which documents scratch crates and runs after `clippy`, just before the step it tests, and for macOS's `nvim-probe-test`, which runs last ([why](#macos-gates)).
 
-doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses. On macOS `lint-rust` follows `lint`, whose library clippy has compiled most of the graph it needs. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last, but for [`local-hop`](#local-hop) and the [package steps](#package-gates), because they dominate the wall clock.
+doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses.
+
+On macOS `lint-rust` follows `lint`, whose library clippy has compiled most of the graph it needs. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last, but for [`local-hop`](#local-hop) and the [package steps](#package-gates), because they dominate the wall clock.
 
 Prettier's scope, on both platforms, is `**/*.md` and `**/*.css` minus `.prettierignore`, so the stylesheets `markdown.rs` embeds are formatted too. Each glob is quoted so prettier expands it rather than the shell, whose `**` without `globstar` descends one directory only. Prettier 3.9.10 follows no symlinked directory while it expands a glob: with the ignore file disabled it reports nothing under `.direnv/` or the `bazel-*` links, whose Markdown it flags when named directly, and the check takes about a second on macOS.
 
@@ -72,7 +74,9 @@ Every Bazel command a gate runs passes `--lockfile_mode=error`, and every cargo 
 
 doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and its gates name its manifest.
 
-`wolf-core-deps` lists the graphs of `wolf-core` and [`wolf-test-support`](../crates/wolf-test-support/README.md) and feeds the checker crate names only: `{p}` prints a path dependency with its checkout path, which `cut` drops so that no pattern can match the worker's directory. `--target all` is there because the one breach this rule has met, notify 8.2.1's `objc2-core-*` crates, is a macOS-only dependency that the Linux host-target tree never lists, at the cost of a cold registry also fetching the Windows and wasm crates in the lock. The checker's own test, which compiles nothing, runs as `wolf-core-deps-check-test` among the other `tools/lint` tests, and on macOS under `lint`.
+`wolf-core-deps` lists the graphs of `wolf-core` and [`wolf-test-support`](../crates/wolf-test-support/README.md) and feeds the checker crate names only: `{p}` prints a path dependency with its checkout path, which `cut` drops so that no pattern can match the worker's directory.
+
+`--target all` is there because the one breach this rule has met, notify 8.2.1's `objc2-core-*` crates, is a macOS-only dependency that the Linux host-target tree never lists, at the cost of a cold registry also fetching the Windows and wasm crates in the lock. The checker's own test, which compiles nothing, runs as `wolf-core-deps-check-test` among the other `tools/lint` tests, and on macOS under `lint`.
 
 `wolf-gnome-wording` runs [the wording check](../tools/lint/README.md#what-wolf_gnome_wording-checks) over the checkout, and `wolf-gnome-wording-check-test` runs its test. On macOS both are members of `//tools/lint:check`, so they run under `lint`.
 
@@ -118,7 +122,9 @@ No other step builds the package, so without these a `flake.nix` change would la
 
 After each package step, passed or failed, `print_packaged` copies to stdout the step's `WOLF_PACKAGE_OUT=` or `WOLF_PACKAGE_WOLF_OUT=` line or libtest's `test … ok`, `test … FAILED` and `test result:` lines, prefixed with the step's name. A passing gate's output then names the package and each packaged test that ran. A filter that selects nothing passes with `0 passed`, which the copied `test result:` line shows.
 
-Measured on regina's Linux worker at commit `4a34c92c36c2f0db9395a84bbf0c54d96ef92e1b` with these steps added, the `package` step takes 62–64 s cold, fetching and vendoring every crate before a release compile, and 1–2 s warm. With `build`'s test binaries current, `package-layout` takes under 2 s and `package-smokes` 10–14 s. On that worker every gate builds the package cold, because each command's container discards what it writes to `/nix/store`. On a host with a persistent store a rebuild is warm while nothing the derivation reads has changed, and any edit under `crates/` makes it cold, since the package's source is everything there.
+Measured on regina's Linux worker at commit `4a34c92c36c2f0db9395a84bbf0c54d96ef92e1b` with these steps added, the `package` step takes 62–64 s cold, fetching and vendoring every crate before a release compile, and 1–2 s warm. With `build`'s test binaries current, `package-layout` takes under 2 s and `package-smokes` 10–14 s.
+
+On that worker every gate builds the package cold, because each command's container discards what it writes to `/nix/store`. On a host with a persistent store a rebuild is warm while nothing the derivation reads has changed, and any edit under `crates/` makes it cold, since the package's source is everything there.
 
 The `package-wolf` step's cold build of `.#wolf` took 62 s on that worker for session-c task 2, measured on its tree over commit `f2e6971be2d7118386f3e62d29607611d8fa2293`, and the tests of `package-wolf-tests` finish in under a tenth of a second in the gate's log.
 
@@ -140,7 +146,9 @@ On macOS the step runs after `test` because a `-c opt` command discards Bazel's 
 
 `lint-rust` builds `//...` under `.bazelrc`'s `lint` config, which applies `rust_clippy_aspect` and `rustfmt_aspect` to every Rust target: the `rust_test` targets, wolf-core's `wolf_core_lib_test` and the binaries as well as the libraries `lint` covers. An aspect over a pattern needs no list, so a new test is linted with no wiring, where a `rust_clippy` target naming the tests would miss the next one silently. The config requests only the `clippy_checks` and `rustfmt_checks` output groups, so the step builds no test binary.
 
-`bazelignore` fails when `//...` lists a probe package under `.worktrees/`, which [`.bazelignore`](../tools/lint/README.md#caveats) keeps out. `.bazelignore` names paths of the workspace, so the probe has to be a package of the checkout itself, gitignored like `target/gates` and the `bazel-*` links, and the script removes it on exit. Why it is a gate step and not a target is in [the decisions of `tools/lint/`](tools-lint-decisions.md#checks-with-no-target). It runs just before `build`, which loads every package of `//...` anyway, so on the warm server the query adds only the probe and takes under a second.
+`bazelignore` fails when `//...` lists a probe package under `.worktrees/`, which [`.bazelignore`](../tools/lint/README.md#caveats) keeps out. `.bazelignore` names paths of the workspace, so the probe has to be a package of the checkout itself, gitignored like `target/gates` and the `bazel-*` links, and the script removes it on exit.
+
+Why it is a gate step and not a target is in [the decisions of `tools/lint/`](tools-lint-decisions.md#checks-with-no-target). It runs just before `build`, which loads every package of `//...` anyway, so on the warm server the query adds only the probe and takes under a second.
 
 `nvim-probe-test` runs last, after `test`, because its probe resolves Neovim through `bazel info`, after which the next Bazel build configures its targets again (measured on `//bazel/nvim:nvim_tree`, where a `cquery` alone does not). Anywhere before `build`, the step would cost `build` a re-analysis of `//...`.
 

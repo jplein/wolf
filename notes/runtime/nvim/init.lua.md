@@ -58,7 +58,9 @@ With `'directory'` ending in `//`, `makeswapname` builds the name from the resol
 
 Past the cut, three things break. `recover_names` searches for the uncut name, so recovery fails with E305, after the `SwapExists` dead-owner branch has already scheduled the delete of the only copy. `:saveas!` onto a sibling fails with E768 in `check_overwrite`, because the target's cut name is the source's live swap. And since `findswapname` compares `b0_fname`, a sibling's swap lands on `.swo`, which no later session offers.
 
-So a buffer whose full or resolved path exceeds `SWAP_NAME_MAX` gets `noswapfile`, with `b:wolf_long_path_noswap` recording that Wolf, not the user, turned it off. `BufNew` is the only per-buffer event early enough, because `check_need_swap` runs before `BufReadPre` and `BufNewFile`. The `BufReadPost`/`BufNewFile` backstop exists because, measured on 0.12.6, `:bdelete` then `:e F` resets `&l:swapfile` to the global value; by then a stale cut-name swap has been passed over under `A`, or, with `A` dropped by the user, answered `e` by the `SwapExists` callback's first branch, so it is never deleted.
+So a buffer whose full or resolved path exceeds `SWAP_NAME_MAX` gets `noswapfile`, with `b:wolf_long_path_noswap` recording that Wolf, not the user, turned it off. `BufNew` is the only per-buffer event early enough, because `check_need_swap` runs before `BufReadPre` and `BufNewFile`.
+
+The `BufReadPost`/`BufNewFile` backstop exists because, measured on 0.12.6, `:bdelete` then `:e F` resets `&l:swapfile` to the global value; by then a stale cut-name swap has been passed over under `A`, or, with `A` dropped by the user, answered `e` by the `SwapExists` callback's first branch, so it is never deleted.
 
 So the `SwapExists` callback answers `e` for a long-path swap and never deletes it: recovering a cut name fails, and the delete would destroy the only copy.
 

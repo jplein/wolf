@@ -10,7 +10,9 @@ The wrapper resolves `Wolf.zip` through `bazel cquery --output=files`, and `extr
 
 `App.launch` execs `Contents/MacOS/Wolf` directly with `start_new_session=True`. A direct exec passes the environment through while `Bundle.main` still resolves to the `.app`. The new session gives the harness a PID and a process group, so `os.killpg` reaches the app, and it keeps a terminal Ctrl-C off the app.
 
-The folder tab's session server leaves that group, since `wolf internal-server` calls `setsid` ([`server.rs`](../../crates/wolf-core/src/bin/wolf/server.rs)), so neither it nor its Neovim dies with the group, and `App.kill_server` kills it by the pid PS reads ([Isolation](#isolation)). The drawer's shell is further out still: core's pty spawn calls `setsid` ([`pty.rs`](../../crates/wolf-core/src/terminal/pty.rs)), putting the shell in its own session, so neither the group kill nor cleanup's sweep of argv under the app copy reaches it. It ends on `SIGHUP` when the pty master closes with the server that holds it.
+The folder tab's session server leaves that group, since `wolf internal-server` calls `setsid` ([`server.rs`](../../crates/wolf-core/src/bin/wolf/server.rs)), so neither it nor its Neovim dies with the group, and `App.kill_server` kills it by the pid PS reads ([Isolation](#isolation)).
+
+The drawer's shell is further out still: core's pty spawn calls `setsid` ([`pty.rs`](../../crates/wolf-core/src/terminal/pty.rs)), putting the shell in its own session, so neither the group kill nor cleanup's sweep of argv under the app copy reaches it. It ends on `SIGHUP` when the pty master closes with the server that holds it.
 
 It does not use `open -n --env`. That returns no PID, `pgrep` is ambiguous while the user's own Wolf (the same bundle id, `org.wolf.WolfMacOS`) runs, and LaunchServices state restoration would apply.
 
@@ -18,7 +20,9 @@ It does not use `open -n --env`. That returns no PID, `pgrep` is ambiguous while
 
 ## Isolation
 
-`app_env` removes every `WOLF_*` and `DYLD_*` variable, and `NVIM`, `NVIM_LISTEN_ADDRESS`, `VIMINIT`, `MYVIMRC` and `ENV`, then points `WOLF_STATE_DIR` and `WOLF_CONFIG_DIR` into the run directory. The bundle attaches its folder tab to a session server process, which outlives the app and inherits that environment, so the harness kills the server after each run, for the reason the module docstring gives. The config directory starts empty, so `load_or_create` writes the default config there and the grid metrics do not depend on the user's config. `SHELL=/bin/sh` is what `LiveCore` pins, and a `TMPDIR` inside the run takes core's private Neovim state root with it.
+`app_env` removes every `WOLF_*` and `DYLD_*` variable, and `NVIM`, `NVIM_LISTEN_ADDRESS`, `VIMINIT`, `MYVIMRC` and `ENV`, then points `WOLF_STATE_DIR` and `WOLF_CONFIG_DIR` into the run directory. The bundle attaches its folder tab to a session server process, which outlives the app and inherits that environment, so the harness kills the server after each run, for the reason the module docstring gives.
+
+The config directory starts empty, so `load_or_create` writes the default config there and the grid metrics do not depend on the user's config. `SHELL=/bin/sh` is what `LiveCore` pins, and a `TMPDIR` inside the run takes core's private Neovim state root with it.
 
 The `nvim` client gets the same scrub, plus its own `NVIM_APPNAME` and `XDG_*_HOME` under `client/`.
 
@@ -48,7 +52,9 @@ The run directory is made under `/tmp` and resolved with `os.path.realpath`, bec
 
 A fresh first launch is the empty state, Neovim in the home directory with no folder. A scripted `:cd` leaves that state only if a render wake has already recorded `initialCwd` in `WolfWindowController.onRenderWake`, which is a race, and Open Folder needs an `NSOpenPanel`.
 
-So `write_fixtures` seeds `state/wolf.sqlite` instead, through Python's `sqlite3`, with the tables [`app_state_store.rs`](../../crates/wolf-core/src/app_state_store.rs) and [`db.rs`](../../crates/wolf-core/src/db.rs) define. The `window_state` row is a version-1 window state, which holds its tab whole: one window, one tab with `directory` the resolved project directory, and a lone edit pane on `za.md`. The `schema` row `('window_state', 1)` is required, because a state table with no version recorded is dropped and recreated empty, and it makes the app migrate the row to a reference and a `session_state` row at launch ([§2](../../specs/application-state.md#window-state)).
+So `write_fixtures` seeds `state/wolf.sqlite` instead, through Python's `sqlite3`, with the tables [`app_state_store.rs`](../../crates/wolf-core/src/app_state_store.rs) and [`db.rs`](../../crates/wolf-core/src/db.rs) define. The `window_state` row is a version-1 window state, which holds its tab whole: one window, one tab with `directory` the resolved project directory, and a lone edit pane on `za.md`.
+
+The `schema` row `('window_state', 1)` is required, because a state table with no version recorded is dropped and recreated empty, and it makes the app migrate the row to a reference and a `session_state` row at launch ([§2](../../specs/application-state.md#window-state)).
 
 So run 1 restores through the migration, and R1 reads the saved tab through the window's first reference: its `session`, then that session's `session_state` row.
 

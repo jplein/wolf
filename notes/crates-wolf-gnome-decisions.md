@@ -8,7 +8,9 @@ The rationale behind the decisions of [`crates/wolf-gnome/README.md`](../crates/
 
 This is the GTK 4 / libadwaita front-end: a runnable multi-window application that consumes [`wolf-core`](../crates/wolf-core/README.md) as an ordinary Rust crate dependency. It renders Neovim natively rather than embedding a terminal, so every pixel outside a preview comes from a Cairo/Pango paint of a core `Snapshot`, or of a session's `TerminalFrame` in a terminal pane. One process holds N windows of N tabs and one captive Neovim per tab; [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md) owns that split.
 
-Splits, closes, focus moves, zoom and the drawer are core's pane model's, whose published layout the pane view paints ([Pane model](../specs/pane-model.md)); a divider drag is the `gtk::Paned` handle's own gesture, sent to core as a resize of its pair, or for the terminal drawer's divider of the drawer's share. Menu items, accelerators, and commands drained from Neovim all resolve through one `gio` action namespace, except a drained `close_tab`, which closes the tab whose Neovim queued it by handle ([Closing a tab asks its Neovim](crates-wolf-gnome-src-decisions-closing.md#closing-a-tab-asks-its-neovim)).
+Splits, closes, focus moves, zoom and the drawer are core's pane model's, whose published layout the pane view paints ([Pane model](../specs/pane-model.md)); a divider drag is the `gtk::Paned` handle's own gesture, sent to core as a resize of its pair, or for the terminal drawer's divider of the drawer's share.
+
+Menu items, accelerators, and commands drained from Neovim all resolve through one `gio` action namespace, except a drained `close_tab`, which closes the tab whose Neovim queued it by handle ([Closing a tab asks its Neovim](crates-wolf-gnome-src-decisions-closing.md#closing-a-tab-asks-its-neovim)).
 
 Files reach Neovim through `InputEvent::Open` and `InputEvent::OpenAt`, while a file from the `wolf` command, or one the picker, the sidebar or the open dialog opens while the drawer is the active pane, reaches its tab's core through `WolfCore::place_file`; [`README.md`](../crates/wolf-gnome/README.md) states each. What is durable here is that `InputEvent::OpenAt`'s edit and cursor move happen inside one input-pump step, so no other event can interleave between them.
 
@@ -24,7 +26,9 @@ The binary locates the captive `init.lua` in three branches, in order: the `WOLF
 
 The override is deliberately not existence-checked while the executable-relative guess is, and the asymmetry is the point. A typed override is an instruction rather than a candidate: checking it would turn a typo into a silent fall-through to a different `init.lua`, where the failure that replaces the check is loud — Neovim launched with a missing `-u` never attaches, and the app prints `failed to start core` and opens no window.
 
-This crate also has a package output, `packages.wolf-gnome` in `flake.nix`, whose install layout and the executable-relative constant are one contract rather than two. So are `bin/wolf` beside `bin/wolf-gnome` and the `wolf` command's launcher, which starts the app it finds beside its own executable. Its evidence comes from `#[ignore]`d tests that the Linux gate's package steps and a committed script run with the store path exported, not from the default suite, because a Nix builder can run none of them. [`build.md`](../build.md) owns the commands and [`tests/packaged_layout.rs`](../crates/wolf-gnome/tests/packaged_layout.rs) the claims.
+This crate also has a package output, `packages.wolf-gnome` in `flake.nix`, whose install layout and the executable-relative constant are one contract rather than two. So are `bin/wolf` beside `bin/wolf-gnome` and the `wolf` command's launcher, which starts the app it finds beside its own executable. Its evidence comes from `#[ignore]`d tests that the Linux gate's package steps and a committed script run with the store path exported, not from the default suite, because a Nix builder can run none of them.
+
+[`build.md`](../build.md) owns the commands and [`tests/packaged_layout.rs`](../crates/wolf-gnome/tests/packaged_layout.rs) the claims.
 
 ## The GUI denylist does not apply here
 
@@ -36,7 +40,9 @@ The gtk-rs crates form one coherent release set: `gtk4` 0.11.x, `gdk4` 0.11.x, `
 
 `libadwaita` enables `v1_7`, which `adw::ToggleGroup`, the header bar's sidebar control, requires. That raises the minimum system libadwaita to 1.7; the flake pins 1.9.3, and the feature is scoped to this crate. The set builds against the flake's GTK 4.22, cairo 1.18, and pango 1.57.
 
-`gtk4` enables `v4_12`, which the sidebar's `ListView::scroll_to` requires and which `webkit6` silently depends on as well: it names `gtk::Accessible`, a type `gtk4` gates behind `v4_10` from 0.11.4 onward, so trimming the feature below that breaks the build with an error naming accessibility and pointing at neither the feature nor `webkit6`. That raises the minimum system GTK to 4.12; the flake satisfies it, and the feature is scoped to this crate. `cairo-rs` enables `png` for two consumers, and the second gates the suite: the ignored golden-regeneration dev aid writes a PNG with it, and the preview-appearance smoke decodes its `grim` captures with it.
+`gtk4` enables `v4_12`, which the sidebar's `ListView::scroll_to` requires and which `webkit6` silently depends on as well: it names `gtk::Accessible`, a type `gtk4` gates behind `v4_10` from 0.11.4 onward, so trimming the feature below that breaks the build with an error naming accessibility and pointing at neither the feature nor `webkit6`. That raises the minimum system GTK to 4.12; the flake satisfies it, and the feature is scoped to this crate.
+
+`cairo-rs` enables `png` for two consumers, and the second gates the suite: the ignored golden-regeneration dev aid writes a PNG with it, and the preview-appearance smoke decodes its `grim` captures with it.
 
 ## The pure seams
 

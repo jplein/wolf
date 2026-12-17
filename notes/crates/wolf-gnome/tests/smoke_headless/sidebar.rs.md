@@ -14,7 +14,9 @@ The content terms are `projsearch*`. `PROJSEARCH_QUERY` is a third vocabulary: i
 
 ## Open Recent fixtures
 
-The scenario opens a base file in the launch window, presses Ctrl+Shift+P, types the target directory's basename and Enter, then polls a `getcwd()` readback from the focused window until it names the target. The activation opens a new window, and under `cage` the newest toplevel holds the keyboard, so a key typed before it maps reaches the launch window. `make_temp_cwd` returns `<unique>/project` and `cage_command` passes `<unique>` as `HOME`, so the target `<unique>/orzulu` is drawn as the constant `~/orzulu`. A target directly under `std::env::temp_dir()` draws a run-varying path in the header and brings back the OCR flake `make_temp_cwd` describes.
+The scenario opens a base file in the launch window, presses Ctrl+Shift+P, types the target directory's basename and Enter, then polls a `getcwd()` readback from the focused window until it names the target. The activation opens a new window, and under `cage` the newest toplevel holds the keyboard, so a key typed before it maps reaches the launch window.
+
+`make_temp_cwd` returns `<unique>/project` and `cage_command` passes `<unique>` as `HOME`, so the target `<unique>/orzulu` is drawn as the constant `~/orzulu`. A target directly under `std::env::temp_dir()` draws a run-varying path in the header and brings back the OCR flake `make_temp_cwd` describes.
 
 The folder MRU is seeded with the target, then the launch cwd, so the launch cwd is first and the palette, which refuses the invoking window's own directory, offers the target alone. Assertion 6 reads the target first afterwards, which only Open Folder's `record_recent_dir` can put there.
 

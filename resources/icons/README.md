@@ -6,7 +6,9 @@ Application-icon exports, in light and dark variants for both desktop targets. `
 
 macOS takes the 1024×1024 `icon-silhouette_512x512@2x.png` from each macOS directory, which this directory's `BUILD.bazel` exports. The `copy_file` targets `//crates/wolf-macos:wolf_icon_light` and `:wolf_icon_dark` copy them unmodified into the `Wolf.icon/` Icon Composer bundle at build time, beside the committed `crates/wolf-macos/Wolf.icon.json`, so no copies are committed. actool compiles that bundle into `Wolf.app`'s `Assets.car`, which switches with the appearance on macOS Tahoe, and derives every icon size from these masters, so the other macOS sizes are unconsumed.
 
-Linux takes the four PNGs and the SVG from `Wolf application icon GNOME light/`, named file by file in `flake.nix` rather than as a directory, so the macOS masters beside them never enter the Nix store. The `wolf-gnome` package installs them as `org.wolf.Wolf.png` under `share/icons/hicolor/<n>x<n>/apps/` and `org.wolf.Wolf.svg` under `scalable/apps/`, which the desktop entry's `Icon=org.wolf.Wolf` resolves against. `crates/wolf-gnome/tests/packaged_layout.rs` decodes each installed PNG and requires the pixel size its directory names ([why](../../notes/resources-icons-decisions.md#icon-sizes)).
+Linux takes the four PNGs and the SVG from `Wolf application icon GNOME light/`, named file by file in `flake.nix` rather than as a directory, so the macOS masters beside them never enter the Nix store.
+
+The `wolf-gnome` package installs them as `org.wolf.Wolf.png` under `share/icons/hicolor/<n>x<n>/apps/` and `org.wolf.Wolf.svg` under `scalable/apps/`, which the desktop entry's `Icon=org.wolf.Wolf` resolves against. `crates/wolf-gnome/tests/packaged_layout.rs` decodes each installed PNG and requires the pixel size its directory names ([why](../../notes/resources-icons-decisions.md#icon-sizes)).
 
 The dark GNOME export is deliberately not installed, so the Linux icon does not follow the desktop's light/dark preference, where macOS gets that from `Assets.car` ([why](../../notes/resources-icons-decisions.md#the-dark-gnome-export)).
 

@@ -6,9 +6,13 @@ A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.
 
 ## Closing a tab asks its Neovim
 
-A user's close of a tab whose Neovim ends with it must not drop unsaved changes, and only the tab's own Neovim knows of them. A tab on a session loses nothing by closing, and closes unasked ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#a-tab-on-a-session-detaches)). The tab's close button closes the tab's `NSWindow` and calls nothing of Wolf's, so the check lives in `windowShouldClose(_:)`, decided by [`CloseTabSeam`](../crates/wolf-macos/Sources/WolfKeyMap/CloseTabSeam.swift), and Close Tab dispatches `performClose(_:)` to reach it. An unconfirmed close of a live tab answers no and asks the tab's Neovim through `request_close_tab`, which runs `:qa`'s check. The tab is raised first, so a background tab's E37 or E162 shows in its own toast.
+A user's close of a tab whose Neovim ends with it must not drop unsaved changes, and only the tab's own Neovim knows of them. A tab on a session loses nothing by closing, and closes unasked ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#a-tab-on-a-session-detaches)).
 
-A drained `close_tab` is Neovim's own verdict, since Neovim sends it only once its check has passed or a `!` forced the quit. So the drain dispatches it confirmed, through `CloseTabSeam.Confirmation`, and the window closes without asking again. The confirmation lasts for that close only and clears once it returns, whether or not the window closed, so a close AppKit declines leaves the tab's next close asking. The menu and the palette reach the same `CommandDispatcher` arm unconfirmed, so they ask, and each command keeps one implementation ([§6](../specs/command-lifecycle.md#6-dispatch--crateswolf-macossourceswolfmacoscommanddispatcherswift)).
+The tab's close button closes the tab's `NSWindow` and calls nothing of Wolf's, so the check lives in `windowShouldClose(_:)`, decided by [`CloseTabSeam`](../crates/wolf-macos/Sources/WolfKeyMap/CloseTabSeam.swift), and Close Tab dispatches `performClose(_:)` to reach it. An unconfirmed close of a live tab answers no and asks the tab's Neovim through `request_close_tab`, which runs `:qa`'s check. The tab is raised first, so a background tab's E37 or E162 shows in its own toast.
+
+A drained `close_tab` is Neovim's own verdict, since Neovim sends it only once its check has passed or a `!` forced the quit. So the drain dispatches it confirmed, through `CloseTabSeam.Confirmation`, and the window closes without asking again.
+
+The confirmation lasts for that close only and clears once it returns, whether or not the window closed, so a close AppKit declines leaves the tab's next close asking. The menu and the palette reach the same `CommandDispatcher` arm unconfirmed, so they ask, and each command keeps one implementation ([§6](../specs/command-lifecycle.md#6-dispatch--crateswolf-macossourceswolfmacoscommanddispatcherswift)).
 
 AppKit declines a drained close unasked while the window's close button is disabled: `performClose(_:)` then neither asks the delegate nor closes, which `TabCloseGateTests` asserts as its premise. An attached sheet disables the button, by a third-party measurement no worker here can repeat, and Open File and Open Folder attach one, so a `close_tab` drained while one is up leaves the tab open. [`TabCloseGate`](../crates/wolf-macos/Sources/WolfMacOS/TabCloseGate.swift) holds the confirmation apart from the window controller, so a test drives that path.
 
@@ -20,7 +24,9 @@ A close after the user has confirmed termination, `isTerminating`, is never refu
 
 ## Closing a window and quitting ask every tab
 
-[§9](../specs/application-state.md#9-closing-a-window-and-quitting) gives what Close Window, a tab group's red close button and Quit refuse on, and in what order they ask. Each asks every tab it would close whose Neovim ends with it through the silent `request_unsaved`, and [`WindowCloseSeam`](../crates/wolf-macos/Sources/WolfKeyMap/WindowCloseSeam.swift) decides, a wedged tab counting as clean [as for Close Tab](#closing-a-tab-asks-its-neovim); Quit takes the groups by the coordinator's `StackingOrder`. Only the tab chosen is then raised and asked to echo, through `showUnsaved()`, because an echoing ask would echo in every unsaved tab, background ones included.
+[§9](../specs/application-state.md#9-closing-a-window-and-quitting) gives what Close Window, a tab group's red close button and Quit refuse on, and in what order they ask. Each asks every tab it would close whose Neovim ends with it through the silent `request_unsaved`, and [`WindowCloseSeam`](../crates/wolf-macos/Sources/WolfKeyMap/WindowCloseSeam.swift) decides, a wedged tab counting as clean [as for Close Tab](#closing-a-tab-asks-its-neovim); Quit takes the groups by the coordinator's `StackingOrder`.
+
+Only the tab chosen is then raised and asked to echo, through `showUnsaved()`, because an echoing ask would echo in every unsaved tab, background ones included.
 
 A tab whose Neovim waits on the user refuses as an unsaved one does, raised without an echo, since core answers its `show_unsaved` with `false` at once, unsent. `unsavedAnswer()` marks an unreachable tab, so its teardown kills its Neovim; Close Window and Quit ask every such tab they close, so the mark is fresh when it closes.
 
@@ -34,7 +40,9 @@ Quit's check is `applicationShouldTerminate(_:)`, which the Dock's Quit, a logou
 
 ## State is a tree, and the coordinator submits its windows
 
-The coordinator walks its live windows and tabs and submits the windows of the window state of [application-state.md](../specs/application-state.md) through [`WindowStateCodec`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/WindowStateCodec.swift), naming each live tab by its core's tab ID, and the window state is restored at launch before the windows show. Each tab's core captures and posts its own tab, and the store joins the two ([why](wolf-core/layout-and-state.md#core-captures-the-saved-tab)). The walk first hands each tab's core its folder flag and sidebar, through `pushTabState()`.
+The coordinator walks its live windows and tabs and submits the windows of the window state of [application-state.md](../specs/application-state.md) through [`WindowStateCodec`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/WindowStateCodec.swift), naming each live tab by its core's tab ID, and the window state is restored at launch before the windows show. Each tab's core captures and posts its own tab, and the store joins the two ([why](wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
+
+The walk first hands each tab's core its folder flag and sidebar, through `pushTabState()`.
 
 The stacking order is the coordinator's own [`StackingOrder`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/StackingOrder.swift), never asked of AppKit. A tab moves to the front when its window becomes main, the edge tab focus follows, so a picker panel taking key moves nothing. A minimize marks the window's whole tab group, which AppKit minimizes as one.
 
@@ -42,7 +50,9 @@ Every Alive render-wake pass, which a burst of core wakes shares, requests a com
 
 A tab's build hands its core the folder flag before any wake can let the core capture, then, for a restored tab, the tab as saved through `seed_tab`, which the core writes until it captures its own. A tab attached to a session its server restored seeds nothing, since the server holds the tab ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#launch-reattaches-one-tab-at-a-time)). What a core writes while it cannot read its tab, after a failed rebuild or with its saved folder missing included, is core's rule ([why](wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
 
-**Closing the last window is quitting, so it commits the tree with that window in it.** The app terminates after its last window closes, and a commit after the close would find no live view. The commit writes the tree as it stood at the first close of that runloop turn, because the tabs that close in one turn close their windows in turn, and by the last close the earlier tabs are torn down. Only tabs that close without waiting on their Neovim close in one turn: a group closed by [Close Window's path](#closing-a-window-and-quitting-ask-every-tab), confirmed tabs, and tabs whose Neovim is not asked or gives no answer.
+**Closing the last window is quitting, so it commits the tree with that window in it.** The app terminates after its last window closes, and a commit after the close would find no live view. The commit writes the tree as it stood at the first close of that runloop turn, because the tabs that close in one turn close their windows in turn, and by the last close the earlier tabs are torn down.
+
+Only tabs that close without waiting on their Neovim close in one turn: a group closed by [Close Window's path](#closing-a-window-and-quitting-ask-every-tab), confirmed tabs, and tabs whose Neovim is not asked or gives no answer.
 
 A tab whose Neovim is asked closes on its own drained `close_tab`, in a turn of its own, so it ends its burst alone and drops, and a later close of the last tab keeps only that tab. Any other close commits without the closing view, and a close during termination commits nothing over the terminate commit. A walk with no live view or no window commits nothing at all, because it would erase the session.
 
@@ -72,19 +82,25 @@ It runs at the end of every `refreshTabFocus()` and at the start of every `snaps
 
 [§2](../specs/application-state.md#2-the-state-model) gives what a tab saves beyond its layout. The drawer is no layout leaf, so a focus on it is the tab's `focused` reference and its zoom is `SavedDrawer.zoomed`, never a leaf mark.
 
-**Cursors and scroll are captured by core, at the moments the front-end owns.** Core captures the pane focus leaves itself. Of [§4's other moments](../specs/application-state.md#cursor-and-scroll-capture), `refreshTabFocus` captures the tab the main window leaves, `closeCommit` every live tab of the closing group before the burst reads, and the quit every tab, each through `WolfWindowController.captureViewports()`, which asks the tab's core. No capture schedules a commit itself: the focus change rides a render wake and a tab switch reorders the stacking, which schedule one, and a close and the quit commit explicitly.
+**Cursors and scroll are captured by core, at the moments the front-end owns.** Core captures the pane focus leaves itself. Of [§4's other moments](../specs/application-state.md#cursor-and-scroll-capture), `refreshTabFocus` captures the tab the main window leaves, `closeCommit` every live tab of the closing group before the burst reads, and the quit every tab, each through `WolfWindowController.captureViewports()`, which asks the tab's core.
+
+No capture schedules a commit itself: the focus change rides a render wake and a tab switch reorders the stacking, which schedule one, and a close and the quit commit explicitly.
 
 A preview reports its scroll to core once its page has loaded and while no saved scroll waits for it in `pendingSavedScrolls`, since the page shows a scroll the user never chose until then.
 
 **A saved scroll waits for the page.** `seedRestoredViews()` records each restored preview's fraction by its window, which `previewDidFinishLoad` applies at the first finished load, ahead of a reload restore, which it drops. A queued fragment drops it instead, since a fragment jump is explicit navigation. The live source cursor is recorded as followed, so the follow coalescer does not scroll over the restore.
 
-**The saved scrolls seed only a whole rebuild.** Core rebuilds the tab, its drawer, zoom and focus included ([Restoring a saved tab](../specs/pane-model.md#restoring-a-saved-tab)), and seeds the views its saved tab writes. Once its restore leaves waiting, `seedRestoredViews()` zips the saved previews' scrolls onto the published leaves' windows. It seeds nothing when they number differently, since a leaf Neovim could not make leaves the tree and the scrolls would shift onto the wrong panes, and nothing for a failed restore. macOS applies no restored edit view again after the rebuild, so it holds none in core ([why](wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
+**The saved scrolls seed only a whole rebuild.** Core rebuilds the tab, its drawer, zoom and focus included ([Restoring a saved tab](../specs/pane-model.md#restoring-a-saved-tab)), and seeds the views its saved tab writes.
+
+Once its restore leaves waiting, `seedRestoredViews()` zips the saved previews' scrolls onto the published leaves' windows. It seeds nothing when they number differently, since a leaf Neovim could not make leaves the tree and the scrolls would shift onto the wrong panes, and nothing for a failed restore. macOS applies no restored edit view again after the rebuild, so it holds none in core ([why](wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
 
 **The sidebar schedules its own writes.** A mode switch, a toggle click and Return wake no core, so `SidebarContainerView.onChange` schedules the snapshot. A toggle click runs no search. The saved query is the field's text, and a restore runs it only for a `search` sidebar with a non-empty query, while a `tree` sidebar keeps its query and toggles unrun.
 
 ## Opening a folder
 
-[§6](../specs/application-state.md#6-opening-a-folder) is the rule. File > Open Folder…, the empty state's Open Folder… button, and File > Open Recent and the palette's Open Recent row of a folder of this machine all reach `AppDelegate.openFolder(_:from:restarted:then:)` with the key window's view, `nil` when no Wolf window is key. It canonicalizes the path and asks [`OpenFolderSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/OpenFolderSeam.swift) for the step over the live tabs of this machine. A focus's `raise()` deminiaturizes a minimized window first, since ordering it front alone leaves it in the Dock.
+[§6](../specs/application-state.md#6-opening-a-folder) is the rule. File > Open Folder…, the empty state's Open Folder… button, and File > Open Recent and the palette's Open Recent row of a folder of this machine all reach `AppDelegate.openFolder(_:from:restarted:then:)` with the key window's view, `nil` when no Wolf window is key. It canonicalizes the path and asks [`OpenFolderSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/OpenFolderSeam.swift) for the step over the live tabs of this machine.
+
+A focus's `raise()` deminiaturizes a minimized window first, since ordering it front alone leaves it in the Dock.
 
 Open Remote Folder's dialog, File > Open Recent and the palette's Open Recent row of another machine's folder, and a request naming another machine reach `openRemoteFolder(machine:path:from:then:)`, whose `then` opens the request's file in the tab that lands, and which steps over that machine's tabs ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
 

@@ -4,7 +4,9 @@ A session is everything a tab holds: one Neovim, its terminals, its pane layout 
 
 "Session" also names a terminal session and the snapshot-and-wake pattern elsewhere in this repository. Here it names the tab-level unit alone, and a core terminal is a terminal.
 
-The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; `Unattached`, a connection that attaches nothing, for the `wolf` command; the client, `SessionClient`; and `remote::Remote`, a client's channels to another machine, with `remote::Remotes`, which keeps one per machine. Both `WolfCore` and `SessionClient` satisfy `CoreApi`: a front-end drives a session through its client, and core's tests drive a `WolfCore` through the same calls.
+The code is [`crates/wolf-core/src/session/`](../crates/wolf-core/src/session/README.md): the protocol; an in-process server endpoint, `SessionServer`; the registry of the sessions' sockets; `SessionDaemon`, which serves a session on its socket for `wolf internal-server`; the saved-state store, `SessionStore`; `Unattached`, a connection that attaches nothing, for the `wolf` command; the client, `SessionClient`; and `remote::Remote`, a client's channels to another machine, with `remote::Remotes`, which keeps one per machine.
+
+Both `WolfCore` and `SessionClient` satisfy `CoreApi`: a front-end drives a session through its client, and core's tests drive a `WolfCore` through the same calls.
 
 ## Why the editor goes through the server
 
@@ -137,7 +139,9 @@ For a client of a server it does not own, a daemon's, `set_session_id` does noth
 
 When the connection ends, the client's liveness is `Dead`, every pending request answers its fallback at once, every held wait answers `1`, and the front-end wakes. A read guard held across a request holds the replica's publish, and so the reply behind it, until the request times out.
 
-A front-end closes the tab of a session that ended, and reattaches the tab of a connection that dropped to its session under the same tab ID, showing an overlay meanwhile and waiting before each attempt a delay that doubles up to a cap. It stops once no server runs the session, or after a bounded number of failed attempts, each front-end's own, and then offers Start Again, which starts the session under its ID when no server runs it and attaches the tab. A tab on another machine's session asks that machine's broker whether a server runs it, and a machine that cannot be reached fails the attempt.
+A front-end closes the tab of a session that ended, and reattaches the tab of a connection that dropped to its session under the same tab ID, showing an overlay meanwhile and waiting before each attempt a delay that doubles up to a cap. It stops once no server runs the session, or after a bounded number of failed attempts, each front-end's own, and then offers Start Again, which starts the session under its ID when no server runs it and attaches the tab.
+
+A tab on another machine's session asks that machine's broker whether a server runs it, and a machine that cannot be reached fails the attempt.
 
 An attempt that meets a server of another protocol version is no dropped link, so the front-end does not retry it: it restarts the session once, as [Versions](#versions) gives, and offers Start Again when that opens no tab.
 
@@ -156,7 +160,9 @@ A connection whose hello attached nothing carries the `wolf` command's questions
 
 ## The server endpoint
 
-`SessionServer::start` starts a `WolfCore` on a thread of its own, gives it `ServerOptions::session` as the ID its terminals carry in `WOLF_SESSION_ID` ([cli-and-file-open.md §3](cli-and-file-open.md#wolf_session_id)) before it restores anything, and returns once the core has started; `connect` makes a socket pair, hands one end to the server and returns the other. Each connection has a reader thread, which posts what it decodes to the server's thread, and, once attached, a writer thread, which sends what is queued for the client and the terminal frames. On its core's wake the server's thread advances the pane model with `sync_panes`, sends the driver the commands its core queued and every client the session state when it changed, and has every writer look for newer terminal frames.
+`SessionServer::start` starts a `WolfCore` on a thread of its own, gives it `ServerOptions::session` as the ID its terminals carry in `WOLF_SESSION_ID` ([cli-and-file-open.md §3](cli-and-file-open.md#wolf_session_id)) before it restores anything, and returns once the core has started; `connect` makes a socket pair, hands one end to the server and returns the other. Each connection has a reader thread, which posts what it decodes to the server's thread, and, once attached, a writer thread, which sends what is queued for the client and the terminal frames.
+
+On its core's wake the server's thread advances the pane model with `sync_panes`, sends the driver the commands its core queued and every client the session state when it changed, and has every writer look for newer terminal frames.
 
 `end` without `force` refuses while Neovim waits on the user (`waiting`), while a buffer is unsaved (`unsaved`) or while a terminal runs a program (`programs`). A Neovim that is not `Alive` is not asked, and it and one that gives no answer are killed, keeping their swap files, and the session ends; otherwise `WolfCore::shutdown` ends it, as it does for a forced `end`.
 
@@ -188,7 +194,9 @@ Listing the sessions connects to each socket and identifies its server, waiting 
 
 A server sets its socket's modification time as each client attaches, and identifying it attaches nothing, so a directory's most recently used session is the one whose hello names that directory, canonical, and whose socket was modified last. Finding a directory's session, or starting one when it has none, runs under an exclusive lock on a lock file in `sessions/` named for the directory, so two clients opening one folder at once start one server.
 
-`registry::start_server` starts a server with the starter's launch record undone in its environment, as a terminal's shell takes it ([Terminal sessions](terminal-panes.md#terminal-sessions)), so a server an application starts finds its runtime beside its own binary. Under a directory's lock, `registry::open_dir` finds Open Folder's session: the directory's running session a client attached to last, else its saved session saved last, which it starts under its ID, else a new one, and says whether it is new. `registry::ensure` starts a session under its ID when no server answers on its socket, under the lock of the directory it is given.
+`registry::start_server` starts a server with the starter's launch record undone in its environment, as a terminal's shell takes it ([Terminal sessions](terminal-panes.md#terminal-sessions)), so a server an application starts finds its runtime beside its own binary.
+
+Under a directory's lock, `registry::open_dir` finds Open Folder's session: the directory's running session a client attached to last, else its saved session saved last, which it starts under its ID, else a new one, and says whether it is new. `registry::ensure` starts a session under its ID when no server answers on its socket, under the lock of the directory it is given.
 
 ## Saved state
 

@@ -20,7 +20,9 @@ With no portal GTK also leaves its font and xft settings unset, which leaves hos
 
 Every cage also gets a private mode-0700 `XDG_RUNTIME_DIR`, which separates its Wayland socket, WebKit's proxy sockets and its runtime files from every other cage's. It is defence in depth for the hand-off as well: the developer's own runtime directory holds their session `bus`, which GLib falls back to wherever no address is set.
 
-Every smoke holds one of a bounded number of cage slots for its whole body, because load stretches the scenarios' fixed settles; [Running the smokes](../crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) owns the count. Two `cargo test` runs share no socket or file, but each sizes its slots for the whole host, so together they oversubscribe it. Each scenario runs inside `cage` as a single shell command, since `cage` exports its `WAYLAND_DISPLAY` only to its own child process tree. And every smoke's environment comes from one helper, which is the only thing keeping a smoke run out of the developer's real state and configuration directories.
+Every smoke holds one of a bounded number of cage slots for its whole body, because load stretches the scenarios' fixed settles; [Running the smokes](../crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) owns the count.
+
+Two `cargo test` runs share no socket or file, but each sizes its slots for the whole host, so together they oversubscribe it. Each scenario runs inside `cage` as a single shell command, since `cage` exports its `WAYLAND_DISPLAY` only to its own child process tree. And every smoke's environment comes from one helper, which is the only thing keeping a smoke run out of the developer's real state and configuration directories.
 
 ## Launching
 
@@ -28,7 +30,9 @@ Why each cage is isolated is under [The headless smoke test](#the-headless-smoke
 
 There is no fixed launch budget before `wait_ready`, because launch latency grows with load, and no delivery margin after it, because a key lost past readiness is a missing readiness condition that a margin would hide. `every_launch_waits_for_readiness_before_its_first_input` checks the launch side only, and nothing mechanical keeps a margin out after the call.
 
-Whenever the app reaches a session bus, GTK takes the desktop-portal route for a `gtk::FileDialog`, and `cage` implements no `zxdg_exporter_v2` to export a window handle through, so the request goes to whichever portal that bus offers. Each cage's bus activates no portal, and `GDK_DEBUG=no-portals` keeps GTK's in-process chooser, the one the smokes were measured against, without resting on that: should the isolation regress, it is what stops a modal file dialog opening on the developer's own desktop and hanging the smoke. The fallback was measured to present under `cage` and to answer its callback, and the export is per-smoke scenario environment, never production behaviour.
+Whenever the app reaches a session bus, GTK takes the desktop-portal route for a `gtk::FileDialog`, and `cage` implements no `zxdg_exporter_v2` to export a window handle through, so the request goes to whichever portal that bus offers. Each cage's bus activates no portal, and `GDK_DEBUG=no-portals` keeps GTK's in-process chooser, the one the smokes were measured against, without resting on that: should the isolation regress, it is what stops a modal file dialog opening on the developer's own desktop and hanging the smoke.
+
+The fallback was measured to present under `cage` and to answer its callback, and the export is per-smoke scenario environment, never production behaviour.
 
 A command MRU carrying `preview_in_other_pane` would put Preview in Another Pane first for a query that reaches `Preview`, so Enter would bind the preview into another pane rather than the active one. The smokes that type `prv` are safe only because each run gets a fresh `WOLF_STATE_DIR` and none of them activates that command first; `palette::tests::palette_rows_for_the_preview_smoke_rank_the_named_command_first` says why and asserts the inversion.
 
@@ -38,7 +42,9 @@ A session server process outlives the app that started it, holding its state dir
 
 `registry::socket_path` refuses a session socket path over `OPEN_SOCKET_PATH_MAX`, and `smoke_state_dir` sits under a parent no assertion bounds: under the Linux gate's `TMPDIR` a session socket there measured over the limit. `CageRuntime::fresh` asserts the runtime directory's length against `RUNTIME_DIR_MAX_BYTES`, which bounds a socket inside it, so a smoke of session servers keeps its state directory there.
 
-A `new-` command answers once its window has opened ([§3](../specs/wolf-command.md#3-commands)), not once its Neovim takes keys, and a key typed before the new window has the keyboard reaches the window that had it. A single typed attempt could then pass on the wrong Neovim or be lost, and a fixed sleep is the budget the launch rules keep out. `wait_nvim_count` cannot stand in for the readback, since it counts only the app's own Neovim children, and a tab on a session server process has none. So the readback names its Neovim, as `sc_type_until`'s `getcwd()` reads back the `--dir` session's directory, and is retried until it lands.
+A `new-` command answers once its window has opened ([§3](../specs/wolf-command.md#3-commands)), not once its Neovim takes keys, and a key typed before the new window has the keyboard reaches the window that had it. A single typed attempt could then pass on the wrong Neovim or be lost, and a fixed sleep is the budget the launch rules keep out.
+
+`wait_nvim_count` cannot stand in for the readback, since it counts only the app's own Neovim children, and a tab on a session server process has none. So the readback names its Neovim, as `sc_type_until`'s `getcwd()` reads back the `--dir` session's directory, and is retried until it lands.
 
 A one-window app's Quit commits the tree its last window's close would, so a relaunch smoke may end its first run with `quit_app`.
 
@@ -64,7 +70,9 @@ A seeded highlight group that the editor draws in as well as the page, as every 
 
 A doc or message gives a reading off a capture as a bound or an order of magnitude because an exact reading goes stale with every face, theme or chrome change while the claim it supports holds. A face change makes every exact reading a re-measurement, which cost a whole round in [regina-land-source-fonts](retrospectives/regina-land-source-fonts.md). A bound says what the assertion needs, so a render that moves inside it changes no prose. A timing reading goes stale with the host and its load as a pixel reading does with a face, so it is given the same way.
 
-A red-run demonstration is a deliverable, not a formality, because a check can be aimed at the right property and still look somewhere the defect cannot appear. A press-and-release at two different cells enters visual mode by itself, so a drag assertion needs a round trip whose press and release are at the same cell to discriminate drag events at all. A wrapper that refuses to exec is never named `nvim`, so a child-name scan cannot see an uncapped retry loop, and a centered button spans the same midpoint whatever width it requests, so a center-derived click point is blind to a width regression. Only running the revert exposes any of them.
+A red-run demonstration is a deliverable, not a formality, because a check can be aimed at the right property and still look somewhere the defect cannot appear. A press-and-release at two different cells enters visual mode by itself, so a drag assertion needs a round trip whose press and release are at the same cell to discriminate drag events at all.
+
+A wrapper that refuses to exec is never named `nvim`, so a child-name scan cannot see an uncapped retry loop, and a centered button spans the same midpoint whatever width it requests, so a center-derived click point is blind to a width regression. Only running the revert exposes any of them.
 
 An edit aimed at one leg can go red at an earlier one, since a scenario exits at its first failed readback and the Rust side stops at its first failing assertion. So a leg table records nothing a run decides, and exact readings stay out of it for the same reason. Its disabling edits and reds live in the plan and the coder's report, and [`falsifier-text`](../tools/lint/README.md#falsifier_text) keeps them out of the source, because there both go stale on the next change.
 
@@ -82,7 +90,9 @@ One test loads every fixture of the directory, so that no fixture goes untested 
 
 They live in this binary because a cage is spawned only through `cage_command`, as `cage_is_only_spawned_through_the_isolating_helper` enforces, and `CAGE_SLOTS` bounds concurrency only within its process. A web view needs the cage's display, which `cage` exports only to its own child process tree, so each fixture's run starts this binary again inside a cage of its own, on an `#[ignore]`d payload, as wolf-core's re-executed payloads do. The payload returns at once when its page variable is unset, so a run of the ignored tests outside a cage passes it.
 
-No app, Neovim or input runs, so the scenario waits for no readiness: its `exec` line carries arguments, which `is_launch_line` does not take for a launch. The view comes from the app's own `new_preview_view` and the page from `preview_page`, with the app's scheme, settings, script and content security policy, so the tests measure the page a pane loads rather than a copy of it. The payload also pins the dpi through the app's `pin_unset_xft_dpi`, without which a view created on a host not yet allocated reports a 0×0 viewport ([Pinning gtk-xft-dpi](crates/wolf-gnome/src/app.rs.md#pinning-gtk-xft-dpi)).
+No app, Neovim or input runs, so the scenario waits for no readiness: its `exec` line carries arguments, which `is_launch_line` does not take for a launch. The view comes from the app's own `new_preview_view` and the page from `preview_page`, with the app's scheme, settings, script and content security policy, so the tests measure the page a pane loads rather than a copy of it.
+
+The payload also pins the dpi through the app's `pin_unset_xft_dpi`, without which a view created on a host not yet allocated reports a 0×0 viewport ([Pinning gtk-xft-dpi](crates/wolf-gnome/src/app.rs.md#pinning-gtk-xft-dpi)).
 
 ## Pixels and the pointer
 
@@ -90,7 +100,9 @@ A green run establishes band membership, not equality: the band around the deriv
 
 A probe click reports a Neovim cell, so what it establishes is the text grid's corner, while the crash overlay's corner, the pane area's, is measured its own way and carries its own provenance. The per-pane chrome is the gap between them, and a click derived from the wrong one lands a whole statusbar strip and padding low, outside the button it was aimed at. Re-deriving the geometry after the run does not catch that: the re-derivation moves with the same anchor, so both sides stay self-consistent while the click misses.
 
-A modelled press on a divider lands because GTK's grab area reaches several pixels either side of the one-pixel separator Adwaita draws. The `pointer.rs` divider smokes' model starts from `PANE_ORIGIN_X_EXPECTED`, the text grid's corner, and cannot see each handle's width along a chain of dividers, as the comment above `BISECT_SEED_MARGIN_PX` says, so the positions it derives are seeds only. A click that lands on the handle changes no window, so without the reset to the low bound before each probe the outcome reads as whichever pane the previous probe focused, and the search converges on the wrong side.
+A modelled press on a divider lands because GTK's grab area reaches several pixels either side of the one-pixel separator Adwaita draws. The `pointer.rs` divider smokes' model starts from `PANE_ORIGIN_X_EXPECTED`, the text grid's corner, and cannot see each handle's width along a chain of dividers, as the comment above `BISECT_SEED_MARGIN_PX` says, so the positions it derives are seeds only.
+
+A click that lands on the handle changes no window, so without the reset to the low bound before each probe the outcome reads as whichever pane the previous probe focused, and the search converges on the wrong side.
 
 The header bar's toggle group and the search panel's toggles are clicked at targets built from libadwaita's metrics rather than from a probe, which is safe only because a click that misses changes no state, so the capture that should show the change does not and the smoke fails.
 

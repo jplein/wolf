@@ -6,11 +6,15 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 
 ## The preview position-marker contract
 
-`render_body` seeds every body it renders with position markers — `<span class="wolf-src" id="wl-{L}-{C}" data-line="{L}" data-col="{C}"></span>` — one per hard source line at column zero, plus one every `MARKER_COLUMN_STRIDE` characters along a longer line. `L` is a 1-based hard buffer line and `C` a 0-based character column, matching what `wolf_markdown_cursor` reports, so nothing along the path converts between bytes and characters. pulldown-cmark is chosen for `Parser::into_offset_iter`, which pairs each event with its source byte range; the placement rules are built on those ranges, so a plain event iterator is not a substitute.
+`render_body` seeds every body it renders with position markers — `<span class="wolf-src" id="wl-{L}-{C}" data-line="{L}" data-col="{C}"></span>` — one per hard source line at column zero, plus one every `MARKER_COLUMN_STRIDE` characters along a longer line.
+
+`L` is a 1-based hard buffer line and `C` a 0-based character column, matching what `wolf_markdown_cursor` reports, so nothing along the path converts between bytes and characters. pulldown-cmark is chosen for `Parser::into_offset_iter`, which pairs each event with its source byte range; the placement rules are built on those ranges, so a plain event iterator is not a substitute.
 
 Placement has two tiers. A column-zero marker is flushed as a raw span before the opening tag of the block that claims it, which for a list is the outermost container rather than the item. A `col != 0` marker inside a paragraph, heading, blockquote, list or footnote definition is deferred to its true position in the rendered inline flow: it splits the `Event::Text` that contains it when there is one, and otherwise lands before the next `Text` or at the block's end rather than collapsing to the block top.
 
-Three properties are load-bearing on consumers and must survive any rewrite. Every marker the rule predicts exists exactly once, because a marker is deferred rather than dropped. Only the column-zero markers are guaranteed to appear in ascending document order — a block's inline markers follow a later line's column-zero marker — so a consumer sweeping the document must filter on `data-col="0"`. And Swift's `PreviewScrollSeam.markerColumnStride` reads `MARKER_COLUMN_STRIDE` through the bridge's `wolf_ffi_marker_column_stride`, so a front-end rounds a cursor column to a marker core emits with no copy of the constant.
+Three properties are load-bearing on consumers and must survive any rewrite. Every marker the rule predicts exists exactly once, because a marker is deferred rather than dropped.
+
+Only the column-zero markers are guaranteed to appear in ascending document order — a block's inline markers follow a later line's column-zero marker — so a consumer sweeping the document must filter on `data-col="0"`. And Swift's `PreviewScrollSeam.markerColumnStride` reads `MARKER_COLUMN_STRIDE` through the bridge's `wolf_ffi_marker_column_stride`, so a front-end rounds a cursor column to a marker core emits with no copy of the constant.
 
 A `Text` is split only when `source[range]` matches the payload byte for byte: a length check passes a same-length entity such as `&nvap;` and then corrupts it, and a failed match defers the marker instead of dropping it. The split point snaps to the nearest word boundary within `MARKER_SNAP_MAX_BYTES`, because an inline-box edge breaks glyph shaping across it and a mid-word cut loses a ligature or kern pair; with no boundary in the window it splits at the exact offset. The id and `data-*` attributes always name the exact `(L, C)`.
 
@@ -46,7 +50,9 @@ A render keeps only its own blocks' answers, which bounds the cache to one docum
 
 ## The pushed body
 
-Core renders a previewed source's body itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Output: preview](../../specs/architecture.md#output-preview-core--front-end)). The head, which inlines about 2.2 MB of fonts, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load asks for `preview_page`, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
+Core renders a previewed source's body itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Output: preview](../../specs/architecture.md#output-preview-core--front-end)).
+
+The head, which inlines about 2.2 MB of fonts, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load asks for `preview_page`, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
 
 A body's `version` rises with every publish, for any source, and a front-end keys its reload on `(source bufnr, version)`, never the tick: a colour change renders again at the same `changedtick`. The body also records the highlight cache's epoch, read just before its render, so an invalidation that lands while the render runs leaves the source due.
 

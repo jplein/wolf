@@ -3,7 +3,8 @@
 # See tools/lint/README.md#what-markdown-checks
 set -euo pipefail
 
-MAX_LINE="${WOLF_MD_MAX_LINE:-800}"
+# MAX_LINE is CLAUDE.md's paragraph limit, since prettier keeps a paragraph on one line.
+MAX_LINE="${WOLF_MD_MAX_LINE:-600}"
 MAX_BYTES="${WOLF_MD_MAX_BYTES:-50000}"
 MAX_README_BYTES="${WOLF_MD_MAX_README_BYTES:-15000}"
 

@@ -19,11 +19,17 @@ Its parts hold the rest:
 
 ## Threading and the wake
 
-Each tab's core fires its own wake closure when a frame is ready: a `WolfCore` from its own tokio runtime, and a session server's client from the thread that reads its connection. The wake runs on whichever thread made the change, a tokio worker for an editor flush, a terminal session's reader thread for its frames, and the main thread for a liveness change inside a blocking call, so it neither touches GTK nor runs the drain inline: it only `try_send`s onto that tab's `bounded(1)` `async-channel`, and a `glib::spawn_future_local` task per tab drains it on the main thread, so a wake carries no token: the channel it arrives on names the tab. The channel exists before the core starts, so the startup flush's wake is queued rather than lost, and closing the tab closes it, which ends the drain.
+Each tab's core fires its own wake closure when a frame is ready: a `WolfCore` from its own tokio runtime, and a session server's client from the thread that reads its connection.
+
+The wake runs on whichever thread made the change, a tokio worker for an editor flush, a terminal session's reader thread for its frames, and the main thread for a liveness change inside a blocking call, so it neither touches GTK nor runs the drain inline: it only `try_send`s onto that tab's `bounded(1)` `async-channel`, and a `glib::spawn_future_local` task per tab drains it on the main thread, so a wake carries no token: the channel it arrives on names the tab.
+
+The channel exists before the core starts, so the startup flush's wake is queued rather than lost, and closing the tab closes it, which ends the drain.
 
 The single slot is deliberate. It coalesces a burst of flushes into one queued redraw, and a dropped send on a full channel is correct because a redraw is already pending. Sends ignore errors, so a late wake arriving after the channel closes is harmless.
 
-A terminal session's publish fires the same wake. It advances no `Snapshot.generation`, so the tab's [`wake_pass`](../crates/wolf-gnome/src/wake_pass.rs) skips the editor pass and redraws only the terminal panes whose frame or status moved, and the terminal pane repaints only the rows its frame damaged ([Terminal panes](wolf-gnome/terminal-panes.md)). That pass also re-reads each terminal pane's status, because a rename moves no generation and only the full pass reads it otherwise. A `TabHandle::wake` or a layout change `sync_panes` reports forces the full pass, since neither moves the generation.
+A terminal session's publish fires the same wake. It advances no `Snapshot.generation`, so the tab's [`wake_pass`](../crates/wolf-gnome/src/wake_pass.rs) skips the editor pass and redraws only the terminal panes whose frame or status moved, and the terminal pane repaints only the rows its frame damaged ([Terminal panes](wolf-gnome/terminal-panes.md)). That pass also re-reads each terminal pane's status, because a rename moves no generation and only the full pass reads it otherwise.
+
+A `TabHandle::wake` or a layout change `sync_panes` reports forces the full pass, since neither moves the generation.
 
 Coalescing is safe even for a signal that fires exactly once, such as a death. `async-channel` reports the channel full only while an item is queued, and the receiver frees the slot before its future resolves, so a dropped send always implies a later full handler run — and liveness is a level-triggered atomic read rather than a message, so that later run observes the death.
 
@@ -31,7 +37,9 @@ The drain order is fixed and every position is load-bearing. The tab's liveness 
 
 The shell runs last and ungated: for the selected tab it settles the sidebar's root and refreshes the window title, the header bar's and tab bar's colour and the navigation buttons, then it commits its window's application-state subtree, and only then drains the selected tab's commands, because a drained close tears every core down and a command queued in the instant before a crash must not be stranded behind an opaque overlay.
 
-Every tab refreshes on its own wakes that move its generation or force the full pass, background tabs included, because each tab's Neovim holds one tabpage and its snapshot describes that tab alone. On its other wakes a background tab runs nothing, and its sessions are hidden, so they publish nothing but an exit. A background tab's panes are unallocated, so its wake sends no grid resize and moves no drawer divider. Commands drain from the selected tab alone, so a drained command acts on the tab whose Neovim queued it, unless a New Tab earlier in its batch selected another; a drained `close_tab` therefore closes its own tab by handle. A background tab's queue waits for its selection, and the switch wakes it.
+Every tab refreshes on its own wakes that move its generation or force the full pass, background tabs included, because each tab's Neovim holds one tabpage and its snapshot describes that tab alone. On its other wakes a background tab runs nothing, and its sessions are hidden, so they publish nothing but an exit.
+
+A background tab's panes are unallocated, so its wake sends no grid resize and moves no drawer divider. Commands drain from the selected tab alone, so a drained command acts on the tab whose Neovim queued it, unless a New Tab earlier in its batch selected another; a drained `close_tab` therefore closes its own tab by handle. A background tab's queue waits for its selection, and the switch wakes it.
 
 Each tab's refresh titles it from its own Neovim's cwd, so a background `:cd` retitles that tab alone. The refresh runs before the shell's settle, so the settle retitles a tab it takes out of the empty state, which would otherwise lag its window's title until its next wake.
 
@@ -41,7 +49,9 @@ The window-level widgets, the header bar, the overlays and the sidebar, hold no 
 
 Nothing polls but a reconnecting tab. No timer is periodic and no timer drives a read but its retry: neither a redraw, a liveness read, nor a state snapshot is scheduled by the clock. A periodic liveness poll in particular is rejected — it would let a lossy wake transport still raise the crash overlay eventually, buying insurance by destroying the evidence the crash smoke exists to gather.
 
-The frame-time instrument holds to the same property with its flag set, which is what shapes its cadence ([Frame-time instrumentation](wolf-gnome/frame-time-instrumentation.md)), and so does the [readiness probe](#the-readiness-file), which is checked on events the window already receives. The geometry log is the exception: with `WOLF_GEOMETRY_LOG` set, its tick keeps each window's frame clock running every frame, which is why it is a diagnostic that is off by default, and why a `WOLF_FRAME_STATS` measurement taken with it on is not of the shipped app ([`window.rs`](../crates/wolf-gnome/src/window.rs)).
+The frame-time instrument holds to the same property with its flag set, which is what shapes its cadence ([Frame-time instrumentation](wolf-gnome/frame-time-instrumentation.md)), and so does the [readiness probe](#the-readiness-file), which is checked on events the window already receives.
+
+The geometry log is the exception: with `WOLF_GEOMETRY_LOG` set, its tick keeps each window's frame clock running every frame, which is why it is a diagnostic that is off by default, and why a `WOLF_FRAME_STATS` measurement taken with it on is not of the shipped app ([`window.rs`](../crates/wolf-gnome/src/window.rs)).
 
 The one-shot timers are not polls. Each is armed by an arriving event, fires once, and disarms: the deferred restart, which exists because the overlay must be presented before a synchronous respawn blocks the main loop; the sidebar's trailing refreshes, the file tree's and the search panel's, each collapsing a burst of batches into one rebuild; and the crash banner's auto-dismiss, `CrashOverlay::flash_banner`, armed by a successful restart of the selected tab. None re-arms itself, so no timer exists while the application is idle.
 
@@ -51,7 +61,9 @@ The search panel's trailing refresh is also what lets the main loop paint and de
 
 The sidebar's reveal scroll is a frame-clock tick rather than a timer: a reveal arms it, it removes itself on the second frame after the latest reveal, and it never keeps running while the tree is unmapped ([The sidebar reveal](crates-wolf-gnome-src-sidebar-decisions.md#the-sidebar-reveal)).
 
-The asynchronous callbacks are not timers either. `gdk::Clipboard::read_text_async` resolves on the main thread some turns after the paste chord, and its closure holds a `Weak` to the shell and reads the core through the same `Option`, so a read landing after the close handler has taken the core out performs nothing rather than panicking. A call that waits on another process, the session picker's listing or a broker's answer over `ssh`, runs on a thread of its own and hands its answer to a main-loop task through a `bounded(1)` channel, and that task holds only `Weak`s, so an answer arriving after what it acts on has gone does nothing.
+The asynchronous callbacks are not timers either. `gdk::Clipboard::read_text_async` resolves on the main thread some turns after the paste chord, and its closure holds a `Weak` to the shell and reads the core through the same `Option`, so a read landing after the close handler has taken the core out performs nothing rather than panicking.
+
+A call that waits on another process, the session picker's listing or a broker's answer over `ssh`, runs on a thread of its own and hands its answer to a main-loop task through a `bounded(1)` channel, and that task holds only `Weak`s, so an answer arriving after what it acts on has gone does nothing.
 
 A `StyleManager` `dark` notification is neither a timer nor a poll either. It is a GObject property notification, armed once per tab as its core starts and in `auto` mode alone, fired only when libadwaita's own property changes. A closed tab's handler stays connected and does nothing, because its `Weak` to the core fails to upgrade. So nothing re-arms while the application is idle and the property above is intact.
 
@@ -76,7 +88,9 @@ A render node per row would need a custom widget with a `snapshot` vfunc in plac
 
 ## The coordinator and its windows
 
-Each process-scoped thing is there because a second copy would be wrong rather than wasteful: the one `AppStateStore`, the window stacking order, the config read, the `CellMetrics`, the `app.` actions, the launch plans, the readiness probe, the open channel's listener, the held `close-tab` commands, and the tab ids with the tabs moving between windows. [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md) gives each reason, why restore is positional, why it maps the windows backmost first, each after the one behind it, how a request from outside Wolf is routed, and how a window command is carried out.
+Each process-scoped thing is there because a second copy would be wrong rather than wasteful: the one `AppStateStore`, the window stacking order, the config read, the `CellMetrics`, the `app.` actions, the launch plans, the readiness probe, the open channel's listener, the held `close-tab` commands, and the tab ids with the tabs moving between windows.
+
+[The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md) gives each reason, why restore is positional, why it maps the windows backmost first, each after the one behind it, how a request from outside Wolf is routed, and how a window command is carried out.
 
 ## Moving a tab between windows
 
@@ -106,13 +120,17 @@ The shared `wolf-config.yaml` is read once per process, at activate, next to the
 
 The cell height and baseline are a Rust port of `WolfKeyMap/CellMetricsMath.swift`, kept as pure `f64` arithmetic in a file named for its counterpart. Why the rule sits outside `CellMetrics::for_font`, its unit-agnosticism, and its guards are in [`cell_metrics_math.rs`](../crates/wolf-gnome/src/cell_metrics_math.rs)'s module doc. This crate has no HiDPI handling, so the two platforms' units coincide anyway. The advance width stays unrounded where macOS takes `ceil(advance)`, because rounding it would move every pointer smoke's pixel targets.
 
-**A grid glyph comes from the configured face, then from Symbols Nerd Font Mono, then from fontconfig's substitutes.** `render::family_list` names the [symbols face](../bazel/nerd-fonts-symbols/README.md) after the configured family, and both painters take that list, so the icons prompts and plugins print render under any family. The configured face comes first so a family carrying its own icons keeps them: a patched Nerd Font, or JetBrains Mono's Powerline glyphs. The symbols face comes ahead of fontconfig's own sort, which on the pinned stack serves U+F401 from DejaVu Sans; [`symbols_fallback.rs`](../crates/wolf-gnome/tests/symbols_fallback.rs) checks that as a premise.
+**A grid glyph comes from the configured face, then from Symbols Nerd Font Mono, then from fontconfig's substitutes.** `render::family_list` names the [symbols face](../bazel/nerd-fonts-symbols/README.md) after the configured family, and both painters take that list, so the icons prompts and plugins print render under any family.
+
+The configured face comes first so a family carrying its own icons keeps them: a patched Nerd Font, or JetBrains Mono's Powerline glyphs. The symbols face comes ahead of fontconfig's own sort, which on the pinned stack serves U+F401 from DejaVu Sans; [`symbols_fallback.rs`](../crates/wolf-gnome/tests/symbols_fallback.rs) checks that as a premise.
 
 fontconfig comes last, so other scripts still fall back, and a configured family it cannot resolve stays first in the list and is substituted per lookup. macOS needs a substitute of its own because CoreText returns a different family rather than substituting; Pango always yields usable metrics, so a hand-rolled substitute could only override a better answer. A host without the symbols face matches nothing for that member and renders as the configured family alone would. The macOS counterpart is [Nerd Font icons](crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons).
 
 **The cell is measured from the configured family alone**, and only the paint description names the list. Pango measures from the fontset's first font, which for an unresolvable family is the symbols face, and the cell must not move with it: the pointer smokes place their targets in cells.
 
-**The pane statusbar strip takes its family from the desktop and its sizes from the editor.** The grid keeps the configured editor family, while the strip asks `GtkSettings` for `gtk-font-name` and paints wolf's own two sizes in that family — macOS parity rather than a Linux choice, since `PaneContainerView+Painting.swift` draws the same strip with `.boldSystemFont(ofSize:)` and `.systemFont(ofSize:)` at `statusbarPrimaryFontSize` and `statusbarSecondaryFontSize`. The desktop font's point size is parsed and discarded deliberately: `statusbar_layout` reserves the band's height from the two sizes alone, so adopting it would move the strip height, and with it the grid rect's origin, the pane content floor and every measured constant the compositor smokes carry.
+**The pane statusbar strip takes its family from the desktop and its sizes from the editor.** The grid keeps the configured editor family, while the strip asks `GtkSettings` for `gtk-font-name` and paints wolf's own two sizes in that family — macOS parity rather than a Linux choice, since `PaneContainerView+Painting.swift` draws the same strip with `.boldSystemFont(ofSize:)` and `.systemFont(ofSize:)` at `statusbarPrimaryFontSize` and `statusbarSecondaryFontSize`.
+
+The desktop font's point size is parsed and discarded deliberately: `statusbar_layout` reserves the band's height from the two sizes alone, so adopting it would move the strip height, and with it the grid rect's origin, the pane content floor and every measured constant the compositor smokes carry.
 
 ## Cells drawn from code
 
@@ -126,7 +144,9 @@ The shapes are not cached: the call runs in process and costs less than the Pang
 
 ## Application state
 
-Each tab's core captures and posts its own tab, and every window names its tabs in page order on every render wake. Every tab restores at its own directory with its own sidebar preference and empty state. Its extras restore too: its focus, its sidebar page, query and toggles, its drawer and share, and each pane's cursor, top line or preview scroll, captured only when focus leaves a pane, a tab is switched away from, a window closes, and at quit. The window stacking order is kept from focus events and Wolf's own Minimize, and neither window position nor the content-width toggle is persisted. The active window is reported for the `wolf` command, unsaved, and a reorder wakes a tab to submit the order. [Application state](wolf-gnome/application-state.md) gives the reasons.
+Each tab's core captures and posts its own tab, and every window names its tabs in page order on every render wake. Every tab restores at its own directory with its own sidebar preference and empty state. Its extras restore too: its focus, its sidebar page, query and toggles, its drawer and share, and each pane's cursor, top line or preview scroll, captured only when focus leaves a pane, a tab is switched away from, a window closes, and at quit.
+
+The window stacking order is kept from focus events and Wolf's own Minimize, and neither window position nor the content-width toggle is persisted. The active window is reported for the `wolf` command, unsaved, and a reorder wakes a tab to submit the order. [Application state](wolf-gnome/application-state.md) gives the reasons.
 
 The stacking order ranks windows, not tabs as the macOS order does, because a GNOME window keeps its identity as tabs are dragged in or out, where a macOS tab group can change identity on a tear-off or a merge. So a torn-off tab's new window ranks only once it gains focus, and a window its last tab leaves drops out of the order.
 
@@ -142,9 +162,13 @@ A dead Neovim is restarted automatically, within core's [restart limit](wolf-cor
 
 `WOLF_READY_FILE=<path>` is a test-only hook, off by default: once a launch's windows accept keystrokes, the process writes its pid there, and the smoke harness types nothing until the file names the pid it launched. No fixed sleep is a sound budget for that moment, because launch-to-input is a few hundred milliseconds on an idle host — longer with a cold shader cache — and unbounded under load. The predicate is [`ready_seam.rs`](../crates/wolf-gnome/src/ready_seam.rs)'s; the coordinator gathers the readings and writes the file.
 
-**A keyboard on the seat is the delivery precondition.** A headless `cage` seat has no keyboard until a virtual keyboard has existed, and, measured under `cage` 0.3.1 and GTK 4.22, `cage` activates a toplevel at its map only when the seat already has one: a window mapped first is never activated by a later key-free keyboard and receives no key. So the smoke prelude primes the seat with a key-free `wtype ""` before the scenario's first command, and the app waits until that virtual keyboard appears in its seat's device list, so no key is sent before the client can receive one. The window must also have a focus widget for the window-level key controller to receive from.
+**A keyboard on the seat is the delivery precondition.** A headless `cage` seat has no keyboard until a virtual keyboard has existed, and, measured under `cage` 0.3.1 and GTK 4.22, `cage` activates a toplevel at its map only when the seat already has one: a window mapped first is never activated by a later key-free keyboard and receives no key. So the smoke prelude primes the seat with a key-free `wtype ""` before the scenario's first command, and the app waits until that virtual keyboard appears in its seat's device list, so no key is sent before the client can receive one.
 
-**`Seat::keyboard()` is a rejected reading, and `is_active` is not read.** Measured under `cage` 0.3.1 and GTK 4.22, a window is active exactly when keys reach it: about 3 ms after a map that follows the prime; never, when it maps before a later key-free keyboard; and from the moment a typing keyboard appears, when it maps before one, whose first key is lost. `Seat::keyboard()` answers GDK's logical "Core Keyboard", which exists on a seat with no keyboard at all, so testing it is vacuous. `seat.devices(KEYBOARD)` lists only non-logical devices, so it turns non-empty when the virtual keyboard appears and stays so after the `wtype` that created it exits.
+The window must also have a focus widget for the window-level key controller to receive from.
+
+**`Seat::keyboard()` is a rejected reading, and `is_active` is not read.** Measured under `cage` 0.3.1 and GTK 4.22, a window is active exactly when keys reach it: about 3 ms after a map that follows the prime; never, when it maps before a later key-free keyboard; and from the moment a typing keyboard appears, when it maps before one, whose first key is lost.
+
+`Seat::keyboard()` answers GDK's logical "Core Keyboard", which exists on a seat with no keyboard at all, so testing it is vacuous. `seat.devices(KEYBOARD)` lists only non-logical devices, so it turns non-empty when the virtual keyboard appears and stays so after the `wtype` that created it exits.
 
 **The input window is the last mapped.** All windows share one Wayland connection, so the ordinal of each window's first frame-clock `after-paint` is its map order. Only that window must also have every shown pane's requested grid applied by Neovim, which is what makes pointer targets and `winwidth` readbacks mean what they say. An older, covered window may never be redrawn — inferred from wlroots' occlusion handling, not measured — so requiring it to be sized could hang.
 

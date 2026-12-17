@@ -63,10 +63,12 @@ check section "## In a regina worker" architect reviewer
 check section "## In a regina worker" coder test-writer technical-writer retrospective
 check paragraph "Before you read a plan," ${all}
 check paragraph "Quote a separator," ${all}
+check paragraph "A colon after a bare name starts a history modifier" ${all}
 check paragraph "Regina's own documentation," ${all}
 check paragraph "That walk relies on" ${all}
 check section "## The notes pass" coder test-writer technical-writer
 check paragraph "When the current plan carries a diff for you," coder test-writer technical-writer
+check paragraph "Apply it once, in your first turn on the plan," coder test-writer technical-writer
 check paragraph "The ban on counts," ${writer_pair}
 check paragraph "- A test that would pass with its feature removed." ${reviewer_pair}
 check paragraph "- Mocks where a real Neovim would work." ${reviewer_pair}

@@ -34,7 +34,9 @@ Largest offenders:
 
 **1. Two READMEs document the same files.** `crates/wolf-macos/README.md` (188K) and `crates/wolf-macos/Sources/README.md` (178K) both carry per-file entries for `PickerView.swift`, `BufferPickerView.swift`, `PaneContainerView.swift`, and the rest — near-identical prose that has _drifted_: only 298 of roughly 1,450 sentences match exactly. Per this repo's own rule that a doc/implementation divergence is a bug, a drifted duplicate pair means at least one of the two is currently a bug, and an agent reading one has no way to know the other disagrees.
 
-**2. Changelog voice.** There are 33 instances of "no longer / now supported / the old / renamed from / this increment" in `crates/wolf-macos/README.md` alone (31 in `wolf-core/src/README.md`, 28 in `Sources/README.md`). The section `## Known limitations (this increment)` ends in a single **34,000-character** paragraph beginning "**Multiple windows now supported**…". These sentences describe deltas from a past state rather than the present system. This is the primary growth engine: an agent appends "X now does Y, the old Z is gone" instead of editing the description of X. Git already holds that history.
+**2. Changelog voice.** There are 33 instances of "no longer / now supported / the old / renamed from / this increment" in `crates/wolf-macos/README.md` alone (31 in `wolf-core/src/README.md`, 28 in `Sources/README.md`).
+
+The section `## Known limitations (this increment)` ends in a single **34,000-character** paragraph beginning "**Multiple windows now supported**…". These sentences describe deltas from a past state rather than the present system. This is the primary growth engine: an agent appends "X now does Y, the old Z is gone" instead of editing the description of X. Git already holds that history.
 
 **3. Implementation transcription.** The `PickerView.swift` entry documents private method call ordering, private helpers, and layout-constant derivation — content that re-reading the file would supply anyway, and that goes stale on every refactor.
 

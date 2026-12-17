@@ -133,7 +133,9 @@ The wire is length-prefixed msgpack, so a Neovim notification passes through as 
 3. **Ordering.** Core's ordering rules span Neovim and the terminals: a terminal bind queued behind earlier opens, the `wolf_barrier` request, and the pump holding typing behind a stalled call ([threading and locking](wolf-core/threading.md#threading-and-locking)). They hold because one process orders both sides. A client talking to Neovim and to a server separately would put a network between the two halves.
 4. **One supervisor.** Liveness, crash detection and restart stay where they are, and a restart serves every client.
 
-The cost is one local socket hop in each direction and a second fold of each redraw batch. Spike 1, the `local_hop` example, measured it at commit `fadb191c11952ffcadeb513ae1cf76a08eafd55c` plus session-c task 1, optimized, as the difference of the median keystroke-to-flush times in process and through a server: 282 µs on macOS (11,861 and 12,142 µs) and 576 µs on Linux (11,224 and 11,801 µs), under a millisecond on both. The gates' `local-hop` step holds it under `HOP_LIMIT` ([why](gates.sh.md#local-hop)). A remote session pays nothing extra, because the same single stream crosses ssh either way.
+The cost is one local socket hop in each direction and a second fold of each redraw batch. Spike 1, the `local_hop` example, measured it at commit `fadb191c11952ffcadeb513ae1cf76a08eafd55c` plus session-c task 1, optimized, as the difference of the median keystroke-to-flush times in process and through a server: 282 µs on macOS (11,861 and 12,142 µs) and 576 µs on Linux (11,224 and 11,801 µs), under a millisecond on both.
+
+The gates' `local-hop` step holds it under `HOP_LIMIT` ([why](gates.sh.md#local-hop)). A remote session pays nothing extra, because the same single stream crosses ssh either way.
 
 If the measurement fails, the fallback is for clients to attach to Neovim's own socket for redraw and input while the server keeps the rest. That gives up reasons 1 to 3, each of which then needs its own mechanism.
 
@@ -159,7 +161,9 @@ Ranking runs on the client so that typing in a picker costs no round trip.
 
 ### Finding the runtime
 
-A server started by `ssh` has no application to hand it paths. Today the front-ends supply them: `wolf-gnome`'s wrapper sets `WOLF_NVIM_BIN` and its siblings, `TabCore.swift` sets them from the bundle, and `bin/wolf` is deliberately unwrapped. The `wolf` binary must resolve the runtime itself: an exported variable first, then a default relative to its own resolved path. That revises core's rules that Neovim is found only through `WOLF_NVIM_BIN` ([why](crates-wolf-core-src-decisions.md#how-core-embeds-neovim)) and that core assumes no install layout ([why](wolf-core/terminal-sessions.md#terminal-sessions)), and the revision belongs to the binary and not to the library.
+A server started by `ssh` has no application to hand it paths. Today the front-ends supply them: `wolf-gnome`'s wrapper sets `WOLF_NVIM_BIN` and its siblings, `TabCore.swift` sets them from the bundle, and `bin/wolf` is deliberately unwrapped.
+
+The `wolf` binary must resolve the runtime itself: an exported variable first, then a default relative to its own resolved path. That revises core's rules that Neovim is found only through `WOLF_NVIM_BIN` ([why](crates-wolf-core-src-decisions.md#how-core-embeds-neovim)) and that core assumes no install layout ([why](wolf-core/terminal-sessions.md#terminal-sessions)), and the revision belongs to the binary and not to the library.
 
 A session must survive an upgrade, and on macOS an upgrade replaces the bundle a running server loads Neovim's runtime files from. Servers should therefore run from a per-version copy outside the bundle, made on first use with a copy-on-write clone and removed once no server uses it. Nix store paths are immutable and in-use paths are garbage-collection roots, so Linux should need nothing. Spike 4 confirms both.
 
@@ -218,7 +222,9 @@ State splits by who owns it. The server writes its session's saved tab to a `ses
 
 Keeping the tab on the server is what makes two clients agree, and what lets a cold start restore the layout the last client left. Keeping it per session, and not only per directory, is what lets two tabs on one directory come back differently after a restart, as they do today.
 
-A session id is durable. A terminal carries it as `WOLF_SESSION_ID`, which replaces the `WOLF_TAB_ID` of [cli-and-file-open.md](../specs/cli-and-file-open.md#3-tab-ids) §3: a shell outlives the tab that started it, and its session can have several tabs or none. Several servers write one database, which `db.rs` allows through its busy timeout and immediate transactions. Its heal of a corrupt file holds across processes: it deletes the file only while the path names the file that failed, and every connection checks the path before each use and reopens a replaced file ([the heal guard](wolf-core/layout-and-state.md#the-heal-guard)).
+A session id is durable. A terminal carries it as `WOLF_SESSION_ID`, which replaces the `WOLF_TAB_ID` of [cli-and-file-open.md](../specs/cli-and-file-open.md#3-tab-ids) §3: a shell outlives the tab that started it, and its session can have several tabs or none.
+
+Several servers write one database, which `db.rs` allows through its busy timeout and immediate transactions. Its heal of a corrupt file holds across processes: it deletes the file only while the path names the file that failed, and every connection checks the path before each use and reopens a replaced file ([the heal guard](wolf-core/layout-and-state.md#the-heal-guard)).
 
 A session's row outlives its server and is deleted when the session ends. A session that lost its server, as in a restart, is therefore a saved session: it is listed, it keeps its id, and Open Folder cold-starts the directory's most recent one.
 

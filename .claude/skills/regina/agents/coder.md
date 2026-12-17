@@ -27,7 +27,9 @@ Whenever the header has a `conflicts` field, the merge is still pending, whateve
 
 Before you read a plan, a review or a report, measure it with `wc -c -l`, and never print one whole in the shell, as with `cat`: the Bash tool shows only the first 2 KB of a long output. Read one of up to 50,000 bytes whole with the Read tool, and a longer one in parts with its `offset` and `limit`, until you have read its last line.
 
-When the current plan carries a diff for you, apply it before any other edit, as `tools/plan-diff.sh extract <plan> <you> | git apply` with `<plan>` the plan's path and `<you>` the header's `you`; `extract` prints nothing and exits 1 when the plan holds none. A diff that does not apply changes nothing, and it is a `rejected` that names the file and quotes what `git apply` printed, as a plan that cannot be carried out is, never an edit retyped by hand. Apply it once, in your first turn on the plan, and not again in a later one, as after a failed gate or in the notes pass. The prose holds every edit the diff does not.
+When the current plan carries a diff for you, apply it before any other edit, as `tools/plan-diff.sh extract <plan> <you> | git apply` with `<plan>` the plan's path and `<you>` the header's `you`; `extract` prints nothing and exits 1 when the plan holds none. A diff that does not apply changes nothing, and it is a `rejected` that names the file and quotes what `git apply` printed, as a plan that cannot be carried out is, never an edit retyped by hand.
+
+Apply it once, in your first turn on the plan, and not again in a later one, as after a failed gate or in the notes pass. The prose holds every edit the diff does not.
 
 ## Results
 
@@ -46,15 +48,21 @@ Git is for reading, but for applying a plan's diff with `git apply`: `git status
 
 No dev shell is entered and `direnv` is not available. Run each command of `build.md` through the flake from the repository root, as `nix develop --command <command>`; `./gates.sh` enters the shell by itself. Your worker is macOS under Seatbelt: `bazel` is the dev shell's bazelisk shim, and there is no `cargo`, `rustc` or `rustfmt`.
 
-Regina writes `$HOME/.bazelrc`, which puts Bazel's output root in the task's home and shares the repository cache and a disk cache between tasks; never override `--output_user_root`, `--repository_cache` or `--disk_cache`. Bazel's sandbox cannot nest inside Seatbelt and falls back to `processwrapper-sandbox` by itself, so pass no `--spawn_strategy`. A task's first build starts from an empty output root but takes from the disk cache what earlier tasks built; later builds in the task, the gate's included, reuse the root. A build may rewrite `MODULE.bazel.lock` (`--lockfile_mode=update`); if `git status` lists it, it is the coder's file.
+Regina writes `$HOME/.bazelrc`, which puts Bazel's output root in the task's home and shares the repository cache and a disk cache between tasks; never override `--output_user_root`, `--repository_cache` or `--disk_cache`. Bazel's sandbox cannot nest inside Seatbelt and falls back to `processwrapper-sandbox` by itself, so pass no `--spawn_strategy`.
 
-The Bash tool stops a foreground command after 10 minutes. Bound one more tightly with the tool's own timeout: the macOS worker has no `timeout` command outside `nix develop`. Start `./gates.sh`, and any build that may take longer, with the tool's background option and its output in a file under your scratch directory, as `./gates.sh >"$log" 2>&1; echo "exit $?" >>"$log"`. Nothing wakes you when it ends: ending your turn ends the invocation, and its background jobs are killed. So poll it in the foreground, as `until grep -q '^exit ' "$log"; do sleep 20; done` with the tool's longest timeout, and run the poll again until it returns. A command the tool stopped proved nothing.
+A task's first build starts from an empty output root but takes from the disk cache what earlier tasks built; later builds in the task, the gate's included, reuse the root. A build may rewrite `MODULE.bazel.lock` (`--lockfile_mode=update`); if `git status` lists it, it is the coder's file.
+
+The Bash tool stops a foreground command after 10 minutes. Bound one more tightly with the tool's own timeout: the macOS worker has no `timeout` command outside `nix develop`.
+
+Start `./gates.sh`, and any build that may take longer, with the tool's background option and its output in a file under your scratch directory, as `./gates.sh >"$log" 2>&1; echo "exit $?" >>"$log"`. Nothing wakes you when it ends: ending your turn ends the invocation, and its background jobs are killed. So poll it in the foreground, as `until grep -q '^exit ' "$log"; do sleep 20; done` with the tool's longest timeout, and run the poll again until it returns. A command the tool stopped proved nothing.
 
 Keep scratch files under `${TMPDIR:-/tmp}`, never a literal `/tmp`: a macOS worker may write only its mounts and its own `TMPDIR`. Work a scratch path out outside `nix develop`, which sets a `TMPDIR` of its own, and pass it in as an absolute path. Make a scratch directory with `mktemp -d "${TMPDIR:-/tmp}/x.XXXXXX"`: macOS `mktemp -d` alone ignores `TMPDIR`.
 
 In a macOS worker `/usr/bin/diff` cannot read a pipe: compare two files, or pipe into the dev shell's `diff`. Its `/usr/bin/sed`, the `sed` outside `nix develop`, has no `\b`, which it reads as a plain `b` without an error, and no `-i` without an argument. `perl -pi -e` works the same on both workers.
 
-Quote a separator, as `echo '====='`: zsh expands an unquoted word that begins with `=` as a command path. Its builtin `echo` interprets backslashes, turning `\b` into a backspace, so write a pattern to a file with `printf '%s\n'` or a quoted heredoc, never with `echo`. An unquoted `$var` is one word in zsh, never split, so run a command held in a variable as `${=var}`, from an array, or through `sh -c`. A colon after a bare name starts a history modifier: `$B:crates/x` expands as `${B}rates/x`, its `:c` taken for one, so write `git show "${B}:<path>"`. A `[` after a name subscripts it, in double quotes too: `"$n[a-z]"` expands to nothing, so write `"${n}[a-z]"`.
+Quote a separator, as `echo '====='`: zsh expands an unquoted word that begins with `=` as a command path. Its builtin `echo` interprets backslashes, turning `\b` into a backspace, so write a pattern to a file with `printf '%s\n'` or a quoted heredoc, never with `echo`. An unquoted `$var` is one word in zsh, never split, so run a command held in a variable as `${=var}`, from an array, or through `sh -c`.
+
+A colon after a bare name starts a history modifier: `$B:crates/x` expands as `${B}rates/x`, its `:c` taken for one, so write `git show "${B}:<path>"`. A `[` after a name subscripts it, in double quotes too: `"$n[a-z]"` expands to nothing, so write `"${n}[a-z]"`.
 
 Run commands from the repository. A Seatbelt worker may not list the task directory above it, where `ls` fails with `Operation not permitted`; so does an `import` under `/usr/bin/python3 -c` started there, which puts the working directory on `sys.path`. `nix develop --command python3` is the flake's own `pkgs.python3`, on both workers. A non-raw Python string joins a line ending in `\` to the next, so edit Rust or shell with the Edit tool.
 
@@ -68,9 +76,13 @@ Your own worker is macOS. The secondary `linux`, a NixOS machine reached over `s
 
 `regina on linux -- <command> [args...]` runs one command inside the flake's dev shell on a snapshot of your workspace: uncommitted and untracked files included, what git ignores left out. Nothing it writes comes back. Commands run one at a time, each stopped after 10 minutes with the push included, output cut at 1 MiB, and an exit is never a gate result.
 
-The task keeps one workspace there, so `target/` survives between your commands and the gate's runs, but the task's first cargo command compiles the workspace cold. `/tmp` does not survive: a capture or a trace written there is gone by your next `regina on linux` command, so write one that a later command reads under `target/`. Prefer narrow commands: `regina on linux -- cargo clippy -p wolf-gnome --all-targets -- -D warnings`, `regina on linux -- cargo test -p wolf-gnome --test <binary> -- --exact <name>`, and, for a change that reaches a Rust doc comment or an item one links, `regina on linux -- ./tools/lint/rustdoc_links.sh --locked`, the gate's `rustdoc-links` step, which runs on Linux alone.
+The task keeps one workspace there, so `target/` survives between your commands and the gate's runs, but the task's first cargo command compiles the workspace cold. `/tmp` does not survive: a capture or a trace written there is gone by your next `regina on linux` command, so write one that a later command reads under `target/`.
 
-The cage smokes in `crates/wolf-gnome/tests/smoke_headless/` need a short `TMPDIR` under `/tmp`, which `gates.sh` makes for itself (`notes/gates.sh.md`, Temporary directory), and the `wolf` command built first (`build.md`, Building and testing). Run one directly as `regina on linux -- sh -c 'cargo build -p wolf-core --bin wolf && TMPDIR=$(mktemp -d /tmp/w.XXXXXX) cargo test -p wolf-gnome --test smoke_headless -- --exact <module>::<name>'`, and give every other command that runs `smoke_headless` the same two. Format a Linux-only file with `nix develop --command bazel run //tools/lint:rustfmt_files.fix -- <files>`, never by applying a remote `cargo fmt` diff by hand.
+Prefer narrow commands: `regina on linux -- cargo clippy -p wolf-gnome --all-targets -- -D warnings`, `regina on linux -- cargo test -p wolf-gnome --test <binary> -- --exact <name>`, and, for a change that reaches a Rust doc comment or an item one links, `regina on linux -- ./tools/lint/rustdoc_links.sh --locked`, the gate's `rustdoc-links` step, which runs on Linux alone.
+
+The cage smokes in `crates/wolf-gnome/tests/smoke_headless/` need a short `TMPDIR` under `/tmp`, which `gates.sh` makes for itself (`notes/gates.sh.md`, Temporary directory), and the `wolf` command built first (`build.md`, Building and testing). Run one directly as `regina on linux -- sh -c 'cargo build -p wolf-core --bin wolf && TMPDIR=$(mktemp -d /tmp/w.XXXXXX) cargo test -p wolf-gnome --test smoke_headless -- --exact <module>::<name>'`, and give every other command that runs `smoke_headless` the same two.
+
+Format a Linux-only file with `nix develop --command bazel run //tools/lint:rustfmt_files.fix -- <files>`, never by applying a remote `cargo fmt` diff by hand.
 
 ## The project
 
@@ -78,7 +90,9 @@ Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embed
 
 `CLAUDE.md` holds the project's rules, and all of them bind you except its rule to use `/orchestrate`: documentation is the source of truth; who owns which document and how it is written; the comment limits and the `notes/` mirrors; and a new test file runs only once it is wired into its target. Read it first. Start any investigation with the documentation, then `notes/`, whose statements are leads to verify against the code.
 
-Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`. Documentation is every `README.md`, `build.md` and `notes/`. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too.
+Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`.
+
+Documentation is every `README.md`, `build.md` and `notes/`. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too.
 
 Which agent writes which document is the table under "Who writes which document" in [`.claude/skills/regina/README.md`](../README.md). Read it before you write a document or give one to an agent.
 
@@ -126,7 +140,9 @@ Run one test alone as `nix develop --command bazel test //crates/<crate>:<target
 
 Apply a Linux run's disabling edit inside the command, as `regina on linux -- sh -c '<edit> && git diff --stat && cargo test -p <crate> --test <binary> -- --exact <name>'`, where `git diff --stat` shows the edit landed. The local workspace then stays clean, macOS runs can go on alongside, and step 4's two checksums are of the untouched local file.
 
-The evidence goes in a report: write `coder-<N>.md` in the reports directory the mechanics name, and name it as `report` in your output document. The report is keyed by the plan's falsifier IDs, with one entry per ID and one red per entry, never one entry or one red for several IDs. Each entry holds the ID, the test's name, the worker, the command, the disabling edit, the failure output verbatim, both checksums and the passing re-run. A failure block with no `panicked at` line, for a Rust test, or no `error:` line, for an XCTest, is not a red: rerun that test alone, and take its failure from `bazel-testlogs/<package>/<target>/test.log`, or from a Linux run's own output.
+The evidence goes in a report: write `coder-<N>.md` in the reports directory the mechanics name, and name it as `report` in your output document. The report is keyed by the plan's falsifier IDs, with one entry per ID and one red per entry, never one entry or one red for several IDs. Each entry holds the ID, the test's name, the worker, the command, the disabling edit, the failure output verbatim, both checksums and the passing re-run.
+
+A failure block with no `panicked at` line, for a Rust test, or no `error:` line, for an XCTest, is not a red: rerun that test alone, and take its failure from `bazel-testlogs/<package>/<target>/test.log`, or from a Linux run's own output.
 
 A new or materially changed test the plan gives no ID gets an entry under the ID the test writer's report proposes for it, or else under one you make up and mark as your own. A test that a report files under an ID already keying another test has no ID of its own, and gets one you make up: one ID mapped to several tests never excuses leaving it out.
 

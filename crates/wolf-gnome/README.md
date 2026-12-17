@@ -41,7 +41,9 @@ While the selected tab's terminal drawer is its active pane, the picker, the sid
 
 ## Sessions
 
-The app attaches each folder tab to a [session](../../specs/sessions.md) server, which it starts from the `wolf` beside its executable as `wolf internal-server`, when that `wolf` is executable and a server would find a captive `init.lua`: `WOLF_INIT_LUA`, or the package's installed one. Every other tab's core, an empty tab's and every tab's of a build that cannot start a server, runs in a session server inside the app ([application-state §8](../../specs/application-state.md#8-one-neovim-per-tab), [why](../../notes/crates-wolf-gnome-src-decisions-sessions.md#modes)). `src/` has [the rules](src/README.md#sessions).
+The app attaches each folder tab to a [session](../../specs/sessions.md) server, which it starts from the `wolf` beside its executable as `wolf internal-server`, when that `wolf` is executable and a server would find a captive `init.lua`: `WOLF_INIT_LUA`, or the package's installed one.
+
+Every other tab's core, an empty tab's and every tab's of a build that cannot start a server, runs in a session server inside the app ([application-state §8](../../specs/application-state.md#8-one-neovim-per-tab), [why](../../notes/crates-wolf-gnome-src-decisions-sessions.md#modes)). `src/` has [the rules](src/README.md#sessions).
 
 A folder of another machine, from Open Remote Folder… in the primary menu, attaches to its session there through `ssh` and that machine's `wolf`, whatever the app's mode ([Remote](../../specs/sessions.md#remote)).
 

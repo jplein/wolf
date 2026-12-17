@@ -42,6 +42,7 @@ definition() {
   case "${name}" in
     coder | test-writer | technical-writer)
       printf 'When the current plan carries a diff for you, apply it.\n\n'
+      printf 'Apply it once, in your first turn on the plan, and not again.\n\n'
       ;;
   esac
   case "${name}" in
@@ -59,6 +60,7 @@ definition() {
     *) printf 'Writing worker.\n\nBash tool.\n\n' ;;
   esac
   printf 'Quote a separator, zsh.\n\n'
+  printf 'A colon after a bare name starts a history modifier, zsh.\n\n'
   printf "Regina's own documentation, route.\n\n"
   printf 'That walk relies on macOS, linux.\n\n'
   case "${name}" in
@@ -338,6 +340,23 @@ edit "When the current plan carries a diff for you, apply it." \
   "When the current plan carries a diff for you, retype it." technical-writer
 run
 expect_fail "When the current plan carries a diff for you," technical-writer
+finish
+
+start "T18 history modifier"
+fresh
+edit "A colon after a bare name starts a history modifier, zsh." \
+  "A colon after a bare name starts a history modifier, bash." coder test-writer \
+  technical-writer retrospective
+run
+expect_fail "A colon after a bare name starts a history modifier" ""
+finish
+
+start "T19 diff applied once"
+fresh
+edit "Apply it once, in your first turn on the plan, and not again." \
+  "Apply it once, in your first turn on the plan, and again." technical-writer
+run
+expect_fail "Apply it once, in your first turn on the plan," technical-writer
 finish
 
 # T17 drops each check line's text, read from the script, from each definition here that carries it.

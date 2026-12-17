@@ -15,7 +15,9 @@ libghostty-vt is a C library, with a Zig module, that turns program output into 
 
 Sources: the [terminal API](https://lib.ghostty.org/vt/group__terminal.html), [`render.h`](https://lib.ghostty.org/vt/render_8h.html), [`vt.h`](https://lib.ghostty.org/vt/vt_8h.html), and the headers in the release tarball.
 
-Wolf pins release 1.0.0, released 2026-11-06 with the tag `vt-1.0.0`. It is the library's first stable release: it follows semantic versioning, its symbols carry `GHOSTTY_VT_1.0` versions, and its CI compares every change against recorded ABI goldens. The shared library's `SONAME` carries the major version only. `ghostty_version()` reports the linked version at run time and `GHOSTTY_VT_VERSION` the headers' at compile time. Before 1.0 the API broke several times. Sources: [the 1.0 announcement](https://mitchellh.com/writing/libghostty-1-0), `PACKAGING-LIBGHOSTTY.md` in the tarball, and the [Ghostty 1.4.0 release notes](https://ghostty.org/docs/install/release-notes/1-4-0).
+Wolf pins release 1.0.0, released 2026-11-06 with the tag `vt-1.0.0`. It is the library's first stable release: it follows semantic versioning, its symbols carry `GHOSTTY_VT_1.0` versions, and its CI compares every change against recorded ABI goldens. The shared library's `SONAME` carries the major version only.
+
+`ghostty_version()` reports the linked version at run time and `GHOSTTY_VT_VERSION` the headers' at compile time. Before 1.0 the API broke several times. Sources: [the 1.0 announcement](https://mitchellh.com/writing/libghostty-1-0), `PACKAGING-LIBGHOSTTY.md` in the tarball, and the [Ghostty 1.4.0 release notes](https://ghostty.org/docs/install/release-notes/1-4-0).
 
 libghostty-vt is under the `MIT` licence ("Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors", `LICENSE` at the tarball root). Its `deps/libghostty-vt-third-party.json` lists the third-party code it compiles in:
 
@@ -59,9 +61,13 @@ Core opens the pty pair through `libc` with each end close-on-exec from the call
 - macOS starts a login shell (`-l`), as its terminals do; Linux starts an interactive non-login shell, as GNOME's do.
 - The environment is the one the app was launched with, plus `COLORTERM=truecolor`, `TERM_PROGRAM=Wolf`, a terminal type, and `WOLF_SESSION_ID` naming the session the terminal runs in ([cli-and-file-open.md §3](cli-and-file-open.md#wolf_session_id)). `WOLF_SESSION_ID` is removed when the terminal's core has no session ID, so a value the app inherited never reaches a shell.
 
-  What Wolf's launcher adds to the app's environment never reaches a shell. The launcher names each variable it sets or changes in `WOLF_LAUNCH_ENV`, separated by `:`, and keeps the value each held before, when it was set, in `WOLF_LAUNCH_PRIOR_<name>`. A session gives each named variable that value, or removes it when there is none, and removes the record. The launcher is the Linux package's wrapper, which records before it sets anything, on macOS the app, which records each bundle default it sets, and on both a session server, which records each default it takes from beside its binary ([Finding the runtime](sessions.md#finding-the-runtime)).
+  What Wolf's launcher adds to the app's environment never reaches a shell. The launcher names each variable it sets or changes in `WOLF_LAUNCH_ENV`, separated by `:`, and keeps the value each held before, when it was set, in `WOLF_LAUNCH_PRIOR_<name>`. A session gives each named variable that value, or removes it when there is none, and removes the record.
 
-  When the terminfo directory the front-end configures holds the `xterm-ghostty` entry, the type is `xterm-ghostty` and `TERMINFO` names that directory, replacing any inherited one; the front-ends and a session server read it from `WOLF_TERMINFO_DIR`, which the bundle and the package wrapper default, and a session server defaults from beside its binary. Otherwise the type is `xterm-256color` and Wolf sets no `TERMINFO`, because test binaries and runs outside a bundle or package have no entry, and every host database knows `xterm-256color`. The entry is compiled at build time from the pinned libghostty-vt release's terminfo source and ships at `Wolf.app/Contents/Resources/terminfo` and the package's `share/wolf/terminfo`, so no host database is relied on.
+  The launcher is the Linux package's wrapper, which records before it sets anything, on macOS the app, which records each bundle default it sets, and on both a session server, which records each default it takes from beside its binary ([Finding the runtime](sessions.md#finding-the-runtime)).
+
+  When the terminfo directory the front-end configures holds the `xterm-ghostty` entry, the type is `xterm-ghostty` and `TERMINFO` names that directory, replacing any inherited one; the front-ends and a session server read it from `WOLF_TERMINFO_DIR`, which the bundle and the package wrapper default, and a session server defaults from beside its binary. Otherwise the type is `xterm-256color` and Wolf sets no `TERMINFO`, because test binaries and runs outside a bundle or package have no entry, and every host database knows `xterm-256color`.
+
+  The entry is compiled at build time from the pinned libghostty-vt release's terminfo source and ships at `Wolf.app/Contents/Resources/terminfo` and the package's `share/wolf/terminfo`, so no host database is relied on.
 
 - The working directory is the requesting view's tabpage cwd.
 
@@ -93,7 +99,9 @@ A terminal pane is focused like any other, with a `FocusWin` for its placeholder
 
 Terminal panes default to full width, and the existing full-width command toggles it. The front-end sizes the terminal from the framed content area of the one pane that shows it.
 
-A terminal shows in one pane at a time, because its pty has one size. Showing it in a window while another window shows it moves it there: `wolf_terminal_bind` and `wolf_toggle_terminal`, the helpers core shows a terminal through, first make the other window fall back to its alternate buffer, or to a new empty buffer when that is missing, gone or a placeholder, and close it instead when it is the drawer. A `BufWinEnter` guard applies the same rule, on the next turn of Neovim's event loop, to a placeholder a route shows without those helpers, such as `:buffer` with its number, so the terminal stays in the window it entered last.
+A terminal shows in one pane at a time, because its pty has one size. Showing it in a window while another window shows it moves it there: `wolf_terminal_bind` and `wolf_toggle_terminal`, the helpers core shows a terminal through, first make the other window fall back to its alternate buffer, or to a new empty buffer when that is missing, gone or a placeholder, and close it instead when it is the drawer.
+
+A `BufWinEnter` guard applies the same rule, on the next turn of Neovim's event loop, to a placeholder a route shows without those helpers, such as `:buffer` with its number, so the terminal stays in the window it entered last.
 
 A bare `:split` or `:vsplit` run in a placeholder window fires no `BufWinEnter` and leaves its terminal in both windows. No route of Wolf's leaves it there: a terminal pane's keys go to its shell, and the split commands and chords show a new terminal in the new window.
 
@@ -101,7 +109,9 @@ A bare `:split` or `:vsplit` run in a placeholder window fires no `BufWinEnter` 
 
 The drawer is a slot, one per core and so one per tab on both front-ends: its window shows whichever terminal was put in it. Toggle Terminal, `WolfCore::toggle_terminal()`, picks the terminal before it queues `ToggleTerminal { id }`: the one the drawer shows or last showed, while that one is alive and no pane shows it, and otherwise a new one in the current tabpage's cwd. Starting one is a pty and a fork, never an RPC, and the event carries the id because the input pump has no registry. `drawer_terminal()` names the terminal the drawer shows or last showed, while it runs.
 
-`wolf_toggle_terminal(id)` then decides by the drawer window in the current tabpage and by Neovim's current window, which is the active pane on both front-ends. With no drawer window, it opens one and focuses it: a `botright` split a third of the height, tagged `w:wolf_drawer`, showing the terminal's placeholder, and emitting the `drawer_open` intent. With the drawer window open and current, it closes it. With the drawer window open and not current, it makes it the current window, as a `FocusWin` would, and leaves it open at its size, and it then becomes the active pane, keyboard focus included. Closing the drawer window hides its terminal and never ends it.
+`wolf_toggle_terminal(id)` then decides by the drawer window in the current tabpage and by Neovim's current window, which is the active pane on both front-ends. With no drawer window, it opens one and focuses it: a `botright` split a third of the height, tagged `w:wolf_drawer`, showing the terminal's placeholder, and emitting the `drawer_open` intent.
+
+With the drawer window open and current, it closes it. With the drawer window open and not current, it makes it the current window, as a `FocusWin` would, and leaves it open at its size, and it then becomes the active pane, keyboard focus included. Closing the drawer window hides its terminal and never ends it.
 
 Showing a terminal while the drawer is the active pane puts it in the drawer, and hides the terminal the drawer showed. Moving the drawer's terminal to a pane, through `show_terminal` or `:buffer` on its placeholder, closes the drawer, and the next toggle starts a new terminal while that one stays in its pane.
 

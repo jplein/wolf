@@ -4,15 +4,21 @@ Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
 
-A process-scoped coordinator sits above the window-scoped shell, and what lives up there is only what a second copy of would be wrong rather than merely wasteful: the one `AppStateStore`, the window stacking order, the one config read, the one `CellMetrics` measurement, the `app.`-namespace actions, the session's launch plans, the test-only [readiness probe](../crates-wolf-gnome-src-decisions.md#the-readiness-file), whose condition spans every window a launch restores, the open channel's listener, the `close-tab` commands held until their tabs close, the tab ids with the tabs moving between windows, the channels to other machines, and the recent folders of every machine. Everything else is per-window and stays there.
+A process-scoped coordinator sits above the window-scoped shell, and what lives up there is only what a second copy of would be wrong rather than merely wasteful: the one `AppStateStore`, the window stacking order, the one config read, the one `CellMetrics` measurement, the `app.`-namespace actions and the session's launch plans.
 
-The config is read once so two windows cannot disagree about the font mid-session; the metrics because they are deterministic given the config and already shared by `Rc` inside a window; the plans because a launch restores a session rather than a window; the stacking order because it ranks the windows against each other; the listener because a state directory has one socket, a second bind is refused as in use, and a request can name a tab of any window; the held commands because a tab can close in a window other than the one it was in when its command came; the tab ids because a tab keeps its id when it moves ([below](#moving-a-tab-between-windows)). The store's reason is sharper.
+It also holds the test-only [readiness probe](../crates-wolf-gnome-src-decisions.md#the-readiness-file), whose condition spans every window a launch restores, the open channel's listener, the `close-tab` commands held until their tabs close, the tab ids with the tabs moving between windows, the channels to other machines, and the recent folders of every machine. Everything else is per-window and stays there.
+
+The config is read once so two windows cannot disagree about the font mid-session; the metrics because they are deterministic given the config and already shared by `Rc` inside a window; the plans because a launch restores a session rather than a window; and the stacking order because it ranks the windows against each other.
+
+The listener lives up there because a state directory has one socket, a second bind is refused as in use, and a request can name a tab of any window; the held commands because a tab can close in a window other than the one it was in when its command came; and the tab ids because a tab keeps its id when it moves ([below](#moving-a-tab-between-windows)). The store's reason is sharper.
 
 **The store is process-scoped because two stores over one `wolf.sqlite` lose a session silently.** A second store keeps its own unchanged-tree baseline, and each of its writes replaces the whole window state the other wrote. No panic and no corruption — one window's entire session is simply gone. `wolf-ffi` shares one store across macOS windows for the same reason.
 
 The channels to other machines are process-scoped because every caller shares a machine's one broker channel, and a second channel to a machine would fail unseen by the first ([why](../crates-wolf-gnome-src-decisions-sessions.md#tabs-of-another-machine)).
 
-Each window gives a `WindowEntry` naming its tabs by their cores' tab IDs, and its tab recency, through `WindowHandle::window_entry`, and the coordinator orders the entries by the stacking order through `state_seam::window_state` and submits them. Each tab's core posts its own tab, and one that cannot read its tab posts what it last captured, else its seed. **No window to submit commits nothing at all** — never an empty window state, which would overwrite a whole saved session with one holding no windows. That rule holds at two levels: the store's join drops a window none of whose tabs a core has posted the same way.
+Each window gives a `WindowEntry` naming its tabs by their cores' tab IDs, and its tab recency, through `WindowHandle::window_entry`, and the coordinator orders the entries by the stacking order through `state_seam::window_state` and submits them. Each tab's core posts its own tab, and one that cannot read its tab posts what it last captured, else its seed.
+
+**No window to submit commits nothing at all** — never an empty window state, which would overwrite a whole saved session with one holding no windows. That rule holds at two levels: the store's join drops a window none of whose tabs a core has posted the same way.
 
 Closing one window has three answers, and each guards a different way to lose a session. Closing the last window is quitting, so its entry is kept and the session survives — the path `:qa` takes on a window's only tab, and `:WolfCloseWindow`'s. Closing one of several drops that window, or one the user deliberately dismissed reappears at the next launch.
 
@@ -42,7 +48,9 @@ Minimized windows are presented at once, and nothing waits on one. The stacking 
 
 Under `cage` the last-mapped window is the one keys reach, and the readiness probe's input window. A window planned minimized gets `minimize()` before `present()`, which GTK 4 documents as minimizing it right after it maps; whether mutter activates such a window first, unmarking it, is unmeasured.
 
-Two tabs on one file share the durable swap directory, and that is left alone deliberately. The swap directory outlives the process on purpose — that is what makes swap recovery work — so scoping it per core would break a shipped feature. `shortmess+=A` keeps a live owner's swap quiet instead ([One Neovim per tab](../../specs/application-state.md#8-one-neovim-per-tab)). Restore, New Window and New Tab never dedupe by working directory, for the same reason restore is not grouped. Open Folder alone focuses a tab already open on the folder rather than opening a second, as [§6](../../specs/application-state.md#6-opening-a-folder) asks.
+Two tabs on one file share the durable swap directory, and that is left alone deliberately. The swap directory outlives the process on purpose — that is what makes swap recovery work — so scoping it per core would break a shipped feature. `shortmess+=A` keeps a live owner's swap quiet instead ([One Neovim per tab](../../specs/application-state.md#8-one-neovim-per-tab)).
+
+Restore, New Window and New Tab never dedupe by working directory, for the same reason restore is not grouped. Open Folder alone focuses a tab already open on the folder rather than opening a second, as [§6](../../specs/application-state.md#6-opening-a-folder) asks.
 
 ## Opening a folder
 
@@ -64,7 +72,9 @@ Open Remote Folder's dialog, an Open Recent row of another machine's folder and 
 
 ## Opening from outside Wolf
 
-The `wolf` command's requests ([§2](../../specs/cli-and-file-open.md#2-the-channel)) come up here because a request spans windows: its `WOLF_SESSION_ID` names a session a tab of any window shows, and a file goes to its project's tab wherever that is. The first `activate` binds the listener and a main-loop task drains it on each wake, handing each request to [`open_request.rs`](../../crates/wolf-gnome/src/open_request.rs) with every window's live tabs and the session each one's terminals carry, then acting on the route. A directory, and a file outside any named tab, take the Open Folder path above, so §4's focus, fill and new window are one implementation.
+The `wolf` command's requests ([§2](../../specs/cli-and-file-open.md#2-the-channel)) come up here because a request spans windows: its `WOLF_SESSION_ID` names a session a tab of any window shows, and a file goes to its project's tab wherever that is.
+
+The first `activate` binds the listener and a main-loop task drains it on each wake, handing each request to [`open_request.rs`](../../crates/wolf-gnome/src/open_request.rs) with every window's live tabs and the session each one's terminals carry, then acting on the route. A directory, and a file outside any named tab, take the Open Folder path above, so §4's focus, fill and new window are one implementation.
 
 **The listener binds before `restore_session`, and its requests still run after the restore.** The drain task runs only once `activate` returns, so a cold launch restores the session before it handles the request that started it. The connection thread answers `Taken` on its own, so bound first, the launching `wolf` gets its reply as soon as the app runs, before any window maps. Bound after the restore, `OpenClient::connect_or_launch` would retry for the whole restore within `wolf`'s `LAUNCH_TIMEOUT`, and a longer restore would make it exit 2.
 
@@ -80,7 +90,9 @@ Core makes the pane a file lands in active at once, as it does a clicked pane, t
 
 ## Window commands
 
-**The coordinator carries out `new-`, `close-` and `focus-` as the user's own actions.** `listen` attaches the store and calls `take_window_commands`, so the listener answers `list-` and `get-` from the windows last submitted ([why](../wolf-core/opening-files.md#window-and-tab-commands)) and queues every other window command beside the open requests. `Coordinator::carry_out` runs New Window, New Tab, Close Window, Close Tab or a tab's selection on what [`window_command.rs`](../../crates/wolf-gnome/src/window_command.rs) picks, a pure seam like the crate's other rules ([why](../crates-wolf-gnome-decisions.md#the-pure-seams)).
+**The coordinator carries out `new-`, `close-` and `focus-` as the user's own actions.** `listen` attaches the store and calls `take_window_commands`, so the listener answers `list-` and `get-` from the windows last submitted ([why](../wolf-core/opening-files.md#window-and-tab-commands)) and queues every other window command beside the open requests.
+
+`Coordinator::carry_out` runs New Window, New Tab, Close Window, Close Tab or a tab's selection on what [`window_command.rs`](../../crates/wolf-gnome/src/window_command.rs) picks, a pure seam like the crate's other rules ([why](../crates-wolf-gnome-decisions.md#the-pure-seams)).
 
 `new-tab` with no window goes to the stacking order's first window, or opens a window when there is none, and an ID no live window or tab holds is `not-found`, worded as core's `answer_query` words it. A `new-` command whose window or tab cannot open answers `refused`, with the seam's messages.
 

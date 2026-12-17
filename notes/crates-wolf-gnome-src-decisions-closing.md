@@ -20,7 +20,9 @@ Closing a tab attached to a session's daemon loses nothing, since the session go
 
 ## Closing a window and quitting ask every tab
 
-Close Window and Quit refuse on a tab's unsaved changes ([§9](../specs/application-state.md#9-closing-a-window-and-quitting)), and each tab's Neovim is asked in turn. [`tabs_ui`](../crates/wolf-gnome/src/tabs_ui.rs)'s `tab_unsaved`, `window_close` and `quit` make the decision, and they pull the answers lazily, so no tab after the first unsaved one is asked, and a wedged one there costs no RPC timeout. A dead, stalled or gone core, or one with no answer, counts as clean, as for Close Tab, and `TabHandle::unsaved_answer` marks it so its shutdown kills its Neovim. A tab whose Neovim waits on the user refuses as an unsaved one does, selected without an echo, since core answers its `show_unsaved` with `false` at once.
+Close Window and Quit refuse on a tab's unsaved changes ([§9](../specs/application-state.md#9-closing-a-window-and-quitting)), and each tab's Neovim is asked in turn. [`tabs_ui`](../crates/wolf-gnome/src/tabs_ui.rs)'s `tab_unsaved`, `window_close` and `quit` make the decision, and they pull the answers lazily, so no tab after the first unsaved one is asked, and a wedged one there costs no RPC timeout.
+
+A dead, stalled or gone core, or one with no answer, counts as clean, as for Close Tab, and `TabHandle::unsaved_answer` marks it so its shutdown kills its Neovim. A tab whose Neovim waits on the user refuses as an unsaved one does, selected without an echo, since core answers its `show_unsaved` with `false` at once.
 
 The ask is silent, `WolfCore::request_unsaved`. Only the tab chosen is then selected and asked to echo, through `show_unsaved`, so the message shows in the tab it names, as Close Tab selects first. An echoing ask would echo in every unsaved tab, background ones included.
 

@@ -125,7 +125,9 @@ The boundary is narrow and FFI-shaped (decision 1): only plain data crosses it, 
 
 The API is `CoreApi`, and a `SessionClient` keeps the contract through its server. It reads the snapshot from a replica folded, with the same fold, from the notifications its server forwards, fills its drainable queue from what the server sends, and turns a blocking query into a request the server runs as core runs it, with the same neutral fallback on the client's own timeout too ([Sessions](sessions.md#requests)). What a client answers otherwise is in [Sessions](sessions.md#the-client).
 
-One rule governs every wake: every change to the snapshot advances `Snapshot.generation`, and only a redraw `flush` advances `Snapshot.seq`. A snapshot-facing out-of-band [`wolf_*` notification](init-lua-contract.md#setup-helpers) that changes its facet advances `generation` and fires the same wake but leaves `seq` alone, so a front-end that gates its repaint on `seq` alone still misses every buffer, theme and preview update ([`redraw.rs`](../crates/wolf-core/src/redraw.rs)). A wake that leaves `generation` where a front-end last read it, such as a terminal session's publish, changed nothing the snapshot holds.
+One rule governs every wake: every change to the snapshot advances `Snapshot.generation`, and only a redraw `flush` advances `Snapshot.seq`.
+
+A snapshot-facing out-of-band [`wolf_*` notification](init-lua-contract.md#setup-helpers) that changes its facet advances `generation` and fires the same wake but leaves `seq` alone, so a front-end that gates its repaint on `seq` alone still misses every buffer, theme and preview update ([`redraw.rs`](../crates/wolf-core/src/redraw.rs)). A wake that leaves `generation` where a front-end last read it, such as a terminal session's publish, changed nothing the snapshot holds.
 
 A `wolf_*` notification wakes the front-end when it changes something a front-end reads: the snapshot, a drainable queue, or the state behind a `WolfCore` accessor such as `live_cwd`, `live_terminals` or `terminal_frame`. A new notification is checked against this condition rather than against a list. Its handler fires the wake once the change is in place, unless the change brings a later wake of its own, and fires none when it changes nothing a front-end reads.
 
@@ -188,7 +190,9 @@ Zoom Pane is pane-model state that never reaches Neovim; [Pane model](pane-model
 
 The non-layout intents — open and save dialogs, the window title, modified-versus-clean state — are designed and deferred.
 
-Rebuilding a saved layout runs the other way and is a three-party contract rather than a two-party one. A front-end hands core a saved tree, core renders it to a JSON document, and `init.lua` decodes that document and recreates the windows, returning their handles in the same depth-first order the leaves were emitted in. The document deliberately differs from the saved tree's own serde shape, so core's renderer is its only producer — no front-end renders it, macOS included, which hands core the saved tab back across the FFI — and the renderer and the Lua decoder must agree; changing it on one side silently breaks the other. Once the handles return, core starts a session for each terminal leaf and binds it into that leaf's window.
+Rebuilding a saved layout runs the other way and is a three-party contract rather than a two-party one. A front-end hands core a saved tree, core renders it to a JSON document, and `init.lua` decodes that document and recreates the windows, returning their handles in the same depth-first order the leaves were emitted in.
+
+The document deliberately differs from the saved tree's own serde shape, so core's renderer is its only producer — no front-end renders it, macOS included, which hands core the saved tab back across the FFI — and the renderer and the Lua decoder must agree; changing it on one side silently breaks the other. Once the handles return, core starts a session for each terminal leaf and binds it into that leaf's window.
 
 ### Output: the pane layout (core → front-end)
 
@@ -220,7 +224,9 @@ Two gotchas fall out of the scratch-buffer design. The path-based trackers skip 
 
 **Content width.** A buffer's content area is capped and centered by default, in both the editor and its preview, and the Use full width for content command flips the buffer-local `b:wolf_full_width` for that one buffer. The cap is a column count each front-end names, `PaneContainerView.maxGridCols` on macOS and `editor_inset::MAX_GRID_COLS` on GTK. There is no global default-to-full-width setting; the per-buffer toggle is the only control.
 
-The contract is the fields `full_width`, keyed by window handle, `PreviewInfo.source_full_width` for a preview pane and `current_is_full_width` for the menu checkmark, and the event `InputEvent::ToggleFullWidth`. Applying the flag is the front-end's job, and it caps the content, never the pane: an editor pane centres its capped grid, and an inline style on a preview page's root element caps and centres its content, so the page's scrollbar sits at the pane's edge ([macOS](../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width), [GTK](../notes/crates-wolf-gnome-src-preview-decisions.md#the-previews-content-width)).
+The contract is the fields `full_width`, keyed by window handle, `PreviewInfo.source_full_width` for a preview pane and `current_is_full_width` for the menu checkmark, and the event `InputEvent::ToggleFullWidth`.
+
+Applying the flag is the front-end's job, and it caps the content, never the pane: an editor pane centres its capped grid, and an inline style on a preview page's root element caps and centres its content, so the page's scrollbar sits at the pane's edge ([macOS](../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width), [GTK](../notes/crates-wolf-gnome-src-preview-decisions.md#the-previews-content-width)).
 
 For a full load core puts that style on the `<html>` tag of the page it composes, outside the head every page shares. Terminal panes, the drawer's included, default to full width because `init.lua` seeds the flag on their placeholders.
 
@@ -240,7 +246,9 @@ Terminals emulated in core by libghostty-vt, with Neovim keeping the layout thro
 
 ### Input: open requests (outside → front-end)
 
-Requests from the `wolf` command reach the app over the channel [cli-and-file-open.md](cli-and-file-open.md#2-the-channel) §2 specifies, but for the session commands and a file opened in a session's terminal, which `wolf` takes to the sessions' servers itself. Core's listener answers each request that reaches the app. It answers a `list-` or `get-` command from the windows the front-end last submitted to its `AppStateStore` and the focused window it last reported there, and queues an `open-file` request, and a `new-`, `close-` or `focus-` command the front-end takes, for the front-end to drain on a wake, the drainable-queue shape above.
+Requests from the `wolf` command reach the app over the channel [cli-and-file-open.md](cli-and-file-open.md#2-the-channel) §2 specifies, but for the session commands and a file opened in a session's terminal, which `wolf` takes to the sessions' servers itself.
+
+Core's listener answers each request that reaches the app. It answers a `list-` or `get-` command from the windows the front-end last submitted to its `AppStateStore` and the focused window it last reported there, and queues an `open-file` request, and a `new-`, `close-` or `focus-` command the front-end takes, for the front-end to drain on a wake, the drainable-queue shape above.
 
 ### Input: events (front-end → core)
 
@@ -275,7 +283,9 @@ Theming goes through Neovim's highlight groups rather than through a parallel st
 
 **Front-end to Neovim, a present limitation.** Neither front-end reads live OS colours, such as `NSColor` or the accent colour, into Neovim's highlight groups. What crosses from the OS into Neovim is only the resolved appearance, as `background` ("OS appearance to Neovim" below).
 
-**Neovim to app chrome.** A colorscheme drives two app-level colors through the optional highlight groups `WolfCursor` (background is the cursor fill, foreground the glyph color) and `WolfTitlebar` (background is the titlebar). These are never painted on the grid, so the redraw stream never carries them. Core installs autocmds that notify [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) with the groups' effective colors and `NormalFloat`'s at each `:colorscheme` and `background` change, folded into the snapshot's theme field. An unset `WolfCursor` falls back to the reverse-video logic, and the vendored Lighthouse colorscheme defines it.
+**Neovim to app chrome.** A colorscheme drives two app-level colors through the optional highlight groups `WolfCursor` (background is the cursor fill, foreground the glyph color) and `WolfTitlebar` (background is the titlebar). These are never painted on the grid, so the redraw stream never carries them.
+
+Core installs autocmds that notify [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) with the groups' effective colors and `NormalFloat`'s at each `:colorscheme` and `background` change, folded into the snapshot's theme field. An unset `WolfCursor` falls back to the reverse-video logic, and the vendored Lighthouse colorscheme defines it.
 
 On both front-ends the titlebar background is `WolfTitlebar`'s background when set, and otherwise the `Normal` background the grid fills with, so the two match; only before the first frame, when neither is known, does it keep the toolkit's own colour. It follows a live `:colorscheme` or `:set background`, and is the same whether or not the window is focused.
 
@@ -283,7 +293,9 @@ The message toast takes `NormalFloat`'s colors, as Neovim draws a message window
 
 The title text takes no colour from the colorscheme. It is drawn in the toolkit's title colours, focused or not, for the app's resolved appearance ("OS appearance to Neovim" below), not the OS's.
 
-**OS appearance to Neovim.** The user-level `appearance` config key (`auto`, `dark`, `light`; default `auto`) is read in core's GUI-free config module. Both front-ends resolve it at launch and push the result as `:set background=dark|light`, which re-sources the colorscheme, so the existing theme notification repaints the grid, the chrome and an open preview with no new surface. In `auto` a front-end also observes live OS appearance changes and re-pushes; `dark` and `light` force the value and also set the app's own chrome so it matches. The config value is read at startup, so only `auto`'s response is live.
+**OS appearance to Neovim.** The user-level `appearance` config key (`auto`, `dark`, `light`; default `auto`) is read in core's GUI-free config module. Both front-ends resolve it at launch and push the result as `:set background=dark|light`, which re-sources the colorscheme, so the existing theme notification repaints the grid, the chrome and an open preview with no new surface.
+
+In `auto` a front-end also observes live OS appearance changes and re-pushes; `dark` and `light` force the value and also set the app's own chrome so it matches. The config value is read at startup, so only `auto`'s response is live.
 
 A preview page takes every colour from the live colorscheme, its background the `Normal` the grid fills with, so it matches the editor beside it. Core resolves each colour from the groups `wolf_theme` reports and `Normal`'s, in one place, and one wolf-core function writes them as custom properties ([Colours](markdown-stylesheet.md#colours)): wolf-gnome calls it, and wolf-macos reaches it through wolf-ffi.
 
