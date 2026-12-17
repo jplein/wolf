@@ -1449,16 +1449,17 @@ fn temp_cwd_name_cannot_satisfy_any_smoke_assertion() {
 ///
 /// The typed-`:cd` smoke needs a wide block, because THREE of its fixed path components
 /// are page text at once.
-/// [`CD_TARGET_FILE`]'s NAME is the subject of assertion 4 — it lives only inside the
-/// `:cd` target, so a sidebar row is the sole thing that can draw it — and it must
-/// therefore contain [`CD_OCR_ROOTED`], which the generic loop forbids; it is
+/// [`CD_TARGET_FILE`]'s NAME is the subject of the typed-`:cd` smoke's assertion 4 — it lives
+/// only inside the `:cd` target, so a sidebar row is the sole thing that can draw it — and it
+/// must therefore contain [`CD_OCR_ROOTED`], which the generic loop forbids; it is
 /// likewise absent from [`RELAUNCH_FIXTURE_NAMES`]. Beside it sit three directories.
-/// [`CD_ROOT_DIR`] must contain [`CD_OCR_ROOT_NODE`] (assertion 6 reads the synthetic
-/// root row, which draws that basename) and must NOT contain [`CD_OCR_ROOTED`] or
+/// [`CD_ROOT_DIR`] must contain [`CD_OCR_ROOT_NODE`] (the typed-`:cd` smoke's assertion 6 reads
+/// the synthetic root row, which draws that basename) and must NOT contain [`CD_OCR_ROOTED`] or
 /// [`CD_OCR_UNABBREVIATED`]. [`CD_OUTER_DIR`] must contain [`CD_OCR_UNABBREVIATED`]
-/// (or assertion 5 is vacuous) and must NOT contain [`CD_OCR_ROOT_NODE`] — that is
-/// the crossed pair that matters, because a failed title abbreviation draws the
-/// whole path and assertion 5 is what tells that apart from a real root row.
+/// (or the typed-`:cd` smoke's assertion 5 is vacuous) and must NOT contain
+/// [`CD_OCR_ROOT_NODE`] — that is the crossed pair that matters, because a failed title
+/// abbreviation draws the whole path and that assertion is what tells that apart from a real
+/// root row.
 /// [`CD_START_DIR`] is the launch cwd: the header bar draws `~/startdir` before the
 /// `:cd` and a sidebar `Dir` row draws it after, so it must neither carry nor be
 /// carried by any asserted term. The typed-`:cd` block below asserts all of that.
@@ -1795,8 +1796,8 @@ fn restore_fixture_names_cannot_satisfy_their_own_assertions() {
     // The typed-`:cd` exemption: three components of `<base>/cdouterhome/cdrootzulu/` are page text
     // and cross both ways. `cdrootzulu` is HOME, so after `:cd ..` the title is the bare `~`.
 
-    // Assertion 4's subject: `cdtango.md` exists only inside the `:cd` target, so only a sidebar row
-    // draws it, which is why it is exempt from the loop above.
+    // The typed-`:cd` smoke's assertion 4 reads `cdtango.md`, which only a sidebar row inside the
+    // `:cd` target draws, which is why it is exempt from the loop above.
     assert!(
         CD_TARGET_FILE.to_lowercase().contains(CD_OCR_ROOTED),
         "CD_TARGET_FILE = {CD_TARGET_FILE:?} no longer contains CD_OCR_ROOTED = \
@@ -1806,56 +1807,61 @@ fn restore_fixture_names_cannot_satisfy_their_own_assertions() {
          fails with no visible cause, reporting a re-root failure that did not happen."
     );
 
-    // The SUBJECT of assertion 6: the synthetic root row draws this directory's
-    // BASENAME, and after the `:cd` nothing else on the page can.
+    // The SUBJECT of the typed-`:cd` smoke's assertion 6: the synthetic root row draws this
+    // directory's BASENAME, and after the `:cd` nothing else on the page can.
     assert!(
         CD_ROOT_DIR.to_lowercase().contains(CD_OCR_ROOT_NODE),
         "CD_ROOT_DIR = {CD_ROOT_DIR:?} no longer contains CD_OCR_ROOT_NODE = \
          {CD_OCR_ROOT_NODE:?}. The synthetic root row draws the working directory's BASENAME, so if \
-         the two stop agreeing assertion 6 asserts on a word nothing draws and the smoke reports a \
+         the two stop agreeing the typed-`:cd` smoke's assertion 6 asserts on a word nothing draws \
+         and the smoke reports a \
          missing root node that is in fact present under another name."
     );
 
-    // Assertion 5's non-vacuity: unless the outer directory carries that term, the must-not-contain
-    // holds trivially and assertion 6 loses its guard.
+    // The typed-`:cd` smoke's assertion 5 holds trivially unless the outer directory carries that
+    // term, which leaves its assertion 6 unguarded.
     assert!(
         CD_OUTER_DIR.to_lowercase().contains(CD_OCR_UNABBREVIATED),
         "CD_OUTER_DIR = {CD_OUTER_DIR:?} no longer contains CD_OCR_UNABBREVIATED = \
-         {CD_OCR_UNABBREVIATED:?}. Assertion 5 is what proves the header-bar title abbreviated the \
-         home prefix to `~`; if the directory that would be drawn by an UNABBREVIATED title is not \
-         named after that term, assertion 5 holds no matter what the title did — and assertion 6, \
-         which it guards, becomes satisfiable by a full-path title instead of by the synthetic root \
-         row. A vacuous guard is worse than none, because it reads as coverage."
+         {CD_OCR_UNABBREVIATED:?}. The typed-`:cd` smoke's assertion 5 is what proves the \
+         header-bar title abbreviated the home prefix to `~`; if the directory that would be drawn \
+         by an UNABBREVIATED title is not named after that term, it holds no matter what the title \
+         did — and that smoke's assertion 6, which it guards, becomes satisfiable by a full-path \
+         title instead of by the synthetic root row. A vacuous guard is worse than none, because \
+         it reads as coverage."
     );
 
-    // The crossed pair that matters: an unabbreviated title has both terms, so if the outer directory
-    // carried the root term, assertion 6 would pass from the title alone.
+    // The crossed pair that matters: an unabbreviated title has both terms, so with the root term
+    // in the outer directory the typed-`:cd` smoke's assertion 6 would pass from the title alone.
     assert!(
         !CD_OUTER_DIR.to_lowercase().contains(CD_OCR_ROOT_NODE),
         "CD_OUTER_DIR = {CD_OUTER_DIR:?} contains CD_OCR_ROOT_NODE = {CD_OCR_ROOT_NODE:?}. This is \
-         the crossed pair that matters most in this block. Assertion 6's whole claim is that the \
-         word came from the SYNTHETIC ROOT ROW; the only other thing that could draw it is a \
-         header-bar title that failed to abbreviate and rendered the full path, which is what \
-         assertion 5 exists to rule out. With the outer directory named after the root-node term, \
-         that ruling-out is defeated in a second way — the term is on the page from the outer \
-         segment as well — so a completely broken re-root could still pass assertion 6. Rename the \
+         the crossed pair that matters most in this block. The typed-`:cd` smoke's assertion 6 \
+         claims that the word came from the SYNTHETIC ROOT ROW; the only other thing that could \
+         draw it is a header-bar title that failed to abbreviate and rendered the full path, which \
+         is what that smoke's assertion 5 exists to rule out. With the outer directory named after \
+         the root-node term, that ruling-out is defeated in a second way — the term is on the page \
+         from the outer segment as well — so a completely broken re-root could still pass that \
+         assertion 6. Rename the \
          DIRECTORY; do NOT change CD_OCR_ROOT_NODE and do NOT touch the assertion."
     );
 
-    // The `:cd` target carries neither other term: the rooted one passes assertion 4 with no child row,
-    // the unabbreviated term fires assertion 5 on a correct run.
+    // The `:cd` target carries neither other term: the rooted one passes the typed-`:cd` smoke's
+    // assertion 4 with no child row, and the unabbreviated one fires its assertion 5 on a good run.
     for (term, term_const, why) in [
         (
             CD_OCR_ROOTED,
             "CD_OCR_ROOTED",
-            "the root row would satisfy assertion 4 on its own, so a synthetic root that never \
+            "the root row would satisfy the typed-`:cd` smoke's assertion 4 on its own, so a \
+             synthetic root that never \
              auto-expanded — its children hidden under a collapsed row — would look exactly like a \
              correct one",
         ),
         (
             CD_OCR_UNABBREVIATED,
             "CD_OCR_UNABBREVIATED",
-            "the root row draws this name on every CORRECT run, so assertion 5 would fire even \
+            "the root row draws this name on every CORRECT run, so the typed-`:cd` smoke's \
+             assertion 5 would fire even \
              though the title abbreviated exactly as it should",
         ),
     ] {
@@ -2168,7 +2174,8 @@ fn restore_fixture_names_cannot_satisfy_their_own_assertions() {
         match_index > 0,
         "the match sits on buffer line {}, but it must be below line 1. `:edit` alone leaves the \
          cursor on line 1, so with the match there the smoke's `line('.')` readback could not tell \
-         `WolfCore::open_at` apart from a plain file open — assertion 4 would pass for a build \
+         `WolfCore::open_at` apart from a plain file open — the project-search smoke's assertion 5 \
+         would pass for a build \
          that never placed the cursor at all.",
         match_index + 1
     );
@@ -2176,7 +2183,8 @@ fn restore_fixture_names_cannot_satisfy_their_own_assertions() {
         match_offset > 0,
         "the match starts at byte offset 0 of its line, i.e. PROJSEARCH_MATCH_PREFIX is empty. A \
          plain file open also leaves the cursor in column 1, so the smoke's `col('.')` readback \
-         could not tell the two apart and assertion 5 would stop discriminating."
+         could not tell the two apart and the project-search smoke's assertion 5 would stop \
+         discriminating."
     );
 
     // The query must be findable in exactly one FILE as well as on exactly one line,
@@ -2984,7 +2992,8 @@ fn restore_fixture_names_cannot_satisfy_their_own_assertions() {
          `:tcd`s into it RELATIVELY (so the temp path never reaches the command line the cmdline \
          strip draws) and then requires the FINAL COMPONENT of the new tab's `getcwd()` to differ \
          from it. An empty value is no final component of any path, and a value carrying a \
-         separator is never one either, so assertion 5 would hold whatever the new tab's cwd."
+         separator is never one either, so the native-tabs smoke's assertion 5 would hold \
+         whatever the new tab's cwd."
     );
     assert_ne!(
         TABS_SUBDIR, TEMP_CWD_BASENAME,

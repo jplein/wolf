@@ -810,18 +810,14 @@ pub(crate) const STATUS_READBACK_NAME: &str = "status_winheight.txt";
 /// subtracted — the ONLY end-to-end proof that the editor inset and the statusbar
 /// strip reach a pixel.
 ///
-/// MEASURED 2026-08-04 on a **1280x720** cage output at `WOLF_FONT_PT` =
-/// [`SMOKE_FONT_PT`]: **11** rows, read off the smoke's own failure against a `-1`
-/// placeholder. The un-inset grid was 14 rows at the same font on the same output,
-/// so the chrome costs three whole rows.
+/// Measured on the pinned cage output at `WOLF_FONT_PT` = [`SMOKE_FONT_PT`], read off the
+/// smoke's own failure against a `-1` placeholder.
 ///
-/// It is derived from a RUN, never computed: the placeholder is the procedure, exactly
-/// as it is for [`PANE_ORIGIN_X_EXPECTED`] and [`PANE_ORIGIN_Y_EXPECTED`]. Put `-1`
-/// back, read the number the assertion message reports Neovim answered, and paste it
-/// here with the date and the cage output size. Do NOT compute it from the statusbar
-/// constants — a value derived from the constants the production code reads holds for
-/// whatever those constants become, which is the one thing this assertion exists to
-/// rule out.
+/// It is derived from a RUN, never computed: the placeholder is the procedure, exactly as it is for
+/// [`PANE_ORIGIN_X_EXPECTED`] and [`PANE_ORIGIN_Y_EXPECTED`]. Put `-1` back, read the number the
+/// assertion message reports Neovim answered, and set it here. Do NOT compute it from the statusbar
+/// constants — a value derived from the constants the production code reads holds for whatever
+/// those constants become, which is the one thing this assertion exists to rule out.
 ///
 /// It is not slack and it has no band: it is an exact equality, because the pointer
 /// smokes' x tolerance (`PANE_ORIGIN_TOLERANCE_PX + cell_w`) is wider than the 20 px
@@ -1782,12 +1778,11 @@ const PANE_EDGE_GUTTER_REF_INSET_PX: f64 = 18.0;
 /// Derived at the pinned output size: LEFT `x 251..255`, RIGHT `x 1276..1280`, both
 /// `y 67..360`.
 ///
-/// MEASURED 2026-08-15 on a **1280x720** cage output, from the PNG this smoke retains: each
-/// probe holds 1172 pixels of ONE distinct colour, `(20, 22, 27)` — 4 columns across all 293
-/// rows — and the reference pixel at `(1262, 213)`, inside the right pane's padding gutter,
-/// reads that same value. The outermost four columns are therefore the RIGHT pane's own
-/// padding, and the four at [`OVERLAY_ORIGIN_X_EXPECTED`] the LEFT pane's: that colour is
-/// the editor's background out of the Neovim snapshot, and the theme paints nothing there.
+/// Measured on the pinned cage output, from the PNG this smoke retains: every pixel of each probe
+/// is ONE distinct colour, and the reference pixel at the derived `(1262, 213)`, inside the right
+/// pane's padding gutter, reads that same value. The outermost four columns are therefore the RIGHT
+/// pane's own padding, and the four at [`OVERLAY_ORIGIN_X_EXPECTED`] the LEFT pane's: that colour
+/// is the editor's background out of the Neovim snapshot, and the theme paints nothing there.
 ///
 /// The precondition re-establishes it per run, and it reads BOTH probes for that colour,
 /// because each establishes what the other cannot. The RIGHT probe is the side no measured

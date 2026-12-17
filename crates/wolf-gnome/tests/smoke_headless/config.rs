@@ -426,7 +426,7 @@ exit 0
 /// is enqueued at launch, before the window is built, so it is applied ahead of
 /// every keystroke the scenario later types; the settle is margin, not a race.
 ///
-/// ## THE PAIR IS WHAT DISCRIMINATES, AND NEITHER HALF DOES IT ALONE
+/// ## The pair is what discriminates, and neither half does it alone
 ///
 /// This is the whole design of the smoke, and it is why a future edit must not
 /// drop one launch as redundant:

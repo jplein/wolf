@@ -142,11 +142,11 @@ pub(crate) fn pin_terminal_smoke_shell(cmd: &mut Command) -> &mut Command {
 /// The cmdline strip's ALLOCATED height beyond `cell_h`, in device pixels.
 ///
 /// `pane_view::cmdline::strip_height` REQUESTS `ceil(cell_h * CMDLINE_STRIP_ROWS)` as the
-/// strip's content height; what GTK allocates it is two pixels more. That is a
+/// strip's content height; what GTK allocates it is this many pixels more. That is a
 /// widget-layer fact this binary does not model, so it is MEASURED rather than
 /// derived: the whole band derivation, of which this is the only hand-supplied
 /// term, was measured exact at 28, 16 and 10 pt. A term proportional to the font
-/// would not hold at three sizes, which is what says two pixels is a fixed overhead
+/// would not hold at three sizes, which is what says the overhead is fixed
 /// rather than a rounding of something.
 ///
 /// It is load-bearing twice over: it sets the pane area's BOTTOM edge, and through

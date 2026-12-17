@@ -10,7 +10,7 @@ use super::config::FULLWIDTH_SMOKE_FONT_PT;
 use super::extras::{saved_preview_scroll, Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
 use super::preview::{colour_extent, preview_theme_pane_area};
-use super::preview_render::{CODEHL_PRE_BG, CODE_BLOCK_SEED};
+use super::preview_render::seed_code_block;
 use super::*;
 
 use wolf_gnome::editor_inset::{column_cap, grid_rect, GridRect, EDITOR_PADDING_PX};
@@ -28,7 +28,7 @@ pub(crate) const PM_FILE: &str = "pmgsrc.md";
 const PM_PARAGRAPHS: usize = 160;
 
 /// The fenced code block (no language) at the top of [`PM_FILE`]: four short lines, so its
-/// `pre` box is `4 * 24 + 2 * 24` = 144 rows of `CODEHL_PRE_BG` whatever the width.
+/// `pre` box is `4 * 24 + 2 * 24` = 144 rows of the code background whatever the width.
 const PM_FENCE: &str = concat!(
     "```\n",
     "alpha bravo charlie\n",
@@ -62,6 +62,10 @@ const PM_SCROLL_RANGE: std::ops::RangeInclusive<f64> = 0.05..=0.95;
 /// An acceptance criterion: the `pre` box is 144 rows and some 700 columns, far above it,
 /// while a stray coincidence of its colour would have to line up this many pixels in one line.
 const PM_EXTENT_MIN_RUN_PX: usize = 48;
+
+/// How far below the capped grid's top [`PmGeometry::pre_probe`] samples: half the `pre` box's
+/// derived height, [`PM_FENCE`]'s, so the probe lands on the box's middle row.
+const PM_PRE_PROBE_DY_PX: f64 = 72.0;
 
 /// How far an edge of the `pre` extent may sit from the grid rect's.
 ///
@@ -220,6 +224,23 @@ impl PmGeometry {
             pixel_target(y + h / 2.0, "the probe's y"),
         )
     }
+
+    /// The `pre` probe, as a pixel: the capped content's centre column, right of every line of
+    /// [`PM_FENCE`], [`PM_PRE_PROBE_DY_PX`] below the capped grid's top. The page's root padding
+    /// is the grid's, so it lies inside the `pre` box in every capture, capped or full width.
+    fn pre_probe(&self) -> (usize, usize) {
+        let (x, y, _, _) = self.area;
+        (
+            pixel_index(
+                x + self.capped.x + self.capped.w / 2.0,
+                "the pre probe's column",
+            ),
+            pixel_index(
+                y + self.capped.y + PM_PRE_PROBE_DY_PX,
+                "the pre probe's row",
+            ),
+        )
+    }
 }
 
 /// What one extent assertion found, for the collected failures.
@@ -263,9 +284,10 @@ fn on_grid(extent: Option<SampleRect>, grid: GridRect, area_x: f64) -> bool {
 ///
 /// Expected rects come from `editor_inset::grid_rect` at [`pm_cell`]'s cell, with the strip
 /// height derived as `strip_bands` in `preview.rs` derives it and the pane at
-/// `OVERLAY_ORIGIN_*`. The `pre` box is located by [`colour_extent`] of [`CODEHL_PRE_BG`] over
-/// [`PmGeometry::below_strip`], a colour the page shows because the smoke seeds
-/// [`CODE_BLOCK_SEED`].
+/// `OVERLAY_ORIGIN_*`. The `pre` box is located by [`colour_extent`] over
+/// [`PmGeometry::below_strip`] of the colour each capture shows at [`PmGeometry::pre_probe`].
+/// [`seed_code_block`] gives the box a background of its own, and no value of it is asserted, so
+/// a change of the code background leaves this smoke alone.
 ///
 /// ## Assertions
 ///
@@ -277,6 +299,7 @@ fn on_grid(extent: Option<SampleRect>, grid: GridRect, area_x: f64) -> bool {
 /// | — | the scenario ran, every capture and the frozen state exist, the probe is on screen | precondition |
 /// | — | the cap binds: the capped grid is narrower than the pane less its padding | precondition |
 /// | — | the frozen state holds a lone preview pane of [`PM_FILE`] | precondition |
+/// | — | each capture's `pre` probe is not the page's background, read in A's side margin | precondition |
 /// | G5a | in A, the `pre` extent's columns are the capped grid rect's | guard |
 /// | G7a | in C, the `pre` extent's columns are the uncapped grid rect's, the pane less its padding | guard |
 /// | G8a | in D, the `pre` extent's columns are back on the capped grid rect | guard |
@@ -296,6 +319,9 @@ fn on_grid(extent: Option<SampleRect>, grid: GridRect, area_x: f64) -> bool {
 /// - A wheel event over the web view scrolls its page wherever the pointer is on it, and
 ///   [`PM_WHEEL_DETENTS`] detents leave the page inside [`PM_SCROLL_RANGE`], as
 ///   `preview_scroll_survives_a_close_and_relaunch_under_cage` measures over the content.
+/// - [`PM_FENCE`]'s lines end left of the capped content's centre column, so
+///   [`PmGeometry::pre_probe`] reads the box's own background. A probe on a glyph reads a colour
+///   no box carries, and G5a, G7a and G8a go red together.
 #[test]
 fn preview_margins_frame_and_scroll_the_page_under_cage() {
     const SMOKE: &str = "preview_margins_frame_and_scroll_the_page_under_cage";
@@ -304,7 +330,7 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
     let cwd = make_temp_cwd();
     let body = pm_body();
     write_relaunch_fixtures(SMOKE, &cwd, &[(PM_FILE, body.as_str())]);
-    seed_smoke_highlights(&smoke_state_dir(&cwd), CODE_BLOCK_SEED);
+    seed_code_block(&smoke_state_dir(&cwd));
 
     let png_a = runtime_dir.join("wolf_gnome_pm_a.png");
     let png_c = runtime_dir.join("wolf_gnome_pm_c.png");
@@ -369,8 +395,36 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
     let capture_a = decode_capture(&png_a, SMOKE, "capture A");
     let capture_c = decode_capture(&png_c, SMOKE, "capture C");
     let capture_d = decode_capture(&png_d, SMOKE, "capture D");
-    let pre =
-        |capture: &Capture| colour_extent(capture, below, CODEHL_PRE_BG, PM_EXTENT_MIN_RUN_PX);
+    let (pre_x, pre_y) = geometry.pre_probe();
+    let (margin_x, margin_y) = (
+        pixel_index(
+            exact_f64(probe_x, "the probe's x"),
+            "the margin pixel's column",
+        ),
+        pixel_index(
+            exact_f64(probe_y, "the probe's y"),
+            "the margin pixel's row",
+        ),
+    );
+    let page_bg = capture_a.pixel(margin_x, margin_y);
+    let pre_bgs = [&capture_a, &capture_c, &capture_d].map(|capture| capture.pixel(pre_x, pre_y));
+    eprintln!(
+        "{SMOKE} readings: page background {page_bg:?} at ({margin_x}, {margin_y}) in A; the pre \
+         probe ({pre_x}, {pre_y}) reads {pre_bgs:?} in A, C and D"
+    );
+    for (label, pre_bg) in ["A", "C", "D"].into_iter().zip(pre_bgs) {
+        assert_ne!(
+            pre_bg, page_bg,
+            "{SMOKE}: precondition: in capture {label} the `pre` probe ({pre_x}, {pre_y}) reads \
+             {pre_bg:?}, the page's own background as A shows it at ({margin_x}, {margin_y}), so \
+             no box tells the `pre` from the page. The code-block seed did not reach the page's \
+             code background, or the probe is not inside the `pre` box."
+        );
+    }
+    let [pre_bg_a, pre_bg_c, pre_bg_d] = pre_bgs;
+    let pre = |capture: &Capture, colour: Rgb8| {
+        colour_extent(capture, below, colour, PM_EXTENT_MIN_RUN_PX)
+    };
     let capped_cols = (
         area_x + geometry.capped.x,
         area_x + geometry.capped.x + geometry.capped.w,
@@ -382,7 +436,7 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
 
     // --- The four assertions, collected ------------------------------------------------
     let mut failures = Vec::new();
-    let pre_a = pre(&capture_a);
+    let pre_a = pre(&capture_a, pre_bg_a);
     check(
         &mut failures,
         "G5a",
@@ -401,7 +455,7 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
             )
         },
     );
-    let pre_c = pre(&capture_c);
+    let pre_c = pre(&capture_c, pre_bg_c);
     check(
         &mut failures,
         "G7a",
@@ -419,7 +473,7 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
             )
         },
     );
-    let pre_d = pre(&capture_d);
+    let pre_d = pre(&capture_d, pre_bg_d);
     check(
         &mut failures,
         "G8a",

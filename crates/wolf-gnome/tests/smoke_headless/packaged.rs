@@ -342,9 +342,9 @@ const PACKAGED_ORLANDO_CODE_FILL_KEY: &str = "slightHighlightBG";
 /// gives way to the colorscheme's. So a Lighthouse that stops defining `OrlandoCodeBlock`
 /// hands the fill to `CursorLine`, and a bump like that re-derives the key, not a colour.
 ///
-/// MEASURED off launch B's retained capture, as the dominant colour of
-/// [`packaged_code_band`]: the fill, `#252525`, over nine tenths of the band, against
-/// `#14161b` over the whole of the same rectangle in launch A.
+/// Measured off launch B's retained capture, as the dominant colour of
+/// [`packaged_code_band`]: this fill over nine tenths of the band, against the checkout's
+/// `Normal` background over the whole of the same rectangle in launch A.
 ///
 /// It must differ from [`packaged_lighthouse_normal_bg`], and assertion 9 checks that
 /// before it counts anything: if the fill and the editor's own background ever
@@ -385,13 +385,13 @@ const PACKAGED_ORLANDO_MIN_FILL_FRACTION: f64 = 0.90;
 /// The most of [`packaged_code_band`] that may be [`packaged_orlando_code_fill`] in
 /// the CONTROL launch.
 ///
-/// The half that makes the floor above a DISCRIMINATOR rather than a presence check: a
-/// checkout binary with no orlando paints the fenced block exactly like the rows below
-/// it, so the fill colour cannot appear in this rectangle at all. MEASURED: none of it,
-/// the band being uniformly `#14161b`. The ceiling is not zero only because a glyph edge
-/// could in principle antialias into the fill's exact value; anything approaching the
-/// floor above means the control has acquired the plugin, which readback lines 2 and 3
-/// would also have caught. Do NOT raise it.
+/// The half that makes the floor above a DISCRIMINATOR rather than a presence check: a checkout
+/// binary with no orlando paints the fenced block exactly like the rows below it, so the fill
+/// colour cannot appear in this rectangle at all. Measured: none of it, the band being uniformly
+/// the checkout's `Normal` background. The ceiling is not zero only because a glyph edge could in
+/// principle antialias into the fill's exact value; anything approaching the floor above means the
+/// control has acquired the plugin, which readback lines 2 and 3 would also have caught. Do NOT
+/// raise it.
 const PACKAGED_CONTROL_MAX_ORLANDO_FRACTION: f64 = 0.01;
 
 /// How many lines the typed `:lua vim.fn.writefile(…)` writes.
@@ -815,11 +815,10 @@ exit 0
 /// derivation, with the measured seam spacing, is in
 /// [`PACKAGED_ORLANDO_MIN_FILL_FRACTION`].
 ///
-/// **The orlando band's discriminating power is MEASURED, not inferred**: the fill
-/// over nine tenths of the band in the packaged launch against `#14161b` over the whole of
-/// the same rectangle in the control. So the feature row rests on pixels as well as on
-/// readback lines 2 and 3, and neither is ticked on what the `hl_eol` mechanism
-/// implies.
+/// **The orlando band's discriminating power is MEASURED, not inferred**: the fill over nine tenths
+/// of the band in the packaged launch against the checkout's `Normal` background over the whole of
+/// the same rectangle in the control. So the feature row rests on pixels as well as on readback
+/// lines 2 and 3, and neither is ticked on what the `hl_eol` mechanism implies.
 ///
 /// ## Falsifiers
 ///
@@ -1416,16 +1415,15 @@ exit 0
 /// INK over [`preview_theme_ink_band`], which a pane showing that background and nothing on
 /// it reads as zero. Neither half stands alone.
 ///
-/// MEASURED for assertion 5 on this smoke's own capture: the background holds over nine
-/// tenths of the derived 70,800-pixel band, and thousands of pixels in a long spread of
-/// shades are not the document's background, against the floor of 200. The SHAPE of
-/// that tail settles more than the count does: a long spread of shades between the
-/// background and the body colour is what text antialiasing draws, and not what a
-/// chrome edge draws — an edge shows two flat colours and a thin seam. So the band is
-/// measured to hold GLYPHS, which is the reading that confirms, for the PACKAGED
-/// binary, the clearance [`preview_theme_ink_band`] infers from the checkout binary's
-/// web-view top edge. Without that reading the clearance rests on an
-/// inference carried from one build to another.
+/// MEASURED for assertion 5 on this smoke's own capture: the background holds over nine tenths of
+/// the derived 70,800-pixel band, and thousands of pixels in a long spread of shades are not the
+/// document's background, against [`PACKAGED_PREVIEW_MIN_DOC_INK_PX`]. The SHAPE of that tail
+/// settles more than the count does: a long spread of shades between the background and the body
+/// colour is what text antialiasing draws, and not what a chrome edge draws — an edge shows two
+/// flat colours and a thin seam. So the band is measured to hold GLYPHS, which is the reading that
+/// confirms, for the PACKAGED binary, the clearance [`preview_theme_ink_band`] infers from the
+/// checkout binary's web-view top edge. Without that reading the clearance rests on an inference
+/// carried from one build to another.
 ///
 /// One launch and not two: the appearance pair is the sibling smoke's claim, and what
 /// is new here is only that the packaged app renders a document at all. The launch runs

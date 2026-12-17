@@ -306,8 +306,9 @@ pub(crate) fn parse_frame_stats_blocks(
         let Some(body) = line.strip_prefix(FRAME_STATS_LINE_PREFIX) else {
             panic!(
                 "{smoke}: line {line_no} of {} does not carry {FRAME_STATS_LINE_PREFIX:?}: \
-                 {line:?}. Assertion 5 checks the same property and should have fired ahead of \
-                 this, so reaching here means the file was rewritten between the two reads.",
+                 {line:?}. The frame-stats smoke's assertion 5 checks the same property ahead of \
+                 this parse, so in that smoke reaching here means the file was rewritten between \
+                 the two reads.",
                 path.display()
             )
         };
@@ -368,8 +369,8 @@ pub(crate) fn parse_frame_stats_blocks(
                 block.footer.is_none(),
                 "{smoke}: report #{} (line {}) has TWO footers, the second at line {line_no} of \
                  {}. A block ends at its footer, so this means a header line went missing and two \
-                 reports have been merged into one — at which point assertion 11's per-report \
-                 comparison is between one report's wake rows and another's counter.",
+                 reports have been merged into one — at which point the frame-stats smoke's \
+                 assertion 11 compares one report's wake rows with another's counter.",
                 block.index,
                 block.line_no,
                 path.display()

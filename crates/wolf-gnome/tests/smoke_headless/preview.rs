@@ -9,7 +9,7 @@ use super::frame_stats::{
 };
 use super::ink::channel_distance;
 use super::preview_render::{
-    PICKOVER_CONTROL_MIN_INK_PX, PICKOVER_HEADING_INK, PICKOVER_HEADING_SEED, PICKOVER_OTHER_FILE,
+    seed_pickover_heading, PICKOVER_CONTROL_MIN_INK_PX, PICKOVER_OTHER_FILE,
     PICKOVER_OTHER_HEADING, PICKOVER_SOURCE_FILE, PICKOVER_SOURCE_HEADING,
     PICKOVER_SOURCE_PARAGRAPH,
 };
@@ -273,7 +273,7 @@ const PREVIEW_RENDER_LABEL: &str = "prev.render";
 /// above the coalesced reading, which no plausible pacing closes: `wtype` running
 /// slower than it asks for stretches step 9's burst and so ADDS cap renders, but at
 /// one per `wolf_core::preview::coalescer::PREVIEW_MAX_STALENESS` that burst would have to last
-/// some six seconds longer than the ~2.4 it does. And it is forty-one below the
+/// some six seconds longer than the couple of seconds it does. And it is forty-one below the
 /// uncoalesced reading, so no per-keystroke build can hide under it.
 ///
 /// Deliberately NOT a ratio against the report's `keys=` counter: the scenario also
@@ -329,9 +329,9 @@ const PREVIEW_CAP_RENDER_FLOOR: u64 = 6;
 ///
 /// `PREVIEW_SETTLE` is measured FROM THE CALL, not from `LoadEvent::Started`, which fires
 /// only once WebKit's WebProcess has spawned, so a `Started`-anchored figure hides part of a
-/// cold open. MEASURED on the Linux gate worker: a cold preview open costs 110.74 / 109.20 /
-/// 110.08 ms call→`Finished`, and the value here is roughly eighteen times that.
-/// Steady-state reloads have no such gap — the body swap itself is 5.3-12.4 ms — but the
+/// cold open. Measured on the Linux gate worker, a cold preview open costs about a tenth of a
+/// second call→`Finished`, and the value here is over an order of magnitude more.
+/// Steady-state reloads have no such gap — the body swap itself takes milliseconds — but the
 /// same budget is spent after the live edit, because what has to land there is a keystroke,
 /// a notification, core's render, a wake and a JavaScript evaluation.
 ///
@@ -2224,13 +2224,13 @@ pub(crate) const PREVIEW_THEME_SOURCE_FILE: &str = "pvtheme.md";
 ///
 /// ## Why it must stay SHORT overall
 ///
-/// Assertion 5's band is the lower half of the pane, and its `>= 90%` threshold
-/// assumes that region is document BACKGROUND rather than text. Roughly four wrapped
-/// lines of 16 px body text is about 96 px of content against a web view some 500 px
-/// tall, so the band sits far below the last line. Growing this fixture eats that
-/// margin; if more ink is ever needed at the TOP, make the LINE longer, not the
-/// document taller. A longer line also wraps further into assertion 4's band in the
-/// editor: see [`CONTROL_MIN_NORMAL_FRACTION`].
+/// The appearance smoke's assertion 5 samples the lower half of the pane, and its `>= 90%`
+/// threshold assumes that region is document BACKGROUND rather than text. Roughly four wrapped
+/// lines of 16 px body text is about 96 px of content against a web view some 500 px tall, so the
+/// band sits far below the last line. Growing this fixture eats that margin; if more ink is ever
+/// needed at the TOP, make the LINE longer, not the document taller. A longer line also wraps
+/// further into the band of the appearance smoke's assertion 4 in the editor: see
+/// [`CONTROL_MIN_NORMAL_FRACTION`].
 pub(crate) const PREVIEW_THEME_SOURCE_BODY: &str =
     "alfa bravo charlie delta echo foxtrot golf hotel india \
                                          juliett kilo lima mike november oscar papa quebec romeo \
@@ -2538,8 +2538,8 @@ pub(crate) fn preview_theme_preview_columns() -> (usize, usize) {
     (x0, x1)
 }
 
-/// The columns sampled inside the EDITOR (left) pane — assertion 4's control — as
-/// `x0..x1`.
+/// The columns sampled inside the EDITOR (left) pane — the control of the appearance smoke's
+/// assertion 4 — as `x0..x1`.
 ///
 /// Derived at the pinned output size: columns 331..686.
 pub(crate) fn preview_theme_editor_columns() -> (usize, usize) {
@@ -2669,7 +2669,7 @@ struct ThemeReadings {
 ///
 /// A `grim` failure has no code of its own: it aborts under `set -eu` and the cage
 /// status carries grim's own. That is deliberate — a capture that did not happen is
-/// not a preview finding, and assertion 2 names it anyway.
+/// not a preview finding, and the appearance smoke's assertion 2 names it anyway.
 pub(crate) const PREVIEW_THEME_SCENARIO: &str = r#"
 set -eu
 
@@ -2746,7 +2746,7 @@ run_launch() {
     #
     # Ctrl+Shift+P, the query, Enter. The OTHER-PANE command and not plain Preview:
     # Preview binds in place, so from one pane it would leave no editor pane for
-    # assertion 4's control band and no right half for assertion 5's sample band.
+    # the appearance smoke's control band and no right half for its sample band.
     # Neither has an accelerator row of its own, so the palette and the :Wolf* Ex
     # commands are their only two routes.
     wtype -M ctrl -M shift -k p -m shift -m ctrl
@@ -3476,16 +3476,17 @@ pub(crate) fn colour_extent(
 ///
 /// ## The pair, and the halves
 ///
-/// The control capture is taken with the preview live in the view it opened with; the
-/// sample after Edit in Another Pane has split the preview's pane, which keeps the preview in
-/// the right window. In each, the pane area below the strips and above the cmdline strip is cut
-/// at its midpoint, and each half's pixels of [`PICKOVER_HEADING_INK`], the `h1`'s pure white,
-/// are counted. The right half must clear [`PICKOVER_CONTROL_MIN_INK_PX`], a floor reused from
-/// the picker smoke rather than re-measured.
+/// The control capture is taken with the preview live in the view it opened with; the sample after
+/// Edit in Another Pane has split the preview's pane, which keeps the preview in the right window.
+/// In each, the pane area below the strips and above the cmdline strip is cut at its midpoint, and
+/// each half's pixels of the `h1`'s pure white, which [`seed_pickover_heading`] seeds and returns,
+/// are counted. The right half must clear [`PICKOVER_CONTROL_MIN_INK_PX`], a floor reused from the
+/// picker smoke rather than re-measured.
 ///
-/// The editor draws a level-1 heading in that white too, as [`PICKOVER_HEADING_SEED`] says. The
-/// control's left pane shows [`PICKOVER_OTHER_HEADING`], at level 2, and must hold no ink; the
-/// sample's left half shows the source's own `h1` in that white, and no assertion reads it.
+/// The editor draws a level-1 heading in that white too, since Neovim's treesitter highlighter
+/// draws it in the seeded group. The control's left pane shows [`PICKOVER_OTHER_HEADING`], at level
+/// 2, and must hold no ink; the sample's left half shows the source's own `h1` in that white, and
+/// no assertion reads it.
 ///
 /// **Ink is the sole discriminator.** The page's background is the editor's own `Normal`, and
 /// so is the view's background before the page paints, so no colour but the document's ink
@@ -3547,7 +3548,7 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
             (PICKOVER_OTHER_FILE, PICKOVER_OTHER_HEADING),
         ],
     );
-    seed_smoke_highlights(&smoke_state_dir(&cwd), PICKOVER_HEADING_SEED);
+    let heading_ink = seed_pickover_heading(&smoke_state_dir(&cwd));
 
     // Forced dark, for the picker smoke's reason: the page's other colours are Neovim's dark ones.
     let config = smoke_config_dir_at(
@@ -3728,8 +3729,8 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
     };
     let ink = |capture: &Capture| {
         (
-            capture.count_exactly(left_half, PICKOVER_HEADING_INK),
-            capture.count_exactly(right_half, PICKOVER_HEADING_INK),
+            capture.count_exactly(left_half, heading_ink),
+            capture.count_exactly(right_half, heading_ink),
         )
     };
 
@@ -3742,13 +3743,13 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
     assert!(
         control_right >= PICKOVER_CONTROL_MIN_INK_PX && control_left == 0,
         "{SMOKE}: in {CONTROL_LABEL}, the right half of the pane area {right_half:?} carries \
-         {control_right} pixels of PICKOVER_HEADING_INK = {PICKOVER_HEADING_INK:?} (needs at \
+         {control_right} pixels of the seeded heading ink {heading_ink:?} (needs at \
          least {PICKOVER_CONTROL_MIN_INK_PX}) and the left half {left_half:?} {control_left} \
          (needs none). This is the CONTROL, taken in the view the preview opened with, before any \
          split, so the sample below would prove nothing whatever it read. Little ink on the right \
          and none on the left: the cold open drew no document. Ink on the left: the preview \
          landed in the left pane, or something besides the preview paints that exact colour, \
-         such as an editor's level-1 heading, which PICKOVER_HEADING_SEED colours as it does the \
+         such as an editor's level-1 heading, which the seed colours as it does the \
          page's (PICKOVER_OTHER_HEADING is level 2 for that reason), and the halves cannot be \
          trusted to tell the preview apart. Capture kept at {}.",
         control_png.display()
@@ -3760,7 +3761,7 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
     assert!(
         sample_right >= PICKOVER_CONTROL_MIN_INK_PX,
         "{SMOKE}: in {SAMPLE_LABEL}, the right half of the pane area {right_half:?} carries \
-         {sample_right} pixels of PICKOVER_HEADING_INK (needs at least \
+         {sample_right} pixels of the seeded heading ink (needs at least \
          {PICKOVER_CONTROL_MIN_INK_PX}), against the control's {control_right}; the left half, \
          now the source's editor, carries {sample_left}. The control passed, so the document \
          rendered before the split and this is the view the split created.\n\

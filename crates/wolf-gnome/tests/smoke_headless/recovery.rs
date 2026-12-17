@@ -435,13 +435,13 @@ pid_is_live() {
 # thread's listed the child, and the child's `PPid:` was the process's own pid.
 #
 # The fast path is not an optimisation for its own sake, it is a CORRECTNESS
-# requirement of the crash smoke. MEASURED 2026-08-02 on the dev machine: one full
-# /proc scan of the shape below costs ~2.6s of wall time (three `sed` forks per
-# process, several hundred processes). `wait_nvim_respawn` runs between the restart
-# and the post-recovery capture, so a scan there alone consumed most of the
-# `liveness_ui::BANNER_VISIBLE_SECS` (4s) window and the banner had auto-dismissed
-# before `grim` fired -- an assertion failing on the harness's own cost. It also
-# turns smoke B's twenty-poll quiet window from ~55s into ~4s.
+# requirement of the crash smoke. Measured on a dev machine, one full /proc scan of the
+# shape below costs a couple of seconds of wall time (three `sed` forks per process,
+# several hundred processes). `wait_nvim_respawn` runs between the restart and the
+# post-recovery capture, so a scan there alone consumed most of the
+# `liveness_ui::BANNER_VISIBLE_SECS` window and the banner had auto-dismissed before
+# `grim` fired -- an assertion failing on the harness's own cost. It also turns smoke
+# B's twenty-poll quiet window from about a minute into a few seconds.
 app_children() {
     if [ -r "/proc/$app_pid/task/$app_pid/children" ]; then
         cat /proc/"$app_pid"/task/*/children 2>/dev/null

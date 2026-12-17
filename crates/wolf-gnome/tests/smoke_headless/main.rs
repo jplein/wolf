@@ -545,13 +545,12 @@ const SIDEBAR_FILLER_BODY: &str = "# FILLER\n";
 
 /// Cage output WIDTH, in pixels, that smoke B derives its button click against.
 ///
-/// MEASURED 2026-08-02, same run as [`PANE_ORIGIN_X_EXPECTED`]: `1280x720`. It is
-/// pinned here — and NOT merely assumed — because the button point has to be
-/// computed BEFORE `cage` is spawned, while the authoritative extents only reach the
-/// Rust side afterwards, on the helper's `ready` line. Smoke B therefore reads the
-/// real extents with [`read_output_extents`] after the run and asserts they equal
-/// these constants, so a changed output size fails loudly with a message that names
-/// the consequence instead of silently retargeting a click.
+/// Measured in the run that measured [`PANE_ORIGIN_X_EXPECTED`]. It is pinned here — and NOT merely
+/// assumed — because the button point has to be computed BEFORE `cage` is spawned, while the
+/// authoritative extents only reach the Rust side afterwards, on the helper's `ready` line. Smoke B
+/// therefore reads the real extents with [`read_output_extents`] after the run and asserts they
+/// equal these constants, so a changed output size fails loudly with a message that names the
+/// consequence instead of silently retargeting a click.
 const CAGE_OUTPUT_W_EXPECTED: i64 = 1280;
 
 /// Cage output HEIGHT, in pixels. See [`CAGE_OUTPUT_W_EXPECTED`].
@@ -594,10 +593,9 @@ const PROBE_Y: i32 = 360;
 /// x of the editor pane's TEXT GRID origin in output pixels, as DERIVED from the
 /// probe click: `PROBE_X - (c0 - 1) * cell_w`.
 ///
-/// MEASURED 2026-08-04 on a **1280x720** cage output at `WOLF_FONT_PT` =
-/// [`SMOKE_FONT_PT`]: the probe at `(640, 360)` lands on Neovim cell
-/// `(line 5, col 17)` with `cell_w = 22.4765625`, `cell_h = 44.0`, giving a derived
-/// origin of `(280.375, 184.0)`.
+/// Measured on the pinned cage output at `WOLF_FONT_PT` = [`SMOKE_FONT_PT`]: the probe at
+/// [`PROBE_X`], [`PROBE_Y`] lands on Neovim cell `(line 5, col 17)`, and the metrics path's
+/// `cell_w` and `cell_h` derive this value and [`PANE_ORIGIN_Y_EXPECTED`]'s from it.
 ///
 /// ## Why it moved, and why the previous value was worse than wrong
 ///
@@ -623,11 +621,10 @@ const PANE_ORIGIN_X_EXPECTED: f64 = 280.375;
 
 /// y of the editor pane's TEXT GRID origin in output pixels, as DERIVED from the
 /// probe click: `PROBE_Y - (l0 - 1) * cell_h`. See [`PANE_ORIGIN_X_EXPECTED`] for the
-/// measurement, its date and the cage output size it was taken on.
+/// measurement and the cage output size it was taken on.
 ///
-/// MEASURED 2026-08-04: `184.0`, up from `52.0`. In y the chrome is the whole
-/// statusbar strip plus the top padding, so this is the header bar's height plus the
-/// strip plus `EDITOR_PADDING_PX`, plus the probe's sub-cell phase.
+/// In y the chrome is the whole statusbar strip plus the top padding, so this is the header
+/// bar's height plus the strip plus `EDITOR_PADDING_PX`, plus the probe's sub-cell phase.
 ///
 /// It is the one-tab value under either `gtk-titlebar-style`, and under `tabs` the
 /// two-tab value as well, which `titlebar_tabs.rs`'s HT1 checks.
@@ -712,17 +709,17 @@ const OVERLAY_ORIGIN_Y_EXPECTED: f64 = 47.0;
 /// out of it, and all three are load-bearing for
 /// `native_tabs_open_switch_and_close_under_cage`:
 ///
-/// * **The bar is 47 px tall at two pages**, and the pane area's top edge moves from
-///   [`OVERLAY_ORIGIN_Y_EXPECTED`] (47) to 94 — the two are equal by coincidence of
-///   theme metrics, not by construction, so neither may be derived from the other.
-/// * **The bar spans the FULL 1280 px output, not the pane area.** It is appended to
+/// * **The bar is this tall at two pages**, and the pane area's top edge moves down by it
+///   from [`OVERLAY_ORIGIN_Y_EXPECTED`], the header bar's height. The two heights are equal
+///   by coincidence of theme metrics, not by construction, so neither may be derived from
+///   the other.
+/// * **The bar spans the FULL output width, not the pane area.** It is appended to
 ///   the window's vertical `gtk::Box` ABOVE the `gtk::Paned`, so it starts at x = 0
 ///   and is not inset by the sidebar. A click derived from
-///   [`OVERLAY_ORIGIN_X_EXPECTED`] would land ~251 px right of where it was meant to.
-///   With two equal tabs the measured centres are x = 320 and x = 960; see
-///   `TABS_FIRST_TAB_CENTRE_FRACTION`.
-/// * **The bar ANIMATES in over roughly one second** — successive frames read 0, 2,
-///   13, … , 47. Anything that depends on its final height, whether an injected click
+///   [`OVERLAY_ORIGIN_X_EXPECTED`] would land that far right of where it was meant to.
+///   Two equal tabs split it evenly; see `TABS_FIRST_TAB_CENTRE_FRACTION`.
+/// * **The bar ANIMATES in over roughly one second**, its height growing frame by frame
+///   from zero. Anything that depends on its final height, whether an injected click
 ///   or a `winheight(0)` readback, must be taken AFTER it settles; the scenario's
 ///   `TABS_BAR_SETTLE` is that budget.
 ///
@@ -5703,8 +5700,8 @@ fn decode_capture(path: &Path, smoke: &str, label: &str) -> Capture {
         "{smoke}: {label}'s capture {} is {width}x{height}, not the {want_w}x{want_h} this binary \
          pins as the cage output. EVERY sampling rectangle in this smoke is derived from those two \
          numbers plus OVERLAY_ORIGIN_*_EXPECTED, so a different output size does not merely shift \
-         the bands — it aims them at panes that are not where they were measured, and assertions \
-         4, 5 and 6 would all be reading the wrong region while still producing plausible \
+         the bands — it aims them at panes that are not where they were measured, and every \
+         assertion on them would be reading the wrong region while still producing plausible \
          percentages. Re-measure the output and the overlay origin together; do not adjust one.",
         path.display()
     );

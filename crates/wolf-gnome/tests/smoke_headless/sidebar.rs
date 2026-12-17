@@ -2089,9 +2089,9 @@ fn window_title_shows_the_working_directory_under_cage() {
 /// coordinator finds no tab on the folder and a current tab with a directory, so it opens
 /// a window whose tree sidebar is rooted at the folder when it is built, and records the
 /// folder through `WolfCore::record_recent_dir`. The dialog itself is unreachable under
-/// `cage`, which has no portal backend; `tests/README.md` lists it under "Deliberate test
-/// gaps". `smoke_headless/open_folder.rs` drives the other two steps and the project
-/// state.
+/// `cage`, which has no portal backend, a gap
+/// `crates/wolf-gnome/tests/README.md#deliberate-test-gaps` lists, and
+/// `smoke_headless/open_folder.rs` drives the other two steps and the project state.
 ///
 /// ## The premise, and where it is measured
 ///

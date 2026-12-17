@@ -616,14 +616,12 @@ exit 0
 /// **A plain `Ctrl+<letter>` press while a compose sequence is pending does not
 /// reach Neovim.**
 ///
-/// This is the executable form of one bullet under "Present limitations" in
-/// `notes/wolf-gnome/present-limitations.md`, the one beginning *"While a compose sequence
-/// is pending, a plain `Ctrl+<letter>` press is claimed by the input method and does
-/// not reach Neovim, and the sequence survives it"*. That sentence qualifies two
-/// sentences of "The accelerator namespace" — the ones saying a disabled action's
-/// accelerator falls through to Neovim and that plain `Ctrl+C` / `Ctrl+V` still reach
-/// it — so it is the sharpest claim in that file, and until this smoke existed it
-/// rested on a probe that has been deleted.
+/// While a compose sequence is pending, a plain `Ctrl+<letter>` press is claimed by the input
+/// method and does not reach Neovim, and the sequence survives it, as
+/// `notes/wolf-gnome/present-limitations.md` records. That qualifies the rule
+/// `notes/wolf-gnome/the-accelerator-namespace.md` states, that a disabled action's accelerator
+/// falls through to Neovim and that plain `Ctrl+C` / `Ctrl+V` still reach it, and this smoke is
+/// the evidence for it.
 ///
 /// ## The two arms, and why one alone would prove nothing
 ///
@@ -831,14 +829,12 @@ fn a_control_chord_while_composing_is_claimed_by_the_input_method_under_cage() {
          pressed. Classify the reading:\n\
          {IMCHORD_WINDOWS_SPLIT} means the chord and its argument BOTH reached Neovim while a \
          compose sequence was pending. **That is a genuine finding, not a broken test.** It makes \
-         the bullet under \"Present limitations\" in `notes/wolf-gnome/present-limitations.md` \
-         — the one \
-         beginning \"While a compose sequence is pending, a plain `Ctrl+<letter>` press is claimed \
-         by the input method and does not reach Neovim, and the sequence survives it\" — FALSE \
-         against the shipped glue, together with the qualifying clauses it puts on \"The \
-         accelerator namespace\". The measurement behind that bullet came from a probe that has \
-         been deleted, so this run is the better evidence: correct the document, and do NOT weaken \
-         this assertion to agree with it.\n\
+         the bullet of `notes/wolf-gnome/present-limitations.md` beginning \"While a compose \
+         sequence is pending, a plain `Ctrl+<letter>` press is claimed by the input method and \
+         does not reach Neovim, and the sequence survives it\" FALSE against the shipped glue, \
+         together with the clauses it puts on `notes/wolf-gnome/the-accelerator-namespace.md`'s \
+         rule. This run is that bullet's evidence: correct the document, and do NOT weaken this \
+         assertion to agree with it.\n\
          More than {IMCHORD_WINDOWS_SPLIT} means something split twice, which neither arm can \
          produce — suspect a stray keystroke or a doubled key path.\n\
          One further reading to expect on purpose: the repair \

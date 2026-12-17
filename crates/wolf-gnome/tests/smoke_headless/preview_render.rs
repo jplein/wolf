@@ -212,19 +212,41 @@ const CODEHL_LANGTREE_OK: &str = "OK";
 ///
 /// A `pre` shows it only under that seed. Without it, no group of the code background's chain
 /// sets a background under the built-in colorscheme, measured under the app's `init.lua`, and a
-/// `pre` paints `Normal`'s, so a smoke that locates a `pre` by this colour seeds it.
-pub(crate) const CODEHL_PRE_BG: Rgb8 = (0x2c, 0x2e, 0x33);
+/// `pre` paints `Normal`'s, so a smoke takes this colour only from [`seed_code_block`].
+const CODEHL_PRE_BG: Rgb8 = (0x2c, 0x2e, 0x33);
 
-/// The Lua each smoke that locates a `pre` by [`CODEHL_PRE_BG`] appends to its Neovim's
-/// `init_user.lua`, through [`seed_smoke_highlights`].
+/// The Lua [`seed_code_block`] appends to a smoke's Neovim's `init_user.lua`, through
+/// [`seed_smoke_highlights`].
 ///
 /// The first line is orlando's own default, which no checkout runs: `OrlandoCodeBlock` linked to
 /// `CursorLine`, so a code block's background is `CursorLine`'s. The second gives code text a
 /// neutral colour: under the built-in colorscheme `@markup.raw.markdown_inline` resolves to the
 /// chromatic `#8cf8f7`, which would put chroma into an unhighlighted block.
-pub(crate) const CODE_BLOCK_SEED: &str = "vim.api.nvim_set_hl(0, \"OrlandoCodeBlock\", \
+const CODE_BLOCK_SEED: &str = "vim.api.nvim_set_hl(0, \"OrlandoCodeBlock\", \
      { link = \"CursorLine\", default = true })\n\
      vim.api.nvim_set_hl(0, \"@markup.raw.markdown_inline\", { fg = 0xe6e6e6 })";
+
+/// The `pre` backgrounds a page shows under [`CODE_BLOCK_SEED`], one per appearance, as
+/// [`seed_code_block`] returns them.
+pub(crate) struct SeededPreBg {
+    /// Under `appearance: dark`, [`CODEHL_PRE_BG`].
+    pub(crate) dark: Rgb8,
+    /// Under `appearance: light`, [`CODEBG_LIGHT_PRE_BG`].
+    pub(crate) light: Rgb8,
+}
+
+/// Appends [`CODE_BLOCK_SEED`] to the `init_user.lua` of the smoke whose state dir is
+/// `state_dir`, through [`seed_smoke_highlights`], and returns the `pre` backgrounds it gives.
+///
+/// The colours hold only under the seed, so they are private to this module and a smoke takes
+/// them from here, which it cannot do without seeding.
+pub(crate) fn seed_code_block(state_dir: &Path) -> SeededPreBg {
+    seed_smoke_highlights(state_dir, CODE_BLOCK_SEED);
+    SeededPreBg {
+        dark: CODEHL_PRE_BG,
+        light: CODEBG_LIGHT_PRE_BG,
+    }
+}
 
 /// The least CHROMA a pixel must carry to count as highlighter ink.
 ///
@@ -454,8 +476,8 @@ fn majority_colour_runs(
 ///
 /// ONE launch, at a forced `dark` appearance. Unlike the preview-appearance smoke, the
 /// appearance is not this smoke's SUBJECT — it is a precondition for the two theme
-/// colours the samplers compare against — so "the pair is what discriminates" does not
-/// apply here and a second launch would buy nothing but runtime.
+/// colours the samplers compare against — so nothing here has to tell a pushed appearance from
+/// a stuck one, and a second launch would buy nothing but runtime.
 ///
 /// ## Exit codes, and why there are only two
 ///
@@ -694,7 +716,7 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
     let cwd = make_temp_cwd();
     let body = codehl_source_body();
     write_relaunch_fixtures(SMOKE, &cwd, &[(CODEHL_SOURCE_FILE, body.as_str())]);
-    seed_smoke_highlights(&smoke_state_dir(&cwd), CODE_BLOCK_SEED);
+    let pre_bg = seed_code_block(&smoke_state_dir(&cwd)).dark;
 
     // Its own config at a forced dark appearance: the asserted colours are Neovim's dark ones, so a
     // re-pin of the shared seeded value would sample a light document while still finding rows.
@@ -799,11 +821,11 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
     let blocks = bridged_majority_runs(
         &capture,
         block_scan,
-        CODEHL_PRE_BG,
+        pre_bg,
         CODEHL_MAX_INK_GAP_ROWS,
         CODEHL_MIN_BLOCK_ROWS,
     );
-    let strips = majority_colour_runs(&capture, block_scan, CODEHL_PRE_BG, 1);
+    let strips = majority_colour_runs(&capture, block_scan, pre_bg, 1);
     eprintln!(
         "{SMOKE} readings: CODEHL_PRE_BG bridged runs {blocks:?}; strips of any height, \
          unbridged, {strips:?}"
@@ -816,7 +838,7 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
          {CODEHL_MAX_INK_GAP_ROWS} rows closed, below the pane area's top (row {scan_y0}), \
          expected exactly 2: {blocks:?}. The unbridged strips of any height are {strips:?}. ZERO \
          means no code block rendered as a `pre` at all — the document is not the fixture, or \
-         `CODEHL_PRE_BG` = {CODEHL_PRE_BG:?}, the seeded `OrlandoCodeBlock`'s, is not the `pre` \
+         `CODEHL_PRE_BG` = {pre_bg:?}, the seeded `OrlandoCodeBlock`'s, is not the `pre` \
          background, or the appearance is not dark. ONE means the \
          two blocks merged, which needs the 24 px inter-block gap to have shrunk to \
          CODEHL_MAX_INK_GAP_ROWS or below — or means one fence did not render as a block, which \
@@ -830,7 +852,7 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
          renderer put them. Capture kept at {}. {}",
         blocks.len(),
         out_png.display(),
-        row_hits_listing(block_scan, &capture.row_hits(block_scan, CODEHL_PRE_BG))
+        row_hits_listing(block_scan, &capture.row_hits(block_scan, pre_bg))
     );
 
     // Same run count and same height: a run clipped by the scan limit is still one run, and a clipped
@@ -1245,8 +1267,8 @@ fn preview_code_block_background_follows_the_configured_appearance_under_cage() 
     );
     let state_dark = smoke_state_dir_at(&cwd, CODEBG_DARK_SUFFIX);
     let state_light = smoke_state_dir_at(&cwd, CODEBG_LIGHT_SUFFIX);
-    seed_smoke_highlights(&state_dark, CODE_BLOCK_SEED);
-    seed_smoke_highlights(&state_light, CODE_BLOCK_SEED);
+    let pre_bg_dark = seed_code_block(&state_dark).dark;
+    let pre_bg_light = seed_code_block(&state_light).light;
 
     assert_ne!(
         config_dark,
@@ -1344,17 +1366,17 @@ fn preview_code_block_background_follows_the_configured_appearance_under_cage() 
         CodeBgLaunch {
             label: "run 1 (appearance: dark)",
             capture: &dark,
-            pre_bg: CODEHL_PRE_BG,
+            pre_bg: pre_bg_dark,
             pre_bg_name: "CODEHL_PRE_BG",
-            other_pre_bg: CODEBG_LIGHT_PRE_BG,
+            other_pre_bg: pre_bg_light,
             other_pre_bg_name: "CODEBG_LIGHT_PRE_BG",
         },
         CodeBgLaunch {
             label: "run 2 (appearance: light)",
             capture: &light,
-            pre_bg: CODEBG_LIGHT_PRE_BG,
+            pre_bg: pre_bg_light,
             pre_bg_name: "CODEBG_LIGHT_PRE_BG",
-            other_pre_bg: CODEHL_PRE_BG,
+            other_pre_bg: pre_bg_dark,
             other_pre_bg_name: "CODEHL_PRE_BG",
         },
     ] {
@@ -1608,19 +1630,30 @@ const PICKOVER_SUFFIX: &str = "-pickover";
 /// colour [`pickover_fill_reference_band`] reads back. MEASURED inside the rectangle assertions
 /// 7 and 8 sample: over a thousand of these pixels on the control capture and none on the
 /// sample.
-pub(crate) const PICKOVER_HEADING_INK: Rgb8 = (0xff, 0xff, 0xff);
+const PICKOVER_HEADING_INK: Rgb8 = (0xff, 0xff, 0xff);
 
-/// The Lua the smokes that count [`PICKOVER_HEADING_INK`] append to their Neovim's
-/// `init_user.lua`, through [`seed_smoke_highlights`]: `@markup.heading.1.markdown`'s
-/// foreground, which an `h1` takes, as that ink. Under the built-in colorscheme the group reads
+/// The Lua [`seed_pickover_heading`] appends to a smoke's Neovim's `init_user.lua`, through
+/// [`seed_smoke_highlights`]: `@markup.heading.1.markdown`'s foreground, which an `h1` takes, as
+/// [`PICKOVER_HEADING_INK`]. Under the built-in colorscheme the group reads
 /// `Title`'s `#e0e2ea`, the body text's colour.
 ///
 /// Neovim's treesitter highlighter draws an editor's level-1 Markdown heading in the same
 /// group, so an editor pane showing one carries the ink too, while a level-2 heading's
 /// `@markup.heading.2.markdown` keeps `#e0e2ea`: measured under the app's `init.lua` with this
 /// seed applied.
-pub(crate) const PICKOVER_HEADING_SEED: &str =
+const PICKOVER_HEADING_SEED: &str =
     "vim.api.nvim_set_hl(0, \"@markup.heading.1.markdown\", { fg = 0xffffff })";
+
+/// Appends [`PICKOVER_HEADING_SEED`] to the `init_user.lua` of the smoke whose state dir is
+/// `state_dir`, through [`seed_smoke_highlights`], and returns [`PICKOVER_HEADING_INK`], the `h1`
+/// colour it gives.
+///
+/// The colour holds only under the seed, so it is private to this module and a smoke takes it
+/// from here, which it cannot do without seeding.
+pub(crate) fn seed_pickover_heading(state_dir: &Path) -> Rgb8 {
+    seed_smoke_highlights(state_dir, PICKOVER_HEADING_SEED);
+    PICKOVER_HEADING_INK
+}
 
 /// The colour the overlay box reads when `overlay_style::apply` reaches nothing: the
 /// `GtkListBox`'s own `@view_bg_color`, as `(r, g, b)`.
@@ -1634,7 +1667,7 @@ pub(crate) const PICKOVER_HEADING_SEED: &str =
 /// that does not, and it is the only assertion in this binary that can tell "the overlay
 /// stylesheet resolved" from "some widget under it painted something opaque".
 ///
-/// MEASURED `(29, 29, 32)` with `overlay_style::apply`'s body emptied: uniform across the
+/// Measured with `overlay_style::apply`'s body emptied: this colour, uniform across the
 /// whole of [`pickover_fill_reference_band`] and absent from the control, so that
 /// build reaches and passes assertion 8.
 ///
@@ -1681,8 +1714,8 @@ pub(crate) const PICKOVER_CONTROL_MIN_INK_PX: usize = 500;
 ///
 /// The rectangle assertions 7 and 8 read is R inset by [`PICKOVER_CORNER_INSET_PX`] on
 /// the right and the bottom, which puts the box's rounded corner outside it altogether,
-/// and started below the picker's selected row. MEASURED: the whole rectangle is the one
-/// colour `(54, 54, 58)` and the histogram of everything else is EMPTY.
+/// and started below the picker's selected row. Measured off the retained sample capture: the
+/// whole rectangle is the box's one fill colour and the histogram of everything else is EMPTY.
 ///
 /// The floor is not raised to that measurement, and the gap is reserved rather than
 /// leftover: the slack is for a list row that renders taller than it does today, which
@@ -1808,30 +1841,31 @@ const PICKOVER_CORNER_INSET_PX: usize = 12;
 
 /// The colour libadwaita paints behind the picker's SELECTED list row, as `(r, g, b)`.
 ///
-/// Assertion 9 finds the selected row by this colour and measures how many rows tall the
-/// run of it is. That height is the only reading in this binary that can see the
-/// `padding: 8px 10px` `overlay_style::OVERLAY_CSS_DATA` puts on `list > row` — the half
-/// of the menu appearance [`PICKOVER_UNSTYLED_FILL`] says nothing about, because the box's
-/// surface is the same colour whether its rows are menu-sized or packed.
+/// The picker-over-preview smoke's assertion 9 finds the selected row by this colour and measures
+/// how many rows tall the run of it is. That height is the only reading in this binary that can see
+/// the `padding: 8px 10px` `overlay_style::OVERLAY_CSS_DATA` puts on `list > row` — the half of the
+/// menu appearance [`PICKOVER_UNSTYLED_FILL`] says nothing about, because the box's surface is the
+/// same colour whether its rows are menu-sized or packed.
 ///
-/// MEASURED `(54, 74, 101)` off the retained sample capture, across the full width of the
-/// box's content area and some thirty rows tall. That capture was drawn by GSK's GL
-/// renderer; under its cairo renderer, which GTK falls back to where no GL is available,
-/// the same row reads `(53, 73, 100)`, one step low on every channel. Assertion 9 therefore
-/// compares within [`PICKOVER_ROW_HIGHLIGHT_TOLERANCE`] rather than exactly.
+/// Measured off the retained sample capture, across the full width of the box's content area and
+/// some thirty rows tall. That capture was drawn by GSK's GL renderer; under its cairo renderer,
+/// which GTK falls back to where no GL is available, the same row reads one step low on every
+/// channel. The picker-over-preview smoke's assertion 9 therefore compares within
+/// [`PICKOVER_ROW_HIGHLIGHT_TOLERANCE`] rather than exactly.
 ///
 /// It is a libadwaita value rather than one this crate owns — Adwaita's `:selected`
 /// treatment is the accent blended into the popover background — and the cost of naming it
 /// is stated rather than hidden, the way [`PICKOVER_UNSTYLED_FILL`]'s is. The degradation
 /// runs the OTHER way round from that constant's, which is the useful half of the
 /// difference: a libadwaita that re-tints `:selected` by more than the tolerance matches no
-/// pixel, so assertion 9 reddens with a height of ZERO rather than quietly stopping
+/// pixel, so that assertion reddens with a height of ZERO rather than quietly stopping
 /// discriminating. Loud, but saying nothing about this front end — which is why zero is the
 /// first reading that assertion's message names and tells apart from a padding regression.
 pub(crate) const PICKOVER_ROW_HIGHLIGHT: Rgb8 = (0x36, 0x4a, 0x65);
 
 /// How many steps per channel a pixel may differ from [`PICKOVER_ROW_HIGHLIGHT`] and still
-/// count as the selected row in assertion 9's scan, through [`rgb_within`].
+/// count as the selected row in the scan of the picker-over-preview smoke's assertion 9, through
+/// [`rgb_within`].
 ///
 /// One, because that is the whole of the measured disagreement between GSK's two
 /// renderers on this blend: `(54, 74, 101)` under GL and `(53, 73, 100)` under cairo. The
@@ -1844,8 +1878,9 @@ pub(crate) const PICKOVER_ROW_HIGHLIGHT: Rgb8 = (0x36, 0x4a, 0x65);
 /// degradation [`PICKOVER_ROW_HIGHLIGHT`] is written to make loud.
 /// [`row_highlight_tolerance_admits_the_cairo_reading_and_nothing_near`] pins both edges.
 ///
-/// The fill side of the scan stays EXACT: that colour is read out of the same capture by
-/// assertion 4, so it is already in whichever renderer's rounding drew the frame.
+/// The fill side of the scan stays EXACT: that colour is read out of the same capture by the
+/// picker-over-preview smoke's assertion 4, so it is already in whichever renderer's rounding drew
+/// the frame.
 pub(crate) const PICKOVER_ROW_HIGHLIGHT_TOLERANCE: u8 = 1;
 
 /// The fewest rows tall the picker's SELECTED list row may render.
@@ -1874,11 +1909,11 @@ pub(crate) const PICKOVER_ROW_HIGHLIGHT_TOLERANCE: u8 = 1;
 /// the wrong axis, or a `list > row` selector that stopped matching.
 pub(crate) const PICKOVER_MIN_SELECTED_ROW_H_PX: usize = 28;
 
-/// How many pixels of the scanned column span a row must carry of one colour before
-/// assertion 9's scan calls the row that colour.
+/// How many pixels of the scanned column span a row must carry of one colour before the scan
+/// of the picker-over-preview smoke's assertion 9 calls the row that colour.
 ///
-/// The span scanned is [`pickover_fill_reference_band`]'s own 200 columns, which assertion
-/// 4 has already established are inside the box, and which sit inside the selected row's
+/// The span scanned is [`pickover_fill_reference_band`]'s own 200 columns, which that smoke's
+/// assertion 4 has already established are inside the box, and which sit inside the selected row's
 /// measured extent with room to spare on either side. A row of the box's empty area below
 /// the selection reads all 200 as the fill. A row of the selection itself reads those 200
 /// minus whatever its LABEL covers — one left-aligned `gtk::Label` holding the entry's
@@ -1983,8 +2018,7 @@ pub(crate) fn pickover_fill_reference_band() -> SampleRect {
 /// list to settle) sufficient — which is also what `PICKER_SCENARIO` spends before
 /// its Enter. MEASURED: that budget held first time and across four executions with no
 /// flake, and the symptom a short settle would produce never appeared once — the sample
-/// capture's sampled rectangle read no [`PREVIEW_DARK_BG`] every time. The
-/// whole smoke costs 12.25 s, reproducible to the centisecond across three green runs.
+/// capture's sampled rectangle read no [`PREVIEW_DARK_BG`] every time.
 ///
 /// That symptom is still the one to look for if the budget ever does go short, and it
 /// is specific rather than a mystery: that rectangle in the sample capture reads
@@ -2296,7 +2330,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
             (PICKOVER_OTHER_FILE, PICKOVER_OTHER_HEADING),
         ],
     );
-    seed_smoke_highlights(&smoke_state_dir(&cwd), PICKOVER_HEADING_SEED);
+    let heading_ink = seed_pickover_heading(&smoke_state_dir(&cwd));
 
     // Its own config at a forced dark appearance: the asserted colours are Neovim's dark ones, so a
     // re-pin of the shared seeded value would sample a light document while still finding edges.
@@ -2451,7 +2485,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
          the smoke could not distinguish a box that covers the preview from one that does not."
     );
     assert_ne!(
-        fill, PICKOVER_HEADING_INK,
+        fill, heading_ink,
         "{SMOKE}: the picker's fill colour read back as {fill:?}, which is exactly \
          PICKOVER_HEADING_INK — the rendered heading's own colour. Assertion 8 counts both inside \
          one rectangle, so they must differ for its zero-ink half to mean anything."
@@ -2665,7 +2699,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
         sampled.pixels(),
         "the control capture's dark-background fraction",
     );
-    let control_ink = control.count_exactly(sampled, PICKOVER_HEADING_INK);
+    let control_ink = control.count_exactly(sampled, heading_ink);
     eprintln!(
         "{SMOKE} readings: sampled {sampled:?}, {} pixels; control dark fraction \
          {control_dark_fraction:.4}, control ink {control_ink}",
@@ -2692,7 +2726,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
     assert!(
         control_ink >= PICKOVER_CONTROL_MIN_INK_PX,
         "{SMOKE}: in {CONTROL_LABEL}, the sampled rectangle {sampled:?} carries only {control_ink} \
-         pixels that are exactly PICKOVER_HEADING_INK = {PICKOVER_HEADING_INK:?}, below the \
+         pixels that are exactly PICKOVER_HEADING_INK = {heading_ink:?}, below the \
          {PICKOVER_CONTROL_MIN_INK_PX} floor; the measurement is over a thousand. The \
          dark-background floor above passed, which a blank view and the editor pane both read, so \
          this count is what says the rectangle is a rendered preview. A count of ZERO is the named \
@@ -2709,7 +2743,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
     // Assertion 8: exact zeros, as S skips the shadow, the corner and the selected
     // row, so it holds one colour. Measured none, none and all fill.
     let sample_dark = sample.count_exactly(sampled, PREVIEW_DARK_BG);
-    let sample_ink = sample.count_exactly(sampled, PICKOVER_HEADING_INK);
+    let sample_ink = sample.count_exactly(sampled, heading_ink);
     let sample_fill = sample.count_exactly(sampled, fill);
     let sample_fill_fraction = band_fraction(
         sample_fill,
@@ -2726,7 +2760,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
             && sample_fill_fraction >= PICKOVER_SAMPLE_MIN_FILL_FRACTION,
         "{SMOKE}: in {SAMPLE_LABEL}, the sampled rectangle {sampled:?} ({} pixels) reads \
          {sample_dark} pixels of PREVIEW_DARK_BG = {PREVIEW_DARK_BG:?} (needs exactly 0), \
-         {sample_ink} pixels of PICKOVER_HEADING_INK = {PICKOVER_HEADING_INK:?} (needs exactly 0), \
+         {sample_ink} pixels of PICKOVER_HEADING_INK = {heading_ink:?} (needs exactly 0), \
          and {sample_fill_fraction:.4} of the picker's own fill {fill:?} (needs >= \
          {PICKOVER_SAMPLE_MIN_FILL_FRACTION}). The measurements are none, none and all \
          of it. This rectangle is the overlap trimmed on its right and bottom by \

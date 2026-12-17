@@ -609,7 +609,7 @@ pub(crate) const DIVIDER_OCR_RIGHT: &str = "dividerbravo";
 /// MEASURED for the `~` column, with a heading and nothing else in the file: the
 /// narrow pane renders that one short line above a bare vertical column of markers,
 /// and the heading read as `4 DIVIDERBR=I-\V0`. The glyphs were not the problem —
-/// the `A` bitmaps in the two panes are pixel-identical bar a two-pixel offset, and
+/// the `A` bitmaps in the two panes are pixel-identical bar an offset of a pixel or two, and
 /// the SAME pixels moved into the wide pane read `DIVIDERBRAVO` correctly. Three
 /// controlled ablations on the retained PNG isolated it: masking out the block
 /// cursor and padding the image both left the misread in place, while blanking the
@@ -905,11 +905,9 @@ bisect_divider() {
 #     after the drag   dvright nvim_win_get_width=22 winwidth=13 | dvleft nvim_win_get_width=22 winwidth=28
 #
 # So `nvim_win_get_width` is BLIND to every drag this smoke performs: a readback
-# built on it reports identical widths before and after, which is exactly how this
-# smoke first failed (22/22 cells either side of a drag the screenshot showed
-# plainly). Worse than insensitive, it also drifts on its own across the relaunch
-# -- 39/5 for panes drawn 679 and 349 px wide -- so it is not a quantity any
-# assertion here may rest on.
+# built on it reports identical widths before and after a drag the screenshot shows
+# plainly. Worse than insensitive, it also drifts on its own across the relaunch, to a
+# split far from the one drawn, so it is not a quantity any assertion here may rest on.
 #
 # Keyed by BUFFER NAME, not by window number: run 1 builds its split with an
 # interactive `<C-w>v` while run 2's is rebuilt by `wolf_rebuild_layout`, and nvim
