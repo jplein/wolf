@@ -6,7 +6,7 @@ The AppKit application: windows, views, menus, and the coordinator that owns the
 
 ## Layout
 
-The subdirectories are folders of this module, not modules of their own, and this README covers them but `Pickers/`.
+Its subdirectories are folders of this module, not modules, and this README covers them but `Pickers/`.
 
 - `AppDelegate` is the coordinator: launch and restore, the live tabs, the window state and the menus' actions.
 - `AppMenu` and `CommandDispatcher` follow [the command lifecycle](../../../../specs/command-lifecycle.md).
@@ -15,7 +15,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 ## Tabs and threads
 
 - A tab's teardown shuts its `TabCore`'s core down, or detaches a tab on a session ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-neovim-per-tab)).
-- Everything here runs on the main thread, every `WolfCoreHandle` call included, so `WindowRegistry` and `FrameMetrics` take no lock. A wake callback, which [defers](../../../wolf-ffi/src/README.md#wakes) to the main queue, and a call that can wait past a frame run off it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
+- Everything here runs on the main thread, every `WolfCoreHandle` call included, so `WindowRegistry` and `FrameMetrics` take no lock. A wake callback, which [defers](../../../wolf-ffi/src/README.md#wakes) to the main queue, and a call that can wait past a frame run off it, but not launch's calls or a tab's attach ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
 - A per-core wake resolves its token through `WindowRegistry`, and does nothing once its tab has closed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
 - Tab focus and the stacking order follow the main window, not the key one ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#tab-focus-follows-the-main-window)).
 
@@ -28,14 +28,14 @@ The subdirectories are folders of this module, not modules of their own, and thi
 ## The editor area
 
 - `PaneContainerView` is a flat view that paints every pane itself, never a tree of nested split views ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-flat-pane-view-not-nested-split-views)).
-- The view paints the layout core's [pane model](../../../../specs/pane-model.md) publishes and sends core every layout operation, keeping no pane state of its own; an operation outside a render wake reads the layout again through `applyLayout()` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
+- The view paints the layout core's [pane model](../../../../specs/pane-model.md) publishes and sends core every layout operation, keeping no pane state; an operation outside a render wake reads the layout again through `applyLayout()` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
 - A divider or drawer-edge drag floors each side by `DividerDragSeam` and `DrawerLayout.draggedWeight` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
-- A per-window map survives a crash-restart unless `resetAfterRestart()` clears it, so a new map is cleared there.
+- A new per-window map is cleared in `resetAfterRestart()`, or it survives a crash-restart.
 - A new input to `draw` joins `PanePaintKey` or `ViewPaintKey`, or a render wake leaves it stale on screen ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#what-a-render-wake-repaints)).
 - A painter fills a whole row's backgrounds before it draws the row's glyphs ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and a drawing subview of `PaneContainerView` clips to its bounds ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
 - A terminal view or a preview web view a [zoom](../../../../specs/pane-model.md#zoom) hides is kept with `isHidden` set, never removed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
 - A click that focuses a pane goes through `focusClickedPane`, which sends `pane_focus` ([Focus](../../../../specs/pane-model.md#focus), [why](../../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
-- A site that refuses or fails a user action says why through `PaneContainerView.refuse(_:)`, and a programming error or a developer diagnostic through `NSLog` alone.
+- A site that refuses or fails a user action says why through `PaneContainerView.refuse(_:)`, and a programming error or developer diagnostic through `NSLog` alone.
 
 ## Terminal panes
 

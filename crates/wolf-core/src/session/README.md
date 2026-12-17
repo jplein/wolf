@@ -61,10 +61,10 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 ## Remote
 
-- `Remote` runs the system `ssh` as [Remote](../../../../specs/sessions.md#remote) says, never an ssh library, with the options of `remote.rs`'s `SSH_OPTIONS` ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#the-system-ssh)).
+- `Remote` runs the system `ssh` as [Remote](../../../../specs/sessions.md#remote) says, never an ssh library, with `remote.rs`'s `SSH_OPTIONS` ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#the-system-ssh)).
 - A channel's command line holds fixed words and a session ID alone ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#no-typed-text-on-the-command-line)).
 - The remote command runs `wolf` through the remote account's login shell, or, given the machine's `remote-wolf` path, runs that path with no login shell ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#the-login-shell-and-the-override)).
-- The client writes nothing before a remote command's ready line, `READY`, and `wolf internal-broker` and `wolf internal-attach` write every diagnostic to stderr ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#the-ready-line)).
+- The client writes nothing before a remote command's line ending in `READY`, and `wolf internal-broker` and `wolf internal-attach` write every diagnostic to stderr ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#the-ready-line)).
 - A channel is this process's end of a `UnixStream::pair()`, whose other end is `ssh`'s stdin and stdout, and the `Command` is dropped right after the spawn ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#a-channel-is-a-socket-pair)).
 - A front-end attaches a tab and restarts a session through `attach::Host` alone ([Versions](../../../../specs/sessions.md#versions)). `registry::restart` reads the session's saved row before it ends the session and writes it back before it starts the session again under its ID ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#a-restart-keeps-the-saved-tab)).
 - A broker request that gets no answer it can decode in time closes `Remote`'s channel, and `Remotes::get` connects a new `Remote` in place of a closed one ([why](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#a-failed-request-closes-the-channel), [one per machine](../../../../notes/crates-wolf-core-src-session-decisions-remote.md#one-remote-per-machine)).
