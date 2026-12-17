@@ -51,3 +51,9 @@ A [WolfMacOS](../crates/wolf-macos/Sources/WolfMacOS/README.md) tab is focused w
 ## The current-buffer mark is the label's colour
 
 AppKit tints a selected source-list label only while its row view is emphasized, which takes a key window whose first responder is the outline. The sidebar's outline never becomes first responder, so a selection tint would hold until the first app switch and never return. The mark is therefore the label's own colour, which `SidebarRowStyle.labelColor` gives from the current-buffer flag.
+
+## A tab the store read is written as read
+
+`RestoreSeam.SavedTab` and `SavedPaneNode` project a saved tab for the views, and hold only what the views restore: no terminal's number or name, and no count of started terminals. Every commit writes a launch's orphan back until a later attach opens it, and a write of its projection would drop those fields, so a restored session would forget its terminals' names and number them again ([application-state §5](../specs/application-state.md#5-restoring-at-launch)).
+
+So the orphan carries the `FfiAppTab` launch read, which holds every field, and `wolf_ffi_app_state_add_loaded_tab` pushes it whole. Mirroring the fields in the projection instead would keep a second model of the saved tab to extend with every field the Rust one gains. GNOME carries its orphans whole too, as `TabEntry::Saved` from `state_seam::unopened_window`.

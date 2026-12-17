@@ -92,7 +92,9 @@ A cell is drawn many times per frame, so the front-end caches each answer by cod
 
 ## The application-state builder
 
-A recursive tree cannot cross a scalar bridge as one value, so the front-end replays a tab's tree through free functions as post-order tokens, and the builder reassembles it on the Rust side. Only a saved tab no core holds crosses so, such as one read at launch whose core failed to start or whose session could not be attached, which macOS keeps so the next launch tries it again. A tab a core holds crosses as its ID, since that core captures and posts its own tab ([why](wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
+A recursive tree cannot cross a scalar bridge as one value, so the front-end replays a tab's tree through free functions as post-order tokens, and the builder reassembles it on the Rust side. Only a saved tab the front-end builds crosses so, as Open Folder's queries do. A tab a core holds crosses as its ID, since that core captures and posts its own tab ([why](wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
+
+A saved tab the store read crosses back as the `FfiAppTab` it was read as, through `wolf_ffi_app_state_add_loaded_tab`, so every field it holds reaches the store, those Swift never reads included. Such is a tab read at launch whose core failed to start or whose session could not be attached, which macOS keeps so the next launch tries it again ([why](crates-wolf-macos-Sources-WolfKeyMap-decisions.md#a-tab-the-store-read-is-written-as-read)).
 
 The scratch keeps a core tab as a tab with directory `""` and nothing to restore, so Open Folder's queries over the scratch, which it fills with whole tabs of the live directories, see only those.
 

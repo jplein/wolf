@@ -53,8 +53,9 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 ## The window state
 
-- `PaneLayoutCodec`'s post-order token stream is the order [wolf-ffi's app-state builder](../../../wolf-ffi/src/README.md#application-state) replays, so neither side changes it alone. It encodes only a saved tab no core holds, never live state.
+- `PaneLayoutCodec`'s post-order token stream is the order [wolf-ffi's app-state builder](../../../wolf-ffi/src/README.md#application-state) replays, so neither side changes it alone. It encodes only a saved tab the front-end builds, never live state or a tab the store read.
 - `SessionSeam.windowState` names each live tab by its core's tab ID, `WindowStateCodec.Tab.core`, since the core posts its own tab.
+- A saved tab the store read that no core holds, such as a launch's orphan, is carried as `WindowStateCodec.Tab.loaded`, the bridge tab it was read as, and written whole, never rebuilt from `RestoreSeam.SavedTab`, which holds no terminal's number or name ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#a-tab-the-store-read-is-written-as-read)).
 - A saved tab is restored by core, through `WolfCoreHandle.restore_panes`, which renders its layout-rebuild document in Rust, never in Swift ([why](../../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format)).
 
 ## The sidebar

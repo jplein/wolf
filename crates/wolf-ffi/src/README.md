@@ -64,7 +64,7 @@ A command's item answers it once, through `answer`, which takes the session of t
 
 ## Application state
 
-The windows a commit submits cross as a builder of free functions; `wolf_ffi_app_state_begin`'s doc gives the order of calls. A tab a core holds goes by its tab ID alone, and only a saved tab no core holds replays its tree, in post order ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-application-state-builder)). What only the front-end holds of a tab, its folder flag, sidebar and preview scrolls, it hands the core through the handle's setters, and `capture_views` captures every pane at the moments the front-end owns.
+The windows a commit submits cross as a builder of free functions; `wolf_ffi_app_state_begin`'s doc gives the order of calls. A tab a core holds goes by its tab ID alone, a saved tab the store read goes back whole, as the `FfiAppTab` it was read as, and only a saved tab the front-end builds replays its tree, in post order ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-application-state-builder)). What only the front-end holds of a tab, its folder flag, sidebar and preview scrolls, it hands the core through the handle's setters, and `capture_views` captures every pane at the moments the front-end owns.
 
 Every window shares one process-wide store, and `shutdown` does not flush it: the final write is the front-end's `wolf_ffi_app_state_flush`, before any Neovim exits.
 
