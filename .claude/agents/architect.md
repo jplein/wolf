@@ -22,7 +22,7 @@ Return a structured plan that includes:
 
    A test that asserts both a true and a false case needs one such edit per direction, and an assertion that something is absent needs one per position the forbidden item could take. A guard the code repeats in two layers, such as one clamp in two functions, needs one per layer, each tripped by an input that only its own layer decides, traced with the other layer in place, which otherwise catches what the edit lets through.
 
-   The edit quotes the line it replaces, unique in its file, and the line that replaces it, which must still compile. A behavior with no such edit is usually not testable as stated, so reformulate it rather than leaving it.
+   The edit quotes the line it replaces, unique in its file, and the line that replaces it, which must still compile. One that disables a Neovim command a test types, by renaming it, shortens or garbles the name and never lengthens it, since Neovim runs a user command from any unique prefix of its name. A behavior with no such edit is usually not testable as stated, so reformulate it rather than leaving it.
 
 5. **Implementation order**: The sequence in which the coder should make changes to avoid compilation errors. The test writer runs no test, so a run that shows the new tests red before the code exists is the coder's, made before it writes the code.
 

@@ -38,9 +38,11 @@ So for every new or materially changed test, a `#[cfg(test)]` function in `src/`
 2. Disable the feature under test with the smallest edit that does so — a returned `None`, a skipped call, a no-op arm. Never by touching the test, its fixtures, or its assertions.
 3. Re-run that test alone and capture the failure output verbatim.
 4. Restore the source file and confirm the restoration with a checksum rather than by eye.
-5. Re-run and confirm it passes again.
+5. Re-run and confirm it passes again. A pass Bazel marks `(cached)` counts once the checksum confirms the restore, since its inputs then equal those of a run that passed.
 
 Report the captured failure for each test. "I verified it fails" is a claim; the panic message is evidence, and the difference matters — tests have been reported as verified here and later found to have stayed green.
+
+A failure block with no `panicked at` line, for a Rust test, or no `error:` line, for an XCTest, is not a captured failure: rerun that test alone, and take its failure from `bazel-testlogs/<package>/<target>/test.log` under Bazel, or from Cargo's own output.
 
 Where the feature cannot be disabled by a small edit, say what you did instead. Where a test cannot be made to fail at all, that is a finding worth reporting, not a formality to skip.
 

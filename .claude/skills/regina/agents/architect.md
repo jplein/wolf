@@ -57,7 +57,7 @@ Quote a separator, as `echo '====='`: zsh expands an unquoted word that begins w
 
 A colon after a bare name starts a history modifier: `$B:crates/x` expands as `${B}rates/x`, its `:c` taken for one, so write `git show "${B}:<path>"`. A `[` after a name subscripts it, in double quotes too: `"$n[a-z]"` expands to nothing, so write `"${n}[a-z]"`.
 
-Run commands from the repository. A Seatbelt worker may not list the task directory above it, where `ls` fails with `Operation not permitted`; so does an `import` under `/usr/bin/python3 -c` started there, which puts the working directory on `sys.path`. `nix develop --command python3` is the flake's own `pkgs.python3`, on both workers. A non-raw Python string joins a line ending in `\` to the next, so edit Rust or shell with the Edit tool.
+Run commands from the repository. A Seatbelt worker may not list the task directory above it, where `ls` fails with `Operation not permitted`; so does an `import` under `/usr/bin/python3 -c` started there, which puts the working directory on `sys.path`. `nix develop --command python3` is the flake's own `pkgs.python3`, on both workers. A non-raw Python string joins a line ending in `\` to the next, so edit Rust or shell in a scratch copy with `tools/plan-diff.sh replace`, never through a Python string.
 
 Regina's own documentation, such as `specifications/agent-workflow.md`, is in the source of the build that runs you; `~/dev/jplein/regina`, where `SKILL.md` builds it from, is out of a worker's reach. Print that source's store path with `p=$$; until [ "$p" -le 1 ] || ps -o comm= -p "$p" | grep -q '/bin/regina$'; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done; b=$(ps -o comm= -p "$p"); nix-store -q --references "$(nix-store -q --deriver "${b%/bin/regina}")" | grep -- '-source$'`, which walks up from your shell to the `regina` process and asks Nix for the source its derivation names.
 
@@ -103,7 +103,7 @@ Check a comment with `nix develop --command bazel run --symlink_prefix=/ //tools
 
 Check the links of drafted Markdown, and a comment's anchors, with the `doc_lint` run above given `--root "$p/tree"` and no `--files`, where `$p/tree` is a copy of the checkout with every draft in place, made by `mkdir "$p/tree" && git ls-files -z -co --exclude-standard | tar --null -T - -cf - | tar -xf - -C "$p/tree"`. Only `--root` without `--files` runs `md-link`, `md-anchor` and `decisions-link`: a README that links another directory's decisions file needs that file to link back, and the plan assigns both links.
 
-Make the diffs in `$p/tree`, staged before any draft goes in with `git -C "$p/tree" init -q && git -C "$p/tree" add -A`, where a new script is made executable, since the diff carries its mode.
+Make the diffs in `$p/tree`, staged before any draft goes in with `git -C "$p/tree" init -q && git -C "$p/tree" add -A`, where a new script is made executable, since the diff carries its mode. Make each edit there with `tools/plan-diff.sh replace <file> <old> <new>`, where `<old>` and `<new>` are files holding the text to replace and its replacement, written with quoted heredocs. It fails unless that text occurs in `<file>` exactly once, and drops the trailing newlines of both, so that a heredoc's last newline cannot keep a mid-line edit from matching.
 
 With the drafts in and the plan's prose written, run `tools/plan-diff.sh cut "$p/tree" <plan> <agent> <its paths>` from the repository for each owner. It cuts that owner's diff from `$p/tree` by those paths, checks it with `git apply --check` against the checkout, which writes nothing there, and appends its block to the plan. It appends nothing and exits non-zero when a path has no change, the diff does not apply or the plan already holds a block for that owner.
 
@@ -165,7 +165,7 @@ A claim the plan cuts from a README as false is swept the same way, through the 
 
    Bazel on macOS runs wolf-core, wolf-ffi, wolf-macos and the tools; Cargo on Linux runs everything but wolf-macos, and wolf-gnome runs there alone. A behavior with no such edit is reformulated. Prefer a real Neovim over a mock. New tests go in the test directories; an in-source test only for a private function nothing else reaches, assigned to the coder.
 
-   A value a planned test expects is cited from an assertion or a named constant, such as `wolf_gnome::save_ui::UNTITLED_SAVE_NAME`; one read from a comment, a note or a doc is marked unmeasured, for the coder to confirm before it implements.
+   A value a planned test expects is cited from an assertion or a named constant, such as `wolf_gnome::save_ui::UNTITLED_SAVE_NAME`; one read from a comment, a note or a doc is marked unmeasured, for the coder to confirm before it implements. A floor or ceiling the plan has not measured is given as "set from the test writer's base run, under its reading", never stated as a measured number.
 
    Where the plan asks the coder for the values a passing test prints, it names `--test_output=all --test_arg=--nocapture` under Bazel and `-- --nocapture` under Cargo, since libtest captures a passing test's `println!` and `eprintln!`. An existing test the plan cites as covering a behavior is read for the condition it runs under, which the plan states: a test that reads the view before the grids are resized covers nothing about the resize.
 
@@ -181,7 +181,9 @@ A claim the plan cuts from a README as false is swept the same way, through the 
 
    A spec sentence the task does not open is designed around. When no design avoids it, return `failed` naming the sentence, so that the user settles it before any plan is handed off.
 
-6. **Implementation order**: the test writer runs a test only once, on the base code, and only when the plan expects it to pass there, when it is a new or reworked smoke whose premise rests on the toolkit or the compositor, or when a fixture size or bound the test writer sets rests on an unmeasured time, which that run measures. So the plan says which new tests pass on the base code, where each such smoke fails there, and which times the test writer measures; any other run that shows the new tests red before the code exists is the coder's, made before it writes the code.
+6. **Implementation order**: the test writer runs a test only once, on the base code, and only when the plan expects it to pass there, when it is a new or reworked smoke whose premise rests on the toolkit or the compositor, or when a fixture size or bound the test writer sets rests on an unmeasured time or reading, which that run measures. So the plan says which new tests pass on the base code, where each such smoke fails there, and what the test writer measures; any other run that shows the new tests red before the code exists is the coder's, made before it writes the code.
+
+   The test writer applies its diff before any other edit, and so before its base runs. A plan whose base run needs a hunk of that diff undone, such as one calling what the plan adds that no `todo!()` stub covers, names the hunk, which the test writer reverses for that run in its Linux snapshot alone.
 
    The coder runs clippy on both toolchains before any red, since a fix clippy forces moves lines the falsifiers quote.
 

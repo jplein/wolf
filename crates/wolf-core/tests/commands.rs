@@ -66,6 +66,10 @@ const ZQ_MARKER: &str = "wolfzqmarker";
 /// `:Wolf*` Ex-command / `wolf` Lua call under test enqueues exactly one
 /// `Command`, so the first non-empty drain is the batch we assert on. `desc`
 /// describes the awaited command.
+///
+/// Neovim runs a user command from any unique prefix of its name, so a falsifier
+/// that renames a typed `:Wolf*` command shortens or garbles the name, never
+/// lengthens it: the typed name, a prefix of the longer one, would still run it.
 fn drain_until_command(core: &WolfCore, timeout: Duration, desc: &str) -> Vec<Command> {
     let deadline = Instant::now() + timeout;
     loop {

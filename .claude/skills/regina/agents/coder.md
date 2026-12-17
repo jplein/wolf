@@ -134,7 +134,7 @@ So for every new or materially changed test, the `#[cfg(test)]` functions you wr
 2. Disable the feature under test with the plan's disabling edit for the test's falsifier ID or, for a test the plan gives no ID, the smallest edit that does so — a returned `None`, a skipped call, a no-op arm. Never by touching the test, its fixtures, or its assertions.
 3. Re-run that test alone and capture the failure output verbatim.
 4. Restore the source file and confirm the restoration with `shasum -a 256`, taken before the edit and after the restore, rather than by eye.
-5. Re-run and confirm it passes again.
+5. Re-run and confirm it passes again. A pass Bazel marks `(cached)` counts once step 4's checksums match, since its inputs then equal those of a run that passed.
 
 Run one test alone as `nix develop --command bazel test //crates/<crate>:<target> --test_output=errors --test_arg=--exact --test_arg=<name>`, one XCTest as `nix develop --command bazel test //crates/wolf-macos:<target> --test_output=errors --test_filter=<Class>/<method>`, since `--test_arg=--exact` filters no XCTest, or as `regina on linux -- cargo test -p <crate> --test <binary> -- --exact <name>`. Write each run to a file and print its status before you filter it, as `<command> >"$log" 2>&1; echo "exit=$?"; grep … "$log"`: a run piped into `grep` reports `grep`'s status.
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# A regina plan's per-owner diffs: `cut` appends an owner's block and `extract` prints its diff.
-# See tools/README.md#the-plan-diff
+# A regina plan's per-owner diffs: `replace` edits a draft in the tree, `cut` appends an owner's
+# block from it and `extract` prints its diff. See tools/README.md#the-plan-diff
 set -euo pipefail
 
 usage="usage: plan-diff.sh extract PLAN AGENT | plan-diff.sh cut TREE PLAN AGENT PATH..."
+usage="${usage} | plan-diff.sh replace FILE OLD NEW"
 
 die() {
   echo "ERROR: $1" >&2
@@ -71,6 +72,32 @@ cut_block() {
   } >>"${plan}"
 }
 
+replace_text() {
+  local file=$1 old_file=$2 new_file=$3 path content old new pre
+  for path in "${file}" "${old_file}" "${new_file}"; do
+    [[ -f "${path}" ]] || die "no file at ${path}"
+  done
+  # $(...) drops every trailing newline, so a text a heredoc wrote matches mid-line.
+  old="$(cat "${old_file}")"
+  new="$(cat "${new_file}")"
+  [[ -n "${old}" ]] || die "no text in ${old_file}"
+  # The x keeps the file's own trailing newlines from $(...).
+  content="$(cat "${file}" && printf x)"
+  content="${content%x}"
+  pre="${content%%"${old}"*}"
+  if [[ "${pre}" == "${content}" ]]; then
+    echo "FAIL: ${file} does not hold the text of ${old_file}" >&2
+    exit 1
+  fi
+  # From the match's second character on, so that an overlapping second match counts too.
+  if [[ "${content:$((${#pre} + 1))}" == *"${old}"* ]]; then
+    echo "FAIL: ${file} holds the text of ${old_file} more than once" >&2
+    exit 1
+  fi
+  # Written through the file rather than moved over it, so that it keeps its mode.
+  printf '%s%s%s' "${pre}" "${new}" "${content:$((${#pre} + ${#old}))}" >"${file}"
+}
+
 case "${1:-}" in
   extract)
     [[ "$#" -eq 3 ]] || die "${usage}"
@@ -80,6 +107,10 @@ case "${1:-}" in
     [[ "$#" -ge 5 ]] || die "${usage}"
     shift
     cut_block "$@"
+    ;;
+  replace)
+    [[ "$#" -eq 4 ]] || die "${usage}"
+    replace_text "$2" "$3" "$4"
     ;;
   *) die "${usage}" ;;
 esac

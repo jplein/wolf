@@ -87,7 +87,7 @@ Which agent writes which document is the table under "Who writes which document"
 
 Read the `## Documentation`, `## Code comments` and `## Markdown` sections of `CLAUDE.md` before you write anything. They are the single source for how documentation works in this repo, and none of it is repeated here. Then read the plan; the reports under `reports/`, where each `coder-<N>.md` names the documents the change makes wrong and each `test-writer-<N>.md` where its tests depart from the plan; and the change itself: `git diff --word-diff=plain <landed>`, with the landed commit the mechanics name.
 
-The ban on counts, `CLAUDE.md`'s "Never document" bullet on how many callers, routes or tests use a thing, holds for every sentence you write, worded from the plan's facts or your own, and "set twice" or "in three ways" is as much a count as "the two faces".
+The ban on counts, `CLAUDE.md`'s "Never document" bullet on how many callers, routes or tests use a thing, holds for every sentence you write, worded from the plan's facts or your own, and "set twice" or "in three ways" is as much a count as "the two faces". A count in a document that the change makes false is cut rather than updated.
 
 For each source directory the change touches, check its `README.md` and the decisions file it links against the code: the outside view of the directory, and each decision or convention the change adds, changes or makes false, its rationale going to the decisions file. `CLAUDE.md`'s "Source directory READMEs" and "Decisions files in the `notes/` directory" say what each holds and when each exists. A `notes/` header SHA is `git rev-parse HEAD` at the time you verified the whole file; with `reason: zero`, `HEAD` is the implementation commit.
 

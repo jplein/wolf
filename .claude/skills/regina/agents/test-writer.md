@@ -154,8 +154,10 @@ Check the comment limits with `nix develop --command bazel run //tools/doc-lint:
 
 You run no test to watch it fail: the coder runs every test and proves each can fail. Before the code exists, you may run what checks a premise your tests rest on, and nothing more:
 
-- one run on the base code of each test the plan expects to pass there, of each new or reworked smoke whose premise rests on the toolkit or the compositor, and of each test whose fixture size or bound rests on a time the plan has you measure there, which you set from that run. A Linux smoke that calls what the plan adds runs with the `todo!()` stubs of "Compiling and formatting" added in the same `regina on linux` command, which tries its wiring and launch before the coder does, and it fails where the plan says;
+- one run on the base code of each test the plan expects to pass there, of each new or reworked smoke whose premise rests on the toolkit or the compositor, and of each test whose fixture size or bound rests on a time or a reading the plan has you measure there, which you set from that run. A Linux smoke that calls what the plan adds runs with the `todo!()` stubs of "Compiling and formatting" added in the same `regina on linux` command, which tries its wiring and launch before the coder does, and it fails where the plan says;
 - a scratch probe, such as a headless `nvim --clean`, `rusqlite::version()` or a `tesseract` render of an OCR term, made through the build the test links, never through a host tool such as `sqlite3`.
+
+Your diff is applied before any base run, as before any other edit. Reverse a hunk of it that the plan names for a base run inside that run's `regina on linux` command, so that it is undone in the snapshot alone.
 
 Run one test as `nix develop --command bazel test //crates/<crate>:<target> --test_output=errors --test_arg=--exact --test_arg=<name>`, one XCTest with `--test_filter=<Class>/<method>` in place of the two `--test_arg`s, and a Linux test or smoke as "The Linux worker" says. Write each run to a file and print its status before you filter it, as `<command> >"$log" 2>&1; echo "exit=$?"; grep … "$log"`: a run piped into `grep` reports `grep`'s status.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs tools/plan-diff.sh against throwaway checkouts and plans, and asserts each case's exit
-# status, its exact FAIL: or ERROR: line and what it left in the plan; bash 3.2 safe.
+# Runs tools/plan-diff.sh against throwaway checkouts, plans and files, and asserts each case's
+# exit status, its exact FAIL: or ERROR: line and what it left in the plan or file; bash 3.2 safe.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -41,6 +41,7 @@ co=""
 tree=""
 plan=""
 plan0=""
+rdir=""
 
 fail() {
   echo "FAIL: $*" >&2
@@ -305,11 +306,11 @@ done_run
 
 # ---- T8: usage and a missing plan ----
 
+usage_line="ERROR: usage: plan-diff.sh extract PLAN AGENT | plan-diff.sh cut TREE PLAN AGENT PATH..."
+usage_line="${usage_line} | plan-diff.sh replace FILE OLD NEW"
 run "T8(a) no arguments" "${root}"
 want_status "T8(a)" 2 "no mode is a usage error"
-want_err_line "T8(a)" \
-  "ERROR: usage: plan-diff.sh extract PLAN AGENT | plan-diff.sh cut TREE PLAN AGENT PATH..." \
-  "a usage error must print the usage"
+want_err_line "T8(a)" "${usage_line}" "a usage error must print the usage, every mode in it"
 done_run
 
 fresh T8
@@ -317,6 +318,109 @@ run "T8(b) cut into a missing plan" "${co}" cut "${tree}" "${root}/missing.md" c
 want_status "T8(b)" 2 "there is no plan to append to"
 want_err_line "T8(b)" "ERROR: no plan at ${root}/missing.md" "the error must name the plan"
 want_no_path "T8(b)" "${root}/missing.md" "cut created the plan it was told to append to"
+done_run
+
+# fresh_text NAME TEXT: a directory rdir whose f.txt holds TEXT, with a byte copy f.orig. OLD and
+# NEW are written by printf with a last newline, as a heredoc writes them.
+fresh_text() {
+  rdir="${root}/$1"
+  mkdir -p "${rdir}"
+  printf '%s' "$2" >"${rdir}/f.txt"
+  cp "${rdir}/f.txt" "${rdir}/f.orig"
+}
+
+# ---- T9: replace ----
+
+fresh_text T9a $'one two three\nfour\n'
+printf 'two\n' >"${rdir}/old.txt"
+printf '2\n\n' >"${rdir}/new.txt"
+printf 'one 2 three\nfour\n' >"${rdir}/want.txt"
+run "T9(a) replace mid-line" "${rdir}" replace f.txt old.txt new.txt
+want_status "T9(a)" 0 "f.txt holds two once, mid-line, where OLD's trailing newline cannot match"
+want_same "T9(a)" "${rdir}/f.txt" "${rdir}/want.txt" \
+  "two must become 2 alone: a newline after 2 means NEW kept its trailing newlines, a missing" \
+  "last newline that f.txt lost its own"
+want_empty_stdout "T9(a)" "a replace that succeeds prints nothing"
+done_run
+
+fresh_text T9b $'#!/bin/sh\necho a\necho b\necho c\n'
+chmod +x "${rdir}/f.txt"
+printf 'echo a\necho b\n' >"${rdir}/old.txt"
+printf 'echo ab\n' >"${rdir}/new.txt"
+printf '#!/bin/sh\necho ab\necho c\n' >"${rdir}/want.txt"
+run "T9(b) replace lines of an executable file" "${rdir}" replace f.txt old.txt new.txt
+want_status "T9(b)" 0 "f.txt holds the lines of old.txt once"
+want_same "T9(b)" "${rdir}/f.txt" "${rdir}/want.txt" "the lines of old.txt must become echo ab"
+checks=$((checks + 1))
+if [[ ! -x "${rdir}/f.txt" ]]; then
+  fail "T9(b): f.txt is not executable after replace, so it lost the mode a plan's diff carries"
+fi
+done_run
+
+fresh_text T9c $'abc a*c\n'
+printf 'a*c\n' >"${rdir}/old.txt"
+printf 'Z\n' >"${rdir}/new.txt"
+printf 'abc Z\n' >"${rdir}/want.txt"
+run "T9(c) replace a text with a glob character" "${rdir}" replace f.txt old.txt new.txt
+want_status "T9(c)" 0 "f.txt holds the text a*c once, and abc, which the pattern a*c also matches"
+want_same "T9(c)" "${rdir}/f.txt" "${rdir}/want.txt" "only the text a*c may become Z, never abc"
+done_run
+
+# ---- T10: replace refused ----
+
+fresh_text T10a $'one\n'
+printf 'three\n' >"${rdir}/old.txt"
+printf 'B\n' >"${rdir}/new.txt"
+run "T10(a) replace a text the file lacks" "${rdir}" replace f.txt old.txt new.txt
+want_status "T10(a)" 1 "f.txt does not hold three"
+want_err_line "T10(a)" "FAIL: f.txt does not hold the text of old.txt" \
+  "the failure must name the file and OLD"
+want_same "T10(a)" "${rdir}/f.txt" "${rdir}/f.orig" "a refused replace must change nothing"
+done_run
+
+fresh_text T10b $'one two two\n'
+printf 'two\n' >"${rdir}/old.txt"
+printf 'B\n' >"${rdir}/new.txt"
+run "T10(b) replace a text the file holds twice" "${rdir}" replace f.txt old.txt new.txt
+want_status "T10(b)" 1 "f.txt holds two twice, so the edit it stands for is ambiguous"
+want_err_line "T10(b)" "FAIL: f.txt holds the text of old.txt more than once" \
+  "the failure must name the file and OLD"
+want_same "T10(b)" "${rdir}/f.txt" "${rdir}/f.orig" "a refused replace must change nothing"
+done_run
+
+fresh_text T10c 'xaaay'
+printf 'aa\n' >"${rdir}/old.txt"
+printf 'B\n' >"${rdir}/new.txt"
+run "T10(c) replace a text whose matches overlap" "${rdir}" replace f.txt old.txt new.txt
+want_status "T10(c)" 1 "aa starts at the second and at the third character of xaaay"
+want_err_line "T10(c)" "FAIL: f.txt holds the text of old.txt more than once" \
+  "an overlapping match is a second match"
+want_same "T10(c)" "${rdir}/f.txt" "${rdir}/f.orig" "a refused replace must change nothing"
+done_run
+
+# ---- T11: replace errors ----
+
+fresh_text T11a $'one\n'
+printf 'one\n' >"${rdir}/old.txt"
+run "T11(a) replace with a missing NEW" "${rdir}" replace f.txt old.txt missing.txt
+want_status "T11(a)" 2 "there is no NEW to read"
+want_err_line "T11(a)" "ERROR: no file at missing.txt" "the error must name the missing file"
+want_same "T11(a)" "${rdir}/f.txt" "${rdir}/f.orig" "an error must change nothing"
+done_run
+
+fresh_text T11b $'one\n'
+printf '\n\n' >"${rdir}/old.txt"
+printf 'B\n' >"${rdir}/new.txt"
+run "T11(b) replace with an OLD of newlines alone" "${rdir}" replace f.txt old.txt new.txt
+want_status "T11(b)" 2 "old.txt holds no text once its trailing newlines are dropped"
+want_err_line "T11(b)" "ERROR: no text in old.txt" "the error must name OLD"
+want_same "T11(b)" "${rdir}/f.txt" "${rdir}/f.orig" "an error must change nothing"
+done_run
+
+run "T11(c) replace without NEW" "${rdir}" replace f.txt old.txt
+want_status "T11(c)" 2 "replace takes FILE, OLD and NEW"
+want_err_line "T11(c)" "${usage_line}" "a usage error must print the usage"
+want_same "T11(c)" "${rdir}/f.txt" "${rdir}/f.orig" "a usage error must change nothing"
 done_run
 
 if [[ "${failures}" -gt 0 ]]; then
