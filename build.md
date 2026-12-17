@@ -20,7 +20,7 @@ The repo ships an `.envrc` that runs `use flake` on both Linux and macOS. Activa
 direnv allow
 ```
 
-The Linux shell supplies the pinned Rust toolchain (`rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), a pinned hermetic Neovim exported as `WOLF_NVIM_BIN`, a pinned ripgrep exported as `WOLF_RG_BIN`, a plain `python3`, the GTK4, libadwaita and WebKitGTK stack `wolf-gnome` needs, and a generated `FONTCONFIG_FILE` that pins the font stack to vendored families with no host font directory, so the offscreen golden render is reproducible.
+The Linux shell supplies the pinned Rust toolchain (`rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), `cargo-nextest`, the gate's test runner, a pinned hermetic Neovim exported as `WOLF_NVIM_BIN`, a pinned ripgrep exported as `WOLF_RG_BIN`, a plain `python3`, the GTK4, libadwaita and WebKitGTK stack `wolf-gnome` needs, and a generated `FONTCONFIG_FILE` that pins the font stack to vendored families with no host font directory, so the offscreen golden render is reproducible.
 
 It also carries `curl`, which the captive Neovim runs to download a missing spell file ([why](runtime/nvim/README.md#decisions)), and `strace`, `procps` and `perl`, for investigating a stall on the worker.
 
@@ -64,11 +64,19 @@ These select cargo's default profiles — `dev` for a build or a run, `test` for
 
 Most tests spawn the pinned Neovim as a real child process rather than a mock, and they stay headless: `nvim --embed` speaks msgpack-RPC over stdio and needs no TTY, so the suite is safe to run unattended. Cargo discovers every `tests/*.rs`, so nothing needs wiring on this path. Each test binary runs at most the root `.cargo/config.toml`'s `RUST_TEST_THREADS` of its tests at once, and an exported value wins ([test threads](crates/wolf-test-support/README.md#test-threads)).
 
-`cargo test` also runs the rustdoc doctests in `src/**`, which `rust_test` does not. A doctest is therefore Linux-only coverage, the exact mirror of the Bazel wiring gap under [Running the tests](#running-the-tests): a fenced or indented block in a `//!` or `///` comment compiles as Rust unless it is tagged `text` or `ignore`, and a prose list that only looks like code fails there and nowhere else.
+The gate runs the suite through `cargo nextest run`, which runs each test in a process of its own and the tests of every binary side by side. `.config/nextest.toml` bounds it: at most its `test-threads` tests at once across binaries, and the cage smokes in a test group of their own ([test threads](crates/wolf-test-support/README.md#test-threads)). To run the suite as the gate does:
+
+```sh
+cargo build --locked --workspace --all-targets && sync
+cargo nextest run --locked --workspace --no-fail-fast
+cargo test --locked --workspace --doc --no-fail-fast
+```
+
+`cargo test` also runs the rustdoc doctests in `src/**`, which neither `rust_test` nor `cargo nextest run` does, so the gate runs them in a `doctest` step of their own. A doctest is therefore Linux-only coverage, the exact mirror of the Bazel wiring gap under [Running the tests](#running-the-tests): a fenced or indented block in a `//!` or `///` comment compiles as Rust unless it is tagged `text` or `ignore`, and a prose list that only looks like code fails there and nowhere else.
 
 What each target covers lives with the tests: [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md), [`wolf-gnome/tests`](crates/wolf-gnome/tests/README.md). The GTK end-to-end smokes run in that suite, and [Running the smokes](crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) says what they need, what to build first and how many run at once.
 
-Where `TMPDIR` shares a journalled filesystem with `target/`, as on regina's Linux secondary, a real-Neovim wait in a `cargo test` started right after a relinking build can time out while that build's output is written back. Run `sync` between building and testing, as the gate does, for example `cargo test --no-run && sync && cargo test`. [The gate's notes](notes/gates.sh.md#linux-gates) have the measurement.
+Where `TMPDIR` shares a journalled filesystem with `target/`, as on regina's Linux secondary, a real-Neovim wait in a test run started right after a relinking build can time out while that build's output is written back. Run `sync` between building and testing, as the gate does, for example `cargo test --no-run && sync && cargo test`. [The gate's notes](notes/gates.sh.md#linux-gates) have the measurement.
 
 ### The optimized build
 
@@ -146,7 +154,7 @@ Nothing about the artifact is checked inside the build sandbox. `doCheck` is off
 ./tools/wolf-package-smoke.sh
 ```
 
-It prints the store path it resolved before it starts, since that path is the subject of everything the run reports, and it must not overlap another `cargo test`, for the reason [Running the smokes](crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) gives. What those tests assert belongs with them, in [`wolf-gnome/tests`](crates/wolf-gnome/tests/README.md).
+It prints the store path it resolved before it starts, since that path is the subject of everything the run reports, and it must not overlap another test run, for the reason [Running the smokes](crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) gives. What those tests assert belongs with them, in [`wolf-gnome/tests`](crates/wolf-gnome/tests/README.md).
 
 ### The `wolf` package
 
@@ -311,7 +319,7 @@ On macOS the Rust toolchain `MODULE.bazel` pins also compiles a scratch file out
 
 ## Running the tests
 
-This section is the macOS Bazel path. On Linux the whole suite is `cargo test`, under [Building and testing](#building-and-testing) above. On either platform `./gates.sh` runs the suite together with every other gate; see [The verification gate](#the-verification-gate).
+This section is the macOS Bazel path. On Linux the whole suite is `cargo test`, or as the gate runs it `cargo nextest run` and `cargo test --doc`, under [Building and testing](#building-and-testing) above. On either platform `./gates.sh` runs the suite together with every other gate; see [The verification gate](#the-verification-gate).
 
 Flakes not yet fixed, with their signatures and rates, are listed in [`notes/known-flakes.md`](notes/known-flakes.md).
 

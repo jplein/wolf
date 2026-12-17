@@ -29,9 +29,15 @@ The Cargo value is no lower than `DEFAULT_SMOKE_JOBS_CAP` in `smoke_headless`, w
 
 Under Cargo, an exported `RUST_TEST_THREADS` above the root `.cargo/config.toml`'s value fails wolf-core's [`test_threads.rs`](../wolf-core/tests/test_threads.rs), and so does a `--test-threads` above the cap, which libtest takes over `RUST_TEST_THREADS`. Raise the cap only for a run without that file, such as `cargo test -p wolf-gnome`.
 
+Under `cargo nextest run`, the Linux gate's runner, each test is a process of its own, so libtest's pool bounds nothing. There [`.config/nextest.toml`](../../.config/nextest.toml)'s `test-threads` bounds the tests at once across every binary, and it is no higher than the root `.cargo/config.toml`'s `RUST_TEST_THREADS`, which nextest also gives each test. `test_threads.rs` checks that through `NEXTEST_TEST_THREADS`, so a `-j` or an exported `NEXTEST_TEST_THREADS` above the cap fails it.
+
+The cage smokes run in a test group of their own, which [Running the smokes](../wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) describes. A binary runs once per test under nextest, so what the harness does once per binary, such as publishing `WOLF_STATE_DIR`, it does once per test there.
+
 ## Executables a test runs
 
 A test writes each script or binary that it, or the code under test, runs through `write_executable`, never through `std::fs::write` or `std::fs::copy`, so that a fork on another test thread cannot leave the file busy when it runs ([why](../../notes/crates-wolf-test-support-decisions.md#executables-a-test-runs)).
+
+A built binary that a test runs from a path of its own, such as wolf-core's tests' `wolf`, is put there with `link_executable`, never copied per process. Every process sharing the temp dir links one copy of it, and a test never writes through the link ([why](../../notes/crates-wolf-test-support-decisions.md#shared-copies-of-a-built-binary)).
 
 ## A stand-in for ssh
 
@@ -39,7 +45,7 @@ A test writes each script or binary that it, or the code under test, runs throug
 
 ## Building and testing
 
-[`tests/write_executable.rs`](tests/write_executable.rs) covers `write_executable`, and the consumers' suites exercise the rest.
+[`tests/write_executable.rs`](tests/write_executable.rs) covers `write_executable` and `link_executable`, and the consumers' suites exercise the rest.
 
 ```sh
 nix develop --command cargo test -p wolf-test-support                                   # Linux

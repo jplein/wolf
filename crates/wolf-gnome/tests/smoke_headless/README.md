@@ -13,7 +13,9 @@ The smokes run in the standard suite, inside the devShell, which supplies `cage`
 
 The file-open and window-command smokes run the `wolf` command at `target/debug/wolf`, which a bare `cargo test -p wolf-gnome` does not build: run `cargo build -p wolf-core --bin wolf` first.
 
-Several cages run at once. `WOLF_SMOKE_JOBS=<n>` sets how many, and `1` runs them serially, and one above `RUST_TEST_THREADS` needs that raised, within the limits of [test threads](../../../wolf-test-support/README.md#test-threads). Never overlap two `cargo test` runs: each sizes its slots for the whole host.
+Several cages run at once. Under `cargo test`, `WOLF_SMOKE_JOBS=<n>` sets how many, and `1` runs them serially, and one above `RUST_TEST_THREADS` needs that raised, within the limits of [test threads](../../../wolf-test-support/README.md#test-threads).
+
+Under `cargo nextest run`, the `cage-smokes` test group of [`.config/nextest.toml`](../../../../.config/nextest.toml) sets how many, at `DEFAULT_SMOKE_JOBS_CAP` whatever the host, and `WOLF_SMOKE_JOBS` bounds nothing. `-j <n>` lowers it, with every other test, and a smoke that nextest runs outside the group fails. Never overlap two runs of either runner: each sizes its bound for the whole host.
 
 A guard in `main.rs` takes `--exact` by its bare name. The `#[ignore]`d smokes of `packaged.rs` drive the installed package, and [The Nix package](../../../../build.md#the-nix-package) says what runs them.
 
@@ -98,7 +100,7 @@ A failing smoke keeps its runtime directory, with its captures and `cage.log`, a
 
 **A hung smoke hangs rather than fails**: a scenario's trailing `wait "$app_pid"` has no timeout. Libtest's `has been running for over 60 seconds` line also names a smoke waiting for a slot, or slow under load.
 
-**A failure seen only when the cages run together is most likely load.** Reproduce it with `WOLF_SMOKE_JOBS=1` first, then under load, and read the kept runtime directory before touching a settle.
+**A failure seen only when the cages run together is most likely load.** Reproduce it under `cargo test` with `WOLF_SMOKE_JOBS=1` first, then under load, and read the kept runtime directory before touching a settle.
 
 ## Pointer injection
 

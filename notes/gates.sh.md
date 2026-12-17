@@ -70,9 +70,13 @@ Every Bazel command a gate runs passes `--lockfile_mode=error`, and every cargo 
 
 ## Linux gates
 
-`--all-targets` on clippy is what makes it lint `tests/*.rs` and every `#[cfg(test)] mod tests` rather than only the libraries and binaries. `cargo test` omits it deliberately, because that flag drops the doctests, and takes `--no-fail-fast` so a failing test binary does not hide the ones after it.
+`--all-targets` on clippy is what makes it lint `tests/*.rs` and every `#[cfg(test)] mod tests` rather than only the libraries and binaries.
 
-doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and its gates name its manifest.
+The `test` step runs `cargo nextest run`, which runs each test in a process of its own, within the bounds of `.config/nextest.toml` that [Test threads](../crates/wolf-test-support/README.md#test-threads) describes. `--no-fail-fast` runs every test whatever fails. The step's time under each runner is in [the measured cost](crates-wolf-test-support-decisions.md#the-measured-cost).
+
+nextest runs no doctests, so the `doctest` step runs `cargo test --doc` after `test`. It is a step of its own so that each log holds one runner's output, which the [failure excerpt](#failure-output) matches by that runner's patterns, and a failing doctest is named by its step. Like `test`, it is skipped for a change of Markdown alone.
+
+The package steps stay on `cargo test`, because `print_packaged` copies libtest's result lines, which nextest does not print, and in their one process `CAGE_SLOTS` still bounds the packaged smokes. doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and its gates name its manifest; `test-doc-lint` runs its fast suite on `cargo test` too.
 
 `wolf-core-deps` lists the graphs of `wolf-core` and [`wolf-test-support`](../crates/wolf-test-support/README.md) and feeds the checker crate names only: `{p}` prints a path dependency with its checkout path, which `cut` drops so that no pattern can match the worker's directory.
 
@@ -90,7 +94,7 @@ doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and 
 
 `nvim-probe-test` runs [the probe client's test](../tools/lint/nvim_probe_test.sh) against the shell's `WOLF_NVIM_BIN`. On macOS it is a gate step as well, and no member of `//tools/lint:check`, for the reason [the decisions of `tools/lint/`](tools-lint-decisions.md#checks-with-no-target) give.
 
-`rustdoc-links` runs `tools/lint/rustdoc_links.sh`, which denies `rustdoc::broken_intra_doc_links` alone, so an unresolved or ambiguous link fails. It passes `--document-private-items` because without it rustdoc drops a library's private items before resolving their links, so a broken link in a private item passes. `rustdoc-links-test` runs the script's test, `tools/lint/rustdoc_links_test.sh`. `env` scopes `RUSTDOCFLAGS` to this one step, since exported for the run it would also reach the rustdoc invocations of `cargo test`'s doctests.
+`rustdoc-links` runs `tools/lint/rustdoc_links.sh`, which denies `rustdoc::broken_intra_doc_links` alone, so an unresolved or ambiguous link fails. It passes `--document-private-items` because without it rustdoc drops a library's private items before resolving their links, so a broken link in a private item passes. `rustdoc-links-test` runs the script's test, `tools/lint/rustdoc_links_test.sh`. `env` scopes `RUSTDOCFLAGS` to this one step, since exported for the run it would also reach the rustdoc invocations of the `doctest` step.
 
 `--no-deps` documents only the workspace's own crates, whose links are the only ones this repository can fix. With private items documented, a public doc's link to a private item resolves, so the script allows `rustdoc::private_intra_doc_links`, the warning such a link raises. A link to a private item in a private sibling module does not resolve even so, and rustdoc reports no item of that name in the module; making the item `pub(crate)` fixes it.
 
@@ -103,6 +107,8 @@ The gate is Linux only because only Cargo builds wolf-gnome, the macOS dev shell
 After a relink, `commands.rs` and `drawer_last_pane.rs` run together failed 5 of 10 times, and 0 of 10 with `sync` first. `nav_history_live`'s `preview_file` RPC outlived `RPC_TIMEOUT_DEFAULT` in 1 of 20 runs after a relink, and in 0 of 20 with `sync` first.
 
 The step costs about 60 s net on a relinking run, since the same writeback otherwise slows the test step, 343 s against 318 s, and a build that relinks nothing leaves little to flush. A larger `FLUSH_TIMEOUT` would be sized to the backlog rather than to the tests' work. Turning fsync off gains nothing, since fsync is already a no-op on `/tmp`'s overlay.
+
+The `test` step keeps such a volume out of its own run: its tests share one copy of each built binary they run from a path of their own ([why](crates-wolf-test-support-decisions.md#shared-copies-of-a-built-binary)).
 
 ## Package gates
 
@@ -165,3 +171,5 @@ Why it is a gate step and not a target is in [the decisions of `tools/lint/`](to
 A remote regina worker returns only the gate's stdout and stderr, never `target/gates/`, so each failure must be diagnosable from stdout. A log of up to 150 lines is printed whole. A longer one is printed as an excerpt, then its last 150 lines: every line matching a pattern, with 40 lines of context, capped at 400.
 
 The patterns are a failing cargo test's `---- <test> stdout ----`, rustc's and cargo's `error:` and `error[E…]:`, Bazel's `ERROR:` and `FAIL:`, Bazel's `==================== Test output for` block, rustfmt's `Diff in` and prettier's `[warn]`. Each gate reads `/dev/null`, so one that prompts fails instead of hanging.
+
+nextest's are a failing test's status line, such as `FAIL`, `TIMEOUT` or a `SIG<name>`, right-aligned before ` [`, and its `  stderr` header, under which the test's panic message is. A test's own output is indented by four spaces, so it cannot match the header's pattern, which stops before the header's rule. A red log of nextest 0.9.146 on regina's Linux worker gave an excerpt holding the `FAIL` line, the header and the panic message.

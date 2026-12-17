@@ -28,7 +28,7 @@ A case runs in process and through a server as entries of one binary, so every p
 
 ## Process-global state
 
-libtest runs a binary's tests on parallel threads, so a case that sets process-global state races its neighbours unless it holds its file's lock or has the binary to itself. A case that counts the whole process's threads, descriptors or child processes owns its binary, because a neighbour's core would add its own.
+libtest runs a binary's tests on parallel threads, so a case that sets process-global state races its neighbours unless it holds its file's lock or has the binary to itself. A case that counts the whole process's threads, descriptors or child processes owns its binary, because a neighbour's core would add its own. nextest gives each test a process of its own, where these rules guard nothing, but Bazel and plain `cargo test` run a binary's tests on threads of one process, so the rules stand.
 
 ## No server outlives a run
 

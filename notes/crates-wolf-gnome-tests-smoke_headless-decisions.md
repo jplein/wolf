@@ -20,13 +20,15 @@ With no portal GTK also leaves its font and xft settings unset, which leaves hos
 
 Every cage also gets a private mode-0700 `XDG_RUNTIME_DIR`, which separates its Wayland socket, WebKit's proxy sockets and its runtime files from every other cage's. It is defence in depth for the hand-off as well: the developer's own runtime directory holds their session `bus`, which GLib falls back to wherever no address is set.
 
-Every smoke holds one of a bounded number of cage slots for its whole body, because load stretches the scenarios' fixed settles; [Running the smokes](../crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) owns the count.
+Every smoke holds one of a bounded number of cage slots for its whole body, `CAGE_SLOTS`' under `cargo test` and the `cage-smokes` test group's under nextest, because load stretches the scenarios' fixed settles; [Running the smokes](../crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) owns the count.
 
-Two `cargo test` runs share no socket or file, but each sizes its slots for the whole host, so together they oversubscribe it. Each scenario runs inside `cage` as a single shell command, since `cage` exports its `WAYLAND_DISPLAY` only to its own child process tree. And every smoke's environment comes from one helper, which is the only thing keeping a smoke run out of the developer's real state and configuration directories.
+Two runs share no socket or file, but each sizes its bound on the cages for the whole host, so together they oversubscribe it. Each scenario runs inside `cage` as a single shell command, since `cage` exports its `WAYLAND_DISPLAY` only to its own child process tree. And every smoke's environment comes from one helper, which is the only thing keeping a smoke run out of the developer's real state and configuration directories.
+
+Why a smoke that nextest runs outside the group fails rather than skips, and why its group slot is checked against `DEFAULT_SMOKE_JOBS_CAP` and not `smoke_jobs()`, is in the doc of `require_nextest_cage_group` in `crates/wolf-gnome/tests/smoke_headless/main.rs`.
 
 ## Launching
 
-Why each cage is isolated is under [The headless smoke test](#the-headless-smoke-test). A cage smoke lives in a module `main.rs` declares because `CAGE_SLOTS` bounds concurrency only within its process.
+Why each cage is isolated is under [The headless smoke test](#the-headless-smoke-test). A cage smoke lives in a module `main.rs` declares because `CAGE_SLOTS` bounds concurrency only within its process, and under nextest the `cage-smokes` group's filter selects this binary alone.
 
 There is no fixed launch budget before `wait_ready`, because launch latency grows with load, and no delivery margin after it, because a key lost past readiness is a missing readiness condition that a margin would hide. `every_launch_waits_for_readiness_before_its_first_input` checks the launch side only, and nothing mechanical keeps a margin out after the call.
 
@@ -88,7 +90,7 @@ Screenshot smokes that count pixels of a colour per row test the stylesheet's la
 
 One test loads every fixture of the directory, so that no fixture goes untested for want of a test written for it. A fixture holds no image or link, since the view belongs to no pane.
 
-They live in this binary because a cage is spawned only through `cage_command`, as `cage_is_only_spawned_through_the_isolating_helper` enforces, and `CAGE_SLOTS` bounds concurrency only within its process. A web view needs the cage's display, which `cage` exports only to its own child process tree, so each fixture's run starts this binary again inside a cage of its own, on an `#[ignore]`d payload, as wolf-core's re-executed payloads do. The payload returns at once when its page variable is unset, so a run of the ignored tests outside a cage passes it.
+They live in this binary because a cage is spawned only through `cage_command`, as `cage_is_only_spawned_through_the_isolating_helper` enforces, and the cages' bound, `CAGE_SLOTS` or nextest's group, covers this binary alone. A web view needs the cage's display, which `cage` exports only to its own child process tree, so each fixture's run starts this binary again inside a cage of its own, on an `#[ignore]`d payload, as wolf-core's re-executed payloads do. The payload returns at once when its page variable is unset, so a run of the ignored tests outside a cage passes it.
 
 No app, Neovim or input runs, so the scenario waits for no readiness: its `exec` line carries arguments, which `is_launch_line` does not take for a launch. The view comes from the app's own `new_preview_view` and the page from `preview_page`, with the app's scheme, settings, script and content security policy, so the tests measure the page a pane loads rather than a copy of it.
 
