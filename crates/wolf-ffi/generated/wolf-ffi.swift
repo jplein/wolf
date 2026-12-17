@@ -65,6 +65,9 @@ public func wolf_ffi_app_state_add_core_tab<GenericIntoRustString: IntoRustStrin
 public func wolf_ffi_app_state_add_tab<GenericIntoRustString: IntoRustString>(_ id: GenericIntoRustString, _ directory: GenericIntoRustString, _ sidebar_visible: Bool, _ focused_kind: UInt8, _ focused_index: UInt32, _ zoomed_kind: UInt8, _ zoomed_index: UInt32) {
     __swift_bridge__$wolf_ffi_app_state_add_tab({ let rustString = id.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = directory.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), sidebar_visible, focused_kind, focused_index, zoomed_kind, zoomed_index)
 }
+public func wolf_ffi_app_state_add_loaded_tab(_ tab: FfiAppTabRef) {
+    __swift_bridge__$wolf_ffi_app_state_add_loaded_tab(tab.ptr)
+}
 public func wolf_ffi_app_state_tab_sidebar<GenericIntoRustString: IntoRustString>(_ mode: UInt8, _ query: GenericIntoRustString, _ case_sensitive: Bool, _ use_regex: Bool, _ all_files: Bool) {
     __swift_bridge__$wolf_ffi_app_state_tab_sidebar(mode, { let rustString = query.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), case_sensitive, use_regex, all_files)
 }

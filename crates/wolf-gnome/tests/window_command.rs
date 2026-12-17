@@ -1,6 +1,7 @@
 //! Table-driven tests for `wolf_gnome::window_command`, the seam that decides what a `wolf`
-//! command's `new-`, `close-` or `focus-` acts on, and what a `close-tab` command answers once
-//! Close Tab has run on its tab (`specs/wolf-command.md` §3).
+//! command's `new-`, `close-` or `focus-` acts on, why a new tab of another machine did not open,
+//! and what a `close-tab` command answers once Close Tab has run on its tab
+//! (`specs/wolf-command.md` §3).
 //!
 //! Pure: no display and no Neovim. The IDs are random, and the windows are passed out of
 //! stacking order, `wb` before the frontmost `wa`, so only `frontmost` can put `new-tab`'s window
@@ -11,7 +12,8 @@ use std::path::PathBuf;
 
 use wolf_core::{CloseTabAnswer, SessionId, TabId, WindowCommand, WindowId};
 use wolf_gnome::window_command::{
-    attach, close_tab_reply, target, Attach, CloseTabReply, CommandWindow, Target,
+    attach, close_tab_reply, remote_not_opened, target, Attach, CloseTabReply, CommandWindow,
+    LocalAttach, RemoteAttach, Target,
 };
 
 /// A `new-tab` in `window`, with neither `--session` nor `--dir`.
@@ -68,28 +70,28 @@ fn target_picks_what_each_command_acts_on() {
             },
             &windows,
             Some(wa),
-            Target::NewWindow(Attach::Empty),
+            Target::NewWindow(Attach::Local(LocalAttach::Empty)),
         ),
         (
             "2, new-tab with no window, which goes to the frontmost wa, passed second",
             new_tab(None),
             &windows,
             Some(wa),
-            Target::NewTab(wa, Attach::Empty),
+            Target::NewTab(wa, Attach::Local(LocalAttach::Empty)),
         ),
         (
             "3, new-tab with no window and no live window",
             new_tab(None),
             &[],
             None,
-            Target::NewWindow(Attach::Empty),
+            Target::NewWindow(Attach::Local(LocalAttach::Empty)),
         ),
         (
             "4, new-tab naming wb, which is not frontmost",
             new_tab(Some(wb)),
             &windows,
             Some(wa),
-            Target::NewTab(wb, Attach::Empty),
+            Target::NewTab(wb, Attach::Local(LocalAttach::Empty)),
         ),
         (
             "5, new-tab naming u, which no window has",
@@ -222,8 +224,8 @@ fn new_window_and_new_tab_carry_their_attach() {
                 dir: Some(dir.clone()),
                 machine: None,
             },
-            Attach::Dir(dir.clone()),
-            Target::NewWindow(Attach::Dir(dir.clone())),
+            Attach::Local(LocalAttach::Dir(dir.clone())),
+            Target::NewWindow(Attach::Local(LocalAttach::Dir(dir.clone()))),
         ),
         (
             "new-tab --dir",
@@ -233,8 +235,8 @@ fn new_window_and_new_tab_carry_their_attach() {
                 dir: Some(dir.clone()),
                 machine: None,
             },
-            Attach::Dir(dir.clone()),
-            Target::NewTab(wa, Attach::Dir(dir.clone())),
+            Attach::Local(LocalAttach::Dir(dir.clone())),
+            Target::NewTab(wa, Attach::Local(LocalAttach::Dir(dir.clone()))),
         ),
         (
             "new-window --session",
@@ -243,8 +245,8 @@ fn new_window_and_new_tab_carry_their_attach() {
                 dir: None,
                 machine: None,
             },
-            Attach::Session(s),
-            Target::NewWindow(Attach::Session(s)),
+            Attach::Local(LocalAttach::Session(s)),
+            Target::NewWindow(Attach::Local(LocalAttach::Session(s))),
         ),
         (
             "new-tab --window --session",
@@ -254,8 +256,8 @@ fn new_window_and_new_tab_carry_their_attach() {
                 dir: None,
                 machine: None,
             },
-            Attach::Session(s),
-            Target::NewTab(wa, Attach::Session(s)),
+            Attach::Local(LocalAttach::Session(s)),
+            Target::NewTab(wa, Attach::Local(LocalAttach::Session(s))),
         ),
     ];
     for (row, command, attached, expected) in rows {
@@ -263,7 +265,7 @@ fn new_window_and_new_tab_carry_their_attach() {
             (attach(&command), target(&command, &windows, Some(wa))),
             (attached, expected),
             "SX19 row {row}: the command's (attach, target) is the left value and must be the \
-             right; Attach::Empty means the flag is dropped, so the tab opens empty."
+             right; LocalAttach::Empty means the flag is dropped, so the tab opens empty."
         );
     }
 }
@@ -286,28 +288,28 @@ fn attach_names_the_machine_of_a_session_or_dir() {
         (
             "new-tab --host m --session",
             new_tab(Some(s), None, Some("m")),
-            Attach::RemoteSession {
+            Attach::Remote(RemoteAttach::Session {
                 machine: "m".to_owned(),
                 session: s,
-            },
+            }),
         ),
         (
             "new-tab --host m --dir",
             new_tab(None, Some(dir.clone()), Some("m")),
-            Attach::RemoteDir {
+            Attach::Remote(RemoteAttach::Dir {
                 machine: "m".to_owned(),
                 dir: dir.clone(),
-            },
+            }),
         ),
         (
             "new-tab --session",
             new_tab(Some(s), None, None),
-            Attach::Session(s),
+            Attach::Local(LocalAttach::Session(s)),
         ),
         (
             "new-tab --dir",
             new_tab(None, Some(dir.clone()), None),
-            Attach::Dir(dir.clone()),
+            Attach::Local(LocalAttach::Dir(dir.clone())),
         ),
     ];
     for (row, command, expected) in rows {
@@ -317,6 +319,41 @@ fn attach_names_the_machine_of_a_session_or_dir() {
             "GW1 row {row}: the command's attach is the left value and must be the right; \
              Session or Dir for a row naming m means the machine is dropped, so the tab attaches \
              on this machine."
+        );
+    }
+}
+
+/// GW2: the refusal of a `new-` command whose tab of another machine did not open names the
+/// session or the directory on that machine, and why.
+#[test]
+fn a_remote_refusal_names_its_folder_and_why() {
+    let s = SessionId::random();
+    let dir = PathBuf::from("/wolf-window-command-test/remote");
+    let rows = [
+        (
+            "--host m --session",
+            RemoteAttach::Session {
+                machine: "m".to_owned(),
+                session: s,
+            },
+            format!("Session not opened for m:{s}: the broker said no"),
+        ),
+        (
+            "--host m --dir",
+            RemoteAttach::Dir {
+                machine: "m".to_owned(),
+                dir,
+            },
+            "Session not opened for m:/wolf-window-command-test/remote: the broker said no"
+                .to_owned(),
+        ),
+    ];
+    for (row, remote, expected) in rows {
+        assert_eq!(
+            remote_not_opened(&remote, "the broker said no"),
+            expected,
+            "GW2 row {row}: the refusal is the left value and must be the right; one that ends \
+             at the folder dropped the reason, so `wolf` would say nothing of why."
         );
     }
 }

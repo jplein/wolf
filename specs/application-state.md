@@ -219,6 +219,8 @@ A folder tab attaches to its reference's session (§8): to its server when one r
 
 A tab whose session's server speaks another version of Wolf is left out of the windows launch opens, and its reference is kept. Once they show, Wolf restarts each such session as [sessions.md](sessions.md#versions) gives, one at a time, so each prompt names one folder, and opens the restarted session's tab in the window it was saved in while that window is open, else in a new window. A session it does not restart keeps its tab's reference, so the next launch tries again.
 
+A tab left out goes on contributing the saved tab launch read (§4), whole, until it opens. A front-end carries that tab as the store read it, never one rebuilt from its own model of the tab, which can lack a field, so its terminals keep their saved numbers and names and its session's count of started terminals for the launch that opens it.
+
 - Each window and each tab keeps the ID it was saved with.
 - A reference of this machine whose session has no row, or a row that does not parse, restores no tab, and a window left with no tab is skipped. A reference to no session restores an empty tab with its sidebar.
 - A frame that intersects no screen is discarded on macOS, and the window is placed as a new one (§7). GNOME applies the size alone.

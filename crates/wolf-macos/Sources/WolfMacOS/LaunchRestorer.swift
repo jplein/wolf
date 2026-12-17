@@ -37,7 +37,9 @@ struct LaunchRestorer {
   }
 
   /// The saved tabs no view took in `byGroup`, each saved window's in saved order
-  /// under that window's frame, active tab and minimized flag (`SessionSeam.orphanedSlots`).
+  /// under that window's frame, active tab and minimized flag (`SessionSeam.orphanedSlots`). Each
+  /// is the bridge tab launch read (`WindowStateCodec.Tab.loaded`), so a commit writes it back
+  /// whole (`specs/application-state.md#5-restoring-at-launch`).
   static func unmaterializedWindows(
     _ byGroup: ByGroup, windows: [WindowStateCodec.LoadedWindow]
   ) -> [WindowStateCodec.Window] {
@@ -58,7 +60,7 @@ struct LaunchRestorer {
           mint: TabGroupIds.mint),
         frame: window.frame ?? .zero,
         activeTab: orphan.positions.firstIndex(of: window.activeTab) ?? 0,
-        minimized: window.minimized, tabs: orphan.positions.map { .saved(window.tabs[$0].saved) },
+        minimized: window.minimized, tabs: orphan.positions.map { .loaded(window.tabs[$0].tab) },
         recency: [])
     }
   }

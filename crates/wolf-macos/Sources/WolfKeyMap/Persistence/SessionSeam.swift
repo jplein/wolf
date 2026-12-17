@@ -207,8 +207,11 @@ public enum SessionSeam {
   {
     orphans.compactMap { window in
       let index = window.tabs.firstIndex { tab in
-        if case .saved(let saved) = tab { return saved.id == id }
-        return false
+        switch tab {
+        case .saved(let saved): return saved.id == id
+        case .loaded(let loaded): return loaded.id().toString() == id
+        case .core: return false
+        }
       }
       guard let index else { return window }
       var tabs = window.tabs

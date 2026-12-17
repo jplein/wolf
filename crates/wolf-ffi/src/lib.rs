@@ -1129,6 +1129,9 @@ mod ffi {
             zoomed_kind: u8,
             zoomed_index: u32,
         );
+        // Pushes `tab` onto the last window whole, as the store read it: a saved tab no core
+        // holds, such as an orphan of the launch.
+        fn wolf_ffi_app_state_add_loaded_tab(tab: &FfiAppTab);
         // Sets the last tab's sidebar mode (`sidebar_mode`), query and toggles.
         fn wolf_ffi_app_state_tab_sidebar(
             mode: u8,
@@ -2139,9 +2142,10 @@ fn pane_ref_from_ffi(kind: u8, index: u32) -> Option<app::PaneRef> {
 /// The front-end then calls [`wolf_ffi_app_state_add_window`] per window, with its ID,
 /// frontmost first, each followed by its tabs and the window's recency, then
 /// [`wolf_ffi_app_state_commit`]. A tab a core holds goes by its ID through
-/// [`wolf_ffi_app_state_add_core_tab`], since the core posts its own content; a whole tab,
-/// [`wolf_ffi_app_state_add_tab`] with its tree, is a saved tab no core holds, such as one
-/// read at launch whose core failed to start.
+/// [`wolf_ffi_app_state_add_core_tab`], since the core posts its own content. A saved tab no core
+/// holds goes whole: one the store read, such as one read at launch whose core failed to start,
+/// as read through [`wolf_ffi_app_state_add_loaded_tab`], and any other through
+/// [`wolf_ffi_app_state_add_tab`] with its tree.
 pub fn wolf_ffi_app_state_begin() {
     guarded(None, (), || *app_scratch() = AppScratch::default());
 }
@@ -2237,6 +2241,21 @@ pub fn wolf_ffi_app_state_add_tab(
                     terminals: None,
                 },
             });
+        }
+    })
+}
+
+/// Pushes `tab` onto the last window whole, as the store read it, with a fresh ID when it has
+/// none: a saved tab no core holds, such as one read at launch whose core failed to start. Every
+/// field it holds is written back, those a front-end does not read included, such as a terminal's
+/// number and name. A no-op with no window.
+pub fn wolf_ffi_app_state_add_loaded_tab(tab: &FfiAppTab) {
+    guarded(None, (), || {
+        let mut scratch = app_scratch();
+        let AppScratch { state, cores, .. } = &mut *scratch;
+        if let (Some(window), Some(cores)) = (state.windows.last_mut(), cores.last_mut()) {
+            cores.push(None);
+            window.tabs.push(tab.to_tab());
         }
     })
 }

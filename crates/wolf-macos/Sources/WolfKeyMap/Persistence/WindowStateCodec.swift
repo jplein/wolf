@@ -8,8 +8,9 @@ import Foundation
 ///
 /// A window carries its ID, and a saved tab its own. A commit's window names each live tab by its
 /// core's tab ID, since the core captures and posts its own tab, and carries a saved tab no core
-/// holds, such as an orphan whose core failed to start, whole. Only such a saved tab is encoded
-/// here, never live state.
+/// holds whole: one the store read, such as an orphan whose core failed to start, as the bridge
+/// tab it was read as, and any other by its tree. Only such a tree is encoded here, never live
+/// state.
 ///
 /// A pane zoom travels as the tab's `zoomed` pane index, the depth-first index of the first leaf
 /// `SavedPaneNode` marks zoomed, and is read back onto that leaf; a drawer zoom travels as the
@@ -21,8 +22,22 @@ public enum WindowStateCodec {
   public enum Tab: Equatable {
     /// The tab the core with this tab ID captures and posts.
     case core(id: String)
-    /// A saved tab no core holds, written as given.
+    /// A saved tab no core holds, written as given. `RestoreSeam.SavedTab` holds no terminal's
+    /// number or name, so a tab the store read goes as `loaded`.
     case saved(RestoreSeam.SavedTab)
+    /// A saved tab no core holds, as the store read it (`LoadedTab.tab`), such as an orphan whose
+    /// core failed to start: written whole, every field it was read with kept.
+    case loaded(FfiAppTab)
+
+    /// Two `loaded` tabs are equal when they are one bridge tab.
+    public static func == (lhs: Tab, rhs: Tab) -> Bool {
+      switch (lhs, rhs) {
+      case (.core(let a), .core(let b)): return a == b
+      case (.saved(let a), .saved(let b)): return a == b
+      case (.loaded(let a), .loaded(let b)): return a === b
+      default: return false
+      }
+    }
   }
 
   /// One window a commit writes, frontmost first.
@@ -63,7 +78,7 @@ public enum WindowStateCodec {
     /// The tab as saved, which the launch plans from.
     public let saved: RestoreSeam.SavedTab
     /// The tab as saved on the bridge, which its core writes until it captures its own
-    /// (`WolfCoreHandle.seed_tab`).
+    /// (`WolfCoreHandle.seed_tab`), and a commit writes whole while no core holds it (`Tab.loaded`).
     public let tab: FfiAppTab
     /// The restored tab to rebuild, `nil` when it has no root.
     public let rebuild: Rebuild?
@@ -164,6 +179,7 @@ public enum WindowStateCodec {
         switch tab {
         case .core(let id): wolf_ffi_app_state_add_core_tab(id)
         case .saved(let saved): submitTab(saved)
+        case .loaded(let loaded): wolf_ffi_app_state_add_loaded_tab(loaded)
         }
       }
       for index in window.recency {

@@ -1,7 +1,8 @@
 //! The pure, GTK-free decisions of the `wolf` command's `new-`, `close-` and `focus-` commands
 //! (`specs/wolf-command.md` §3): what a drained [`WindowCommand`] acts on ([`target`]), what its
-//! new tab attaches ([`attach`]), and what a `close-tab` command answers once Close Tab has run on
-//! its tab ([`close_tab_reply`]). These are its pure seams.
+//! new tab attaches ([`attach`]), why a new tab of another machine did not open
+//! ([`remote_not_opened`]), and what a `close-tab` command answers once Close Tab has run on its
+//! tab ([`close_tab_reply`]). These are its pure seams.
 //!
 //! The coordinator gathers the live windows, carries the answer out and answers the command;
 //! nothing here touches a widget, a Neovim or the store.
@@ -9,6 +10,8 @@
 use std::path::PathBuf;
 
 use wolf_core::{CloseTabAnswer, SessionId, TabId, WindowCommand, WindowId};
+
+use crate::{session_ui, title};
 
 /// The message of a `new-window` whose window did not open.
 pub const NEW_WINDOW_NOT_OPENED: &str = "New window not opened: its Neovim did not start";
@@ -28,36 +31,77 @@ pub struct CommandWindow {
     pub tabs: Vec<TabId>,
 }
 
-/// What the tab of a `new-window` or `new-tab` attaches.
+/// What the tab of a `new-window` or `new-tab` attaches: of this machine, which the coordinator
+/// plans, or of `--host`'s, which that machine's broker finds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attach {
+    /// What it attaches on this machine.
+    Local(LocalAttach),
+    /// What it attaches on another machine.
+    Remote(RemoteAttach),
+}
+
+/// What the tab of a `new-window` or `new-tab` naming no machine attaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalAttach {
     /// Nothing: an empty tab.
     Empty,
     /// The session `--session` names, which the coordinator starts when it is saved.
     Session(SessionId),
     /// The directory `--dir` names, absolute, opened as Open Folder's steps 2 and 3 open it.
     Dir(PathBuf),
-    /// The session `--session` names on `machine`, `--host`'s, by the name given to `ssh`.
-    RemoteSession { machine: String, session: SessionId },
-    /// The directory `--dir` names on `machine`, canonical there, opened as Open Remote Folder's
-    /// steps 2 and 3 open it.
-    RemoteDir { machine: String, dir: PathBuf },
 }
 
-/// What the tab `command` opens attaches: [`Attach::Empty`] for a command that names neither a
-/// session nor a directory, and for a command that opens no tab.
+/// What the tab of a `new-window` or `new-tab` naming `--host`'s machine attaches there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteAttach {
+    /// The session `--session` names on `machine`, by the name given to `ssh`.
+    Session { machine: String, session: SessionId },
+    /// The directory `--dir` names on `machine`, canonical there, opened as Open Remote Folder's
+    /// steps 2 and 3 open it.
+    Dir { machine: String, dir: PathBuf },
+}
+
+impl RemoteAttach {
+    /// The machine, by the name given to `ssh`.
+    #[must_use]
+    pub fn machine(&self) -> &str {
+        match self {
+            Self::Session { machine, .. } | Self::Dir { machine, .. } => machine,
+        }
+    }
+}
+
+/// The refusal of a `new-window` or `new-tab` whose tab attaching `remote` did not open for
+/// `error`: [`session_ui::session_not_opened`] of the session's ID or the directory, located on
+/// its machine.
+#[must_use]
+pub fn remote_not_opened(remote: &RemoteAttach, error: &str) -> String {
+    let named = match remote {
+        RemoteAttach::Session { machine, session } => {
+            title::located(&session.to_string(), Some(machine))
+        }
+        RemoteAttach::Dir { machine, dir } => title::located(&dir.to_string_lossy(), Some(machine)),
+    };
+    session_ui::session_not_opened(&named, error)
+}
+
+/// What the tab `command` opens attaches: [`LocalAttach::Empty`] for a command that names neither
+/// a session nor a directory, and for a command that opens no tab.
 #[must_use]
 pub fn attach(command: &WindowCommand) -> Attach {
     let machine = command.machine().map(str::to_owned);
     match (command.session(), command.dir(), machine) {
-        (Some(session), _, Some(machine)) => Attach::RemoteSession { machine, session },
-        (None, Some(dir), Some(machine)) => Attach::RemoteDir {
+        (Some(session), _, Some(machine)) => {
+            Attach::Remote(RemoteAttach::Session { machine, session })
+        }
+        (None, Some(dir), Some(machine)) => Attach::Remote(RemoteAttach::Dir {
             machine,
             dir: dir.to_path_buf(),
-        },
-        (Some(session), _, None) => Attach::Session(session),
-        (None, Some(dir), None) => Attach::Dir(dir.to_path_buf()),
-        (None, None, _) => Attach::Empty,
+        }),
+        (Some(session), _, None) => Attach::Local(LocalAttach::Session(session)),
+        (None, Some(dir), None) => Attach::Local(LocalAttach::Dir(dir.to_path_buf())),
+        (None, None, _) => Attach::Local(LocalAttach::Empty),
     }
 }
 

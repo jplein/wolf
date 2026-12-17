@@ -335,64 +335,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// acts on the answer through `RestartSeam.step`: `then` gets `nil` once the session started
   /// again, so the route attaches its tab, and the refusal's text otherwise. A refusal for
   /// unsaved work asks first, in a sheet on `window`, app-modal when `nil`, whose Restart Session
-  /// restarts it forced (`specs/sessions.md#versions`).
+  /// restarts it forced (`specs/sessions.md#versions`). `window` closing before the person
+  /// answers is Cancel (`RestartPrompt`).
   func restartSession(
     _ target: RestartTarget, over window: NSWindow?, then: @escaping (String?) -> Void
   ) {
-    restartOffMain(target, force: false, over: window, then: then)
+    let prompt = RestartPrompt(window: window, folder: target.folder, then: then)
+    restartOffMain(target, force: false, prompt: prompt)
   }
 
   /// Restarts `target`'s session with `force` on a global queue, then acts on the answer on the
   /// main queue (`restartAnswered`).
-  private func restartOffMain(
-    _ target: RestartTarget, force: Bool, over window: NSWindow?,
-    then: @escaping (String?) -> Void
-  ) {
+  private func restartOffMain(_ target: RestartTarget, force: Bool, prompt: RestartPrompt) {
     let wolf = TabCore.wolfBinPath() ?? ""
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let answer = Self.restart(target, wolf: wolf, force: force)
       DispatchQueue.main.async {
-        self?.restartAnswered(target, answer, forced: force, over: window, then: then)
+        self?.restartAnswered(target, answer, forced: force, prompt: prompt)
       }
     }
   }
 
-  /// Acts on `answer`, to a restart of `target`'s session, `forced` or not (`restartSession`).
+  /// Acts on `answer`, to a restart of `target`'s session, `forced` or not, for `prompt`'s route
+  /// (`restartSession`).
   private func restartAnswered(
-    _ target: RestartTarget, _ answer: RestartAnswer, forced: Bool, over window: NSWindow?,
-    then: @escaping (String?) -> Void
+    _ target: RestartTarget, _ answer: RestartAnswer, forced: Bool, prompt: RestartPrompt
   ) {
     let step = RestartSeam.step(
       ended: answer.ended, unsaved: answer.unsaved, waiting: answer.waiting,
       programs: answer.programs, error: answer.error, forced: forced, folder: target.folder)
-    let prompt: EndSessionSeam.Prompt
     switch step {
     case .attach:
-      then(nil)
-      return
+      prompt.answer(nil)
     case .refuse(let text):
-      then(text)
-      return
+      prompt.answer(text)
     case .prompt(let asked):
-      prompt = asked
-    }
-    let alert = NSAlert()
-    alert.messageText = prompt.message
-    alert.informativeText = prompt.detail
-    alert.alertStyle = .warning
-    alert.addButton(withTitle: RestartSeam.restartButton)
-    alert.addButton(withTitle: "Cancel")
-    let chosen: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-      guard response == .alertFirstButtonReturn else {
-        then(RestartSeam.cancelled(target.folder))
-        return
+      prompt.ask(asked) { [weak self] in
+        self?.restartOffMain(target, force: true, prompt: prompt)
       }
-      self?.restartOffMain(target, force: true, over: window, then: then)
-    }
-    if let window {
-      alert.beginSheetModal(for: window, completionHandler: chosen)
-    } else {
-      chosen(alert.runModal())
     }
   }
 

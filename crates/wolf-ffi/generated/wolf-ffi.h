@@ -953,6 +953,7 @@ void __swift_bridge__$wolf_ffi_app_state_add_window(void* id, bool has_position,
 void __swift_bridge__$wolf_ffi_app_state_window_minimized(bool minimized);
 void __swift_bridge__$wolf_ffi_app_state_add_core_tab(void* tab_id);
 void __swift_bridge__$wolf_ffi_app_state_add_tab(void* id, void* directory, bool sidebar_visible, uint8_t focused_kind, uint32_t focused_index, uint8_t zoomed_kind, uint32_t zoomed_index);
+void __swift_bridge__$wolf_ffi_app_state_add_loaded_tab(void* tab);
 void __swift_bridge__$wolf_ffi_app_state_tab_sidebar(uint8_t mode, void* query, bool case_sensitive, bool use_regex, bool all_files);
 void __swift_bridge__$wolf_ffi_app_state_tab_drawer(bool open, double share);
 void __swift_bridge__$wolf_ffi_app_state_push_pane(uint8_t kind, void* path, double weight);

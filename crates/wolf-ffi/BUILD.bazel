@@ -317,6 +317,18 @@ rust_test(
 )
 
 rust_test(
+    name = "orphan_tab",
+    srcs = ["tests/orphan_tab.rs"],
+    crate_root = "tests/orphan_tab.rs",
+    size = "small",
+    edition = "2021",
+    deps = [
+        ":wolf_ffi",
+        "//crates/wolf-core:wolf_core",
+    ] + all_crate_deps(normal_dev = True),
+)
+
+rust_test(
     name = "open_folder",
     srcs = ["tests/open_folder.rs"],
     crate_root = "tests/open_folder.rs",
