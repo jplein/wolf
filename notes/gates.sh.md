@@ -128,11 +128,13 @@ No other step builds the package, so without these a `flake.nix` change would la
 
 After each package step, passed or failed, `print_packaged` copies to stdout the step's `WOLF_PACKAGE_OUT=` or `WOLF_PACKAGE_WOLF_OUT=` line or libtest's `test … ok`, `test … FAILED` and `test result:` lines, prefixed with the step's name. A passing gate's output then names the package and each packaged test that ran. A filter that selects nothing passes with `0 passed`, which the copied `test result:` line shows.
 
-Measured on regina's Linux worker at commit `4a34c92c36c2f0db9395a84bbf0c54d96ef92e1b` with these steps added, the `package` step takes 62–64 s cold, fetching and vendoring every crate before a release compile, and 1–2 s warm. With `build`'s test binaries current, `package-layout` takes under 2 s and `package-smokes` 10–14 s.
+Measured on regina's Linux worker at commit `c2c007a255645a6602fbb7f2c2eda09d2f9ff031`, with the packages' dependency build in the store, the `package` step's build takes about 25 s, compiling only wolf's own crates, and `package-wolf`'s about 22 s. At commit `4a4f2bb64e758529873baf7d5390b2be5a0436a1`, before the packages had a dependency build, they took 74 s and 58 s, each compiling every crate.
 
-On that worker every gate builds the package cold, because each command's container discards what it writes to `/nix/store`. On a host with a persistent store a rebuild is warm while nothing the derivation reads has changed, and any edit under `crates/` makes it cold, since the package's source is everything there.
+With `build`'s test binaries current, `package-layout` takes under 2 s and `package-smokes` 10–14 s, measured at commit `4a34c92c36c2f0db9395a84bbf0c54d96ef92e1b`, and the tests of `package-wolf-tests` finish in under a second in the gate's log.
 
-The `package-wolf` step's cold build of `.#wolf` took 62 s on that worker for session-c task 2, measured on its tree over commit `f2e6971be2d7118386f3e62d29607611d8fa2293`, and the tests of `package-wolf-tests` finish in under a tenth of a second in the gate's log.
+When the worker image lacks the dependency build, the gate's dev shell entry builds it before any step. On that worker it took 48 s with the crate sources in the store and 83 s fetching them, and one `regina on linux` command that built it took 440 s on a loaded worker. Which changes leave the image without it is under [Dependency build](flake.nix.md#dependency-build).
+
+On a host with a persistent store, an edit under `crates/` rebuilds wolf's crates on top of the dependency build, and only a change to `Cargo.lock` or a workspace manifest rebuilds the dependency build itself.
 
 ## Local hop
 

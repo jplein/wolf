@@ -34,6 +34,8 @@ Two more exports name vendored Neovim assets rather than binaries. `WOLF_NVIM_TR
 
 `WOLF_GHOSTTY_VT_DIR` names the libghostty-vt install prefix that `crates/wolf-vt/build.rs` links `lib/libghostty-vt.a` from, and unset, that build script panics. Unlike the two trees it is compiled: no binary cache holds it, so the first `nix develop` builds it locally with nixpkgs' Zig, which is an input of that derivation only and not of the shell. [Building libghostty-vt](specs/terminal-panes.md#building-libghostty-vt) owns the pin and the flags.
 
+The Linux shell also exports `WOLF_PACKAGE_DEPS`, the store path of [the packages'](#the-nix-package) dependency build, which nothing in the shell reads. Naming it makes `nix develop` build it, so the first `nix develop` after a change to `Cargo.lock` or a workspace `Cargo.toml` compiles every crates.io crate the packages use, in release ([why](notes/flake.nix.md#dependency-build)).
+
 After editing `flake.nix`, run through `nix develop --command`. An already-loaded direnv environment is stale until the shell is re-entered, and a stale one has no GTK.
 
 ### Running the packaged release build
@@ -113,7 +115,9 @@ What each of them covers belongs with the tests, in [`wolf-gnome/tests/smoke_hea
 nix build .#wolf-gnome --no-link --print-out-paths
 ```
 
-Do not record the printed path as a fact: the derivation is input-addressed over everything under `crates/`, so editing a comment in a test file gives a different output. A cold build is a full release compile of the workspace with no `target/` reuse, so budget minutes rather than seconds.
+Do not record the printed path as a fact: the derivation is input-addressed over everything under `crates/`, so editing a comment in a test file gives a different output.
+
+The packages build on a dependency build that reads only `Cargo.lock` and the workspace manifests. With it in the store, a build compiles wolf's own crates; without it, the build first makes it, a release compile of every crates.io crate, so budget minutes for that. Regina's Linux worker image carries the dependency build of the flake it was built from, and when `Cargo.lock` or a manifest has moved since, each gate builds it again ([the limits](notes/flake.nix.md#dependency-build)).
 
 | Path                         | Contents                                                                            |
 | ---------------------------- | ----------------------------------------------------------------------------------- |
