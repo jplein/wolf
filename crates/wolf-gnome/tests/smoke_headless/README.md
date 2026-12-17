@@ -1,6 +1,6 @@
 # wolf-gnome/tests/smoke_headless
 
-The `smoke_headless` test binary: the tests that run under `cage`, the compositor-free guards over them, and their harness in `main.rs`, its crate root. The crate's other tests, what is deliberately not smoked and what no test proves are in [`tests/README.md`](../README.md). The rationale for the conventions below is in [the decisions of `smoke_headless/`](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md).
+The `smoke_headless` test binary: the tests that run under `cage`, the compositor-free guards over them, and their harness: `main.rs`, the crate root, and the modules its `//!` doc names. The crate's other tests, what is deliberately not smoked and what no test proves are in [`tests/README.md`](../README.md). The rationale for the conventions below is in [the decisions of `smoke_headless/`](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md).
 
 ## Running the smokes
 
@@ -36,18 +36,18 @@ A new fixture needs no test of its own here, and holds no image or link, since t
 ### Launching
 
 - A cage smoke lives in a module `main.rs` declares. It spawns `cage` only through `cage_command`, which isolates each cage, and `cage_is_only_spawned_through_the_isolating_helper` fails a spawn anywhere else under `tests/`. A scenario runs inside `cage` as one shell command.
-- **No scenario sends input before `wait_ready`.** After each launch the scenario calls `wait_ready "$app_pid" <died-code> "<label>"`, whose doc in `main.rs` gives its exits.
+- **No scenario sends input before `wait_ready`.** After each launch the scenario calls `wait_ready "$app_pid" <died-code> "<label>"`, whose exits are in `READINESS_PRELUDE`'s doc.
 - A launch is a line of one quoted expansion, as `"$WOLF_BIN" &`, the only form `every_launch_waits_for_readiness_before_its_first_input` recognises, so a variable for one launch is exported on a line before it. No sleep stands between a launch and its `wait_ready`, and no delivery margin follows it. A sleep that waits for something else may follow, as `TREE_SETTLE` does.
 - A launch with no saved state starts on `<cwd>/Untitled.md`, which the `VimEnter` [naming](../../../../specs/init-lua-contract.md#wolf_name_untitled_currentextra_collision) names, so a name readback before any `:e` compares against `wolf_gnome::save_ui::UNTITLED_SAVE_NAME`. The sidebar starts on its Files page, so a smoke shows the Search page with Ctrl+Shift+F, as `search_toggles.rs`'s `st_field` does, before it clicks inside it.
 - Every smoke launches in a fresh temp working directory whose rendered page must be identical on every run, as `make_temp_cwd` and `SIDEBAR_FILLER_COUNT` say, and its state and seeded config directories are its own, as `smoke_config_dir` and `write_smoke_config` say.
 - The seeded config carries no `gtk-titlebar-style`, so a two-tab smoke keeps the one-tab pane origin, which `titlebar_tabs.rs` checks. A smoke that clicks or reads the tab bar's own row, or a size that includes it, pins `native` through `titlebar_pinned_config_dir`, and its pane area then starts at `OVERLAY_ORIGIN_Y_EXPECTED + TAB_BAR_HEIGHT_EXPECTED`.
-- A smoke resizes the window only by resizing the output, through `main.rs`'s `RESIZE_OUTPUT_FRAGMENT`, and injects no pointer event after it.
+- A smoke resizes the window only by resizing the output, through `RESIZE_OUTPUT_FRAGMENT`, and injects no pointer event after it.
 - A smoke that can reach a native `gtk::FileDialog`, on its red path or its green one, exports `GDK_DEBUG=no-portals`.
 - No palette query separates `Preview` from `Preview in Another Pane`, so no smoke activates Preview in Another Pane before it types `prv`, and a smoke that needs the preview beside its source types `prvan`.
 - A palette query meant to select one command alone is checked before launch through `main.rs`'s `assert_palette_queries_are_unique`, so the row Enter runs rests on no ranking.
 - `cage_command` removes `WOLF_INIT_LUA`, so every tab's core runs in a session server inside the app. A smoke that sets it again, or runs the package, starts session server processes for its folder tabs: it keeps each state directory it hands an app inside its cage's runtime directory, through `sessions.rs`'s `server_state_dir`, and ends every server it started once its scenario exits and before it waits for `cage`, through `sessions.rs`'s `wait_for_cage` ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#launching)).
 - A scenario typing into a tab a `wolf new-window` or `new-tab` opened retries a typed readback that only that tab's Neovim can write until it lands, as `session_commands.rs`'s `sc_type_until` does.
-- A scenario whose quit only ends its run, a one-window relaunch's first run included, calls `quit_app "<label>"`, whose doc in `main.rs` gives what it clears and its exit codes.
+- A scenario whose quit only ends its run, a one-window relaunch's first run included, calls `quit_app "<label>"`, and `READINESS_PRELUDE`'s doc gives what it clears and its exit codes.
 
 ### Fixtures and OCR
 
@@ -100,7 +100,7 @@ A failing smoke keeps its runtime directory, with its captures and `cage.log`, a
 
 ```sh
 WOLF_CAPTURE_PNG=<capture.png> WOLF_CAPTURE_COLOUR=252525 \
-  nix develop --command cargo test -p wolf-gnome --test smoke_headless -- --exact capture_row_hits --nocapture
+  nix develop --command cargo test -p wolf-gnome --test smoke_headless -- --exact capture::capture_row_hits --nocapture
 ```
 
 **A hung smoke hangs rather than fails**: a scenario's trailing `wait "$app_pid"` has no timeout. Libtest's `has been running for over 60 seconds` line also names a smoke waiting for a slot, or slow under load.
@@ -109,4 +109,4 @@ WOLF_CAPTURE_PNG=<capture.png> WOLF_CAPTURE_COLOUR=252525 \
 
 ## Pointer injection
 
-Real pointer events reach the GTK controllers through [`wolf-pointer-inject`](../../../../tools/wolf-pointer-inject/README.md). A pointer smoke's body follows `main.rs`'s `POINTER_PREAMBLE`, whose doc gives how it starts, drives and stops the helper. In-gesture commands are paced: when a drag smoke flakes, raise the pacing interval and never touch an assertion.
+Real pointer events reach the GTK controllers through [`wolf-pointer-inject`](../../../../tools/wolf-pointer-inject/README.md). A pointer smoke's body follows `POINTER_PREAMBLE`, whose doc gives how it starts, drives and stops the helper. In-gesture commands are paced: when a drag smoke flakes, raise the pacing interval and never touch an assertion.
