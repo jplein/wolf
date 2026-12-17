@@ -13,6 +13,10 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     flake-utils.url = "github:numtide/flake-utils";
+
+    # Builds both packages and their shared dependency build. Its release tag: later crane needs a
+    # newer Nix than regina's Linux worker has. See notes/flake.nix.md#crane
+    crane.url = "github:ipetkov/crane/v0.24.0";
   };
 
   outputs =
@@ -20,6 +24,7 @@
       nixpkgs,
       rust-overlay,
       flake-utils,
+      crane,
       ...
     }:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (
@@ -474,6 +479,10 @@
             # Test staging for wolf-core's and wolf-ffi's terminal_terminfo.rs: the compiled entry.
             export WOLF_TEST_TERMINFO_DIR="${wolfGhosttyVt}/share/terminfo"
 
+            # Named so that `nix develop` builds the packages' dependency build and regina's worker image
+            # carries it; nothing reads it. See notes/flake.nix.md#dependency-build
+            export WOLF_PACKAGE_DEPS="${wolfPackageDeps}"
+
             export RUST_SRC_PATH="${rustToolchain}/lib/rustlib/src/rust/library"
 
             # Golden renders pin fontconfig to the pinned font trees, with no host font directory.
@@ -544,242 +553,248 @@
           ln -s ${wolfTreesitterParsers} "$out/share/wolf/parsers"
         '';
 
+        # crane over `rustToolchain`, writing TOML with nixpkgs' remarshal rather than compiling
+        # crane's own writer. Linux-only: see notes/flake.nix.md#darwin-eval-laziness
+        craneLib = ((crane.mkLib pkgs).overrideToolchain (_: rustToolchain)).overrideScope (
+          final: _prev: { writeTOML = final.writeTOMLViaRemarshal; }
+        );
+
+        wolfPackageSource = pkgs.lib.cleanSourceWith {
+          src = ./.;
+          name = "wolf-source";
+          filter = wolfPackageSourceFilter;
+        };
+
+        # `cargo auditable` over `rustToolchain`'s cargo, as buildRustPackage adds it: each binary
+        # keeps its `.dep-v0` crate list. See notes/flake.nix.md#crane
+        wolfAuditableCargo = pkgs.buildPackages.cargo-auditable-cargo-wrapper.override {
+          cargo = rustToolchain;
+        };
+
+        # The app and the `wolf` command, which starts the app beside it; `wolf-ffi` is macOS's.
+        wolfGnomeCargoArgs = "--locked --package wolf-gnome --bin wolf-gnome --package wolf-core --bin wolf";
+
+        # `wolfGnomePackage`'s inputs, which `wolfPackageDeps` shares: under another PKG_CONFIG_PATH
+        # the `-sys` crates' build scripts run again. See notes/flake.nix.md#dependency-build
+        wolfGnomeInputs = {
+          strictDeps = true;
+
+          nativeBuildInputs = [
+            pkgs.pkg-config
+            pkgs.wrapGAppsHook4
+            pkgs.makeShellWrapper
+            pkgs.desktop-file-utils
+            wolfAuditableCargo
+          ];
+
+          # Build-time `.pc` files as in linuxShell, then runtime data the wrapper hooks find only in
+          # `buildInputs` (librsvg: the SVG pixbuf loader). Bundled SQLite: never add a system sqlite.
+          buildInputs = [
+            pkgs.gtk4
+            pkgs.libadwaita
+            pkgs.webkitgtk_6_0
+            pkgs.libsoup_3
+            pkgs.cairo
+            pkgs.pango
+            pkgs.glib
+            pkgs.gdk-pixbuf
+            pkgs.graphene
+            pkgs.harfbuzz
+
+            pkgs.librsvg
+            pkgs.gsettings-desktop-schemas
+            pkgs.adwaita-icon-theme
+            pkgs.hicolor-icon-theme
+            pkgs.shared-mime-info
+          ];
+        };
+
+        # Every crates.io crate the packages compile, built from the manifests and Cargo.lock alone, so
+        # that an edit to wolf's own source leaves it as it is. See notes/flake.nix.md#dependency-build
+        wolfPackageDeps = craneLib.buildDepsOnly (
+          wolfGnomeInputs
+          // {
+            pname = "wolf";
+            version = "0.1.0";
+            src = wolfPackageSource;
+            # `cargo build` alone: crane's default first runs a `cargo check` whose output nothing reads.
+            buildPhaseCargoCommand = "cargoWithProfile build ${wolfGnomeCargoArgs}";
+            doCheck = false;
+          }
+        );
+
         # The `wolf` command with what a session server runs, and no GTK, for a machine with no
-        # desktop. Built as `wolfGnomePackage` is, from the same source and toolchain.
-        wolfPackage =
-          (pkgs.makeRustPlatform {
-            cargo = rustToolchain;
-            rustc = rustToolchain;
-          }).buildRustPackage
-            {
-              pname = "wolf";
-              version = "0.1.0";
+        # desktop. Built as `wolfGnomePackage` is, from the same source, toolchain and dependency build.
+        wolfPackage = craneLib.buildPackage {
+          pname = "wolf";
+          version = "0.1.0";
+          src = wolfPackageSource;
+          cargoArtifacts = wolfPackageDeps;
+          cargoExtraArgs = "--locked --package wolf-core --bin wolf";
+          strictDeps = true;
+          nativeBuildInputs = [ wolfAuditableCargo ];
 
-              src = pkgs.lib.cleanSourceWith {
-                src = ./.;
-                name = "wolf-source";
-                filter = wolfPackageSourceFilter;
-              };
+          # The suite needs nvim, which the build sandbox lacks, as `wolfGnomePackage`'s does.
+          # See notes/flake.nix.md#no-check-phase
+          doCheck = false;
 
-              cargoLock.lockFile = ./Cargo.lock;
+          # wolf-core links libghostty-vt through wolf-vt's build.rs, which reads this prefix.
+          WOLF_GHOSTTY_VT_DIR = "${wolfGhosttyVt}";
 
-              cargoBuildFlags = [
-                "--package"
-                "wolf-core"
-                "--bin"
-                "wolf"
+          postInstall = wolfRuntimeInstall;
+
+          meta = {
+            description = "The Wolf command and its session server, for a machine with no desktop";
+            homepage = "https://github.com/jplein/wolf";
+            license = with pkgs.lib.licenses; [
+              mit
+              asl20
+            ];
+            mainProgram = "wolf";
+            platforms = pkgs.lib.platforms.linux;
+          };
+        };
+
+        # The installed Linux app, built with the flake's own Rust toolchain rather than nixpkgs' rustc,
+        # so the artifact uses the rustc the Linux evidence was taken with.
+        wolfGnomePackage = craneLib.buildPackage (
+          wolfGnomeInputs
+          // {
+            pname = "wolf-gnome";
+            version = "0.1.0";
+            src = wolfPackageSource;
+            cargoArtifacts = wolfPackageDeps;
+            cargoExtraArgs = wolfGnomeCargoArgs;
+
+            # crane's default profile, `release`, selects `[profile.release]`. Never override `strip`:
+            # the profile's contract is that symbols survive.
+
+            # The suite needs cage, a session bus, a GPU node and nvim, none of them in the build sandbox.
+            # See notes/flake.nix.md#no-check-phase
+            doCheck = false;
+
+            # wolf-core links libghostty-vt through wolf-vt's build.rs, which reads this prefix.
+            WOLF_GHOSTTY_VT_DIR = "${wolfGhosttyVt}";
+
+            # The fonts.conf below ends in a last-resort face, or a host with no /etc/fonts paints no preview.
+            # See notes/flake.nix.md#packaged-fontconfig
+            postInstall = ''
+              ${wolfRuntimeInstall}
+
+              # --- Desktop entry: `wolf %f` hands GNOME Files' path to the open channel, absolute so PATH
+              # cannot pick another `wolf`. `StartupWMClass` is `app.rs`'s APP_ID.
+              mkdir -p "$out/share/applications"
+              cat > "$out/share/applications/org.wolf.Wolf.desktop" <<EOF
+              [Desktop Entry]
+              Type=Application
+              Version=1.0
+              Name=Wolf
+              GenericName=Markdown Editor
+              Comment=A Markdown editor that embeds Neovim as its editing engine
+              Exec=$out/bin/wolf %f
+              Icon=org.wolf.Wolf
+              Terminal=false
+              Categories=Utility;TextEditor;Development;
+              MimeType=text/markdown;inode/directory;
+              StartupNotify=true
+              StartupWMClass=org.wolf.Wolf
+              EOF
+
+              # --- Icons: hicolor indexes by directory, so each export goes in its own size directory ---
+              # Light set only: hicolor has no appearance axis, so a dark set would shadow it or go unused.
+              install -Dm644 ${gnomeIcon48} \
+                "$out/share/icons/hicolor/48x48/apps/org.wolf.Wolf.png"
+              install -Dm644 ${gnomeIcon64} \
+                "$out/share/icons/hicolor/64x64/apps/org.wolf.Wolf.png"
+              install -Dm644 ${gnomeIcon128} \
+                "$out/share/icons/hicolor/128x128/apps/org.wolf.Wolf.png"
+              install -Dm644 ${gnomeIcon256} \
+                "$out/share/icons/hicolor/256x256/apps/org.wolf.Wolf.png"
+              install -Dm644 ${gnomeIconSvg} \
+                "$out/share/icons/hicolor/scalable/apps/org.wolf.Wolf.svg"
+
+              # --- Editor fonts: `iA Writer Mono S` is `default_config()`'s family, JetBrains Mono the other
+              # The icon face joins them; the file sets are disjoint, so one directory holds all three.
+              for f in ${iaWriterMono}/share/fonts/truetype/*.ttf; do
+                install -Dm644 "$f" "$out/share/fonts/truetype/$(basename "$f")"
+              done
+              for f in ${pkgs.jetbrains-mono}/share/fonts/truetype/*.ttf; do
+                install -Dm644 "$f" "$out/share/fonts/truetype/$(basename "$f")"
+              done
+              install -Dm644 ${iaWriterMono}/share/licenses/ia-writer-mono/LICENSE.md \
+                "$out/share/licenses/ia-writer-mono-LICENSE.md"
+              install -Dm644 ${wolfNerdFontsSymbols}/share/fonts/truetype/SymbolsNerdFontMono-Regular.ttf \
+                "$out/share/fonts/truetype/SymbolsNerdFontMono-Regular.ttf"
+              install -Dm644 ${wolfNerdFontsSymbols}/share/licenses/nerd-fonts-symbols/LICENSE \
+                "$out/share/licenses/nerd-fonts-symbols-LICENSE"
+              install -Dm644 ${wolfNerdFontsSymbols}/share/licenses/nerd-fonts-symbols/README.md \
+                "$out/share/licenses/nerd-fonts-symbols-README.md"
+
+              # --- FONTCONFIG_FILE replaces the root config: include the system's, then a last-resort face ---
+              mkdir -p "$out/share/wolf"
+              cat > "$out/share/wolf/fonts.conf" <<EOF
+              <?xml version="1.0"?>
+              <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+              <fontconfig>
+                <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+                <dir>$out/share/fonts</dir>
+                <match target="pattern">
+                  <edit name="family" mode="append_last"><string>JetBrains Mono</string></edit>
+                </match>
+              </fontconfig>
+              EOF
+
+              # Catches a malformed entry at build time, not as an app missing from a user's menu.
+              desktop-file-validate "$out/share/applications/org.wolf.Wolf.desktop"
+            '';
+
+            # Appended to `gappsWrapperArgs`, never a second wrap; `--set-default` throughout; never set
+            # WOLF_INIT_LUA. See notes/flake.nix.md#wrapper-environment
+            preFixup = ''
+              gappsWrapperArgs+=(
+                --set-default WOLF_NVIM_BIN "${pkgs.lib.getExe wolfNeovim}"
+                --set-default WOLF_RG_BIN "${pkgs.lib.getExe wolfRipgrep}"
+                --set-default WOLF_NVIM_TREESITTER_DIR "${wolfTreesitterPlugin}"
+                --set-default WOLF_PARSERS_DIR "${wolfTreesitterParsers}"
+                --set-default FONTCONFIG_FILE "$out/share/wolf/fonts.conf"
+                --set-default WOLF_TERMINFO_DIR "$out/share/wolf/terminfo"
+              )
+            '';
+
+            # The app alone: `bin/wolf` links no GTK, and a wrapper would hand it the app's environment.
+            dontWrapGApps = true;
+            # Only a shell wrapper runs `--run`, which records the launch environment before a flag changes it.
+            # See notes/flake.nix.md#wrapper-environment
+            postFixup = ''
+              wolfLaunchNames=()
+              for ((i = 0; i < ''${#gappsWrapperArgs[@]}; i++)); do
+                case "''${gappsWrapperArgs[i]}" in
+                  --set | --set-default | --unset | --prefix | --suffix)
+                    wolfLaunchNames+=("''${gappsWrapperArgs[i + 1]}")
+                    ;;
+                esac
+              done
+              mapfile -t wolfLaunchNames < <(printf '%s\n' "''${wolfLaunchNames[@]}" | sort -u)
+              wolfLaunchRecord=""
+              for name in "''${wolfLaunchNames[@]}"; do
+                wolfLaunchRecord+="if [ -n \"\''${$name+set}\" ]; then export WOLF_LAUNCH_PRIOR_$name=\"\$$name\"; fi; "
+              done
+              wolfLaunchRecord+="export WOLF_LAUNCH_ENV=$(IFS=:; echo "''${wolfLaunchNames[*]}")"
+              wrapProgramShell "$out/bin/wolf-gnome" --run "$wolfLaunchRecord" "''${gappsWrapperArgs[@]}"
+            '';
+
+            meta = {
+              description = "A Markdown editor that embeds Neovim as its editing engine";
+              homepage = "https://github.com/jplein/wolf";
+              license = with pkgs.lib.licenses; [
+                mit
+                asl20
               ];
-
-              # The suite needs nvim, which the build sandbox lacks, as `wolfGnomePackage`'s does.
-              # See notes/flake.nix.md#no-check-phase
-              doCheck = false;
-
-              # wolf-core links libghostty-vt through wolf-vt's build.rs, which reads this prefix.
-              WOLF_GHOSTTY_VT_DIR = "${wolfGhosttyVt}";
-
-              postInstall = wolfRuntimeInstall;
-
-              meta = {
-                description = "The Wolf command and its session server, for a machine with no desktop";
-                homepage = "https://github.com/jplein/wolf";
-                license = with pkgs.lib.licenses; [
-                  mit
-                  asl20
-                ];
-                mainProgram = "wolf";
-                platforms = pkgs.lib.platforms.linux;
-              };
+              mainProgram = "wolf-gnome";
+              platforms = pkgs.lib.platforms.linux;
             };
-
-        # The installed Linux app, built with the flake's own Rust toolchain rather than rustPlatform's
-        # default, so the artifact uses the rustc the Linux evidence was taken with.
-        wolfGnomePackage =
-          (pkgs.makeRustPlatform {
-            cargo = rustToolchain;
-            rustc = rustToolchain;
-          }).buildRustPackage
-            {
-              pname = "wolf-gnome";
-              version = "0.1.0";
-
-              src = pkgs.lib.cleanSourceWith {
-                src = ./.;
-                name = "wolf-source";
-                filter = wolfPackageSourceFilter;
-              };
-
-              # No `outputHashes`: `Cargo.lock` carries zero `source = "git+…"`
-              # entries, so every crate comes from crates.io.
-              cargoLock.lockFile = ./Cargo.lock;
-
-              # The app and the `wolf` command, which starts the app beside it; `wolf-ffi` is macOS's.
-              cargoBuildFlags = [
-                "--package"
-                "wolf-gnome"
-                "--bin"
-                "wolf-gnome"
-                "--package"
-                "wolf-core"
-                "--bin"
-                "wolf"
-              ];
-
-              # The default `buildType = "release"` selects `[profile.release]`. Never override `strip`:
-              # the profile's contract is that symbols survive.
-
-              nativeBuildInputs = [
-                pkgs.pkg-config
-                pkgs.wrapGAppsHook4
-                pkgs.makeShellWrapper
-                pkgs.desktop-file-utils
-              ];
-
-              # Build-time `.pc` files as in linuxShell, then runtime data the wrapper hooks find only in
-              # `buildInputs` (librsvg: the SVG pixbuf loader). Bundled SQLite: never add a system sqlite.
-              buildInputs = [
-                pkgs.gtk4
-                pkgs.libadwaita
-                pkgs.webkitgtk_6_0
-                pkgs.libsoup_3
-                pkgs.cairo
-                pkgs.pango
-                pkgs.glib
-                pkgs.gdk-pixbuf
-                pkgs.graphene
-                pkgs.harfbuzz
-
-                pkgs.librsvg
-                pkgs.gsettings-desktop-schemas
-                pkgs.adwaita-icon-theme
-                pkgs.hicolor-icon-theme
-                pkgs.shared-mime-info
-              ];
-
-              # The suite needs cage, a session bus, a GPU node and nvim, none of them in the build sandbox.
-              # See notes/flake.nix.md#no-check-phase
-              doCheck = false;
-
-              # wolf-core links libghostty-vt through wolf-vt's build.rs, which reads this prefix.
-              WOLF_GHOSTTY_VT_DIR = "${wolfGhosttyVt}";
-
-              # The fonts.conf below ends in a last-resort face, or a host with no /etc/fonts paints no preview.
-              # See notes/flake.nix.md#packaged-fontconfig
-              postInstall = ''
-                ${wolfRuntimeInstall}
-
-                # --- Desktop entry: `wolf %f` hands GNOME Files' path to the open channel, absolute so PATH
-                # cannot pick another `wolf`. `StartupWMClass` is `app.rs`'s APP_ID.
-                mkdir -p "$out/share/applications"
-                cat > "$out/share/applications/org.wolf.Wolf.desktop" <<EOF
-                [Desktop Entry]
-                Type=Application
-                Version=1.0
-                Name=Wolf
-                GenericName=Markdown Editor
-                Comment=A Markdown editor that embeds Neovim as its editing engine
-                Exec=$out/bin/wolf %f
-                Icon=org.wolf.Wolf
-                Terminal=false
-                Categories=Utility;TextEditor;Development;
-                MimeType=text/markdown;inode/directory;
-                StartupNotify=true
-                StartupWMClass=org.wolf.Wolf
-                EOF
-
-                # --- Icons: hicolor indexes by directory, so each export goes in its own size directory ---
-                # Light set only: hicolor has no appearance axis, so a dark set would shadow it or go unused.
-                install -Dm644 ${gnomeIcon48} \
-                  "$out/share/icons/hicolor/48x48/apps/org.wolf.Wolf.png"
-                install -Dm644 ${gnomeIcon64} \
-                  "$out/share/icons/hicolor/64x64/apps/org.wolf.Wolf.png"
-                install -Dm644 ${gnomeIcon128} \
-                  "$out/share/icons/hicolor/128x128/apps/org.wolf.Wolf.png"
-                install -Dm644 ${gnomeIcon256} \
-                  "$out/share/icons/hicolor/256x256/apps/org.wolf.Wolf.png"
-                install -Dm644 ${gnomeIconSvg} \
-                  "$out/share/icons/hicolor/scalable/apps/org.wolf.Wolf.svg"
-
-                # --- Editor fonts: `iA Writer Mono S` is `default_config()`'s family, JetBrains Mono the other
-                # The icon face joins them; the file sets are disjoint, so one directory holds all three.
-                for f in ${iaWriterMono}/share/fonts/truetype/*.ttf; do
-                  install -Dm644 "$f" "$out/share/fonts/truetype/$(basename "$f")"
-                done
-                for f in ${pkgs.jetbrains-mono}/share/fonts/truetype/*.ttf; do
-                  install -Dm644 "$f" "$out/share/fonts/truetype/$(basename "$f")"
-                done
-                install -Dm644 ${iaWriterMono}/share/licenses/ia-writer-mono/LICENSE.md \
-                  "$out/share/licenses/ia-writer-mono-LICENSE.md"
-                install -Dm644 ${wolfNerdFontsSymbols}/share/fonts/truetype/SymbolsNerdFontMono-Regular.ttf \
-                  "$out/share/fonts/truetype/SymbolsNerdFontMono-Regular.ttf"
-                install -Dm644 ${wolfNerdFontsSymbols}/share/licenses/nerd-fonts-symbols/LICENSE \
-                  "$out/share/licenses/nerd-fonts-symbols-LICENSE"
-                install -Dm644 ${wolfNerdFontsSymbols}/share/licenses/nerd-fonts-symbols/README.md \
-                  "$out/share/licenses/nerd-fonts-symbols-README.md"
-
-                # --- FONTCONFIG_FILE replaces the root config: include the system's, then a last-resort face ---
-                mkdir -p "$out/share/wolf"
-                cat > "$out/share/wolf/fonts.conf" <<EOF
-                <?xml version="1.0"?>
-                <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-                <fontconfig>
-                  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
-                  <dir>$out/share/fonts</dir>
-                  <match target="pattern">
-                    <edit name="family" mode="append_last"><string>JetBrains Mono</string></edit>
-                  </match>
-                </fontconfig>
-                EOF
-
-                # Catches a malformed entry at build time, not as an app missing from a user's menu.
-                desktop-file-validate "$out/share/applications/org.wolf.Wolf.desktop"
-              '';
-
-              # Appended to `gappsWrapperArgs`, never a second wrap; `--set-default` throughout; never set
-              # WOLF_INIT_LUA. See notes/flake.nix.md#wrapper-environment
-              preFixup = ''
-                gappsWrapperArgs+=(
-                  --set-default WOLF_NVIM_BIN "${pkgs.lib.getExe wolfNeovim}"
-                  --set-default WOLF_RG_BIN "${pkgs.lib.getExe wolfRipgrep}"
-                  --set-default WOLF_NVIM_TREESITTER_DIR "${wolfTreesitterPlugin}"
-                  --set-default WOLF_PARSERS_DIR "${wolfTreesitterParsers}"
-                  --set-default FONTCONFIG_FILE "$out/share/wolf/fonts.conf"
-                  --set-default WOLF_TERMINFO_DIR "$out/share/wolf/terminfo"
-                )
-              '';
-
-              # The app alone: `bin/wolf` links no GTK, and a wrapper would hand it the app's environment.
-              dontWrapGApps = true;
-              # Only a shell wrapper runs `--run`, which records the launch environment before a flag changes it.
-              # See notes/flake.nix.md#wrapper-environment
-              postFixup = ''
-                wolfLaunchNames=()
-                for ((i = 0; i < ''${#gappsWrapperArgs[@]}; i++)); do
-                  case "''${gappsWrapperArgs[i]}" in
-                    --set | --set-default | --unset | --prefix | --suffix)
-                      wolfLaunchNames+=("''${gappsWrapperArgs[i + 1]}")
-                      ;;
-                  esac
-                done
-                mapfile -t wolfLaunchNames < <(printf '%s\n' "''${wolfLaunchNames[@]}" | sort -u)
-                wolfLaunchRecord=""
-                for name in "''${wolfLaunchNames[@]}"; do
-                  wolfLaunchRecord+="if [ -n \"\''${$name+set}\" ]; then export WOLF_LAUNCH_PRIOR_$name=\"\$$name\"; fi; "
-                done
-                wolfLaunchRecord+="export WOLF_LAUNCH_ENV=$(IFS=:; echo "''${wolfLaunchNames[*]}")"
-                wrapProgramShell "$out/bin/wolf-gnome" --run "$wolfLaunchRecord" "''${gappsWrapperArgs[@]}"
-              '';
-
-              meta = {
-                description = "A Markdown editor that embeds Neovim as its editing engine";
-                homepage = "https://github.com/jplein/wolf";
-                license = with pkgs.lib.licenses; [
-                  mit
-                  asl20
-                ];
-                mainProgram = "wolf-gnome";
-                platforms = pkgs.lib.platforms.linux;
-              };
-            };
+          }
+        );
       in
       {
         devShells.default = if isDarwin then darwinShell else linuxShell;

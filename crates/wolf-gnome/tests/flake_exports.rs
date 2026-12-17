@@ -1,6 +1,6 @@
 //! The `flake.nix` guards: every `export` in `linuxShell.shellHook` is either scrubbed from the
-//! packaged smokes or deliberately kept, and the hook still stages the vendored Lua trees the
-//! `wolf-ffi` tests need.
+//! packaged smokes or deliberately kept, the hook still stages the vendored Lua trees the
+//! `wolf-ffi` tests need, and it still names the packages' dependency build.
 //!
 //! This binary reads only `flake.nix`: it needs no compositor, no smoke toolchain and no
 //! environment, so it runs in seconds. It compiles the packaged smokes' scrub lists from
@@ -90,10 +90,8 @@ fn linux_shell_hook_exports(text: &str) -> Option<(Vec<String>, usize)> {
 /// Returns the path it read (for the guards' own messages), the export NAMES, and how
 /// many lines began with [`EXPORT_PREFIX`] at all.
 ///
-/// Shared by [`every_shellhook_export_is_scrubbed_or_deliberately_kept`] and
-/// [`the_shellhook_still_stages_the_vendored_lua_trees_for_the_ffi_tests`] rather than
-/// copied into each: two copies of these two messages would drift apart, and a second
-/// scanner would give the guards two different ideas of what the hook says — the
+/// Shared by every guard in this file rather than copied into each: two copies of these
+/// two messages would drift apart, and a second scanner would give the guards two different ideas of what the hook says — the
 /// exact defect `cage_is_only_spawned_through_the_isolating_helper` exists to
 /// prevent one directory over.
 fn require_linux_shell_hook_exports(guard: &str) -> (PathBuf, Vec<String>, usize) {
@@ -358,6 +356,54 @@ fn the_shellhook_still_stages_the_vendored_lua_trees_for_the_ffi_tests() {
          the export. If the derivation behind it was genuinely removed, that is a decision to take \
          deliberately and to record in `crates/wolf-ffi/tests/README.md` as coverage given up, not \
          a reason to delete this line from the table above.",
+        path.display()
+    );
+}
+
+// --- Guard G3: the shellHook still names the packages' dependency build. ---
+
+/// The `shellHook` export whose value is the packages' dependency build, the store path of
+/// `flake.nix`'s `wolfPackageDeps`. Nothing reads it: naming the path is what makes
+/// `nix develop`, and with it the image of regina's Linux worker, build the dependency build
+/// ([why](../../../notes/flake.nix.md#dependency-build)).
+const DEPENDENCY_BUILD_EXPORT: &str = "WOLF_PACKAGE_DEPS";
+
+/// Enforces that `flake.nix`'s `linuxShell.shellHook` still exports
+/// [`DEPENDENCY_BUILD_EXPORT`].
+///
+/// Deleting the export breaks nothing that runs: the packages build their dependencies
+/// themselves when the store lacks them, so every suite and package step stays green and
+/// only takes longer. This guard is the one signal, and it reads the hook through
+/// [`require_linux_shell_hook_exports`], so a match is a live devShell export and not a
+/// mention in a comment.
+///
+/// ## What it needs
+///
+/// NO environment, like the guards above: it reads one file, and it is NOT `#[ignore]`d.
+#[test]
+fn the_shellhook_still_names_the_packages_dependency_build() {
+    const GUARD: &str = "the_shellhook_still_names_the_packages_dependency_build";
+
+    let (path, names, _export_lines) = require_linux_shell_hook_exports(GUARD);
+
+    // Assertion 1 (non-vacuity): a scanner that stopped reading the hook would report the export
+    // as deleted.
+    assert!(
+        !names.is_empty(),
+        "{GUARD}: no `{EXPORT_PREFIX}NAME=` line was found inside {}'s `{LINUX_SHELL_MARKER}` \
+         hook, so this guard cannot tell an export that was DELETED from one it can no longer \
+         READ. Fix the scanner or the hook's formatting before believing assertion 2 below.",
+        path.display()
+    );
+
+    // --- Assertion 2: the dependency build's export is still there ------------
+    assert!(
+        names.iter().any(|name| name == DEPENDENCY_BUILD_EXPORT),
+        "{GUARD}: {}'s `{LINUX_SHELL_MARKER}` hook exports {names:?}, without \
+         {DEPENDENCY_BUILD_EXPORT}. Without it `nix develop` no longer builds the packages' \
+         dependency build, so regina's Linux worker image no longer carries it and every Linux \
+         gate's package steps compile every crates.io crate again; nothing else fails. Restore \
+         the export of `wolfPackageDeps`.",
         path.display()
     );
 }

@@ -119,8 +119,8 @@ fn packaged_out(test: &str) -> PathBuf {
     assert!(
         bin.is_file(),
         "{test}: {} has no `{BIN_RELATIVE}`, so it is not a wolf-gnome package. Either \
-         {OUT_ENV} names some other store path, or the derivation's `cargoBuildFlags` stopped \
-         installing the binary. Re-run `{SMOKE_COMMAND}`.",
+         {OUT_ENV} names some other store path, or the derivation's `cargoExtraArgs` stopped \
+         selecting the binary. Re-run `{SMOKE_COMMAND}`.",
         out.display()
     );
 
@@ -564,7 +564,8 @@ fn the_packaged_desktop_entry_runs_the_wolf_command_for_markdown_and_folders() {
 ///
 /// ## Falsifiers
 ///
-/// Drop `--package wolf-core --bin wolf` from `cargoBuildFlags` (K1): assertion 1 fires.
+/// Drop `--package wolf-core --bin wolf` from `wolfGnomePackage`'s `cargoExtraArgs` (K1):
+/// assertion 1 fires.
 #[test]
 #[ignore = "reads the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
 fn the_packaged_output_carries_the_wolf_command() {
@@ -1291,4 +1292,182 @@ fn the_packaged_wolf_command_finds_its_runtime_beside_itself() {
             path.display()
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Test 11: the binaries' symbol table and crate list.
+
+/// The ELF sections every packaged binary keeps, as `readelf -SW` names them: `.symtab`, the
+/// symbol table `[profile.release]`'s `strip = "none"` promises, and `.dep-v0`, the list of the
+/// binary's crates that `cargo auditable` embeds.
+const ELF_SECTIONS_KEPT: [&str; 2] = [".symtab", ".dep-v0"];
+
+/// The binaries the package builds, relative to the store root: the `wolf` command and the
+/// application the wrapper `exec`s.
+const ELF_BINARIES: [&str; 2] = [WOLF_RELATIVE, WRAPPED_RELATIVE];
+
+/// The names of the sections of the ELF file at `path`, in section-header order.
+///
+/// Premise: every packaged binary is a 64-bit little-endian ELF file. This panics, naming the
+/// file, on any other header, and on a header or section table that points outside the file.
+fn elf_section_names(test: &str, path: &Path) -> Vec<String> {
+    let bytes = read_bytes(test, "a packaged binary", path);
+    assert!(
+        bytes.starts_with(b"\x7fELF") && bytes.get(4) == Some(&2) && bytes.get(5) == Some(&1),
+        "{test}: premise: {} is a 64-bit little-endian ELF file, opening with \\x7fELF, class 2 \
+         and data 1; its first bytes are {:?}",
+        path.display(),
+        bytes.get(..6)
+    );
+    let offset = |base: usize, add: usize| -> usize {
+        base.checked_add(add).unwrap_or_else(|| {
+            panic!(
+                "{test}: {}: offset {base:#x} + {add:#x} overflows",
+                path.display()
+            )
+        })
+    };
+    let field = |at: usize, len: usize| -> usize {
+        let value = bytes
+            .get(at..offset(at, len))
+            .map(|le| {
+                le.iter()
+                    .rev()
+                    .fold(0u64, |acc, b| (acc << 8) | u64::from(*b))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{test}: {} ends before its {len}-byte field at {at:#x}; it is {} bytes",
+                    path.display(),
+                    bytes.len()
+                )
+            });
+        usize::try_from(value).unwrap_or_else(|_| {
+            panic!(
+                "{test}: {}: the field at {at:#x} is {value:#x}",
+                path.display()
+            )
+        })
+    };
+    let shoff = field(0x28, 8);
+    let shentsize = field(0x3a, 2);
+    let shnum = field(0x3c, 2);
+    let shstrndx = field(0x3e, 2);
+    assert!(
+        shstrndx < shnum,
+        "{test}: {}: the section-name table's index {shstrndx} is not below the section count \
+         {shnum}",
+        path.display()
+    );
+    let header = |index: usize| -> usize {
+        let at = index.checked_mul(shentsize).unwrap_or_else(|| {
+            panic!(
+                "{test}: {}: section header {index} overflows",
+                path.display()
+            )
+        });
+        offset(shoff, at)
+    };
+    let names = field(offset(header(shstrndx), 0x18), 8);
+    (0..shnum)
+        .map(|index| {
+            let at = offset(names, field(header(index), 4));
+            let rest = bytes.get(at..).unwrap_or_default();
+            let len = rest.iter().position(|b| *b == 0).unwrap_or_else(|| {
+                panic!(
+                    "{test}: {}: section {index}'s name at {at:#x} has no NUL before the end of \
+                     the file, of {} bytes",
+                    path.display(),
+                    bytes.len()
+                )
+            });
+            String::from_utf8_lossy(&rest[..len]).into_owned()
+        })
+        .collect()
+}
+
+/// Every packaged binary keeps its symbol table and the list of its crates.
+#[test]
+#[ignore = "reads the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
+fn the_packaged_binaries_keep_their_symbols_and_crate_list() {
+    const TEST: &str = "the_packaged_binaries_keep_their_symbols_and_crate_list";
+
+    let out = packaged_out(TEST);
+    let mut missing = Vec::new();
+    let mut found = Vec::new();
+    for relative in ELF_BINARIES {
+        let names = elf_section_names(TEST, &out.join(relative));
+        for section in ELF_SECTIONS_KEPT {
+            if !names.iter().any(|name| name == section) {
+                missing.push((relative, section));
+            }
+        }
+        found.push((relative, names));
+    }
+    assert!(
+        missing.is_empty(),
+        "{TEST}: each of {ELF_BINARIES:?} under {} must hold the sections {ELF_SECTIONS_KEPT:?}; \
+         these (binary, section) pairs are missing: {missing:?}. A binary without `.symtab` has \
+         lost the symbol table the release profile keeps, and one without `.dep-v0` carries no \
+         `cargo auditable` crate list. The sections each binary holds, as (binary, names): \
+         {found:?}",
+        out.display()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test 12: a closure free of what only the build needs.
+
+/// The parts of a store path's name that mark what only the build needs: the Rust toolchain's
+/// `rustc-<version>-<target>` and `cargo-<version>-<target>`, a vendored crate's
+/// `cargo-package-<crate>-<version>` and `vendor-cargo-deps`, and the packages' dependency
+/// build, `wolf-deps-<version>`. A store path's name follows its hash and a hyphen, as
+/// `<hash>-rustc-<version>`, so each part carries the hyphen before it.
+const BUILD_ONLY_NAMES: [&str; 3] = ["-rustc-", "-cargo-", "-wolf-deps-"];
+
+/// Every store path in `out`'s closure, as `nix-store --query --requisites` lists them.
+///
+/// Premise: the query succeeds and lists `out` itself, which this asserts before returning.
+fn closure_paths(test: &str, out: &Path) -> Vec<String> {
+    let query = std::process::Command::new("nix-store")
+        .args(["--query", "--requisites"])
+        .arg(out)
+        .output()
+        .unwrap_or_else(|e| panic!("{test}: failed to run nix-store: {e}"));
+    let paths: Vec<String> = String::from_utf8_lossy(&query.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        query.status.success() && paths.iter().any(|p| Path::new(p) == out),
+        "{test}: premise: `nix-store --query --requisites {}` lists the package itself; it exited \
+         {:?} listing {} paths, with stderr:\n{}",
+        out.display(),
+        query.status,
+        paths.len(),
+        String::from_utf8_lossy(&query.stderr)
+    );
+    paths
+}
+
+/// The package's closure holds no Rust toolchain, no vendored crate and no dependency build.
+#[test]
+#[ignore = "reads the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
+fn the_packaged_closure_holds_no_build_tool() {
+    const TEST: &str = "the_packaged_closure_holds_no_build_tool";
+
+    let out = packaged_out(TEST);
+    let paths = closure_paths(TEST, &out);
+    let build_only: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|p| BUILD_ONLY_NAMES.iter().any(|name| p.contains(name)))
+        .collect();
+    assert!(
+        build_only.is_empty(),
+        "{TEST}: the closure of {}, of {} paths, must hold none named {BUILD_ONLY_NAMES:?}; it \
+         holds {build_only:?}",
+        out.display(),
+        paths.len()
+    );
 }

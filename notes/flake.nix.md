@@ -24,7 +24,7 @@ The version is the newest stable that the pinned rules_rust ships archive hashes
 
 ## Darwin eval laziness
 
-`rustToolchain`, `wolfPointerInject`, `iaWriterMono`, `wolfNerdFontsSymbols`, the three treesitter bindings, `wolfNeovim`, `wolfRipgrep`, `wolfOrlando`, `wolfLighthouse`, `wolfGhosttyVtDeps`, `wolfGhosttyVt`, `wolfGnomePackage`, `wolfPackage` and the GTK and Neovim packages are forced only when `linuxShell` or the package output is evaluated.
+`rustToolchain`, `wolfPointerInject`, `iaWriterMono`, `wolfNerdFontsSymbols`, the three treesitter bindings, `wolfNeovim`, `wolfRipgrep`, `wolfOrlando`, `wolfLighthouse`, `wolfGhosttyVtDeps`, `wolfGhosttyVt`, `craneLib`, `wolfAuditableCargo`, `wolfGnomeInputs`, `wolfPackageDeps`, `wolfGnomePackage`, `wolfPackage` and the GTK and Neovim packages are forced only when `linuxShell` or the package output is evaluated.
 
 On Darwin `devShells.default` resolves to `darwinShell`, which references none of them, so laziness keeps them off the Darwin eval path. `wolfPointerInject` is a Wayland program that cannot build on Darwin at all; `iaWriterMono` and `wolfNerdFontsSymbols` are arch-independent data and the grammars are ordinary C, so for those the argument is the weaker "safer there than here", but the rule is the same.
 
@@ -91,6 +91,32 @@ webkitgtk does two jobs. At build time it supplies `webkitgtk-6.0.pc`, which `we
 The helpers are found through an absolute path compiled into `libwebkitgtk-6.0.so.4`, not through `PATH` and not through `WEBKIT_EXEC_PATH`, a name that does not appear in the library at all. So the packaged wrapper needs no `PATH` entry and no execution variable of its own. That is measured: `smoke_headless/packaged.rs`'s preview smoke launches the store binary with the devShell's exports scrubbed and gets a rendered document.
 
 `libsoup_3` is required and not transitive here. `webkitgtk-6.0.pc` declares `Requires: glib-2.0 gtk4 libsoup-3.0 javascriptcoregtk-6.0`, and `libsoup-3.0.pc` is otherwise absent from the devShell, so without it `soup3-sys` fails to configure and the build breaks.
+
+## Crane
+
+crane builds both packages: `wolfPackageDeps` through `buildDepsOnly`, then `wolfGnomePackage` and `wolfPackage` through `buildPackage`, with it as their `cargoArtifacts`. The input names crane's `v0.24.0` tag, because crane's changes after it drop support for Nix below 2.35.6, and regina's Linux worker runs Nix 2.34.8.
+
+`craneLib` writes the manifests of the dependency build's source with nixpkgs' remarshal, which the binary cache holds, rather than with crane's default writer, `crane-utils`, which a builder compiles with nixpkgs' own Rust. On regina's Linux worker that compile fetched 464 MiB and took 14 s, against 1.5 MiB and 1 s for remarshal.
+
+`wolfAuditableCargo` is the `cargo auditable` wrapper that nixpkgs' `buildRustPackage` adds by itself, over `rustToolchain`'s cargo, so that each binary keeps the `.dep-v0` section listing its crates. crane puts its own `cargo` after a derivation's `nativeBuildInputs`, so the wrapper comes first on `PATH` wherever it sits in the list.
+
+`buildPackage` rewrites the store paths of the Rust toolchain and of the vendored crate sources out of the files it installs. With `doNotRemoveReferencesToRustToolchain` set, each package's closure holds `rustc` and `cargo`, and a `buildRustPackage` build's holds the whole toolchain with its C compiler: on regina's Linux worker, 3.34 GB for `wolf-gnome` and 2.30 GB for `wolf`, against 1.36 GB and 0.32 GB here. `crates/wolf-gnome/tests/packaged_layout.rs` and `crates/wolf-gnome/tests/packaged_wolf.rs` fail a closure that holds `rustc`, `cargo`, a vendored crate or the dependency build.
+
+## Dependency build
+
+`wolfPackageDeps` compiles every crates.io crate the packages use, from a source crane cuts down to `Cargo.lock` and the workspace manifests, so its derivation stays the same across an edit to wolf's own source. With it in the store, building `wolf-gnome` compiles only `wolf-vt`, `wolf-core` and `wolf-gnome`.
+
+It builds the selection in `wolfGnomeCargoArgs` with `wolfGnomePackage`'s inputs, through `wolfGnomeInputs`, and the two must not diverge: under another `PKG_CONFIG_PATH` the `-sys` crates' build scripts run again, as crane's `buildPackage.nix` warns, and every crate above them recompiles. `buildPhaseCargoCommand` runs `cargo build` alone, because crane's default first runs a `cargo check` whose output only a crane check derivation reads.
+
+`wolfPackage` shares it rather than having one of its own. Its narrower selection resolves features differently for some crates, such as `tokio`, `futures-util` and `rusqlite`, which it compiles again, and its build takes 22 s on regina's Linux worker. A second dependency build would cost the worker image, and every gate that lacks it, another compile of the crates.io graph.
+
+The Linux shell exports the dependency build's store path as `WOLF_PACKAGE_DEPS`, which nothing reads: the reference makes `nix develop` build it, so regina's worker image, which realises the dev shell, carries it, and a gate's package steps build on top of it ([measured](gates.sh.md#package-gates)). `crates/wolf-gnome/tests/flake_exports.rs` fails when the export goes.
+
+Regina's image tag hashes `flake.nix` and `flake.lock`, not `Cargo.lock` or a manifest. After a change to either with no flake change, the image's dependency build is stale, and each gate's `nix develop` builds the dependencies before its first step, until the flake next changes.
+
+A flake change inside a request reaches no later task's image in that request, because regina builds the image from the user's checkout, which no task of the request moves. When the change moves the dependency build, those tasks' gates and Linux commands build the dependencies too.
+
+`nix develop` on a Linux machine builds the dependencies once whenever they change, a release compile of every crates.io crate the packages use.
 
 ## No check phase
 

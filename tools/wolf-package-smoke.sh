@@ -11,7 +11,7 @@ cd "$repo_root"
 
 echo "==> building ${PACKAGE_ATTR}"
 # `--no-link` keeps `result` out of the tree and prints the store path for the report.
-# A cold run is a full release build with no `target/` reuse: minutes, not seconds.
+# A store without the packages' dependency build compiles it first: minutes, not seconds.
 WOLF_PACKAGE_OUT="$(nix build "$PACKAGE_ATTR" --no-link --print-out-paths)"
 export WOLF_PACKAGE_OUT
 

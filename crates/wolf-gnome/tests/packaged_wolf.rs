@@ -1,7 +1,9 @@
 //! Tests of the installed `wolf` package, `nix build .#wolf`'s `$out`, for a machine with no
 //! desktop: its closure holds no GTK; its `bin/wolf` serves a session with no Wolf variable set,
-//! finding its runtime beside itself (`specs/sessions.md#finding-the-runtime`); and a client
-//! through a stand-in for `ssh` lists, searches and is served an image of its remote session.
+//! finding its runtime beside itself (`specs/sessions.md#finding-the-runtime`); a client through
+//! a stand-in for `ssh` lists, searches and is served an image of its remote session; its
+//! `bin/wolf` keeps its symbol table and crate list (P4); and its closure holds no Rust
+//! toolchain, vendored crate or dependency build (P5).
 //!
 //! Every test is `#[ignore]`d for the reason `packaged_layout.rs` gives: it reads a built store
 //! path, handed over in `WOLF_PACKAGE_WOLF_OUT`, which no ordinary `cargo test` has. The commands
@@ -21,9 +23,11 @@
 //! ## Premises about the components
 //!
 //! - `nix-store --query --requisites` lists every store path a path's closure holds, the path
-//!   itself included; P1 asserts the second before it relies on the first.
+//!   itself included; [`closure_paths`] asserts the second before a test relies on the first.
 //! - A store path's name carries its package's name between hyphens, as `-gtk4-` in
 //!   `<hash>-gtk4-<version>`.
+//! - The packaged `bin/wolf` is a 64-bit little-endian ELF file; [`elf_section_names`] asserts
+//!   it before it reads a section.
 //! - `sshd` runs a command with the account's shell and `-c` in the account's home, with a system
 //!   `PATH`; PW3's stand-in runs it so under `env -i`, so no Wolf runtime variable reaches the
 //!   packaged `wolf` (`notes/crates-wolf-core-tests-decisions.md#a-stand-in-for-ssh`).
@@ -127,6 +131,31 @@ impl Drop for ServerGuard {
     }
 }
 
+/// Every store path in `out`'s closure, as `nix-store --query --requisites` lists them.
+///
+/// Premise: the query succeeds and lists `out` itself, which this asserts before returning.
+fn closure_paths(test: &str, out: &Path) -> Vec<String> {
+    let query = Command::new("nix-store")
+        .args(["--query", "--requisites"])
+        .arg(out)
+        .output()
+        .unwrap_or_else(|e| panic!("{test}: failed to run nix-store: {e}"));
+    let paths: Vec<String> = String::from_utf8_lossy(&query.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        query.status.success() && paths.iter().any(|p| Path::new(p) == out),
+        "{test}: premise: `nix-store --query --requisites {}` lists the package itself; it exited \
+         {:?} listing {} paths, with stderr:\n{}",
+        out.display(),
+        query.status,
+        paths.len(),
+        String::from_utf8_lossy(&query.stderr)
+    );
+    paths
+}
+
 /// P1. The `wolf` package's closure holds no GTK, libadwaita, WebKitGTK or `wolf-gnome`.
 ///
 /// ## Falsifiers
@@ -138,25 +167,10 @@ impl Drop for ServerGuard {
 fn the_wolf_package_holds_no_gtk() {
     const TEST: &str = "the_wolf_package_holds_no_gtk";
     let out = packaged_out(TEST);
-    let query = Command::new("nix-store")
-        .args(["--query", "--requisites"])
-        .arg(&out)
-        .output()
-        .unwrap_or_else(|e| panic!("{TEST}: failed to run nix-store: {e}"));
-    let listing = String::from_utf8_lossy(&query.stdout);
-    let paths: Vec<&str> = listing.lines().collect();
-    assert!(
-        query.status.success() && paths.iter().any(|p| Path::new(p) == out.as_path()),
-        "{TEST}: premise: `nix-store --query --requisites {}` lists the package itself; it exited \
-         {:?} listing {} paths, with stderr:\n{}",
-        out.display(),
-        query.status,
-        paths.len(),
-        String::from_utf8_lossy(&query.stderr)
-    );
+    let paths = closure_paths(TEST, &out);
     let desktop: Vec<&str> = paths
         .iter()
-        .copied()
+        .map(String::as_str)
         .filter(|p| DESKTOP_NAMES.iter().any(|name| p.contains(name)))
         .collect();
     assert!(
@@ -474,5 +488,139 @@ fn the_wolf_package_serves_a_remote_sessions_tree_search_and_images() {
         Some((IMG_BYTES, "image/png")),
         "{TEST}: {uri}, beside the previewed doc.md, must be served by the packaged server as \
          img.png's bytes with image/png, as Some((bytes, mime))"
+    );
+}
+
+/// The ELF sections the packaged `bin/wolf` keeps, as `readelf -SW` names them: `.symtab`, the
+/// symbol table `[profile.release]`'s `strip = "none"` promises, and `.dep-v0`, the list of the
+/// binary's crates that `cargo auditable` embeds.
+const ELF_SECTIONS_KEPT: [&str; 2] = [".symtab", ".dep-v0"];
+
+/// The names of the sections of the ELF file at `path`, in section-header order.
+///
+/// Panics, naming the file, unless it is a 64-bit little-endian ELF file, and on a header or
+/// section table that points outside the file.
+fn elf_section_names(test: &str, path: &Path) -> Vec<String> {
+    let bytes = std::fs::read(path)
+        .unwrap_or_else(|e| panic!("{test}: failed to read {}: {e}", path.display()));
+    assert!(
+        bytes.starts_with(b"\x7fELF") && bytes.get(4) == Some(&2) && bytes.get(5) == Some(&1),
+        "{test}: premise: {} is a 64-bit little-endian ELF file, opening with \\x7fELF, class 2 \
+         and data 1; its first bytes are {:?}",
+        path.display(),
+        bytes.get(..6)
+    );
+    let offset = |base: usize, add: usize| -> usize {
+        base.checked_add(add).unwrap_or_else(|| {
+            panic!(
+                "{test}: {}: offset {base:#x} + {add:#x} overflows",
+                path.display()
+            )
+        })
+    };
+    let field = |at: usize, len: usize| -> usize {
+        let value = bytes
+            .get(at..offset(at, len))
+            .map(|le| {
+                le.iter()
+                    .rev()
+                    .fold(0u64, |acc, b| (acc << 8) | u64::from(*b))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{test}: {} ends before its {len}-byte field at {at:#x}; it is {} bytes",
+                    path.display(),
+                    bytes.len()
+                )
+            });
+        usize::try_from(value).unwrap_or_else(|_| {
+            panic!(
+                "{test}: {}: the field at {at:#x} is {value:#x}",
+                path.display()
+            )
+        })
+    };
+    let shoff = field(0x28, 8);
+    let shentsize = field(0x3a, 2);
+    let shnum = field(0x3c, 2);
+    let shstrndx = field(0x3e, 2);
+    assert!(
+        shstrndx < shnum,
+        "{test}: {}: the section-name table's index {shstrndx} is not below the section count \
+         {shnum}",
+        path.display()
+    );
+    let header = |index: usize| -> usize {
+        let at = index.checked_mul(shentsize).unwrap_or_else(|| {
+            panic!(
+                "{test}: {}: section header {index} overflows",
+                path.display()
+            )
+        });
+        offset(shoff, at)
+    };
+    let names = field(offset(header(shstrndx), 0x18), 8);
+    (0..shnum)
+        .map(|index| {
+            let at = offset(names, field(header(index), 4));
+            let rest = bytes.get(at..).unwrap_or_default();
+            let len = rest.iter().position(|b| *b == 0).unwrap_or_else(|| {
+                panic!(
+                    "{test}: {}: section {index}'s name at {at:#x} has no NUL before the end of \
+                     the file, of {} bytes",
+                    path.display(),
+                    bytes.len()
+                )
+            });
+            String::from_utf8_lossy(&rest[..len]).into_owned()
+        })
+        .collect()
+}
+
+/// P4. The packaged `bin/wolf` keeps its symbol table and the list of its crates.
+#[test]
+#[ignore = "reads the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
+fn the_wolf_package_binary_keeps_its_symbols_and_crate_list() {
+    const TEST: &str = "the_wolf_package_binary_keeps_its_symbols_and_crate_list";
+    let out = packaged_out(TEST);
+    let wolf = out.join(WOLF_RELATIVE);
+    let names = elf_section_names(TEST, &wolf);
+    let missing: Vec<&str> = ELF_SECTIONS_KEPT
+        .into_iter()
+        .filter(|section| !names.iter().any(|name| name == section))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "{TEST}: {} must hold the sections {ELF_SECTIONS_KEPT:?}; it lacks {missing:?}. Without \
+         `.symtab` it has lost the symbol table the release profile keeps, and without `.dep-v0` \
+         it carries no `cargo auditable` crate list. Its sections are {names:?}",
+        wolf.display()
+    );
+}
+
+/// The parts of a store path's name that mark what only the build needs: the Rust toolchain's
+/// `rustc-<version>-<target>` and `cargo-<version>-<target>`, a vendored crate's
+/// `cargo-package-<crate>-<version>` and `vendor-cargo-deps`, and the packages' dependency
+/// build, `wolf-deps-<version>`, each with the hyphen before it, as [`DESKTOP_NAMES`].
+const BUILD_ONLY_NAMES: [&str; 3] = ["-rustc-", "-cargo-", "-wolf-deps-"];
+
+/// P5. The `wolf` package's closure holds no Rust toolchain, no vendored crate and no
+/// dependency build.
+#[test]
+#[ignore = "reads the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
+fn the_wolf_package_closure_holds_no_build_tool() {
+    const TEST: &str = "the_wolf_package_closure_holds_no_build_tool";
+    let out = packaged_out(TEST);
+    let paths = closure_paths(TEST, &out);
+    let build_only: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|p| BUILD_ONLY_NAMES.iter().any(|name| p.contains(name)))
+        .collect();
+    assert!(
+        build_only.is_empty(),
+        "{TEST}: the wolf package's closure of {} paths must hold none named \
+         {BUILD_ONLY_NAMES:?}; it holds {build_only:?}",
+        paths.len()
     );
 }
