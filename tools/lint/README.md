@@ -2,7 +2,7 @@
 
 Lint and format targets for the macOS Bazel host, and the checks [`gates.sh`](../../gates.sh) runs on both platforms: clippy, rustfmt and swift-format, [a markdown checker](#what-markdown-checks) for the documentation rules in [CLAUDE.md](../../CLAUDE.md), [a wording check](#what-wolf_gnome_wording-checks) over wolf-gnome's sources, [checks over the test sources](#what-the-test-source-checks-check), and the comment checks of [doc-lint](../doc-lint/README.md). The rationale for the conventions below is in [the decisions of `tools/lint/`](../../notes/tools-lint-decisions.md).
 
-These targets need Bazel and Xcode, neither of which the Linux devShell has. Linux runs the same checks directly in its verification gate — see [`build.md`](../../build.md#the-verification-gate). A check or test with no target runs as a step of `gates.sh` ([why](../../notes/tools-lint-decisions.md#checks-with-no-target)).
+These targets need Bazel and Xcode, neither of which the Linux devShell has. Linux runs the same checks directly in [its verification gate](../../build.md#the-verification-gate). A check or test with no target runs as a step of `gates.sh` ([why](../../notes/tools-lint-decisions.md#checks-with-no-target)).
 
 ## Toolchains and binaries
 
@@ -41,7 +41,7 @@ A new `<name>_test.sh` is wired into both platforms as [the rule for lint script
 
 The documentation rules live in [CLAUDE.md](../../CLAUDE.md); this target enforces the half a machine can see.
 
-- `long-line` fails a line over `WOLF_MD_MAX_LINE` (800) characters, excluding table rows.
+- `long-line` fails a line over `WOLF_MD_MAX_LINE` (600) characters outside a table or a fenced code block.
 - `changelog` fails prose describing a delta from a past state rather than the present system. Files under a `notes/` directory are exempt.
 - `allcaps` fails an all-caps word that is not an allowlisted acronym and contains no digit.
 - `notes-header` fails a file under a `notes/` directory whose first line that is neither blank nor a heading is not ``Last verified at commit `<40-hex sha>`.``, or which has no such line.
