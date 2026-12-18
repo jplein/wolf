@@ -34,6 +34,8 @@ Each is settled. The sections after this one hold the design and the reasons.
 7. In Visual mode every selected unit is raw.
 8. Search matches outside the active range are projected onto the rendered text.
 9. `incsearch` is off, and Wolf shows the tentative match itself.
+10. Editing in place is a third kind of pane, beside the edit pane and the preview pane.
+11. A durable default, Edit or Edit in place, decides the kind of pane a file opens in when no pane is active.
 
 ## What exists
 
@@ -44,6 +46,45 @@ Each is settled. The sections after this one hold the design and the reasons.
 - [Decision 5 of the architecture spec](../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized) gives scrolling to Neovim: gestures are forwarded as line steps and the grid is sized to the viewport.
 - `init.lua` sets `wrap`, `linebreak` and `smoothscroll`.
 - The preview swaps a new body into the live page and re-anchors its scroll in the same JavaScript task (`__wolfUpdate`).
+
+## The pane
+
+### Kinds and commands
+
+A pane showing a file is one of three kinds:
+
+| Kind          | Shows                                       | Commands that make it            |
+| ------------- | ------------------------------------------- | -------------------------------- |
+| Edit          | the Neovim character grid                   | Edit, Edit in Another Pane       |
+| Preview       | the rendered page                           | Preview, Preview in Another Pane |
+| Edit in place | the rendered page with the active range raw | Edit in Place                    |
+
+Edit in Place is one command. It runs on an edit pane or a preview pane and converts that pane where it is. It has no other-pane flavor.
+
+### Which kind a file opens in
+
+When an edit, preview or edit-in-place pane is active, a file opens in a pane of that kind. A preview-mode pane already routes a picker, an open dialog and a sidebar row this way, as [the preview output section of the architecture spec](../specs/architecture.md#output-preview-core--front-end) describes.
+
+When no pane is active, the file opens in the default kind. The default is durable state in `wolf.sqlite`, the database [the application state spec](../specs/application-state.md) describes, and it starts as Edit.
+
+- Choosing Edit in Place sets the default to Edit in place.
+- Choosing Edit or Edit in Another Pane sets it back to Edit.
+
+### Readings to confirm
+
+These fill gaps in the rules above and were not stated.
+
+- **Preview.** Preview and Preview in Another Pane leave the default alone, so it has the values Edit and Edit in place only.
+- **Scope.** The default is one value for the application, not one per project or per tab.
+- **From an edit-in-place pane.** Edit and Preview convert the pane where it is, and their other-pane flavors act on its file as they do from an edit pane.
+- **A file that is not Markdown.** It opens as a plain edit and the pane becomes an edit pane, as a preview-mode pane does when `preview_file` returns `0`.
+- **A terminal pane active.** It counts as no file pane being active, so the default applies.
+
+### What this touches
+
+- **Pane mode.** A pane's mode is derived and never stored: it is in preview mode when its window appears in `Snapshot.previews`. An edit-in-place pane needs its own derivation or a stored mode, and that choice depends on [which window](#smaller-questions) the unit window is.
+- **Saved state.** A saved pane's `kind` is one of `edit`, `preview` or `terminal`, so a fourth value joins them, and the default needs a home in the database.
+- **Opening from the command line.** [The file-open spec](../specs/cli-and-file-open.md) places `wolf FILE` in the active pane only when that is an editor pane, and otherwise prefers the leftmost editor pane over an active preview. That differs from the rule above, and which of them governs a command-line open is undecided.
 
 ## Units
 
@@ -293,7 +334,7 @@ Neither was tested. The measurements above ran without a GUI.
 ### Smaller questions
 
 - **Which window.** The unit window can be a float, or the pane's own window with its grid resized. A float reports its own height through `winheight()`, and a resized grid does not, which favours the float.
-- **Which pane.** Whether editing in place replaces the editor pane for Markdown, replaces the preview, or is a kind of pane beside them.
+- **Opening from the command line.** Whether `wolf FILE` follows the active pane's kind, as [What this touches](#what-this-touches) sets out.
 - **The cursor off screen.** Whether the page shows that the cursor is out of view, and in which direction.
 - **Raw list items.** Whether the grid is shifted so a raw item's text lines up with its rendered siblings.
 - **Wrapping in tables.** Whether the unit window sets `nowrap` for a table, and scrolls sideways.
@@ -304,10 +345,13 @@ Neither was tested. The measurements above ran without a GUI.
 
 ## Specs and docs to change
 
-- `specs/architecture.md`: decision 5, and the preview output section for the unit table, the slot and the anchor.
+- `specs/architecture.md`: decision 5, and the preview output section for the third pane mode, the unit table, the slot and the anchor.
 - `specs/init-lua-contract.md`: the unit table push, the refit notification, the slice request, the match list and the `incsearch` setting.
 - `specs/markdown-stylesheet.md`: the unit markers, the slot and the highlight styles.
-- `specs/pane-model.md`: once the pane question is answered.
+- `specs/pane-model.md`: the third kind of pane, and where an opened file is placed.
+- `specs/application-state.md`: the saved pane `kind` and the default.
+- `specs/cli-and-file-open.md`: once the command-line question is answered.
+- `specs/command-lifecycle.md`: the Edit in Place command.
 
 ## Suggested order
 
@@ -315,8 +359,9 @@ This order is a proposal and was not discussed.
 
 1. Prototype presentation on both hosts, since it can change the shape of everything drawn.
 2. The unit table in core, with its partition property test.
-3. Unit markers in the page and activation by line range, with a fixed slot height.
-4. The unit window: extmark tracking, retargeting and the refit.
-5. Page-owned scrolling, the slice and the remapped scroll commands.
-6. Visual mode's active range.
-7. Projection, then search highlight and the tentative match.
+3. The pane kind, the Edit in Place command and the default, showing the rendered page with no unit raw.
+4. Unit markers in the page and activation by line range, with a fixed slot height.
+5. The unit window: extmark tracking, retargeting and the refit.
+6. Page-owned scrolling, the slice and the remapped scroll commands.
+7. Visual mode's active range.
+8. Projection, then search highlight and the tentative match.
