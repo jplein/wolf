@@ -125,29 +125,38 @@ The leaves are:
 - a list item's own text, without its nested lists;
 - an empty list item.
 
-Two leaves never share a source line, because container markers such as `- ` and `> ` are prefixes of a line. A unit is therefore a range of whole lines.
+Container markers such as `- ` and `> ` are prefixes of a line, so two leaves seldom share one. A bare carriage return can put two on one line, since pulldown-cmark reads it as a line ending and Neovim does not, and the later leaf then joins the earlier leaf's unit. A unit is therefore a range of whole lines.
 
-```markdown
-- item one unit: lines 1-2 continued
-  - nested a unit: line 3
-  - nested b unit: line 4
-- item two unit: line 5
+The units of this list are lines 1-2, 3, 4 and 5:
+
+```text
+- item one
+  continued
+  - nested a
+  - nested b
+- item two
 ```
 
 Every line belongs to exactly one unit. A unit owns the blank lines after it, and the first unit owns any blank lines before it. A cursor on a blank line therefore always has an active range, and `o` followed by typing starts inside the unit above.
+
+A line that belongs to no leaf, such as a link reference definition, is owned as a blank line is: by the unit before it, or by the first unit when none precedes it. A source with no leaf, such as an empty one or one of blank lines only, is one unit that covers every line, and an empty source is one unit on line 1, because a Neovim buffer always has one line.
+
+A list item is the empty list item leaf only when it has no child block at all. An item that holds nothing but a nested container, as the outer item of `- - a` does, is no unit, and its line belongs to the leaf inside.
+
+Lines are counted as Neovim counts a file's: a final newline ends the last line and starts no new one. A caller that joins a buffer's lines with newlines ends the last line with one too, or a buffer whose last line is empty counts one line short.
 
 The unit window shows whole source lines, so an active list item appears with its marker and indentation, at its source column. Its rendered bullet is hidden and its siblings stay rendered. The raw text does not line up with the siblings' rendered indentation.
 
 ### The unit table
 
-Core computes a unit table with every render: each unit's first and last source line. It is one function over the pulldown-cmark event stream, and nothing in Neovim or a front-end depends on the rule it applies.
+Core computes a unit table with every render: each unit's first and last source line. It is one function over the pulldown-cmark event stream, `wolf_core::markdown::unit_table`, and nothing in Neovim or a front-end depends on the rule it applies.
 
 Core is the authority because it produces the elements the slot replaces. If the page and the unit window disagreed by a line, that line would be shown twice or not at all.
 
 Points the function has to get right:
 
-- **Tight list items.** In a tight list pulldown-cmark emits an item's text directly inside the `<li>` with no `<p>`, as recalled and not re-checked against the pinned version. The unit's lines are then the item's range minus its child blocks.
-- **Partition.** The table covers every line once, in order, with no gaps. A property test over generated Markdown can assert this, and container edge cases would surface there.
+- **Tight list items.** pulldown-cmark 0.12.2, the version `Cargo.lock` pins, emits a tight item's text as inline events directly inside the `Item`, with no `Paragraph` around them, and a loose item's inside a `Paragraph`. Each run of that text between the item's child blocks is a leaf, so text that resumes after a nested block is a unit of its own.
+- **Partition.** The table covers every line once, in order, with no gaps. A property test over generated Markdown in `crates/wolf-core/tests/markdown_units.rs` asserts it.
 
 ### Tagging the page
 
