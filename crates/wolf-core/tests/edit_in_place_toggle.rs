@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use common::{
-    ex_command, pane_window, poll_layout, poll_until, split_by_op, start_panes, start_served_panes,
-    sync_settle, window_file, FlushWaiter, FLUSH_TIMEOUT,
+    ex_command, focus_pane_now, pane_window, poll_layout, poll_until, split_by_op, start_panes,
+    start_served_panes, sync_settle, window_file, FlushWaiter, FLUSH_TIMEOUT,
 };
 use wolf_core::{
     CoreApi, EditInPlaceToggle, EditMode, PaneId, PaneLayout, SettingsStore, SplitOrientation,
@@ -109,6 +109,15 @@ fn preview_doc<C: CoreApi>(core: &C, waiter: &FlushWaiter, cwd: &Path, pane: Pan
         waiter,
         &format!("pane {pane} to show a preview in window {win} with no mode"),
         |l| core.read_snapshot().previews.contains_key(&win) && mode_of(l, pane).is_none(),
+    );
+}
+
+/// Asserts that the checkmark reads `expected` in `state`, which the message names.
+fn assert_checkmark<C: CoreApi>(core: &C, state: &str, expected: bool) {
+    let checked = core.is_edit_in_place_active();
+    assert_eq!(
+        checked, expected,
+        "{state}: the checkmark must be {expected}; it is {checked}"
     );
 }
 
@@ -241,7 +250,7 @@ fn toggle_with_a_preview_active_case<C: CoreApi>(start: fn() -> Panes<C>) {
 }
 
 /// T6: with the drawer active, the toggle flips the setting and changes no pane, the tree's
-/// in-place pane included.
+/// in-place pane included, and the checkmark follows the setting rather than the tree's pane.
 #[test]
 fn toggle_with_the_drawer_active_flips_the_setting() {
     toggle_with_the_drawer_active_case(start_panes);
@@ -289,10 +298,14 @@ fn toggle_with_the_drawer_active_case<C: CoreApi>(start: fn() -> Panes<C>) {
          mode, and store off; it answered {answer:?}, left {first} {after:?} and the drawer \
          {drawer_mode:?}, and stored {stored}"
     );
+    assert_checkmark(&core, "the drawer active, the setting off", false);
+    settings().set_edit_in_place(true);
+    assert_checkmark(&core, "the drawer active, the setting on", true);
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// T7: with two edit panes, the toggle changes the active one alone.
+/// T7: with two edit panes, the toggle changes the active one alone, and the checkmark follows
+/// whichever of them is active.
 #[test]
 fn toggle_changes_the_active_pane_alone() {
     toggle_changes_the_active_pane_alone_case(start_panes);
@@ -341,6 +354,9 @@ fn toggle_changes_the_active_pane_alone_case<C: CoreApi>(start: fn() -> Panes<C>
         "after the toggle and a settle, the active pane {second} must be InPlace and the other \
          pane {first} still Plain; the active pane, {second}'s mode and {first}'s are {seen:?}"
     );
+    assert_checkmark(&core, "the in-place one of two active", true);
+    focus_pane_now(&core, &waiter, first);
+    assert_checkmark(&core, "the plain one of two active, the setting on", false);
     core.shutdown().expect("shutdown should be Ok");
 }
 
@@ -363,16 +379,9 @@ fn the_checkmark_follows_the_active_pane_else_the_setting_through_server() {
 fn the_checkmark_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let _lock = hold_setting();
     let (core, waiter, cwd, first) = start_in(false, EditMode::Plain, start);
-    let check = |state: &str, expected: bool| {
-        let checked = core.is_edit_in_place_active();
-        assert_eq!(
-            checked, expected,
-            "{state}: the checkmark must be {expected}; it is {checked}"
-        );
-    };
-    check("a plain pane active, the setting off", false);
+    assert_checkmark(&core, "a plain pane active, the setting off", false);
     settings().set_edit_in_place(true);
-    check("a plain pane active, the setting on", false);
+    assert_checkmark(&core, "a plain pane active, the setting on", false);
 
     let answer = core.toggle_edit_in_place();
     assert_eq!(
@@ -384,13 +393,13 @@ fn the_checkmark_case<C: CoreApi>(start: fn() -> Panes<C>) {
         "premise: the toggle on a plain pane under the setting on turns it in place and leaves \
          the setting on; it answered {answer:?}"
     );
-    check("an in-place pane active, the setting on", true);
+    assert_checkmark(&core, "an in-place pane active, the setting on", true);
     settings().set_edit_in_place(false);
-    check("an in-place pane active, the setting off", true);
+    assert_checkmark(&core, "an in-place pane active, the setting off", true);
 
     preview_doc(&core, &waiter, &cwd, first);
-    check("a preview active, the setting off", false);
+    assert_checkmark(&core, "a preview active, the setting off", false);
     settings().set_edit_in_place(true);
-    check("a preview active, the setting on", true);
+    assert_checkmark(&core, "a preview active, the setting on", true);
     core.shutdown().expect("shutdown should be Ok");
 }
