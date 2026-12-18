@@ -105,8 +105,8 @@ A mode, once taken, stays with the pane:
 ### Opening a file
 
 - With an edit pane active, the file opens there and the pane keeps its mode.
-- With a preview pane active, the file is previewed there, as [the preview output section of the architecture spec](../specs/architecture.md#output-preview-core--front-end) describes.
-- With neither active, as when a terminal pane is or the tab has no pane, [the file-open spec](../specs/cli-and-file-open.md)'s list chooses the pane. An existing edit pane keeps its mode. A new pane, or a preview pane turned into an edit pane, takes the setting.
+- With a preview pane active, the file is previewed there, as [the preview output section of the architecture spec](../specs/architecture.md#output-preview-core--front-end) describes. A file the pane cannot preview opens in it, which makes it an edit pane. A `wolf --wait` open is never previewed, and is placed as with neither active.
+- With neither active, as when a terminal pane or the drawer is active or the tab has no pane, [the file-open spec](../specs/cli-and-file-open.md)'s list chooses the pane. An existing edit pane keeps its mode. A new pane, or a preview pane turned into an edit pane, takes the setting.
 
 A file opened from the command line, as `wolf FILE`, follows the same rules as an open from a picker, an open dialog or a sidebar row. In the file-open spec, that replaces the preference for an editor pane over an active preview.
 

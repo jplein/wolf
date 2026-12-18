@@ -12,9 +12,9 @@ The model is pure, taking one owned view of core per step and returning effects,
 
 ## The model advances on the caller's thread
 
-`sync_panes` runs on the thread that calls it, from each wake, where the front-ends run their own passes. The restore's rebuild and the whole-tab split block there, as they do in the front-ends, so the model needs no lock and no thread of its own, and `WolfCore` holds it in a `RefCell`. A server calls it from its own wake.
+`sync_panes` runs on the thread that calls it, from each wake, where the front-ends run their own passes. The restore's rebuild, the whole-tab split and a placed file's preview block there, as such calls do in the front-ends, so the model needs no lock and no thread of its own, and `WolfCore` holds it in a `RefCell`. A server calls it from its own wake.
 
-A blocking effect's answer goes back into the model, so no model borrow is held while an effect runs. A `sync_panes` entered while one runs returns at once rather than borrow the model while it is borrowed.
+A blocking effect's answer can go back into the model, as the rebuild's and the whole-tab split's do, so no model borrow is held while an effect runs. A `sync_panes` entered while one runs returns at once rather than borrow the model while it is borrowed.
 
 The model drains the queue `drain_intents` drains, so a caller uses one or the other. Both front-ends sync, and no front-end keeps a tree of its own.
 

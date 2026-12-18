@@ -132,7 +132,7 @@ The palette's Open Recent rows are the folders File > Open Recent lists, the inv
 
 **A file waits in core.** `PaneContainerView.openFile` hands the path to `place_file`, or to `place_file_waiting` with a `wolf --wait`, and core's model holds it until the tab is ready ([why](wolf-core/pane-model.md#the-restores-phases)), so the view queues nothing.
 
-**Rule 4's split binds in core.** `open_split_left` answers the new window and emits no `Split` intent ([why](wolf-core/opening-files.md#opening-files-from-outside-wolf)), so core's model binds it as a new pane left of the whole tree. With the drawer open, Neovim's own layout then differs from the published one, which is harmless because Wolf owns the geometry.
+**The whole-tab split binds in core.** `open_split_left` answers the new window and emits no `Split` intent ([why](wolf-core/opening-files.md#opening-files-from-outside-wolf)), so core's model binds it as a new pane left of the whole tree. With the drawer open, Neovim's own layout then differs from the published one, which is harmless because Wolf owns the geometry.
 
 ## Window and tab commands
 
