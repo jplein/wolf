@@ -34,8 +34,8 @@ Each is settled. The sections after this one hold the design and the reasons.
 7. In Visual mode every selected unit is raw.
 8. Search matches outside the active range are projected onto the rendered text.
 9. `incsearch` is off, and Wolf shows the tentative match itself.
-10. Editing in place is a third kind of pane, beside the edit pane and the preview pane.
-11. A durable default, Edit or Edit in place, decides the kind of pane a file opens in when no pane is active.
+10. Underneath, editing in place is a third kind of content pane. To the user it is an edit pane in a mode.
+11. One application-wide durable setting, flipped by Toggle Edit in Place, decides the mode of an edit pane as it is made.
 
 ## What exists
 
@@ -49,45 +49,69 @@ Each is settled. The sections after this one hold the design and the reasons.
 
 ## The pane
 
-### Kinds and commands
+### What the user sees
 
-A pane showing a file is one of three kinds:
+To the user there are edit panes and preview panes. An edit pane either edits in place or shows the plain character grid, and that is a mode of the pane.
 
-| Kind          | Shows                                       | Commands that make it            |
-| ------------- | ------------------------------------------- | -------------------------------- |
-| Edit          | the Neovim character grid                   | Edit, Edit in Another Pane       |
-| Preview       | the rendered page                           | Preview, Preview in Another Pane |
-| Edit in place | the rendered page with the active range raw | Edit in Place                    |
+Underneath, an edit-in-place pane is a third kind of content pane, because it behaves so differently from the other kinds.
 
-Edit in Place is one command. It runs on an edit pane or a preview pane and converts that pane where it is. It has no other-pane flavor.
+| Kind underneath | To the user    | Shows                                       |
+| --------------- | -------------- | ------------------------------------------- |
+| Plain edit      | an edit pane   | the Neovim character grid                   |
+| Edit in place   | an edit pane   | the rendered page with the active range raw |
+| Preview         | a preview pane | the rendered page                           |
 
-### Which kind a file opens in
+### The setting and its command
 
-When an edit, preview or edit-in-place pane is active, a file opens in a pane of that kind. A preview-mode pane already routes a picker, an open dialog and a sidebar row this way, as [the preview output section of the architecture spec](../specs/architecture.md#output-preview-core--front-end) describes.
+One application-wide setting says whether an edit pane edits in place when it is made. It is durable state in `wolf.sqlite`, the database [the application state spec](../specs/application-state.md) describes, and not an entry in the configuration file. It starts off.
 
-When no edit, preview or edit-in-place pane is active, as when a terminal pane is or the tab has no pane, the file opens in the default kind. The default is durable state in `wolf.sqlite`, the database [the application state spec](../specs/application-state.md) describes, and it starts as Edit.
+Toggle Edit in Place is the only command for it. There is no Edit in Place command, and Edit, Preview and their other-pane flavors never change the setting.
 
-- Choosing Edit in Place sets the default to Edit in place.
-- Choosing Edit or Edit in Another Pane sets it back to Edit.
+- With an edit pane active, the command flips that pane's mode and sets the setting to the pane's mode after the flip.
+- With no edit pane active, it flips the setting.
 
-A file opened from the command line, as `wolf FILE`, follows the same two rules as an open from a picker, an open dialog or a sidebar row.
+| Setting before | Active edit pane before | Pane after | Setting after |
+| -------------- | ----------------------- | ---------- | ------------- |
+| off            | plain                   | in place   | on            |
+| on             | in place                | plain      | off           |
+| on             | plain                   | in place   | on            |
+| off            | in place                | plain      | off           |
 
-### Conversions and fallbacks
+The command changes the active pane only. With several edit panes open, turning the setting on does not turn the others to editing in place.
 
-- **Preview.** Preview and Preview in Another Pane leave the default alone, so it has the values Edit and Edit in place only.
-- **Scope.** The default is one value for the application, not one per project or per tab.
-- **From an edit-in-place pane.** Edit and Preview convert the pane where it is.
-- **A file that is not Markdown.** It opens as a plain edit and the pane becomes an edit pane, as a preview-mode pane does when `preview_file` returns `0`. This fallback leaves the default alone: only the Edit and Edit in Another Pane commands set it to Edit.
+### Where the setting applies
 
-One consequence of the fallback is worth checking against use. After it, the active pane is an edit pane, so the next Markdown file opened there opens as a plain edit, whatever the default.
+The setting decides an edit pane's mode at the moment the pane becomes an edit pane:
+
+- a new pane, such as the first pane of a new tab;
+- a preview pane the Edit command turns into an edit pane.
+
+It never changes a pane that is already an edit pane. Take the setting on, a plain edit pane on the left and a preview pane on the right. Edit in Another Pane from the preview opens the file in the left pane, which stays a plain edit pane.
+
+### Opening a file
+
+- With an edit pane active, the file opens there and the pane keeps its mode.
+- With a preview pane active, the file is previewed there, as [the preview output section of the architecture spec](../specs/architecture.md#output-preview-core--front-end) describes.
+- With neither active, as when a terminal pane is or the tab has no pane, [the file-open spec](../specs/cli-and-file-open.md)'s list chooses the pane. An existing edit pane keeps its mode. A new pane, or a preview pane turned into an edit pane, takes the setting.
+
+A file opened from the command line, as `wolf FILE`, follows the same rules as an open from a picker, an open dialog or a sidebar row. In the file-open spec, that replaces the preference for an editor pane over an active preview.
+
+### Readings to confirm
+
+These fill gaps in the rules above and were not stated.
+
+- **A file that is not Markdown.** An edit pane that edits in place shows it as the plain grid and keeps its mode, so the next Markdown file opened there is edited in place. The setting is untouched.
+- **A split.** The new pane takes the setting, and not the mode of the pane it was split from.
+- **Edit in Another Pane.** When its target is a preview pane or a new split, the pane it makes into an edit pane takes the setting.
+- **A restored tab.** Each edit pane comes back in the mode it was saved in, whatever the setting.
+- **The checkmark.** The command's menu item is checked when the active edit pane edits in place, or, with no edit pane active, when the setting is on.
+- **No edit pane active.** The command then changes nothing on screen, so a toast could say what the setting became.
 
 ### What this touches
 
-- **Pane mode.** A pane's mode is derived and never stored: it is in preview mode when its window appears in `Snapshot.previews`. An edit-in-place pane needs its own derivation or a stored mode, and that choice depends on [which window](#smaller-questions) the unit window is.
-- **Saved state.** A saved pane's `kind` is one of `edit`, `preview` or `terminal`, so a fourth value joins them, and the default needs a home in the database.
-- **Opening from the command line.** [The file-open spec](../specs/cli-and-file-open.md) places `wolf FILE` in the active pane only when that is an editor pane, prefers the leftmost editor pane over an active preview, and turns a preview pane it reuses into an editor pane. Those rules give way to the ones above.
-- **A pane already showing the file.** The same spec focuses an editor pane that already shows the file and does not count a preview of it. Whether an edit-in-place pane showing the file counts is to settle when that spec is rewritten, and it edits the file, which argues that it does.
-- **The pane the default applies to.** With no file pane active, the spec's list still chooses the pane: a leftmost pane, or a new one from a whole-tab split. The file opens there in the default kind.
+- **Pane mode.** A pane's mode is derived and never stored: it is in preview mode when its window appears in `Snapshot.previews`, and in edit mode otherwise. An edit pane's in-place mode outlives the file it shows, so the pane model has to hold it.
+- **Saved state.** A saved pane's `kind` is one of `edit`, `preview` or `terminal`. The in-place mode joins it as a fourth kind or as a flag on `edit`, and the setting needs a home in the database.
+- **A pane already showing the file.** The file-open spec focuses an editor pane that already shows the file and does not count a preview of it. An edit pane counts in either mode.
 
 ## Units
 
@@ -350,10 +374,10 @@ Neither was tested. The measurements above ran without a GUI.
 - `specs/architecture.md`: decision 5, and the preview output section for the third pane mode, the unit table, the slot and the anchor.
 - `specs/init-lua-contract.md`: the unit table push, the refit notification, the slice request, the match list and the `incsearch` setting.
 - `specs/markdown-stylesheet.md`: the unit markers, the slot and the highlight styles.
-- `specs/pane-model.md`: the third kind of pane, and where an opened file is placed.
-- `specs/application-state.md`: the saved pane `kind` and the default.
-- `specs/cli-and-file-open.md`: the placement of `wolf FILE` by the active pane's kind and the default.
-- `specs/command-lifecycle.md`: the Edit in Place command.
+- `specs/pane-model.md`: the third kind of pane, its stored mode, and where an opened file is placed.
+- `specs/application-state.md`: the saved pane's mode and the setting.
+- `specs/cli-and-file-open.md`: the placement of `wolf FILE` by the active pane's kind, and the mode a pane takes.
+- `specs/command-lifecycle.md`: the Toggle Edit in Place command.
 
 ## Suggested order
 
@@ -361,7 +385,7 @@ This order is a proposal and was not discussed.
 
 1. Prototype presentation on both hosts, since it can change the shape of everything drawn.
 2. The unit table in core, with its partition property test.
-3. The pane kind, the Edit in Place command and the default, showing the rendered page with no unit raw.
+3. The pane kind, the setting and the Toggle Edit in Place command, showing the rendered page with no unit raw.
 4. Unit markers in the page and activation by line range, with a fixed slot height.
 5. The unit window: extmark tracking, retargeting and the refit.
 6. Page-owned scrolling, the slice and the remapped scroll commands.
