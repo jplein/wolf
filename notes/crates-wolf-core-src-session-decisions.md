@@ -58,6 +58,10 @@ One sender per served search, under its own lock, builds and queues every update
 
 The wake a served search hands its core's search holds a `Weak`: a strong one would make a cycle through the core's search registry, and dropping the server's entry would leave the walk or `rg` running. A handle's end hook decides whether it has run by a swap of its own, not the cancel flag, which the walk shares. `end` and `kill` drop every served search before they take the core down, since dropping the core's runtime waits for its blocking tasks, and a walk or `rg` still running would hold the shutdown up to its budget.
 
+## The edit-in-place setting is the server's
+
+A pane takes its mode in the server's pane model as it binds, where only the server machine's `wolf.sqlite` is at hand, so a session follows its server's machine, and Toggle Edit in Place and its checkmark go to the server as requests to read and write that same setting. `open_stores` hands a client a `SettingsStore` of its own machine too, which it drops, since nothing in a client reads that machine's setting.
+
 ## Images as a binary
 
 `wire::to_value` goes through `serde_json`'s tree, where each byte of an image up to `PREVIEW_ASSET_MAX_BYTES` would be a number node and the frame an array of integers. So `protocol::asset_value` builds the reply's `Value` with the bytes as one `Value::Binary`, and `asset_of` reads it back, taking its `mime` from `preview::asset::image_mime`'s table. The request runs on the front-end's calling thread, its main thread, so a large image over a slow link holds the window for its transfer, a present limitation of both front-ends.

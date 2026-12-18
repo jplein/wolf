@@ -55,3 +55,15 @@ A placed file while a restored zoom waits for Neovim also ends the restore. §5.
 ## A restart starts the model over
 
 A Neovim restart resets the model to no pane, and the panes bound after it take fresh ids. A fresh Neovim numbers its windows and grids from the same start as the dead one, so a pane kept across the restart would bind to an unrelated window that reuses its handle. The terminal sessions outlive Neovim, so each one still running that a tree pane showed goes back into a new split, and the drawer reopens.
+
+## An edit pane's mode is settled from the reports
+
+After each sync, and before Toggle Edit in Place flips anything, `PaneModel::settle_modes` gives each tree pane the mode its window's contents call for, by the view: a preview, a terminal, any other buffer, or nothing yet, which changes nothing. That is the moment a pane becomes an edit pane, because a split intent can bind a pane before any report names its window, and a preview turns into an edit pane only through the reports.
+
+A split hands the new pane the mode of the pane it split as a pending mode, which it takes only if the first report shows it an edit pane, and drops if that report shows a preview or a terminal. The split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` and `:new`, all reach the model's split through `do_split` in `runtime/nvim/init.lua`, so each inherits.
+
+Edit in Another Pane needs no marker on its split, although the split must not inherit. `_G.wolf_edit_in_other` runs only with a preview current, and on its split the new window keeps the preview and the window it ran from becomes the editor, which `crates/wolf-ffi/tests/other_pane.rs` measures in its `edit_in_other(0)` case. So it splits a preview pane, the new pane inherits nothing, and the pane that becomes an edit pane takes the setting as any preview pane that becomes one does.
+
+The model stays pure: the setting reaches `settle_modes` as a closure `WolfCore` builds over its `SettingsStore`, called at most once per settle and only when a pane takes the setting, so `wolf.sqlite` is read only then and `PaneModel::sync` takes no setting.
+
+Toggle Edit in Place is a `WolfCore` method rather than a `PaneOp`, because it answers what it did and writes the setting, and `pane_op` does neither. It settles the modes over a fresh view first, so a pane Neovim has just made an edit pane counts as one. It does not cancel what a restore waits for on its reopened drawer, and it does not save the tab, which holds no mode.

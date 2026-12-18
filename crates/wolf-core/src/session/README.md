@@ -55,6 +55,7 @@ The rationale for the decisions below is in [the session decisions](../../../../
 ## The client
 
 - The searches, the recent files and the preview's images are the server's, which a client mirrors (`searches.rs`) or asks for, and the recent folders and commands stay its own ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#searches-run-in-the-server)).
+- The edit-in-place setting is the server machine's, as the searches and recent files are, and a client sends Toggle Edit in Place and its checkmark to the server as requests ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-edit-in-place-setting-is-the-servers)).
 - The replica publishes through `SharedSnapshot::write_unparked`, which never parks as a waiting writer. The reader thread holds the replica's mutex while it waits for that write lock, so a call made under a read guard must not take the replica's mutex, which is why `live_cwd` reads a lock of its own.
 - A wait handed to the client reaches the server's core as an `OpenWait::relayed` ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#relayed-waits)).
 - A client presents its own `Resize` and `ResizeDrawer` as [The layout echo](../../../../specs/sessions.md#the-layout-echo) says ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-layout-echo)).

@@ -35,7 +35,7 @@ Each is settled. The sections after this one hold the design and the reasons.
 8. Search matches outside the active range are projected onto the rendered text.
 9. `incsearch` is off, and Wolf shows the tentative match itself.
 10. Underneath, editing in place is a third kind of content pane. To the user it is an edit pane in a mode.
-11. One application-wide durable setting, flipped by Toggle Edit in Place, decides the mode of an edit pane as it is made.
+11. One durable setting per machine, flipped by Toggle Edit in Place, decides the mode of an edit pane as it is made.
 12. A click on rendered text moves the cursor to the best guess at the source position under it.
 13. A click on a rendered link follows it, and Alt-click puts the cursor inside the link.
 
@@ -65,7 +65,9 @@ Underneath, an edit-in-place pane is a third kind of content pane, because it be
 
 ### The setting and its command
 
-One application-wide setting says whether an edit pane edits in place when it is made. It is durable state in `wolf.sqlite`, the database [the application state spec](../specs/application-state.md) describes, and not an entry in the configuration file. It starts off.
+One setting says whether an edit pane edits in place when it is made. It is durable state in `wolf.sqlite`, the database [the application state spec](../specs/application-state.md) describes, and not an entry in the configuration file. It starts off.
+
+Each machine's `wolf.sqlite` holds the setting, which the application and every session server on that machine share. A session's panes follow its server's machine, so a tab of another machine's session follows that machine's setting.
 
 Toggle Edit in Place is the only command for it. There is no Edit in Place command, and Edit, Preview and their other-pane flavors never change the setting.
 
@@ -85,13 +87,13 @@ The command's menu item is checked when the active edit pane edits in place, or,
 
 ### Where the setting applies
 
-The setting decides an edit pane's mode at the moment the pane becomes an edit pane:
+[Edit in place](../specs/pane-model.md#edit-in-place) holds the rules. A pane made by splitting an edit pane, through the split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` or `:new`, takes the mode of the pane it was split from, whatever the setting, unless its window first shows a preview or a terminal, when it inherits nothing. Every other pane takes the setting at the moment it becomes an edit pane:
 
-- a new pane, such as the first pane of a new tab;
-- a preview pane the Edit command turns into an edit pane;
-- the pane Edit in Another Pane makes into an edit pane, whether its target is a preview pane or a new split.
+- a new pane, such as the first pane of a new tab, or a pane that binds after a Neovim restart;
+- a preview pane that becomes an edit pane, by the Edit command or by any other route;
+- a terminal pane whose window comes to show a buffer that is no terminal.
 
-A pane made by splitting an edit pane is the exception. It takes the mode of the pane it was split from, whatever the setting.
+Edit in Another Pane runs from a preview pane. When it binds into another pane, that pane takes the setting if it is a preview pane, and keeps its mode if it is an edit pane. On its split, the new pane keeps the preview and the pane it ran from edits, taking the setting as a preview pane that becomes an edit pane, so the model need not tell that split from the others ([why](wolf-core/pane-model.md#an-edit-panes-mode-is-settled-from-the-reports)).
 
 The setting never changes a pane that is already an edit pane. Take the setting on, a plain edit pane on the left and a preview pane on the right. Edit in Another Pane from the preview opens the file in the left pane, which stays a plain edit pane.
 

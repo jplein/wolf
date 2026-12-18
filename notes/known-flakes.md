@@ -79,3 +79,10 @@ The tests that still fail intermittently, with what is known of each; an entry l
   - A stream started after such a loop got its file's event in 0.6 s, while streams started before it never got theirs, written at the same moment. Two streams started together had the same fate for each of 20 writes, so the control watch starts beside the session's rather than at the timeout.
 - In wolf's watcher: in a run of `external_create_appears` under such a loop, no event at all reached it before the poll timed out, and the control's verdict named an FSEvents stall. Run alone, the create's events reached it within about 2 s and the case passed.
 - Not the cause: the temp root, since a directory under `TMPDIR` and one under Bazel's output base lagged alike, and notify's `FSEventsPurgeEventsForDeviceUpToEventId` on a stream's stop, which returns false for a user other than root. No wait covers a dropped event, and notify's kqueue backend would hold an open descriptor for each watched file and directory.
+
+## `session_server`: `a_bundled_server_runs_from_a_copy_that_outlives_its_replaced_bundle`
+
+- Target: `//crates/wolf-core:session_server`, macOS.
+- Signature: the assertion at `session_server.rs:861` that two servers from one bundle run from one copy fails, with two copies under `versions/`, as `["s3/versions/525591950ba3fc2f", "s3/versions/d338f60efca6f70b"]`.
+- Rate: it failed once in the coder's run of the macOS implementation gate in edit-in-place task 2 on 2026-12-18, a task that touched neither the test nor `crates/wolf-core/src/bin/`, then passed in the gate's next run.
+- Cause: unknown. A guess, not measured: each server names its copy by `fingerprint` in `crates/wolf-core/src/bin/wolf/versions.rs`, which hashes the size, inode and times of each entry under the bundle's resources, so an entry there changed between the two servers' starts.
