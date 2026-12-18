@@ -36,6 +36,8 @@ Each is settled. The sections after this one hold the design and the reasons.
 9. `incsearch` is off, and Wolf shows the tentative match itself.
 10. Underneath, editing in place is a third kind of content pane. To the user it is an edit pane in a mode.
 11. One application-wide durable setting, flipped by Toggle Edit in Place, decides the mode of an edit pane as it is made.
+12. A click on rendered text moves the cursor to the best guess at the source position under it.
+13. A click on a rendered link follows it, and Alt-click puts the cursor inside the link.
 
 ## What exists
 
@@ -79,14 +81,24 @@ Toggle Edit in Place is the only command for it. There is no Edit in Place comma
 
 The command changes the active pane only. With several edit panes open, turning the setting on does not turn the others to editing in place.
 
+The command's menu item is checked when the active edit pane edits in place, or, with no edit pane active, when the setting is on. With no edit pane active the command changes nothing on screen, so a toast says what the setting became.
+
 ### Where the setting applies
 
 The setting decides an edit pane's mode at the moment the pane becomes an edit pane:
 
 - a new pane, such as the first pane of a new tab;
-- a preview pane the Edit command turns into an edit pane.
+- a preview pane the Edit command turns into an edit pane;
+- the pane Edit in Another Pane makes into an edit pane, whether its target is a preview pane or a new split.
 
-It never changes a pane that is already an edit pane. Take the setting on, a plain edit pane on the left and a preview pane on the right. Edit in Another Pane from the preview opens the file in the left pane, which stays a plain edit pane.
+A pane made by splitting an edit pane is the exception. It takes the mode of the pane it was split from, whatever the setting.
+
+The setting never changes a pane that is already an edit pane. Take the setting on, a plain edit pane on the left and a preview pane on the right. Edit in Another Pane from the preview opens the file in the left pane, which stays a plain edit pane.
+
+A mode, once taken, stays with the pane:
+
+- **A file that is not Markdown.** An edit pane that edits in place shows it as the plain grid and keeps its mode, so the next Markdown file opened there is edited in place. The setting is untouched.
+- **A restored tab.** Each edit pane comes back in the mode it was saved in, whatever the setting.
 
 ### Opening a file
 
@@ -95,17 +107,6 @@ It never changes a pane that is already an edit pane. Take the setting on, a pla
 - With neither active, as when a terminal pane is or the tab has no pane, [the file-open spec](../specs/cli-and-file-open.md)'s list chooses the pane. An existing edit pane keeps its mode. A new pane, or a preview pane turned into an edit pane, takes the setting.
 
 A file opened from the command line, as `wolf FILE`, follows the same rules as an open from a picker, an open dialog or a sidebar row. In the file-open spec, that replaces the preference for an editor pane over an active preview.
-
-### Readings to confirm
-
-These fill gaps in the rules above and were not stated.
-
-- **A file that is not Markdown.** An edit pane that edits in place shows it as the plain grid and keeps its mode, so the next Markdown file opened there is edited in place. The setting is untouched.
-- **A split.** The new pane takes the setting, and not the mode of the pane it was split from.
-- **Edit in Another Pane.** When its target is a preview pane or a new split, the pane it makes into an edit pane takes the setting.
-- **A restored tab.** Each edit pane comes back in the mode it was saved in, whatever the setting.
-- **The checkmark.** The command's menu item is checked when the active edit pane edits in place, or, with no edit pane active, when the setting is on.
-- **No edit pane active.** The command then changes nothing on screen, so a toast could say what the setting became.
 
 ### What this touches
 
@@ -250,6 +251,16 @@ These commands are defined against Neovim's window, which is the unit and not th
 
 `scrolloff` is zero in the unit window, and the page's cursor following supplies the margin.
 
+## Clicks
+
+A click inside the unit window goes to Neovim, as a click in any grid does.
+
+A click on rendered text moves the cursor there, which makes the unit under it the active range. The page resolves the click to a position in its elements, and Wolf maps that to a position in the source. The mapping is a best guess: rendered text leaves out the markup around it, so a click beside a bold word can land on either side of its `**`.
+
+[The projection](#search-highlight) maps source ranges to rendered text, and a click needs the same mapping read the other way.
+
+A click on a rendered link follows the link, as it does in a preview pane. Alt-click, which is Option-click on macOS, puts the cursor inside the link instead.
+
 ## Visual mode
 
 The active range runs from the selection's start to the cursor, and every unit in it is raw. Leaving Visual mode collapses it to the cursor's unit.
@@ -282,7 +293,7 @@ Two costs follow. Matches inside the active range's grid are not highlighted whi
 
 ## Measurements
 
-All of these ran against Neovim 0.12.6, the version `bazel/nvim` pins, started with `--clean --embed --headless` and driven through a msgpack-rpc client attached as an `ext_multigrid` and `ext_linegrid` UI. That is stock Neovim with its bundled parsers and queries, not Wolf's runtime with its vendored nvim-treesitter. The host was a shared Linux container, so the absolute times are indicative and the ratios are the finding.
+All of these but [the commands typed in a float](#commands-typed-in-a-focused-float) ran against Neovim 0.12.6, the version `bazel/nvim` pins, started with `--clean --embed --headless` and driven through a msgpack-rpc client attached as an `ext_multigrid` and `ext_linegrid` UI. That is stock Neovim with its bundled parsers and queries, not Wolf's runtime with its vendored nvim-treesitter. The host was a shared Linux container, so the absolute times are indicative and the ratios are the finding.
 
 ### A grid taller than the editor
 
@@ -343,6 +354,16 @@ A three-row float showed lines 100 to 102 of a 2,000-line buffer, and the typed 
 | `incsearch`   | the window's top line moves to 899, with no `CursorMoved` | the view returns to line 100 | cursor on 900, `CursorMoved` fires |
 | `noincsearch` | no frame is sent                                          | unchanged                    | cursor on 900, `CursorMoved` fires |
 
+### Commands typed in a focused float
+
+This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two windows sat side by side on one file, and a focused float over one of them showed the same file. The results were the same with the float over either window.
+
+| Typed in the float | Result                                                             |
+| ------------------ | ------------------------------------------------------------------ |
+| `:split`           | splits the last window that is not a float, and never the float    |
+| `:edit other.md`   | the float shows `other.md`, and the window under it keeps its file |
+| `:q`               | closes the float, and the window under it stays open               |
+
 ## Open questions
 
 ### Presentation
@@ -358,9 +379,17 @@ There are two candidates, and choosing needs a prototype on both WebKit hosts:
 
 Neither was tested. The measurements above ran without a GUI.
 
+### Which window
+
+The unit window can be a float, the pane's own window with its grid resized, or the pane's own window left at the viewport's size. Choosing needs each one driven through an attached UI.
+
+- **A float.** It reports its own height through `winheight()`. Commands typed in it act on the float and not on the pane, as [the measurement](#commands-typed-in-a-focused-float) shows, so `:q`, `:edit` and `:split` each need handling. The pane model takes the active pane from Neovim's current window, and a float is a window no pane holds.
+- **The pane's own window, with its grid resized.** Every command acts on the pane's window. `winheight()` reports the layout's rows and not the grid's.
+- **The pane's own window, at the viewport's size.** Its top line is pinned to the active range's first line, and the front-end paints only the range's rows. Nothing is resized, every command acts on the pane's window, and the viewport cap holds by construction. Neovim also draws and highlights the rows below the range, which nobody sees.
+
 ### Smaller questions
 
-- **Which window.** The unit window can be a float, or the pane's own window with its grid resized. A float reports its own height through `winheight()`, and a resized grid does not, which favours the float.
+- **Dragging.** Whether a drag across rendered text starts a Visual selection.
 - **The cursor off screen.** Whether the page shows that the cursor is out of view, and in which direction.
 - **Raw list items.** Whether the grid is shifted so a raw item's text lines up with its rendered siblings.
 - **Wrapping in tables.** Whether the unit window sets `nowrap` for a table, and scrolls sideways.
@@ -379,11 +408,11 @@ Neither was tested. The measurements above ran without a GUI.
 - `specs/cli-and-file-open.md`: the placement of `wolf FILE` by the active pane's kind, and the mode a pane takes.
 - `specs/command-lifecycle.md`: the Toggle Edit in Place command.
 
-## Suggested order
+## Order
 
-This order is a proposal and was not discussed.
+Steps 2 to 4 depend on neither the presentation nor the choice of window, so they run alongside the prototype. Step 5 waits for both choices.
 
-1. Prototype presentation on both hosts, since it can change the shape of everything drawn.
+1. Prototype presentation on both hosts, since it can change the shape of everything drawn, and measure the candidates for [the unit window's window](#which-window).
 2. The unit table in core, with its partition property test.
 3. The pane kind, the setting and the Toggle Edit in Place command, showing the rendered page with no unit raw.
 4. Unit markers in the page and activation by line range, with a fixed slot height.
