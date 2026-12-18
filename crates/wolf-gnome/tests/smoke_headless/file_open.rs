@@ -613,15 +613,16 @@ const FO_PANE_DIRS: [&str; 5] = ["fopone", "foptwo", "fopthree", "fopfour", "fop
 /// launch cwd and one tab on each of `P1` to `P5`; each `wolf` names a file of one `P`, so it
 /// is routed by project to that tab.
 ///
-/// - P1 `Vertical[edit, edit]` focused on pane 1, and a file that does not exist: rule 1, the
-///   active editor pane, opens a new buffer for the path.
-/// - P2 `Vertical[Horizontal[edit 0.3, edit 0.7], terminal]` focused on the terminal: rule 2,
-///   the leftmost editor pane, the larger of the two at the left edge.
-/// - P3 `Vertical[preview, terminal]` focused on the terminal: rule 3, the preview becomes an
-///   editor pane showing the file.
+/// - P1 `Vertical[edit, edit]` focused on pane 1, and a file that does not exist: the active
+///   pane, an editor pane, opens a new buffer for the path.
+/// - P2 `Vertical[Horizontal[edit 0.3, edit 0.7], terminal]` focused on the terminal, so
+///   neither kind is active: the leftmost editor pane, the larger of the two at the left edge.
+/// - P3 `Vertical[preview, terminal]` focused on the terminal, so neither kind is active: the
+///   leftmost preview becomes an editor pane showing the file.
 /// - P4 `Vertical[edit F, edit other]` focused on pane 1, and `wolf F`: the pane on `F` is
 ///   focused and pane 1 keeps `other`.
-/// - P5 `Vertical[edit, edit]` zoomed and focused on pane 1: unzoomed, then rule 1.
+/// - P5 `Vertical[edit, edit]` zoomed and focused on pane 1: unzoomed, then the active editor
+///   pane.
 ///
 /// ## Observables
 ///
@@ -771,7 +772,7 @@ fn wolf_file_lands_by_each_pane_rule_under_cage() {
     assert_eq!(
         (live[0].winnr.as_str(), live[0].wins.as_str()),
         ("2", "2"),
-        "{SMOKE}: P1's file must open in window 2 of 2, the active editor pane (rule 1). \
+        "{SMOKE}: P1's file must open in window 2 of 2, the active editor pane. \
          Window 1 means the placement named the first leaf instead of the active one; a third \
          window means the tab was split"
     );
@@ -845,8 +846,9 @@ fn wolf_file_lands_by_each_pane_rule_under_cage() {
     assert_eq!(
         p3_kinds,
         vec![false, false],
-        "{SMOKE}: P3's preview must become an editor pane on the file, leaving no preview (rule \
-         3); a preview left means the file opened beside it. Root: {:?}",
+        "{SMOKE}: P3's preview must become an editor pane on the file, leaving no preview, as \
+         with neither kind of pane active; a preview left means the file opened beside it. \
+         Root: {:?}",
         p3_tab.content.root
     );
     assert_eq!(
@@ -1031,8 +1033,9 @@ fn wolf_session_id_names_its_tab_under_cage() {
     assert!(
         read.layout.starts_with(&row_head),
         "{SMOKE}: tab 1 holds only terminals, so the file must get a new pane split off the \
-         whole tab on the left (rule 4): its window {} first in a `row` at the root. The layout \
-         is {}; a `col` at the root means the active pane was split, not the tab",
+         whole tab on the left, the whole-tab split of §5.2: its window {} first in a `row` at \
+         the root. The layout is {}; a `col` at the root means the active pane was split, not \
+         the tab",
         read.winid,
         read.layout
     );
@@ -1330,8 +1333,8 @@ fn fo_git_env() -> Vec<(String, String)> {
 /// the terminal, and it is selected.
 ///
 /// 1. Typed into tab 2's terminal: `GIT_EDITOR='<wolf> --wait' git commit`. The message file
-///    lands in the edit pane by rule 2; the scenario types a message and `:wq`, which closes
-///    that pane only.
+///    lands in the edit pane, the leftmost, with the terminal active; the scenario types a
+///    message and `:wq`, which closes that pane only.
 /// 2. From the scenario shell: `GIT_EDITOR="<wolf> --wait" git -C R commit &`. The file lands
 ///    in a pane split off the whole tab; the scenario types a message, `:w` and `:cq`.
 /// 3. From the scenario shell: `wolf --wait A/notes.md &`. It lands in tab 1, which it selects;

@@ -1,7 +1,7 @@
 //! The rules that place a path opened from outside Wolf: directory versus file
 //! (`specs/cli-and-file-open.md#1-the-command`), the project directory a file belongs to
 //! (`specs/cli-and-file-open.md#51-choosing-the-tab`, step 2), and the pane of the chosen tab
-//! it opens in (`specs/cli-and-file-open.md#52-choosing-the-pane`).
+//! it opens or is previewed in (`specs/cli-and-file-open.md#52-choosing-the-pane`).
 //!
 //! Step 3 of choosing the tab is [`crate::app_state::project_tab`]'s rule, which a front-end
 //! applies to the directory [`project_directory`] returns.
@@ -152,6 +152,9 @@ pub enum PanePlacement {
     Focus(usize),
     /// Open the file in this editor pane.
     Open(usize),
+    /// Preview the file in this pane, the active preview pane, or open it there as a plain
+    /// open does when the pane cannot preview it.
+    Preview(usize),
     /// Make this pane, a preview, an editor pane showing the file.
     Convert(usize),
     /// Split the whole tab vertically, the file in a new editor pane on the left and
@@ -173,9 +176,9 @@ struct Rect {
 
 /// The pane `file` opens in, by §5.2, in `tab`. Paths compare lexically, so `file` is given
 /// in the form tab panes hold, [`OpenTarget::File`]'s. Terminal panes and the drawer are never
-/// candidates.
+/// candidates. `waits` is whether the open is a `wolf --wait`'s, which is never previewed.
 #[must_use]
-pub fn choose_pane(tab: &TabContent, file: &Path) -> PaneChoice {
+pub fn choose_pane(tab: &TabContent, file: &Path, waits: bool) -> PaneChoice {
     let mut panes = Vec::new();
     if let Some(root) = &tab.root {
         place(
@@ -191,16 +194,22 @@ pub fn choose_pane(tab: &TabContent, file: &Path) -> PaneChoice {
     }
     PaneChoice {
         unzoom: tab.zoomed.is_some(),
-        placement: placement(&panes, tab.focused, file),
+        placement: placement(&panes, tab.focused, file, waits),
     }
 }
 
-fn placement(panes: &[(&Pane, Rect)], focused: Option<PaneRef>, file: &Path) -> PanePlacement {
+fn placement(
+    panes: &[(&Pane, Rect)],
+    focused: Option<PaneRef>,
+    file: &Path,
+    waits: bool,
+) -> PanePlacement {
     let focused = match focused {
         Some(PaneRef::Pane(i)) if i < panes.len() => Some(i),
         _ => None,
     };
     let is_edit = |pane: &Pane| matches!(pane, Pane::Edit { .. });
+    let is_preview = |pane: &Pane| matches!(pane, Pane::Preview { .. });
     let showing: Vec<usize> = panes
         .iter()
         .enumerate()
@@ -212,6 +221,9 @@ fn placement(panes: &[(&Pane, Rect)], focused: Option<PaneRef>, file: &Path) -> 
     }
     if let Some(i) = focused.filter(|&i| is_edit(panes[i].0)) {
         return PanePlacement::Open(i);
+    }
+    if let Some(i) = focused.filter(|&i| !waits && is_preview(panes[i].0)) {
+        return PanePlacement::Preview(i);
     }
     if let Some(i) = leftmost(panes, is_edit) {
         return PanePlacement::Open(i);

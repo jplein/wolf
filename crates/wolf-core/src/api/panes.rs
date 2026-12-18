@@ -3,7 +3,7 @@
 //!
 //! `specs/pane-model.md` is the contract. Each step reads one owned [`View`] of core, with the
 //! report count read before the snapshot, and runs the model with no lock held. No model borrow
-//! is held while an effect runs: a blocking effect's answer goes back into the model. After each
+//! is held while an effect runs: a blocking effect's answer can go back into the model. After each
 //! step that publishes, core captures the pane the focus left and saves its tab
 //! (`crate::api::saved_tab`).
 
@@ -31,8 +31,8 @@ impl WolfCore {
     ///
     /// A front-end that reads [`pane_layout`](Self::pane_layout) calls this on each wake, and
     /// never [`drain_intents`](Self::drain_intents): both take the same intents. It may block on
-    /// Neovim while it restores a saved tab or splits the whole tab for a placed file. A call
-    /// made while one runs returns `false` at once.
+    /// Neovim while it restores a saved tab, or splits the whole tab for a placed file or
+    /// previews one. A call made while one runs returns `false` at once.
     pub fn sync_panes(&self) -> bool {
         if self.pane_busy.replace(true) {
             return false;
@@ -111,6 +111,9 @@ impl WolfCore {
 
     /// Opens `path`, at `(line, col)` when `at` is given, in the pane
     /// `specs/cli-and-file-open.md` §5.2 chooses, and hands `wait` to the tab once it is placed.
+    /// With no `wait`, an active preview pane previews it through
+    /// [`preview_file`](Self::preview_file), dropping `at`, and when that answers `0` the file
+    /// opens there as in an editor pane.
     ///
     /// Opens are placed in order, now or on a later [`sync_panes`](Self::sync_panes), once a pane
     /// is bound, no saved tab waits to be rebuilt, Neovim is `Alive` and every pane's window has
@@ -241,8 +244,8 @@ impl WolfCore {
         }
     }
 
-    /// Carries out `effects` in order. A blocking effect's answer goes back into the model, and
-    /// what that returns runs next, ahead of the rest.
+    /// Carries out `effects` in order. The answer of a rebuild or a whole-tab split goes back
+    /// into the model, and what that returns runs next, ahead of the rest.
     fn perform_pane_effects(&self, effects: Vec<PaneEffect>) {
         let mut queue: VecDeque<PaneEffect> = effects.into();
         while let Some(effect) = queue.pop_front() {
@@ -293,6 +296,19 @@ impl WolfCore {
                     let win = self.open_split_left(&path);
                     let view = self.pane_view_now();
                     self.pane_model.borrow_mut().split_left_done(win, &view)
+                }
+                PaneEffect::Preview {
+                    win,
+                    path,
+                    fallback,
+                } => {
+                    let previewed = path
+                        .to_str()
+                        .is_some_and(|p| self.preview_file(win, p) != 0);
+                    if !previewed {
+                        self.send_input(fallback);
+                    }
+                    Vec::new()
                 }
             };
             for effect in next.into_iter().rev() {

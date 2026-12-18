@@ -4,8 +4,12 @@
 //!
 //! Layouts are written in the rows' comments as `[a | b]`, a `Vertical` split (side by side)
 //! with equal weights unless given, and `H[a .3, b .7]`, a `Horizontal` one (stacked). `E(p)` is
-//! an edit pane on `p`, `V(p)` a preview and `T` a terminal; `f` is the focused pane. Indices
-//! count panes depth-first, as `PaneRef` does.
+//! an edit pane on `p`, `Ei(p)` one that edits in place, `V(p)` a preview and `T` a terminal; `f`
+//! is the focused pane, `f drawer` the drawer and `f None` no pane. Indices count panes
+//! depth-first, as `PaneRef` does.
+//!
+//! The rows of [`check_waiting`] are a `wolf --wait`'s open, which is never previewed; every
+//! other row is a plain open.
 //!
 //! The file asked about is [`F`]. No other pane is named after it, so a pane counts as showing it
 //! only by an exact path match.
@@ -32,6 +36,15 @@ fn e(path: &str) -> Node {
         cursor: None,
         top_line: None,
         in_place: false,
+    })
+}
+
+fn ei(path: &str) -> Node {
+    Node::Pane(Pane::Edit {
+        path: path.to_owned(),
+        cursor: None,
+        top_line: None,
+        in_place: true,
     })
 }
 
@@ -89,15 +102,24 @@ fn keep(placement: PanePlacement) -> PaneChoice {
     }
 }
 
-/// Runs each `(row, tab, expected)` and fails on the first mismatch, naming the row and what the
-/// rule it exercises means.
+/// Runs each `(row, tab, expected)` as a plain open and fails on the first mismatch, naming the
+/// row and what the rule it exercises means.
 fn check(rows: Vec<(&str, TabContent, PaneChoice)>, meaning: &str) {
+    check_as(false, rows, meaning);
+}
+
+/// [`check`] for a `wolf --wait`'s open.
+fn check_waiting(rows: Vec<(&str, TabContent, PaneChoice)>, meaning: &str) {
+    check_as(true, rows, meaning);
+}
+
+fn check_as(waits: bool, rows: Vec<(&str, TabContent, PaneChoice)>, meaning: &str) {
     for (row, content, expected) in rows {
-        let got = choose_pane(&content, Path::new(F));
+        let got = choose_pane(&content, Path::new(F), waits);
         assert_eq!(
             got, expected,
-            "row {row}: choose_pane gave {got:?} where {expected:?} is right. {meaning}\nThe tab \
-             was {content:?}"
+            "row {row} (waits: {waits}): choose_pane gave {got:?} where {expected:?} is right. \
+             {meaning}\nThe tab was {content:?}"
         );
     }
 }
@@ -136,10 +158,28 @@ fn a_pane_already_showing_the_file_is_focused() {
                 tab(Some(vs(vec![v(F), e(A)])), pane(1), None),
                 keep(PanePlacement::Open(1)),
             ),
+            (
+                "[Ei(F) | V(P)] f1",
+                tab(Some(vs(vec![ei(F), v(P)])), pane(1), None),
+                keep(PanePlacement::Focus(0)),
+            ),
+            (
+                "[E(F) | V(P)] f1",
+                tab(Some(vs(vec![e(F), v(P)])), pane(1), None),
+                keep(PanePlacement::Focus(0)),
+            ),
+            (
+                "[V(F) | Ei(F)] f0",
+                tab(Some(vs(vec![v(F), ei(F)])), pane(0), None),
+                keep(PanePlacement::Focus(1)),
+            ),
         ],
-        "An editor pane already on F is focused: the active one when it is among them, else the \
-         first depth-first. Focus(0) where Focus(1) is right in [E(F) | E(F)] f1 means the \
-         active pane is ignored; Focus(0) on a V(F) row means a preview counts as showing F.",
+        "An editor pane already on F, in place or plain, is focused ahead of an active preview: \
+         the active one when it is among them, else the first depth-first. Focus(0) where \
+         Focus(1) is right in [E(F) | E(F)] f1 means the active pane is ignored; Focus(0) on a \
+         V(F) row means a preview counts as showing F; Preview(1) on a V(P) row means the active \
+         preview was chosen ahead of the pane on F, and a wrong answer on an Ei(F) row alone \
+         means an in-place pane does not count as showing F.",
     );
 }
 
@@ -162,10 +202,21 @@ fn the_active_editor_pane_takes_the_file() {
                 tab(Some(vs(vec![e(A), e(B)])), Some(PaneRef::Drawer), None),
                 keep(PanePlacement::Open(0)),
             ),
+            (
+                "[Ei(A) | V(P)] f0",
+                tab(Some(vs(vec![ei(A), v(P)])), pane(0), None),
+                keep(PanePlacement::Open(0)),
+            ),
+            (
+                "[V(P) | Ei(A)] f1",
+                tab(Some(vs(vec![v(P), ei(A)])), pane(1), None),
+                keep(PanePlacement::Open(1)),
+            ),
         ],
-        "Rule 1 opens F in the active pane when it is an editor; Open(0) for f1 means rule 1 is \
-         skipped. An out-of-range or drawer focus skips rule 1, so the leftmost editor, pane 0, \
-         takes F.",
+        "An active editor pane, in place or plain, takes F. Open(0) for [E(A) | E(B)] f1 means the \
+         active pane is skipped for the leftmost editor; Convert(0) on an Ei row means an \
+         in-place pane is not taken as an editor. An out-of-range or drawer focus is neither \
+         kind of pane, so the leftmost editor, pane 0, takes F.",
     );
 }
 
@@ -210,8 +261,20 @@ fn the_leftmost_editor_pane_takes_the_file() {
                 tab(Some(vs(vec![t(), e(A)])), pane(0), None),
                 keep(PanePlacement::SplitLeft),
             ),
+            (
+                "[E(A) | V(P)] f drawer",
+                tab(Some(vs(vec![e(A), v(P)])), Some(PaneRef::Drawer), None),
+                keep(PanePlacement::Open(0)),
+            ),
+            (
+                "[E(A) | V(P)] f None",
+                tab(Some(vs(vec![e(A), v(P)])), None, None),
+                keep(PanePlacement::Open(0)),
+            ),
         ],
-        "Rule 2 takes the editor touching the area's left edge, the largest, then the topmost. \
+        "With neither kind of pane active, as with a terminal, the drawer or no pane, the editor \
+         touching the area's left edge takes F, the largest, then the topmost. Preview(1) on an \
+         f drawer or f None row means the drawer or no focus was read as the preview pane. \
          Open(0) where Open(1) is right in the .3/.7 row means the smallest wins; Open(1) in the \
          .5/.5 row means a tie goes to the lower pane; Open(1) in [T | E(A)] means leftmost is \
          read as the smallest x rather than the left edge; a wrong pane in the H[[T | E(A)], \
@@ -224,8 +287,8 @@ fn a_leftmost_preview_becomes_the_editor() {
     check(
         vec![
             (
-                "[V(P) | E(A)] f0",
-                tab(Some(vs(vec![v(P), e(A)])), pane(0), None),
+                "[V(P) | E(A)] f drawer",
+                tab(Some(vs(vec![v(P), e(A)])), Some(PaneRef::Drawer), None),
                 keep(PanePlacement::Convert(0)),
             ),
             (
@@ -233,10 +296,21 @@ fn a_leftmost_preview_becomes_the_editor() {
                 tab(Some(vs(vec![v(P), t()])), pane(1), None),
                 keep(PanePlacement::Convert(0)),
             ),
+            (
+                "[V(P) | T] f drawer",
+                tab(Some(vs(vec![v(P), t()])), Some(PaneRef::Drawer), None),
+                keep(PanePlacement::Convert(0)),
+            ),
+            (
+                "lone V(P) f None",
+                tab(Some(v(P)), None, None),
+                keep(PanePlacement::Convert(0)),
+            ),
         ],
-        "Rule 3 converts the leftmost editor or preview pane when no editor touches the left \
-         edge; SplitLeft means rule 3 is skipped, Open(1) in [V(P) | E(A)] means an editor off \
-         the left edge counts as leftmost.",
+        "With neither kind of pane active and no editor touching the left edge, the leftmost \
+         editor or preview pane becomes the editor. SplitLeft means a preview is not a \
+         candidate; Open(1) in [V(P) | E(A)] means an editor off the left edge counts as \
+         leftmost; Preview(0) means the drawer or no focus was read as the preview pane.",
     );
 }
 
@@ -259,10 +333,98 @@ fn with_no_candidate_the_tab_splits_left() {
                 tab(None, None, None),
                 keep(PanePlacement::SplitLeft),
             ),
+            (
+                "lone T f drawer",
+                tab(Some(t()), Some(PaneRef::Drawer), None),
+                keep(PanePlacement::SplitLeft),
+            ),
+            (
+                "[T | T] f None",
+                tab(Some(vs(vec![t(), t()])), None, None),
+                keep(PanePlacement::SplitLeft),
+            ),
         ],
         "With no editor or preview pane, the whole tab splits with F on the left. Open or Convert \
          of a terminal pane means terminals count as candidates, which would replace the \
          terminal that ran `wolf`.",
+    );
+}
+
+#[test]
+fn the_active_preview_pane_previews_the_file() {
+    check(
+        vec![
+            (
+                "[E(A) | V(P)] f1",
+                tab(Some(vs(vec![e(A), v(P)])), pane(1), None),
+                keep(PanePlacement::Preview(1)),
+            ),
+            (
+                "[V(P) | E(A)] f0",
+                tab(Some(vs(vec![v(P), e(A)])), pane(0), None),
+                keep(PanePlacement::Preview(0)),
+            ),
+            (
+                "[V(F) | E(A)] f0",
+                tab(Some(vs(vec![v(F), e(A)])), pane(0), None),
+                keep(PanePlacement::Preview(0)),
+            ),
+            (
+                "H[V(P) .3, V(B) .7] f0",
+                tab(Some(hs(vec![0.3, 0.7], vec![v(P), v(B)])), pane(0), None),
+                keep(PanePlacement::Preview(0)),
+            ),
+            (
+                "[E(A) | V(P)] zoomed 1 f1",
+                tab(Some(vs(vec![e(A), v(P)])), pane(1), pane(1)),
+                PaneChoice {
+                    unzoom: true,
+                    placement: PanePlacement::Preview(1),
+                },
+            ),
+        ],
+        "With no editor pane on F, an active preview pane previews F, whatever lies left of it. \
+         Open(0) on [E(A) | V(P)] f1 means the leftmost editor was preferred to the active \
+         preview; Convert(0) on a row whose preview is pane 0 means the active preview was made \
+         an editor; Preview(1) on the H row means the largest preview was taken rather than the \
+         active one; unzoom false on the zoomed row means the zoom is left on.",
+    );
+}
+
+#[test]
+fn a_waiting_open_is_never_previewed() {
+    check_waiting(
+        vec![
+            (
+                "[E(A) | V(P)] f1",
+                tab(Some(vs(vec![e(A), v(P)])), pane(1), None),
+                keep(PanePlacement::Open(0)),
+            ),
+            (
+                "[V(P) | E(A)] f0",
+                tab(Some(vs(vec![v(P), e(A)])), pane(0), None),
+                keep(PanePlacement::Convert(0)),
+            ),
+            (
+                "lone V(P) f0",
+                tab(Some(v(P)), pane(0), None),
+                keep(PanePlacement::Convert(0)),
+            ),
+            (
+                "[T | V(P)] f1",
+                tab(Some(vs(vec![t(), v(P)])), pane(1), None),
+                keep(PanePlacement::SplitLeft),
+            ),
+            (
+                "[V(F) | E(F)] f0",
+                tab(Some(vs(vec![v(F), e(F)])), pane(0), None),
+                keep(PanePlacement::Focus(1)),
+            ),
+        ],
+        "A wolf --wait's open with a preview pane active is placed as with neither kind active: \
+         the leftmost editor, else the leftmost editor or preview made an editor, else the \
+         whole-tab split. Preview on any row means the wait was previewed, leaving no window on \
+         its buffer to close; Focus(1) on [V(F) | E(F)] means an editor already on F still wins.",
     );
 }
 

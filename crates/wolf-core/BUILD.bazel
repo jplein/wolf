@@ -528,6 +528,12 @@ wolf_nvim_test(
     size = "medium",
 )
 
+wolf_nvim_test(
+    name = "file_open_placement",
+    # Medium: every case holds the file's lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
     name = "edit_in_place_toggle",

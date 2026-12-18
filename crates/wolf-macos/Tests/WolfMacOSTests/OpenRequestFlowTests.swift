@@ -327,7 +327,8 @@ final class OpenRequestFlowTests: XCTestCase {
     XCTAssertEqual(shows(wB, fixture), f, "B must keep f.md")
   }
 
-  /// E5: rule 1, with `vertical[A, B]` and B active, `F` opens in B and A is unchanged.
+  /// E5: an editor pane active, with `vertical[A, B]` and B active, `F` opens in B and A is
+  /// unchanged.
   func testTheActiveEditorPaneTakesTheFile() {
     guard let channel = OpenChannel() else { return }
     defer { channel.finish() }
@@ -346,16 +347,16 @@ final class OpenRequestFlowTests: XCTestCase {
     let landed = fixture.wake { self.shows(wB, fixture) == f }
     XCTAssertTrue(
       landed,
-      "§5.2 rule 1: the active editor pane B (\(wB)) must show f.md; it shows"
+      "§5.2, an editor pane active: the active editor pane B (\(wB)) must show f.md; it shows"
         + " \(shows(wB, fixture)), and A (\(wA)) shows \(shows(wA, fixture)). f.md in A means"
-        + " .open acted on the first leaf rather than the chosen one")
+        + " PanePlacement::Open acted on the first leaf rather than the chosen one")
     settle(fixture)
     XCTAssertEqual(shows(wA, fixture), x, "A must keep x.md")
     XCTAssertEqual(container.paneCount, 2, "opening in a pane must add none")
   }
 
-  /// E6: rule 2, with `vertical[editor E, terminal T]` and T active, `F` opens in E and T keeps
-  /// its session.
+  /// E6: neither kind active, the leftmost editor pane, with `vertical[editor E, terminal T]` and
+  /// T active, `F` opens in E and T keeps its session.
   func testATerminalPaneIsNeverReplaced() {
     guard let channel = OpenChannel() else { return }
     defer { channel.finish() }
@@ -375,9 +376,9 @@ final class OpenRequestFlowTests: XCTestCase {
     let landed = fixture.wake { self.shows(wE, fixture) == f }
     XCTAssertTrue(
       landed,
-      "§5.2 rule 2: with the terminal pane active, the editor pane E (\(wE)) must show f.md; it"
-        + " shows \(shows(wE, fixture)). x.md means .open skipped focus_win and opened in the"
-        + " terminal's window")
+      "§5.2, neither kind active: with the terminal pane active, the editor pane E (\(wE)) must"
+        + " show f.md; it shows \(shows(wE, fixture)). x.md means PanePlacement::Open skipped"
+        + " focus_win and opened in the terminal's window")
     settle(fixture)
     XCTAssertEqual(
       fixture.window(showing: sT), wT,
@@ -388,8 +389,8 @@ final class OpenRequestFlowTests: XCTestCase {
     XCTAssertEqual(container.paneCount, 2, "opening in a pane must add none")
   }
 
-  /// E7: rule 3, with `vertical[preview, terminal]` and the terminal active, the leftmost
-  /// preview's window shows `F` and is no longer a preview.
+  /// E7: neither kind active, the leftmost preview, with `vertical[preview, terminal]` and the
+  /// terminal active, the leftmost preview's window shows `F` and is no longer a preview.
   ///
   /// `PreviewViewFixture` previews in the right pane its split adds, so the test turns that pane
   /// into the terminal and previews again in the left, source pane.
@@ -432,7 +433,7 @@ final class OpenRequestFlowTests: XCTestCase {
     XCTAssertLessThan(
       previewFrame.minX, terminalFrame.minX,
       "premise: the preview \(source) must be left of the terminal \(previewWin); otherwise it"
-        + " is not leftmost and rule 3 does not apply")
+        + " is not leftmost and does not become the editor")
     guard previewFrame.minX < terminalFrame.minX else { return }
 
     guard deliver(f, to: tab, via: channel) else { return }
@@ -442,9 +443,10 @@ final class OpenRequestFlowTests: XCTestCase {
     }
     XCTAssertTrue(
       converted,
-      "§5.2 rule 3: the preview's window \(source) must become an editor on f.md: it shows"
-        + " \(shows(source, fixture)), preview windows \(previewWins). Still a preview means"
-        + " .convert did nothing; f.md in \(previewWin) means .convert skipped focus_win")
+      "§5.2, neither kind active: the preview's window \(source) must become an editor on f.md:"
+        + " it shows \(shows(source, fixture)), preview windows \(previewWins). Still a preview"
+        + " means PanePlacement::Convert did nothing; f.md in \(previewWin) means"
+        + " PanePlacement::Convert skipped focus_win")
     settle(fixture)
     XCTAssertEqual(
       fixture.window(showing: sT), previewWin,
@@ -452,11 +454,13 @@ final class OpenRequestFlowTests: XCTestCase {
         + " replaced the terminal that ran wolf")
     XCTAssertEqual(
       container.paneCount, 2,
-      "rule 3 converts the preview in place, so no pane is added; 3 means rule 4 split the tab")
+      "the leftmost preview converts in place, so no pane is added; 3 means the whole tab was"
+        + " split")
   }
 
-  /// E8: rule 4, with only `horizontal[T1, T2]` terminal panes, a new editor pane on `F` is the
-  /// root's first child, at the area's left edge and full height, with both terminals right.
+  /// E8: the whole-tab split, with only `horizontal[T1, T2]` terminal panes, a new editor pane on
+  /// `F` is the root's first child, at the area's left edge and full height, with both terminals
+  /// right.
   func testOnlyTerminalsSplitTheWholeTabLeft() {
     guard let channel = OpenChannel() else { return }
     defer { channel.finish() }
@@ -499,7 +503,7 @@ final class OpenRequestFlowTests: XCTestCase {
     }
     XCTAssertTrue(
       opened,
-      "§5.2 rule 4: with only terminal panes, f.md must open in a new third pane:"
+      "§5.2, the whole-tab split: with only terminal panes, f.md must open in a new third pane:"
         + " \(container.paneCount) pane(s), window on f.md \(newWin)")
     guard opened else { return }
     settle(fixture)

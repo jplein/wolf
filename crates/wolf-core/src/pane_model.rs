@@ -3,10 +3,10 @@
 //! and its share, the restore of a saved tab, the rebinding after a Neovim restart, and the
 //! other-pane and file-open targets.
 //!
-//! `specs/pane-model.md` is the contract. The model is pure: no
-//! IO, no RPC and no lock. [`WolfCore::sync_panes`](crate::WolfCore::sync_panes) hands it one
-//! owned [`View`] of core per step and carries out the [`PaneEffect`]s it returns, feeding the
-//! answers of the blocking ones back in; the model's state is published as a [`PaneLayout`]. The
+//! `specs/pane-model.md` is the contract. The model is pure: no IO, no RPC and no lock.
+//! [`WolfCore::sync_panes`](crate::WolfCore::sync_panes) hands it one owned [`View`] of core per
+//! step and carries out the [`PaneEffect`]s it returns, feeding the answers of the rebuild and
+//! the whole-tab split back in; the model's state is published as a [`PaneLayout`]. The
 //! edit-in-place setting reaches it as a closure its caller hands [`PaneModel::settle_modes`],
 //! which calls it only when a pane takes the setting.
 
@@ -455,6 +455,16 @@ pub(crate) enum PaneEffect {
     SplitLeft {
         /// The file.
         path: PathBuf,
+    },
+    /// `WolfCore::preview_file` of `path` in the preview window `win`, then `fallback`, the
+    /// plain open, when it answers `0`.
+    Preview {
+        /// The preview pane's window.
+        win: i64,
+        /// The file.
+        path: PathBuf,
+        /// The open queued when the file is not previewed.
+        fallback: InputEvent,
     },
 }
 
@@ -942,7 +952,7 @@ impl PaneModel {
 
     fn place(&mut self, open: FileOpen, view: &View, fx: &mut Vec<PaneEffect>) {
         self.cancel_awaiting_drawer();
-        let choice = choose_pane(&self.tab_content(view), &open.path);
+        let choice = choose_pane(&self.tab_content(view), &open.path, open.wait.is_some());
         let awaiting_zoom = matches!(self.restore, Restore::AwaitingZoom(_));
         if choice.unzoom || awaiting_zoom {
             self.apply_zoom(ZoomEvent::OpenFile);
@@ -970,6 +980,18 @@ impl PaneModel {
                 if let Some(&pane) = leaves.get(i) {
                     let then = Some(open_event(&open.path, open.at));
                     self.focus_pane(pane, then, view, fx);
+                }
+            }
+            PanePlacement::Preview(i) => {
+                if let Some(&pane) = leaves.get(i) {
+                    self.focus_pane(pane, None, view, fx);
+                    if let Some(win) = self.win_of(pane) {
+                        fx.push(PaneEffect::Preview {
+                            win,
+                            path: open.path.clone(),
+                            fallback: open_event(&open.path, open.at),
+                        });
+                    }
                 }
             }
             PanePlacement::SplitLeft => {

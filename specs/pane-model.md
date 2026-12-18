@@ -25,7 +25,7 @@ Both front-ends read the layout, and neither keeps a pane tree of its own.
 - **Toggle Zoom** and **Toggle Drawer** are [Zoom Pane](#zoom) and [Toggle Terminal](#the-drawer).
 - **Set Area** records the pane area's size in cells, which a resize keeps the smallest pane in.
 
-`place_file` opens a file in the pane [§5.2](cli-and-file-open.md#52-choosing-the-pane) chooses, `other_pane_window` answers the window an other-pane command binds into, `restore_panes` restores a saved tab, and `toggle_edit_in_place` is [Toggle Edit in Place](#toggle-edit-in-place). Every operation `pane_op` takes but Set Area, and every placed file, cancels what a restore still waits for on its reopened drawer, as [Restoring a saved tab](#restoring-a-saved-tab) says.
+`place_file` opens or previews a file in the pane [§5.2](cli-and-file-open.md#52-choosing-the-pane) chooses, `other_pane_window` answers the window an other-pane command binds into, `restore_panes` restores a saved tab, and `toggle_edit_in_place` is [Toggle Edit in Place](#toggle-edit-in-place). Every operation `pane_op` takes but Set Area, and every placed file, cancels what a restore still waits for on its reopened drawer, as [Restoring a saved tab](#restoring-a-saved-tab) says.
 
 ## Panes and their windows
 
@@ -76,7 +76,7 @@ An edit pane is a tree pane whose window is neither a preview window nor a termi
 A pane takes its mode when the model first finds it an edit pane. A pane made by a split of an edit pane, through the split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` or `:new`, takes that pane's mode, whatever the setting, unless its window first shows a preview or a terminal. A restored tab's edit leaf takes the mode it was saved in, whatever the setting, as [Restoring a saved tab](#restoring-a-saved-tab) says. Every other pane takes the edit-in-place setting, read from `wolf.sqlite` at that moment ([application-state.md §1](application-state.md#1-storage)):
 
 - a new pane, such as a tab's first pane, the empty pane a restore puts where a saved preview's source is missing, the whole-tab split a placed file makes, or a pane that binds after a Neovim restart;
-- a preview pane that becomes an edit pane, by Edit or by any other route, such as the plain open a front-end falls back to when `preview_file` answers `0`;
+- a preview pane that becomes an edit pane, by Edit or by any other route, such as the plain open a front-end or a placed file falls back to when `preview_file` answers `0`;
 - a terminal pane whose window comes to show a buffer that is no terminal.
 
 Edit in Another Pane runs from a preview pane. When it binds into another pane, that pane keeps its mode if it is an edit pane, and takes the setting if it is a preview pane. When it splits, the new pane keeps the preview and the pane it ran from edits, taking the setting as a preview pane that becomes an edit pane, so no pane takes a mode from that split.
@@ -128,9 +128,11 @@ Once a pane binds again and no saved tab waits, each noted session still running
 
 ## Opening a file and the other pane
 
-A placed file waits, in order with the others, until a pane is bound, no saved tab waits to be rebuilt, Neovim is `Alive`, and every tree pane's window has been reported. Placing reads the tree as §5.2 does: a terminal pane is a terminal, a preview window a preview of its source, and any other window an editor pane of its file. A zoom is undone first.
+A placed file waits, in order with the others, until a pane is bound, no saved tab waits to be rebuilt, Neovim is `Alive`, and every tree pane's window has been reported. Placing reads the tree as §5.2 does: a terminal pane is a terminal, a preview window a preview of its source, and any other window an editor pane of its file, in either mode. A zoom is undone first.
 
-A pane already showing the file gets the focus, and the file opens at its line only when one is given. An editor or preview pane chosen to open it gets the focus and the file. Each focus is a focus request, as under [Focus](#focus).
+A pane already showing the file gets the focus, and the file opens at its line only when one is given. An editor or preview pane chosen to open it gets the focus and the file, at its line when one is given. Each focus is a focus request, as under [Focus](#focus).
+
+An active preview pane chosen to preview the file gets the focus, and core previews the file there through `preview_file`, or opens it there as in an editor pane when that answers `0`. A preview drops the line, since it follows a cursor only while an editor pane shows its source ([Cursor position](architecture.md#output-preview-core--front-end)).
 
 The whole-tab split adds a pane left of the whole tree, bound to the window Neovim makes, active. A `wolf --wait` goes to the tab once its file is placed, however it was placed.
 

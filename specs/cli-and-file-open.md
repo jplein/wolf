@@ -97,18 +97,20 @@ A pane on `F` in a tab other than the chosen one plays no part.
 
 ### 5.2 Choosing the pane
 
-In the chosen tab, a zoomed pane is unzoomed first. If an editor pane already shows `F`, Wolf focuses it: the active pane when it is one of them, else the first in depth-first order. A preview of `F` does not count. Otherwise `F` opens in the first of:
+In the chosen tab, a zoomed pane is unzoomed first. If an editor pane already shows `F`, Wolf focuses it: the active pane when it is one of them, else the first in depth-first order. An editor pane counts whether it edits in place or shows the plain grid, and a preview of `F` does not count. Otherwise the tab's active pane decides:
 
-1. the tab's active pane, if it is an editor pane;
-2. the leftmost editor pane;
-3. the leftmost editor or preview pane, which becomes an editor pane showing `F`;
-4. a new editor pane made by splitting the whole tab vertically, with the new pane on the left and everything the tab held on the right.
+- **An editor pane.** `F` opens there, and the pane keeps its mode.
+- **A preview pane.** `F` is previewed there, as a file a picker chooses is ([architecture.md](architecture.md#output-preview-core--front-end)). A file the pane cannot preview opens there as a plain open does, which makes it an editor pane. A `--wait` open is never previewed (§6), and is placed as when neither is active.
+- **Neither**, as when a terminal pane or the drawer is active, or the tab has no pane. `F` opens in the first of:
+  1. the leftmost editor pane;
+  2. the leftmost editor or preview pane, which becomes an editor pane showing `F`;
+  3. a new editor pane made by splitting the whole tab vertically, with the new pane on the left and everything the tab held on the right.
 
-A leftmost pane is one whose left edge is the pane area's left edge; among several, the largest wins, and the topmost among equals. The terminal drawer is never a candidate, and neither is a terminal pane, so the terminal that ran `wolf` is never replaced.
+A pane that becomes an editor pane here takes its mode as [Edit in place](pane-model.md#edit-in-place) says. A leftmost pane is one whose left edge is the pane area's left edge; among several, the largest wins, and the topmost among equals. The terminal drawer is never a candidate, and neither is a terminal pane, so the terminal that ran `wolf` is never replaced.
 
 ## 6. Waiting
 
-`wolf --wait FILE` returns when the buffer it opened is closed, so that `EDITOR="wolf --wait"` lets a program such as git hand a file to Wolf and resume when the user is done. If `F` was already shown in a pane, the wait is on that buffer.
+`wolf --wait FILE` returns when the buffer it opened is closed, so that `EDITOR="wolf --wait"` lets a program such as git hand a file to Wolf and resume when the user is done. If `F` was already shown in a pane, the wait is on that buffer. A `--wait` open is never previewed, since a previewed file has no window on its buffer to close: with a preview pane active, §5.2 places it as when neither kind of pane is active.
 
 The buffer counts as closed when its last window closes, as with `:q`, `:wq`, `ZZ` or `:close`, or when it is deleted or wiped, as with `:bd` or `:bw`. Showing another buffer in its window, as with `:e` or `:b`, only hides it, and the wait goes on; Wolf then shows a toast saying that `wolf --wait` is still waiting for that file.
 

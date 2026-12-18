@@ -4,10 +4,12 @@
 //! Each test acts as the front-end. It binds a listener, starts a core in its case's `work`
 //! directory, runs `wolf --wait <file>` (or `git commit` with `wolf --wait` as its editor), drains
 //! the wait with `drain_taken`, sends `InputEvent::Open` for the request's `OpenTarget::File` path
-//! and hands the wait to `WolfCore::wait_on`. Keys are typed with `ex_command` and `type_str`.
-//! A test that closes the tab's last pane, or asks for Close Tab with `request_close_tab()` and is
-//! answered `Closing`, shuts the core down as soon as `Command::CloseTab` drains, as a front-end
-//! closing the tab would.
+//! and hands the wait to `WolfCore::wait_on`; W23 instead hands the path and the wait to
+//! `WolfCore::place_file`, as a front-end placing a file by its pane does. Keys are typed with
+//! `ex_command` and `type_str`. Every test runs in process alone, since it acts as the front-end
+//! over a `WolfCore`. A test that closes the tab's last pane, or asks for Close Tab with
+//! `request_close_tab()` and is answered `Closing`, shuts the core down as soon as
+//! `Command::CloseTab` drains, as a front-end closing the tab would.
 //!
 //! An exit is polled for up to [`EXIT_WAIT`]; "still waiting" is a command still running after
 //! [`SETTLE`]. A command a test never sees exit is killed when its [`Proc`] drops.
@@ -45,12 +47,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
-    ex_command, key, link_wolf_copy, probe_values, require_nvim_bin, settle_for, start_core_at,
-    type_str, wolf_bin, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
+    ex_command, key, link_wolf_copy, pane_window, poll_layout, poll_until, probe_values,
+    require_nvim_bin, settle_for, split_by_op, start_core_at, type_str, wait_first_pane,
+    window_file, wolf_bin, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::{
     CloseTabAnswer, Command as CoreCommand, InputEvent, Key, Liveness, OpenListener, OpenTarget,
-    OpenWait, WakeFn, WolfCore,
+    OpenWait, SplitOrientation, WakeFn, WolfCore,
 };
 
 /// The state dir every `wolf` is given, relative to its case's `work` or `repo` directory.
@@ -1268,4 +1271,94 @@ fn close_pane_on_the_last_pane_exits_0() {
         "1 means the shutdown ended the wait first: Close Pane took Close Tab's route, which \
          ends no wait, rather than the :q path, which ends each with 0 before close_tab.",
     );
+}
+
+/// W23: a wait placed while a preview pane is active is edited, not previewed: A, left of the
+/// preview pane B, opens the file, and `:q` there ends the wait with `0`. A timeout with B
+/// previewing `waited.md` means the wait was previewed, leaving no window on its buffer to close.
+#[test]
+fn a_wait_with_a_preview_pane_active_is_edited_not_previewed() {
+    let case = new_case();
+    case.write("a.md", "# a\n");
+    case.write("doc.md", "# doc\n\nA paragraph.\n");
+    let file = case.write("waited.md", "# waited\n");
+    let (core, waiter) = case.start_core();
+    let layout = wait_first_pane(&core, &waiter);
+    let a = layout
+        .active
+        .expect("wait_first_pane returned only with an active pane");
+    let a_win = pane_window(&layout, a);
+    ex_command(&core, "e a.md");
+    poll_until(
+        &waiter,
+        "premise: A's window to show a.md",
+        || window_file(&core, a_win),
+        |f| f.as_deref() == Some("a.md"),
+    );
+    let (b, layout) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
+    let b_win = pane_window(&layout, b);
+    ex_command(&core, "e doc.md");
+    poll_until(
+        &waiter,
+        "premise: B's window to show doc.md",
+        || window_file(&core, b_win),
+        |f| f.as_deref() == Some("doc.md"),
+    );
+    let preview = core.open_preview();
+    assert!(
+        preview > 0,
+        "premise: open_preview on doc.md in B previews it, but it answered {preview}"
+    );
+    poll_layout(
+        &core,
+        &waiter,
+        "premise: B to preview doc.md, active, right of A",
+        |l| preview_source(&core, b_win).as_deref() == Some("doc.md") && l.active == Some(b),
+    );
+
+    let mut wolf = case.spawn_wait("waited.md");
+    let (path, wait) = case.take_wait(&mut wolf);
+    assert_eq!(
+        path, file,
+        "premise: the request must name waited.md as sent"
+    );
+    core.place_file(path, None, Some(wait));
+    poll_until(
+        &waiter,
+        "A's window to show waited.md as Neovim's current window, and B to preview doc.md",
+        || {
+            core.sync_panes();
+            (
+                window_file(&core, a_win),
+                preview_source(&core, b_win),
+                core.read_snapshot().active_win,
+            )
+        },
+        |seen| {
+            *seen
+                == (
+                    Some("waited.md".to_owned()),
+                    Some("doc.md".to_owned()),
+                    Some(a_win),
+                )
+        },
+    );
+
+    ex_command(&core, "q");
+    wolf.assert_exits(
+        0,
+        ":q closed A, the waited buffer's last window",
+        "1 means the close ended the wait as abnormal; still running means the wait is on \
+         another buffer than the one A shows.",
+    );
+    core.shutdown().expect("shutdown failed");
+}
+
+/// The file name of the source window `win` previews; `None` when it shows no preview.
+fn preview_source(core: &WolfCore, win: i64) -> Option<String> {
+    core.read_snapshot()
+        .previews
+        .get(&win)
+        .and_then(|info| info.source_path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
 }

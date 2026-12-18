@@ -1103,7 +1103,7 @@ impl WolfCore {
 
     /// Splits the whole tab vertically, `path` in a new editor window on the left and
     /// everything the tab held on the right, and returns the new window's handle, which is
-    /// current; `0` on error. This is rule 4 of
+    /// current; `0` on error. This is the whole-tab split of
     /// `specs/cli-and-file-open.md#52-choosing-the-pane`. A missing `path` opens as a new
     /// buffer for it.
     ///

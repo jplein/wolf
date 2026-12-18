@@ -6,7 +6,7 @@
 //! Split Horizontal is Vim's `:split` (panes stacked) and Split Vertical is `:vsplit` (side by
 //! side), so every case pins the orientation as well as the new window's kind.
 //!
-//! `WolfCore::open_split_left`, the whole-tab split of rule 4 in
+//! `WolfCore::open_split_left`, the whole-tab split of
 //! `specs/cli-and-file-open.md#52-choosing-the-pane`, is read back from Neovim itself through a
 //! file probe: its answer must be the new, current window, showing the path, as the first child
 //! of `winlayout()`'s root, and a missing path must split onto a buffer named for it without
