@@ -113,6 +113,7 @@ fn edit(path: &str) -> Node {
         path: path.to_owned(),
         cursor: None,
         top_line: None,
+        in_place: false,
     })
 }
 
@@ -122,6 +123,7 @@ fn edit_at(path: &str, line: u32, col: u32, top_line: u32) -> Node {
         path: path.to_owned(),
         cursor: Some(Cursor { line, col }),
         top_line: Some(top_line),
+        in_place: false,
     })
 }
 
@@ -367,6 +369,7 @@ fn a_missing_edit_file_restores_as_an_empty_pane() {
         path: String::new(),
         cursor: Some(Cursor { line: 4, col: 0 }),
         top_line: Some(2),
+        in_place: false,
     });
     let saved = content(Some(layout(
         PaneOrientation::Horizontal,

@@ -55,6 +55,7 @@ fn edit(path: &str) -> Node {
         path: path.to_owned(),
         cursor: None,
         top_line: None,
+        in_place: false,
     })
 }
 

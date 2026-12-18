@@ -87,8 +87,11 @@ impl WolfCore {
     /// [`sync_panes`](Self::sync_panes) with exactly one pane bound, replacing an earlier request.
     /// The layout's `restore` phase says where it stands.
     ///
-    /// The restored leaves start with the views `content` saved, once the rebuild is done. It
-    /// fires the wake, so the sync that rebuilds comes even when Neovim has nothing to flush.
+    /// The restored leaves start with the views `content` saved, once the rebuild is done, and
+    /// each edit leaf with the mode it was saved in, never the setting. Hand it the tab as saved:
+    /// the rewrite turns a preview whose source is missing into an edit pane, which takes the
+    /// setting. It fires the wake, so the sync that rebuilds comes even when Neovim has nothing
+    /// to flush.
     pub fn restore_panes(&self, content: &TabContent) {
         let started = content
             .terminals
@@ -144,7 +147,8 @@ impl WolfCore {
     /// Toggle Edit in Place: flips the active pane's mode when it is an edit pane and sets the
     /// edit-in-place setting to the mode after the flip, or, with no edit pane active, flips the
     /// setting and queues its [`EditInPlaceToggle::toast`] as an [`InputEvent::Echo`], the one
-    /// part of it that reaches Neovim. Publishes the layout and answers what it did.
+    /// part of it that reaches Neovim. Publishes the layout, saves the tab, which holds each edit
+    /// pane's mode, and answers what it did.
     ///
     /// Each pane's mode is settled over a fresh view first, so a pane Neovim has just made an
     /// edit pane counts as one. `specs/pane-model.md#toggle-edit-in-place` is the contract.
@@ -162,6 +166,7 @@ impl WolfCore {
             None => self.settings.toggle_edit_in_place(),
         };
         self.publish_panes();
+        self.save_tab();
         let toggle = EditInPlaceToggle {
             pane_changed: flipped.is_some(),
             setting,

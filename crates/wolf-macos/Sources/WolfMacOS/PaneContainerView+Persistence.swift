@@ -12,10 +12,11 @@ extension PaneContainerView {
   /// appears here.
   var paneLayout: PaneLayout? { published.root }
 
-  /// Asks core's pane model to restore `tab`, the restored bridge tab the launch read returned
-  /// (`WindowStateCodec.Rebuild`), once this view's first pane binds. `saved` is the same tree
-  /// carrying each leaf's saved view, whose preview scrolls `seedRestoredViews()` seeds once the
-  /// restore leaves waiting. Core seeds the views its saved tab writes.
+  /// Asks core's pane model to restore `tab`, the bridge tab as saved that the launch read
+  /// returned (`WindowStateCodec.Rebuild`), once this view's first pane binds. `saved` is that
+  /// tree as core's restore rewrites it, carrying each leaf's saved view, whose preview scrolls
+  /// `seedRestoredViews()` seeds once the restore leaves waiting. Core seeds the views its saved
+  /// tab writes.
   func requestLayoutRebuild(_ saved: SavedPaneNode, tab: FfiAppTab) {
     pendingRestoreViews = saved
     handle.restore_panes(tab)

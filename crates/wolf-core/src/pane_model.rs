@@ -468,7 +468,8 @@ struct Bound {
     stamp: u64,
     /// The edit pane's mode; `None` while the pane is no edit pane.
     mode: Option<EditMode>,
-    /// The mode a split takes from the pane it split, until a report first names its window.
+    /// The mode a split takes from the pane it split, or a restored edit leaf its saved one,
+    /// until a report first names its window.
     inherit: Option<EditMode>,
 }
 
@@ -676,9 +677,13 @@ impl PaneModel {
         fx
     }
 
-    /// Records a saved tab to restore on a later sync, replacing an earlier request.
+    /// Records saved tab `content`, as saved, to restore on a later sync, replacing an earlier
+    /// request.
     pub(crate) fn request_restore(&mut self, content: &TabContent) {
-        self.restore = Restore::Waiting(app_state::restored_tab(content));
+        self.restore = Restore::Waiting {
+            content: app_state::restored_tab(content),
+            modes: restore::saved_modes(content),
+        };
     }
 
     /// Queues `open` and places what may be placed now.
@@ -704,8 +709,9 @@ impl PaneModel {
     }
 
     /// Gives each tree pane the mode what its window shows calls for, by `view`: a pane first
-    /// found an edit pane takes the mode a split gave it, else the setting, which `edit_in_place`
-    /// reads at most once per call; a pane found a preview or a terminal drops its mode.
+    /// found an edit pane takes the mode a split or a restore gave it, else the setting, which
+    /// `edit_in_place` reads at most once per call; a pane found a preview or a terminal drops
+    /// its mode.
     pub(crate) fn settle_modes(&mut self, view: &View, edit_in_place: &mut dyn FnMut() -> bool) {
         let mut setting = None;
         for id in self.leaves() {
@@ -1032,6 +1038,7 @@ impl PaneModel {
             path,
             cursor: None,
             top_line: None,
+            in_place: false,
         };
         let Some(win) = self.win_of(pane) else {
             return edit(String::new());

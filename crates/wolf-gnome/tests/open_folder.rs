@@ -163,6 +163,7 @@ fn two_panes() -> Node {
             path: format!("{D}/{name}"),
             cursor: None,
             top_line: None,
+            in_place: false,
         })
     };
     Node::Layout(Layout {

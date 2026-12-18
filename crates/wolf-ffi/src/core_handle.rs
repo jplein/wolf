@@ -498,8 +498,9 @@ impl WolfCoreHandle {
         }
     }
 
-    /// Restores saved tab `tab` into core's pane model through [`WolfCore::restore_panes`],
-    /// which applies `app_state::restored_tab` itself. A no-op once the core is shut down.
+    /// Restores saved tab `tab`, as saved, never [`FfiAppTab::restored`]'s, into core's pane model
+    /// through [`WolfCore::restore_panes`], which applies `app_state::restored_tab` itself and
+    /// reads each edit pane's saved mode before it. A no-op once the core is shut down.
     pub fn restore_panes(&self, tab: &FfiAppTab) {
         guarded(Some(self), (), || {
             if let Some(core) = self.core.borrow().as_ref() {

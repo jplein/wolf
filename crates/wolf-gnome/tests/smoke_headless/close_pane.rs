@@ -142,6 +142,7 @@ fn close_pane_closes_the_tab_on_its_last_pane_under_cage() {
                     .into_owned(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             })),
             ..TabContent::default()
         },

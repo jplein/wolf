@@ -337,6 +337,7 @@ fn saved_session(state: &Path, dir: &Path) -> SessionId {
                 path: file.to_string_lossy().into_owned(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             })),
             ..TabContent::default()
         },

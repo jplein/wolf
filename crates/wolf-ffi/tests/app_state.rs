@@ -21,9 +21,10 @@
 use wolf_ffi::{
     wolf_ffi_app_state_add_tab, wolf_ffi_app_state_add_window, wolf_ffi_app_state_begin,
     wolf_ffi_app_state_commit, wolf_ffi_app_state_commit_root, wolf_ffi_app_state_flush,
-    wolf_ffi_app_state_pane_cursor, wolf_ffi_app_state_pane_scroll,
-    wolf_ffi_app_state_project_state, wolf_ffi_app_state_push_layout, wolf_ffi_app_state_push_pane,
-    wolf_ffi_app_state_push_recency, wolf_ffi_app_state_tab_drawer, wolf_ffi_app_state_tab_sidebar,
+    wolf_ffi_app_state_pane_cursor, wolf_ffi_app_state_pane_in_place,
+    wolf_ffi_app_state_pane_scroll, wolf_ffi_app_state_project_state,
+    wolf_ffi_app_state_push_layout, wolf_ffi_app_state_push_pane, wolf_ffi_app_state_push_recency,
+    wolf_ffi_app_state_tab_drawer, wolf_ffi_app_state_tab_sidebar,
     wolf_ffi_app_state_window_minimized, wolf_ffi_app_state_window_state,
 };
 
@@ -92,6 +93,7 @@ fn the_app_state_builder_round_trips_through_the_shared_store() {
     wolf_ffi_app_state_tab_drawer(true, 0.375);
     wolf_ffi_app_state_push_pane(EDIT, D1_FILE.to_owned(), 0.625);
     wolf_ffi_app_state_pane_cursor(12, 4, 7);
+    wolf_ffi_app_state_pane_in_place();
     wolf_ffi_app_state_push_pane(PREVIEW, D1_FILE.to_owned(), 0.375);
     wolf_ffi_app_state_pane_scroll(0.25);
     wolf_ffi_app_state_push_layout(VERTICAL, 2, 1.0);
@@ -232,6 +234,11 @@ fn the_app_state_builder_round_trips_through_the_shared_store() {
     assert!(editor.has_top_line(), "the edit pane's top line was set");
     assert_eq!(editor.top_line(), 7, "the edit pane's top line");
     assert!(!editor.has_scroll(), "an edit pane has no scroll");
+    assert!(
+        editor.in_place(),
+        "tab 0's edit pane was marked with wolf_ffi_app_state_pane_in_place, so in_place() must \
+         read true; false means the builder call or the reader drops the mode"
+    );
     let viewer = root.child(1);
     assert_eq!(
         viewer.kind(),
@@ -289,6 +296,11 @@ fn the_app_state_builder_round_trips_through_the_shared_store() {
     assert!(
         !lone.has_cursor() && !lone.has_top_line(),
         "tab 2's edit pane never set a cursor or top line"
+    );
+    assert!(
+        !lone.in_place(),
+        "tab 2's edit pane was never marked in place, so in_place() must read false; true means \
+         the reader answers true for any edit pane"
     );
 
     // --- Window 1 ---

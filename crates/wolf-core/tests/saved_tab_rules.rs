@@ -55,6 +55,7 @@ fn empty_edit() -> Node {
         path: String::new(),
         cursor: None,
         top_line: None,
+        in_place: false,
     })
 }
 
@@ -119,6 +120,7 @@ fn restored_views_need_a_tree_of_the_saved_size() {
                 path: "/work/tab/a.md".to_owned(),
                 cursor: Some(cursor),
                 top_line: Some(30),
+                in_place: false,
             }),
             Node::Pane(Pane::Preview {
                 path: "/work/tab/a.md".to_owned(),

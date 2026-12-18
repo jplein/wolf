@@ -115,6 +115,7 @@ fn split_content() -> TabContent {
                     path: ODD_PATH.to_owned(),
                     cursor: Some(PaneCursor { line: 7, col: 3 }),
                     top_line: Some(2),
+                    in_place: false,
                 }),
                 Node::Pane(Pane::Preview {
                     path: ODD_PATH.to_owned(),

@@ -73,15 +73,15 @@ A Neovim restart unzooms, because it rebuilds no saved leaf, as [After a Neovim 
 
 An edit pane is a tree pane whose window is neither a preview window nor a terminal, whatever file or buffer it shows. Each edit pane has a mode: it edits in place, or it shows the plain character grid. The mode is pane-model state, which the pane's binding carries as `edit_mode`, and nothing of it reaches Neovim. A preview pane, a terminal pane and the drawer have no mode, and neither does a pane whose window no report has named yet.
 
-A pane takes its mode when the model first finds it an edit pane. A pane made by a split of an edit pane, through the split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` or `:new`, takes that pane's mode, whatever the setting, unless its window first shows a preview or a terminal. Every other pane takes the edit-in-place setting, read from `wolf.sqlite` at that moment ([application-state.md §1](application-state.md#1-storage)):
+A pane takes its mode when the model first finds it an edit pane. A pane made by a split of an edit pane, through the split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` or `:new`, takes that pane's mode, whatever the setting, unless its window first shows a preview or a terminal. A restored tab's edit leaf takes the mode it was saved in, whatever the setting, as [Restoring a saved tab](#restoring-a-saved-tab) says. Every other pane takes the edit-in-place setting, read from `wolf.sqlite` at that moment ([application-state.md §1](application-state.md#1-storage)):
 
-- a new pane, such as a tab's first pane, a restored tab's leaf, the whole-tab split a placed file makes, or a pane that binds after a Neovim restart;
+- a new pane, such as a tab's first pane, the empty pane a restore puts where a saved preview's source is missing, the whole-tab split a placed file makes, or a pane that binds after a Neovim restart;
 - a preview pane that becomes an edit pane, by Edit or by any other route, such as the plain open a front-end falls back to when `preview_file` answers `0`;
 - a terminal pane whose window comes to show a buffer that is no terminal.
 
 Edit in Another Pane runs from a preview pane. When it binds into another pane, that pane keeps its mode if it is an edit pane, and takes the setting if it is a preview pane. When it splits, the new pane keeps the preview and the pane it ran from edits, taking the setting as a preview pane that becomes an edit pane, so no pane takes a mode from that split.
 
-A mode, once taken, stays with the pane. The setting never changes an edit pane's mode, and neither does another file shown in it, Markdown or not, which a front-end shows as the plain grid. A pane that becomes a preview pane or a terminal pane drops its mode, and takes the setting again when it is next an edit pane.
+A mode, once taken, stays with the pane, unless a restore gives the pane its saved mode. The setting never changes an edit pane's mode, and neither does another file shown in it, Markdown or not, which a front-end shows as the plain grid. A pane that becomes a preview pane or a terminal pane drops its mode, and takes the setting again when it is next an edit pane.
 
 ### Toggle Edit in Place
 
@@ -108,11 +108,11 @@ Close on the tab's last tree pane takes `:q`'s path whatever the drawer holds, s
 
 ## Restoring a saved tab
 
-`restore_panes` takes a saved tab, rewritten as [§5](application-state.md#5-restoring-at-launch) restores one, and waits for a sync with exactly one pane bound, the drawer counted; a later request replaces it. With more than one pane bound the restore fails and the panes stay. A tab whose root is empty, or a lone edit pane with no file, rebuilds nothing, and its extras below apply to the bound pane.
+`restore_panes` takes a saved tab as saved, rewrites it as [§5](application-state.md#5-restoring-at-launch) restores one, and waits for a sync with exactly one pane bound, the drawer counted; a later request replaces it. With more than one pane bound the restore fails and the panes stay. A tab whose root is empty, or a lone edit pane with no file, rebuilds nothing, and its extras below apply to the bound pane. Among them, a lone edit pane's saved mode replaces any mode the bound pane has taken.
 
 Any other root is checked before Neovim is asked to make anything: a split with fewer than two children, a weight count other than its child count, a weight that is not finite or is negative, weights summing to zero, more than `MAX_RESTORE_LEAVES` leaves or a nesting deeper than `MAX_RESTORE_DEPTH` fail the restore and keep the pane.
 
-Otherwise core rebuilds the windows through [`wolf_rebuild_layout`](init-lua-contract.md#wolf_rebuild_layoutspec_json), blocking, and the sync ends there. No answer at all, or a count other than the leaf count, fails the restore. Otherwise the saved tree, its weights copied as they are, replaces the pane, and a leaf Neovim could not make leaves the tree as a close does.
+Otherwise core rebuilds the windows through [`wolf_rebuild_layout`](init-lua-contract.md#wolf_rebuild_layoutspec_json), blocking, and the sync ends there. No answer at all, or a count other than the leaf count, fails the restore. Otherwise the saved tree, its weights copied as they are, replaces the pane, and a leaf Neovim could not make leaves the tree as a close does. Each leaf saved as an `edit` pane takes its saved mode, never the setting, once the model first finds it an edit pane.
 
 Then the extras apply. The drawer takes its saved share when it is finite and between 0 and 1. The saved focus becomes active, else the first leaf; a saved zoom wins the focus, and a reference to a leaf the rebuild dropped names nothing. With no drawer saved open, or one whose shell cannot start, a saved leaf zoom applies at once and the restore ends.
 
@@ -124,7 +124,7 @@ The phases are `Waiting` until the rebuild, `AwaitingDrawer` until the reopened 
 
 When the restart generation moves, the model notes the terminal sessions its tree's panes showed, in leaf order, and whether the drawer was bound, then starts over with no pane: no tree, no active pane, no zoom, no drawer and no focus request. A restore waiting on its reopened drawer or on its zoom ends. A saved tab still waiting to be rebuilt, the drawer's share, the pane area and the files waiting to be placed are kept.
 
-Once a pane binds again and no saved tab waits, each noted session still running goes back once, in ascending order, into a new vertical split, and then the drawer reopens if it was bound, starting a new shell when its session ended. Pane topology does not survive a restart, and neither does a pane's mode: each pane that binds after one is a new pane, and an edit pane among them takes the setting, as [Edit in place](#edit-in-place) says.
+Once a pane binds again and no saved tab waits, each noted session still running goes back once, in ascending order, into a new vertical split, and then the drawer reopens if it was bound, starting a new shell when its session ended. Pane topology does not survive a restart, and neither does a pane's mode: each pane that binds after one is a new pane, and an edit pane among them takes the setting, as [Edit in place](#edit-in-place) says. A saved tab still waiting to be rebuilt is the exception, since its rebuilt leaves take their saved modes.
 
 ## Opening a file and the other pane
 

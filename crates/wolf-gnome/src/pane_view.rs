@@ -458,9 +458,9 @@ struct PaneInner {
     /// The drawer's divider and its guard, while both an editor widget and a drawer are shown;
     /// set by [`Self::rebuild_pane_area`] and read by [`Self::apply_drawer_frame`].
     drawer_divider: RefCell<Option<(gtk::Paned, Rc<DividerGuard>)>>,
-    /// The saved root of the restore [`PaneHandle::request_layout_rebuild`] handed core, kept
-    /// until the restore leaves `Waiting` and its views are seeded
-    /// ([`Self::seed_restored_views`]).
+    /// The root of the restore [`PaneHandle::request_layout_rebuild`] handed core, as
+    /// `wolf_core::app_state::restored_tab` rewrites it, kept until the restore leaves `Waiting`
+    /// and its views are seeded ([`Self::seed_restored_views`]).
     restored_views: RefCell<Option<Node>>,
     /// Per terminal session, the pane that sized it last, for
     /// [`crate::terminal::geometry::sizer`].
@@ -1444,17 +1444,15 @@ impl PaneHandle {
         }
     }
 
-    /// Hands a saved tab, as `wolf_core::app_state::restored_tab` rewrote it, to core's pane
-    /// model (`WolfCore::restore_panes`), which rebuilds it on the first sync with one pane
-    /// bound, and keeps its root for [`PaneInner::seed_restored_views`].
+    /// Keeps the root saved tab `saved` restores as, for [`PaneInner::seed_restored_views`], and
+    /// hands the tab to core's pane model through [`restore_saved_tab`], which rebuilds it on the
+    /// first sync with one pane bound.
     ///
     /// Called from `tab_view::TabsHandle::open_tab` before `present()`, with the
     /// tab carried on that tab's `state_seam::TabPlan`.
-    pub fn request_layout_rebuild(&self, restored: TabContent) {
-        *self.inner.restored_views.borrow_mut() = restored.root.clone();
-        if let Some(core) = self.inner.core.borrow().as_ref() {
-            core.restore_panes(&restored);
-        }
+    pub fn request_layout_rebuild(&self, saved: &TabContent) {
+        *self.inner.restored_views.borrow_mut() = wolf_core::app_state::restored_tab(saved).root;
+        restore_saved_tab(&self.inner.core, saved);
     }
 
     /// This tab's input readiness for the test-only readiness file (see
@@ -1713,6 +1711,16 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
 pub fn toggle_edit_in_place(core: &CoreCell) {
     if let Some(core) = core.borrow().as_ref() {
         core.toggle_edit_in_place();
+    }
+}
+
+/// Hands saved tab `saved` to the core `core` holds through its `restore_panes`, as saved and
+/// never as `wolf_core::app_state::restored_tab` rewrites it, since core reads each edit pane's
+/// saved mode before it rewrites the tab itself (`specs/pane-model.md#restoring-a-saved-tab`).
+/// Does nothing once the core is gone.
+pub fn restore_saved_tab(core: &CoreCell, saved: &TabContent) {
+    if let Some(core) = core.borrow().as_ref() {
+        core.restore_panes(saved);
     }
 }
 

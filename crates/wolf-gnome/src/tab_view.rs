@@ -49,8 +49,7 @@
 //! ## Restore
 //!
 //! `window::build` opens every planned tab before it builds any other widget,
-//! each with its own Neovim and its saved tab, as
-//! `wolf_core::app_state::restored_tab` rewrites it, handed to core's
+//! each with its own Neovim and its saved tab, as saved, handed to core's
 //! `WolfCore::restore_panes` through
 //! [`crate::pane_view::PaneHandle::request_layout_rebuild`]. Core's pane model rebuilds each
 //! on its own tab's first sync with a pane, against that tab's own Neovim, so a background tab
@@ -988,7 +987,7 @@ impl TabsInner {
         // Core rebuilds it at this tab's first sync with a pane, with no arity guard. A lone empty
         // edit pane rebuilds nothing but still takes the saved focus, zoom and drawer.
         if let Some(saved) = parts.saved.as_ref().filter(|_| !parts.empty) {
-            panes.request_layout_rebuild(wolf_core::app_state::restored_tab(&saved.content));
+            panes.request_layout_rebuild(&saved.content);
         }
 
         // Stacking per `window::build`: empty state, message toast, completion popup. The transient and

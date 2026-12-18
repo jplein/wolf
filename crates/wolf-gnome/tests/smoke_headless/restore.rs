@@ -3132,6 +3132,7 @@ fn three_windows_restore_in_their_stacking_order_under_cage() {
                     path: project.join(file).to_string_lossy().into_owned(),
                     cursor: None,
                     top_line: None,
+                    in_place: false,
                 })),
                 ..TabContent::default()
             },

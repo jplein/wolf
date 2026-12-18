@@ -83,6 +83,9 @@ public func wolf_ffi_app_state_pane_cursor(_ line: UInt32, _ col: UInt32, _ top_
 public func wolf_ffi_app_state_pane_scroll(_ scroll: Double) {
     __swift_bridge__$wolf_ffi_app_state_pane_scroll(scroll)
 }
+public func wolf_ffi_app_state_pane_in_place() {
+    __swift_bridge__$wolf_ffi_app_state_pane_in_place()
+}
 public func wolf_ffi_app_state_push_layout(_ orientation: UInt8, _ child_count: UInt32, _ weight: Double) {
     __swift_bridge__$wolf_ffi_app_state_push_layout(orientation, child_count, weight)
 }
@@ -3637,6 +3640,10 @@ extension FfiAppNodeRef {
 
     public func top_line() -> UInt32 {
         __swift_bridge__$FfiAppNode$top_line(ptr)
+    }
+
+    public func in_place() -> Bool {
+        __swift_bridge__$FfiAppNode$in_place(ptr)
     }
 
     public func has_scroll() -> Bool {

@@ -282,7 +282,7 @@ A tab of another machine's session has, through its server and that machine's di
 - its panes, terminals and Neovim;
 - the file tree, the file picker with that machine's recent files, and content search;
 - the preview with its images;
-- the edit-in-place setting of that machine's `wolf.sqlite`, which a pane made there takes and Toggle Edit in Place flips ([Edit in place](pane-model.md#edit-in-place));
+- the edit-in-place setting of that machine's `wolf.sqlite`, which a new pane there takes and Toggle Edit in Place flips ([Edit in place](pane-model.md#edit-in-place));
 - a file `wolf FILE` opens from one of its terminals ([cli-and-file-open.md §5](cli-and-file-open.md#5-opening-a-file));
 - a title naming the machine, and an Open File, and on GNOME a Save As, that take a typed path.
 

@@ -14,6 +14,7 @@
 //! - A terminal pane's `number` and `name` are written under those keys when set, and neither
 //!   is written when unset, as a pane an older build saved holds them.
 //! - A window's `minimized` is written only when `true`, and reads `false` when absent.
+//! - An edit pane's `in_place` is written only when `true`, and reads `false` when absent.
 //! - Every window and tab writes its `id`, and one read with an `id` absent or malformed takes a
 //!   fresh one, so the row still parses.
 //! - A pane reference is a depth-first pane index or the string `"drawer"`.
@@ -268,6 +269,7 @@ fn the_spec_example_parses_to_its_meaning() {
                         path: readme.clone(),
                         cursor: Some(Cursor { line: 12, col: 4 }),
                         top_line: Some(1),
+                        in_place: false,
                     }),
                     Node::Pane(Pane::Preview {
                         path: readme,
@@ -328,6 +330,7 @@ fn optional_fields_read_as_nothing_to_restore() {
                 path: "/srv/sparse/notes.md".to_owned(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             }),
             Node::Pane(Pane::Preview {
                 path: "/srv/sparse/notes.md".to_owned(),
@@ -443,6 +446,61 @@ fn a_window_writes_minimized_only_when_true() {
     assert!(
         present.minimized,
         "a window with \"minimized\": true must read true; false means the key is ignored on read"
+    );
+}
+
+/// M1: an edit pane's `in_place` is written only when `true`, and an edit pane without the key
+/// reads `false`.
+#[test]
+fn an_edit_pane_writes_in_place_only_when_true() {
+    let pane = |in_place: bool| Pane::Edit {
+        path: "/p/a.md".to_owned(),
+        cursor: None,
+        top_line: None,
+        in_place,
+    };
+
+    let in_place = to_value(&pane(true), "an edit pane that edits in place");
+    assert_eq!(
+        object(&in_place, "an edit pane").get("in_place"),
+        Some(&Value::Bool(true)),
+        "an edit pane that edits in place must write \"in_place\": true; None means the field \
+         is never written, or under another key, so §5 cannot restore its mode. Written: \
+         {in_place}"
+    );
+    let back: Pane = serde_json::from_value(in_place.clone())
+        .unwrap_or_else(|err| panic!("the written in-place pane {in_place} must parse: {err}"));
+    assert_eq!(
+        back,
+        pane(true),
+        "the in-place edit pane must parse back equal to what was written; read {back:?} from \
+         {in_place}"
+    );
+    let plain = to_value(&pane(false), "a plain edit pane");
+    assert_eq!(
+        object(&plain, "an edit pane").get("in_place"),
+        None,
+        "a plain edit pane must write no \"in_place\" key, so every saved row and §2's example \
+         stay byte-identical; Some means the field is written though false. Written: {plain}"
+    );
+
+    let absent: Pane = serde_json::from_str(r#"{"kind": "edit", "path": "/p/a.md"}"#)
+        .unwrap_or_else(|err| {
+            panic!("an edit pane without \"in_place\" must parse, as every older row does: {err}")
+        });
+    assert_eq!(
+        absent,
+        pane(false),
+        "an edit pane without \"in_place\" must read as plain, in_place false; read {absent:?}"
+    );
+    let present: Pane =
+        serde_json::from_str(r#"{"kind": "edit", "path": "/p/a.md", "in_place": true}"#)
+            .unwrap_or_else(|err| panic!("an edit pane with \"in_place\": true must parse: {err}"));
+    assert_eq!(
+        present,
+        pane(true),
+        "an edit pane with \"in_place\": true must read in_place true; false means the key is \
+         ignored on read. Read {present:?}"
     );
 }
 
@@ -603,6 +661,7 @@ fn a_project_state_is_a_frame_and_a_tab_without_a_directory() {
                 path: "/srv/project/main.md".to_owned(),
                 cursor: Some(Cursor { line: 3, col: 1 }),
                 top_line: Some(2),
+                in_place: false,
             })),
             focused: Some(PaneRef::Pane(0)),
             zoomed: None,
@@ -648,6 +707,7 @@ fn a_project_state_without_a_frame_is_its_tab_alone() {
                 path: "/srv/frameless/main.md".to_owned(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             })),
             ..TabContent::default()
         },

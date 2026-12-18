@@ -7,8 +7,9 @@ import XCTest
 @testable import WolfMacOS
 
 /// A tab saved to the window state, then restored the way the launch restores it: read back
-/// through `WindowStateCodec.load`, whose `rebuild` is the tab after `FfiAppTab.restored()`, and
-/// handed to `PaneContainerView.requestLayoutRebuild` over a real core and Neovim.
+/// through `WindowStateCodec.load`, whose `rebuild` holds the layout after `FfiAppTab.restored()`
+/// and the tab as saved, and handed to `PaneContainerView.requestLayoutRebuild` over a real core
+/// and Neovim.
 ///
 /// The premise under SR1 is the rebuild helper's, measured here rather than assumed: an edit
 /// pane with an empty path issues no `:edit`, so its window keeps the buffer it was split from,

@@ -410,6 +410,7 @@ fn lone_pane_tab(dir: &str, file: &Path) -> Tab {
                 path: file.to_string_lossy().into_owned(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             })),
             ..TabContent::default()
         },

@@ -78,6 +78,7 @@ fn step_tab(session: SessionId, directory: &str, i: usize) -> Tab {
                 path: format!("{directory}/{i}.md"),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             })),
             ..TabContent::default()
         },

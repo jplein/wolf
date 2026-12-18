@@ -341,8 +341,8 @@ final class WindowStateRoundTripTests: XCTestCase {
   // MARK: - RT4: the per-tab and per-pane extras
 
   /// S1: every extra of §2 survives a quit and a relaunch: the focus, the sidebar's mode, query
-  /// and toggles, the drawer with its share and zoom, an edit pane's cursor and top line, and a
-  /// preview's scroll. An empty tab keeps its sidebar and nothing else.
+  /// and toggles, the drawer with its share and zoom, an edit pane's cursor, top line and mode,
+  /// and a preview's scroll. An empty tab keeps its sidebar and nothing else.
   func testEveryPerTabExtraSurvivesAQuitAndRelaunch() {
     let d1 = uniqueDirectory("extras-one")
     let d2 = uniqueDirectory("extras-two")
@@ -357,7 +357,7 @@ final class WindowStateRoundTripTests: XCTestCase {
       layout: .split(
         orientation: .vertical, weights: [0.5, 0.3, 0.2],
         children: [
-          .leaf(path: "\(d1)/alpha.md", preview: false, view: edited),
+          .leaf(path: "\(d1)/alpha.md", preview: false, inPlace: true, view: edited),
           .leaf(path: "\(d1)/alpha.md", preview: true, view: scrolled),
           .leaf(path: d1, preview: false, terminal: true),
         ]),
@@ -427,6 +427,15 @@ final class WindowStateRoundTripTests: XCTestCase {
       "an empty tab must load with its sidebar and no layout, focus or drawer, whatever its"
         + " cache held; a focus or drawer here would restore into a tab with no panes")
     XCTAssertEqual(
+      tabs[0].layout, first.layout,
+      "the first tab's tree must load as saved, its edit leaf in place and every other leaf"
+        + " not; inPlace false on the edit leaf means submit skips pane_in_place or load ignores"
+        + " in_place, and inPlace true on another leaf that load reads it for every leaf")
+    XCTAssertEqual(
+      tabs[1].layout, second.layout,
+      "the second tab's plain edit leaf must load with inPlace false; true means load reads"
+        + " in_place as set for a leaf never marked")
+    XCTAssertEqual(
       tabs, [first, second, tabs[2]],
       "every folder tab must load equal to what was saved; the first differing field names what"
         + " the round trip loses")
@@ -436,6 +445,68 @@ final class WindowStateRoundTripTests: XCTestCase {
       load(), loaded,
       "a relaunch that changes nothing must write back every extra it read; a difference means"
         + " the launch's restore steps drop an extra that the first load carried")
+  }
+
+  // MARK: - RT5: the tab a rebuild hands core
+
+  /// K2: a loaded tab's rebuild seeds its views from the tree `FfiAppTab.restored()` rewrites,
+  /// and hands core the tab as saved, so that core reads each edit pane's mode before its own
+  /// rewrite. Neither of the tab's files exists, so the two differ in both leaves.
+  func testARebuildHandsCoreTheTabAsSaved() {
+    let d = uniqueDirectory("rebuild")
+    let saved = RestoreSeam.SavedTab(
+      cwd: d, sidebarVisible: true,
+      layout: .split(
+        orientation: .vertical, weights: [0.5, 0.5],
+        children: [
+          .leaf(path: "\(d)/alpha.md", preview: false, inPlace: true),
+          .leaf(path: "\(d)/alpha.md", preview: true),
+        ]),
+      id: newId())
+    var stacking = StackingOrder()
+    stacking.focus(1)
+    quit(
+      [QuitWindow(id: newId(), frame: frame1, tabs: [(id: 1, tab: saved)], selected: 1)],
+      stacking)
+
+    let loaded = WindowStateCodec.load(wolf_ffi_app_state_window_state())
+    guard let rebuild = loaded.first?.tabs.first?.rebuild else {
+      XCTFail(
+        "premise: the one window must load its one tab with a rebuild, since the tab has a root;"
+          + " windows loaded: \(loaded.count)")
+      return
+    }
+    XCTAssertEqual(
+      rebuild.layout,
+      .split(
+        orientation: .vertical, weights: [0.5, 0.5],
+        children: [.leaf(path: "", preview: false), .leaf(path: "", preview: false)]),
+      "premise: the layout the views seed from is the tree after restored(), each leaf on a"
+        + " missing file an empty edit leaf")
+    let root = rebuild.tab.root()
+    guard root.child_count() == 2 else {
+      XCTFail(
+        "the tab handed core must be the saved two-leaf split; its root has"
+          + " \(root.child_count()) children")
+      return
+    }
+    let editor = root.child(0)
+    XCTAssertEqual(
+      [
+        "\(WindowStateCodec.PaneKind(ffi: editor.kind()))", editor.path().toString(),
+        "\(editor.in_place())",
+      ],
+      ["edit", "\(d)/alpha.md", "true"],
+      "leaf 0 of the tab handed core must be the saved in-place edit pane on alpha.md, as kind,"
+        + " path and in_place; an empty path and false mean it is the tab after restored(),"
+        + " whose rewrite drops the mode")
+    let viewer = root.child(1)
+    XCTAssertEqual(
+      ["\(WindowStateCodec.PaneKind(ffi: viewer.kind()))", viewer.path().toString()],
+      ["preview", "\(d)/alpha.md"],
+      "leaf 1 of the tab handed core must be the saved preview of alpha.md, as kind and path;"
+        + " an edit pane on an empty path means it is the tab after restored(), which would"
+        + " give that pane a saved mode in place of the setting")
   }
 
   // MARK: - R1: window and tab IDs

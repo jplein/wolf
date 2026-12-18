@@ -76,6 +76,7 @@ fn edit(path: &str, cursor: Option<Cursor>, top_line: Option<u32>) -> Node {
         path: path.to_owned(),
         cursor,
         top_line,
+        in_place: false,
     })
 }
 

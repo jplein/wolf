@@ -10,7 +10,8 @@
 //! "nothing to restore", and are not written when `None`: a pane's `cursor`,
 //! `top_line` and `scroll`, a terminal pane's `number` and `name`, a tab's `focused`,
 //! `drawer` and `terminals`, and the sidebar's `mode`, `query` and three toggles.
-//! [`Window::minimized`] is written only when `true`, and an absent one reads `false`.
+//! [`Window::minimized`] and an edit pane's `in_place` are written only when `true`, and an
+//! absent one reads `false`.
 //! A window's and a tab's `id` are always written, and one absent or malformed when
 //! read reads as a fresh random ID. A [`TabReference`]'s `machine` and `session` are
 //! always written, and its `sidebar` only for an empty tab
@@ -515,6 +516,10 @@ pub enum Pane {
         /// The 1-based first visible line.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         top_line: Option<u32>,
+        /// Whether the pane edits in place (`specs/pane-model.md#edit-in-place`). Written only
+        /// when `true`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        in_place: bool,
     },
     /// A Markdown preview.
     Preview {
@@ -817,8 +822,9 @@ pub fn project_states(state: &WindowState, recency: &[Vec<usize>]) -> Vec<(Strin
 ///
 /// - An edit pane whose non-empty `path` is not an existing regular file, and a
 ///   preview pane whose source is not one, become an empty edit pane in the same
-///   position. A terminal pane and an empty-path edit pane are kept: a terminal
-///   falls back to the tab's cwd in [`crate::WolfCore::rebuild_layout`].
+///   position, which saves nothing, `in_place` included. A terminal pane and an
+///   empty-path edit pane are kept: a terminal falls back to the tab's cwd in
+///   [`crate::WolfCore::rebuild_layout`].
 /// - `zoomed` is dropped when it names a replaced pane or an out-of-range one,
 ///   when it names a pane of a lone-pane root with no open drawer, where it would
 ///   hide nothing, when it names a drawer that is not open, and when there is no
@@ -870,6 +876,7 @@ fn replace_missing(node: &mut Node, first: usize, replaced: &mut Vec<usize>) -> 
                     path: String::new(),
                     cursor: None,
                     top_line: None,
+                    in_place: false,
                 };
                 replaced.push(first);
             }
@@ -931,6 +938,7 @@ fn node_spec(node: &Node, marks: LeafMarks, next: &mut usize) -> serde_json::Val
                     path,
                     cursor,
                     top_line,
+                    ..
                 } => leaf_spec(path, false, false, z, *cursor, *top_line),
                 Pane::Preview { path, .. } => leaf_spec(path, true, false, z, None, None),
                 Pane::Terminal { path, .. } => leaf_spec(path, false, true, z, None, None),

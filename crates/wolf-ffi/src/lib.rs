@@ -410,7 +410,7 @@ mod ffi {
         // The window Preview or Edit in Another Pane binds into: 0 to split, none from the drawer,
         // with no pane or for a gone core.
         fn other_pane_window(&self, prefer_right: bool) -> Option<i64>;
-        // Restores saved tab `tab` into core's pane model once its first pane binds.
+        // Restores saved tab `tab`, as saved, into core's pane model once its first pane binds.
         fn restore_panes(&self, tab: &FfiAppTab);
         // Takes `tab`, as saved, as the tab core writes until it captures its own.
         fn seed_tab(&self, tab: &FfiAppTab);
@@ -1069,6 +1069,8 @@ mod ffi {
         fn cursor_col(&self) -> u32;
         fn has_top_line(&self) -> bool;
         fn top_line(&self) -> u32;
+        // Whether the edit pane edits in place.
+        fn in_place(&self) -> bool;
         fn has_scroll(&self) -> bool;
         fn scroll(&self) -> f64;
         // An `orientation` discriminant (0 = horizontal, 1 = vertical).
@@ -1154,6 +1156,8 @@ mod ffi {
         fn wolf_ffi_app_state_pane_cursor(line: u32, col: u32, top_line: u32);
         // Sets the scroll of the pane just pushed, when it is a preview pane.
         fn wolf_ffi_app_state_pane_scroll(scroll: f64);
+        // Marks the pane just pushed as editing in place, when it is an edit pane.
+        fn wolf_ffi_app_state_pane_in_place();
         // Pops `child_count` nodes into a layout (`orientation`) weighing `weight`.
         fn wolf_ffi_app_state_push_layout(orientation: u8, child_count: u32, weight: f64);
         // Moves the one remaining node to the last window's last tab's root.
@@ -2130,6 +2134,7 @@ fn empty_edit_pane() -> app::Pane {
         path: String::new(),
         cursor: None,
         top_line: None,
+        in_place: false,
     }
 }
 
@@ -2322,6 +2327,7 @@ pub fn wolf_ffi_app_state_push_pane(kind: u8, path: String, weight: f64) {
                 path,
                 cursor: None,
                 top_line: None,
+                in_place: false,
             },
             pane_kind::PREVIEW => app::Pane::Preview { path, scroll: None },
             pane_kind::TERMINAL => app::Pane::Terminal {
@@ -2361,6 +2367,17 @@ pub fn wolf_ffi_app_state_pane_scroll(scroll: f64) {
             app_scratch().stack.last_mut()
         {
             *s = Some(scroll);
+        }
+    })
+}
+
+/// Marks the node on top of the stack as editing in place, when it is an edit pane.
+pub fn wolf_ffi_app_state_pane_in_place() {
+    guarded(None, (), || {
+        if let Some((app::Node::Pane(app::Pane::Edit { in_place, .. }), _)) =
+            app_scratch().stack.last_mut()
+        {
+            *in_place = true;
         }
     })
 }

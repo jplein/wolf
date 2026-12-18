@@ -1317,6 +1317,7 @@ fn a_restored_search_sidebar_runs_its_query_under_cage() {
                         path: String::new(),
                         cursor: None,
                         top_line: None,
+                        in_place: false,
                     })),
                     sidebar: planted_sidebar.clone(),
                     ..TabContent::default()
