@@ -1,8 +1,9 @@
-//! Pure, GUI-free, IO-free Markdown → themed-HTML rendering for the preview pane.
+//! Pure, GUI-free, IO-free Markdown → themed-HTML rendering for the preview pane, and the
+//! [`unit_table`] of an edit-in-place pane.
 //!
 //! `wolf-core` owns the render: the front-end web view loads the page
 //! [`preview_page`] composes and swaps in each later [`render_body`]. Like [`crate::rank`] this module touches
-//! NO GUI toolkit and NO filesystem — it is a pure `&str` → `String` transform,
+//! NO GUI toolkit and NO filesystem — it is pure,
 //! headlessly unit-testable. The Markdown engine is [`pulldown_cmark`], chosen for
 //! its [`pulldown_cmark::Parser::into_offset_iter`], which yields each event paired
 //! with its SOURCE byte range — the basis of the forward-compatible marker scheme.
@@ -457,9 +458,10 @@ pub struct BlockHighlight {
 
 /// The [`Options`] set used by every parse in this module (the Markdown feature
 /// flags): tables, footnotes, strikethrough, task lists, explicit heading
-/// attributes, and `$…$` math. Factored so [`render_body`], the
-/// [`heading_slugs`] pre-pass, and [`code_blocks`] all parse with identical flags.
-fn markdown_options() -> Options {
+/// attributes, and `$…$` math. Public so that a test that reads pulldown-cmark's
+/// events parses as this module does.
+#[must_use]
+pub fn markdown_options() -> Options {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_FOOTNOTES);
@@ -521,6 +523,262 @@ pub fn code_blocks(source: &str) -> Vec<CodeBlockInfo> {
     }
 
     blocks
+}
+
+/// One unit of a Markdown source: the smallest piece of the document that an edit-in-place pane
+/// turns raw as a whole. [`unit_table`] lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unit {
+    /// The unit's first source line, 1-based.
+    pub first_line: u32,
+    /// The unit's last source line, 1-based and inclusive.
+    pub last_line: u32,
+}
+
+/// The unit table of `source`: each [`Unit`]'s first and last source line, in document order.
+///
+/// A unit is a leaf block: a paragraph, a heading, a code block, a raw-markup block
+/// (pulldown-cmark's `HtmlBlock`), a thematic break, a table, a list item's own text without its
+/// nested lists, or an empty list item. Lists, list items, block quotes and footnote definitions
+/// are containers and never units: the walk descends through them to the leaf. It never descends
+/// into a table, which is one unit wherever it sits.
+///
+/// A list item is an empty item only when it has no child block at all; an item that holds
+/// nothing but a container, as the outer item of `- - a` does, is no unit, and its line belongs
+/// to the leaf inside. pulldown-cmark emits a tight item's text with no paragraph around it, and
+/// each run of that text between the item's child blocks is a leaf.
+///
+/// The table is a partition: it covers every line of the source once, in order, with no gap, and
+/// each unit is a range of whole lines. A unit owns the lines after its leaf up to the next unit,
+/// both blank lines and lines that belong to no leaf, such as a link reference definition, and
+/// the first unit also owns the lines before its leaf. A source with no leaf, such as an empty
+/// one or one of blank lines only, is one unit that covers every line. A leaf that starts on a
+/// line of the leaf before it joins that leaf's unit: a bare carriage return, which
+/// pulldown-cmark reads as a line ending and Neovim does not, can put two leaves on one line.
+///
+/// Lines are counted as Neovim counts a file's: a final newline ends the last line and starts
+/// no new one, and an empty source has one line. A caller that joins a buffer's lines with
+/// newlines therefore ends the last line with one too, or a buffer whose last line is empty
+/// counts one line short.
+///
+/// It parses `source` once with [`markdown_options`], as every parse in this module does, and
+/// never panics.
+#[must_use]
+pub fn unit_table(source: &str) -> Vec<Unit> {
+    let lines = SourceLines::new(source);
+    let mut skip = 0_usize;
+    let mut in_run = false;
+    let mut pending_item: Option<Range<usize>> = None;
+    let mut starts = UnitStarts::default();
+
+    for (event, range) in Parser::new_ext(source, markdown_options()).into_offset_iter() {
+        if skip > 0 {
+            match event {
+                Event::Start(_) => skip += 1,
+                Event::End(_) => skip -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        if let Some(item) = pending_item.take() {
+            if matches!(event, Event::End(TagEnd::Item)) {
+                starts.record(lines.of(&item));
+            }
+        }
+        let kind = match &event {
+            Event::Start(tag) => tag_kind(tag),
+            Event::End(tag) => tag_end_kind(*tag),
+            Event::Rule => BlockKind::Leaf,
+            Event::Text(_)
+            | Event::Code(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::FootnoteReference(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::TaskListMarker(_) => BlockKind::Inline,
+        };
+        match kind {
+            BlockKind::Leaf => {
+                starts.record(lines.of(&range));
+                in_run = false;
+                if matches!(event, Event::Start(_)) {
+                    skip = 1;
+                }
+            }
+            BlockKind::Container => {
+                in_run = false;
+                if matches!(event, Event::Start(Tag::Item)) {
+                    pending_item = Some(range);
+                }
+            }
+            BlockKind::Inline if in_run => starts.extend(lines.of(&range).1),
+            BlockKind::Inline => {
+                in_run = true;
+                starts.record(lines.of(&range));
+            }
+        }
+    }
+
+    let Some((_, later)) = starts.lines.split_first() else {
+        return vec![Unit {
+            first_line: 1,
+            last_line: lines.count,
+        }];
+    };
+    let mut units = Vec::with_capacity(starts.lines.len());
+    let mut first_line = 1;
+    for &next in later {
+        units.push(Unit {
+            first_line,
+            last_line: next - 1,
+        });
+        first_line = next;
+    }
+    units.push(Unit {
+        first_line,
+        last_line: lines.count,
+    });
+    units
+}
+
+/// How [`unit_table`] treats a tag: as a leaf block, a container it descends through, or inline
+/// content.
+#[derive(Clone, Copy)]
+enum BlockKind {
+    Leaf,
+    Container,
+    Inline,
+}
+
+/// The [`BlockKind`] of a `Start` event's tag. `TableHead`, `TableRow` and `TableCell` are reached
+/// only inside a table, and `MetadataBlock` and the definition-list tags are not enabled.
+fn tag_kind(tag: &Tag<'_>) -> BlockKind {
+    // No wildcard arm: a tag that a pulldown-cmark upgrade adds is classified here or fails to build.
+    match tag {
+        Tag::Paragraph
+        | Tag::Heading { .. }
+        | Tag::CodeBlock(_)
+        | Tag::HtmlBlock
+        | Tag::Table(_)
+        | Tag::TableHead
+        | Tag::TableRow
+        | Tag::TableCell
+        | Tag::MetadataBlock(_)
+        | Tag::DefinitionListTitle
+        | Tag::DefinitionListDefinition => BlockKind::Leaf,
+        Tag::BlockQuote(_)
+        | Tag::List(_)
+        | Tag::Item
+        | Tag::FootnoteDefinition(_)
+        | Tag::DefinitionList => BlockKind::Container,
+        Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. } => {
+            BlockKind::Inline
+        }
+    }
+}
+
+/// The [`BlockKind`] of an `End` event's tag, as [`tag_kind`] gives it for the `Start`.
+fn tag_end_kind(tag: TagEnd) -> BlockKind {
+    // No wildcard arm: a tag that a pulldown-cmark upgrade adds is classified here or fails to build.
+    match tag {
+        TagEnd::Paragraph
+        | TagEnd::Heading(_)
+        | TagEnd::CodeBlock
+        | TagEnd::HtmlBlock
+        | TagEnd::Table
+        | TagEnd::TableHead
+        | TagEnd::TableRow
+        | TagEnd::TableCell
+        | TagEnd::MetadataBlock(_)
+        | TagEnd::DefinitionListTitle
+        | TagEnd::DefinitionListDefinition => BlockKind::Leaf,
+        TagEnd::BlockQuote(_)
+        | TagEnd::List(_)
+        | TagEnd::Item
+        | TagEnd::FootnoteDefinition
+        | TagEnd::DefinitionList => BlockKind::Container,
+        TagEnd::Emphasis
+        | TagEnd::Strong
+        | TagEnd::Strikethrough
+        | TagEnd::Link
+        | TagEnd::Image => BlockKind::Inline,
+    }
+}
+
+/// The fold of [`unit_table`]'s leaves into the first lines of its units.
+#[derive(Default)]
+struct UnitStarts {
+    /// The first line of each unit, strictly increasing.
+    lines: Vec<u32>,
+    /// The furthest last line of any leaf so far, 0 before the first.
+    covered: u32,
+}
+
+impl UnitStarts {
+    /// Records a leaf over lines `first..=last`, which starts a unit unless it starts on a line
+    /// an earlier leaf covers.
+    fn record(&mut self, (first, last): (u32, u32)) {
+        if first > self.covered {
+            self.lines.push(first);
+        }
+        self.covered = self.covered.max(last).max(first);
+    }
+
+    /// Extends the leaf being recorded to `last`.
+    fn extend(&mut self, last: u32) {
+        self.covered = self.covered.max(last);
+    }
+}
+
+/// A source's line arithmetic for [`unit_table`], counting lines as Neovim does.
+struct SourceLines<'a> {
+    bytes: &'a [u8],
+    /// The byte offset of each `'\n'`, in order.
+    newlines: Vec<usize>,
+    /// The number of lines: those a `'\n'` ends, and one more when the source does not end in one.
+    count: u32,
+}
+
+impl<'a> SourceLines<'a> {
+    fn new(source: &'a str) -> Self {
+        let bytes = source.as_bytes();
+        let newlines: Vec<usize> = bytes
+            .iter()
+            .enumerate()
+            .filter_map(|(offset, &byte)| (byte == b'\n').then_some(offset))
+            .collect();
+        let count = newlines.len() + usize::from(bytes.last() != Some(&b'\n'));
+        Self {
+            bytes,
+            newlines,
+            count: u32::try_from(count).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// The 1-based line of byte `offset`, clamped to the source's lines.
+    fn line(&self, offset: usize) -> u32 {
+        let before = self.newlines.partition_point(|&newline| newline < offset);
+        u32::try_from(before + 1)
+            .unwrap_or(u32::MAX)
+            .min(self.count)
+    }
+
+    /// The first and last lines of `range`.
+    fn of(&self, range: &Range<usize>) -> (u32, u32) {
+        let end = range.end.min(self.bytes.len());
+        let start = range.start.min(end);
+        let text = self.bytes.get(start..end).unwrap_or_default();
+        // A leaf's lines are those of its first and last bytes that are not whitespace: pulldown-cmark
+        // starts a tab-indented item's range at the newline before it.
+        let solid = |byte: &u8| !byte.is_ascii_whitespace();
+        match (text.iter().position(solid), text.iter().rposition(solid)) {
+            (Some(first), Some(last)) => (self.line(start + first), self.line(start + last)),
+            _ => (self.line(start), self.line(start)),
+        }
+    }
 }
 
 /// Renders `source` Markdown to a complete, themed HTML page with the per-line /

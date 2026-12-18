@@ -28,7 +28,8 @@
 //! - [`logging`]: the process-global stderr `tracing` subscriber
 //!   ([`init_tracing`], installed once at startup, gated by `WOLF_LOG`).
 //! - [`markdown`]: pure, GUI-free Markdown -> themed-HTML rendering for the
-//!   preview pane (with forward-compatible per-line / per-100-column markers).
+//!   preview pane (with forward-compatible per-line / per-100-column markers), and the unit
+//!   table of an edit-in-place pane.
 //! - [`preview`]: the preview's body render, pushed into the snapshot, the classification of a
 //!   link clicked in it, and the guard on the images it loads.
 //! - [`files`]: the async streaming file-list traversal and `FileSearch` session.
