@@ -1625,6 +1625,8 @@ impl Server {
             Call::RestorePanes { content } => core.restore_panes(&content),
             Call::PlaceFile { path, at, .. } => core.place_file(path, at, wait),
             Call::OtherPaneWindow { side } => return to_value(&core.other_pane_window(side)),
+            Call::ToggleEditInPlace => return to_value(&core.toggle_edit_in_place()),
+            Call::IsEditInPlaceActive => return to_value(&core.is_edit_in_place_active()),
             Call::SaveTabTo { id } => core.save_tab_as(id),
             Call::SeedTab { tab } => core.seed_tab(tab),
             Call::SetHasFolder { has_folder } => core.set_has_folder(has_folder),

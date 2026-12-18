@@ -464,6 +464,12 @@ wolf_nvim_test(name = "edit")
 
 wolf_nvim_test(name = "other_pane")
 
+# Real nvim. wolf-core is a direct dep so the test can write the edit-in-place setting.
+wolf_nvim_test(
+    name = "edit_in_place",
+    deps = ["//crates/wolf-core:wolf_core"],
+)
+
 wolf_nvim_test(name = "multi_window")
 
 # Real nvim. A bridged call that panics answers its neutral value and kills only its own core.

@@ -1370,6 +1370,19 @@ impl WolfCoreHandle {
         })
     }
 
+    /// Whether Toggle Edit in Place's menu item is checked, through
+    /// [`WolfCore::is_edit_in_place_active`]: the active edit pane's mode, else the edit-in-place
+    /// setting. False once the core has been shut down.
+    #[must_use]
+    pub fn is_edit_in_place_active(&self) -> bool {
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|core| core.is_edit_in_place_active())
+        })
+    }
+
     /// Whether the window `win` is in FULL-WIDTH mode (the per-window `full_width`
     /// map). The front-end threads this into a pane's geometry (`maxCols: nil` for
     /// full width, `PaneContainerView.maxGridCols` otherwise). False once the core has

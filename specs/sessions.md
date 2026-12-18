@@ -79,7 +79,7 @@ The server keeps the version of each terminal's frame it last sent each client. 
 
 ### Session state
 
-The pane layout, the liveness and restart generation, the drawer's terminal, the running terminals and their names, every pane's navigation history and the saved tab are sent whole as `state` whenever they differ from what was last sent. The client answers its accessors of each from the last state it took, and its layout as [the layout echo](#the-layout-echo) says.
+The pane layout with each edit pane's mode, the liveness and restart generation, the drawer's terminal, the running terminals and their names, every pane's navigation history and the saved tab are sent whole as `state` whenever they differ from what was last sent. The client answers its accessors of each from the last state it took, and its layout as [the layout echo](#the-layout-echo) says.
 
 ### Operations
 
@@ -92,6 +92,8 @@ The server keeps each attached client's last `set_terminal_shown` of each termin
 ### Requests
 
 A `request` is a call that answers, or one that must be applied before its caller goes on, such as a `pane_op` other than `SetArea`. The server runs the `WolfCore` method of its name, with that method's own budget and fallback, so a wedged Neovim or one waiting on the user answers as it does in process. It then sends the session state if it changed, then the terminal frames newer than those sent, then the `reply`; every record tapped before the call returned precedes the reply.
+
+`toggle_edit_in_place` and `is_edit_in_place_active` are requests, which the server's core answers from its pane model and the edit-in-place setting of the machine it runs on ([application-state.md §1](application-state.md#1-storage)).
 
 The client blocks the calling thread for the reply up to `ClientOptions::request_timeout`, but for a resize it echoes ([The layout echo](#the-layout-echo)). A timeout, a lost connection or a value that does not decode answers the fallback the `WolfCore` method gives on an error, and a late reply is dropped. A method that returns nothing returns once the server applied it, but for a resize, which returns at once, and `restart_nvim`'s error is `SessionError::Remote`.
 
@@ -280,6 +282,7 @@ A tab of another machine's session has, through its server and that machine's di
 - its panes, terminals and Neovim;
 - the file tree, the file picker with that machine's recent files, and content search;
 - the preview with its images;
+- the edit-in-place setting of that machine's `wolf.sqlite`, which a pane made there takes and Toggle Edit in Place flips ([Edit in place](pane-model.md#edit-in-place));
 - a file `wolf FILE` opens from one of its terminals ([cli-and-file-open.md §5](cli-and-file-open.md#5-opening-a-file));
 - a title naming the machine, and an Open File, and on GNOME a Save As, that take a typed path.
 

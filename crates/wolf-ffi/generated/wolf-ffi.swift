@@ -1515,6 +1515,10 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$is_full_width_active(ptr)
     }
 
+    public func is_edit_in_place_active() -> Bool {
+        __swift_bridge__$WolfCoreHandle$is_edit_in_place_active(ptr)
+    }
+
     public func full_width_for_win(_ win: Int64) -> Bool {
         __swift_bridge__$WolfCoreHandle$full_width_for_win(ptr, win)
     }

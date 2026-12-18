@@ -196,7 +196,7 @@ The document deliberately differs from the saved tree's own serde shape, so core
 
 ### Output: the pane layout (core → front-end)
 
-Core keeps each tab's pane model: the tree of editor panes, each pane's window, grid and terminal session, the active pane, the zoom, the drawer and its share, and the restore of a saved tab. `sync_panes`, called from a front-end's wake, advances it from the intents and the snapshot, and the front-end then reads the published `PaneLayout`, a snapshot under a wake. Operations reach it through `pane_op` (split, close, resize, focus, zoom and the drawer), `place_file`, `other_pane_window` and `restore_panes`.
+Core keeps each tab's pane model: the tree of editor panes, each pane's window, grid and terminal session, each edit pane's mode, the active pane, the zoom, the drawer and its share, and the restore of a saved tab. `sync_panes`, called from a front-end's wake, advances it from the intents and the snapshot, and the front-end then reads the published `PaneLayout`, a snapshot under a wake. Operations reach it through `pane_op` (split, close, resize, focus, zoom and the drawer), `place_file`, `other_pane_window`, `restore_panes` and `toggle_edit_in_place`.
 
 The front-end keeps painting, the pixel geometry of each pane from the weights, divider dragging, sizing each grid and session from its pane, keyboard focus and the pane area's size in cells, which it reports. Both front-ends read the layout. [Pane model](pane-model.md) is the contract.
 
@@ -214,7 +214,7 @@ A front-end joins `previews` to `preview_bodies` by `source_bufnr` and reloads w
 
 What a previewed document may do — the content security policy in that head, page script off in both web views, the cancelling of every navigation a front-end did not issue, core's classification of a clicked link, and the `wolf-preview:` URL scheme through which core serves a page's images under its guard — is specified in [Preview trust](preview-trust.md).
 
-A pane's mode is derived, never stored: a pane is in preview mode iff its window appears in `Snapshot.previews`, and in edit mode otherwise. The Preview and Edit commands act in place on the active pane — `open_preview()` replaces its buffer with the preview scratch, and its inverse `edit_source()` replaces the preview with the source. Both return the resulting buffer number, or `0`, and the front-end learns the new bind on the next wake rather than from the return value.
+Whether a pane previews or edits is derived, never stored: a pane is in preview mode iff its window appears in `Snapshot.previews`, and in edit mode otherwise. An edit pane's edit-in-place mode is [pane-model state](pane-model.md#edit-in-place). The Preview and Edit commands act in place on the active pane — `open_preview()` replaces its buffer with the preview scratch, and its inverse `edit_source()` replaces the preview with the source. Both return the resulting buffer number, or `0`, and the front-end learns the new bind on the next wake rather than from the return value.
 
 Their other-pane flavors, `preview_in_other(target_win)` and `edit_in_other(target_win)`, split the decision across the boundary: the target window comes from the pane model's tree, as `other_pane_window` answers it, and is passed to core, with `0` requesting a split. The split and bind then happen atomically in the Lua helper, and a split surfaces to the shell as an ordinary vertical `Split` intent.
 

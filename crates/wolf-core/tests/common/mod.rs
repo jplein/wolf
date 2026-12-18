@@ -1045,6 +1045,9 @@ pub fn window_file<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<String> {
 
 /// Advances the pane model for `dur`, as a front-end's wakes would, so a change that must not
 /// happen has its chance to. Returns the last layout.
+///
+/// A [`SessionClient`]'s `sync_panes` only reads its replica, and its server runs `sync_panes`
+/// on its core's wakes alone, so a case that needs one there after a request makes Neovim report.
 pub fn sync_settle<C: CoreApi + ?Sized>(
     core: &C,
     waiter: &FlushWaiter,

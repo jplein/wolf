@@ -38,8 +38,8 @@ use wolf_core::session::protocol::{
 };
 use wolf_core::session::wire;
 use wolf_core::{
-    Cell, Cmdline, CmdlineChunk, Command, FileEntry, Grid, GridFrame, HlAttr, InputEvent, Key,
-    KeyEvent, LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, NavHistory,
+    Cell, Cmdline, CmdlineChunk, Command, EditMode, FileEntry, Grid, GridFrame, HlAttr, InputEvent,
+    Key, KeyEvent, LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, NavHistory,
     NavTarget, OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem,
     RestorePhase, Rgb, ScrollDirection, ScrollEvent, SearchMatch, SearchOptions, SessionId,
     Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand,
@@ -379,6 +379,8 @@ fn every_call() -> Vec<Call> {
         Call::OtherPaneWindow {
             side: OtherSide::Right,
         },
+        Call::ToggleEditInPlace,
+        Call::IsEditInPlaceActive,
         Call::SaveTabTo {
             id: TabId::random(),
         },
@@ -476,6 +478,8 @@ fn call_name(call: &Call) -> &'static str {
         Call::RestorePanes { .. } => "RestorePanes",
         Call::PlaceFile { .. } => "PlaceFile",
         Call::OtherPaneWindow { .. } => "OtherPaneWindow",
+        Call::ToggleEditInPlace => "ToggleEditInPlace",
+        Call::IsEditInPlaceActive => "IsEditInPlaceActive",
         Call::SaveTabTo { .. } => "SaveTabTo",
         Call::SeedTab { .. } => "SeedTab",
         Call::SetHasFolder { .. } => "SetHasFolder",
@@ -552,6 +556,8 @@ const CALL_NAMES: &[&str] = &[
     "RestorePanes",
     "PlaceFile",
     "OtherPaneWindow",
+    "ToggleEditInPlace",
+    "IsEditInPlaceActive",
     "SaveTabTo",
     "SeedTab",
     "SetHasFolder",
@@ -708,12 +714,14 @@ fn two_panes() -> PaneLayout {
                 win: 1000,
                 grid: Some(4),
                 terminal: None,
+                edit_mode: Some(EditMode::InPlace),
             },
             PaneBinding {
                 id: 2,
                 win: 1001,
                 grid: None,
                 terminal: Some(TerminalId(3)),
+                edit_mode: None,
             },
         ],
         active: Some(2),
@@ -1248,7 +1256,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 11,
+        PROTOCOL_VERSION, 12,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

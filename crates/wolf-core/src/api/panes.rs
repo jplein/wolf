@@ -17,7 +17,9 @@ use crate::input::InputEvent;
 use crate::layout::SplitOrientation;
 use crate::liveness::Liveness;
 use crate::open_channel::OpenWait;
-use crate::pane_model::{FileOpen, OtherSide, PaneEffect, PaneLayout, PaneOp, View, Waiter};
+use crate::pane_model::{
+    EditInPlaceToggle, EditMode, FileOpen, OtherSide, PaneEffect, PaneLayout, PaneOp, View, Waiter,
+};
 use crate::pump::Queued;
 use crate::terminal::TerminalTarget;
 
@@ -45,6 +47,7 @@ impl WolfCore {
         let view = self.pane_view(reports);
         let effects = self.pane_model.borrow_mut().sync(&view, intents);
         self.perform_pane_effects(effects);
+        self.settle_modes(&view);
         let changed = self.publish_panes();
         self.capture_left(before);
         self.save_tab();
@@ -136,6 +139,56 @@ impl WolfCore {
             .check_restart(self.restart_generation());
         self.publish_panes();
         self.pane_model.borrow().other_pane_window(side)
+    }
+
+    /// Toggle Edit in Place: flips the active pane's mode when it is an edit pane and sets the
+    /// edit-in-place setting to the mode after the flip, or, with no edit pane active, flips the
+    /// setting. Nothing of it reaches Neovim. Publishes the layout and answers what it did.
+    ///
+    /// Each pane's mode is settled over a fresh view first, so a pane Neovim has just made an
+    /// edit pane counts as one. `specs/pane-model.md#toggle-edit-in-place` is the contract.
+    pub fn toggle_edit_in_place(&self) -> EditInPlaceToggle {
+        let view = self.pane_view_now();
+        self.pane_model.borrow_mut().check_restart(view.generation);
+        self.settle_modes(&view);
+        let flipped = self.pane_model.borrow_mut().flip_active_mode();
+        let setting = match flipped {
+            Some(mode) => {
+                let on = mode == EditMode::InPlace;
+                self.settings.set_edit_in_place(on);
+                on
+            }
+            None => self.settings.toggle_edit_in_place(),
+        };
+        self.publish_panes();
+        EditInPlaceToggle {
+            pane_changed: flipped.is_some(),
+            setting,
+        }
+    }
+
+    /// Whether Toggle Edit in Place's menu item is checked: whether the active pane of the
+    /// published layout is an edit pane that edits in place, or, with no edit pane active,
+    /// whether the edit-in-place setting is on, read now.
+    #[must_use]
+    pub fn is_edit_in_place_active(&self) -> bool {
+        let layout = self.pane_layout();
+        match layout
+            .active
+            .and_then(|a| layout.pane(a))
+            .and_then(|p| p.edit_mode)
+        {
+            Some(mode) => mode == EditMode::InPlace,
+            None => self.settings.edit_in_place(),
+        }
+    }
+
+    /// Settles each tree pane's mode over `view`, the setting read only when a pane takes it.
+    fn settle_modes(&self, view: &View) {
+        let settings = &self.settings;
+        self.pane_model
+            .borrow_mut()
+            .settle_modes(view, &mut || settings.edit_in_place());
     }
 
     /// The view of a step that drains no intent: the report count, then the snapshot.

@@ -22,8 +22,9 @@
 //! - [`buffer_picker`]: pure candidate assembly + ranking for the buffer picker.
 //! - [`palette`]: pure candidate assembly + ranking for the command palette.
 //! - [`mod@pane_status`]: pure display-string math for the per-pane statusbar.
-//! - [`pane_model`]: each tab's pane tree, its bindings to Neovim windows, focus, zoom, the
-//!   drawer and the restore of a saved tab, which [`WolfCore::sync_panes`] advances.
+//! - [`pane_model`]: each tab's pane tree, its bindings to Neovim windows, each edit pane's mode,
+//!   focus, zoom, the drawer and the restore of a saved tab, which [`WolfCore::sync_panes`]
+//!   advances.
 //! - [`layout`]: the Neovim->shell layout-intent types ([`LayoutIntent`]).
 //! - [`logging`]: the process-global stderr `tracing` subscriber
 //!   ([`init_tracing`], installed once at startup, gated by `WOLF_LOG`).
@@ -75,6 +76,8 @@
 //!   the servers' saved-state store, and the client ([`SessionClient`]) with its replica, reached
 //!   as `wolf_core::session::…` but for the names re-exported here.
 //! - [`config`]: the GUI-free user-preferences reader ([`WolfConfig`]).
+//! - [`settings`]: the durable settings in the `settings` table of `state_dir()/wolf.sqlite`
+//!   ([`SettingsStore`]), the edit-in-place setting among them.
 //! - [`state`]: the platform state directory and the directories Wolf keeps under it.
 //! - [`ids`]: the random IDs of a session, a window and a tab ([`SessionId`], [`WindowId`],
 //!   [`TabId`]), which the window state saves and a tab's terminal sessions carry.
@@ -123,6 +126,7 @@ pub mod saved_tab;
 pub mod search;
 pub mod search_tree;
 pub mod session;
+pub mod settings;
 pub mod shared;
 mod socket;
 pub mod state;
@@ -178,9 +182,9 @@ pub use palette::{rank_palette, PaletteRow, PaletteRowKind, PaletteWindow};
 pub use pane_model::{
     bottom_most_leaf, drawer_up_target, focus_origin, focus_target, other_pane_target,
     pick_initial_window, restore_targets, terminal_restore, zoomed_after, zoomed_other_pane_target,
-    DrawerState, FocusHold, LayoutNode, OtherPaneTarget, OtherSide, PaneBinding, PaneId,
-    PaneLayout, PaneOp, PaneRect, PaneTree, PendingFocus, RestorePhase, RestoreTarget,
-    RestoreTargets, TerminalRestore, ZoomEvent, DRAWER_SHARE, MAX_RESTORE_DEPTH,
+    DrawerState, EditInPlaceToggle, EditMode, FocusHold, LayoutNode, OtherPaneTarget, OtherSide,
+    PaneBinding, PaneId, PaneLayout, PaneOp, PaneRect, PaneTree, PendingFocus, RestorePhase,
+    RestoreTarget, RestoreTargets, TerminalRestore, ZoomEvent, DRAWER_SHARE, MAX_RESTORE_DEPTH,
     MAX_RESTORE_LEAVES, MIN_PANE_COLS, MIN_PANE_ROWS,
 };
 pub use pane_status::{pane_status, PaneStatus, NO_NAME};
@@ -204,6 +208,7 @@ pub use search_tree::{
     SearchFileGroup, SearchProjection, SearchProjectionCache, SEARCH_MAX_BUDGET, SEARCH_MAX_ROWS,
 };
 pub use session::{ClientOptions, ServerOptions, SessionClient, SessionError, SessionServer};
+pub use settings::SettingsStore;
 pub use shared::WakeFn;
 pub use state::{
     backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,

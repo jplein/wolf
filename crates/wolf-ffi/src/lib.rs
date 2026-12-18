@@ -566,6 +566,9 @@ mod ffi {
         // Whether the active buffer (a preview scratch's source) has a truthy `b:wolf_full_width`.
         // Drives the View > Use full width for content checkmark; false when the core is gone.
         fn is_full_width_active(&self) -> bool;
+        // Whether Toggle Edit in Place's item is checked: the active edit pane's mode, else the
+        // edit-in-place setting; false when the core is gone.
+        fn is_edit_in_place_active(&self) -> bool;
         // The per-window full-width flag the front-end threads into a pane's geometry (`maxCols: nil`
         // vs `PaneContainerView.maxGridCols`). False when the core is gone or `win` is not in the map.
         fn full_width_for_win(&self, win: i64) -> bool;

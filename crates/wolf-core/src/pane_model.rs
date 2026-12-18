@@ -1,12 +1,14 @@
 //! The pane model: each tab's tree of editor panes, every pane's binding to a Neovim window, its
-//! grid and its terminal, the active pane, the zoom, the terminal drawer and its share, the
-//! restore of a saved tab, the rebinding after a Neovim restart, and the other-pane and
-//! file-open targets.
+//! grid and its terminal, each edit pane's mode, the active pane, the zoom, the terminal drawer
+//! and its share, the restore of a saved tab, the rebinding after a Neovim restart, and the
+//! other-pane and file-open targets.
 //!
 //! `specs/pane-model.md` is the contract. The model is pure: no
 //! IO, no RPC and no lock. [`WolfCore::sync_panes`](crate::WolfCore::sync_panes) hands it one
 //! owned [`View`] of core per step and carries out the [`PaneEffect`]s it returns, feeding the
-//! answers of the blocking ones back in; the model's state is published as a [`PaneLayout`].
+//! answers of the blocking ones back in; the model's state is published as a [`PaneLayout`]. The
+//! edit-in-place setting reaches it as a closure its caller hands [`PaneModel::settle_modes`],
+//! which calls it only when a pane takes the setting.
 
 mod focus;
 mod restore;
@@ -215,6 +217,50 @@ pub struct PaneBinding {
     pub grid: Option<u64>,
     /// The terminal session the window shows, for a terminal pane.
     pub terminal: Option<TerminalId>,
+    /// The edit pane's mode; `None` for a preview pane, a terminal pane, the drawer, and a pane
+    /// whose window no report has named.
+    pub edit_mode: Option<EditMode>,
+}
+
+/// An edit pane's mode, which it takes when it becomes an edit pane and keeps while it is one
+/// (`specs/pane-model.md#edit-in-place`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum EditMode {
+    /// The pane edits in place.
+    InPlace,
+    /// The pane shows the plain character grid.
+    Plain,
+}
+
+impl EditMode {
+    /// The mode the edit-in-place setting gives a pane: in place when `on`.
+    #[must_use]
+    pub fn from_setting(on: bool) -> Self {
+        if on {
+            Self::InPlace
+        } else {
+            Self::Plain
+        }
+    }
+
+    /// The other mode.
+    #[must_use]
+    pub fn flipped(self) -> Self {
+        match self {
+            Self::InPlace => Self::Plain,
+            Self::Plain => Self::InPlace,
+        }
+    }
+}
+
+/// What Toggle Edit in Place did, as
+/// [`WolfCore::toggle_edit_in_place`](crate::WolfCore::toggle_edit_in_place) answers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EditInPlaceToggle {
+    /// Whether it flipped the active edit pane's mode.
+    pub pane_changed: bool,
+    /// The edit-in-place setting after it.
+    pub setting: bool,
 }
 
 /// Where the restore of a saved tab stands.
@@ -311,6 +357,29 @@ impl View {
     fn terminal(&self, win: i64) -> Option<TerminalId> {
         self.buffers.get(&win).and_then(|b| b.terminal)
     }
+
+    /// What window `win` shows, by the last reports; `None` while none names it.
+    fn shows(&self, win: i64) -> Option<Shows> {
+        if self.previews.contains_key(&win) {
+            return Some(Shows::Preview);
+        }
+        let buffer = self.buffers.get(&win)?;
+        Some(match buffer.terminal {
+            Some(_) => Shows::Terminal,
+            None => Shows::Edit,
+        })
+    }
+}
+
+/// What a pane's window shows, which decides whether the pane is an edit pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shows {
+    /// A buffer that is neither a preview nor a terminal: the pane is an edit pane.
+    Edit,
+    /// A preview scratch.
+    Preview,
+    /// A terminal session.
+    Terminal,
 }
 
 /// A `wolf --wait` handed to the tab with a placed file.
@@ -375,6 +444,18 @@ struct Bound {
     terminal: Option<TerminalId>,
     /// The reports applied before the pane's window was known to exist.
     stamp: u64,
+    /// The edit pane's mode; `None` while the pane is no edit pane.
+    mode: Option<EditMode>,
+    /// The mode a split takes from the pane it split, until a report first names its window.
+    inherit: Option<EditMode>,
+}
+
+impl Bound {
+    /// Drops the mode, and the one a split would take, as the pane is found no edit pane.
+    fn forget_mode(&mut self) {
+        self.mode = None;
+        self.inherit = None;
+    }
 }
 
 /// A file waiting to be placed.
@@ -443,6 +524,7 @@ impl PaneModel {
                 win: b.win,
                 grid: b.grid,
                 terminal: b.terminal,
+                edit_mode: b.mode,
             })
         };
         let leaves = self.leaves();
@@ -599,6 +681,39 @@ impl PaneModel {
         }
     }
 
+    /// Gives each tree pane the mode what its window shows calls for, by `view`: a pane first
+    /// found an edit pane takes the mode a split gave it, else the setting, which `edit_in_place`
+    /// reads at most once per call; a pane found a preview or a terminal drops its mode.
+    pub(crate) fn settle_modes(&mut self, view: &View, edit_in_place: &mut dyn FnMut() -> bool) {
+        let mut setting = None;
+        for id in self.leaves() {
+            let Some(b) = self.bound.get_mut(&id) else {
+                continue;
+            };
+            match view.shows(b.win) {
+                None => {}
+                Some(Shows::Preview | Shows::Terminal) => b.forget_mode(),
+                Some(Shows::Edit) => {
+                    let inherited = b.inherit.take();
+                    if b.mode.is_none() {
+                        b.mode = Some(inherited.unwrap_or_else(|| {
+                            EditMode::from_setting(*setting.get_or_insert_with(&mut *edit_in_place))
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Toggle Edit in Place's part in the model: flips the active pane's mode and answers the
+    /// mode after the flip, or `None`, changing nothing, when the active pane is no edit pane.
+    pub(crate) fn flip_active_mode(&mut self) -> Option<EditMode> {
+        let b = self.bound.get_mut(&self.active?)?;
+        let mode = b.mode?.flipped();
+        b.mode = Some(mode);
+        Some(mode)
+    }
+
     /// The ticket of the watched `FocusWin` core just queued for the pending focus request.
     pub(crate) fn watch_sent(&mut self, ticket: u64) {
         self.pending.set_ticket(ticket);
@@ -676,6 +791,8 @@ impl PaneModel {
                 grid: view.grid_for_win(win),
                 terminal: view.terminal(win),
                 stamp,
+                mode: None,
+                inherit: None,
             },
         );
     }
@@ -974,7 +1091,17 @@ impl PaneModel {
             tree.split(target, id, orientation);
         }
         self.bind(id, win, view, stamp);
+        self.inherit_mode(id, target);
         self.set_active(id);
+    }
+
+    /// Gives `pane`, just split from `from`, the mode `from` has or would take, for `pane` to
+    /// take when a report first shows it an edit pane.
+    fn inherit_mode(&mut self, pane: PaneId, from: PaneId) {
+        let mode = self.bound.get(&from).and_then(|b| b.mode.or(b.inherit));
+        if let Some(b) = self.bound.get_mut(&pane) {
+            b.inherit = mode;
+        }
     }
 
     /// Rule 4, with the restore's clause when it waits for the drawer.

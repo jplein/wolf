@@ -14,9 +14,12 @@ All persistent state lives in one SQLite database, `wolf.sqlite`, in `wolf_core:
 | `window_state`  | One row: the window state, as JSON                                                       | state       |
 | `project_state` | One row per directory: the directory, `last_used`, and the project state as JSON         | state       |
 | `session_state` | One row per saved session: its ID, its directory, `last_used`, and its saved tab as JSON | state       |
+| `settings`      | One row per durable setting: its name and its value                                      | state       |
 | `schema`        | One row per table: its name and schema version                                           | bookkeeping |
 
 The window state, each project state and each saved tab are JSON columns rather than normalized tables, because each tree is always read and written whole. Splitting tabs, layouts and panes into rows would add joins and buy nothing.
+
+The edit-in-place setting is the `edit_in_place` row of `settings`, off while there is none, and [Edit in place](pane-model.md#edit-in-place) says what it decides. Each machine's `wolf.sqlite` holds one, which the application and every session server on that machine share, and another process may change it at any time, so a reader takes the stored value each time it needs one. A front-end reads and flips it through `SettingsStore` with no `WolfCore`, as for a tab with no session.
 
 Beside the database, core keeps the captive Neovims' own files in directories it creates before each launch: swap files in one directory per project, the spell dictionary and any spell files Neovim downloads, and the copy a save makes of a file before overwriting it. They are Neovim's files rather than tables of the database, and [the decisions of wolf-core's `src/`](../notes/crates-wolf-core-src-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users) name them.
 

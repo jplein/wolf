@@ -35,6 +35,7 @@ fn two_leaves() -> PaneLayout {
         win,
         grid: Some(win as u64),
         terminal: None,
+        edit_mode: None,
     };
     PaneLayout {
         version: 1,
