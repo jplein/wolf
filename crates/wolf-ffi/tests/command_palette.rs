@@ -131,8 +131,8 @@ fn command_palette_ranks_static_dynamic_and_mru_rows() {
         "ranked(\"\") must EXCLUDE the CommandPalette row (command_kind {palette_kind})"
     );
 
-    // Open Remote Folder…, Sessions…, End Session and Rename Terminal… are palette rows under
-    // their menu titles.
+    // Open Remote Folder…, Sessions…, End Session, Rename Terminal… and Toggle Edit in Place are
+    // palette rows under their menu titles.
     for (id, query, title) in [
         (
             "open_remote_folder",
@@ -145,6 +145,11 @@ fn command_palette_ranks_static_dynamic_and_mru_rows() {
             "rename_terminal",
             "rename terminal",
             "Rename Terminal\u{2026}",
+        ),
+        (
+            "toggle_edit_in_place",
+            "edit in place",
+            "Toggle Edit in Place",
         ),
     ] {
         let kind = wolf_ffi_command_kind(id.to_string());

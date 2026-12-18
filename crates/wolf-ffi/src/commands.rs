@@ -57,6 +57,7 @@ impl FfiCommand {
             Command::Sessions => command_kind::SESSIONS,
             Command::EndSession => command_kind::END_SESSION,
             Command::RenameTerminal => command_kind::RENAME_TERMINAL,
+            Command::ToggleEditInPlace => command_kind::TOGGLE_EDIT_IN_PLACE,
         };
         Self { kind }
     }

@@ -166,6 +166,10 @@ declare_commands! {
         /// Rename the focused pane's terminal, the drawer's included, or open the terminal
         /// picker to rename one of the tab's terminals when the focused pane is no terminal.
         RenameTerminal,
+        /// Toggle Edit in Place: flip the active edit pane's mode and set the edit-in-place
+        /// setting to it, or, with no edit pane active, flip the setting and say in the toast
+        /// what it became (`specs/pane-model.md#toggle-edit-in-place`).
+        ToggleEditInPlace,
     }
 }
 
@@ -481,6 +485,13 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         id: "rename_terminal",
         ex_command: "WolfRenameTerminal",
         title: "Rename Terminal…",
+        menu: MenuGroup::View,
+    },
+    CommandSpec {
+        command: Command::ToggleEditInPlace,
+        id: "toggle_edit_in_place",
+        ex_command: "WolfToggleEditInPlace",
+        title: "Toggle Edit in Place",
         menu: MenuGroup::View,
     },
 ];

@@ -1370,6 +1370,17 @@ impl WolfCoreHandle {
         })
     }
 
+    /// Toggle Edit in Place, through [`WolfCore::toggle_edit_in_place`]: core flips the active
+    /// edit pane's mode, or the edit-in-place setting with a toast of what it became. A no-op
+    /// once the core has been shut down.
+    pub fn toggle_edit_in_place(&self) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.toggle_edit_in_place();
+            }
+        })
+    }
+
     /// Whether Toggle Edit in Place's menu item is checked, through
     /// [`WolfCore::is_edit_in_place_active`]: the active edit pane's mode, else the edit-in-place
     /// setting. False once the core has been shut down.

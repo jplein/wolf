@@ -2102,6 +2102,7 @@ impl AppShell {
             UiAction::SplitHorizontal => self.pane_op(PaneOp::Split(SplitOrientation::Horizontal)),
             UiAction::SplitVertical => self.pane_op(PaneOp::Split(SplitOrientation::Vertical)),
             UiAction::ZoomPane => self.zoom_pane(),
+            UiAction::ToggleEditInPlace => self.toggle_edit_in_place(),
             // Over the ordered input channel directly: `WolfCore::toggle_full_width` is a one-line
             // `send_input` onto it, and the neighbouring arms' shape wins.
             UiAction::ToggleFullWidth => self.send_input(InputEvent::ToggleFullWidth),
@@ -2736,6 +2737,14 @@ impl AppShell {
     fn zoom_pane(&self) {
         if let Some(tab) = self.inner.tabs.selected() {
             tab.panes().toggle_zoom();
+        }
+    }
+
+    /// Toggle Edit in Place on the selected tab
+    /// ([`crate::pane_view::PaneHandle::toggle_edit_in_place`]).
+    fn toggle_edit_in_place(&self) {
+        if let Some(tab) = self.inner.tabs.selected() {
+            tab.panes().toggle_edit_in_place();
         }
     }
 

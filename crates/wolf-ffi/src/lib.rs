@@ -566,6 +566,9 @@ mod ffi {
         // Whether the active buffer (a preview scratch's source) has a truthy `b:wolf_full_width`.
         // Drives the View > Use full width for content checkmark; false when the core is gone.
         fn is_full_width_active(&self) -> bool;
+        // Toggle Edit in Place through `WolfCore::toggle_edit_in_place`, which shows its own toast;
+        // a no-op when the core is gone.
+        fn toggle_edit_in_place(&self);
         // Whether Toggle Edit in Place's item is checked: the active edit pane's mode, else the
         // edit-in-place setting; false when the core is gone.
         fn is_edit_in_place_active(&self) -> bool;

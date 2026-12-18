@@ -85,7 +85,7 @@ A mode, once taken, stays with the pane. The setting never changes an edit pane'
 
 ### Toggle Edit in Place
 
-`toggle_edit_in_place` flips the active pane's mode when it is an edit pane, and then sets the setting to that pane's mode after the flip. With no edit pane active, as when a preview pane, a terminal pane or the drawer is, or the tab has no pane, it flips the setting. It changes no other pane, and nothing of it reaches Neovim.
+The Toggle Edit in Place command runs `toggle_edit_in_place`, whether from `:WolfToggleEditInPlace`, the command palette or the macOS View menu. It flips the active pane's mode when it is an edit pane, and then sets the setting to that pane's mode after the flip. With no edit pane active, as when a preview pane, a terminal pane or the drawer is, or the tab has no pane, it flips the setting. It changes no other pane.
 
 | Setting before | Active edit pane before | Pane after | Setting after |
 | -------------- | ----------------------- | ---------- | ------------- |
@@ -94,7 +94,11 @@ A mode, once taken, stays with the pane. The setting never changes an edit pane'
 | on             | plain                   | in place   | on            |
 | off            | in place                | plain      | off           |
 
-It answers an `EditInPlaceToggle`: whether it changed a pane, and the setting after it. `is_edit_in_place_active` answers the command's menu checkmark: whether the active pane is an edit pane that edits in place, or, with no edit pane active, whether the setting is on.
+With no edit pane active nothing on screen changes, so the toggle says what the setting became in the tab's message toast, as an ordinary message: `EDIT_IN_PLACE_ON_TOAST`, "Edit in place is on for new edit panes", or `EDIT_IN_PLACE_OFF_TOAST`, "Edit in place is off for new edit panes". The toast is the one part of the toggle that reaches Neovim, which every tab runs, an empty tab included ([application-state.md §8](application-state.md#8-one-neovim-per-tab)).
+
+An empty tab starts with one edit pane, under its empty state, so there the toggle flips that pane's mode, sets the setting to it and shows no toast.
+
+`toggle_edit_in_place` answers an `EditInPlaceToggle`: whether it changed a pane, and the setting after it. `is_edit_in_place_active` answers the command's menu checkmark: whether the active pane is an edit pane that edits in place, or, with no edit pane active, whether the setting is on.
 
 ## The drawer
 

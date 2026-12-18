@@ -143,7 +143,8 @@ impl WolfCore {
 
     /// Toggle Edit in Place: flips the active pane's mode when it is an edit pane and sets the
     /// edit-in-place setting to the mode after the flip, or, with no edit pane active, flips the
-    /// setting. Nothing of it reaches Neovim. Publishes the layout and answers what it did.
+    /// setting and queues its [`EditInPlaceToggle::toast`] as an [`InputEvent::Echo`], the one
+    /// part of it that reaches Neovim. Publishes the layout and answers what it did.
     ///
     /// Each pane's mode is settled over a fresh view first, so a pane Neovim has just made an
     /// edit pane counts as one. `specs/pane-model.md#toggle-edit-in-place` is the contract.
@@ -161,10 +162,16 @@ impl WolfCore {
             None => self.settings.toggle_edit_in_place(),
         };
         self.publish_panes();
-        EditInPlaceToggle {
+        let toggle = EditInPlaceToggle {
             pane_changed: flipped.is_some(),
             setting,
+        };
+        if let Some(toast) = toggle.toast() {
+            self.send_input(InputEvent::Echo {
+                message: toast.to_owned(),
+            });
         }
+        toggle
     }
 
     /// Whether Toggle Edit in Place's menu item is checked: whether the active pane of the

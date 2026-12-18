@@ -1,6 +1,7 @@
 // The native app menu bar; every item's tag is an FFI command kind.
 
 import AppKit
+import WolfFFI
 import WolfKeyMap
 
 /// Builds and installs `NSApp.mainMenu` once. A namespace (`enum` with only static
@@ -43,6 +44,7 @@ enum AppMenu {
     static let openRemoteFolder = Int(CommandKind.openRemoteFolder.ffi)
     static let sessions = Int(CommandKind.sessions.ffi)
     static let endSession = Int(CommandKind.endSession.ffi)
+    static let toggleEditInPlace = Int(CommandKind.toggleEditInPlace.ffi)
   }
 
   /// The dynamic submenus `install` hands back to the coordinator: the Window
@@ -54,12 +56,15 @@ enum AppMenu {
     let openRecent: NSMenu
     /// The dynamic History menu, rebuilt from core on every `menuNeedsUpdate`.
     let history: NSMenu
+    /// The View menu, whose Toggle Edit in Place checkmark `checkEditInPlace(in:handle:)` sets
+    /// on every `menuNeedsUpdate`.
+    let view: NSMenu
   }
 
   /// Installs the standard six-menu bar (App / File / Edit / View / History /
   /// Window) onto `NSApp.mainMenu`, wiring every Wolf item to `target`'s
-  /// `handleCommandMenuItem(_:)`. Returns the Window, Open Recent and History
-  /// submenus so the coordinator can rebuild their dynamic lists.
+  /// `handleCommandMenuItem(_:)`. Returns the Window, Open Recent, History and View
+  /// menus so the coordinator can update what changes in them.
   static func install(target: AppDelegate) -> InstalledMenus {
     let mainMenu = NSMenu()
 
@@ -67,7 +72,8 @@ enum AppMenu {
     let openRecent = NSMenu(title: "Open Recent")
     mainMenu.addItem(fileMenuItem(target: target, openRecent: openRecent))
     mainMenu.addItem(editMenuItem(target: target))
-    mainMenu.addItem(viewMenuItem(target: target))
+    let viewItem = viewMenuItem(target: target)
+    mainMenu.addItem(viewItem)
     // History sits BETWEEN View and Window, the conventional place for a
     // navigation menu.
     let historyItem = historyMenuItem(target: target)
@@ -76,9 +82,19 @@ enum AppMenu {
     mainMenu.addItem(windowItem)
 
     NSApp.mainMenu = mainMenu
-    // Force-unwrap: `windowMenuItem` / `historyMenuItem` always set a submenu.
+    // Force-unwrap: `windowMenuItem`, `historyMenuItem` and `viewMenuItem` always set a submenu.
     return InstalledMenus(
-      window: windowItem.submenu!, openRecent: openRecent, history: historyItem.submenu!)
+      window: windowItem.submenu!, openRecent: openRecent, history: historyItem.submenu!,
+      view: viewItem.submenu!)
+  }
+
+  /// Sets Toggle Edit in Place's checkmark in `menu`, the View menu, from `handle`, the key
+  /// tab's core: on when `is_edit_in_place_active()` holds, and off with no core.
+  /// `AppDelegate.menuNeedsUpdate` calls it as the menu opens, since the read is a request to
+  /// the session server, and `validateMenuItem` runs at every ⌃ or ⌘ chord.
+  static func checkEditInPlace(in menu: NSMenu, handle: WolfCoreHandle?) {
+    let checked = handle?.is_edit_in_place_active() ?? false
+    menu.item(withTag: Tag.toggleEditInPlace)?.state = checked ? .on : .off
   }
 
   /// The History menu: Back `⌘[` / Forward `⌘]` / separator / the active pane's
@@ -278,10 +294,11 @@ enum AppMenu {
   /// The View menu (Toggle Sidebar `⌃⌘s` / Project `⇧⌘e` / Search
   /// `⇧⌘f` / a separator / Reset Font Size `⌘0` / Increase Font Size `⌘=` /
   /// Decrease Font Size `⌘-` / a separator / Command Palette… `⌘p` / Buffer
-  /// Picker… `⌘e` / Preview / Edit / Preview in Another Pane / Edit in Another
-  /// Pane / Terminal `` ⌃` `` / New Terminal / Show Terminal… / Kill Terminal… / Rename
-  /// Terminal… / a separator / Enter Full Screen `⌃⌘f`). The font-size, palette, preview
-  /// and terminal titles mirror `wolf_core::COMMAND_SPECS`.
+  /// Picker… `⌘e` / Preview / Edit / Toggle Edit in Place / Preview in Another Pane /
+  /// Edit in Another Pane / Terminal `` ⌃` `` / New Terminal / Show Terminal… / Kill
+  /// Terminal… / Rename Terminal… / Use full width for content / a separator / Enter Full
+  /// Screen `⌃⌘f`). The font-size, palette, preview, edit-in-place, terminal and full-width
+  /// titles mirror `wolf_core::COMMAND_SPECS`.
   ///
   /// Project / Search are AppDelegate-targeted view-state items
   /// (`showProjectTreeMenuItem`/`showSearchMenuItem`): each reveals the sidebar
@@ -355,6 +372,12 @@ enum AppMenu {
     menu.addItem(
       commandItem(
         title: "Edit", tag: Tag.edit, keyEquivalent: "", target: target))
+    // View > Toggle Edit in Place: always enabled, NO key equivalent; AppDelegate.menuNeedsUpdate
+    // sets its checkmark through checkEditInPlace(in:handle:).
+    menu.addItem(
+      commandItem(
+        title: "Toggle Edit in Place", tag: Tag.toggleEditInPlace, keyEquivalent: "",
+        target: target))
     // View > Preview in Another Pane: reuse or split right. Enabled only on a Markdown buffer.
     menu.addItem(
       commandItem(

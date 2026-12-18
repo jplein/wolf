@@ -116,6 +116,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// history — core is the single source of truth. `nil` until launch.
   private var historyMenu: NSMenu?
 
+  /// The View menu (returned by `AppMenu.install`), whose Toggle Edit in Place checkmark
+  /// `menuNeedsUpdate` sets from the key window's core as it opens. `nil` until launch.
+  private var viewMenu: NSMenu?
+
   /// The key window as far as owning-controller lookups are concerned. While a
   /// picker panel is key, `NSApp.keyWindow` is the borderless child panel (which no
   /// controller owns); the panel is a child window of its `MainWindow`, so resolve
@@ -147,8 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       NSLog("wolf: the open channel is not listening: \(listening)")
     }
 
-    // Keep all three dynamic submenus: Window rebuilds from lifecycle hooks, while Open Recent and
-    // History rebuild lazily in `menuNeedsUpdate`, which dispatches on menu identity.
+    // Keep the menus that change: Window rebuilds from lifecycle hooks, while Open Recent, History
+    // and View's checkmark update in `menuNeedsUpdate`, which dispatches on menu identity.
     let menus = AppMenu.install(target: self)
     windowMenu = menus.window
     openRecentMenu = menus.openRecent
@@ -157,6 +161,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     // active pane, so it always reflects the pane the user is looking at.
     historyMenu = menus.history
     historyMenu?.delegate = self
+    viewMenu = menus.view
+    viewMenu?.delegate = self
 
     // Register fonts and load the config before measuring, so `CellMetrics` resolves the configured
     // family, size and line height. Measured once and shared by every window.
@@ -2133,6 +2139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// * Open Recent -> every machine's recent folders.
   /// * History -> the ACTIVE pane's navigation rows (newest-first, ≤10 distinct,
   ///   one checkmark), pulled fresh from core on every open.
+  /// * View -> Toggle Edit in Place's checkmark, read from core on every open
+  ///   (`AppMenu.checkEditInPlace(in:handle:)`).
   func menuNeedsUpdate(_ menu: NSMenu) {
     let source = controllers.first { $0.owns(effectiveKeyWindow) } ?? controllers.first
     if menu === openRecentMenu {
@@ -2144,6 +2152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
     if menu === historyMenu {
       AppMenu.rebuildHistoryMenu(menu, rows: source?.historyRows() ?? [], target: self)
+      return
+    }
+    if menu === viewMenu {
+      AppMenu.checkEditInPlace(in: menu, handle: source?.handle)
     }
   }
 
@@ -2258,6 +2270,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       // ALWAYS enabled; only the checkmark tracks the active buffer's
       // full-width state.
       item.state = (keyController?.isFullWidthActive ?? false) ? .on : .off
+      return true
+    case .toggleEditInPlace:
+      // Always enabled. Its checkmark is a request to core, set in menuNeedsUpdate, never here.
+      // See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toggle-edit-in-place-checkmark
       return true
     default:
       return true

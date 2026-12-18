@@ -394,6 +394,13 @@ pub enum InputEvent {
         /// The text to show.
         message: String,
     },
+    /// Show `message` in the message toast as an ordinary message and keep it in `:messages`,
+    /// through `nvim_echo` with no highlight. Sent by
+    /// [`crate::WolfCore::toggle_edit_in_place`].
+    Echo {
+        /// The text to show.
+        message: String,
+    },
 }
 
 impl InputEvent {
@@ -453,7 +460,8 @@ impl InputEvent {
             | InputEvent::ToggleFullWidth
             | InputEvent::SetUiFocus { .. }
             | InputEvent::RegisterWait { .. }
-            | InputEvent::EchoError { .. } => false,
+            | InputEvent::EchoError { .. }
+            | InputEvent::Echo { .. } => false,
         }
     }
 
@@ -489,7 +497,8 @@ impl InputEvent {
             | InputEvent::ToggleFullWidth
             | InputEvent::SetUiFocus { .. }
             | InputEvent::RegisterWait { .. }
-            | InputEvent::EchoError { .. } => false,
+            | InputEvent::EchoError { .. }
+            | InputEvent::Echo { .. } => false,
         }
     }
 }
@@ -695,23 +704,27 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
         InputEvent::SetUiFocus { gained } => set_ui_focus(nvim, *gained).await,
         InputEvent::RegisterWait { path, id } => register_wait(nvim, path, *id).await,
         InputEvent::EchoError { message } => echo_error(nvim, message).await,
+        InputEvent::Echo { message } => echo(nvim, vec![Value::from(message.as_str())]).await,
     }
 }
 
 /// Echoes `message` as an `ErrorMsg` into the message history, which shows as a toast: the call
 /// `init.lua`'s `echo_error` makes.
+async fn echo_error(nvim: &mut impl Rpc, message: &str) -> Result<(), Box<CallError>> {
+    echo(nvim, vec![Value::from(message), Value::from("ErrorMsg")]).await
+}
+
+/// Echoes the one `chunk`, its text and then any highlight group, into the message history,
+/// which shows as a toast.
 ///
 /// It is not sent through [`send`], so a failed echo reports nothing: reporting it would echo
 /// again.
-async fn echo_error(nvim: &mut impl Rpc, message: &str) -> Result<(), Box<CallError>> {
+async fn echo(nvim: &mut impl Rpc, chunk: Vec<Value>) -> Result<(), Box<CallError>> {
     let _ = nvim
         .request(
             "nvim_echo",
             vec![
-                Value::Array(vec![Value::Array(vec![
-                    Value::from(message),
-                    Value::from("ErrorMsg"),
-                ])]),
+                Value::Array(vec![Value::Array(chunk)]),
                 Value::from(true),
                 Value::Map(vec![]),
             ],

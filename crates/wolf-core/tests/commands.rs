@@ -250,6 +250,36 @@ fn the_rename_terminal_ex_command_queues_its_command() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// TE2. `:WolfToggleEditInPlace` queues Toggle Edit in Place and nothing else, so the front-end
+/// runs it.
+#[test]
+fn the_toggle_edit_in_place_ex_command_queues_its_command() {
+    let (core, waiter, _file) = common::start_core_with_temp_md(DOC);
+    wait_for_initial_window(&core, &waiter);
+    let queued = core.drain_commands();
+    assert!(
+        queued.is_empty(),
+        "a freshly attached core must have no queued command, so the drain below is the \
+         Ex-command's own; queued at startup: {queued:?}"
+    );
+
+    ex_command(&core, "WolfToggleEditInPlace");
+    let commands = drain_until_command(
+        &core,
+        FLUSH_TIMEOUT,
+        "ToggleEditInPlace from :WolfToggleEditInPlace",
+    );
+    assert_eq!(
+        commands,
+        vec![Command::ToggleEditInPlace],
+        ":WolfToggleEditInPlace must queue exactly [ToggleEditInPlace]; the first non-empty drain \
+         is {commands:?} (another command means its registry row names another Ex-command, and \
+         two mean one typed command queued more than one)"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// The second file's contents in the tests that hide a modified buffer behind the first.
 const SECOND_DOC: &str = "# Second\nother body\n";
 
@@ -1780,6 +1810,25 @@ fn the_rename_terminal_command_is_registered_in_the_view_group() {
         "Command::RenameTerminal's registry row must read (id, ex_command, title, menu) as the \
          right side; another title shows the palette row unlike the menu item, and another id or \
          ex_command means the front-ends' and Neovim's names for it no longer match"
+    );
+}
+
+/// TE1. Toggle Edit in Place is registered under View, beside Preview and Edit, with the menu
+/// item's title and its `:Wolf…` face.
+#[test]
+fn the_toggle_edit_in_place_command_is_registered_in_the_view_group() {
+    let spec = Command::ToggleEditInPlace.spec();
+    assert_eq!(
+        (spec.id, spec.ex_command, spec.title, spec.menu),
+        (
+            "toggle_edit_in_place",
+            "WolfToggleEditInPlace",
+            "Toggle Edit in Place",
+            MenuGroup::View,
+        ),
+        "Command::ToggleEditInPlace's registry row must read (id, ex_command, title, menu) as the \
+         right side; another title shows the palette row unlike the menu item, and another id or \
+         ex_command means the front-ends' and Neovim's names for it disagree"
     );
 }
 

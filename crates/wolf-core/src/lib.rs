@@ -184,8 +184,9 @@ pub use pane_model::{
     pick_initial_window, restore_targets, terminal_restore, zoomed_after, zoomed_other_pane_target,
     DrawerState, EditInPlaceToggle, EditMode, FocusHold, LayoutNode, OtherPaneTarget, OtherSide,
     PaneBinding, PaneId, PaneLayout, PaneOp, PaneRect, PaneTree, PendingFocus, RestorePhase,
-    RestoreTarget, RestoreTargets, TerminalRestore, ZoomEvent, DRAWER_SHARE, MAX_RESTORE_DEPTH,
-    MAX_RESTORE_LEAVES, MIN_PANE_COLS, MIN_PANE_ROWS,
+    RestoreTarget, RestoreTargets, TerminalRestore, ZoomEvent, DRAWER_SHARE,
+    EDIT_IN_PLACE_OFF_TOAST, EDIT_IN_PLACE_ON_TOAST, MAX_RESTORE_DEPTH, MAX_RESTORE_LEAVES,
+    MIN_PANE_COLS, MIN_PANE_ROWS,
 };
 pub use pane_status::{pane_status, PaneStatus, NO_NAME};
 pub use pump::SAVE_AS_AFTER_RESTART;

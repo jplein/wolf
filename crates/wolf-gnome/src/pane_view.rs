@@ -1548,6 +1548,13 @@ impl PaneHandle {
         self.inner.pane_op(PaneOp::ToggleDrawer);
     }
 
+    /// Toggle Edit in Place on this tab's core, as the free `toggle_edit_in_place` runs it, then
+    /// reads the layout core published.
+    pub fn toggle_edit_in_place(&self) {
+        toggle_edit_in_place(&self.inner.core);
+        self.inner.apply_layout();
+    }
+
     /// Hands `path`, a file opened from outside Wolf, to this tab's core
     /// (`WolfCore::place_file`), which places it by `specs/cli-and-file-open.md` §5.2 now or on
     /// a later sync. `path` is in [`wolf_core::OpenTarget::File`]'s form; a missing file opens
@@ -1698,6 +1705,15 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
     }
 
     PaneHandle { inner }
+}
+
+/// Toggle Edit in Place on the tab whose core `core` holds, through its `toggle_edit_in_place`:
+/// core flips the active edit pane's mode, or the edit-in-place setting with a toast of what it
+/// became (`specs/pane-model.md#toggle-edit-in-place`). Does nothing once the core is gone.
+pub fn toggle_edit_in_place(core: &CoreCell) {
+    if let Some(core) = core.borrow().as_ref() {
+        core.toggle_edit_in_place();
+    }
 }
 
 /// Ceils a pane dimension (px) to at least one pixel, as a content-size floor under

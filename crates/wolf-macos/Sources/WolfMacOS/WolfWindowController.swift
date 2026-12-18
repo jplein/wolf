@@ -859,6 +859,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     paneContainer?.toggleZoom()
   }
 
+  /// Toggle Edit in Place: flips this window's active edit pane's mode, or the edit-in-place
+  /// setting with a toast of what it became, through `PaneContainerView.toggleEditInPlace()`.
+  func toggleEditInPlace() {
+    paneContainer?.toggleEditInPlace()
+  }
+
   /// Toggles the active buffer's content width between the `PaneContainerView.maxGridCols`
   /// cap and full pane width (`:WolfFullWidth`). Core flips `b:wolf_full_width` on the
   /// effective buffer (the SOURCE buffer for a preview scratch) and re-emits

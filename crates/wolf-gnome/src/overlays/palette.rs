@@ -1863,6 +1863,29 @@ mod tests {
         }
     }
 
+    /// The palette offers Toggle Edit in Place, which has no primary-menu row and no chord, under
+    /// its registry title for the words of that title.
+    #[test]
+    fn the_edit_in_place_query_offers_the_toggle_row() {
+        let rows = palette_rows(&[], &[], &[], "edit in place", PALETTE_MAX_ROWS);
+        let Some(row) = rows
+            .iter()
+            .find(|row| row.command == Some(Command::ToggleEditInPlace))
+        else {
+            panic!(
+                "palette_rows for \"edit in place\" must offer the Toggle Edit in Place row; it \
+                 offers {:?}. None means the command is not dispatched on GTK, or its title \
+                 does not hold the query",
+                rows.iter().map(|row| &row.display).collect::<Vec<_>>()
+            )
+        };
+        assert_eq!(
+            row.display, "Toggle Edit in Place",
+            "the Toggle Edit in Place row must show its registry title; another means the \
+             registry row's title changed or the palette shows another field"
+        );
+    }
+
     /// The markdown-preview smokes' two queries each rank the row they name FIRST,
     /// and the ONE state that would invert `prv` is stated outright rather than
     /// assumed away.

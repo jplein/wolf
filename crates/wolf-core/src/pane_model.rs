@@ -263,6 +263,28 @@ pub struct EditInPlaceToggle {
     pub setting: bool,
 }
 
+/// The toast of a Toggle Edit in Place that changed no pane and turned the setting on.
+pub const EDIT_IN_PLACE_ON_TOAST: &str = "Edit in place is on for new edit panes";
+
+/// The toast of a Toggle Edit in Place that changed no pane and turned the setting off.
+pub const EDIT_IN_PLACE_OFF_TOAST: &str = "Edit in place is off for new edit panes";
+
+impl EditInPlaceToggle {
+    /// The toast that says what the setting became, [`EDIT_IN_PLACE_ON_TOAST`] or
+    /// [`EDIT_IN_PLACE_OFF_TOAST`], when the toggle changed no pane and so nothing on screen;
+    /// `None` when it flipped the active edit pane.
+    #[must_use]
+    pub fn toast(self) -> Option<&'static str> {
+        if self.pane_changed {
+            None
+        } else if self.setting {
+            Some(EDIT_IN_PLACE_ON_TOAST)
+        } else {
+            Some(EDIT_IN_PLACE_OFF_TOAST)
+        }
+    }
+}
+
 /// Where the restore of a saved tab stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RestorePhase {

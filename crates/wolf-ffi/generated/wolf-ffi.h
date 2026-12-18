@@ -741,6 +741,7 @@ void __swift_bridge__$WolfCoreHandle$new_buffer(void* self);
 void __swift_bridge__$WolfCoreHandle$toggle_terminal(void* self);
 void __swift_bridge__$WolfCoreHandle$toggle_full_width(void* self);
 bool __swift_bridge__$WolfCoreHandle$is_full_width_active(void* self);
+void __swift_bridge__$WolfCoreHandle$toggle_edit_in_place(void* self);
 bool __swift_bridge__$WolfCoreHandle$is_edit_in_place_active(void* self);
 bool __swift_bridge__$WolfCoreHandle$full_width_for_win(void* self, int64_t win);
 void* __swift_bridge__$WolfCoreHandle$copy_selection(void* self);

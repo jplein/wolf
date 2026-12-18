@@ -228,6 +228,9 @@ pub(crate) mod command_kind {
         END_SESSION = 37,
         /// Rename the focused pane's terminal, or open the terminal picker to rename one.
         RENAME_TERMINAL = 38,
+        /// Toggle Edit in Place: flip the active edit pane's mode and the setting with it, or the
+        /// setting alone with a toast when no edit pane is active.
+        TOGGLE_EDIT_IN_PLACE = 39,
     }
 
     /// The values no command holds: a removed command's, never reused. Swift decodes each as
