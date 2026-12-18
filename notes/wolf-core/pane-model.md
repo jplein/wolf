@@ -66,4 +66,12 @@ Edit in Another Pane needs no marker on its split, although the split must not i
 
 The model stays pure: the setting reaches `settle_modes` as a closure `WolfCore` builds over its `SettingsStore`, called at most once per settle and only when a pane takes the setting, so `wolf.sqlite` is read only then and `PaneModel::sync` takes no setting.
 
-Toggle Edit in Place is a `WolfCore` method rather than a `PaneOp`, because it answers what it did and writes the setting, and `pane_op` does neither. It queues its own toast, so both front-ends show one text, and a session's toggle shows it in the server's Neovim, whose toast every client mirrors. It settles the modes over a fresh view first, so a pane Neovim has just made an edit pane counts as one. It does not cancel what a restore waits for on its reopened drawer, and it does not save the tab, which holds no mode.
+Toggle Edit in Place is a `WolfCore` method rather than a `PaneOp`, because it answers what it did and writes the setting, and `pane_op` does neither. It queues its own toast, so both front-ends show one text, and a session's toggle shows it in the server's Neovim, whose toast every client mirrors. It settles the modes over a fresh view first, so a pane Neovim has just made an edit pane counts as one. It does not cancel what a restore waits for on its reopened drawer.
+
+It saves the tab, which holds each edit pane's mode, because flipping a pane sends Neovim nothing, so the flip itself wakes no sync that would save it.
+
+## A restore gives each edit leaf its saved mode
+
+A restore reads each pane's saved mode from the tab as saved, before `app_state::restored_tab` rewrites it. The rewrite turns a preview whose source is missing into an empty edit pane, which takes the setting as a new pane does, and leaves nothing to tell it from a plain one. So every caller of `restore_panes` hands it the tab as saved: a session server its row, GNOME's `pane_view::restore_saved_tab`, and macOS the `tab` of `WindowStateCodec.Rebuild`.
+
+A rebuilt leaf holds its saved mode as a split holds the mode it inherits, and takes it when a report first shows it an edit pane, so a capture made before then writes no `in_place` for it. A lone edit pane with no file rebuilds nothing, and the pane its extras apply to may already have taken the setting, so the restore replaces that pane's mode at once.

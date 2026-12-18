@@ -50,7 +50,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - Each intent is stamped with the count of `wolf_windows` reports applied before it, and a pane closes on a later report that lacks its window ([why](../../../notes/wolf-core/pane-model.md#a-pane-closes-on-a-report-that-lacks-its-window)).
 - A focus request ends on Neovim's answer to its `FocusWin`, matched by the ticket `FocusLedger` issues ([why](../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
 - A restore advances through `RestorePhase`, every failure ending `Failed`, and placed files wait for its rebuild, never its reopened drawer ([why](../../../notes/wolf-core/pane-model.md#the-restores-phases)).
-- An edit pane's mode is pane-model state, taken when the reports first show the pane an edit pane: from the pane a split came from, else from the edit-in-place setting, read then ([Edit in place](../../../specs/pane-model.md#edit-in-place), [why](../../../notes/wolf-core/pane-model.md#an-edit-panes-mode-is-settled-from-the-reports)).
+- An edit pane's mode is pane-model state, taken when the reports first show the pane an edit pane: from the pane a split came from, from its saved tab for a restored leaf, else from the edit-in-place setting, read then ([Edit in place](../../../specs/pane-model.md#edit-in-place), [why](../../../notes/wolf-core/pane-model.md#an-edit-panes-mode-is-settled-from-the-reports)). `restore_panes` takes the tab as saved, never as `app_state::restored_tab` rewrites it ([why](../../../notes/wolf-core/pane-model.md#a-restore-gives-each-edit-leaf-its-saved-mode)).
 
 ## Launching Neovim
 

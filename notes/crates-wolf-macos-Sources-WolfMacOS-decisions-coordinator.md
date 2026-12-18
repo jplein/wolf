@@ -60,7 +60,7 @@ Saved tabs that no view took at launch, because their core failed to start or th
 
 **At quit, the window state is on disk before any Neovim exits**, in the order [§4](../specs/application-state.md#cursor-and-scroll-capture) gives, through `SessionSeam.terminate` once [Quit's check](#closing-a-window-and-quitting-ask-every-tab) passes. `wolf_ffi_app_state_flush` blocks on the writer, because `WolfCoreHandle::shutdown` does not flush the store, so nothing else orders the two.
 
-The passive launch working directory is deliberately not written and not recorded in the recent-directories list, which is what keeps Open Recent clean. Each folder tab rebuilds `FfiAppTab.restored()`, in which a missing file is an empty pane and a zoom on it is dropped, while its core's seed keeps the tab as saved.
+The passive launch working directory is deliberately not written and not recorded in the recent-directories list, which is what keeps Open Recent clean. Each folder tab's views rebuild `FfiAppTab.restored()`, in which a missing file is an empty pane and a zoom on it is dropped, while its core takes the tab as saved, for its seed and for its restore, which rewrites it the same way.
 
 The windows come back frontmost first: assembly orders them back to front, each with its selected tab in front of its group, then minimizes the minimized ones and makes the first other one key. Only then does the launch seed the stacking order from them, because each restored `build()` makes its window key in creation order, and those focus changes would reorder it.
 

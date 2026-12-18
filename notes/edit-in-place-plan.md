@@ -113,7 +113,7 @@ A file opened from the command line, as `wolf FILE`, follows the same rules as a
 ### What this touches
 
 - **Pane mode.** A pane's mode is derived and never stored: it is in preview mode when its window appears in `Snapshot.previews`, and in edit mode otherwise. An edit pane's in-place mode outlives the file it shows, so the pane model has to hold it.
-- **Saved state.** A saved pane's `kind` is one of `edit`, `preview` or `terminal`. The in-place mode joins it as a fourth kind or as a flag on `edit`, and the setting needs a home in the database.
+- **Saved state.** A saved pane's `kind` is one of `edit`, `preview` or `terminal`, and the in-place mode is the `edit` pane's `in_place` flag rather than a fourth kind. The setting is a row of the database's `settings` table.
 - **A pane already showing the file.** The file-open spec focuses an editor pane that already shows the file and does not count a preview of it. An edit pane counts in either mode.
 
 ## Units

@@ -54,6 +54,6 @@ AppKit tints a selected source-list label only while its row view is emphasized,
 
 ## A tab the store read is written as read
 
-`RestoreSeam.SavedTab` and `SavedPaneNode` project a saved tab for the views, and hold only what the views restore: no terminal's number or name, and no count of started terminals. Every commit writes a launch's orphan back until a later attach opens it, and a write of its projection would drop those fields, so a restored session would forget its terminals' names and number them again ([application-state §5](../specs/application-state.md#5-restoring-at-launch)).
+`RestoreSeam.SavedTab` and `SavedPaneNode` project a saved tab for the views, and hold only what the views restore and each edit leaf's mode, which `WindowStateCodec` replays when it writes a tree: no terminal's number or name, and no count of started terminals. Every commit writes a launch's orphan back until a later attach opens it, and a write of its projection would drop those fields, so a restored session would forget its terminals' names and number them again ([application-state §5](../specs/application-state.md#5-restoring-at-launch)).
 
 So the orphan carries the `FfiAppTab` launch read, which holds every field, and `wolf_ffi_app_state_add_loaded_tab` pushes it whole. Mirroring the fields in the projection instead would keep a second model of the saved tab to extend with every field the Rust one gains. GNOME carries its orphans whole too, as `TabEntry::Saved` from `state_seam::unopened_window`.

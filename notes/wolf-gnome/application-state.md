@@ -84,7 +84,9 @@ The restart path asks for no capture, and core forgets a dead Neovim's views whe
 
 ## Restoring the extras
 
-`tab_view::open_tab` hands every planned tab that is not empty and has a saved tab to core's `restore_panes`, which rebuilds it and applies the extras ([Restoring a saved tab](../../specs/pane-model.md#restoring-a-saved-tab)). Once the published restore phase leaves `Waiting`, core seeds each leaf's saved view for its captures, and the pane view seeds each preview's saved scroll and each edit pane's pending view, each unless the restore failed or the restored leaves do not number the saved root's, since a leaf Neovim could not make would shift the views onto the wrong panes.
+`tab_view::open_tab` hands every planned tab that is not empty and has a saved tab to core's `restore_panes`, as saved ([why](../wolf-core/pane-model.md#a-restore-gives-each-edit-leaf-its-saved-mode)), which rebuilds it and applies the extras ([Restoring a saved tab](../../specs/pane-model.md#restoring-a-saved-tab)).
+
+Once the published restore phase leaves `Waiting`, core seeds each leaf's saved view for its captures, and the pane view seeds each preview's saved scroll and each edit pane's pending view, each unless the restore failed or the restored leaves do not number the saved root's, since a leaf Neovim could not make would shift the views onto the wrong panes.
 
 **A restored edit view is applied a second time, once the tab's shown grids have settled.** The rebuild applies it at Neovim's own window size, and sizing each grid afterwards re-scrolls the window ([why](../wolf-core/layout-and-state.md#a-saved-view-is-applied-twice)). So each restored edit pane holds its view as pending. Once core's restore is past `AwaitingDrawer`, and every pane readiness counts is sized as it requested, the pane view sends each shown pane's view through `WolfCore::set_window_cursor`.
 
