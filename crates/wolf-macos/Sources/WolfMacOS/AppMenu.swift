@@ -47,10 +47,10 @@ enum AppMenu {
     static let toggleEditInPlace = Int(CommandKind.toggleEditInPlace.ffi)
   }
 
-  /// The dynamic submenus `install` hands back to the coordinator: the Window
-  /// submenu (rebuilt with the per-window list) and the Open Recent submenu
-  /// (rebuilt lazily via `NSMenuDelegate.menuNeedsUpdate` from the recent-dirs
-  /// MRU).
+  /// The menus `install` hands back to the coordinator for what changes in them after
+  /// launch: the Window submenu (rebuilt with the per-window list), the Open Recent and
+  /// History submenus (rebuilt in `NSMenuDelegate.menuNeedsUpdate`), and the View menu
+  /// (its Toggle Edit in Place checkmark).
   struct InstalledMenus {
     let window: NSMenu
     let openRecent: NSMenu
