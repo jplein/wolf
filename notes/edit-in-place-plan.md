@@ -72,14 +72,14 @@ When no edit, preview or edit-in-place pane is active, as when a terminal pane i
 
 A file opened from the command line, as `wolf FILE`, follows the same two rules as an open from a picker, an open dialog or a sidebar row.
 
-### Readings to confirm
-
-These fill gaps in the rules above and were not stated.
+### Conversions and fallbacks
 
 - **Preview.** Preview and Preview in Another Pane leave the default alone, so it has the values Edit and Edit in place only.
 - **Scope.** The default is one value for the application, not one per project or per tab.
-- **From an edit-in-place pane.** Edit and Preview convert the pane where it is, and their other-pane flavors act on its file as they do from an edit pane.
-- **A file that is not Markdown.** It opens as a plain edit and the pane becomes an edit pane, as a preview-mode pane does when `preview_file` returns `0`.
+- **From an edit-in-place pane.** Edit and Preview convert the pane where it is.
+- **A file that is not Markdown.** It opens as a plain edit and the pane becomes an edit pane, as a preview-mode pane does when `preview_file` returns `0`. This fallback leaves the default alone: only the Edit and Edit in Another Pane commands set it to Edit.
+
+One consequence of the fallback is worth checking against use. After it, the active pane is an edit pane, so the next Markdown file opened there opens as a plain edit, whatever the default.
 
 ### What this touches
 
