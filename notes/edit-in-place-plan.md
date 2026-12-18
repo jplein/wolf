@@ -65,10 +65,12 @@ Edit in Place is one command. It runs on an edit pane or a preview pane and conv
 
 When an edit, preview or edit-in-place pane is active, a file opens in a pane of that kind. A preview-mode pane already routes a picker, an open dialog and a sidebar row this way, as [the preview output section of the architecture spec](../specs/architecture.md#output-preview-core--front-end) describes.
 
-When no pane is active, the file opens in the default kind. The default is durable state in `wolf.sqlite`, the database [the application state spec](../specs/application-state.md) describes, and it starts as Edit.
+When no edit, preview or edit-in-place pane is active, as when a terminal pane is or the tab has no pane, the file opens in the default kind. The default is durable state in `wolf.sqlite`, the database [the application state spec](../specs/application-state.md) describes, and it starts as Edit.
 
 - Choosing Edit in Place sets the default to Edit in place.
 - Choosing Edit or Edit in Another Pane sets it back to Edit.
+
+A file opened from the command line, as `wolf FILE`, follows the same two rules as an open from a picker, an open dialog or a sidebar row.
 
 ### Readings to confirm
 
@@ -78,13 +80,14 @@ These fill gaps in the rules above and were not stated.
 - **Scope.** The default is one value for the application, not one per project or per tab.
 - **From an edit-in-place pane.** Edit and Preview convert the pane where it is, and their other-pane flavors act on its file as they do from an edit pane.
 - **A file that is not Markdown.** It opens as a plain edit and the pane becomes an edit pane, as a preview-mode pane does when `preview_file` returns `0`.
-- **A terminal pane active.** It counts as no file pane being active, so the default applies.
 
 ### What this touches
 
 - **Pane mode.** A pane's mode is derived and never stored: it is in preview mode when its window appears in `Snapshot.previews`. An edit-in-place pane needs its own derivation or a stored mode, and that choice depends on [which window](#smaller-questions) the unit window is.
 - **Saved state.** A saved pane's `kind` is one of `edit`, `preview` or `terminal`, so a fourth value joins them, and the default needs a home in the database.
-- **Opening from the command line.** [The file-open spec](../specs/cli-and-file-open.md) places `wolf FILE` in the active pane only when that is an editor pane, and otherwise prefers the leftmost editor pane over an active preview. That differs from the rule above, and which of them governs a command-line open is undecided.
+- **Opening from the command line.** [The file-open spec](../specs/cli-and-file-open.md) places `wolf FILE` in the active pane only when that is an editor pane, prefers the leftmost editor pane over an active preview, and turns a preview pane it reuses into an editor pane. Those rules give way to the ones above.
+- **A pane already showing the file.** The same spec focuses an editor pane that already shows the file and does not count a preview of it. Whether an edit-in-place pane showing the file counts is to settle when that spec is rewritten, and it edits the file, which argues that it does.
+- **The pane the default applies to.** With no file pane active, the spec's list still chooses the pane: a leftmost pane, or a new one from a whole-tab split. The file opens there in the default kind.
 
 ## Units
 
@@ -334,7 +337,6 @@ Neither was tested. The measurements above ran without a GUI.
 ### Smaller questions
 
 - **Which window.** The unit window can be a float, or the pane's own window with its grid resized. A float reports its own height through `winheight()`, and a resized grid does not, which favours the float.
-- **Opening from the command line.** Whether `wolf FILE` follows the active pane's kind, as [What this touches](#what-this-touches) sets out.
 - **The cursor off screen.** Whether the page shows that the cursor is out of view, and in which direction.
 - **Raw list items.** Whether the grid is shifted so a raw item's text lines up with its rendered siblings.
 - **Wrapping in tables.** Whether the unit window sets `nowrap` for a table, and scrolls sideways.
@@ -350,7 +352,7 @@ Neither was tested. The measurements above ran without a GUI.
 - `specs/markdown-stylesheet.md`: the unit markers, the slot and the highlight styles.
 - `specs/pane-model.md`: the third kind of pane, and where an opened file is placed.
 - `specs/application-state.md`: the saved pane `kind` and the default.
-- `specs/cli-and-file-open.md`: once the command-line question is answered.
+- `specs/cli-and-file-open.md`: the placement of `wolf FILE` by the active pane's kind and the default.
 - `specs/command-lifecycle.md`: the Edit in Place command.
 
 ## Suggested order
