@@ -10,6 +10,7 @@ Its subdirectories are folders of this module, not modules, and this README cove
 
 - `AppDelegate` is the coordinator: launch and restore, the live tabs, the window state and the menus' actions.
 - `AppMenu` and `CommandDispatcher` follow [the command lifecycle](../../../../specs/command-lifecycle.md).
+- `AppDelegate.menuNeedsUpdate` sets Toggle Edit in Place's checkmark as the View menu opens, and `validateMenuItem` never reads it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toggle-edit-in-place-checkmark)).
 - [`Pickers/`](Pickers/README.md) holds the overlays a tab opens over its editor.
 
 ## Tabs and threads

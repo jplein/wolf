@@ -138,6 +138,12 @@ Hidden terminal views and preview web views are kept with `isHidden` set, never 
 
 The view never sends `pane_focus` for a pane the zoom hides, which core would answer by unzooming ([Zoom](../specs/pane-model.md#zoom)). `mouseDown` hit-tests `paneRects()`, which holds only the shown panes, and `focusPreviewPane(win:)` answers a click in a preview web view, which AppKit never delivers to a hidden view.
 
+## The Toggle Edit in Place checkmark
+
+AppKit validates every item of a menu at each ⌃ or ⌘ chord, whether or not one of them matches it, and calls no `NSMenuDelegate` method then. A scratch program measured it on macOS 27.0.1, its window not key under the sandbox: in a View menu holding a `` ⌃` `` item and an item with no key equivalent, each of ⌃W, ⌘X and `` ⌃` `` sent through `NSApp.sendEvent` validated both items once, called neither `menuNeedsUpdate(_:)` nor `menuWillOpen(_:)`, and a plain `a` validated neither. Neovim takes ⌃ chords all the time, so a `validateMenuItem` case runs at each one.
+
+`is_edit_in_place_active()` is a request to the tab's session server, where `is_full_width_active()` reads the client's replica of the snapshot ([The client](../specs/sessions.md#the-client)), so a case reading it would wait on that server at every chord, over `ssh` for a tab of another machine. `validateMenuItem` leaves Toggle Edit in Place's checkmark alone, and `AppDelegate.menuNeedsUpdate` sets it through `AppMenu.checkEditInPlace(in:handle:)` as the View menu opens, once per opening.
+
 ## Nerd Font icons
 
 Every grid face, in the Neovim grid and the terminal panes alike, falls back to the bundled [Symbols Nerd Font Mono](../bazel/nerd-fonts-symbols/README.md) for a glyph it lacks, so the Private Use Area icons that prompts, `ls` replacements and Neovim plugins print render under any configured family, as in Ghostty. The cascade list is built in [`CellMetrics`](../crates/wolf-macos/Sources/WolfMacOS/CellMetrics.swift).
