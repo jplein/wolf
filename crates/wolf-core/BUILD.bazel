@@ -110,6 +110,26 @@ rust_binary(
     ],
 )
 
+# A person's timed run of a file search over a large generated repository; no gate runs it.
+rust_binary(
+    name = "file_list_probe",
+    srcs = ["examples/file_list_probe.rs"],
+    edition = "2021",
+    data = [
+        "//bazel/nvim:nvim_tree",
+        "//runtime/nvim:init.lua",
+    ],
+    env = {
+        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
+        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
+    },
+    deps = [
+        ":wolf_core",
+        "@crates//:libc",
+        "@crates//:tempfile",
+    ],
+)
+
 wolf_nvim_test(name = "file_search")
 
 wolf_nvim_test(
@@ -168,6 +188,12 @@ wolf_nvim_test(name = "file_search_bounds")
 # Own binary: its cases set the process-global `WOLF_SEARCH_FLUSH_MS` and `WOLF_RESCAN_DEBOUNCE_MS`.
 wolf_nvim_test(
     name = "file_search_publish",
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "file_search_git",
+    # Medium: G3 builds a repository of more files than the walk's entry cap, twice.
     size = "medium",
 )
 

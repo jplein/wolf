@@ -183,3 +183,39 @@ fn picker_ranks_with_rank_matches_top_n_and_never_rank_matches() {
          `rank_matches` checks nothing"
     );
 }
+
+/// An entry of the dotted-directory fixture: `display` under the root `/proj`.
+fn entry(display: &str) -> FileEntry {
+    FileEntry {
+        path: PathBuf::from(format!("/proj/{display}")),
+        display: display.to_owned(),
+        mru_rank: None,
+    }
+}
+
+/// The file picker lists files under directories whose names begin with a period, for the empty
+/// query and for a query that names one.
+#[test]
+fn picker_rows_list_files_under_dotted_directories() {
+    let entries = [
+        entry(".circleci/config.yml"),
+        entry(".buildkite/pipeline/README.md"),
+        entry("src/main.rs"),
+    ];
+
+    let all = displays(&picker_rows("", &entries));
+    for dotted in [".circleci/config.yml", ".buildkite/pipeline/README.md"] {
+        assert!(
+            all.iter().any(|display| display == dotted),
+            "picker_rows(\"\") must list {dotted:?}, a file under a directory whose name begins \
+             with a period; it gives {all:?}"
+        );
+    }
+
+    let named = displays(&picker_rows("circleci", &entries));
+    assert_eq!(
+        named.first().map(String::as_str),
+        Some(".circleci/config.yml"),
+        "picker_rows(\"circleci\") must give .circleci/config.yml first; it gives {named:?}"
+    );
+}

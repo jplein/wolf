@@ -23,11 +23,13 @@
 //! worker spawns after the cancel, and rg's exit ends the worker's read, so a search
 //! that has printed nothing stops too. The worker reaps rg either way.
 //!
-//! rg takes the picker walk's ignore rules from [`crate::files::PROJECT_IGNORE`],
-//! so dot-directories such as `.github/` are searched, `.gitignore` applies
+//! rg takes the walk's ignore rules from [`crate::files::PROJECT_IGNORE`] in every
+//! project, so dot-directories such as `.github/` are searched, `.gitignore` applies
 //! outside a repository too, and `.ignore` and `.rgignore` do not; and it never
 //! descends into the directories the walk prunes
-//! ([`crate::files::EXCLUDED_DIR_NAMES`]: `.git/` and `.wolf/`).
+//! ([`crate::files::EXCLUDED_DIR_NAMES`]: `.git/` and `.wolf/`). In a git working
+//! tree the picker's list takes the git rule instead, so the two can differ
+//! (`specs/project-files.md#6-content-search`).
 //!
 //! ## Non-UTF-8 limitation
 //!

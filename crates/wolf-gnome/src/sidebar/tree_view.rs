@@ -1018,6 +1018,38 @@ mod tests {
         }
     }
 
+    // === children_for ===
+
+    /// A directory whose name begins with a period is listed like any other, and its children
+    /// are projected (`specs/project-files.md#4-names-that-begin-with-a-period`).
+    ///
+    /// Revert that must redden it: filtering out `Dir` nodes whose name begins with `.` in
+    /// `children_for` — the root's children then lack `.circleci`.
+    #[test]
+    fn children_for_lists_a_dotted_directory() {
+        let index = TreeIndex::build(&[
+            fe(".circleci/config.yml"),
+            fe("docs/intro.md"),
+            fe("readme.md"),
+        ]);
+
+        assert_eq!(
+            children_for(&index, ""),
+            vec![
+                dir(".circleci", ".circleci"),
+                dir("docs", "docs"),
+                file("readme.md", "readme.md"),
+            ],
+            "the root's children must hold the dotted directory .circleci beside docs, \
+             directories first; a missing .circleci is a projection hiding a leading period"
+        );
+        assert_eq!(
+            children_for(&index, ".circleci"),
+            vec![file("config.yml", ".circleci/config.yml")],
+            "the dotted directory's children must be its file"
+        );
+    }
+
     // === root_node ===
 
     /// The sidebar's top level is ONE synthetic directory node named after the

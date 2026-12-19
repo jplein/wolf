@@ -126,7 +126,7 @@ const OPEN_FILES_EVENT: &str = "wolf_open_files";
 /// `FocusGained`), which arrive as `[event_name, ""]`. The payload
 /// is `[event_name, abs_path]`. It goes to the sibling
 /// [`SearchRegistry`](crate::files::SearchRegistry), which debounces and
-/// re-walks every live file-search session. It touches NO snapshot state: no
+/// rescans every live file-search session. It touches NO snapshot state: no
 /// snapshot lock, no `seq` bump, and no handler-level wake (each session's own
 /// wake fires when its rescan swaps).
 const FS_CHANGED_EVENT: &str = "wolf_fs_changed";

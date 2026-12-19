@@ -729,7 +729,7 @@ pub struct FrameDelta {
 pub struct FileSearchUpdate {
     /// The client's id for the search.
     pub search: u64,
-    /// Whether `entries` replace every entry sent before, as after a re-walk.
+    /// Whether `entries` replace every entry sent before, as after a rescan.
     pub reset: bool,
     /// The entries past those last sent, or every entry when `reset`.
     pub entries: Vec<FileEntry>,

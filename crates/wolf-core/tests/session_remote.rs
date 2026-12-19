@@ -10,8 +10,8 @@
 //! channel, and `Remotes` hands out one open `Remote` per machine and connects a new one once it
 //! closed; the broker's `ensure` starts a session no server runs under its ID and leaves a running
 //! one alone; and a client through the relay lists the machine's files and tree and follows a
-//! write, finds a line by content search, reads the machine's recent files, and is served a
-//! preview's image.
+//! write, lists a git project's files by the git rule, finds a line by content search, reads the
+//! machine's recent files, and is served a preview's image.
 //!
 //! No `sshd` runs. [`remote_base`] points `WOLF_SSH_BIN`, once per binary, at a stand-in that runs
 //! the remote command on this machine as `sshd` would, in a directory of [`MACHINES`] that is the
@@ -30,8 +30,9 @@
 //! - Every `exec` from the stand-in to `wolf` keeps the stand-in's pid, so the pid its call file
 //!   is named by is the `wolf` process's.
 //! - The machines share this machine's filesystem, so a client that read its own disk would list,
-//!   search and serve the same files as a server; RM14 to RM16 tell the two apart only by their
-//!   falsifiers. RM17's recent files are the exception, kept in the machine's state directory.
+//!   search and serve the same files as a server; RM14 to RM16 and RM18 tell the two apart only by
+//!   their falsifiers. RM17's recent files are the exception, kept in the machine's state
+//!   directory.
 //! - No directory at or above the base holds a `.git`, which RM16 asserts, so a preview's root is
 //!   its project and a file in the machine's home lies outside it.
 
@@ -1198,6 +1199,16 @@ fn attached_project(
         std::fs::write(&path, text)
             .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
     }
+    attach_to_project(machine, ends, project)
+}
+
+/// Opens the session of `project`, [`PROJECT`] under `machine`'s home as the case made it, through
+/// the broker, recording it in `ends`, and attaches a client.
+fn attach_to_project(
+    machine: &Machine,
+    ends: &mut EndsRemoteSessions,
+    project: PathBuf,
+) -> Attached {
     let remote = connect(machine, None);
     let opened = remote
         .open_dir(PROJECT)
@@ -1470,5 +1481,78 @@ fn a_client_through_the_relay_reads_the_machines_recent_files() {
         Some(("top.md".to_owned(), Some(0))),
         "the file search's first entry must be the recent top.md at rank 0, as Some((display, \
          rank)); other.md first, or a rank of None, is a search seeded with no recent file"
+    );
+}
+
+/// Runs `git` with `args` in `dir`, with the developer's configuration shut out on the command and
+/// a fixed author, and panics with its output when it fails.
+fn git_in(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Wolf Test")
+        .env("GIT_AUTHOR_EMAIL", "wolf-test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Wolf Test")
+        .env("GIT_COMMITTER_EMAIL", "wolf-test@example.invalid")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .unwrap_or_else(|e| {
+            panic!(
+                "premise: could not run git {args:?} in {}: {e}",
+                dir.display()
+            )
+        });
+    assert!(
+        out.status.success(),
+        "premise: git {args:?} in {} exited with {}; stderr: {}",
+        dir.display(),
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// RM18. A client through the relay lists a git project's files by the git rule of
+/// `specs/project-files.md`: a tracked file that an ignore rule matches is listed, and an untracked
+/// one is not.
+#[test]
+fn a_client_through_the_relay_lists_a_git_projects_files() {
+    let m = machine("rm18-git", Profile::BashLogin);
+    let mut ends = EndsRemoteSessions::new(&m);
+    let project = PathBuf::from(home_dir(&m, PROJECT));
+    git_in(&project, &["init", "-q", "-b", "main"]);
+    write(&project.join(".gitignore"), "*.log\n");
+    write(&project.join("kept.log"), "tracked though ignored\n");
+    std::fs::create_dir(project.join(".circleci")).expect("failed to create .circleci/");
+    write(&project.join(".circleci/config.yml"), "version: 2\n");
+    git_in(&project, &["add", "-A"]);
+    git_in(&project, &["add", "-f", "kept.log"]);
+    git_in(&project, &["commit", "-q", "-m", "fixture"]);
+    std::fs::create_dir(project.join("notes")).expect("failed to create notes/");
+    write(&project.join("notes/untracked.md"), "untracked\n");
+    write(&project.join("debug.log"), "ignored\n");
+
+    let a = attach_to_project(&m, &mut ends, project);
+    let search = a.client.start_file_search(no_wake());
+    poll_state(
+        "the file search to complete, as (complete, sorted displays)",
+        || listing(&search),
+        |(complete, _)| *complete,
+    );
+    assert_eq!(
+        listing(&search).1,
+        [
+            ".circleci/config.yml",
+            ".gitignore",
+            "kept.log",
+            "notes/untracked.md"
+        ],
+        "the complete file search of a git project must list its tracked files, kept.log \
+         though `*.log` matches it, and the untracked notes/untracked.md, sorted; the left is \
+         what it lists. kept.log missing is a listing that applied the ignore rule to a tracked \
+         file; debug.log listed, one that applied no ignore rule"
     );
 }

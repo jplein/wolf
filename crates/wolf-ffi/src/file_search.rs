@@ -48,8 +48,8 @@ impl FfiFileSearch {
     /// per-child callback storm builds nothing: a per-directory lookup is an
     /// O(children) borrowed-slice probe. Projection
     /// semantics are unchanged: directories-first then files, each case-insensitive
-    /// by name; dotfiles are listed and gitignored files are excluded (both already
-    /// handled by the streaming traversal). Yields an empty `Vec` when the session
+    /// by name; the children are those of the list `specs/project-files.md`
+    /// defines, which core's traversal streams. Yields an empty `Vec` when the session
     /// is absent.
     #[must_use]
     pub fn children_of(&self, dir: String) -> Vec<FfiTreeNode> {

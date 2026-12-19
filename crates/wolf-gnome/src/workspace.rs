@@ -20,7 +20,7 @@
 //! hand-edited saved window state pointing at `/` can never make the sidebar's
 //! `FileSearch` traverse the whole filesystem. Treating `$HOME` as a project
 //! would point it at the whole home tree — the pathological case
-//! `wolf_core::files::SearchBounds` already exists to prune.
+//! `wolf_core::files::SearchBounds` already exists to prune outside a git working tree.
 //!
 //! [`launch_decision`] takes `is_dir` as an injected predicate rather than calling
 //! the filesystem, which is what makes the whole rule unit-testable headlessly
@@ -46,7 +46,8 @@
 //!
 //! **No project predicate is applied to a re-root.** [`is_usable_project`] guards a
 //! launch-time GUESS about a directory the user did not choose; a typed `:cd /` is an
-//! explicit act, and `wolf_core::files::SearchBounds` is the backstop. Do not re-derive
+//! explicit act, and outside a git working tree `wolf_core::files::SearchBounds` is the
+//! backstop. Do not re-derive
 //! the predicate here.
 
 use std::path::{Path, PathBuf};

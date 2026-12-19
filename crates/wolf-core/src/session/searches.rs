@@ -140,7 +140,7 @@ impl Drop for ServedSearch {
 }
 
 /// The update of file search `id` past `sent`, which it records: every entry, marked `reset`,
-/// when a re-walk replaced the listing, else the entries past those sent. `None` when nothing
+/// when a rescan replaced the listing, else the entries past those sent. `None` when nothing
 /// changed.
 fn file_update(id: u64, state: &FileSearchState, sent: &mut Sent) -> Option<FileSearchUpdate> {
     let reset = state.listing != sent.listing;

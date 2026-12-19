@@ -20,8 +20,9 @@
 //! A freshly seeded, nested cwd is reported by `cwd()` (polled until non-empty,
 //! then compared canonicalized to the seeded path). The nested cwd streams its
 //! files in; the projected tree lists
-//! directories-before-files (case-insensitive), includes dotfiles, and excludes
-//! `.gitignore`d files. `rel_path_for` maps a streamed entry's absolute path to
+//! directories-before-files (case-insensitive), includes dotfiles and the dotted
+//! directory `.circleci` with its file, and excludes `.gitignore`d files.
+//! `rel_path_for` maps a streamed entry's absolute path to
 //! its display and yields `""` for an unknown path. `wolf_ffi_ancestors_to_reveal`
 //! returns the ancestor dir chain. Finally `open(abs)` is round-tripped: we poll
 //! `current_file()` until it equals the opened path (canonicalized, robust to the
@@ -37,6 +38,10 @@ use wolf_ffi::wolf_ffi_ancestors_to_reveal;
 // -- seeded layout: a nested tree, a top-level file, a listed dotfile, a gitignored file --
 const DIR_SRC: &str = "src";
 const DIR_DOCS: &str = "docs";
+/// A directory whose name begins with a period, which the tree must list like any other.
+const DIR_DOTTED: &str = ".circleci";
+/// The file in [`DIR_DOTTED`].
+const FILE_DOTTED: &str = ".circleci/config.yml";
 const FILE_MAIN: &str = "src/main.rs";
 const FILE_LIB: &str = "src/lib.rs";
 const FILE_INTRO: &str = "docs/intro.md";
@@ -59,6 +64,9 @@ fn tree_search_projects_children_and_reveals_current_file() {
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
     std::fs::create_dir_all(tmp.path().join(DIR_SRC)).expect("failed to create src/");
     std::fs::create_dir_all(tmp.path().join(DIR_DOCS)).expect("failed to create docs/");
+    std::fs::create_dir_all(tmp.path().join(DIR_DOTTED)).expect("failed to create .circleci/");
+    std::fs::write(tmp.path().join(FILE_DOTTED), "version: 2\n")
+        .expect("failed to seed .circleci/config.yml");
     std::fs::write(tmp.path().join(FILE_MAIN), "fn main() {}\n")
         .expect("failed to seed src/main.rs");
     std::fs::write(tmp.path().join(FILE_LIB), "// lib\n").expect("failed to seed src/lib.rs");
@@ -104,7 +112,8 @@ fn tree_search_projects_children_and_reveals_current_file() {
         || tree.children_of(String::new()),
         |top| {
             let dirs_present = top.iter().any(|n| n.is_dir() && n.name() == DIR_SRC)
-                && top.iter().any(|n| n.is_dir() && n.name() == DIR_DOCS);
+                && top.iter().any(|n| n.is_dir() && n.name() == DIR_DOCS)
+                && top.iter().any(|n| n.is_dir() && n.name() == DIR_DOTTED);
             let readme_present = top.iter().any(|n| !n.is_dir() && n.name() == FILE_README);
             dirs_present && readme_present
         },
@@ -129,11 +138,17 @@ fn tree_search_projects_children_and_reveals_current_file() {
         .map(|n| n.name())
         .collect();
 
-    // The two seeded dirs, in case-insensitive name order ("docs" < "src").
+    // The seeded dirs, in case-insensitive name order (".circleci" < "docs" < "src").
     assert_eq!(
         dir_names,
-        vec![DIR_DOCS.to_string(), DIR_SRC.to_string()],
-        "top-level dirs should be docs, src in case-insensitive order (got {dir_names:?})"
+        vec![
+            DIR_DOTTED.to_string(),
+            DIR_DOCS.to_string(),
+            DIR_SRC.to_string()
+        ],
+        "top-level dirs should be .circleci, docs, src in case-insensitive order (got \
+         {dir_names:?}); .circleci missing means a directory whose name begins with a period \
+         was hidden"
     );
 
     // All directory nodes must precede all file nodes in the streamed order.
@@ -170,6 +185,18 @@ fn tree_search_projects_children_and_reveals_current_file() {
     assert!(
         !top.iter().any(|n| n.rel_path() == FILE_IGNORED),
         "the gitignored file {FILE_IGNORED:?} must not appear by rel_path either"
+    );
+
+    // --- children_of(".circleci") yields its one file -----------------------
+    let dotted_children: Vec<(String, String, bool)> = tree
+        .children_of(DIR_DOTTED.to_string())
+        .iter()
+        .map(|n| (n.name(), n.rel_path(), n.is_dir()))
+        .collect();
+    assert_eq!(
+        dotted_children,
+        vec![("config.yml".to_string(), FILE_DOTTED.to_string(), false)],
+        "children_of(\".circleci\") should be its file config.yml, as (name, rel_path, is_dir)"
     );
 
     // --- children_of("src") yields exactly the two leaf files ---------------

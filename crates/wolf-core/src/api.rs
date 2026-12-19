@@ -1625,7 +1625,9 @@ impl WolfCore {
     /// directory's rows — per-project MRU isolation. A disabled/unreadable store
     /// yields an empty seed.
     ///
-    /// The traversal is BOUNDED so it cannot run away on a large root (e.g. a
+    /// What the traversal lists is `specs/project-files.md`'s. In a git working
+    /// tree it takes the git rule, which has no cap. Outside one the walk is
+    /// BOUNDED so it cannot run away on a large root (e.g. a
     /// fallback walk of the whole `$HOME` tree): [`files::SearchBounds`] caps the
     /// number of streamed entries, imposes a wall-clock budget, limits the walk
     /// depth, and prunes pathological home subtrees (`~/Library`, `~/.Trash`,

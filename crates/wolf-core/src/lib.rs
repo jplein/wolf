@@ -94,6 +94,7 @@ pub mod core_api;
 mod db;
 pub mod file_open;
 pub mod files;
+mod git_listing;
 mod highlight_cache;
 pub mod ids;
 pub mod input;

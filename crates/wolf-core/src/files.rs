@@ -3,7 +3,7 @@
 //! A [`FileSearch`] is the picker's view of "all the files under the search
 //! root". It is created by [`crate::api::WolfCore::start_file_search`], which
 //! synchronously seeds the most-recently-used files (so a reader sees them
-//! immediately) and then spawns a background walk that streams the rest in.
+//! immediately) and then spawns a background listing that streams the rest in.
 //!
 //! ## Shape (mirrors the render-state snapshot)
 //!
@@ -17,17 +17,24 @@
 //!
 //! ## Traversal rules
 //!
+//! What a listing holds is `specs/project-files.md`'s. In a git working tree it
+//! takes the git rule, which `git_listing.rs` reads with `gix`: no cap, and never
+//! `truncated`. Elsewhere, or when the repository cannot be read, it takes the
+//! walk rule.
+//!
 //! The walk uses the `ignore` crate (ripgrep's walker) under [`PROJECT_IGNORE`],
 //! the ignore rules content search's `rg` shares. It honors `.gitignore` inside a
 //! repository and outside one alike, in the root and in every ancestor up to
 //! `/`, along with the global git ignore and each directory's `.git/info/exclude`;
 //! it reads no `.ignore` file, shows dotfiles (only those rules filter), does not
-//! follow symlinks (so symlink loops cannot hang it), and never descends into
-//! [`EXCLUDED_DIR_NAMES`] (`.git/` and our own `.wolf/` cache), which content
-//! search excludes too. Each entry is classified
-//! by [`is_listable_file`]: plain files are kept, a symlink is kept only when its
-//! target is a plain file, and directories / broken or directory symlinks are
-//! dropped.
+//! follow symlinks (so symlink loops cannot hang it), and is bounded by
+//! [`SearchBounds`].
+//!
+//! Both rules never list anything under [`EXCLUDED_DIR_NAMES`] (`.git/` and our
+//! own `.wolf/` cache), which content search excludes too. Each candidate is
+//! classified by [`is_listable_file`]: plain files are kept, a symlink is kept
+//! only when its target is a plain file, and directories / broken or directory
+//! symlinks are dropped.
 //!
 //! ## The filesystem watcher
 //!
@@ -36,12 +43,17 @@
 //! on, judges each event's paths by the walk's own rules ([`WatchFilter`]), and
 //! forwards the survivors to [`SearchRegistry::notify_fs_changed`], so a change
 //! made outside Neovim reaches the sessions with no nvim event at all.
+//!
+//! The same thread polls, every [`REPO_STATE_POLL`], the repository-state files
+//! each watched session's git listing recorded ([`FileSearchState::repo_stamps`]),
+//! and forwards a changed one as a forced event. A checkout, a `git add` or an
+//! exclude edit changes only files under `.git/`, whose events the watcher drops.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -51,6 +63,7 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::{ArcRwLockReadGuard, Mutex, RawRwLock, RwLock};
 use serde::{Deserialize, Serialize};
 
+use crate::git_listing::{self, FileStamp};
 use crate::mru::MruStore;
 use crate::shared::WakeFn;
 use crate::tree::{TreeIndex, TreeIndexBuilder};
@@ -60,13 +73,16 @@ use crate::tree::{TreeIndex, TreeIndexBuilder};
 /// `WOLF_SEARCH_FLUSH_MS`.
 const TRAVERSAL_FLUSH_DEFAULT: Duration = Duration::from_millis(100);
 
-/// The directory names every traversal prunes: the picker walk here and the
-/// content search's `rg` exclusion globs in `search.rs`, so the two cannot drift.
+/// The directory names nothing is listed under: the walk prunes them, the git rule
+/// drops a file under one even when git tracks it, and content search's `rg`
+/// exclusion globs in `search.rs` take them too, so the three cannot drift.
 pub(crate) const EXCLUDED_DIR_NAMES: [&str; 2] = [".git", ".wolf"];
 
-/// The ignore-file rules a project listing follows. [`walk_files`] builds its
-/// walker from them and content search passes [`IgnoreRules::rg_args`] to `rg`,
-/// so the picker and the search agree on what a project contains.
+/// The ignore-file rules of the walk rule. [`walk_files`] builds its walker from
+/// them and content search passes [`IgnoreRules::rg_args`] to `rg` in every
+/// project, so outside a git working tree the picker and the search agree on what
+/// a project contains. Under the git rule the two differ
+/// (`specs/project-files.md#6-content-search`).
 pub(crate) struct IgnoreRules {
     /// Skip dotfiles (`ignore`'s `hidden`).
     pub(crate) hidden: bool,
@@ -77,7 +93,7 @@ pub(crate) struct IgnoreRules {
     pub(crate) require_git: bool,
 }
 
-/// The rules every project listing and content search follow.
+/// The rules the walk and content search follow.
 pub(crate) const PROJECT_IGNORE: IgnoreRules = IgnoreRules {
     hidden: false,
     dot_ignore: false,
@@ -141,14 +157,19 @@ pub(crate) fn fs_watch_from_env() -> bool {
 }
 
 /// Poll cadence while a rescan waits for a session's INITIAL traversal to
-/// finish (a swap must never race [`append_batch`]). The wait is bounded by the
-/// session's [`SearchBounds::budget`], which also bounds the walk itself.
+/// finish (a swap must never race [`append_batch`]). The wait has no deadline,
+/// since a git listing has no budget; a cancel ends it.
 const RESCAN_COMPLETE_POLL: Duration = Duration::from_millis(25);
 
-/// The bounds that keep a single file-search traversal from running away (e.g. a
+/// How often the `wolf-fs-watch` thread stamps the repository-state files of the watched
+/// sessions' git listings ([`FileSearchState::repo_stamps`]), while it watches any root.
+const REPO_STATE_POLL: Duration = Duration::from_millis(500);
+
+/// The bounds that keep a single file-search walk from running away (e.g. a
 /// fallback walk of the entire `$HOME` tree): an entry cap, a wall-clock budget,
 /// a max depth, and a set of absolute directories to skip outright; plus the
-/// streaming traversal's publish interval.
+/// streaming traversal's publish interval. A git listing takes only the publish
+/// interval: the caps are the walk's.
 ///
 /// Resolved once (synchronously, on the calling thread) per search via
 /// [`SearchBounds::from_env`] and moved into the traversal closure. `skip_dirs`
@@ -156,7 +177,7 @@ const RESCAN_COMPLETE_POLL: Duration = Duration::from_millis(25);
 /// `~/Library`, `~/.cache`) that should never be walked.
 ///
 /// `Clone` because a long-lived session's [`SessionEntry`] keeps its own copy
-/// (the rescan re-walks under the SAME caps as the initial traversal).
+/// (a rescan that walks does so under the SAME caps as the initial traversal).
 #[derive(Clone)]
 pub(crate) struct SearchBounds {
     /// Stop streaming after this many listable files (then set `truncated`).
@@ -240,15 +261,19 @@ pub struct FileSearchState {
     /// the result is complete but not exhaustive (more files exist under the root
     /// than were streamed). Depth pruning does NOT set this (it is invisible in
     /// the `ignore` API), so it reflects the entry-cap + time-budget caps only.
+    /// Only a walk sets it: a git listing has no cap.
     pub truncated: bool,
     /// Monotonic version, bumped on each publish so readers can detect changes.
     pub version: u64,
-    /// The tree index of `entries`, built on the walk's thread and published
+    /// The tree index of `entries`, built on the listing's thread and published
     /// with each `version`, so a tree view never builds one.
     pub tree: Arc<TreeIndex>,
     /// Bumped by each rescan that replaces `entries`, so a session server knows
     /// to send them whole rather than those past the count it sent.
     pub(crate) listing: u64,
+    /// Each repository-state file the last complete git listing read, with its stamp from
+    /// before the read; empty for a walk. The watcher re-lists the session when one differs.
+    pub(crate) repo_stamps: Vec<(PathBuf, Option<FileStamp>)>,
     /// Absolute paths already emitted, for dedup across the MRU seed + traversal.
     seen: HashSet<PathBuf>,
 }
@@ -267,6 +292,7 @@ impl FileSearchState {
             version: 1,
             tree,
             listing: 0,
+            repo_stamps: Vec::new(),
             seen,
         }
     }
@@ -293,7 +319,7 @@ impl std::ops::Deref for FileSearchReadGuard {
 /// A live file-search session: the shared result state plus a cancel flag.
 ///
 /// Dropping a [`FileSearch`] cancels its background traversal (so closing the
-/// picker, or starting a new search, stops the old walk promptly).
+/// picker, or starting a new search, stops the old listing promptly).
 pub struct FileSearch {
     state: Arc<RwLock<FileSearchState>>,
     cancel: Arc<AtomicBool>,
@@ -368,14 +394,15 @@ impl Drop for FileSearch {
 
 /// Spawns the streaming traversal of `root` onto the tokio runtime `handle`.
 ///
-/// The `ignore` walk is blocking IO, so it runs on `spawn_blocking`. Found files
+/// The listing ([`list_files`]) is blocking IO, so it runs on `spawn_blocking`. Found files
 /// are published to `state` every [`SearchBounds::flush`] and once at the end,
 /// each publish carrying the tree index extended by the batch (bumping
 /// `version` and calling `wake` after the write lock is dropped); `cancel` is
 /// checked each iteration. On completion the remainder is appended, `complete`
-/// is set (unless cancelled), and a final `wake` fires.
+/// is set (unless cancelled) with [`FileSearchState::repo_stamps`] under the same
+/// write lock, and a final `wake` fires.
 ///
-/// The walk is BOUNDED by `bounds` (see [`SearchBounds`]) so it cannot run away
+/// A git listing has no cap. The walk is BOUNDED by `bounds` (see [`SearchBounds`]) so it cannot run away
 /// on a large root (e.g. a fallback walk of the entire `$HOME` tree): it stops
 /// early at the entry cap or the wall-clock budget (logging a `warn!` and marking
 /// [`FileSearchState::truncated`] — the result stays `complete`), never descends
@@ -403,24 +430,31 @@ pub(crate) fn spawn_traversal(
         let mut batch: Vec<FileEntry> = Vec::new();
         let mut last_publish = Instant::now();
 
-        let truncated = walk_files(&root, &bounds, &cancel, &mut seen, |entry| {
+        let listing = list_files(&root, &bounds, &cancel, &mut seen, |entry| {
             batch.push(entry);
             if last_publish.elapsed() >= bounds.flush {
-                append_batch(&state, &mut batch, &mut tree, false, false);
+                append_batch(&state, &mut batch, &mut tree, false, false, None);
                 wake();
                 last_publish = Instant::now();
             }
         });
 
         let complete = !cancel.load(Ordering::SeqCst);
-        append_batch(&state, &mut batch, &mut tree, complete, truncated);
+        append_batch(
+            &state,
+            &mut batch,
+            &mut tree,
+            complete,
+            listing.truncated,
+            Some(listing.repo_stamps),
+        );
         wake();
     });
 }
 
-/// The ONE bounded walk of `root` under `bounds` (the module-doc traversal
-/// rules), shared by the initial streaming traversal ([`spawn_traversal`]) and
-/// the registry rescan so the two can never drift.
+/// The bounded walk of `root` under `bounds` (the module-doc traversal rules), the
+/// walk rule of [`list_files`], which the initial streaming traversal
+/// ([`spawn_traversal`]) and the registry rescan share so the two can never drift.
 ///
 /// Each accepted, deduped file is handed to `emit` in discovery order. `seen`
 /// is the dedup set (pre-seeded by the caller, grown in place); `cancel` is
@@ -515,9 +549,84 @@ fn walk_files(
     truncated
 }
 
+/// What one listing of a root found beside its entries.
+struct Listing {
+    /// Whether the walk stopped at a cap; a git listing never does.
+    truncated: bool,
+    /// Each repository-state file the git listing read, with its stamp from before the read.
+    repo_stamps: Vec<(PathBuf, Option<FileStamp>)>,
+}
+
+/// The listing of `root` by `specs/project-files.md`: the git rule when `root` lies in a git
+/// working tree whose repository reads, else [`walk_files`] under `bounds`.
+///
+/// The git rule has no cap and ignores `bounds`. A repository that fails to read logs one
+/// warning and falls to the walk with the same `seen`, so nothing already emitted repeats; a
+/// cancelled git listing ends with no walk.
+fn list_files(
+    root: &Path,
+    bounds: &SearchBounds,
+    cancel: &AtomicBool,
+    seen: &mut HashSet<PathBuf>,
+    mut emit: impl FnMut(FileEntry),
+) -> Listing {
+    if let Some(git) = git_listing::discover(root) {
+        let listed = git_listing::list(git, root, cancel, &mut |path| {
+            accept_listed(root, path, seen, &mut emit);
+        });
+        match listed {
+            Ok(repo_stamps) => {
+                return Listing {
+                    truncated: false,
+                    repo_stamps,
+                }
+            }
+            Err(_) if cancel.load(Ordering::SeqCst) => {
+                return Listing {
+                    truncated: false,
+                    repo_stamps: Vec::new(),
+                }
+            }
+            Err(err) => tracing::warn!(root = %root.display(), %err, "git listing failed; walking"),
+        }
+    }
+    Listing {
+        truncated: walk_files(root, bounds, cancel, seen, emit),
+        repo_stamps: Vec::new(),
+    }
+}
+
+/// Hands `path`, a file the git rule names under `root`, to `emit` unless the excluded names,
+/// [`is_listable_file`] or `seen` drop it.
+fn accept_listed(
+    root: &Path,
+    path: PathBuf,
+    seen: &mut HashSet<PathBuf>,
+    emit: &mut impl FnMut(FileEntry),
+) {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return;
+    };
+    if has_excluded_component(rel) {
+        return;
+    }
+    if !is_listable_file(&path) {
+        return;
+    }
+    if !seen.insert(path.clone()) {
+        return;
+    }
+    emit(FileEntry {
+        display: display_for(root, &path),
+        path,
+        mru_rank: None,
+    });
+}
+
 /// Appends `batch` (draining it) to the shared state, bumps `version`, marks the
 /// search finished when `complete`, and marks it `truncated` when the walk
-/// stopped early at a cap. `tree` is extended by the batch and its index cloned
+/// stopped early at a cap. `repo_stamps`, when given, replaces
+/// [`FileSearchState::repo_stamps`]. `tree` is extended by the batch and its index cloned
 /// before the write lock, which only swaps the clone in. The write lock is held
 /// only for this short, IO-free critical section and never across a wake.
 ///
@@ -532,6 +641,7 @@ fn append_batch(
     tree: &mut TreeIndexBuilder,
     complete: bool,
     truncated: bool,
+    repo_stamps: Option<Vec<(PathBuf, Option<FileStamp>)>>,
 ) {
     tree.extend(batch);
     let index = Arc::new(tree.index().clone());
@@ -547,6 +657,9 @@ fn append_batch(
     }
     if truncated {
         guard.truncated = true;
+    }
+    if let Some(stamps) = repo_stamps {
+        guard.repo_stamps = stamps;
     }
 }
 
@@ -587,19 +700,19 @@ fn is_listable_file(path: &Path) -> bool {
 }
 
 /// The pure rescan decision: should a batch of `wolf_fs_changed` paths trigger
-/// a re-walk of the session rooted at `root`?
+/// a rescan of the session rooted at `root`?
 ///
 /// `force` (a `BufFilePost` rename, a `BufDelete`, a watcher remove or rename,
-/// or a `.gitignore` edit) always rescans — the filesystem may have LOST a
+/// a `.gitignore` edit, or a changed repository-state file) always rescans — the filesystem may have LOST a
 /// listed file, which no membership check can see. Otherwise (`BufWritePost`,
 /// or a watcher create or modify) a rescan runs only when some path lies under
 /// `root` AND is absent from the session's `seen` set, so a `:w` of an
 /// already-listed file costs nothing. `paths` and `seen` hold absolute,
 /// already-canonicalized paths; a canonicalization mismatch upstream fails open
-/// to an extra (harmless) walk.
+/// to an extra (harmless) rescan.
 ///
 /// A `listing_truncated` session lacks files by design, so a path's absence
-/// from `seen` is no news of a new file and its re-walk would produce the same
+/// from `seen` is no news of a new file and its rescan would produce the same
 /// truncated list: only a forced event rescans it.
 pub(crate) fn needs_rescan(
     force: bool,
@@ -621,7 +734,7 @@ pub(crate) fn needs_rescan(
 
 /// One live [`FileSearch`] session as the [`SearchRegistry`] sees it: strong
 /// handles to the session's shared state and cancel flag, plus everything a
-/// rescan needs to re-walk it (root, bounds, wake, MRU store).
+/// rescan needs to list it again (root, bounds, wake, MRU store).
 ///
 /// The strong `Arc`s are safe because the session's OWN liveness signal is the
 /// `cancel` flag ([`FileSearch::drop`] sets it), which the registry treats as
@@ -632,23 +745,23 @@ pub(crate) struct SessionEntry {
     /// guards).
     state: Arc<RwLock<FileSearchState>>,
     /// The session's cancel flag: set by [`FileSearch::cancel`]/`Drop`. Doubles
-    /// as the registry's liveness test AND the mid-walk abort check.
+    /// as the registry's liveness test AND the mid-listing abort check.
     cancel: Arc<AtomicBool>,
     /// The traversal root the session was started with.
     root: PathBuf,
-    /// The caps the initial traversal ran under; a rescan re-walks under the
-    /// SAME caps so the swapped list is comparable to the original.
+    /// The caps the initial traversal ran under; a rescan that walks does so
+    /// under the SAME caps so the swapped list is comparable to the original.
     bounds: SearchBounds,
     /// The session's wake, fired once per swap (after the write lock drops).
     wake: WakeFn,
     /// The global MRU store (cheap `Arc`-backed clone). A rescan re-seeds from
     /// `recent(&root)`, which also prunes rows for since-deleted files.
     mru: MruStore,
-    /// `true` while a rescan walk is running for this session (only one runs at
+    /// `true` while a rescan is running for this session (only one runs at
     /// a time).
     rescan_running: AtomicBool,
-    /// Set when a rescan is requested; a walk that finishes with this still set
-    /// re-runs once, so a request landing mid-walk is never lost.
+    /// Set when a rescan is requested; a rescan that finishes with this still set
+    /// re-runs once, so a request landing mid-listing is never lost.
     rescan_dirty: AtomicBool,
     /// `true` when the filesystem watcher keeps `root` watched for this session
     /// ([`fs_watch_from_env`]). Off, the session still receives every event the
@@ -716,13 +829,14 @@ impl Pending {
 /// Owned by `WolfCore` (one per core) and cloned into the redraw handler, which
 /// calls [`notify_fs_changed`](Self::notify_fs_changed) for every
 /// `wolf_fs_changed` notification; the registry's own filesystem watcher calls
-/// it too, for each event the walk could list. Sessions self-register from
+/// it too, for each event the walk could list and each repository-state file a
+/// git listing recorded that changed. Sessions self-register from
 /// `WolfCore::start_file_search`; an entry whose `cancel` flag is set is dead
 /// and pruned on every notify. Notifications are DEBOUNCED registry-wide on a
 /// trailing edge: a burst is decided once it has gone [`RESCAN_DEBOUNCE_DEFAULT`]
 /// (`WOLF_RESCAN_DEBOUNCE_MS`) without an event, or [`RESCAN_MAX_WAIT_WINDOWS`]
 /// windows after its first event. Then each surviving session decides via
-/// [`needs_rescan`] and re-walks with walk-then-swap: collect into a local
+/// [`needs_rescan`] and rescans with list-then-swap: collect into a local
 /// `Vec`, then replace `entries`/`seen`/`tree`/`truncated` and bump `version`
 /// under one short write lock, firing the session wake after the lock drops.
 pub struct SearchRegistry {
@@ -923,6 +1037,20 @@ impl SearchRegistry {
         roots
     }
 
+    /// The repository-state stamps of every live session with `watch` set, each read under a
+    /// brief read guard; a path recorded by several sessions appears once per session.
+    fn repo_stamps(&self) -> Vec<(PathBuf, Option<FileStamp>)> {
+        let sessions: Vec<Arc<SessionEntry>> = self.sessions.lock().clone();
+        let mut stamps = Vec::new();
+        for entry in sessions {
+            if !entry.watch || entry.cancel.load(Ordering::SeqCst) {
+                continue;
+            }
+            stamps.extend(entry.state.read().repo_stamps.iter().cloned());
+        }
+        stamps
+    }
+
     /// Hands `msg` to the watcher thread. A send never blocks; it fails only
     /// once the thread has exited, which leaves nothing to tell.
     fn send_watch(&self, msg: WatchMsg) {
@@ -975,22 +1103,20 @@ fn request_rescan(entry: Arc<SessionEntry>, handle: &tokio::runtime::Handle) {
     });
 }
 
-/// One rescan of a live session: walk-then-swap.
+/// One rescan of a live session: list-then-swap.
 ///
-/// Waits (bounded poll, [`RESCAN_COMPLETE_POLL`] cadence, capped by the
-/// session's [`SearchBounds::budget`]) for the INITIAL traversal to reach
-/// `complete`, so a swap never races [`append_batch`]. Then re-seeds from
+/// Waits ([`RESCAN_COMPLETE_POLL`] cadence, until the session is cancelled) for
+/// the INITIAL traversal to reach `complete`, so a swap never races
+/// [`append_batch`]. Then re-seeds from
 /// `MruStore::recent(&root)` (which prunes rows for since-deleted files),
-/// re-walks into a LOCAL vec via [`walk_files`] (no lock held across IO), builds
+/// lists again into a LOCAL vec via [`list_files`] (no lock held across IO), builds
 /// its tree index, and — unless the result equals the current listing (a no-op,
 /// e.g. `:bdelete` of a still-existing file) — replaces
 /// `entries`/`seen`/`tree`/`truncated` and bumps `version` under one short
-/// write lock, keeping `complete = true`. The
+/// write lock, keeping `complete = true`. [`FileSearchState::repo_stamps`] is
+/// replaced under that lock either way. The
 /// session wake fires once, strictly after the lock drops.
 fn rescan_session(entry: &SessionEntry) {
-    // The initial walk is bounded by its own budget, so wait that plus slack; on elapse the
-    // next fs event retries.
-    let wait_deadline = Instant::now() + entry.bounds.budget + Duration::from_secs(1);
     loop {
         if entry.cancel.load(Ordering::SeqCst) {
             return;
@@ -1003,24 +1129,20 @@ fn rescan_session(entry: &SessionEntry) {
         if complete {
             break;
         }
-        if Instant::now() >= wait_deadline {
-            tracing::warn!(
-                root = %entry.root.display(),
-                "rescan skipped: initial traversal never completed"
-            );
-            return;
-        }
         std::thread::sleep(RESCAN_COMPLETE_POLL);
     }
 
     tracing::debug!(root = %entry.root.display(), "rescanning file search");
 
-    // Fresh MRU seed, then the shared walk, all into locals — the state lock is
+    // Fresh MRU seed, then the shared listing, all into locals — the state lock is
     // untouched until the swap.
     let seed = entry.mru.recent(&entry.root);
     let mut seen: HashSet<PathBuf> = seed.iter().map(|e| e.path.clone()).collect();
     let mut entries = seed;
-    let truncated = walk_files(
+    let Listing {
+        truncated,
+        repo_stamps,
+    } = list_files(
         &entry.root,
         &entry.bounds,
         &entry.cancel,
@@ -1028,7 +1150,7 @@ fn rescan_session(entry: &SessionEntry) {
         |file| entries.push(file),
     );
 
-    // A cancelled walk is partial; swapping it in would LOSE listed files.
+    // A cancelled listing is partial; swapping it in would LOSE listed files.
     if entry.cancel.load(Ordering::SeqCst) {
         return;
     }
@@ -1036,6 +1158,8 @@ fn rescan_session(entry: &SessionEntry) {
 
     let swapped = {
         let mut guard = entry.state.write();
+        // Set in both branches: after a commit the stamps differ while the listing is equal.
+        guard.repo_stamps = repo_stamps;
         if guard.entries == entries && guard.truncated == truncated {
             // Equal listing: skip the swap AND the version bump, so a no-op
             // rescan causes no UI churn.
@@ -1081,12 +1205,29 @@ fn watch_thread(
     callback_tx: Sender<WatchMsg>,
 ) {
     let mut watching = Watching::new(callback_tx);
-    while let Ok(msg) = rx.recv() {
-        let live = match msg {
-            WatchMsg::Shutdown => false,
-            WatchMsg::Reconcile => watching.reconcile(&registry),
-            WatchMsg::Event(res) => watching.on_event(&registry, res),
+    loop {
+        let msg = if watching.filters.is_empty() {
+            match rx.recv() {
+                Ok(msg) => Some(msg),
+                Err(_) => break,
+            }
+        } else {
+            match rx.recv_timeout(REPO_STATE_POLL) {
+                Ok(msg) => Some(msg),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
         };
+        let mut live = match msg {
+            Some(WatchMsg::Shutdown) => false,
+            Some(WatchMsg::Reconcile) => watching.reconcile(&registry),
+            Some(WatchMsg::Event(res)) => watching.on_event(&registry, res),
+            None => true,
+        };
+        if live && !watching.filters.is_empty() && watching.last_poll.elapsed() >= REPO_STATE_POLL {
+            watching.last_poll = Instant::now();
+            live = watching.poll_repo_state(&registry);
+        }
         if !live {
             break;
         }
@@ -1114,6 +1255,11 @@ fn forward(registry: &Weak<SearchRegistry>, changes: Vec<(PathBuf, bool)>) -> bo
 struct Watching {
     /// The sender the watcher's callback clones, created lazily with the watcher.
     callback_tx: Sender<WatchMsg>,
+    /// Each repository-state path last forwarded by [`Watching::poll_repo_state`], with the
+    /// stamp it was forwarded for, so one change is forwarded once.
+    forwarded: HashMap<PathBuf, Option<FileStamp>>,
+    /// When the repository-state files were last polled.
+    last_poll: Instant,
     /// The backend watcher, created on the first root to watch.
     watcher: Option<RecommendedWatcher>,
     /// Set when the watcher could not be created; nothing is watched again.
@@ -1132,6 +1278,8 @@ impl Watching {
     fn new(callback_tx: Sender<WatchMsg>) -> Self {
         Self {
             callback_tx,
+            forwarded: HashMap::new(),
+            last_poll: Instant::now(),
             watcher: None,
             disabled: false,
             watched: HashSet::new(),
@@ -1332,6 +1480,32 @@ impl Watching {
         }
         admitted.then_some((path, force))
     }
+
+    /// Stamps each repository-state file the watched sessions' git listings recorded
+    /// ([`SearchRegistry::repo_stamps`]) and forwards, as `force`, each whose stamp differs from
+    /// the recorded one, once per new stamp. Returns `false` once the registry is gone.
+    ///
+    /// The watcher drops every event under `.git/`, and a `.gitignore` above a session's root
+    /// lies outside its watch, so a checkout, a `git add` or an exclude edit reaches the sessions
+    /// only through this poll.
+    fn poll_repo_state(&mut self, registry: &Weak<SearchRegistry>) -> bool {
+        let Some(live) = registry.upgrade() else {
+            return false;
+        };
+        let recorded = live.repo_stamps();
+        drop(live);
+        let mut changes: Vec<(PathBuf, bool)> = Vec::new();
+        for (path, stamp) in &recorded {
+            let now = FileStamp::of(path);
+            if now != *stamp && self.forwarded.get(path) != Some(&now) {
+                self.forwarded.insert(path.clone(), now);
+                changes.push((path.clone(), true));
+            }
+        }
+        self.forwarded
+            .retain(|path, _| recorded.iter().any(|(p, _)| p == path));
+        forward(registry, changes)
+    }
 }
 
 /// Canonicalizes an event path the way `seen` holds the walk's paths: the
@@ -1399,8 +1573,12 @@ fn effective_roots<'a>(roots: impl IntoIterator<Item = &'a PathBuf>) -> HashSet<
 /// path, so this replays the same decisions for it: the excluded names, the
 /// depth cap, `skip_dirs`, and `ignore`'s gitignore chain for each directory
 /// on the way down and for the path itself. A `cargo build` under an ignored
-/// `target/` would otherwise cause a stream of re-walks, and the filter can
+/// `target/` would otherwise cause a stream of rescans, and the filter can
 /// only ever drop an event for a path the walk would not list.
+///
+/// Under the git rule the filter still judges by the walk's rules, so it drops
+/// an event for a tracked file that an ignore rule matches, which the git rule
+/// lists.
 ///
 /// The per-directory rules are read on first use and cached until a remove,
 /// a rename or a `.gitignore` edit invalidates them.
@@ -1750,6 +1928,7 @@ mod append_batch_seen_tests {
             &mut TreeIndexBuilder::default(),
             false,
             false,
+            None,
         );
 
         let guard = state.read();
