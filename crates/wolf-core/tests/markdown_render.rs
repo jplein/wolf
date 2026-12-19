@@ -134,7 +134,11 @@ fn render_html_wraps_body_in_a_themed_document() {
         html.contains("<h1"),
         "`# Title` must render an <h1>: {shown}"
     );
-    assert!(html.contains("<p>"), "`Hello` must render a <p>: {shown}");
+    assert!(
+        html.contains("<p data-wolf-unit=\"3-3\">"),
+        "`Hello` must render a <p> tagged as the unit of line 3, `<p data-wolf-unit=\"3-3\">`: \
+         {shown}"
+    );
     assert!(
         html.contains("Title") && html.contains("Hello"),
         "the source text must survive into the body: {shown}"
@@ -352,11 +356,14 @@ fn multi_line_paragraph_collapses_its_markers_before_the_single_p() {
     let shown = shown_body(&html);
 
     assert_eq!(
-        html.matches("<p>").count(),
+        html.matches("<p data-wolf-unit=\"1-3\">").count(),
         1,
-        "the three lines must render as exactly one <p>: {shown}"
+        "the three lines must render as exactly one <p>, tagged as the unit of lines 1-3, \
+         `<p data-wolf-unit=\"1-3\">`: {shown}"
     );
-    let p_idx = html.find("<p>").expect("the paragraph must render a <p>");
+    let p_idx = html
+        .find("<p data-wolf-unit=\"1-3\">")
+        .expect("the paragraph must render a <p data-wolf-unit=\"1-3\">");
 
     for line in 1..=3u32 {
         let marker = marker_id(line, 0);
@@ -2582,9 +2589,12 @@ fn long_single_line_paragraph_anchors_inside_the_paragraph() {
     let html = render_html(&source, PreviewTheme::Default);
     let shown = shown_body(&html);
 
-    let p_open = html
-        .find("<p>")
-        .unwrap_or_else(|| panic!("the long line must render one <p>: {shown}"));
+    let p_open = html.find("<p data-wolf-unit=\"3-3\">").unwrap_or_else(|| {
+        panic!(
+            "the long line must render one <p>, tagged as the unit of line 3, \
+             `<p data-wolf-unit=\"3-3\">`: {shown}"
+        )
+    });
     let p_close = html
         .find("</p>")
         .unwrap_or_else(|| panic!("the <p> must be closed: {shown}"));
@@ -2781,11 +2791,14 @@ fn column_zero_markers_still_collapse_to_the_block_top() {
     let shown = shown_body(&html);
 
     assert_eq!(
-        html.matches("<p>").count(),
+        html.matches("<p data-wolf-unit=\"1-3\">").count(),
         1,
-        "the three hard lines must render as exactly one <p>: {shown}"
+        "the three hard lines must render as exactly one <p>, tagged as the unit of lines 1-3, \
+         `<p data-wolf-unit=\"1-3\">`: {shown}"
     );
-    let p_open = html.find("<p>").expect("the paragraph must render a <p>");
+    let p_open = html
+        .find("<p data-wolf-unit=\"1-3\">")
+        .expect("the paragraph must render a <p data-wolf-unit=\"1-3\">");
     let p_close = html
         .find("</p>")
         .unwrap_or_else(|| panic!("the <p> must be closed: {shown}"));

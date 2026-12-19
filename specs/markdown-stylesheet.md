@@ -1,6 +1,6 @@
 # Markdown preview stylesheet
 
-This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim.
+This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) of a page.
 
 A difference between this file and either stylesheet is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
 
@@ -38,7 +38,7 @@ Every heading has one line of space above it and one below it. Its 24px top marg
 
 Two regular paragraphs in a row, siblings with no other block between them, follow each other with no space between them: the first has no bottom margin, so the second sits at the body's 24px line height, on the grid. The second also has a first-line indent of 1.5em, unless the first ends a scene. A regular paragraph is any paragraph but a scene marker, and [Scene breaks](#scene-breaks) defines both. Siblings are the blocks of one parent, so the rule holds inside block quotes and list items too.
 
-Two things between blocks are not blocks, here or in [Scene breaks](#scene-breaks): the position markers, and an HTML block that holds nothing but HTML comments and whitespace, such as `<!-- a note -->` on a line of its own. So the blocks either side of such a comment are classed as if it were not there. An HTML block with anything else in it, such as a tag after the comment, is a block, and a comment inside a paragraph is raw HTML in it, which makes it a regular paragraph.
+Two things between blocks are not blocks, here or in [Scene breaks](#scene-breaks): the marks Wolf adds, its position markers and [unit tags](#unit-tags), and an HTML block that holds nothing but HTML comments and whitespace, such as `<!-- a note -->` on a line of its own. So the blocks either side of such a comment are classed as if it were not there. An HTML block with anything else in it, such as a tag after the comment, is a block, and a comment inside a paragraph is raw HTML in it, which makes it a regular paragraph.
 
 Every other paragraph has no indent: the first in the document, the first after a heading, a list, a quote, a code block or a rule, a scene marker, and the paragraph after one. Each keeps the space above it, but a scene marker after a scene end, which has only the scene end's blank line above it, as [Scene breaks](#scene-breaks) says.
 
@@ -97,6 +97,20 @@ The displacement is positional only: no stylesheet sets a background on `html`, 
 - Last: `> *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))`, an element that is not an anchor and has no non-anchor sibling after it.
 
 The naive `> *:last-child` also ships, ahead of the general rule, as a partial fallback that is cheap, Selectors 3, and right for a source that does not end in a newline. The general rule covers every case; neither is worth removing. Why each lives in its own rule, why the run is unbounded, and why mid-block anchors cannot match are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-edge-selectors).
+
+## Unit tags
+
+The page tags each unit of its source, as `unit_table` in [`markdown.rs`](../crates/wolf-core/src/markdown.rs) computes the table, so that a script finds a unit's rendered nodes from its first and last source line. A tag names its unit as `F-L`, its first and last line, 1-based as the table gives them. Every leaf carries the tag of its unit, so a unit whose leaves share a line is tagged once per leaf.
+
+A leaf with an element of its own carries `data-wolf-unit="F-L"` on that element, which is the leaf's rendered form: a paragraph's `p`, a heading's `h1` to `h6`, a code block's `pre`, a table's `table`, a thematic break's `hr` and an empty list item's `li`.
+
+A list item's own text in a tight list has no element, so two marker spans, children of the item, bound it: `<span class="wolf-src" data-wolf-unit="F-L"></span>` before its first node and `<span class="wolf-src" data-wolf-unit-end="F-L"></span>` after its last. The nodes between them, a task list's checkbox included, are the text's rendered form, and the item's nested lists and other blocks lie outside them. The start span carries the attribute an element carries, so `[data-wolf-unit="F-L"]` selects every element and start span of a unit.
+
+A raw-markup block holds markup Wolf does not write, so two comments bound it at its own level, `<!--wolf-unit F-L-->` before its first line and `<!--/wolf-unit F-L-->` after its last, which a script finds among the body's comment nodes. The one unit of a source with no leaf has the same two comments, together at the start of the body. Markup that leaves an element open, or closes one it did not open, moves the comments with it, so only balanced markup keeps its nodes between them.
+
+A unit span carries the class `wolf-src`, so the marker rule makes it a zero-size inline box, and the [edge rules](#edge-rules) and `MEASURE_SCRIPT` pass over it as they pass over a position marker. It has no `id`, `data-line` or `data-col`, so no lookup of a `wl-` marker returns it. It sits only in an item's inline content, never between two blocks.
+
+The tags move nothing. No unit is wrapped in an element, an attribute or a comment lays out no box, and no selector of `base.css` stops matching an element for them, so every block of a page is laid out where it is without them. The [DOM tests](#tests), whose pages carry the tags, check the stylesheet's rules on both front-ends.
 
 ## Colours
 

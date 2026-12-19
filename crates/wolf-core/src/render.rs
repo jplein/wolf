@@ -654,6 +654,10 @@ pub struct PreviewBody {
     /// The code-highlight cache's epoch the body was rendered at, which a colour change
     /// advances.
     pub(crate) epoch: u64,
+    /// The unit table of the text the body renders, whose units the body's unit tags name
+    /// (specs/markdown-stylesheet.md#unit-tags). Behind an `Arc`, so a clone copies no unit.
+    #[serde(with = "crate::session::wire::arc")]
+    pub units: Arc<Vec<crate::markdown::Unit>>,
 }
 
 /// The cursor position in a SOURCE Markdown buffer, as reported by the

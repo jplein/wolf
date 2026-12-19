@@ -21,6 +21,7 @@ use parking_lot::{Mutex, RwLock};
 use tokio::runtime::Handle;
 
 use crate::highlight_cache::HighlightCache;
+use crate::markdown::Unit;
 use crate::nvim::render_source_body;
 use crate::pump::PumpTarget;
 use crate::render::{PreviewBody, SharedSnapshot, Snapshot};
@@ -167,9 +168,9 @@ impl PreviewRenderer {
                 let render = render_source_body(&nvim, source.bufnr, &self.inner.highlights);
                 let key = (generation, source.tick, epoch);
                 match tokio::time::timeout(self.inner.rpc_timeout, render).await {
-                    Ok(Ok(body)) => {
+                    Ok(Ok((body, units))) => {
                         self.inner.attempts.lock().succeeded(source.bufnr);
-                        self.publish(generation, source, epoch, body).await;
+                        self.publish(generation, source, epoch, body, units).await;
                     }
                     Ok(Err(e)) => {
                         tracing::warn!("preview render of buffer {} failed: {e}", source.bufnr);
@@ -187,10 +188,18 @@ impl PreviewRenderer {
         self.request();
     }
 
-    /// Publishes `body`, rendered for `source` under restart `generation` at highlight `epoch`,
-    /// unless a restart has happened since or no page, a preview's or an edit-in-place window's,
-    /// shows the source any more, then wakes the front-end.
-    async fn publish(&self, generation: u64, source: DueSource, epoch: u64, body: String) {
+    /// Publishes `body` with `units`, its unit table, rendered for `source` under restart
+    /// `generation` at highlight `epoch`, unless a restart has happened since or no page, a
+    /// preview's or an edit-in-place window's, shows the source any more, then wakes the
+    /// front-end.
+    async fn publish(
+        &self,
+        generation: u64,
+        source: DueSource,
+        epoch: u64,
+        body: String,
+        units: Vec<Unit>,
+    ) {
         if self.target().map(|(_, current)| current) != Some(generation) {
             return;
         }
@@ -207,6 +216,7 @@ impl PreviewRenderer {
                 tick: source.tick,
                 body: Arc::from(body),
                 epoch,
+                units: Arc::new(units),
             };
             snap.preview_bodies.insert(source_bufnr, body.clone());
             snap.preview_bodies.retain(|bufnr, _| shown.contains(bufnr));

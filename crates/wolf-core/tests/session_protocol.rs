@@ -27,6 +27,7 @@ use wolf_core::app_state::{
     Cursor as PaneCursor, Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, Sidebar, Tab,
     TabContent, TabTerminals, TerminalLabel,
 };
+use wolf_core::markdown::Unit;
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::redraw::{Event, WindowReport, WindowShows};
 use wolf_core::render::ToastDismissal;
@@ -571,19 +572,47 @@ const CALL_NAMES: &[&str] = &[
     "PreviewAsset",
 ];
 
-/// A preview body, built through `wire::from_value` because its highlight epoch is core's own.
+/// The unit table [`preview_body`] gives every body: two units, the second ending on the last
+/// line a `u32` holds.
+const PREVIEW_UNITS: [Unit; 2] = [
+    Unit {
+        first_line: 1,
+        last_line: 2,
+    },
+    Unit {
+        first_line: 3,
+        last_line: u32::MAX,
+    },
+];
+
+/// A unit's field map, as a preview body's `units` holds it.
+fn unit_value(unit: Unit) -> Value {
+    Value::Map(vec![
+        (Value::from("first_line"), Value::from(unit.first_line)),
+        (Value::from("last_line"), Value::from(unit.last_line)),
+    ])
+}
+
+/// A preview body holding [`PREVIEW_UNITS`], built through `wire::from_value` because its
+/// highlight epoch is core's own.
 fn preview_body(version: u64, html: &str) -> PreviewBody {
     let fields = Value::Map(vec![
         (Value::from("version"), Value::from(version)),
         (Value::from("tick"), Value::from(4)),
         (Value::from("body"), Value::from(html)),
         (Value::from("epoch"), Value::from(2)),
+        (
+            Value::from("units"),
+            Value::Array(PREVIEW_UNITS.into_iter().map(unit_value).collect()),
+        ),
     ]);
     let body: PreviewBody = wire::from_value(fields)
         .unwrap_or_else(|e| panic!("a preview body's field map did not convert: {e:?}"));
     assert!(
-        body.version == version && &*body.body == html,
-        "premise: wire::from_value builds the preview body its field map names; got {body:?}"
+        body.version == version && &*body.body == html && *body.units == PREVIEW_UNITS,
+        "premise: wire::from_value builds the preview body its field map names, units \
+         {PREVIEW_UNITS:?} included; got {body:?}. Empty units are the field not read from the \
+         map"
     );
     body
 }
@@ -1278,7 +1307,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 14,
+        PROTOCOL_VERSION, 15,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

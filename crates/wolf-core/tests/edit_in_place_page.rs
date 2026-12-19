@@ -1,9 +1,11 @@
 //! Integration tests of the page core publishes for an edit pane that edits in place, by
 //! `specs/architecture.md#output-preview-core--front-end`, against a real, hermetic Neovim: the
 //! entry `Snapshot::in_place` holds for the pane's window and the body `Snapshot::preview_bodies`
-//! holds for its buffer; their coming and going with the pane's mode, the window's buffer and
-//! filetype, the window closing and a nameless buffer; the body a preview shares; the window's
-//! own cursor; the Markdown notifications Neovim sends; a Neovim restart; and the page's images.
+//! holds for its buffer, with the unit table of the buffer's text it carries; their coming and
+//! going with the pane's mode, the window's buffer and filetype, the window closing and a
+//! nameless buffer; the body a preview shares; the window's own cursor; the Markdown
+//! notifications Neovim sends; a Neovim restart; the page's images; and the body's unit table and
+//! tags as the buffer's lines change.
 //!
 //! Every core of the binary reads the edit-in-place setting from the binary's hermetic
 //! `wolf.sqlite`, so each case holds [`SETTING_LOCK`] for its whole run and writes the setting it
@@ -1014,6 +1016,94 @@ fn images_case<C: CoreApi>(start: fn() -> Panes<C>) {
         "{uri} must not be served for window {win} once its pane is plain, but preview_asset \
          answered {} bytes",
         served.as_ref().map_or(0, |a| a.bytes.len())
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// The heading tag of a body rendered from [`DOC_TEXT`], whose heading's unit is lines 1-2.
+const HEADING_TAG: &str = "<h1 id=\"page-heading\" data-wolf-unit=\"1-2\">";
+
+/// Buffer `bufnr`'s body's unit table, as `(first_line, last_line)` pairs, and the body's HTML.
+fn units_of<C: CoreApi>(core: &C, bufnr: i64) -> Option<(Vec<(u32, u32)>, String)> {
+    core.preview_body(bufnr).map(|b| {
+        let units = b
+            .units
+            .iter()
+            .map(|u| (u.first_line, u.last_line))
+            .collect();
+        (units, b.body.to_string())
+    })
+}
+
+/// I13.
+#[test]
+fn the_body_carries_its_buffers_unit_table() {
+    unit_table_case(start_panes);
+}
+
+/// I13 through a session server.
+#[test]
+fn the_body_carries_its_buffers_unit_table_through_server() {
+    unit_table_case(start_served_panes);
+}
+
+/// I13's body: the body of [`DOC`] in place carries the unit table of the buffer's text, which its
+/// tags name, and once an empty line is appended after the last, the table and tags that count
+/// it as Neovim does.
+fn unit_table_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let _lock = hold_setting();
+    let Case {
+        core, waiter, win, ..
+    } = start_case(true, start);
+    let b = open_doc(&core, &waiter, win);
+    wait_page(&core, &waiter, win, b, "on doc.md");
+    let (units, html) = poll_synced(
+        &core,
+        &waiter,
+        &format!("buffer {b}'s body holding {HEADING:?}"),
+        |c| units_of(c, b),
+        |u| u.as_ref().is_some_and(|(_, html)| html.contains(HEADING)),
+    )
+    .expect("poll_until returned only once the body was there");
+    assert_eq!(
+        units,
+        [(1, 2), (3, 5)],
+        "buffer {b}'s body must carry the unit table of {DOC_TEXT:?}: the heading and the blank \
+         line after it, then the paragraph of lines 3-5. Left is the body's table, each pair a \
+         unit's (first line, last line); an empty table is a body that carries none"
+    );
+    let missing: Vec<&str> = [HEADING_TAG, "<p data-wolf-unit=\"3-5\">"]
+        .into_iter()
+        .filter(|tag| !html.contains(tag))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "buffer {b}'s body must tag the units its table names; it lacks {missing:?}. Body: {html}"
+    );
+
+    ex_command(&core, "call append('$', '')");
+    let (_, html) = poll_synced(
+        &core,
+        &waiter,
+        &format!(
+            "buffer {b}'s body to carry the units [(1, 2), (3, 6)] once an empty sixth line is \
+             appended; the last observation is the table and the body"
+        ),
+        |c| units_of(c, b),
+        |u| {
+            u.as_ref()
+                .is_some_and(|(units, _)| units == &[(1, 2), (3, 6)])
+        },
+    )
+    .expect("poll_until returned only once the body was there");
+    let missing: Vec<&str> = [HEADING_TAG, "<p data-wolf-unit=\"3-6\">"]
+        .into_iter()
+        .filter(|tag| !html.contains(tag))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "the body whose table is [(1, 2), (3, 6)] must tag the paragraph's unit through the \
+         appended sixth line; it lacks {missing:?}. Body: {html}"
     );
     core.shutdown().expect("shutdown should be Ok");
 }

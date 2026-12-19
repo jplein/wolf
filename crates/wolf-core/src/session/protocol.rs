@@ -36,7 +36,7 @@ use crate::terminal::{
 /// A change to what a message carries raises it, such as a new [`Command`] variant, which
 /// `commands` carries by its variant name, or a field added to the snapshot `attach` carries: a
 /// client ends its connection at a message it cannot decode.
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

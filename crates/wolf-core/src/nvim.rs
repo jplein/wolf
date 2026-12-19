@@ -1473,14 +1473,15 @@ pub(crate) async fn terminal_close(nvim: Nvim, win: i64) -> Result<(), NvimError
     Ok(())
 }
 
-/// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body
-/// ([`crate::markdown::render_body`]) over the RPC handle `nvim`.
+/// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body and its unit table
+/// ([`crate::markdown::render_body_with_units`]) over the RPC handle `nvim`.
 ///
-/// Reads the whole buffer with `nvim_buf_get_lines(source_bufnr, 0, -1, false)`, joins
-/// the lines with `\n`, enumerates its code blocks ([`crate::markdown::code_blocks`]),
-/// takes their highlights from `highlights` ([`HighlightCache::highlights`]), which asks
-/// the captive Neovim only for the blocks it does not hold, and renders the body on the
-/// runtime's blocking pool, so a long document holds no async worker.
+/// Reads the whole buffer with `nvim_buf_get_lines(source_bufnr, 0, -1, false)`, ends
+/// every line, the last included, with `\n`, enumerates its code blocks
+/// ([`crate::markdown::code_blocks`]), takes their highlights from `highlights`
+/// ([`HighlightCache::highlights`]), which asks the captive Neovim only for the blocks it
+/// does not hold, and renders the body on the runtime's blocking pool, so a long document
+/// holds no async worker.
 /// The highlight pass degrades gracefully and PER FENCE: any block Neovim cannot
 /// highlight (no language on the fence, or no parser AND `highlights` query for it
 /// on the runtimepath) renders as plain `<pre><code>`. This is NOT a per-platform
@@ -1501,7 +1502,7 @@ pub(crate) async fn render_source_body(
     nvim: &Neovim<Compat<ChildStdin>>,
     source_bufnr: i64,
     highlights: &HighlightCache,
-) -> Result<String, NvimError> {
+) -> Result<(String, Vec<crate::markdown::Unit>), NvimError> {
     let value = nvim
         .call(
             "nvim_buf_get_lines",
@@ -1521,20 +1522,23 @@ pub(crate) async fn render_source_body(
             "nvim_buf_get_lines did not return an array: {value:?}"
         )));
     };
-    let source = lines
+    // The last line ends with a newline too: `unit_table` counts lines as Neovim counts a
+    // file's, so a buffer whose last line is empty would otherwise count one line short.
+    let source: String = lines
         .iter()
-        .map(|l| l.as_str().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n");
+        .flat_map(|l| [l.as_str().unwrap_or(""), "\n"])
+        .collect();
 
     // Any failure (RPC error, or no parser and `highlights` query for that language) degrades
     // that block to `None`, the plain render; the gate is per language, not per platform.
     let blocks = crate::markdown::code_blocks(&source);
     let highlights = highlights.highlights(nvim, &blocks).await;
 
-    tokio::task::spawn_blocking(move || crate::markdown::render_body(&source, &highlights))
-        .await
-        .map_err(|e| NvimError::Rpc(format!("the preview render did not finish: {e}")))
+    tokio::task::spawn_blocking(move || {
+        crate::markdown::render_body_with_units(&source, &highlights)
+    })
+    .await
+    .map_err(|e| NvimError::Rpc(format!("the preview render did not finish: {e}")))
 }
 
 /// Asks the captive Neovim to treesitter-highlight a BATCH of code blocks in one

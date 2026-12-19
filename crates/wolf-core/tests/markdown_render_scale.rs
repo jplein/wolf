@@ -141,11 +141,12 @@ fn image_source(payload: &str) -> String {
 }
 
 /// The body [`image_source`]`(payload)` renders to: the line's column-zero marker, the paragraph
-/// holding the image, and then every stride marker below the line's character count.
+/// holding the image, tagged as the one unit of line 1, and then every stride marker below the
+/// line's character count.
 fn expected_image_body(payload: &str) -> String {
     let line_chars = IMAGE_PREFIX.chars().count() + payload.chars().count() + 1;
     let mut body = marker_span(1, 0);
-    body.push_str("\n<p><img src=\"data:image/png;base64,");
+    body.push_str("<p data-wolf-unit=\"1-1\"><img src=\"data:image/png;base64,");
     body.push_str(payload);
     body.push_str("\" alt=\"x\" />");
     let stride = COLUMN_STRIDE as usize;
@@ -190,7 +191,8 @@ fn an_inline_image_line_renders_its_markers_after_the_image() {
         body_of(&html),
         &expected_image_body(&payload),
         "the small image line's body must be its column-zero marker, the paragraph with the \
-         image, and a marker at each multiple of the stride below the line's length",
+         image tagged as unit 1-1, and a marker at each multiple of the stride below the line's \
+         length",
     );
 }
 
@@ -224,10 +226,10 @@ fn a_large_inline_image_line_renders_within_the_bound() {
     );
 }
 
-/// A highlighted block renders each row's spans in column order, whatever order they are
-/// listed in: of spans that overlap, the one starting first is kept, and of two starting
-/// together, the one listed first. A span past its row's end is clamped, and an empty span and
-/// one on a row past the text are dropped.
+/// A highlighted block, tagged as the unit of its five lines, renders each row's spans in column
+/// order, whatever order they are listed in: of spans that overlap, the one starting first is
+/// kept, and of two starting together, the one listed first. A span past its row's end is
+/// clamped, and an empty span and one on a row past the text are dropped.
 #[test]
 fn highlighted_rows_render_exactly() {
     let src = "```text\nalpha beta\ngamma\ndelta epsilon\n```\n";
@@ -245,7 +247,7 @@ fn highlighted_rows_render_exactly() {
         ],
     };
     let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
-    let expected = "<pre><code class=\"language-text\">\
+    let expected = "<pre data-wolf-unit=\"1-5\"><code class=\"language-text\">\
         <span style=\"color:#111111;\">alpha</span> <span style=\"color:#222222;\">beta</span>\n\
         <span style=\"color:#555555;\">gamma</span>\n\
         <span style=\"color:#777777;\">delta</span> <span style=\"color:#333333;\">epsilon</span>\n\
@@ -253,14 +255,14 @@ fn highlighted_rows_render_exactly() {
     assert_same_text(
         pre_region(body_of(&html)),
         expected,
-        "the block's rows must hold alpha and beta (the #444444 overlap skipped), gamma in the \
-         first-listed #555555 (not #666666), delta and the clamped epsilon, and no #888888 or \
-         #999999",
+        "the block's `pre` must carry the tag of its unit, lines 1-5, and its rows must hold \
+         alpha and beta (the #444444 overlap skipped), gamma in the first-listed #555555 (not \
+         #666666), delta and the clamped epsilon, and no #888888 or #999999",
     );
 }
 
 /// A long highlighted block, its spans listed last row first, renders every row's span in
-/// place, within [`RENDER_TIME_BOUND`].
+/// place, tagged as the unit of its fences and rows, within [`RENDER_TIME_BOUND`].
 #[test]
 fn a_long_highlighted_block_renders_within_the_bound() {
     let mut src = String::from("```text\n");
@@ -274,7 +276,9 @@ fn a_long_highlighted_block_renders_within_the_bound() {
         .collect();
     let block = BlockHighlight { spans };
 
-    let mut expected = String::from("<pre><code class=\"language-text\">");
+    let last_line = LARGE_BLOCK_ROWS + 2;
+    let mut expected =
+        format!("<pre data-wolf-unit=\"1-{last_line}\"><code class=\"language-text\">");
     for row in 0..LARGE_BLOCK_ROWS {
         if row > 0 {
             expected.push('\n');
@@ -298,7 +302,8 @@ fn a_long_highlighted_block_renders_within_the_bound() {
     assert_same_text(
         pre_region(body_of(&html)),
         &expected,
-        "every row of the long block must render as its own span, in row order",
+        "the long block's `pre` must carry the tag of its unit, lines 1 through the closing \
+         fence, and every row must render as its own span, in row order",
     );
     assert!(
         elapsed < RENDER_TIME_BOUND,
