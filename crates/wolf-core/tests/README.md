@@ -32,6 +32,10 @@ They also cover the pure modules, the pane model's tree and rules, the redraw fo
 
   A fixture is a `.markdown` file, which prettier and the Markdown checker leave alone, since its bytes are test input; its expectation block, in the grammar of `Fixture::parse`'s doc, declares the top-level blocks its page renders. A new one joins wolf-ffi's `DOM_FIXTURES` and no other list.
 
+- `markdown_active_range.rs` parses every fixture under `testdata/active-range/` and tests that `check` refuses readings whose steps are not the fixture's; wolf-gnome's [active range's DOM tests](../../wolf-gnome/tests/smoke_headless/README.md#the-active-ranges-dom-tests) and wolf-macos's [`PreviewActiveRangeDomTests`](../../wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run each in a real web view.
+
+  Its fixtures are `.markdown` files too, each holding no image or link. The expectation block, in the grammar of `active_range_metrics::Fixture::parse`'s doc, lists the steps, and a step that relies on where its slot lies against the viewport declares that as its premise. A new one joins wolf-ffi's `ACTIVE_RANGE_FIXTURES` and no other list.
+
 - `spawn.rs` is the suite's smoke test: when it fails, nothing else in the real-nvim set is meaningful.
 - The in-source `#[cfg(test)]` tests, `db.rs`'s state-table migration among them, run in `//crates/wolf-core:wolf_core_lib_test`.
 - `many_cores.rs` prints its per-core costs, and `markdown_render_scale.rs` its render times, on stderr even on a pass; under Bazel, `--test_output=all` shows them. A test whose timings are read on a pass writes them to `std::io::stderr()` through `writeln!`, as these do, because libtest captures `eprintln!` on a pass.

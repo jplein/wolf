@@ -92,6 +92,8 @@ One test loads every fixture of the directory, so that no fixture goes untested 
 
 They live in this binary because a cage is spawned only through `cage_command`, as `cage_is_only_spawned_through_the_isolating_helper` enforces, and the cages' bound, `CAGE_SLOTS` or nextest's group, covers this binary alone. A web view needs the cage's display, which `cage` exports only to its own child process tree, so each fixture's run starts this binary again inside a cage of its own, on an `#[ignore]`d payload, as wolf-core's re-executed payloads do. The payload returns at once when its page variable is unset, so a run of the ignored tests outside a cage passes it.
 
+The payload runs the script its test writes beside the page, so the active range's DOM tests take the same cage path, for the same reasons, and both measure the page a pane loads.
+
 No app, Neovim or input runs, so the scenario waits for no readiness: its `exec` line carries arguments, which `is_launch_line` does not take for a launch. The view comes from the app's own `new_preview_view` and the page from `preview_page`, with the app's scheme, settings, script and content security policy, so the tests measure the page a pane loads rather than a copy of it.
 
 The payload also pins the dpi through the app's `pin_unset_xft_dpi`, without which a view created on a host not yet allocated reports a 0×0 viewport ([Pinning gtk-xft-dpi](crates/wolf-gnome/src/app.rs.md#pinning-gtk-xft-dpi)).

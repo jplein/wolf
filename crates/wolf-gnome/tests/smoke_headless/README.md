@@ -27,9 +27,13 @@ A smoke asserts on OCR of a capture, on raw pixels, or, for a claim no capture c
 
 ## The stylesheet's DOM tests
 
-`preview_dom.rs` loads every fixture of wolf-core's `tests/testdata/stylesheet/` into the app's own preview view, each in a cage of its own, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_dom::` runs them.
+`preview_dom.rs` loads every fixture of wolf-core's `tests/testdata/stylesheet/` into the app's own preview view, each in a cage of its own, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_dom::` runs them. Each page is measured with the active range's page logic installed and nothing active.
 
 A new fixture needs no test of its own here, and holds no image or link.
+
+## The active range's DOM tests
+
+`preview_active_range.rs` runs every fixture of wolf-core's `tests/testdata/active-range/` through the same payload, each in a cage of its own, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation of [Active range](../../../../specs/markdown-stylesheet.md#active-range) in the readings of the fixture's scenario ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_active_range::` runs them.
 
 ## Smoke conventions
 

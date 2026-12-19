@@ -110,6 +110,40 @@ A face counts as loaded only when its `FontFaceSet` entry's `status` reads `load
 
 Which faces a page uses is read from the computed styles of the elements holding text of their own, because on WebKitGTK 2.54.1 every `data:` face read `loaded` once `document.fonts.ready` settled, unused ones included. That a glyph is drawn from a loaded face is inferred from the font stack, not measured.
 
+## One page logic
+
+`ACTIVE_RANGE_SCRIPT` is one source in core, as `MEASURE_SCRIPT` is, so the two front-ends' pages cannot disagree on what an active range hides or where its slot stands, and the [check](#checking-the-active-range) judges the script a pane runs rather than a copy of it. Page script is off in both web views ([Preview trust](../specs/preview-trust.md)), so a front-end evaluates the source in its page as it evaluates its own page functions.
+
+The script defines `window.__wolfInPlace` only when the page has none, and installing it touches no node, so a test can install it before `MEASURE_SCRIPT` and measure a page on which nothing is active.
+
+## Hiding in place
+
+A unit's nodes are hidden where they stand rather than wrapped or removed, for the reason [The unit tags](#the-unit-tags) gives against a wrapper: `base.css`'s child selectors select a block by its parent. A holder takes the place of the nodes it holds, inside the same parent, and like an element with `display: none` it lays out no box. Release moves each node back and restores each element's whole `style` attribute, an absent one included, so a page after `deactivate()` is the page before.
+
+A list item is never hidden, because hiding it would hide its nested lists, which stay rendered, and because CSS's `list-item` counter counts only an item that lays out a box, so a hidden item of an ordered list would renumber the items after it (CSS Lists 3, unmeasured here). Its bullet goes by `list-style-type: none`. Measured in an offscreen `WKWebView`, an empty `li` read 24 px tall, and 0 with `list-style-type: none`, which is why that is an empty item's whole hiding.
+
+The slot goes before the first tag of the range's first unit, never after a run's start span: a `Range` from after a start span to before its end span holds whatever stands between them, a slot too, and that `Range` is how the check reads whether a run is displayed.
+
+## The scroll hold
+
+WebKit anchors scroll, so a change of the page above the viewport moves `scrollY` with no scroll call. Measured in an offscreen `WKWebView`, at `scrollY` 1500, growing a paragraph above the viewport from 24 to 300 px read 1776 in the same task, and hiding the block at the viewport's top behind a 200 px `div` moved 1510 to 1662.
+
+WebKitGTK anchors too: with the hold removed, the scrolling fixture's retarget from a range above the viewport read `scrollY` 4 px off on both front-ends. So each change scrolls back to the position it read before it, or [Page rules](../specs/markdown-stylesheet.md#page-rules) fails on a retarget.
+
+`scrollY` drops a fraction: in the same `WKWebView`, `scrollTo(0, 100.5)` read 100, and so did `documentElement.scrollTop`, `pageYOffset` and `visualViewport.pageTop`. So the hold compares the root element's offset, read from its box, with the position to hold, and the logic reads every document coordinate from that box too, so an anchoring adjustment by a fraction is still scrolled back and the in-view test stays exact. Why every scroll is a whole-pixel `scrollTo` is the spec's.
+
+## The slot colour
+
+A slot with no background shows its container's, such as a block quote's, so the theme paints it in the body's colour. That is a rule of the theme rather than a colour the script reads and sets inline, because the colours ride the root style ([The page colours](#the-page-colours)), and a colour read once would go stale when a colorscheme change restyles the page.
+
+## Checking the active range
+
+`active_range_metrics` follows [Checking the stylesheet from the DOM](#checking-the-stylesheet-from-the-dom): a script reads the page after each step, and `check`, pure and in core, judges the readings once for both front-ends. Because `scrollY` drops a fraction, a whole `scrollY` cannot fail in WebKit, so the scenario wraps every scroll API before it installs the logic and records each call, and `check` judges the calls: only that record shows a fractional or `scrollBy` scroll.
+
+The steps run in one script, and every step but `scroll` is synchronous, so no other task runs between a change and its reading, as none may run between a swap and its `reapply()`. Measured in the macOS tests' offscreen window, `requestAnimationFrame` never ran within 2 s and `scrollTo` fired no `scroll` event within 100 ms, so no step awaits a frame and a `scroll` step waits on a timer. A `scroll` event does reach the page under `cage` within that wait, so only the GNOME test can show the effect of a scroll listener.
+
+Each front-end's viewport has its own height, so a step that is meant to place its slot below the viewport may not on another. A step's premise says where its slot lies before the step, and `check` judges it, so a viewport that does not set up the case fails rather than passing the step unjudged.
+
 ## Accepted residuals
 
 A table followed by a block whose `margin-top` exceeds 23px collapses against it and re-exposes that 1px, a constant error that does not accumulate. Images and display MathML have intrinsic heights that no CSS-only rule can snap to the grid, and no JavaScript re-snapping runs in the document. `check` does not excuse the table residual, so no stylesheet fixture puts such a block after a table.
