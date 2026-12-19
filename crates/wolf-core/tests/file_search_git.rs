@@ -3,12 +3,14 @@
 //! submodules and untracked nested repositories, with no cap. It lists the project again when the
 //! repository's state changes: a `git add`, a checkout, a `git rm --cached`, an edit of
 //! `info/exclude`, and an edit of a `.gitignore` above the session's root. An excludes file that
-//! exists but cannot be opened counts as absent, as git counts it.
+//! exists but cannot be opened counts as absent, as git counts it. A content search in a git
+//! working tree searches exactly the files the file search lists, and keeps its own size limit,
+//! Markdown filter, binary skipping, toggles and errors.
 //!
 //! Each case builds its repository with the real `git`, through [`git_in`], before its core
-//! starts, and asserts the set of displays a complete search lists, written out by hand. Each runs
-//! in process and, as `<name>_through_server`, on a session client, whose search the server lists
-//! and sends.
+//! starts, and asserts the set of displays a complete search lists, or the set of `rel_path`s a
+//! complete content search matches, written out by hand. Each runs in process and, as
+//! `<name>_through_server`, on a session client, whose search the server lists and sends.
 //!
 //! ## Premises about the components
 //!
@@ -35,6 +37,22 @@
 //!   By then the index's entries are listed, and the walk the listing falls to only adds to them,
 //!   so only an untracked file the walk drops tells a failed listing from one that succeeded.
 //!   G7's lies deeper than the walk's `SEARCH_MAX_DEPTH_DEFAULT` (`crates/wolf-core/src/files.rs`).
+//! - The pinned `rg` 15.2.0 searches a path named on its command line whatever the ignore files,
+//!   `--iglob`, `--glob` and `--max-filesize` say, and a symbolic link to a file under the link's
+//!   own path, where its walk of a root skips each of them. So G8's `kept.log` and `link-to-file`
+//!   are matched only by a search that reads the list, and G9's sets hold for such a search only
+//!   when core applies the size limit and the Markdown filter itself.
+//! - A file whose first NUL lies in the first buffer `rg` reads, as in G9's `bin0.dat` and
+//!   `c1.dat`, is skipped by `rg`'s walk with no event; named on the command line, its matches
+//!   are printed and its `end` event carries a `binary_offset`.
+//! - `rg`'s walk with `--iglob '*.md'` matches the names `.md` and `B.MD`.
+//! - `rg` exits with code 2 on a regular expression it cannot parse, such as `WolfNeedle(`, and
+//!   prints no match, which core reports as `rg exited with code 2`
+//!   (`crates/wolf-core/src/search.rs`).
+//!
+//! These `rg` facts were measured with the pinned 15.2.0 when G8 to G10 were planned. A content
+//! search case resolves `rg` through `common::rg_bin_or_skip` and panics when none resolves,
+//! rather than skipping.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -56,6 +74,12 @@
 //! | G6s | [`a_gitignore_above_the_root_relists_through_server`] |
 //! | G7 | [`an_unreadable_excludes_file_counts_as_absent`] |
 //! | G7s | [`an_unreadable_excludes_file_counts_as_absent_through_server`] |
+//! | G8 | [`content_search_searches_exactly_the_listed_files`] |
+//! | G8s | [`content_search_searches_exactly_the_listed_files_through_server`] |
+//! | G9 | [`content_search_of_the_list_skips_what_rg_would`] |
+//! | G9s | [`content_search_of_the_list_skips_what_rg_would_through_server`] |
+//! | G10 | [`content_search_of_the_list_keeps_the_toggles_and_errors`] |
+//! | G10s | [`content_search_of_the_list_keeps_the_toggles_and_errors_through_server`] |
 
 mod common;
 
@@ -69,10 +93,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{start_core_at, start_served_at, FlushWaiter, POLL_INTERVAL};
-use wolf_core::{CoreApi, FileSearch, WakeFn};
+use wolf_core::{CoreApi, FileSearch, SearchMatch, SearchOptions, WakeFn, SEARCH_MAX_FILESIZE};
 
 /// How long a search of a small repository gets to reach `complete`.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a content search of a small repository gets to reach `complete`.
+const CONTENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long G3's search of [`LARGE_FILES`] files gets to reach `complete`.
 const LARGE_LISTING_TIMEOUT: Duration = Duration::from_secs(60);
@@ -265,6 +292,92 @@ fn started<C: CoreApi>(
 fn finish<C: CoreApi>(core: C, search: FileSearch) {
     drop(search);
     core.shutdown().expect("shutdown should be Ok");
+}
+
+/// What a complete content search published.
+struct Searched {
+    matches: Vec<SearchMatch>,
+    truncated: bool,
+    error: Option<String>,
+}
+
+impl Searched {
+    /// The `rel_path` of every file the search matched.
+    fn rel_paths(&self) -> BTreeSet<String> {
+        self.matches.iter().map(|m| m.rel_path.clone()).collect()
+    }
+}
+
+/// Resolves the pinned `rg` and re-exports it as an absolute `WOLF_RG_BIN`, panicking when none
+/// resolves, since a content search case cannot run without it.
+fn require_rg() {
+    common::rg_bin_or_skip().expect(
+        "premise: no pinned rg resolves through WOLF_RG_BIN, which a content search case needs",
+    );
+}
+
+/// Runs a content search for `query` on `core` and waits up to [`CONTENT_TIMEOUT`] for it to
+/// reach `complete`. Panics with the count of matches seen last on a timeout.
+fn content_search<C: CoreApi>(
+    core: &C,
+    query: &str,
+    use_regex: bool,
+    case_sensitive: bool,
+    all_files: bool,
+) -> Searched {
+    let opts = SearchOptions {
+        query: query.to_owned(),
+        use_regex,
+        case_sensitive,
+        all_files,
+    };
+    let session = core.start_search(opts, no_wake());
+    let deadline = Instant::now() + CONTENT_TIMEOUT;
+    loop {
+        {
+            let state = session.read();
+            if state.complete {
+                return Searched {
+                    matches: state.matches.clone(),
+                    truncated: state.truncated,
+                    error: state.error.clone(),
+                };
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the content search for {query:?} did not reach `complete` within \
+             {CONTENT_TIMEOUT:?}; it holds {} matches",
+            session.read().matches.len()
+        );
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// Asserts that `got`, the files a content search matched, equals `want`, printing what is missing
+/// from `got` and what it holds beyond `want`, with `what` saying what the search must match.
+fn assert_matched(got: &BTreeSet<String>, want: &BTreeSet<String>, what: &str) {
+    let missing: Vec<&String> = want.difference(got).collect();
+    let extra: Vec<&String> = got.difference(want).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "{what}. The content search matched {got:?} against {want:?} expected; missing: \
+         {missing:?}; matched beyond the expected: {extra:?}"
+    );
+}
+
+/// A file of exactly `size` bytes whose first line is `first` and whose other lines are filler
+/// that holds no letter of the searched word.
+fn word_file_of_size(first: &str, size: usize) -> String {
+    let filler = format!("{}\n", "x".repeat(63));
+    let mut text = String::with_capacity(size + filler.len());
+    text.push_str(first);
+    text.push('\n');
+    while text.len() < size {
+        text.push_str(&filler);
+    }
+    text.truncate(size);
+    text
 }
 
 // --- G1 --------------------------------------------------------------------------------------
@@ -741,4 +854,324 @@ fn an_unreadable_excludes_file_counts_as_absent() {
 #[test]
 fn an_unreadable_excludes_file_counts_as_absent_through_server() {
     unreadable_excludes_case(start_served_at);
+}
+
+// --- G8 --------------------------------------------------------------------------------------
+
+/// G8's body: G1's kinds of path, every file the case writes holding `wolfneedle`, so that a
+/// content search's set is the set of files it read.
+///
+/// Reading a failure: `kept.log` and `link-to-file` missing, and nothing else, is the set a walk
+/// of the root by the ignore files matches (the premises above); `debug.log`, `build/out.txt` or
+/// `.wolf/state.json` matched is a search past the git rule's set.
+fn listed_set_case<C: CoreApi>(start: fn(PathBuf) -> (C, FlushWaiter)) {
+    require_rg();
+    let (_dir, root) = canonical_tempdir();
+    let (_lib_dir, lib) = canonical_tempdir();
+
+    git_init(&root);
+    write_text(&root.join(".gitignore"), "# wolfneedle\n*.log\nbuild/\n");
+    write_text(&root.join("README.md"), "# readme\n  wolfneedle here\n");
+    write_text(&root.join(".circleci/config.yml"), "# wolfneedle\n");
+    write_text(
+        &root.join("kept.log"),
+        "wolfneedle, tracked though ignored\n",
+    );
+    write_text(&root.join(".wolf/state.json"), "{\"wolfneedle\": true}\n");
+    symlink("README.md", root.join("link-to-file")).expect("failed to link link-to-file");
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["add", "-f", "kept.log"]);
+
+    git_init(&lib);
+    write_text(&lib.join("lib.md"), "# lib\nwolfneedle in the submodule\n");
+    git_in(&lib, &["add", "-A"]);
+    git_commit(&lib);
+    let lib_path = lib.to_str().expect("the temp path is UTF-8");
+    git_in(
+        &root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            lib_path,
+            "vendor/lib",
+        ],
+    );
+    append_text(&root.join(".gitmodules"), "# wolfneedle\n");
+    git_in(&root, &["add", ".gitmodules"]);
+    git_commit(&root);
+
+    write_text(&root.join("notes/untracked.md"), "wolfneedle, untracked\n");
+    write_text(
+        &root.join(".drafts/d.md"),
+        "wolfneedle, untracked and dotted\n",
+    );
+    write_text(&root.join("debug.log"), "wolfneedle, ignored\n");
+    write_text(&root.join("build/out.txt"), "wolfneedle, ignored\n");
+    append_text(&root.join(".git/info/exclude"), "\n# wolfneedle\n");
+
+    let (core, _waiter, search) = started(start, &root);
+    let found = content_search(&core, "wolfneedle", false, false, true);
+    let matched = found.rel_paths();
+    assert_matched(
+        &matched,
+        &set_of(&[
+            ".gitignore",
+            ".gitmodules",
+            "README.md",
+            ".circleci/config.yml",
+            "kept.log",
+            "link-to-file",
+            "vendor/lib/lib.md",
+            "notes/untracked.md",
+            ".drafts/d.md",
+        ]),
+        "a content search in a git working tree must match every file the git rule lists, each \
+         holding the word: `kept.log` though `*.log` matches it, the link to a file, the \
+         submodule's file, and the untracked files, dotted ones included; and none of the \
+         ignored `debug.log` and `build/out.txt`, `.wolf/state.json`, or anything under `.git`",
+    );
+    let listed = displays(&search);
+    assert!(
+        listed == matched,
+        "a complete file search on the same core lists {listed:?}, and the content search \
+         matched {matched:?}; every listed file holds the word, so the two sets must be one"
+    );
+
+    let misplaced: Vec<(&str, &Path)> = found
+        .matches
+        .iter()
+        .filter(|m| m.abs_path != root.join(&m.rel_path))
+        .map(|m| (m.rel_path.as_str(), m.abs_path.as_path()))
+        .collect();
+    assert!(
+        misplaced.is_empty(),
+        "every match's `abs_path` must be the root {} joined with its `rel_path`; these \
+         (rel_path, abs_path) pairs are not: {misplaced:?}",
+        root.display()
+    );
+
+    let readme: Vec<&SearchMatch> = found
+        .matches
+        .iter()
+        .filter(|m| m.rel_path == "README.md")
+        .collect();
+    assert_eq!(
+        readme.len(),
+        1,
+        "README.md holds the word on one line, so it has one match; it has {readme:?}"
+    );
+    let row = (
+        readme[0].line_number,
+        readme[0].column,
+        readme[0].line_text.as_str(),
+        readme[0].match_ranges.as_slice(),
+    );
+    assert_eq!(
+        row,
+        (2, 2, "  wolfneedle here", &[(2, 12)][..]),
+        "README.md's match (line, byte column, line text, ranges) must be the word on line 2 at \
+         byte 2 of `  wolfneedle here`, with the range (2, 12)"
+    );
+    assert_eq!(
+        found.error, None,
+        "a search of readable files whose query parses ends with no error"
+    );
+    assert!(
+        !found.truncated,
+        "a search of {} matches, below the cap, is `truncated`",
+        found.matches.len()
+    );
+    finish(core, search);
+}
+
+/// G8. In a git working tree, a content search searches exactly the files the file search lists.
+#[test]
+fn content_search_searches_exactly_the_listed_files() {
+    listed_set_case(start_core_at);
+}
+
+/// G8s. G8 through a session server.
+#[test]
+fn content_search_searches_exactly_the_listed_files_through_server() {
+    listed_set_case(start_served_at);
+}
+
+// --- G9 --------------------------------------------------------------------------------------
+
+/// G9's body: committed files that a size limit, a Markdown filter or binary skipping each
+/// decide on, the file list holding every one of them.
+///
+/// Reading a failure: `bin0.dat` or `c1.dat` matched is a binary file searched; `big.txt`
+/// matched is a file past [`SEARCH_MAX_FILESIZE`] searched, and `edge.txt` missing a file at
+/// exactly the limit skipped; in the Markdown-only set, `c.txt` or `edge.txt` matched is the
+/// filter not applied, and `B.MD` or `.md` missing a Markdown name the filter rejects.
+fn rg_filters_case<C: CoreApi>(start: fn(PathBuf) -> (C, FlushWaiter)) {
+    require_rg();
+    let (_dir, root) = canonical_tempdir();
+    git_init(&root);
+    write_text(&root.join("a.md"), "WolfNeedle a\n");
+    write_text(&root.join("B.MD"), "WolfNeedle b\n");
+    write_text(&root.join(".md"), "WolfNeedle dot\n");
+    write_text(&root.join("c.txt"), "WolfNeedle c\n");
+    fs::write(root.join("bin0.dat"), b"\0\nWolfNeedle after a NUL\n")
+        .expect("failed to write bin0.dat");
+    fs::write(root.join("c1.dat"), b"WolfNeedle before a NUL\n\0\n")
+        .expect("failed to write c1.dat");
+    let limit = usize::try_from(SEARCH_MAX_FILESIZE).expect("the size limit fits a usize");
+    write_text(
+        &root.join("edge.txt"),
+        &word_file_of_size("WolfNeedle edge", limit),
+    );
+    write_text(
+        &root.join("big.txt"),
+        &word_file_of_size("WolfNeedle big", limit + 1),
+    );
+    for (name, size) in [
+        ("edge.txt", SEARCH_MAX_FILESIZE),
+        ("big.txt", SEARCH_MAX_FILESIZE + 1),
+    ] {
+        let len = fs::metadata(root.join(name))
+            .unwrap_or_else(|e| panic!("failed to stat {name}: {e}"))
+            .len();
+        assert_eq!(
+            len, size,
+            "premise: the fixture {name} must be exactly {size} bytes"
+        );
+    }
+    git_in(&root, &["add", "-A"]);
+    git_commit(&root);
+
+    let (core, _waiter, search) = started(start, &root);
+    let every = [
+        "a.md", "B.MD", ".md", "c.txt", "bin0.dat", "c1.dat", "edge.txt", "big.txt",
+    ];
+    assert_listed(
+        &displays(&search),
+        &set_of(&every),
+        "premise: the file search must list every committed file, so that only the content \
+         search's own filters leave one out",
+    );
+
+    let all = content_search(&core, "wolfneedle", false, false, true);
+    assert_matched(
+        &all.rel_paths(),
+        &set_of(&["a.md", "B.MD", ".md", "c.txt", "edge.txt"]),
+        "an all-files search must match the text files of at most SEARCH_MAX_FILESIZE bytes, \
+         `edge.txt` at exactly the limit among them, and neither `big.txt`, one byte past it, \
+         nor the binary `bin0.dat` and `c1.dat`",
+    );
+    assert_eq!(
+        all.error, None,
+        "the all-files search of readable files ends with no error"
+    );
+
+    let markdown = content_search(&core, "wolfneedle", false, false, false);
+    assert_matched(
+        &markdown.rel_paths(),
+        &set_of(&["a.md", "B.MD", ".md"]),
+        "a Markdown-only search must match the names ending in `.md` in any case, `.md` itself \
+         included, and no other file",
+    );
+    assert_eq!(
+        markdown.error, None,
+        "the Markdown-only search of readable files ends with no error"
+    );
+    finish(core, search);
+}
+
+/// G9. A content search of the list skips a binary file, a file past the size limit and, when
+/// Markdown-only, a name without a Markdown extension, as `rg`'s walk skips them.
+#[test]
+fn content_search_of_the_list_skips_what_rg_would() {
+    rg_filters_case(start_core_at);
+}
+
+/// G9s. G9 through a session server.
+#[test]
+fn content_search_of_the_list_skips_what_rg_would_through_server() {
+    rg_filters_case(start_served_at);
+}
+
+// --- G10 -------------------------------------------------------------------------------------
+
+/// G10's body: one committed `a.md` holding `WolfNeedle here`, searched over all files with each
+/// setting of the case and regex toggles, and with a regex `rg` cannot parse.
+fn toggles_case<C: CoreApi>(start: fn(PathBuf) -> (C, FlushWaiter)) {
+    require_rg();
+    let (_dir, root) = canonical_tempdir();
+    git_init(&root);
+    write_text(&root.join("a.md"), "WolfNeedle here\n");
+    git_in(&root, &["add", "-A"]);
+    git_commit(&root);
+
+    let (core, _waiter, search) = started(start, &root);
+    // (query, use_regex, case_sensitive, the files it must match, what that means)
+    let cases: [(&str, bool, bool, &[&str], &str); 4] = [
+        (
+            "wolfneedle",
+            false,
+            false,
+            &["a.md"],
+            "a literal, case-insensitive search for `wolfneedle` must match `WolfNeedle`",
+        ),
+        (
+            "wolfneedle",
+            false,
+            true,
+            &[],
+            "a case-sensitive search for `wolfneedle` must not match `WolfNeedle`",
+        ),
+        (
+            "Wolf.eedle",
+            false,
+            false,
+            &[],
+            "a literal search for `Wolf.eedle` must not match `WolfNeedle`: its `.` is a period",
+        ),
+        (
+            "Wolf.eedle",
+            true,
+            false,
+            &["a.md"],
+            "a regex search for `Wolf.eedle` must match `WolfNeedle`: its `.` is any character",
+        ),
+    ];
+    for (query, use_regex, case_sensitive, want, what) in cases {
+        let found = content_search(&core, query, use_regex, case_sensitive, true);
+        assert_matched(&found.rel_paths(), &set_of(want), what);
+        assert_eq!(
+            found.error, None,
+            "the search for {query:?} (regex {use_regex}, case-sensitive {case_sensitive}) parses \
+             and reads a readable file, so it ends with no error"
+        );
+    }
+
+    let bad = content_search(&core, "WolfNeedle(", true, false, true);
+    assert!(
+        bad.matches.is_empty(),
+        "a regex `rg` cannot parse searches nothing; the search holds {:?}",
+        bad.rel_paths()
+    );
+    assert_eq!(
+        bad.error.as_deref(),
+        Some("rg exited with code 2"),
+        "a regex `rg` cannot parse must end the search with the error for `rg`'s exit code 2"
+    );
+    finish(core, search);
+}
+
+/// G10. A content search of the list keeps the case and regex toggles, and reports a regex `rg`
+/// cannot parse as an error.
+#[test]
+fn content_search_of_the_list_keeps_the_toggles_and_errors() {
+    toggles_case(start_core_at);
+}
+
+/// G10s. G10 through a session server.
+#[test]
+fn content_search_of_the_list_keeps_the_toggles_and_errors_through_server() {
+    toggles_case(start_served_at);
 }

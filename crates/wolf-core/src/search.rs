@@ -2,34 +2,40 @@
 //!
 //! A [`SearchSession`] is the sidebar search panel's view of "every line under
 //! the search root that matches the query". It is created by
-//! [`crate::api::WolfCore::start_search`], which spawns a pinned `rg --json`
-//! subprocess and streams its JSON match events into a versioned snapshot behind
-//! a lock — the exact shape of [`crate::files::FileSearch`]'s traversal, with the
-//! `ignore`-crate walk swapped for an `rg` subprocess.
+//! [`crate::api::WolfCore::start_search`], which spawns pinned `rg --json`
+//! subprocesses and streams their JSON match events into a versioned snapshot
+//! behind a lock — the exact shape of [`crate::files::FileSearch`]'s traversal,
+//! with the `ignore`-crate walk swapped for `rg`.
 //!
 //! ## Shape (mirrors [`crate::files`])
 //!
 //! The collected matches live in a [`SearchState`] behind a single
 //! [`parking_lot::RwLock`]. The streaming task takes the *write* lock only to
-//! append a finished batch (and bump [`SearchState::version`]), never holding it
-//! across IO or the wake callback. Readers take an *owned* read guard via
+//! append a finished file's matches (and bump [`SearchState::version`]), never
+//! holding it across IO or the wake callback. Readers take an *owned* read guard via
 //! [`SearchSession::read`] (owning an `Arc` clone of the lock), so the guard's
 //! lifetime is independent of the [`SearchSession`].
 //!
 //! Matches accumulate in rg EMISSION order (per-file grouped, ascending line
 //! within a file, but not cross-file sorted); the display order is imposed later,
 //! at projection time, by [`crate::search_tree::project`]. Dropping (or
-//! [`SearchSession::cancel`]-ing) a session kills the rg subprocess, even one the
-//! worker spawns after the cancel, and rg's exit ends the worker's read, so a search
-//! that has printed nothing stops too. The worker reaps rg either way.
+//! [`SearchSession::cancel`]-ing) a session kills the running rg subprocess, even
+//! one the worker spawns after the cancel, and rg's exit ends the worker's read, so
+//! a search that has printed nothing stops too. The worker reaps rg either way. A
+//! search of a git working tree runs its batches one rg at a time, and a drop also
+//! stops the listing that feeds them.
 //!
-//! rg takes the walk's ignore rules from [`crate::files::PROJECT_IGNORE`] in every
-//! project, so dot-directories such as `.github/` are searched, `.gitignore` applies
-//! outside a repository too, and `.ignore` and `.rgignore` do not; and it never
-//! descends into the directories the walk prunes
+//! Outside a git working tree one rg walks the root under the walk's ignore rules,
+//! [`crate::files::PROJECT_IGNORE`], so dot-directories such as `.github/` are
+//! searched, `.gitignore` applies outside a repository too, and `.ignore` and
+//! `.rgignore` do not; and it never descends into the directories the walk prunes
 //! ([`crate::files::EXCLUDED_DIR_NAMES`]: `.git/` and `.wolf/`). In a git working
-//! tree the picker's list takes the git rule instead, so the two can differ
-//! (`specs/project-files.md#6-content-search`).
+//! tree the search lists the project as a file search does and runs rg over the
+//! listed paths, in batches (`specs/project-files.md#6-content-search`).
+//!
+//! rg applies no glob, size limit or ignore file to a path it is given, so for a
+//! listed file core applies the Markdown-only filter and [`SEARCH_MAX_FILESIZE`]
+//! itself. A listed file whose `end` event reports a binary offset shows no match.
 //!
 //! ## Non-UTF-8 limitation
 //!
@@ -39,32 +45,55 @@
 //! limitation — no base64 dependency), so a non-UTF-8 file or line simply does
 //! not appear in the results.
 
+use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 
 use parking_lot::{ArcRwLockReadGuard, Mutex, RawRwLock, RwLock};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::files::EndHook;
+use crate::files::{EndHook, FileEntry, SearchBounds};
 use crate::search_tree::{SearchProjection, SearchProjectionCache};
 use crate::shared::WakeFn;
-
-/// Number of matches accumulated before a batch is appended to the shared state
-/// (and a wake fired). Keeps lock hold-times short while still streaming results
-/// to the UI promptly.
-const SEARCH_BATCH: usize = 128;
 
 /// The most matching lines a search keeps. rg is stopped at the first matching
 /// line past it, and [`SearchState::truncated`] is set.
 pub const SEARCH_MAX_MATCHES: usize = 2_000;
 
-/// The largest file, in bytes, rg searches: passed as `--max-filesize`, so a file
-/// larger than it is skipped.
+/// The largest file, in bytes, a search reads: passed to a walk's rg as `--max-filesize`,
+/// and compared with a listed file's length, so a file larger than it is skipped.
 pub const SEARCH_MAX_FILESIZE: u64 = 10 * 1024 * 1024;
+
+/// The most bytes of path arguments one rg run over listed files takes, counting each path's
+/// length plus 9, for its NUL and its argument pointer. Overridable via `WOLF_RG_BATCH_BYTES`.
+pub(crate) const RG_BATCH_BYTES: usize = 256 * 1024;
+
+/// `WOLF_RG_BATCH_BYTES` when it trims and parses to a count above zero, else
+/// [`RG_BATCH_BYTES`], the guard of [`SearchBounds::from_env`].
+pub(crate) fn batch_bytes_from_env() -> usize {
+    std::env::var("WOLF_RG_BATCH_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(RG_BATCH_BYTES)
+}
+
+/// What a search needs beside its root and options, resolved on the calling thread.
+pub(crate) struct SearchSetup {
+    /// The pinned `rg` binary.
+    pub(crate) rg: PathBuf,
+    /// The bounds of the listing a search of a git working tree reads, which bound only its
+    /// fallback walk.
+    pub(crate) bounds: SearchBounds,
+    /// The batch budget, [`RG_BATCH_BYTES`] unless overridden.
+    pub(crate) batch_bytes: usize,
+}
 
 /// The characters a stored [`SearchMatch::line_text`] keeps on each side of its
 /// first match, which is itself cut to that many characters.
@@ -83,9 +112,9 @@ pub struct SearchOptions {
     /// case-insensitively (rg `-i`). A front-end may seed it from nvim's
     /// `ignorecase`.
     pub case_sensitive: bool,
-    /// `true` searches every file outside `.git/` and `.wolf/`; `false` (the
-    /// default) restricts that set to Markdown, the
-    /// [`crate::markdown::MARKDOWN_EXTENSIONS`] matched case-insensitively.
+    /// `true` searches every file the search covers; `false` (the default) restricts
+    /// that set to the names ending in one of [`crate::markdown::MARKDOWN_EXTENSIONS`],
+    /// in any case.
     pub all_files: bool,
 }
 
@@ -123,15 +152,16 @@ pub struct SearchState {
     /// All matches collected so far, in rg emission order (sorted for display at
     /// projection time by [`crate::search_tree::project`]).
     pub matches: Vec<SearchMatch>,
-    /// `true` once the rg subprocess has finished (or will never run).
+    /// `true` once every rg run of the search has finished (or none will run).
     pub complete: bool,
     /// A human-readable error (rg failed to spawn, exited abnormally, or
     /// `WOLF_RG_BIN` was unset) — set alongside `complete`.
     pub error: Option<String>,
     /// Monotonic version, bumped on each append so readers can detect changes.
     pub version: u64,
-    /// `true` when rg found a matching line past [`SEARCH_MAX_MATCHES`] and was
-    /// stopped. A file skipped for exceeding [`SEARCH_MAX_FILESIZE`] does not set it.
+    /// `true` when rg found a matching line past [`SEARCH_MAX_MATCHES`], counted
+    /// across every rg run of the search, and was stopped. A file skipped for
+    /// exceeding [`SEARCH_MAX_FILESIZE`] does not set it.
     pub truncated: bool,
 }
 
@@ -180,15 +210,31 @@ impl std::ops::Deref for SearchReadGuard {
     }
 }
 
-/// The three shared handles a [`SearchSession`] and its background streaming task
-/// both hold: the result `state`, the `cancel` flag, and the `child` slot (the rg
-/// process, so a cancel can kill it). Grouped so [`spawn_search`] and
-/// [`SearchSession::from_parts`] take one value instead of three parallel args.
+/// The shared handles a [`SearchSession`] and its background streaming task both
+/// hold: the result `state`, the `cancel` flag, the `child` slot (the running rg
+/// process, so a cancel can kill it) and the `stop_listing` flag. Grouped so
+/// [`spawn_search`] and [`SearchSession::from_parts`] take one value instead of
+/// parallel args.
 #[derive(Clone)]
 pub(crate) struct SearchHandles {
     pub(crate) state: Arc<RwLock<SearchState>>,
     pub(crate) cancel: Arc<AtomicBool>,
     pub(crate) child: Arc<Mutex<Option<std::process::Child>>>,
+    /// Set when the search ends, by a cancel or by the worker, so that a search of a
+    /// git working tree stops listing.
+    pub(crate) stop_listing: Arc<AtomicBool>,
+}
+
+impl SearchHandles {
+    /// Fresh handles over `state`, with no rg running and nothing cancelled.
+    pub(crate) fn new(state: SearchState) -> Self {
+        Self {
+            state: Arc::new(RwLock::new(state)),
+            cancel: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(None)),
+            stop_listing: Arc::new(AtomicBool::new(false)),
+        }
+    }
 }
 
 /// A live content-search session: the shared result state, a cancel flag, a
@@ -239,11 +285,12 @@ impl SearchSession {
         }
     }
 
-    /// Cancels the streaming task and kills the rg subprocess, or, when the worker
-    /// has yet to publish it, has the worker kill it as it does. Idempotent; also
-    /// fired on `Drop`.
+    /// Cancels the streaming task, stops its listing, and kills the running rg
+    /// subprocess, or, when the worker has yet to publish it, has the worker kill it
+    /// as it does. Idempotent; also fired on `Drop`.
     pub fn cancel(&self) {
         self.handles.cancel.store(true, Ordering::SeqCst);
+        self.handles.stop_listing.store(true, Ordering::SeqCst);
         if let Some(child) = self.handles.child.lock().as_mut() {
             let _ = child.kill();
         }
@@ -257,185 +304,311 @@ impl Drop for SearchSession {
     }
 }
 
-/// Spawns the streaming rg search of `root` onto the tokio runtime `handle`.
+/// Spawns the streaming content search of `root` onto the tokio runtime `handle`.
 ///
-/// The rg subprocess + line-oriented stdout read is blocking IO, so it runs on
-/// `spawn_blocking`. rg's JSON match events are parsed and appended to `state` in
-/// [`SEARCH_BATCH`]-sized chunks (and on every `end` event), bumping `version` and
-/// calling `wake` after the write lock is dropped; `cancel` is checked under the
-/// child slot's lock as the child is published (killing it), and then each line
-/// (breaking + killing the child). On EOF the remainder is appended, `complete`
-/// is set (unless cancelled), any abnormal exit / spawn error is recorded in
-/// `state.error`, and a final `wake` fires. A matching line past
-/// [`SEARCH_MAX_MATCHES`] kills rg and sets `truncated` instead; that stop is
-/// complete and records no error. Analog of [`crate::files::spawn_traversal`].
+/// The `rg` subprocesses and their line-oriented stdout reads are blocking IO, so the search
+/// runs on `spawn_blocking`. When `root` lies in a git working tree whose repository opens, a
+/// lister on its own blocking task lists the project as a file search does, and `rg` runs over
+/// the listed files the search reads, in batches of at most [`SearchSetup::batch_bytes`] of
+/// arguments, one at a time. Elsewhere one `rg` walks `root`.
+///
+/// rg's JSON match events are parsed, and a file's matches are appended to `state` at its `end`
+/// event, bumping `version` and calling `wake` after the write lock is dropped. `cancel` is
+/// checked under the child slot's lock as each child is published (killing it), then on each
+/// line (breaking and killing the child), and before each batch. When the search ends
+/// `stop_listing` is set, `complete` is set (unless cancelled), the first abnormal exit or spawn
+/// error is recorded in `state.error`, and a final `wake` fires. A matching line past
+/// [`SEARCH_MAX_MATCHES`] kills rg and sets `truncated` instead; that stop is complete and
+/// records no error. Analog of [`crate::files::spawn_traversal`].
 pub(crate) fn spawn_search(
     root: PathBuf,
     opts: SearchOptions,
-    rg_bin: PathBuf,
+    setup: SearchSetup,
     handles: &SearchHandles,
     wake: WakeFn,
     handle: tokio::runtime::Handle,
 ) {
-    let state = handles.state.clone();
-    let cancel = handles.cancel.clone();
-    let child_slot = handles.child.clone();
+    let handles = handles.clone();
+    let lister = handle.clone();
     handle.spawn_blocking(move || {
         tracing::debug!(root = %root.display(), query = %opts.query, "spawn_search running rg");
 
-        let mut cmd = Command::new(&rg_bin);
-        cmd.arg("--json").arg("--no-config");
-        cmd.args(crate::files::PROJECT_IGNORE.rg_args());
-        cmd.arg("--max-filesize")
-            .arg(SEARCH_MAX_FILESIZE.to_string());
-        if !opts.use_regex {
-            cmd.arg("-F");
-        }
-        if opts.case_sensitive {
-            cmd.arg("-s");
-        } else {
-            cmd.arg("-i");
-        }
-        if !opts.all_files {
-            for ext in crate::markdown::MARKDOWN_EXTENSIONS {
-                cmd.arg("--iglob").arg(format!("*.{ext}"));
-            }
-        }
-        // Each matches the directory itself, so rg prunes the subtree before an include glob sees
-        // a file, though rg applies every `--iglob` after every `--glob`.
-        for name in crate::files::EXCLUDED_DIR_NAMES {
-            cmd.arg("--glob").arg(format!("!{name}"));
-        }
-        cmd.arg("-e").arg(&opts.query);
-        cmd.arg("--").arg(&root);
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child = match cmd.spawn() {
-            Ok(child) => child,
-            Err(e) => {
-                finalize(
-                    &state,
-                    &mut Vec::new(),
-                    true,
-                    false,
-                    Some(format!("failed to spawn rg: {e}")),
-                );
-                wake();
-                return;
-            }
-        };
-
-        let stdout = child.stdout.take();
-        // Drain rg's stderr to tracing (mirrors the nvim stderr drain).
-        if let Some(stderr) = child.stderr.take() {
-            std::thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    if !line.trim().is_empty() {
-                        tracing::debug!(target: "rg_stderr", "{line}");
-                    }
-                }
-            });
-        }
-        // Checked under the lock cancel() takes, so a cancel before the publish kills rg here
-        // and one after it finds rg to kill. rg's exit ends the read below either way.
-        let mut slot = child_slot.lock();
-        let cancelled_at_spawn = cancel.load(Ordering::SeqCst);
-        if cancelled_at_spawn {
-            let _ = child.kill();
-        }
-        *slot = Some(child);
-        drop(slot);
-
-        let mut batch: Vec<SearchMatch> = Vec::new();
+        let listed = crate::git_listing::discover(&root).is_some();
         let mut kept: usize = 0;
         let mut capped = false;
-        if let Some(stdout) = stdout {
-            for line in BufReader::new(stdout).lines() {
-                if cancel.load(Ordering::SeqCst) {
-                    if let Some(child) = child_slot.lock().as_mut() {
-                        let _ = child.kill();
-                    }
-                    break;
-                }
-                let Ok(line) = line else {
-                    break;
-                };
-                match parse_rg_line(&line) {
-                    Some(RgEvent::Match(m)) => {
-                        if let Some(sm) = match_from_event(&root, &m) {
-                            if kept == SEARCH_MAX_MATCHES {
-                                capped = true;
-                                if let Some(child) = child_slot.lock().as_mut() {
-                                    let _ = child.kill();
-                                }
-                                break;
-                            }
-                            kept += 1;
-                            batch.push(sm);
-                            if batch.len() >= SEARCH_BATCH {
-                                append_batch(&state, &mut batch, false);
-                                wake();
-                            }
-                        }
-                    }
-                    // Flush on each file's `end` so its matches surface promptly, even below
-                    // the batch threshold.
-                    Some(RgEvent::End(_)) if !batch.is_empty() => {
-                        append_batch(&state, &mut batch, false);
-                        wake();
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        // Classify rg's exit (0 = matches, 1 = none, >= 2 = error), except after a cancel (left
-        // incomplete) or a cap stop, which killed rg; both leave no error.
-        let cancelled = cancel.load(Ordering::SeqCst);
         let mut error: Option<String> = None;
-        if let Some(mut child) = child_slot.lock().take() {
-            match child.wait() {
-                Ok(status) if !cancelled && !capped => match status.code() {
-                    Some(0) | Some(1) => {}
-                    Some(code) => error = Some(format!("rg exited with code {code}")),
-                    None => error = Some("rg terminated by signal".to_string()),
-                },
-                Ok(_) => {}
-                Err(e) => error = Some(format!("failed to wait on rg: {e}")),
+        if listed {
+            let (tx, rx) = mpsc::channel::<PathBuf>();
+            {
+                let root = root.clone();
+                let opts = opts.clone();
+                let bounds = setup.bounds.clone();
+                let stop_listing = handles.stop_listing.clone();
+                lister.spawn_blocking(move || {
+                    let emit = |entry: FileEntry, len: u64| {
+                        if !reads_listed(&opts, &entry.path, len) {
+                            return;
+                        }
+                        if let Ok(rel) = entry.path.strip_prefix(&root) {
+                            let _ = tx.send(rel.to_path_buf());
+                        }
+                    };
+                    crate::files::list_files(
+                        &root,
+                        &bounds,
+                        &stop_listing,
+                        &mut HashSet::new(),
+                        emit,
+                    );
+                });
             }
+
+            let mut left: Option<PathBuf> = None;
+            loop {
+                let first = match left.take() {
+                    Some(path) => path,
+                    None => match rx.recv() {
+                        Ok(path) => path,
+                        Err(_) => break,
+                    },
+                };
+                if handles.cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                let mut cost = arg_cost(&first);
+                let mut batch = vec![first];
+                while let Ok(path) = rx.try_recv() {
+                    if cost + arg_cost(&path) > setup.batch_bytes {
+                        left = Some(path);
+                        break;
+                    }
+                    cost += arg_cost(&path);
+                    batch.push(path);
+                }
+
+                let mut cmd = rg_command(&setup.rg, &opts);
+                cmd.arg("--no-mmap").arg("-e").arg(&opts.query);
+                cmd.arg("--").args(&batch).current_dir(&root);
+                let run = run_rg(cmd, &root, true, &mut kept, &handles, &wake);
+                let stop = run.capped || (run.error.is_some() && !run.summarized);
+                error = error.or(run.error);
+                capped = run.capped;
+                if stop {
+                    break;
+                }
+            }
+        } else {
+            let mut cmd = rg_command(&setup.rg, &opts);
+            cmd.args(crate::files::PROJECT_IGNORE.rg_args());
+            cmd.arg("--max-filesize")
+                .arg(SEARCH_MAX_FILESIZE.to_string());
+            if !opts.all_files {
+                for ext in crate::markdown::MARKDOWN_EXTENSIONS {
+                    cmd.arg("--iglob").arg(format!("*.{ext}"));
+                }
+            }
+            // Each matches the directory itself, so rg prunes the subtree before an include glob sees
+            // a file, though rg applies every `--iglob` after every `--glob`.
+            for name in crate::files::EXCLUDED_DIR_NAMES {
+                cmd.arg("--glob").arg(format!("!{name}"));
+            }
+            cmd.arg("-e").arg(&opts.query);
+            cmd.arg("--").arg(&root);
+            let run = run_rg(cmd, &root, false, &mut kept, &handles, &wake);
+            capped = run.capped;
+            error = run.error;
         }
 
-        let complete = !cancelled;
-        finalize(&state, &mut batch, complete, capped, error);
+        handles.stop_listing.store(true, Ordering::SeqCst);
+        let complete = !handles.cancel.load(Ordering::SeqCst);
+        finalize(&handles.state, complete, capped, error);
         wake();
     });
+}
+
+/// The `rg` command both kinds of search start from: JSON output, no configuration file, the
+/// query's literal and case switches, and piped output.
+fn rg_command(rg: &Path, opts: &SearchOptions) -> Command {
+    let mut cmd = Command::new(rg);
+    cmd.arg("--json").arg("--no-config");
+    if !opts.use_regex {
+        cmd.arg("-F");
+    }
+    if opts.case_sensitive {
+        cmd.arg("-s");
+    } else {
+        cmd.arg("-i");
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    cmd
+}
+
+/// What `path` costs a batch's [`SearchSetup::batch_bytes`]: its length, its NUL and its
+/// argument pointer.
+fn arg_cost(path: &Path) -> usize {
+    path.as_os_str().len() + 9
+}
+
+/// What one `rg` run of a search came to.
+struct RgRun {
+    /// The run stopped at [`SEARCH_MAX_MATCHES`].
+    capped: bool,
+    /// `rg` printed its `summary`, so it searched every path it was given.
+    summarized: bool,
+    /// The run's spawn error or abnormal exit, as [`SearchState::error`] shows it.
+    error: Option<String>,
+}
+
+/// Runs `cmd`, one `rg` of a search of `root`, and appends each file's matches to the state
+/// at its `end` event, counting them in `kept`, the search's matches so far.
+///
+/// With `drop_binary`, a file whose `end` reports a binary offset shows no match. The run kills
+/// `rg` at a cancel and at the first match it would keep past [`SEARCH_MAX_MATCHES`], and
+/// classifies `rg`'s exit otherwise.
+fn run_rg(
+    mut cmd: Command,
+    root: &Path,
+    drop_binary: bool,
+    kept: &mut usize,
+    handles: &SearchHandles,
+    wake: &WakeFn,
+) -> RgRun {
+    let mut run = RgRun {
+        capped: false,
+        summarized: false,
+        error: None,
+    };
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            run.error = Some(format!("failed to spawn rg: {e}"));
+            return run;
+        }
+    };
+
+    let stdout = child.stdout.take();
+    // Drain rg's stderr to tracing (mirrors the nvim stderr drain).
+    if let Some(stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if !line.trim().is_empty() {
+                    tracing::debug!(target: "rg_stderr", "{line}");
+                }
+            }
+        });
+    }
+    // Checked under the lock cancel() takes, so a cancel before the publish kills rg here
+    // and one after it finds rg to kill. rg's exit ends the read below either way.
+    let mut slot = handles.child.lock();
+    if handles.cancel.load(Ordering::SeqCst) {
+        let _ = child.kill();
+    }
+    *slot = Some(child);
+    drop(slot);
+
+    let mut pending: Vec<SearchMatch> = Vec::new();
+    if let Some(stdout) = stdout {
+        for line in BufReader::new(stdout).lines() {
+            if handles.cancel.load(Ordering::SeqCst) {
+                if let Some(child) = handles.child.lock().as_mut() {
+                    let _ = child.kill();
+                }
+                break;
+            }
+            let Ok(line) = line else {
+                break;
+            };
+            match parse_rg_line(&line) {
+                Some(RgEvent::Match(m)) => {
+                    if pending.len() <= SEARCH_MAX_MATCHES - *kept {
+                        pending.extend(match_from_event(root, &m));
+                    }
+                }
+                Some(RgEvent::End(end)) => {
+                    if drop_binary && end.binary_offset.is_some() {
+                        pending.clear();
+                    }
+                    let mut file: Vec<SearchMatch> = Vec::with_capacity(pending.len());
+                    for sm in pending.drain(..) {
+                        if *kept == SEARCH_MAX_MATCHES {
+                            run.capped = true;
+                            break;
+                        }
+                        *kept += 1;
+                        file.push(sm);
+                    }
+                    if !file.is_empty() {
+                        append_batch(&handles.state, &mut file);
+                        wake();
+                    }
+                    if run.capped {
+                        if let Some(child) = handles.child.lock().as_mut() {
+                            let _ = child.kill();
+                        }
+                        break;
+                    }
+                }
+                Some(RgEvent::Summary(_)) => run.summarized = true,
+                _ => {}
+            }
+        }
+    }
+
+    // Classify rg's exit (0 = matches, 1 = none, >= 2 = error), except after a cancel (left
+    // incomplete) or a cap stop, which killed rg; both leave no error.
+    let cancelled = handles.cancel.load(Ordering::SeqCst);
+    if let Some(mut child) = handles.child.lock().take() {
+        match child.wait() {
+            Ok(status) if !cancelled && !run.capped => match status.code() {
+                Some(0) | Some(1) => {}
+                Some(code) => run.error = Some(format!("rg exited with code {code}")),
+                None => run.error = Some("rg terminated by signal".to_string()),
+            },
+            Ok(_) => {}
+            Err(e) => run.error = Some(format!("failed to wait on rg: {e}")),
+        }
+    }
+    run
+}
+
+/// Whether `path`'s file name ends, in any case, in a `.` and one of
+/// [`crate::markdown::MARKDOWN_EXTENSIONS`], as `rg --iglob '*.<ext>'` matches a name.
+fn is_markdown_name(path: &Path) -> bool {
+    let name = path.file_name().map_or(&b""[..], OsStr::as_bytes);
+    crate::markdown::MARKDOWN_EXTENSIONS.iter().any(|ext| {
+        let ext = ext.as_bytes();
+        name.len() > ext.len()
+            && name[name.len() - ext.len() - 1] == b'.'
+            && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
+    })
+}
+
+/// Whether a search with `opts` reads the listed file at `path`, `len` bytes long. `rg` applies
+/// neither `--max-filesize` nor a glob to a path it is given, so core applies both.
+fn reads_listed(opts: &SearchOptions, path: &Path, len: u64) -> bool {
+    len <= SEARCH_MAX_FILESIZE && (opts.all_files || is_markdown_name(path))
 }
 
 /// Appends `batch` (draining it) to the shared state and bumps `version`. The
 /// write lock is held only for this short, IO-free critical section and never
 /// across a wake. Mirrors [`crate::files`]'s `append_batch`.
-fn append_batch(state: &Arc<RwLock<SearchState>>, batch: &mut Vec<SearchMatch>, complete: bool) {
+fn append_batch(state: &Arc<RwLock<SearchState>>, batch: &mut Vec<SearchMatch>) {
     let mut guard = state.write();
     guard.matches.append(batch);
     guard.version += 1;
-    if complete {
-        guard.complete = true;
-    }
 }
 
-/// The final append: drains any remaining `batch`, bumps `version`, marks the
-/// search finished when `complete`, sets `truncated`, and records `error` if any.
+/// The final update: bumps `version`, marks the search finished when `complete`,
+/// sets `truncated`, and records `error` if any.
 fn finalize(
     state: &Arc<RwLock<SearchState>>,
-    batch: &mut Vec<SearchMatch>,
     complete: bool,
     truncated: bool,
     error: Option<String>,
 ) {
     let mut guard = state.write();
-    guard.matches.append(batch);
     guard.version += 1;
     guard.truncated = truncated;
     if complete {
@@ -525,10 +698,13 @@ struct RgMatch {
     submatches: Vec<RgSubmatch>,
 }
 
-/// The `end` event payload (per-file trailer). Fields are ignored; the event only
-/// triggers a batch flush.
+/// The `end` event payload (per-file trailer), which publishes the file's matches.
 #[derive(Debug, Deserialize)]
-struct RgEnd {}
+struct RgEnd {
+    /// The offset of the file's first NUL byte, when rg found the file binary.
+    #[serde(default)]
+    binary_offset: Option<u64>,
+}
 
 /// One submatch within a matched line: the matched text and its byte `[start,
 /// end)` offsets into the line's `text`.
@@ -564,7 +740,7 @@ fn match_from_event(root: &Path, m: &RgMatch) -> Option<SearchMatch> {
 
     let line = strip_newline(raw_line);
     let len = line.len();
-    let abs_path = PathBuf::from(path_text);
+    let abs_path = root.join(path_text);
     let rel_path = display_for(root, &abs_path);
     // Clamped and filtered before `line_window`, so a range with no text in the line never
     // centers the window: a leading `^` or a CRLF line's `\r` would.

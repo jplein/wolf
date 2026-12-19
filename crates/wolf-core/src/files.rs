@@ -23,16 +23,16 @@
 //! walk rule.
 //!
 //! The walk uses the `ignore` crate (ripgrep's walker) under [`PROJECT_IGNORE`],
-//! the ignore rules content search's `rg` shares. It honors `.gitignore` inside a
-//! repository and outside one alike, in the root and in every ancestor up to
-//! `/`, along with the global git ignore and each directory's `.git/info/exclude`;
-//! it reads no `.ignore` file, shows dotfiles (only those rules filter), does not
-//! follow symlinks (so symlink loops cannot hang it), and is bounded by
-//! [`SearchBounds`].
+//! the walk's rules, which content search's `rg` shares outside a git working
+//! tree. It honors `.gitignore` inside a repository and outside one alike, in the
+//! root and in every ancestor up to `/`, along with the global git ignore and each
+//! directory's `.git/info/exclude`; it reads no `.ignore` file, shows dotfiles
+//! (only those rules filter), does not follow symlinks (so symlink loops cannot
+//! hang it), and is bounded by [`SearchBounds`].
 //!
 //! Both rules never list anything under [`EXCLUDED_DIR_NAMES`] (`.git/` and our
 //! own `.wolf/` cache), which content search excludes too. Each candidate is
-//! classified by [`is_listable_file`]: plain files are kept, a symlink is kept
+//! classified by [`listable_len`]: plain files are kept, a symlink is kept
 //! only when its target is a plain file, and directories / broken or directory
 //! symlinks are dropped.
 //!
@@ -79,9 +79,9 @@ const TRAVERSAL_FLUSH_DEFAULT: Duration = Duration::from_millis(100);
 pub(crate) const EXCLUDED_DIR_NAMES: [&str; 2] = [".git", ".wolf"];
 
 /// The ignore-file rules of the walk rule. [`walk_files`] builds its walker from
-/// them and content search passes [`IgnoreRules::rg_args`] to `rg` in every
-/// project, so outside a git working tree the picker and the search agree on what
-/// a project contains. Under the git rule the two differ
+/// them, and content search passes [`IgnoreRules::rg_args`] to the `rg` that walks
+/// a root outside a git working tree, where the picker and the search then agree on
+/// the ignore files. In a git working tree the search reads the list itself
 /// (`specs/project-files.md#6-content-search`).
 pub(crate) struct IgnoreRules {
     /// Skip dotfiles (`ignore`'s `hidden`).
@@ -93,7 +93,7 @@ pub(crate) struct IgnoreRules {
     pub(crate) require_git: bool,
 }
 
-/// The rules the walk and content search follow.
+/// The rules the walk follows, and content search's walk.
 pub(crate) const PROJECT_IGNORE: IgnoreRules = IgnoreRules {
     hidden: false,
     dot_ignore: false,
@@ -430,7 +430,7 @@ pub(crate) fn spawn_traversal(
         let mut batch: Vec<FileEntry> = Vec::new();
         let mut last_publish = Instant::now();
 
-        let listing = list_files(&root, &bounds, &cancel, &mut seen, |entry| {
+        let listing = list_files(&root, &bounds, &cancel, &mut seen, |entry, _| {
             batch.push(entry);
             if last_publish.elapsed() >= bounds.flush {
                 append_batch(&state, &mut batch, &mut tree, false, false, None);
@@ -454,9 +454,11 @@ pub(crate) fn spawn_traversal(
 
 /// The bounded walk of `root` under `bounds` (the module-doc traversal rules), the
 /// walk rule of [`list_files`], which the initial streaming traversal
-/// ([`spawn_traversal`]) and the registry rescan share so the two can never drift.
+/// ([`spawn_traversal`]), the registry rescan and a content search of a git working
+/// tree share, so they can never drift.
 ///
-/// Each accepted, deduped file is handed to `emit` in discovery order. `seen`
+/// Each accepted, deduped file is handed to `emit` in discovery order, with its
+/// length from [`listable_len`]. `seen`
 /// is the dedup set (pre-seeded by the caller, grown in place); `cancel` is
 /// checked each iteration so a dropped session stops the walk promptly. Returns
 /// `true` when the walk stopped early at the entry cap or the wall-clock budget
@@ -467,7 +469,7 @@ fn walk_files(
     bounds: &SearchBounds,
     cancel: &AtomicBool,
     seen: &mut HashSet<PathBuf>,
-    mut emit: impl FnMut(FileEntry),
+    mut emit: impl FnMut(FileEntry, u64),
 ) -> bool {
     let started = Instant::now();
     let mut accepted: usize = 0;
@@ -519,9 +521,9 @@ fn walk_files(
         if has_excluded_component(path) {
             continue;
         }
-        if !is_listable_file(path) {
+        let Some(len) = listable_len(path) else {
             continue;
-        }
+        };
 
         let abs = path.to_path_buf();
         if seen.contains(&abs) {
@@ -529,11 +531,14 @@ fn walk_files(
         }
         seen.insert(abs.clone());
 
-        emit(FileEntry {
-            path: abs,
-            display: display_for(root, path),
-            mru_rank: None,
-        });
+        emit(
+            FileEntry {
+                path: abs,
+                display: display_for(root, path),
+                mru_rank: None,
+            },
+            len,
+        );
         accepted += 1;
         if accepted >= bounds.max_entries {
             truncated = true;
@@ -550,7 +555,7 @@ fn walk_files(
 }
 
 /// What one listing of a root found beside its entries.
-struct Listing {
+pub(crate) struct Listing {
     /// Whether the walk stopped at a cap; a git listing never does.
     truncated: bool,
     /// Each repository-state file the git listing read, with its stamp from before the read.
@@ -558,17 +563,19 @@ struct Listing {
 }
 
 /// The listing of `root` by `specs/project-files.md`: the git rule when `root` lies in a git
-/// working tree whose repository reads, else [`walk_files`] under `bounds`.
+/// working tree whose repository reads, else [`walk_files`] under `bounds`. Each listed file
+/// is handed to `emit` with its length from [`listable_len`]. A file search lists through it,
+/// and so does a content search of a git working tree.
 ///
 /// The git rule has no cap and ignores `bounds`. A repository that fails to read logs one
 /// warning and falls to the walk with the same `seen`, so nothing already emitted repeats; a
 /// cancelled git listing ends with no walk.
-fn list_files(
+pub(crate) fn list_files(
     root: &Path,
     bounds: &SearchBounds,
     cancel: &AtomicBool,
     seen: &mut HashSet<PathBuf>,
-    mut emit: impl FnMut(FileEntry),
+    mut emit: impl FnMut(FileEntry, u64),
 ) -> Listing {
     if let Some(git) = git_listing::discover(root) {
         let listed = git_listing::list(git, root, cancel, &mut |path| {
@@ -596,13 +603,13 @@ fn list_files(
     }
 }
 
-/// Hands `path`, a file the git rule names under `root`, to `emit` unless the excluded names,
-/// [`is_listable_file`] or `seen` drop it.
+/// Hands `path`, a file the git rule names under `root`, and its length to `emit` unless the
+/// excluded names, [`listable_len`] or `seen` drop it.
 fn accept_listed(
     root: &Path,
     path: PathBuf,
     seen: &mut HashSet<PathBuf>,
-    emit: &mut impl FnMut(FileEntry),
+    emit: &mut impl FnMut(FileEntry, u64),
 ) {
     let Ok(rel) = path.strip_prefix(root) else {
         return;
@@ -610,17 +617,20 @@ fn accept_listed(
     if has_excluded_component(rel) {
         return;
     }
-    if !is_listable_file(&path) {
+    let Some(len) = listable_len(&path) else {
         return;
-    }
+    };
     if !seen.insert(path.clone()) {
         return;
     }
-    emit(FileEntry {
-        display: display_for(root, &path),
-        path,
-        mru_rank: None,
-    });
+    emit(
+        FileEntry {
+            display: display_for(root, &path),
+            path,
+            mru_rank: None,
+        },
+        len,
+    );
 }
 
 /// Appends `batch` (draining it) to the shared state, bumps `version`, marks the
@@ -680,22 +690,22 @@ fn display_for(root: &Path, path: &Path) -> String {
         .into_owned()
 }
 
-/// Classifies a traversal entry: keep plain files, keep a symlink only if its
-/// target is a plain file, and drop directories / broken or directory symlinks.
-fn is_listable_file(path: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return false;
-    };
+/// Classifies a traversal entry: a plain file's length, a symlink's target length
+/// when the target is a plain file, and `None` for directories and broken or
+/// directory symlinks, which are dropped.
+fn listable_len(path: &Path) -> Option<u64> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
     let file_type = meta.file_type();
     if file_type.is_file() {
-        true
+        Some(meta.len())
     } else if file_type.is_symlink() {
         // `metadata` follows the link; keep only if it resolves to a plain file.
         std::fs::metadata(path)
-            .map(|m| m.is_file())
-            .unwrap_or(false)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
     } else {
-        false
+        None
     }
 }
 
@@ -1147,7 +1157,7 @@ fn rescan_session(entry: &SessionEntry) {
         &entry.bounds,
         &entry.cancel,
         &mut seen,
-        |file| entries.push(file),
+        |file, _| entries.push(file),
     );
 
     // A cancelled listing is partial; swapping it in would LOSE listed files.
@@ -2000,9 +2010,15 @@ mod watch_tests {
 
         let mut listed = HashSet::new();
         let mut seen = HashSet::new();
-        walk_files(&root, &bounds, &AtomicBool::new(false), &mut seen, |e| {
-            listed.insert(e.path);
-        });
+        walk_files(
+            &root,
+            &bounds,
+            &AtomicBool::new(false),
+            &mut seen,
+            |e, _| {
+                listed.insert(e.path);
+            },
+        );
         let mut files = Vec::new();
         all_files(&root, &mut files);
         assert!(

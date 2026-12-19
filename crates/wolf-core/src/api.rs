@@ -1665,11 +1665,17 @@ impl WolfCore {
     /// from the bundled binary; the Nix devShell exports the Nixpkgs `ripgrep`).
     /// When it is unset/empty the search degrades GRACEFULLY to an
     /// immediately-complete session carrying an `error` (no results), rather than
-    /// panicking. Otherwise the rg subprocess is spawned on the core's tokio
-    /// runtime; it streams matches into the shared state, bumping `version` and
-    /// calling `wake` after each batch and once more when `complete`. Dropping (or
+    /// panicking. Otherwise the search runs on the core's tokio runtime; it streams
+    /// matches into the shared state, bumping `version` and calling `wake` after
+    /// each file's matches and once more when `complete`. Dropping (or
     /// [`SearchSession::cancel`]-ing) the returned handle kills the rg subprocess,
     /// as the [`crate::search`] module docs say.
+    ///
+    /// In a git working tree the search lists the project as a file search does,
+    /// and runs `rg` over the listed files in batches
+    /// (`specs/project-files.md#6-content-search`). `WOLF_RG_BATCH_BYTES` overrides
+    /// the batch budget, and is read on the calling thread with the file search's
+    /// `WOLF_SEARCH_*` caps, which bound that listing's fallback walk.
     #[must_use]
     pub fn start_search(&self, opts: SearchOptions, wake: WakeFn) -> SearchSession {
         start_search_in(
@@ -2383,15 +2389,8 @@ pub(crate) fn start_file_search_in(
     let state = Arc::new(RwLock::new(FileSearchState::seeded(seed)));
     let cancel = Arc::new(AtomicBool::new(false));
 
-    // Read the caps and `WOLF_FS_WATCH` on the calling thread so tests setting them see them,
-    // then prune pathological home subtrees such as `~/Library` from a fallback $HOME walk.
-    let mut bounds = files::SearchBounds::from_env();
+    let bounds = listing_bounds();
     let watch = files::fs_watch_from_env();
-    if let Some(home) = canonical_home() {
-        bounds.skip_dirs.insert(home.join("Library"));
-        bounds.skip_dirs.insert(home.join(".Trash"));
-        bounds.skip_dirs.insert(home.join(".cache"));
-    }
 
     // Register before the traversal spawns so no `wolf_fs_changed` slips between walk and
     // registration; dropping the `FileSearch` sets `cancel`, which prunes the entry.
@@ -2417,6 +2416,19 @@ pub(crate) fn start_file_search_in(
     FileSearch::from_parts(state, cancel)
 }
 
+/// The bounds of a project listing, read on the calling thread.
+fn listing_bounds() -> files::SearchBounds {
+    // Read the caps on the calling thread so tests setting them see them, then prune
+    // pathological home subtrees such as `~/Library` from a fallback $HOME walk.
+    let mut bounds = files::SearchBounds::from_env();
+    if let Some(home) = canonical_home() {
+        bounds.skip_dirs.insert(home.join("Library"));
+        bounds.skip_dirs.insert(home.join(".Trash"));
+        bounds.skip_dirs.insert(home.join(".cache"));
+    }
+    bounds
+}
+
 /// [`WolfCore::start_search`]'s search, under the root `root` resolves once `WOLF_RG_BIN` is
 /// found, run on `runtime`.
 pub(crate) fn start_search_in(
@@ -2430,33 +2442,22 @@ pub(crate) fn start_search_in(
         .filter(|v| !v.trim().is_empty());
     let Some(rg_bin) = rg_bin else {
         tracing::warn!("WOLF_RG_BIN unset; content search unavailable");
-        let handles = search::SearchHandles {
-            state: Arc::new(RwLock::new(SearchState::errored(
-                "WOLF_RG_BIN unset".to_string(),
-            ))),
-            cancel: Arc::new(AtomicBool::new(false)),
-            child: Arc::new(Mutex::new(None)),
-        };
+        let handles =
+            search::SearchHandles::new(SearchState::errored("WOLF_RG_BIN unset".to_string()));
         wake();
         return SearchSession::from_parts(handles);
     };
 
+    let setup = search::SearchSetup {
+        rg: PathBuf::from(rg_bin),
+        bounds: listing_bounds(),
+        batch_bytes: search::batch_bytes_from_env(),
+    };
     let root = root();
     tracing::debug!(root = %root.display(), query = %opts.query, "starting content search");
-    let handles = search::SearchHandles {
-        state: Arc::new(RwLock::new(SearchState::new())),
-        cancel: Arc::new(AtomicBool::new(false)),
-        child: Arc::new(Mutex::new(None)),
-    };
+    let handles = search::SearchHandles::new(SearchState::new());
 
-    search::spawn_search(
-        root,
-        opts,
-        PathBuf::from(rg_bin),
-        &handles,
-        wake,
-        runtime.clone(),
-    );
+    search::spawn_search(root, opts, setup, &handles, wake, runtime.clone());
 
     SearchSession::from_parts(handles)
 }

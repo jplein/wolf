@@ -5,7 +5,7 @@
 //! the root to its caller: every index entry under the root, then every untracked file no ignore
 //! rule matches, then the same for each submodule and untracked nested repository below the root.
 //! A candidate is not yet a listed file: `files.rs` drops what the excluded names,
-//! `is_listable_file` and its dedup set drop, as it does for the walk.
+//! `listable_len` and its dedup set drop, as it does for the walk.
 //!
 //! [`list`] also returns the stamps of the files whose change can change the list, which the
 //! file-search watcher polls ([`FileStamp`]).

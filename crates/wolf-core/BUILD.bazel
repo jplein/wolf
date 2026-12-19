@@ -130,6 +130,27 @@ rust_binary(
     ],
 )
 
+# A person's timed run of content searches over a large generated repository; no gate runs it.
+rust_binary(
+    name = "content_search_probe",
+    srcs = ["examples/content_search_probe.rs"],
+    edition = "2021",
+    data = [
+        "//bazel/nvim:nvim_tree",
+        "//bazel/rg:rg_tree",
+        "//runtime/nvim:init.lua",
+    ],
+    env = {
+        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
+        "WOLF_RG_BIN": "$(rootpath //bazel/rg:rg_tree)/rg/rg",
+        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
+    },
+    deps = [
+        ":wolf_core",
+        "@crates//:tempfile",
+    ],
+)
+
 wolf_nvim_test(name = "file_search")
 
 wolf_nvim_test(
@@ -195,6 +216,19 @@ wolf_nvim_test(
     name = "file_search_git",
     # Medium: G3 and G3s each build a repository of more files than the walk's entry cap.
     size = "medium",
+    data = ["//bazel/rg:rg_tree"],
+    env = {
+        "WOLF_RG_BIN": "$(rootpath //bazel/rg:rg_tree)/rg/rg",
+    },
+)
+
+# Own binary: its cases set the process-global WOLF_RG_BATCH_BYTES.
+wolf_nvim_test(
+    name = "search_git_batches",
+    data = ["//bazel/rg:rg_tree"],
+    env = {
+        "WOLF_RG_BIN": "$(rootpath //bazel/rg:rg_tree)/rg/rg",
+    },
 )
 
 wolf_nvim_test(name = "mru_open_records")

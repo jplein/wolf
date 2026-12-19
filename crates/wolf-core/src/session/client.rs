@@ -1239,11 +1239,7 @@ impl CoreApi for SessionClient {
 
     fn start_search(&self, opts: SearchOptions, wake: WakeFn) -> SearchSession {
         let (search, end) = self.next_search();
-        let handles = SearchHandles {
-            state: Arc::new(RwLock::new(SearchState::new())),
-            cancel: Arc::new(AtomicBool::new(false)),
-            child: Arc::new(Mutex::new(None)),
-        };
+        let handles = SearchHandles::new(SearchState::new());
         self.shared
             .mirrors
             .lock()

@@ -36,4 +36,8 @@ The file picker and the sidebar's file tree list the same set, the one these rul
 
 ## 6. Content search
 
-Content search does not follow the git rule. In every project it follows the walk's ignore rules, through `IgnoreRules::rg_args`, so in a git repository it can skip a file the list holds, such as a tracked file that an ignore rule matches.
+When the root lies in a git working tree whose repository opens, content search searches the files the list holds and no other, among them a tracked file that an ignore rule matches and a symbolic link to a file.
+
+Otherwise `rg` walks the root by the ignore files the walk rule reads and never enters a directory named `.git` or `.wolf`. Unlike the list, it is not bounded by `SearchBounds`, so it can search a file the list stops short of, and it searches no symbolic link, not even one to a file the list holds.
+
+Either way a search leaves out what its own options and limits exclude, such as a binary file or one larger than `SEARCH_MAX_FILESIZE`.
