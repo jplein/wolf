@@ -13,8 +13,9 @@ import XCTest
 /// in the toast (`specs/pane-model.md#toggle-edit-in-place`).
 ///
 /// Every core of the process reads the setting from one `wolf.sqlite` under `LiveCore`'s state
-/// directory, which other tests may have flipped, so each test reads the setting it starts from.
-/// A failure prefixed `premise:` is a setup step that did not happen.
+/// directory, so each test reads the setting it starts from and puts it back before it ends: a
+/// setting left on turns every later test's first pane, on the Markdown-typed `Untitled.md`, into
+/// a page. A failure prefixed `premise:` is a setup step that did not happen.
 @MainActor
 final class EditInPlaceToggleTests: XCTestCase {
 
@@ -48,6 +49,8 @@ final class EditInPlaceToggleTests: XCTestCase {
     let before = handle.is_edit_in_place_active()
 
     fixture.container.toggleEditInPlace()
+    // A toggle over the same edit pane sets the setting back to its mode after this one's flip.
+    defer { fixture.container.toggleEditInPlace() }
 
     XCTAssertEqual(
       handle.is_edit_in_place_active(), !before,

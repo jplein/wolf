@@ -1059,8 +1059,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// NEOVIM source of Edit > Copy.
   var isVisualMode: Bool { handle?.is_visual_mode() ?? false }
 
-  /// The selection this window's ACTIVE pane's preview page last pushed, or `nil`
-  /// when the active pane is not a preview or reported no selection. The other input
+  /// The selection this window's ACTIVE pane's page last pushed, or `nil`
+  /// when the active pane hosts no page or reported no selection. The other input
   /// to `canCopy`, and one dictionary read (see
   /// `PaneContainerView.activePaneSelection` for why it keys on the per-view active
   /// pane).

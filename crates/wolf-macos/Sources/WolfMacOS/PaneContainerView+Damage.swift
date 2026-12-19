@@ -21,8 +21,10 @@ struct PanePaintKey: Equatable {
   let grid: UInt64
   let cols: UInt16
   let rows: UInt16
-  /// Whether `draw` paints the grid: neither a terminal pane's nor one a loaded preview covers.
+  /// Whether `draw` paints the grid: neither a terminal pane's nor one a loaded page covers.
   let paintsGrid: Bool
+  /// Whether the pane's window hosts a page, which hides its synthetic scrollbar.
+  let hostsPage: Bool
   let fullWidth: Bool
   /// The statusbar strip's preview name and path, its status lines, and whether it is active.
   let previewName: String?
@@ -130,7 +132,8 @@ extension PaneContainerView {
     let occluded = isGridOccluded(paneRect: paneRect, grid: grid, win: panes[id]?.win ?? 0)
     return PanePaintKey(
       rect: paneRect, grid: grid, cols: frame.cols(), rows: frame.rows(),
-      paintsGrid: session == nil && !occluded, fullWidth: fullWidth(forGrid: grid),
+      paintsGrid: session == nil && !occluded, hostsPage: pageKinds[panes[id]?.win ?? 0] != nil,
+      fullWidth: fullWidth(forGrid: grid),
       previewName: previewNamesByGrid[grid], previewPath: previewDisplayPathsByGrid[grid],
       filename: status.filename().toString(), path: status.display_path().toString(),
       active: id == activePane, scrollbar: scrollbar)

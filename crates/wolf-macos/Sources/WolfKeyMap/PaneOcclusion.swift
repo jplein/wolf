@@ -1,9 +1,9 @@
-// Pure test for whether a preview web view fully covers a pane's grid; tolerance is exactly 0.
+// Pure test for whether a page's web view fully covers a pane's grid; tolerance is exactly 0.
 // See notes/crates/wolf-macos/Sources/WolfKeyMap/PaneOcclusion.swift.md#why-the-tolerance-is-zero
 
 import Foundation
 
-/// A headless sample of a live preview `WKWebView`, taken by `PaneContainerView`
+/// A headless sample of a live page's `WKWebView`, taken by `PaneContainerView`
 /// at paint time — everything `isFullyOccluded` needs to decide whether the view
 /// genuinely, fully, opaquely covers a pane's grid rect.
 ///
@@ -40,7 +40,7 @@ public struct OccluderGeometry: Equatable {
 }
 
 /// The occlusion decision: is a pane's grid rect fully hidden behind an opaque
-/// preview web view, and therefore safe to skip painting?
+/// page's web view, and therefore safe to skip painting?
 public enum PaneOcclusion {
   /// Returns `true` only when `occluder` genuinely, fully and opaquely covers
   /// `gridRect` — i.e. when skipping the grid paint is invisible to the user.

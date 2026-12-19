@@ -159,6 +159,18 @@ void* __swift_bridge__$Vec_FfiPreview$get_mut(void* vec_ptr, uintptr_t index);
 uintptr_t __swift_bridge__$Vec_FfiPreview$len(void* vec_ptr);
 void* __swift_bridge__$Vec_FfiPreview$as_ptr(void* vec_ptr);
 
+typedef struct FfiInPlace FfiInPlace;
+void __swift_bridge__$FfiInPlace$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiInPlace$new(void);
+void __swift_bridge__$Vec_FfiInPlace$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiInPlace$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiInPlace$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiInPlace$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiInPlace$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiInPlace$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiInPlace$as_ptr(void* vec_ptr);
+
 typedef struct FfiPreviewAsset FfiPreviewAsset;
 void __swift_bridge__$FfiPreviewAsset$_free(void* self);
 
@@ -764,6 +776,7 @@ int64_t __swift_bridge__$WolfCoreHandle$edit_in_other(void* self, int64_t target
 void* __swift_bridge__$WolfCoreHandle$assign_tab_id(void* self, void* saved);
 void* __swift_bridge__$WolfCoreHandle$terminal_session_id(void* self);
 void* __swift_bridge__$WolfCoreHandle$previews(void* self);
+void* __swift_bridge__$WolfCoreHandle$in_place(void* self);
 bool __swift_bridge__$WolfCoreHandle$history_can_back(void* self, int64_t win);
 bool __swift_bridge__$WolfCoreHandle$history_can_forward(void* self, int64_t win);
 void __swift_bridge__$WolfCoreHandle$history_back(void* self, int64_t win);
@@ -845,6 +858,14 @@ uint32_t __swift_bridge__$FfiPreview$source_cursor_line(void* self);
 uint32_t __swift_bridge__$FfiPreview$source_cursor_col(void* self);
 bool __swift_bridge__$FfiPreview$has_history_scroll(void* self);
 double __swift_bridge__$FfiPreview$history_scroll(void* self);
+int64_t __swift_bridge__$FfiInPlace$win(void* self);
+int64_t __swift_bridge__$FfiInPlace$source_bufnr(void* self);
+void* __swift_bridge__$FfiInPlace$source_path(void* self);
+uint64_t __swift_bridge__$FfiInPlace$body_version(void* self);
+void* __swift_bridge__$FfiInPlace$base_uri(void* self);
+bool __swift_bridge__$FfiInPlace$source_full_width(void* self);
+uint32_t __swift_bridge__$FfiInPlace$cursor_line(void* self);
+uint32_t __swift_bridge__$FfiInPlace$cursor_col(void* self);
 bool __swift_bridge__$FfiPreviewAsset$found(void* self);
 void* __swift_bridge__$FfiPreviewAsset$mime(void* self);
 void* __swift_bridge__$FfiPreviewAsset$bytes(void* self);

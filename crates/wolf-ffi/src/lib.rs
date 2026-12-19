@@ -634,6 +634,9 @@ mod ffi {
         // One `FfiPreview` per window showing a preview scratch, joined to its source's live
         // changedtick and pushed body. Empty when the core is gone.
         fn previews(&self) -> Vec<FfiPreview>;
+        // One `FfiInPlace` per window of an edit pane that edits in place while it shows a named
+        // Markdown buffer, joined to its pushed body. Empty when the core is gone.
+        fn in_place(&self) -> Vec<FfiInPlace>;
         // Whether pane `win` can go Back in its navigation history; a snapshot read with no RPC.
         // False for an unknown window, a never-navigated pane, the terminal drawer, or a gone core.
         fn history_can_back(&self, win: i64) -> bool;
@@ -820,6 +823,27 @@ mod ffi {
         fn has_history_scroll(&self) -> bool;
         // That scroll, the fraction of the page above the viewport; 0 when there is none.
         fn history_scroll(&self) -> f64;
+    }
+
+    extern "Rust" {
+        type FfiInPlace;
+
+        // The WINDOW handle of the edit pane whose page this is.
+        fn win(&self) -> i64;
+        // The Markdown buffer's number (passed to `preview_body` and `preview_page`).
+        fn source_bufnr(&self) -> i64;
+        // The buffer's file's absolute path.
+        fn source_path(&self) -> String;
+        // The version of the body core last pushed for the buffer; 0 until a body is pushed.
+        fn body_version(&self) -> u64;
+        // The base URI the page loads against, `wolf-preview://` and the path; "" for none.
+        fn base_uri(&self) -> String;
+        // Whether the buffer has `b:wolf_full_width`, as `FfiPreview.source_full_width`.
+        fn source_full_width(&self) -> bool;
+        // The window's own cursor line, 1-based to match the `wl-{L}-{C}` markers; 0 until reported.
+        fn cursor_line(&self) -> u32;
+        // The window's own cursor COLUMN, a 0-based CHARACTER column; 0 whenever the line is.
+        fn cursor_col(&self) -> u32;
     }
 
     extern "Rust" {
@@ -3966,6 +3990,27 @@ pub struct FfiPreview {
     source_cursor_line: u32,
     source_cursor_col: u32,
     history_scroll: Option<f64>,
+}
+
+// --- FfiInPlace: one edit-in-place window's page (opaque to Swift) ---
+
+/// The page of one window of an edit pane that edits in place (opaque to Swift, so a
+/// `Vec<FfiInPlace>` is supported).
+///
+/// A projection of one [`wolf_core::render::Snapshot::in_place`] entry joined to its buffer's
+/// pushed body: the WINDOW handle, the Markdown buffer's number and absolute path, the base URI
+/// its page loads against, the body version the front-end reloads on, the buffer's full-width
+/// flag and the window's own cursor.
+#[derive(Debug)]
+pub struct FfiInPlace {
+    win: i64,
+    source_bufnr: i64,
+    source_path: String,
+    body_version: u64,
+    base_uri: String,
+    source_full_width: bool,
+    cursor_line: u32,
+    cursor_col: u32,
 }
 
 // --- FfiPreviewAsset: one image served to a preview (opaque to Swift) ---

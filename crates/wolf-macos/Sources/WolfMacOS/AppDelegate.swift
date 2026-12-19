@@ -2219,7 +2219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   ///
   /// For tagged Wolf commands it then disables the Copy (`.copy`) command
   /// unless the key window has something to copy from EITHER source — its
-  /// active pane is a preview holding a non-empty selection, or the window is
+  /// active pane's page holds a non-empty selection, or the window is
   /// in visual mode — and disables the Preview (`.preview`) command unless the
   /// key window's active buffer is Markdown. Every other item stays enabled.
   func validateMenuItem(_ item: NSMenuItem) -> Bool {

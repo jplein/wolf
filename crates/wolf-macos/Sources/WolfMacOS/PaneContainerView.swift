@@ -113,10 +113,15 @@ final class PaneContainerView: NSView {
   /// The pane Zoom Pane shows alone over the whole pane area, or `nil`.
   var zoomedPane: PaneId? { published.zoomed }
 
-  // -- Markdown-preview hosting. Maps are keyed by window handle, which survives grid-id churn.
+  // -- Page hosting. Maps are keyed by window handle, which survives grid-id churn.
   // See notes/crates/wolf-macos/Sources/WolfMacOS/PaneContainerView.swift.md#preview-scratch-grid
-  /// The hosted `WKWebView`s, one per preview window.
+  /// The hosted `WKWebView`s, one per window that hosts a page, a preview's or an edit-in-place
+  /// pane's.
   var previewWebViews: [Int64: WKWebView] = [:]
+  /// The kind of page each window hosts, rebuilt every wake by `syncPreviewWebViews` with
+  /// `previewNamesByGrid`. Read by `drawScrollbars` and the paint key to hide the synthetic
+  /// scrollbar beside a page, and by the wheel, click-focus and link paths.
+  var pageKinds: [Int64: PageHostSeam.Kind] = [:]
   /// The `(sourceBufnr, bodyVersion)` each preview window's web view was last loaded
   /// at, so a reload (a pushed body swapped in, or core's page loaded) fires when the
   /// window's bound source BUFFER changed (a reused preview pane switching sources) OR
@@ -258,26 +263,25 @@ final class PaneContainerView: NSView {
   /// Set on the first `didFinish` for a window and deliberately NOT cleared on a
   /// subsequent reload: WebKit keeps displaying the PREVIOUS document while the
   /// next one loads, so the pane stays opaquely covered throughout. Clearing it
-  /// per reload would resume painting the scratch grid under an
+  /// per reload would resume painting the pane's grid under an
   /// already-opaque web view on every keystroke — pure paint/unpaint flicker.
   /// It IS cleared in `removePreviewWebView`, which is what makes a closed
   /// preview restore painting immediately.
   var previewLoadedWins: Set<Int64> = []
   /// The source basename of each preview pane, keyed by the pane's bound GRID,
   /// rebuilt every wake by `syncPreviewWebViews`. Consulted by `paintStatusbar`
-  /// (to show `Preview: <name>`) and `drawScrollbars` (to suppress the synthetic
-  /// scrollbar over a web-view pane).
+  /// to show `Preview: <name>`. An edit-in-place pane has no entry.
   var previewNamesByGrid: [UInt64: String] = [:]
   /// The cwd/home-relative source display path of each preview pane, keyed by the
   /// pane's bound GRID, rebuilt every wake by `syncPreviewWebViews` from
   /// `FfiPreview.source_display_path()`. Consulted by `paintStatusbar` to show the
   /// path on the preview pane's secondary statusbar line (mirroring editor panes).
   var previewDisplayPathsByGrid: [UInt64: String] = [:]
-  /// The SOURCE buffer's full-width flag of each preview pane, keyed by the pane's
+  /// The page's full-width flag of each pane that hosts a page, keyed by the pane's
   /// bound GRID, rebuilt every wake by `syncPreviewWebViews` from
-  /// `FfiPreview.source_full_width()`. Consulted by `fullWidth(forGrid:)` so the
-  /// preview's occlusion test and statusbar span resolve the same capped-vs-full
-  /// geometry as its page's root style.
+  /// `FfiPreview.source_full_width()` or `FfiInPlace.source_full_width()`. Consulted by
+  /// `fullWidth(forGrid:)` so the page's occlusion test and statusbar span resolve the same
+  /// capped-vs-full geometry as its root style.
   var previewFullWidthByGrid: [UInt64: Bool] = [:]
   /// The root style each preview window's page carries or has been sent
   /// (`PreviewWidthSeam.rootStyle`), set by `syncPreviewWebViews` when it changes. A full
@@ -515,11 +519,12 @@ final class PaneContainerView: NSView {
     handle.full_width_for_win(win)
   }
 
-  /// Whether the pane bound to `grid` is in FULL-WIDTH mode. A PREVIEW pane follows
-  /// its SOURCE buffer's flag (cached per wake in `previewFullWidthByGrid` from
-  /// `FfiPreview.source_full_width()`), so its page's root style, occlusion test, and
-  /// statusbar span all agree; an EDITOR pane follows the per-window `full_width` map
-  /// via its bound window handle. `false` when the grid has no bound pane.
+  /// Whether the pane bound to `grid` is in FULL-WIDTH mode. A pane that hosts a page follows
+  /// its page's flag (cached per wake in `previewFullWidthByGrid` from
+  /// `FfiPreview.source_full_width()` or `FfiInPlace.source_full_width()`), so its page's root
+  /// style, occlusion test, and statusbar span all agree; any other pane follows the
+  /// per-window `full_width` map via its bound window handle. `false` when the grid has no
+  /// bound pane.
   func fullWidth(forGrid grid: UInt64) -> Bool {
     if let cached = previewFullWidthByGrid[grid] { return cached }
     for binding in panes.values where binding.boundGrid == grid {

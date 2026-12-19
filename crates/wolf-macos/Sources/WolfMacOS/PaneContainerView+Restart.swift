@@ -58,6 +58,7 @@ extension PaneContainerView {
     previewBaseURIs.removeAll()
     pendingPreviewFragments.removeAll()
     previewLoadedWins.removeAll()
+    pageKinds.removeAll()
     // Sessions outlive Neovim, but their panes went with its windows.
     for view in terminalViews.values {
       view.removeFromSuperview()

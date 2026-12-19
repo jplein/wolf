@@ -378,7 +378,9 @@ extension PaneContainerView {
     mouseDragGrid = nil
   }
 
-  /// Forwards trackpad / wheel scrolling to the pane under the pointer.
+  /// Forwards trackpad / wheel scrolling to the pane under the pointer. A pane whose page owns
+  /// scrolling (`PageHostSeam.Kind.forwardsScroll` is false) takes nothing to Neovim, anywhere
+  /// in the pane, so a wheel never moves its cursor.
   ///
   /// Hit-tests from the whole PANE rect (so scrolling in a future side margin
   /// still scrolls the pane), accumulates the fractional delta into whole-cell
@@ -406,6 +408,7 @@ extension PaneContainerView {
       break
     }
     guard let (pane, grid, rect) = hit else { return }
+    if let win = panes[pane]?.win, let kind = pageKinds[win], !kind.forwardsScroll { return }
 
     if grid != lastScrollGrid {
       scrollAccumulator.reset()

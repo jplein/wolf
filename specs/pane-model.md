@@ -81,7 +81,9 @@ A pane takes its mode when the model first finds it an edit pane. A pane made by
 
 Edit in Another Pane runs from a preview pane. When it binds into another pane, that pane keeps its mode if it is an edit pane, and takes the setting if it is a preview pane. When it splits, the new pane keeps the preview and the pane it ran from edits, taking the setting as a preview pane that becomes an edit pane, so no pane takes a mode from that split.
 
-A mode, once taken, stays with the pane, unless a restore gives the pane its saved mode. The setting never changes an edit pane's mode, and neither does another file shown in it, Markdown or not, which a front-end shows as the plain grid. A pane that becomes a preview pane or a terminal pane drops its mode, and takes the setting again when it is next an edit pane.
+A mode, once taken, stays with the pane, unless a restore gives the pane its saved mode. The setting never changes an edit pane's mode, and neither does another file shown in it, Markdown or not. A pane that becomes a preview pane or a terminal pane drops its mode, and takes the setting again when it is next an edit pane.
+
+An edit pane shows the page core publishes for its window in `Snapshot.in_place` ([Output: preview](architecture.md#output-preview-core--front-end)) in place of its grid while that entry is there, which is while the pane edits in place and its window shows a named Markdown buffer, and the plain grid otherwise. It moves between the two as the entry comes and goes, with no change of focus. Either way it is an edit pane: its keys go to Neovim, and its command gates, saved view and navigation history are an edit pane's.
 
 ### Toggle Edit in Place
 

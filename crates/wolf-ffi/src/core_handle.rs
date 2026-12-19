@@ -12,10 +12,10 @@ use crate::{
     clamp_u16, guarded, registered_filesearch_wake, registered_search_wake, registered_tree_wake,
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiEndReply, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize,
-    FfiHistoryEntry, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem, FfiPaneLayout,
-    FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch, FfiSessionEnder,
-    FfiTerminalFrame, FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer, FfiWinInfo,
-    FfiWindowCursor, HandleCore, WolfCoreHandle,
+    FfiHistoryEntry, FfiInPlace, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem,
+    FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch,
+    FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer,
+    FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
 use wolf_core::markdown::preview_colour_properties;
@@ -1778,6 +1778,31 @@ impl WolfCoreHandle {
                 .map(|(mut row, source)| {
                     row.history_scroll = core.history_preview_scroll(row.win, &source);
                     row
+                })
+                .collect()
+        })
+    }
+
+    /// A snapshot of the pages of edit panes that edit in place: one [`FfiInPlace`] per window
+    /// of `Snapshot::in_place`, each joined to the version of its buffer's pushed body (from
+    /// `Snapshot::preview_bodies`, `0` until core pushes one). A snapshot read with no Neovim
+    /// call; empty once the core has been shut down.
+    #[must_use]
+    pub fn in_place(&self) -> Vec<FfiInPlace> {
+        guarded(Some(self), Vec::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return Vec::new();
+            };
+            let snap = core.read_snapshot();
+            snap.in_place
+                .iter()
+                .map(|(&win, info)| {
+                    let body_version = snap
+                        .preview_bodies
+                        .get(&info.source_bufnr)
+                        .map_or(0, |b| b.version);
+                    FfiInPlace::from_in_place(win, info, body_version)
                 })
                 .collect()
         })

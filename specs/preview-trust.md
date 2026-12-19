@@ -1,6 +1,6 @@
 # Preview trust
 
-A previewed document is untrusted input. Its Markdown may carry raw HTML, which pulldown-cmark passes through, and its math may carry markup through `\text{…}`. This spec states what such a document is allowed to do, as the contract core and both front-ends keep in the in-app preview on macOS and GNOME.
+A previewed document is untrusted input. Its Markdown may carry raw HTML, which pulldown-cmark passes through, and its math may carry markup through `\text{…}`. This spec states what such a document is allowed to do, as the contract core and both front-ends keep in the in-app preview on macOS and GNOME. The page of an edit pane that edits in place ([Edit in place](pane-model.md#edit-in-place)) is hosted as a preview's is, so every rule here holds for its web view, except where [section 4](#4-following-a-clicked-link) says otherwise.
 
 ## 1. The content security policy
 
@@ -45,6 +45,8 @@ A link clicked in an in-app preview is classified by core's [`wolf_core::preview
 - On GNOME a link reaches the launcher only for a navigation WebKitGTK reports as a user gesture, which core's `require_gesture` checks: a real click reports one, and a document's scripted click does not. On macOS `WKNavigationAction` reports no gesture publicly, and with page script off a document has no way to click a link. No script of the app's clicks one on either platform, since WebKitGTK counts a click the app's own script makes as a gesture.
 
 A link refused for its scheme, its host or a missing gesture says why in the message toast, through core's `echo_error`.
+
+In the page of an edit pane that edits in place, a clicked local file is never previewed, since previewing it would make the pane a preview pane. It takes the fate this section gives a file core declines to preview, so on macOS a text file, a Markdown file among them, opens in that pane, which keeps its mode.
 
 ## 5. The image URL scheme
 

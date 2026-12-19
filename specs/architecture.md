@@ -49,7 +49,7 @@ The render-state model is toolkit-agnostic, and each front-end paints it nativel
 
 The corollary is itself a contract: what to paint is a front-end decision and is not part of the core↔front-end contract. Core always publishes the full render state for every grid, and a front-end may decline to paint any of it. Core is never told, and the render state does not change.
 
-A skip has to be provably invisible. Both front-ends skip the text grid of a pane that an opaque Markdown-preview web view covers, and each proves it its own way: [macOS](../crates/wolf-macos/Sources/WolfKeyMap/README.md#previews) with a containment seam, [GTK](../notes/wolf-gnome/window-structure.md) by its structure.
+A skip has to be provably invisible. Both front-ends skip the text grid of a pane that an opaque web view covers with a rendered Markdown page, a preview's or that of an edit pane that edits in place, and each proves it its own way: [macOS](../crates/wolf-macos/Sources/WolfKeyMap/README.md#previews) with a containment seam, [GTK](../notes/wolf-gnome/window-structure.md) by its structure.
 
 A shared portable canvas such as Skia or wgpu is rejected: it would force surface handles across the FFI and give up native text quality. The render-state model sits behind a clean interface, so a shared renderer could still be introduced later without touching core's logic.
 
@@ -72,6 +72,8 @@ Wolf has no document representation of its own. Opening a file is `edit <path>` 
 The grid is sized to the visible viewport only, resized through `nvim_ui_try_resize` when the widget resizes. Scroll gestures are forwarded to Neovim as ordinary input; Neovim scrolls itself and emits `grid_scroll`. The editor widget is never placed inside a scrolled window that owns a tall child.
 
 A scrollbar is therefore a projection, not a control. Its position and range come from the `win_viewport` event (`topline`, `botline`, `curline`, `linecount` — 0-based buffer line indices, with `botline` one past the last visible line). Whether a front-end draws one at all is its own decision, per decision 2.
+
+An edit pane that edits in place is the exception to the forwarding while it shows its page ([Edit in place](pane-model.md#edit-in-place)). On both front-ends no scroll gesture over that pane is forwarded to Neovim, and one over its page scrolls the page in its web view, so scrolling never moves the pane's cursor.
 
 ### 6. Syntax highlighting is whatever Neovim produces
 
@@ -230,9 +232,9 @@ Two gotchas fall out of the scratch-buffer design. The path-based trackers skip 
 
 **Content width.** A buffer's content area is capped and centered by default, in both the editor and its preview, and the Use full width for content command flips the buffer-local `b:wolf_full_width` for that one buffer. The cap is a column count each front-end names, `PaneContainerView.maxGridCols` on macOS and `editor_inset::MAX_GRID_COLS` on GTK. There is no global default-to-full-width setting; the per-buffer toggle is the only control.
 
-The contract is the fields `full_width`, keyed by window handle, `PreviewInfo.source_full_width` for a preview pane and `current_is_full_width` for the menu checkmark, and the event `InputEvent::ToggleFullWidth`.
+The contract is the fields `full_width`, keyed by window handle, `PreviewInfo.source_full_width` for a preview pane, `InPlaceInfo.source_full_width` for the page of an edit pane that edits in place and `current_is_full_width` for the menu checkmark, and the event `InputEvent::ToggleFullWidth`.
 
-Applying the flag is the front-end's job, and it caps the content, never the pane: an editor pane centres its capped grid, and an inline style on a preview page's root element caps and centres its content, so the page's scrollbar sits at the pane's edge ([macOS](../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width), [GTK](../notes/crates-wolf-gnome-src-preview-decisions.md#the-previews-content-width)).
+Applying the flag is the front-end's job, and it caps the content, never the pane: an editor pane centres its capped grid, and an inline style on a page's root element, a preview's or an edit-in-place pane's, caps and centres its content, so the page's scrollbar sits at the pane's edge ([macOS](../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width), [GTK](../notes/crates-wolf-gnome-src-preview-decisions.md#the-previews-content-width)).
 
 For a full load core puts that style on the `<html>` tag of the page it composes, outside the head every page shares. Terminal panes, the drawer's included, default to full width because `init.lua` seeds the flag on their placeholders.
 

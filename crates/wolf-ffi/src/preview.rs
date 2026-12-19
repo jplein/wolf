@@ -1,11 +1,12 @@
-//! The methods of [`FfiPreview`], one open preview pane, and of [`FfiPreviewAsset`] and
+//! The methods of [`FfiPreview`], one open preview pane, of [`FfiInPlace`], the page of one
+//! window of an edit pane that edits in place, and of [`FfiPreviewAsset`] and
 //! [`FfiPreviewLink`], what core answers a preview's scheme handler and a clicked link.
 
 use crate::discriminants::preview_link_kind;
-use crate::{guarded, FfiPreview, FfiPreviewAsset, FfiPreviewLink};
+use crate::{guarded, FfiInPlace, FfiPreview, FfiPreviewAsset, FfiPreviewLink};
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::preview::link::{base_uri_for, PreviewLink};
-use wolf_core::{MarkdownCursor, PreviewInfo};
+use wolf_core::{InPlaceInfo, MarkdownCursor, PreviewInfo};
 
 impl FfiPreview {
     /// The preview WINDOW handle (the pane the front-end overlays a web view on).
@@ -145,6 +146,82 @@ impl FfiPreview {
             source_cursor_line: cursor.line,
             source_cursor_col: cursor.col,
             history_scroll: None,
+        }
+    }
+}
+
+impl FfiInPlace {
+    /// The WINDOW handle of the edit pane whose page this is (the pane the front-end overlays a
+    /// web view on).
+    #[must_use]
+    pub fn win(&self) -> i64 {
+        guarded(None, 0, || self.win)
+    }
+
+    /// The Markdown buffer's number (passed back to
+    /// [`WolfCoreHandle::preview_body`](crate::WolfCoreHandle::preview_body) and
+    /// [`WolfCoreHandle::preview_page`](crate::WolfCoreHandle::preview_page)).
+    #[must_use]
+    pub fn source_bufnr(&self) -> i64 {
+        guarded(None, 0, || self.source_bufnr)
+    }
+
+    /// The buffer's file's absolute path.
+    #[must_use]
+    pub fn source_path(&self) -> String {
+        guarded(None, String::new(), || self.source_path.clone())
+    }
+
+    /// The [`version`](wolf_core::PreviewBody::version) of the body core last pushed for the
+    /// buffer, `0` until one is pushed. The front-end reloads the web view when it changes.
+    #[must_use]
+    pub fn body_version(&self) -> u64 {
+        guarded(None, 0, || self.body_version)
+    }
+
+    /// The base URI the page loads against, [`base_uri_for`] of the buffer's path, or `""` when
+    /// it has none.
+    #[must_use]
+    pub fn base_uri(&self) -> String {
+        guarded(None, String::new(), || self.base_uri.clone())
+    }
+
+    /// Whether the buffer is in FULL-WIDTH mode ([`InPlaceInfo::source_full_width`]), which the
+    /// front-end reads as it reads [`FfiPreview::source_full_width`].
+    #[must_use]
+    pub fn source_full_width(&self) -> bool {
+        guarded(None, false, || self.source_full_width)
+    }
+
+    /// The LINE of the window's own cursor ([`InPlaceInfo::cursor`]) — 1-based, matching the
+    /// `wl-{L}-{C}` position markers. `0` until the window reports one, which the front-end reads
+    /// as "cursor unknown" and does NOT scroll for.
+    #[must_use]
+    pub fn cursor_line(&self) -> u32 {
+        guarded(None, 0, || self.cursor_line)
+    }
+
+    /// The COLUMN of the window's own cursor — a 0-based CHARACTER column (NOT a byte column),
+    /// matching the marker scheme's `C`. `0` whenever [`cursor_line`](Self::cursor_line) is.
+    #[must_use]
+    pub fn cursor_col(&self) -> u32 {
+        guarded(None, 0, || self.cursor_col)
+    }
+
+    /// Projects one [`InPlaceInfo`] (keyed by the window `win`) plus its joined `body_version`
+    /// into the bridge-friendly flat row.
+    pub(crate) fn from_in_place(win: i64, info: &InPlaceInfo, body_version: u64) -> Self {
+        let source_path = info.source_path.to_string_lossy().into_owned();
+        let base_uri = base_uri_for(&source_path).unwrap_or_default();
+        Self {
+            win,
+            source_bufnr: info.source_bufnr,
+            source_path,
+            body_version,
+            base_uri,
+            source_full_width: info.source_full_width,
+            cursor_line: info.cursor.line,
+            cursor_col: info.cursor.col,
         }
     }
 }

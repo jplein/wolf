@@ -1610,6 +1610,10 @@ extension WolfCoreHandleRef {
         RustVec(ptr: __swift_bridge__$WolfCoreHandle$previews(ptr))
     }
 
+    public func in_place() -> RustVec<FfiInPlace> {
+        RustVec(ptr: __swift_bridge__$WolfCoreHandle$in_place(ptr))
+    }
+
     public func history_can_back(_ win: Int64) -> Bool {
         __swift_bridge__$WolfCoreHandle$history_can_back(ptr, win)
     }
@@ -2284,6 +2288,114 @@ extension FfiPreview: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_FfiPreview$len(vecPtr)
+    }
+}
+
+
+public class FfiInPlace: FfiInPlaceRefMut {
+    var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$FfiInPlace$_free(ptr)
+        }
+    }
+}
+public class FfiInPlaceRefMut: FfiInPlaceRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class FfiInPlaceRef {
+    var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension FfiInPlaceRef {
+    public func win() -> Int64 {
+        __swift_bridge__$FfiInPlace$win(ptr)
+    }
+
+    public func source_bufnr() -> Int64 {
+        __swift_bridge__$FfiInPlace$source_bufnr(ptr)
+    }
+
+    public func source_path() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiInPlace$source_path(ptr))
+    }
+
+    public func body_version() -> UInt64 {
+        __swift_bridge__$FfiInPlace$body_version(ptr)
+    }
+
+    public func base_uri() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiInPlace$base_uri(ptr))
+    }
+
+    public func source_full_width() -> Bool {
+        __swift_bridge__$FfiInPlace$source_full_width(ptr)
+    }
+
+    public func cursor_line() -> UInt32 {
+        __swift_bridge__$FfiInPlace$cursor_line(ptr)
+    }
+
+    public func cursor_col() -> UInt32 {
+        __swift_bridge__$FfiInPlace$cursor_col(ptr)
+    }
+}
+extension FfiInPlace: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_FfiInPlace$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_FfiInPlace$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiInPlace) {
+        __swift_bridge__$Vec_FfiInPlace$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_FfiInPlace$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (FfiInPlace(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiInPlaceRef> {
+        let pointer = __swift_bridge__$Vec_FfiInPlace$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiInPlaceRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiInPlaceRefMut> {
+        let pointer = __swift_bridge__$Vec_FfiInPlace$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiInPlaceRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiInPlaceRef> {
+        UnsafePointer<FfiInPlaceRef>(OpaquePointer(__swift_bridge__$Vec_FfiInPlace$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_FfiInPlace$len(vecPtr)
     }
 }
 
