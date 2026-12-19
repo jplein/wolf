@@ -68,10 +68,16 @@ The model stays pure: the setting reaches `settle_modes` as a closure `WolfCore`
 
 Toggle Edit in Place is a `WolfCore` method rather than a `PaneOp`, because it answers what it did and writes the setting, and `pane_op` does neither. It queues its own toast, so both front-ends show one text, and a session's toggle shows it in the server's Neovim, whose toast every client mirrors. It settles the modes over a fresh view first, so a pane Neovim has just made an edit pane counts as one. It does not cancel what a restore waits for on its reopened drawer.
 
-It saves the tab, which holds each edit pane's mode, because flipping a pane sends Neovim nothing, so the flip itself wakes no sync that would save it.
+It saves the tab, which holds each edit pane's mode, because the flip itself wakes no sync that would save it: Neovim's report of the new in-place list changes the snapshot only for a pane on a named Markdown buffer.
 
 ## A restore gives each edit leaf its saved mode
 
 A restore reads each pane's saved mode from the tab as saved, before `app_state::restored_tab` rewrites it. The rewrite turns a preview whose source is missing into an empty edit pane, which takes the setting as a new pane does, and leaves nothing to tell it from a plain one. So every caller of `restore_panes` hands it the tab as saved: a session server its row, GNOME's `pane_view::restore_saved_tab`, and macOS the `tab` of `WindowStateCodec.Rebuild`.
 
 A rebuilt leaf holds its saved mode as a split holds the mode it inherits, and takes it when a report first shows it an edit pane, so a capture made before then writes no `in_place` for it. A lone edit pane with no file rebuilds nothing, and the pane its extras apply to may already have taken the setting, so the restore replaces that pane's mode at once.
+
+## Neovim learns the in-place windows
+
+`init.lua` gates the Markdown notifications and the `in_place` cursor of its `wolf_windows` report on the windows that edit in place, which only the model knows, so core tells it ([`wolf_set_in_place`](../../specs/init-lua-contract.md#wolf_set_in_placewins)). Core compares the list with the one it last sent, so a sync costs Neovim nothing when no mode or window changed.
+
+The restart generation is in the comparison because a fresh Neovim starts with an empty list and reuses the dead one's window handles ([A restart starts the model over](#a-restart-starts-the-model-over)). A pane that binds after a restart on a window with the old handle gives the same list, which must still reach the new process.

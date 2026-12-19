@@ -66,7 +66,9 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 
 **`wolf_current_file` skips a notification identical to the last it sent** ([why](../../notes/runtime-nvim-decisions.md#current-file-notifications)).
 
-**The Markdown cursor and dirty notifications go only to a [previewed](../../specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer, and once when a preview of it opens** ([why](../../notes/runtime-nvim-decisions.md#markdown-notifications)).
+**The Markdown cursor and dirty notifications go only to a buffer [a page shows](../../specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent), a preview's or an edit-in-place window's, and once when a page of it opens** ([why](../../notes/runtime-nvim-decisions.md#markdown-notifications)).
+
+**Core gives `init.lua` the windows of the panes that edit in place through [`wolf_set_in_place`](../../specs/init-lua-contract.md#wolf_set_in_placewins), and `init.lua` keeps them as one list that each call replaces.** The list holds windows and never buffers, since two panes on one buffer can differ in mode ([why](../../notes/runtime-nvim-decisions.md#in-place-windows)).
 
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 

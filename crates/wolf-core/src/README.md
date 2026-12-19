@@ -51,6 +51,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - A focus request ends on Neovim's answer to its `FocusWin`, matched by the ticket `FocusLedger` issues ([why](../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
 - A restore advances through `RestorePhase`, every failure ending `Failed`, and placed files wait for its rebuild, never its reopened drawer ([why](../../../notes/wolf-core/pane-model.md#the-restores-phases)).
 - An edit pane's mode is pane-model state, taken when the reports first show the pane an edit pane: from the pane a split came from, from its saved tab for a restored leaf, else from the edit-in-place setting, read then ([Edit in place](../../../specs/pane-model.md#edit-in-place), [why](../../../notes/wolf-core/pane-model.md#an-edit-panes-mode-is-settled-from-the-reports)). `restore_panes` takes the tab as saved, never as `app_state::restored_tab` rewrites it ([why](../../../notes/wolf-core/pane-model.md#a-restore-gives-each-edit-leaf-its-saved-mode)).
+- Core tells Neovim the windows of the panes that edit in place whenever that list, or the model's restart generation, differs from what it last told it ([why](../../../notes/wolf-core/pane-model.md#neovim-learns-the-in-place-windows)).
 
 ## Launching Neovim
 
@@ -86,7 +87,8 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 - `markdown.rs` purely renders a preview's body and its page, whose head, built once, carries the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)). Its position markers follow [one contract](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract).
 - `highlight_cache.rs` keeps code-block highlights until a `wolf_theme` or new default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
-- `preview.rs` pushes each previewed body, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). `preview/link.rs` classifies a clicked link for both front-ends ([why](../../../notes/wolf-core/preview.md#link-classification)).
+- `preview.rs` pushes the body of each buffer a preview or an edit-in-place window shows, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). `preview/link.rs` classifies a clicked link for both front-ends ([why](../../../notes/wolf-core/preview.md#link-classification)).
+- The fold derives `Snapshot.in_place` from the `wolf_windows` report, never from the pane layout, and the publish that applies a windows report drops the bodies no page shows ([why](../../../notes/wolf-core/preview.md#the-in-place-entry-comes-from-the-windows-report)).
 
 ## Opening files from outside Wolf
 

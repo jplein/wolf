@@ -62,7 +62,11 @@ One `:edit` of an unloaded file fires three of `wolf_current_file`'s events with
 
 ## Markdown notifications
 
-Nothing but a preview reads the Markdown cursor and dirty notifications, and each would cost core a write lock and a wake per keystroke. The opening sends so that a preview starts from the current tick and cursor, not ones that went stale while nothing was sent.
+Nothing but a page, a preview's or an edit-in-place pane's, reads the Markdown cursor and dirty notifications, and each would cost core a write lock and a wake per keystroke. The opening sends so that either page starts from the current tick and cursor, not ones that went stale while nothing was sent.
+
+## In-place windows
+
+`init.lua` cannot see the pane model, which is core's, so core tells it which windows edit in place. A list replaced whole needs no per-window cleanup when a pane closes or flips, and a fresh Neovim starts with none. A split copies no window variable, measured on the pinned Neovim as `exists("w:foo")` reading `0` after `let w:foo = 1` and `:split`, so a window variable would have to be set anew on every split, where the list is what core already holds.
 
 ## Cursor emit
 

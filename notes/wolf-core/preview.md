@@ -50,7 +50,7 @@ A render keeps only its own blocks' answers, which bounds the cache to one docum
 
 ## The pushed body
 
-Core renders a previewed source's body itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Output: preview](../../specs/architecture.md#output-preview-core--front-end)).
+Core renders the body of each buffer a page shows, a previewed source or an edit-in-place window's own buffer, itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Output: preview](../../specs/architecture.md#output-preview-core--front-end)).
 
 The head, which inlines about 2.2 MB of fonts, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load asks for `preview_page`, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
 
@@ -60,9 +60,15 @@ A render runs on core's runtime, its RPCs bounded by `tokio::time::timeout` at t
 
 A failed or timed-out render publishes nothing, so the pane keeps the body it shows rather than blanking. The source stays due and is tried again, at most `PREVIEW_RENDER_ATTEMPTS` times for one restart generation, tick and epoch, so a source that always fails stops until one of them moves.
 
-A pass holds an async mutex, so passes never overlap, and a publish writes nothing when the restart generation read at the pass's start no longer holds or no preview shows the source, so a pass that straddles a restart or a closed preview leaves no body behind. A publish also drops the bodies of sources no preview shows.
+A pass holds an async mutex, so passes never overlap, and a publish writes nothing when the restart generation read at the pass's start has passed or no page shows the buffer, so a pass that straddles a restart or a closed page leaves no body behind. A publish also drops the bodies of buffers no page shows, and so does the publish of a `wolf_windows` report that changes the windows, so a body goes with its last page rather than at the next render.
 
 A pass requests again after its closing `rendered()`, because a request that arrives during a pass arms a fire that `rendered()` disarms, so an edit typed during a render would otherwise wait for the next edit. With nothing due the request returns at once. `attach_rpc` requests once too, so a source a notification made due before the Neovim handle existed still renders.
+
+## The in-place entry comes from the windows report
+
+The fold makes `Snapshot.in_place` from the `wolf_windows` report alone, which carries the window's listing as in place, its buffer's filetype and its cursor, never from the pane layout. A session client's replica folds the same records, so it holds the entries with no message of its own, where the pane layout reaches a client only in the session state, which the fold never reads.
+
+The cursor rides the report too, so a pane that becomes in place, or a window that first shows the buffer, has its cursor with no cursor move. A `wolf_markdown_cursor` moves only the entry of the window it names, since two panes on one buffer each keep their own cursor.
 
 ## The render's budget
 
