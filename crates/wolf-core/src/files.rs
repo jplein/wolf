@@ -402,6 +402,10 @@ impl Drop for FileSearch {
 /// is set (unless cancelled) with [`FileSearchState::repo_stamps`] under the same
 /// write lock, and a final `wake` fires.
 ///
+/// A listing that completes logs `file search listed` at `debug` just before that final `wake`,
+/// which `WOLF_LOG` shows. `crates/wolf-core/examples/file_list_session_probe.rs` times a session
+/// server's listing by it, since the server's wake goes on to encode the last update.
+///
 /// A git listing has no cap. The walk is BOUNDED by `bounds` (see [`SearchBounds`]) so it cannot run away
 /// on a large root (e.g. a fallback walk of the entire `$HOME` tree): it stops
 /// early at the entry cap or the wall-clock budget (logging a `warn!` and marking
@@ -448,6 +452,9 @@ pub(crate) fn spawn_traversal(
             listing.truncated,
             Some(listing.repo_stamps),
         );
+        if complete {
+            tracing::debug!(root = %root.display(), "file search listed");
+        }
         wake();
     });
 }
@@ -1126,6 +1133,11 @@ fn request_rescan(entry: Arc<SessionEntry>, handle: &tokio::runtime::Handle) {
 /// write lock, keeping `complete = true`. [`FileSearchState::repo_stamps`] is
 /// replaced under that lock either way. The
 /// session wake fires once, strictly after the lock drops.
+///
+/// It logs `rescanning file search` at `debug` once the first listing is complete, and
+/// `file search relisted`, with `swapped`, once the lock drops and before any wake; `WOLF_LOG`
+/// shows both. `crates/wolf-core/examples/file_list_session_probe.rs` times a session server's
+/// re-list by them, since the server's wake goes on to encode the whole list.
 fn rescan_session(entry: &SessionEntry) {
     loop {
         if entry.cancel.load(Ordering::SeqCst) {
@@ -1185,6 +1197,7 @@ fn rescan_session(entry: &SessionEntry) {
         }
         // Write lock drops here, before the wake.
     };
+    tracing::debug!(root = %entry.root.display(), swapped, "file search relisted");
     if swapped {
         (entry.wake)();
     }

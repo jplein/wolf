@@ -151,6 +151,28 @@ rust_binary(
     ],
 )
 
+# A person's timed run of a file search through a session server's process; no gate runs it.
+rust_binary(
+    name = "file_list_session_probe",
+    srcs = ["examples/file_list_session_probe.rs"],
+    edition = "2021",
+    data = [
+        "//bazel/nvim:nvim_tree",
+        "//runtime/nvim:init.lua",
+    ],
+    env = {
+        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
+        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
+    },
+    deps = [
+        ":wolf_core",
+        "@crates//:libc",
+        "@crates//:rmpv",
+        "@crates//:tempfile",
+        "@crates//:tracing",
+    ],
+)
+
 wolf_nvim_test(name = "file_search")
 
 wolf_nvim_test(
