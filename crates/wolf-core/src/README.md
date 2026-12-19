@@ -20,6 +20,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - Nothing holds a core's tokio worker for long: blocking work runs on the blocking pool, and long-lived work on threads of its own ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops.
 - The nav-history mutex is never held with the snapshot lock.
+- The preview renderer's offer lock is taken before a snapshot read and never while a snapshot guard is held ([why](../../../notes/wolf-core/preview.md#the-unit-table-offer)).
 - A front-end's read guard held across a queued query can cost the query its budget while a toast shows.
 
 ## Input and blocking queries
@@ -87,7 +88,8 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 - `markdown.rs` purely renders a preview's body and its page, whose head, built once, carries the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)). Its position markers follow [one contract](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract), and its unit tags follow [Unit tags](../../../specs/markdown-stylesheet.md#unit-tags).
 - `highlight_cache.rs` keeps code-block highlights until a `wolf_theme` or new default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
-- `preview.rs` pushes the body of each buffer a preview or an edit-in-place window shows, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). `preview/link.rs` classifies a clicked link for both front-ends ([why](../../../notes/wolf-core/preview.md#link-classification)).
+- `preview.rs` pushes the body of each buffer a preview or an edit-in-place window shows, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). It offers Neovim the unit table of each body of a buffer an edit-in-place window shows, through [`wolf_set_unit_table`](../../../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units) ([why](../../../notes/wolf-core/preview.md#the-unit-table-offer)).
+- `preview/link.rs` classifies a clicked link for both front-ends ([why](../../../notes/wolf-core/preview.md#link-classification)).
 - The fold derives `Snapshot.in_place` from the `wolf_windows` report, never from the pane layout, and the publish that applies a windows report drops the bodies no page shows ([why](../../../notes/wolf-core/preview.md#the-in-place-entry-comes-from-the-windows-report)).
 
 ## Opening files from outside Wolf

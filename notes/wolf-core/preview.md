@@ -60,6 +60,10 @@ A body carries `units`, the unit table of the text it renders, from the same wal
 
 A body's `version` rises with every publish, for any source, and a front-end keys its reload on `(source bufnr, version)`, never the tick: a colour change renders again at the same `changedtick`. The body also records the highlight cache's epoch, read just before its render, so an invalidation that lands while the render runs leaves the source due.
 
+A body's `tick` is its text's own: `render_source_body` reads the `changedtick` and the lines in one `nvim_exec_lua` request, so the tick can run ahead of `Snapshot.markdown_ticks`. Measured on the pinned Neovim with `tools/nvim-probe.sh`, an edit to a buffer that is not current fires no `TextChanged` until the buffer is current again, so no `wolf_markdown_dirty` reports it, and a render that a colour change starts reads text newer than the report. A body labelled with the report's tick would label a unit table older than its text, and Neovim would drop it.
+
+A source is therefore due when the report is later than its body's tick, not when the two differ. A body ahead of a report that never comes would otherwise render again on every pass. A tick only rises and a restart resets the snapshot's bodies and ticks, so the rule leaves no stale body, and `:write` raises the tick before `BufWritePost` reads it, so a write leaves the report equal to the text's tick.
+
 A render runs on core's runtime, its RPCs bounded by `tokio::time::timeout` at the RPC timeout and its pure part under `spawn_blocking`, and never through `block_on_rpc`. So a slow render never marks the tab not responding, and nothing on a front-end's thread waits for it. It reads Neovim outside the input pump, so a render can miss input still queued; that input moves the tick, which makes the source due again.
 
 A failed or timed-out render publishes nothing, so the pane keeps the body it shows rather than blanking. The source stays due and is tried again, at most `PREVIEW_RENDER_ATTEMPTS` times for one restart generation, tick and epoch, so a source that always fails stops until one of them moves.
@@ -67,6 +71,16 @@ A failed or timed-out render publishes nothing, so the pane keeps the body it sh
 A pass holds an async mutex, so passes never overlap, and a publish writes nothing when the restart generation read at the pass's start has passed or no page shows the buffer, so a pass that straddles a restart or a closed page leaves no body behind. A publish also drops the bodies of buffers no page shows, and so does the publish of a `wolf_windows` report that changes the windows, so a body goes with its last page rather than at the next render.
 
 A pass requests again after its closing `rendered()`, because a request that arrives during a pass arms a fire that `rendered()` disarms, so an edit typed during a render would otherwise wait for the next edit. With nothing due the request returns at once. `attach_rpc` requests once too, so a source a notification made due before the Neovim handle existed still renders.
+
+## The unit table offer
+
+A pass ends by offering `init.lua` the unit table of each body of a buffer an edit-in-place window shows, through [`wolf_set_unit_table`](../../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units), once per buffer and only when the body's version is not the one last offered. A request starts a pass when an offer is due and no source is, so a pane flipped in place, a buffer switched into one and the rebind after a restart each get the current body's table with no render. A dropped table is not offered again, since the edit that moved the tick brings a new body.
+
+The renderer records, per buffer, the version it last offered and the version whose table the marks hold. A version is the record rather than a tick, because versions rise across restarts, so a record from a dead Neovim never matches a new body and needs no generation. The held version is read only by the debug log of a dropped table; it is the record the helper's answer exists to give.
+
+`Effects::perform` calls `PreviewRenderer::windows_reported` after it publishes each windows report, which forgets the offers of buffers no in-place window shows. `init.lua` clears a buffer's marks at exactly the window scan that report carried ([why](../runtime-nvim-decisions.md#unit-tables)), so a buffer that leaves and comes back is offered again even when two reports land between two passes, which a pass reading only the latest snapshot would miss.
+
+The offer lock is taken before a snapshot read and never while a snapshot guard is held, so a pass reads the windows and records its offers with no forget between them. What taking a table costs, one extmark per unit set in Neovim's main loop, is unmeasured.
 
 ## The in-place entry comes from the windows report
 

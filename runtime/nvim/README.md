@@ -70,6 +70,10 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 
 **Core gives `init.lua` the windows of the panes that edit in place through [`wolf_set_in_place`](../../specs/init-lua-contract.md#wolf_set_in_placewins), and `init.lua` keeps them as one list that each call replaces.** The list holds windows and never buffers, since two panes on one buffer can differ in mode ([why](../../notes/runtime-nvim-decisions.md#in-place-windows)).
 
+**A [unit table](../../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units) at another `changedtick` than the buffer's is dropped, never adjusted, and the buffer keeps the marks it has** ([why](../../notes/runtime-nvim-decisions.md#unit-tables)).
+
+**A buffer's unit marks go at the window scan that finds no in-place window showing it, never at a window event** ([why](../../notes/runtime-nvim-decisions.md#unit-tables)).
+
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 
 **Naming a buffer treats an existing swap for the candidate name as a collision, at every naming call site**, since naming creates the swap at once, on a path where nvim has not armed `SwapExists` ([mechanism](../../notes/runtime/nvim/init.lua.md#swapfile-stays-on), [why](../../notes/runtime-nvim-decisions.md#untitled-naming)).

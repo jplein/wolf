@@ -68,6 +68,12 @@ Nothing but a page, a preview's or an edit-in-place pane's, reads the Markdown c
 
 `init.lua` cannot see the pane model, which is core's, so core tells it which windows edit in place. A list replaced whole needs no per-window cleanup when a pane closes or flips, and a fresh Neovim starts with none. A split copies no window variable, measured on the pinned Neovim as `exists("w:foo")` reading `0` after `let w:foo = 1` and `:split`, so a window variable would have to be set anew on every split, where the list is what core already holds.
 
+## Unit tables
+
+A table names the lines of the text its tick names. Text past that tick has moved those lines, and the marks moved with each edit as it landed, so they describe the text better than the stale table can. Adjusting a table would mean replaying the edits since its tick onto it, work Neovim's extmarks have already done, and a replay that differed from them by one line would put a line in two units or in none. A dropped table costs only the wait for the next: a typed edit sends `wolf_markdown_dirty`, which makes core render the buffer again.
+
+Core learns which buffers are in place only from `wolf_windows`, and forgets what it offered a buffer at the report that no longer shows it in place, so that the buffer is offered its table again when it comes back. Marks cleared at any other point, as at `WinClosed`, would leave a buffer that core believes marked with none until its next render.
+
 ## Cursor emit
 
 Without `BufEnter` and `BufWinEnter`, a switch to a previewed buffer that keeps the window's cursor coordinates reports nothing, since it fires no `CursorMoved`. Without the `win_gettype()` guard, a `bufload()` of a previewed, unloaded source fires both inside Neovim's synthetic autocmd window and reports a fabricated line 1, where a background-loaded source must keep the `line == 0` unknown sentinel.

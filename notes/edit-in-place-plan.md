@@ -116,9 +116,11 @@ Wrapping each unit in an element would break child selectors in `markdown/base.c
 
 ### Tracking in Neovim
 
-Core pushes each unit table to `init.lua`, which stores it as extmarks. Neovim moves extmarks as text is inserted and deleted, so the boundaries stay right between renders. Pressing Enter inside a table grows the active range at once.
+Core offers `init.lua` the unit table of each body it publishes for a buffer an edit-in-place window shows, which holds it as one extmark per unit. What `init.lua` takes, how a mark runs, when the marks go and what the lookup `wolf_units_at` answers are in [`wolf_set_unit_table`](../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units). A table travels with the body's tick, which is its text's own `changedtick`, read with the lines it renders ([why](wolf-core/preview.md#the-pushed-body)).
 
-`init.lua` accepts a table only when its `changedtick` equals the buffer's. A table computed for older text would put marks on the wrong lines. During fast typing tables are dropped, and the extmarks carry on until one matches.
+Neovim moves the marks as text is inserted and deleted, so the boundaries stay right between renders. Measured through the lookup on the pinned Neovim, `o` on a unit's last line, `<CR>` inside a paragraph or a table, `dd` inside a unit and `u` after each leave the cursor's unit with its lines as the buffer stands, and its lines in the table unchanged. So `<CR>` inside a table grows that unit's mark at once, and the range the refit reads grows with it.
+
+During fast typing a table whose tick is not the buffer's is dropped, and the marks carry on until one matches ([why](runtime-nvim-decisions.md#unit-tables)). `crates/wolf-core/tests/edit_in_place_marks.rs` holds those measurements as tests.
 
 ### Retargeting
 
@@ -414,7 +416,7 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 The steps still to build change these:
 
 - `specs/architecture.md`: decision 2 and its cells drawn from code, for the cells the page paints; decision 5, for a grid sized in the page's cells and for a scroll inside an active range taller than the viewport, which moves the cursor within the range; and the preview output section, for the slot's height in the notified rows times the page's cell, the raw rows, the frame and its anchor, and a page that follows the cursor.
-- `specs/init-lua-contract.md`: the unit table push, the refit notification, the slice request, the match list and the `incsearch` setting.
+- `specs/init-lua-contract.md`: the refit notification, the slice request, the match list and the `incsearch` setting.
 - `specs/markdown-stylesheet.md`: the rows in the slot, a page that follows the cursor, and the highlight styles.
 - `specs/pane-model.md`: the raw source in the slot of an edit pane that edits in place.
 
