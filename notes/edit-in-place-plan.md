@@ -1,8 +1,8 @@
 # Edit in place plan
 
-Last verified at commit `e934140cc40f42c9e52beb713ea1b61fce6de6f0`.
+Last verified at commit `3eab87ca88c181f37fb046328c8a4ccc7f2c9cf7`.
 
-A plan for editing Markdown in place: the document is shown rendered, and the block under the cursor is shown as raw source in a Neovim character grid. It is a planning report. No source file changes with it, and each claim about the code was checked against the commit above.
+A plan for editing Markdown in place: the document is shown rendered, and the block under the cursor is shown as raw source, which the page draws from a Neovim character grid. It is a planning report. No source file changes with it, and each claim about the code was checked against the commit above.
 
 It records the decisions taken, the design that follows from them, the measurements behind them and what is still open. It names modules and not line numbers, and it names the specs to change but changes none.
 
@@ -14,48 +14,47 @@ The view is the rendered page the preview shows. When the cursor is in a block, 
 
 - **Unit**: the smallest piece of the document that turns raw as a whole. [Units](#units) defines it.
 - **Active range**: the units shown raw. It is the cursor's unit, or in Visual mode every unit from the selection's start to the cursor.
-- **Slot**: the vertical space the page reserves for the active range, in place of its rendered elements.
-- **Unit window**: the Neovim window that shows the active range.
+- **Slot**: the vertical space the page reserves for the active range, in place of its rendered elements, and in which it draws the range's raw rows.
+- **Unit window**: the pane's own Neovim window, whose view shows the active range.
 - **Slice**: the part of an active range taller than the viewport that the unit window shows.
 - **Anchor**: the row of the active range that a frame's first grid row shows.
-- **Retarget**: moving the unit window to a different active range.
+- **Retarget**: pinning the unit window to a different active range.
 - **Projection**: drawing a source range, such as a search match, on rendered text.
 
 ## Decisions
 
 Each is settled. The sections after this one hold the design and the reasons.
 
-1. The unit window is never taller than the viewport plus a few rows of overscan.
-2. The page owns the scroll position. Neovim's view follows it.
-3. Scrolling never changes the active range. Only a command or a click that moves the cursor does.
-4. A unit is a leaf block. A table is one unit, wherever it sits, and is never split into rows or cells.
-5. Core defines where units start and end. Neovim tracks them with extmarks between renders.
-6. Neovim owns the slot's height. The page owns its width.
-7. In Visual mode every selected unit is raw.
-8. Search matches outside the active range are projected onto the rendered text.
-9. `incsearch` is off, and Wolf shows the tentative match itself.
-10. Underneath, editing in place is a third kind of content pane. To the user it is an edit pane in a mode.
-11. One durable setting per machine, flipped by Toggle Edit in Place, decides the mode of an edit pane as it is made.
-12. A click on rendered text moves the cursor to the best guess at the source position under it.
-13. A click on a rendered link follows it, and Alt-click puts the cursor inside the link.
+1. The page draws the raw source. The active range's rows are DOM elements inside the slot, one per grid row, drawn by the page from what Neovim's grid holds. No native grid is drawn over or under the page of an edit pane that edits in place.
+2. The unit window is the pane's own Neovim window, left at the viewport's size. Its top line is pinned to the active range's first line, and the page draws the range's rows and no row below them. No float is opened, and the grid is never resized to the range.
+3. The page owns the scroll position. Neovim's view follows it.
+4. A retarget by keyboard scrolls nothing. Everything above the upper of the two ranges, the one left and the one entered, keeps its place on screen.
+5. Every scroll the page makes is to a whole number of CSS pixels.
+6. Scrolling never changes the active range. Only a command or a click that moves the cursor does.
+7. A unit is a leaf block. A table is one unit, wherever it sits, and is never split into rows or cells.
+8. Core defines where units start and end. Neovim tracks them with extmarks between renders.
+9. Neovim owns the slot's height. The page owns its width.
+10. In Visual mode every selected unit is raw.
+11. Search matches outside the active range are projected onto the rendered text.
+12. `incsearch` is off, and Wolf shows the tentative match itself.
+13. Underneath, editing in place is a third kind of content pane. To the user it is an edit pane in a mode.
+14. One durable setting per machine, flipped by Toggle Edit in Place, decides the mode of an edit pane as it is made.
+15. A click on rendered text moves the cursor to the best guess at the source position under it.
+16. A click on a rendered link follows it, and Alt-click puts the cursor inside the link.
 
 ## What exists
 
-- `runtime/nvim/init.lua` sends `wolf_markdown_cursor` with the source buffer, a 1-based line and a 0-based character column, from `CursorMoved`, `CursorMovedI`, `BufEnter` and `BufWinEnter`. Core folds it into `Snapshot::markdown_cursors`, and the preview scrolls to follow it.
+- `runtime/nvim/init.lua` sends `wolf_markdown_cursor` with the source buffer, a 1-based line, a 0-based character column and the window, from `CursorMoved`, `CursorMovedI`, `BufEnter` and `BufWinEnter`. Core folds it into `Snapshot::markdown_cursors`, and the preview scrolls to follow it.
 - `wolf_core::markdown` renders the page with pulldown-cmark, whose offset iterator reports each event's source byte range. It places `wl-{L}-{C}` marker spans, one per line and one per `MARKER_COLUMN_STRIDE` columns, described in the module's doc comment.
 - Core attaches to Neovim as an `ext_multigrid` UI, so each window has its own grid.
 - Neovim highlights Markdown with treesitter. That is a second Markdown parser, separate from pulldown-cmark, and the two can disagree at the edges of a block.
 - [Decision 5 of the architecture spec](../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized) gives scrolling to Neovim: gestures are forwarded as line steps and the grid is sized to the viewport.
 - `init.lua` sets `wrap`, `linebreak` and `smoothscroll`.
-- The preview swaps a new body into the live page and re-anchors its scroll in the same JavaScript task (`__wolfUpdate`).
+- Each front-end swaps a body core pushes into the live page rather than loading the page again, `__wolfUpdate` on macOS, and the macOS preview re-anchors its scroll in the swap's JavaScript task.
 
 ## The pane
 
-### What the user sees
-
-To the user there are edit panes and preview panes. An edit pane either edits in place or shows the plain character grid, and that is a mode of the pane.
-
-Underneath, an edit-in-place pane is a third kind of content pane, because it behaves so differently from the other kinds.
+To the user there are edit panes and preview panes. An edit pane either edits in place or shows the plain character grid, and that is a mode of the pane. Underneath, an edit-in-place pane is a third kind of content pane, because it behaves so differently from the other kinds.
 
 | Kind underneath | To the user    | Shows                                       |
 | --------------- | -------------- | ------------------------------------------- |
@@ -63,58 +62,7 @@ Underneath, an edit-in-place pane is a third kind of content pane, because it be
 | Edit in place   | an edit pane   | the rendered page with the active range raw |
 | Preview         | a preview pane | the rendered page                           |
 
-### The setting and its command
-
-One setting says whether an edit pane edits in place when it is made. It is durable state in `wolf.sqlite`, the database [the application state spec](../specs/application-state.md) describes, and not an entry in the configuration file. It starts off.
-
-Each machine's `wolf.sqlite` holds the setting, which the application and every session server on that machine share. A session's panes follow its server's machine, so a tab of another machine's session follows that machine's setting.
-
-Toggle Edit in Place is the only command for it. There is no Edit in Place command, and Edit, Preview and their other-pane flavors never change the setting.
-
-- With an edit pane active, the command flips that pane's mode and sets the setting to the pane's mode after the flip.
-- With no edit pane active, it flips the setting.
-
-| Setting before | Active edit pane before | Pane after | Setting after |
-| -------------- | ----------------------- | ---------- | ------------- |
-| off            | plain                   | in place   | on            |
-| on             | in place                | plain      | off           |
-| on             | plain                   | in place   | on            |
-| off            | in place                | plain      | off           |
-
-The command changes the active pane only. With several edit panes open, turning the setting on does not turn the others to editing in place.
-
-The command's menu item is checked when the active edit pane edits in place, or, with no edit pane active, when the setting is on. With no edit pane active the command changes nothing on screen, so a toast says what the setting became.
-
-### Where the setting applies
-
-[Edit in place](../specs/pane-model.md#edit-in-place) holds the rules. A pane made by splitting an edit pane, through the split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` or `:new`, takes the mode of the pane it was split from, whatever the setting, unless its window first shows a preview or a terminal, when it inherits nothing. Every other pane takes the setting at the moment it becomes an edit pane:
-
-- a new pane, such as the first pane of a new tab, or a pane that binds after a Neovim restart;
-- a preview pane that becomes an edit pane, by the Edit command or by any other route;
-- a terminal pane whose window comes to show a buffer that is no terminal.
-
-Edit in Another Pane runs from a preview pane. When it binds into another pane, that pane takes the setting if it is a preview pane, and keeps its mode if it is an edit pane. On its split, the new pane keeps the preview and the pane it ran from edits, taking the setting as a preview pane that becomes an edit pane, so the model need not tell that split from the others ([why](wolf-core/pane-model.md#an-edit-panes-mode-is-settled-from-the-reports)).
-
-The setting never changes a pane that is already an edit pane. Take the setting on, a plain edit pane on the left and a preview pane on the right. Edit in Another Pane from the preview opens the file in the left pane, which stays a plain edit pane.
-
-A mode, once taken, stays with the pane:
-
-- **A file that is not Markdown.** An edit pane that edits in place shows it as the plain grid and keeps its mode, so the next Markdown file opened there is edited in place. The setting is untouched.
-- **A restored tab.** Each edit pane comes back in the mode it was saved in, whatever the setting.
-
-### Opening a file
-
-- With an edit pane active, the file opens there and the pane keeps its mode.
-- With a preview pane active, the file is previewed there, as [the preview output section of the architecture spec](../specs/architecture.md#output-preview-core--front-end) describes. A file the pane cannot preview opens in it, which makes it an edit pane. A `wolf --wait` open is never previewed, and is placed as with neither active.
-- With neither active, as when a terminal pane or the drawer is active or the tab has no pane, [the file-open spec](../specs/cli-and-file-open.md)'s list chooses the pane. An existing edit pane keeps its mode. A new pane, or a preview pane turned into an edit pane, takes the setting.
-
-A file opened from the command line, as `wolf FILE`, follows the same rules as an open from a picker, an open dialog or a sidebar row. In the file-open spec, that replaces the preference for an editor pane over an active preview.
-
-### What this touches
-
-- **Pane mode.** A pane's mode is derived and never stored: it is in preview mode when its window appears in `Snapshot.previews`, and in edit mode otherwise. An edit pane's in-place mode outlives the file it shows, so the pane model has to hold it.
-- **Saved state.** A saved pane's `kind` is one of `edit`, `preview` or `terminal`, and the in-place mode is the `edit` pane's `in_place` flag rather than a fourth kind. The setting is a row of the database's `settings` table.
-- **A pane already showing the file.** The file-open spec focuses an editor pane that already shows the file and does not count a preview of it. An edit pane counts in either mode.
+[Edit in place](../specs/pane-model.md#edit-in-place) holds the rules of the mode: which mode a pane takes and when, the setting that decides it, and the Toggle Edit in Place command. [Choosing the pane](../specs/cli-and-file-open.md#52-choosing-the-pane) places an opened file by the active pane's kind, and [the application state spec](../specs/application-state.md#pane) saves an edit pane's mode.
 
 ## Units
 
@@ -164,9 +112,7 @@ Points the function has to get right:
 
 The page always holds every unit rendered. Making a unit active hides its rendered form and sizes the slot. Core renders nothing for it, because moving the cursor does not change the text.
 
-The page needs to find a unit's rendered nodes from its line range. Wrapping each unit in an element would break child selectors in `markdown/base.css`. So `render_body` tags each unit as [Unit tags](../specs/markdown-stylesheet.md#unit-tags) specifies, from the walk that computes the unit table: `data-wolf-unit="F-L"` on a leaf's own element, a pair of zero-size `.wolf-src` spans around a tight list item's own text, and a pair of comments around a raw-markup block.
-
-A tight list item has no element of its own to hide, so hiding it means hiding the run of sibling nodes between its spans. Each body core publishes carries the unit table of the text it renders, so the page's tags and the table always match.
+Wrapping each unit in an element would break child selectors in `markdown/base.css`, so `render_body` tags each unit as [Unit tags](../specs/markdown-stylesheet.md#unit-tags) specifies, from the walk that computes the unit table. Each body core publishes carries the unit table of the text it renders, so the page's tags and the table always match.
 
 ### Tracking in Neovim
 
@@ -176,38 +122,53 @@ Core pushes each unit table to `init.lua`, which stores it as extmarks. Neovim m
 
 ### Retargeting
 
-`init.lua` looks up the cursor's unit on `CursorMoved` and `CursorMovedI` and moves the unit window before Neovim draws. The lookup is local and synchronous.
+`init.lua` looks up the cursor's unit on `CursorMoved` and `CursorMovedI` and pins the unit window to it before Neovim draws. The lookup is local and synchronous.
 
-With leaf units, retargeting is the hot path. Holding `j` down a list changes the active range on every key repeat: one item renders, the next turns raw, and the page shifts by the difference in height.
+With leaf units, retargeting is the hot path. Holding `j` down a list changes the active range on every key repeat: one item renders, the next turns raw, and what lies below the item left moves by the difference between its rendered height and its slot's.
 
 What the user sees when the structure changes:
 
-- Typing a blank line inside a paragraph leaves both halves raw until the next table lands. The window then shrinks to the half with the cursor.
-- Joining two paragraphs grows the window over both when the table lands.
-- Typing an opening code fence makes everything below it one unit until the fence closes. The viewport cap absorbs that.
+- Typing a blank line inside a paragraph leaves both halves raw until the next table lands. The range then shrinks to the half with the cursor.
+- Joining two paragraphs grows the range over both when the table lands.
+- Typing an opening code fence makes everything below it one unit until the fence closes. The slice absorbs that.
 - Starting a new list item renders the item above once the table lands.
 
 ## The unit window
 
-### Why it is capped at the viewport
+### Why it is no taller than the viewport
 
-A window as tall as its unit would make scrolling a matter of moving a drawn grid, with no round trip to Neovim. [The measurements](#a-tall-window-against-a-capped-one) rule it out: Neovim's treesitter highlighter does work for the rows a window shows, and the cost of an edit grows faster than the window's height.
+A window as tall as its unit would make scrolling a matter of moving drawn rows, with no round trip to Neovim. [The measurements](#a-tall-window-against-a-capped-one) rule it out: Neovim's treesitter highlighter does work for the rows a window shows, and the cost of an edit grows faster than the window's height.
 
-The cap is the viewport's height in rows plus a few rows of overscan. A unit that fits is shown whole, which is the usual case.
+So the unit window keeps the viewport's size, as [Which window](#which-window) chooses, and a unit that fits is shown whole, which is the usual case.
+
+### Which window
+
+The unit window is the pane's own window at the viewport's size, with its top line pinned to the active range's first line. [Three candidate windows](#three-candidate-windows) measures it against a focused float sized to the range and against the pane's own window with its grid resized to the range.
+
+- The pinned window and the float each send the notification, the new geometry and the changed rows in one flush. A resized grid cannot ride the flush, since only the client can send `nvim_ui_try_resize_grid` and Neovim has sent the flush by the time it acts on the request, so each refit and retarget sends a wrong flush first.
+- Commands typed in a float act on the float, and `:split` on another pane, as [the measurement](#commands-typed-in-a-focused-float) shows. The pane model takes the active pane from Neovim's current window, and a float is a window no pane holds. In the pane's own window every command acts on the pane's window.
+- The pinned window costs Neovim about what the float costs. It sends the rows below the range, which nobody paints, and what core spends folding them is unmeasured.
+
+A window's `winheight()` follows its grid and `nvim_win_get_height` its layout. Pinned at the viewport's size, `winheight()`, `line('w$')` and the bottom line of `win_viewport` describe the viewport, so anything that needs the range's extent reads the extmarks and `nvim_win_text_height`.
+
+The pin needs these, which the measurement found:
+
+- `scrolloff` is 0 in the unit window, since a nonzero one leaves the top line above the range's first line after a jump.
+- `WinScrolled` is among the refit's events, since `<C-e>` scrolls the view and fires no `CursorMoved`.
+- A frame's anchor comes from the refit's notification, which carries the top line and `skipcol`, since `win_viewport` carries no `skipcol`.
 
 ### Height and width
 
-Width flows from the page to Neovim. Wolf sets the window's width in columns from the page's content column.
+The cell is the page's: the width of one character of the face the rows are set in, and one unit of the page's [baseline grid](../specs/markdown-stylesheet.md#baseline-grid) high. Wolf sizes the pane's grid in those cells, columns from the content column and rows from the viewport plus overscan, so width flows from the page to Neovim.
 
-Height flows from Neovim to the page. Neovim wraps the text and is the only side that knows how many rows the active range takes. `init.lua` refits the window on `TextChanged`, `TextChangedI`, `CursorMoved` and `CursorMovedI`:
+Height flows from Neovim to the page. Neovim wraps the text and is the only side that knows how many rows the active range takes. `init.lua` refits on `TextChanged`, `TextChangedI`, `CursorMoved`, `CursorMovedI` and `WinScrolled`:
 
 1. it reads the active range from its extmarks;
 2. it asks `nvim_win_text_height` for the range's rows;
-3. it sets the window's height, up to the cap;
-4. it pins the top line to the range's first line, or to the slice's;
-5. it notifies core with the range and the row count.
+3. it pins the top line to the range's first line, or to the slice's;
+4. it notifies core with the range, the row count, the top line and `skipcol`.
 
-The page sets the slot to the row count times the cell height when it presents that frame. [The refit measurement](#refitting-in-the-same-flush) shows that the new height, the resize and the redrawn rows arrive in one flush.
+The window keeps its height, so the page learns the range's rows from the notification alone. It sets the slot to the row count times the cell height when it presents that frame, and [the window measurement](#three-candidate-windows) shows that the notification, the new top line and the changed rows arrive in one flush.
 
 Until the unit window exists, each front-end sizes the slot as the unit's count of source lines times the height of one editor cell, as [Output: preview](../specs/architecture.md#output-preview-core--front-end) says, and the slot stays empty.
 
@@ -215,35 +176,61 @@ Until the unit window exists, each front-end sizes the slot as the unit's count 
 
 ### Page rules
 
-[Page rules](../specs/markdown-stylesheet.md#page-rules) holds them, and core's page logic applies them:
+[Page rules](../specs/markdown-stylesheet.md#page-rules) holds the rules of decisions 4 and 5 as built, with the reason for whole pixels, and core's page logic applies them. The user chose a retarget that scrolls nothing over one that keeps the entered range's top edge still, which moves everything above that edge on each `j`.
 
-- A change of the active range holds the scroll position, so everything above the change keeps its place on screen, and on an edit the slot grows or shrinks downward.
-- A retarget scrolls only when the new slot is not wholly in view, and then by the least that shows it.
-- A front-end that swaps a new body into the page applies the range again in the swap's own JavaScript task.
+## Presentation
+
+The page draws the active range's rows itself, as decisions 1 and 2 say, and no native grid is drawn over or under it. A prototype tried four ways of drawing a stand-in grid over the same page, in `WKWebView` on macOS and in WebKitGTK on Linux:
+
+- a native grid laid over the page and moved from the page's scroll events;
+- the same native grid with the host driving the page's scroll;
+- a canvas in the page;
+- DOM rows in the page.
+
+On Linux, a frame was captured straight after each of 60 key presses that retarget:
+
+| Way of drawing                       | Frames that showed the slot just left with nothing drawn in it |
+| ------------------------------------ | -------------------------------------------------------------- |
+| Native grid, following scroll events | 12 of 60                                                       |
+| Native grid, host drives the scroll  | 9 of 60                                                        |
+| Canvas in the page                   | 0 of 60                                                        |
+| DOM rows in the page                 | 0 of 60                                                        |
+
+A native grid is drawn by one compositor and the page by another, so the grid reaches the new unit a frame before the page stops showing the old slot. The two in-page ways change in the page's own frame.
+
+The user judged both in-page ways by hand on both hosts, holding `j` and `k` through blocks and typing, and both felt good. The canvas showed a thin line of the slot's background at the top or bottom of the edit area on macOS, and the DOM rows showed none on either host. The cause of that line was not measured. The likely one is that a canvas is not snapped to device pixels as a box is, so it sits a fraction of a pixel off a slot whose top is fractional.
+
+The same prototype found the fractional-scroll drift behind decision 5, which [Page rules](../specs/markdown-stylesheet.md#page-rules) states.
+
+What the choice costs:
+
+- The page is a second renderer of grid cells. Each run of cells has to be pinned to its column, because the page's character advance is its own: the prototype's page measured about 7.8 px a character against the Linux host's 8.0 px cell.
+- What the native painters do beyond text needs a counterpart in the page: the cursor's shapes, the hollow cursor of an unfocused pane, font fallback and the [cells drawn from code](../specs/architecture.md#cells-drawn-from-code).
+- An active range that fills the viewport redraws a screenful of rows per frame while it scrolls. That is unmeasured, and belongs with the scrolling step of [Order](#order).
 
 ## Scrolling
 
 ### The model
 
-The page reserves a slot as tall as the active range's raw source. The unit window covers the part of the slot that intersects the viewport. It is a slice of a virtual grid as tall as the slot.
+The page reserves a slot as tall as the active range's raw source, and draws in it the rows the unit window shows. Those are the whole range when it fits in the viewport, and otherwise the slice that intersects the viewport, of a virtual grid as tall as the slot.
 
-When the active range fits in the viewport, the window is the whole range. Scrolling moves the drawn grid with the page and clips it at the viewport's edge, and Neovim takes no part.
-
-This inverts [decision 5 of the architecture spec](../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized) for this kind of pane. Wheel and trackpad input goes to the page, and is not forwarded to Neovim as line steps.
+When the active range fits, its rows are elements of the page and scroll with it, and Neovim takes no part. Wheel and trackpad input scrolls the page and never reaches Neovim, the exception [decision 5 of the architecture spec](../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized) makes for this pane.
 
 ### An active range taller than the viewport
 
 1. The gesture scrolls the page at once.
 2. Wolf computes which rows of the range the viewport covers and asks Neovim for that slice, through a Lua function that sets `topline` and `skipcol`.
-3. Each frame carries its anchor. Wolf draws the grid at that anchor in the slot, and never where it expects the slice to be.
+3. Each frame carries its anchor, from the refit's notification. The page draws the frame's rows at that anchor in the slot, and never where it expects the slice to be.
 
-The third step keeps the display consistent. A late frame shows as blank rows at an edge once the overscan runs out, and text is never drawn at the wrong offset.
+The third step keeps the display consistent. A late frame shows as blank rows at an edge once the overscan runs out, and text is never drawn at the wrong offset. Neovim also moves the view itself, as when it drops `skipcol` to 0 with the cursor on the first cell of a view that starts inside a wrapped line, and the frame's anchor places the rows where the view lands.
 
-The grid sits at a pixel position in the page and only its content is quantised to rows, so the page scrolls smoothly.
+The page never paints the outermost row of overscan at either end of the slice. Neovim marks a view that starts inside a wrapped line with `<<<` in the first cells of its first row, and a last line that does not fit with `@@@`, and that row covers both.
+
+The rows sit at a pixel position in the page and only their content is quantised to grid rows, so the page scrolls smoothly.
 
 ### When Neovim scrolls
 
-Pressing `j` on the slice's last row makes Neovim scroll the unit window. The frame carries the new anchor, so the grid is drawn in the right place. The page then scrolls to bring the cursor into view, which yields a slice request matching what Neovim shows.
+Pressing `j` on the slice's last row makes Neovim scroll the unit window. The frame carries the new anchor, so the page draws the rows in the right place. The page then scrolls to bring the cursor into view, which yields a slice request matching what Neovim shows.
 
 This does not loop. The slice request depends only on the page's scroll position, and the page follows the cursor only when the cursor is outside the viewport.
 
@@ -251,13 +238,13 @@ This does not loop. The slice request depends only on the page's scroll position
 
 Scrolling by gesture or scrollbar never changes the active range. The alternative, the cursor following the viewport into the next unit, would flip units between raw and rendered during a scroll. Their heights differ, so the page would jump under the gesture.
 
-Inside an active range taller than the viewport, scrolling does move the cursor within the range. Vim keeps the cursor inside its window and the window is the slice, so the cursor rides the slice's edge until it reaches the range's first or last line.
+Inside an active range taller than the viewport, scrolling does move the cursor within the range. Vim keeps the cursor inside its window and the window shows the slice, so the cursor rides the slice's edge until it reaches the range's first or last line.
 
-When the active range is scrolled out of view, the unit window stays alive and nothing of it is drawn. The slot keeps its height, so the page does not shift. A key that edits or moves the cursor scrolls the page back to it first.
+When the active range is scrolled out of view, the slot keeps its height, so the page does not shift. A key that edits or moves the cursor scrolls the page back to it first.
 
 ### Vim's scroll commands
 
-These commands are defined against Neovim's window, which is the unit and not the user's viewport. In a three-row unit `Ctrl-F` would move three lines. Wolf remaps them against the page's viewport, at every unit size.
+These commands are defined against Neovim's window, whose top line is pinned to the active range and not to the user's viewport, so `H` goes to the first line of a range that fits, wherever the viewport is. Wolf remaps them against the page's viewport, at every unit size.
 
 | Commands                               | Meaning here                                            | Can change the active range |
 | -------------------------------------- | ------------------------------------------------------- | --------------------------- |
@@ -265,17 +252,17 @@ These commands are defined against Neovim's window, which is the unit and not th
 | `Ctrl-D`, `Ctrl-U`, `Ctrl-F`, `Ctrl-B` | move the cursor by a viewport-sized step                | yes                         |
 | `H`, `M`, `L`                          | move the cursor to the viewport's top, middle or bottom | yes                         |
 
-`scrolloff` is zero in the unit window, and the page's cursor following supplies the margin.
+With `scrolloff` at 0 in the unit window, the page's cursor following supplies the margin.
 
 ## Clicks
 
-A click inside the unit window goes to Neovim, as a click in any grid does.
+A click on the active range's rows goes to Neovim as a click on the grid cell under it.
 
 A click on rendered text moves the cursor there, which makes the unit under it the active range. The page resolves the click to a position in its elements, and Wolf maps that to a position in the source. The mapping is a best guess: rendered text leaves out the markup around it, so a click beside a bold word can land on either side of its `**`.
 
 [The projection](#search-highlight) maps source ranges to rendered text, and a click needs the same mapping read the other way.
 
-A click on a rendered link follows the link as it does in a preview pane, but for a link to a local file, which is never previewed: it takes the fate [Preview trust §4](../specs/preview-trust.md#4-following-a-clicked-link) gives a file core declines to preview, which opens it in the pane, still an edit pane, on macOS, and refuses it on GNOME. Alt-click, which is Option-click on macOS, puts the cursor inside the link instead.
+A click on a rendered link follows the link as it does in a preview pane, but for a link to a local file, which is never previewed: it takes the fate [Preview trust §4](../specs/preview-trust.md#4-following-a-clicked-link) gives a file core declines to preview. Alt-click, which is Option-click on macOS, puts the cursor inside the link instead.
 
 ## Visual mode
 
@@ -283,11 +270,11 @@ The active range runs from the selection's start to the cursor, and every unit i
 
 Projection was considered and rejected for selections. A selection is acted on exactly, and on rendered text the user cannot see whether the `**` around a word is inside it. A blockwise selection is defined by columns, which rendered proportional text does not have.
 
-The cost is that `ggVG` turns the whole document raw while the selection lasts. The viewport cap and the slice handle that.
+The cost is that `ggVG` turns the whole document raw while the selection lasts. The slice handles that, as it does any range taller than the viewport.
 
 ## Search highlight
 
-Neovim draws matches inside the active range. Outside it the text is rendered, so Wolf projects the matches.
+Inside the active range the matches are Neovim's own highlights in the grid, which the page draws with the rows. Outside it the text is rendered, so Wolf projects the matches.
 
 1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` sends the list when the search pattern or the text changes.
 2. **Core maps source ranges to rendered text.** pulldown-cmark reports each text run's source range, and `wolf_core::markdown` already relies on those bytes being identical to the rendered text. Core turns a match into a unit and character offsets in that unit's rendered text. The `wl-` markers are too coarse for this.
@@ -317,7 +304,7 @@ With the UI attached at 80 by 24 and a 3,000-line buffer of plain text:
 
 - `nvim_ui_try_resize_grid` accepted 500, 2,000 and 20,000 rows, and Neovim drew into every row.
 - `nvim_open_win` with `height = 500` returned a window 500 rows tall.
-- After `nvim_ui_try_resize_grid`, `winheight()` still reported the layout's 22 rows, while a float created at 500 rows reported 500.
+- After `nvim_ui_try_resize_grid`, `winheight()` follows the grid and `nvim_win_get_height` the layout, as [the window measurement](#three-candidate-windows) found. A float created at 500 rows reported 500.
 - One `j` in a 500-row grid redrew 3 rows, 5 with `cursorline`, and 503 with `relativenumber`.
 
 ### A tall window against a capped one
@@ -342,9 +329,9 @@ Going from 500 to 2,000 rows multiplied the cost by about 13 for code and lists.
 
 A separate finding applies to Wolf as it stands: in a 50-row window, an edit inside a 2,000-row block cost between 90 and 220 ms of parsing.
 
-### Refitting in the same flush
+### Refitting a float in the same flush
 
-A float 60 columns wide was sized to a three-line unit with `wrap` and `linebreak` on. The unit was tracked by an extmark whose end has right gravity, and the refit ran from the autocmds named in [Height and width](#height-and-width).
+A float 60 columns wide was sized to a three-line unit with `wrap` and `linebreak` on. The unit was tracked by an extmark whose end has right gravity, and the refit ran from `CursorMoved`, `CursorMovedI`, `TextChanged` and `TextChangedI`.
 
 | Action                            | What arrived, in order                                         |
 | --------------------------------- | -------------------------------------------------------------- |
@@ -356,6 +343,34 @@ A float 60 columns wide was sized to a three-line unit with `wrap` and `linebrea
 In every case the `win_viewport` top line stayed on the unit's first line. Neovim sent no frame with the old height or a scrolled view.
 
 `nvim_win_text_height` over wrapped lines took 4.6 ms for 2,000 lines and 40 ms for 20,000.
+
+### Three candidate windows
+
+The window was 60 columns wide, the viewport 40 rows and the document 326 lines of Markdown, and the client cut the redraw events into frames at each `flush`. Units were tracked by one extmark each, whose end has right gravity, and the refit ran from `CursorMoved`, `CursorMovedI`, `TextChanged` and `TextChangedI`.
+
+The candidates were A, a focused float sized to the range; B, the pane's own window with its grid resized to the range's rows by the client through `nvim_ui_try_resize_grid`; and C, the pane's own window at 40 rows with its top line pinned.
+
+|                                       | A                                          | B                                | C                        |
+| ------------------------------------- | ------------------------------------------ | -------------------------------- | ------------------------ |
+| Refit in one flush                    | yes                                        | no, two flushes, the first wrong | yes                      |
+| Retarget in one flush                 | yes                                        | no, two flushes, the first wrong | yes                      |
+| Wrong flushes over both               | 0                                          | 22                               | 0                        |
+| `:q`, `:edit`, `:split`, `:bnext` act | on the float, and `:split` on another pane | on the pane's window             | on the pane's window     |
+| Rows sent that nobody paints          | the pane's grid, when it shows the buffer  | none                             | the rows below the range |
+| `winheight()` and `line('w$')` report | the range                                  | the range                        | the viewport's 40 rows   |
+
+A flush counts as wrong when a front-end painting it would show the wrong thing: a grid whose height differs from the notified row count, or a top line that is not the range's first line.
+
+- In A and C the notification, the new geometry and the changed rows arrive in one flush. In B the resize cannot ride the flush: `nvim_ui_try_resize_grid` is absent from `vim.api`, so only the client can send it, and Neovim has sent the flush by the time it acts on the request.
+- C costs Neovim about what the float costs: 4.3 ms against 3.4 ms for a typed character in a 7-row range, and the same within the spread for `o`, `dd`, `j` and `k`, with synchronous parsing forced. It sends 31 to 35 rows below the range on each retarget or change of line count, which nobody paints. What core spends folding them is unmeasured.
+- With the range taller than the window the three candidates gave identical rows. Neovim keeps the cursor in the window, so the view moves with the cursor, and the notification carries the top line and `skipcol`. `win_viewport` carries no `skipcol`, so a frame's anchor needs the notification.
+- `scrolloff=3` leaves the top line 3 above a range's first line after a jump.
+- `<C-e>` on a unit's second line scrolls the view and fires no `CursorMoved`. With `WinScrolled` among the refit's events the pin is back inside the same flush.
+- When a view starts inside a wrapped line, the first 3 cells of its first row are `<<<`, and a last line that does not fit ends in `@@@`. A row of overscan at each end that is never painted covers both.
+- With the cursor on the first cell of a view that starts inside a wrapped line, Neovim drops `skipcol` to 0 and the view jumps to the line's start.
+- With a window's grid resized to 500 rows, `winheight()` reported 500 and `nvim_win_get_height` the layout's 40.
+
+Not measured: Wolf's own runtime with its vendored queries and `ext_messages`, Visual mode across several units, folds, a second pane on the same buffer, and any front-end.
 
 ### Search matches
 
@@ -382,32 +397,12 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 
 ## Open questions
 
-### Presentation
-
-This is the main risk, and it applies at every unit size. The page scrolls inside the web view's own process. A natively drawn grid positioned from JavaScript scroll events trails the page by at least a frame, which would show as wobble at the slot's edges during momentum scrolling.
-
-The same question covers a retarget and a slot resize, where the page's layout and the grid have to change in one displayed frame. Retargeting at key-repeat rate makes it visible.
-
-There are two candidates, and choosing needs a prototype on both WebKit hosts:
-
-- **Wolf drives the scroll.** It captures gestures natively and sets the grid's position and the page's scroll from one source.
-- **The grid is a canvas in the page.** It is in step with the page by construction, at the cost of a second grid renderer in JavaScript.
-
-Neither was tested. The measurements above ran without a GUI.
-
-### Which window
-
-The unit window can be a float, the pane's own window with its grid resized, or the pane's own window left at the viewport's size. Choosing needs each one driven through an attached UI.
-
-- **A float.** It reports its own height through `winheight()`. Commands typed in it act on the float and not on the pane, as [the measurement](#commands-typed-in-a-focused-float) shows, so `:q`, `:edit` and `:split` each need handling. The pane model takes the active pane from Neovim's current window, and a float is a window no pane holds.
-- **The pane's own window, with its grid resized.** Every command acts on the pane's window. `winheight()` reports the layout's rows and not the grid's.
-- **The pane's own window, at the viewport's size.** Its top line is pinned to the active range's first line, and the front-end paints only the range's rows. Nothing is resized, every command acts on the pane's window, and the viewport cap holds by construction. Neovim also draws and highlights the rows below the range, which nobody sees.
-
 ### Smaller questions
 
 - **Dragging.** Whether a drag across rendered text starts a Visual selection.
+- **A retarget by click.** Whether a retarget made by a click keeps the clicked unit's top edge still, since the pointer is on it, where a retarget by keyboard scrolls nothing.
 - **The cursor off screen.** Whether the page shows that the cursor is out of view, and in which direction.
-- **Raw list items.** Whether the grid is shifted so a raw item's text lines up with its rendered siblings.
+- **Raw list items.** Whether the page shifts a raw item's rows so its text lines up with its rendered siblings.
 - **Wrapping in tables.** Whether the unit window sets `nowrap` for a table, and scrolls sideways.
 - **Cursor in a tall range.** Keeping the cursor still while a tall active range scrolls needs a hidden window for the cursor and another for the slice. It is left out unless the moving cursor proves unwelcome.
 - **Autocmd coverage.** `CursorMoved` does not fire for every cursor move. A frame whose anchor lies outside the active range should not be presented, as a guard.
@@ -416,23 +411,23 @@ The unit window can be a float, the pane's own window with its grid resized, or 
 
 ## Specs and docs to change
 
-- `specs/architecture.md`: decision 5, and the preview output section for the third pane mode, the unit table, the slot and the anchor.
+The steps still to build change these:
+
+- `specs/architecture.md`: decision 2 and its cells drawn from code, for the cells the page paints; decision 5, for a grid sized in the page's cells; and the preview output section, for the raw rows, the frame and its anchor, and a page that follows the cursor.
 - `specs/init-lua-contract.md`: the unit table push, the refit notification, the slice request, the match list and the `incsearch` setting.
-- `specs/markdown-stylesheet.md`: the unit markers, the slot and the highlight styles.
-- `specs/pane-model.md`: the third kind of pane, its stored mode, and where an opened file is placed.
-- `specs/application-state.md`: the saved pane's mode and the setting.
-- `specs/cli-and-file-open.md`: the placement of `wolf FILE` by the active pane's kind, and the mode a pane takes.
-- `specs/command-lifecycle.md`: the Toggle Edit in Place command.
+- `specs/markdown-stylesheet.md`: the rows in the slot, a page that follows the cursor, and the highlight styles.
+- `specs/pane-model.md`: the raw source in the slot of an edit pane that edits in place.
 
 ## Order
 
-Steps 2 to 4 are built. They depend on neither the presentation nor the choice of window. Step 5 waits for both choices.
+Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](#three-candidate-windows), and steps 2 to 4 in the tree. The steps after them wait on nothing but their order.
 
-1. Prototype presentation on both hosts, since it can change the shape of everything drawn, and measure the candidates for [the unit window's window](#which-window).
+1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.
 3. The pane kind, the setting and the Toggle Edit in Place command, showing the rendered page with no unit raw.
 4. Unit markers in the page and activation by line range, with each front-end activating the cursor's unit behind a slot of its lines in editor cells.
-5. The unit window: extmark tracking, retargeting and the refit.
+5. The unit window: extmark tracking, retargeting, the refit, and the range's rows drawn in the page.
 6. Page-owned scrolling, the slice and the remapped scroll commands.
 7. Visual mode's active range.
 8. Projection, then search highlight and the tentative match.
+9. Clicks, since a click on rendered text reads the projection's mapping the other way.
