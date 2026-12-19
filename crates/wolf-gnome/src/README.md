@@ -8,7 +8,7 @@ The rationale for the decisions below is in [the decisions of wolf-gnome's `src/
 
 - [`overlays/`](overlays/README.md): the pickers and the palette, the list they are built on and the look they share.
 - [`pane_view/`](pane_view/README.md): the child modules of `pane_view.rs`.
-- [`preview/`](preview/README.md): the Markdown preview's widget-free rulebooks.
+- [`preview/`](preview/README.md): the widget-free rulebooks of a rendered Markdown page, a preview's or an edit-in-place pane's.
 - [`sidebar/`](sidebar/README.md): the sidebar, its file tree and its search panel.
 - [`terminal/`](terminal/README.md): the submodules of `terminal.rs`, a terminal pane's seams and its painter.
 

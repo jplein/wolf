@@ -75,7 +75,7 @@ Dropping a `SearchSession` kills its `rg` child, which is the whole of what make
 
 A render wake queues a pane's draw only when the pane's paint sample differs from the one its last draw recorded ([`pane_view/paint.rs`](../crates/wolf-gnome/src/pane_view/paint.rs), by the pure [`pane_damage.rs`](../crates/wolf-gnome/src/pane_damage.rs)). The command-line strip, the toast and the popup are queued on every full pass. A rebuilt pane area, a zoom and a change of the tab's focus queue every pane, because no wake samples them.
 
-The sample is everything the draw reads: the default colours, the strip's text and weight, the column cap, and below the strip a preview flag, a terminal frame's version and focus, or a grid frame's id and stamp, its viewport and the cursor. A facet the draw reads and the sample lacks leaves the pane stale until something else redraws it, so a new input to the draw belongs in the sample, as [`pane_view/`'s README](../crates/wolf-gnome/src/pane_view/README.md) requires.
+The sample is everything the draw reads: the default colours, the strip's text and weight, the column cap, and below the strip a page flag, a terminal frame's version and focus, or a grid frame's id and stamp, its viewport and the cursor. A facet the draw reads and the sample lacks leaves the pane stale until something else redraws it, so a new input to the draw belongs in the sample, as [`pane_view/`'s README](../crates/wolf-gnome/src/pane_view/README.md) requires.
 
 - A cursor move stamps no grid, so the cursor is in the sample of a pane showing the cursor's grid alone, and a move between panes redraws those two.
 - The draw records the sample, not the wake, since a frame can paint a flush newer than the wake that queued it, which would then redraw once more.
@@ -98,7 +98,7 @@ A tab dropped on another window's bar, or outside every bar into a new window, t
 
 ## Window structure
 
-The widget tree, the pane area while a tab is zoomed, the overlay stacking order, how a press on a preview's page reaches its pane, and the focus regime that keeps GTK keyboard focus off every pane area, since a destroyed focus widget kills key dispatch. [Window structure](wolf-gnome/window-structure.md) records each, with why the pane chrome is painted rather than built from widgets.
+The widget tree, the pane area while a tab is zoomed, the overlay stacking order, how a press on a page reaches its pane, and the focus regime that keeps GTK keyboard focus off every pane area, since a destroyed focus widget kills key dispatch. [Window structure](wolf-gnome/window-structure.md) records each, with why the pane chrome is painted rather than built from widgets.
 
 ## Terminal panes
 

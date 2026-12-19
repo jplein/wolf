@@ -270,7 +270,7 @@ A click on rendered text moves the cursor there, which makes the unit under it t
 
 [The projection](#search-highlight) maps source ranges to rendered text, and a click needs the same mapping read the other way.
 
-A click on a rendered link follows the link as it does in a preview pane, but for a link to a local file, which opens in the pane, still an edit pane, rather than being previewed ([Preview trust §4](../specs/preview-trust.md#4-following-a-clicked-link)). Alt-click, which is Option-click on macOS, puts the cursor inside the link instead.
+A click on a rendered link follows the link as it does in a preview pane, but for a link to a local file, which is never previewed: it takes the fate [Preview trust §4](../specs/preview-trust.md#4-following-a-clicked-link) gives a file core declines to preview, which opens it in the pane, still an edit pane, on macOS, and refuses it on GNOME. Alt-click, which is Option-click on macOS, puts the cursor inside the link instead.
 
 ## Visual mode
 

@@ -1,6 +1,6 @@
 # wolf-gnome
 
-The GTK 4 and libadwaita front-end: a runnable multi-window Linux application that consumes [`wolf-core`](../wolf-core/README.md) as an ordinary Rust crate dependency and paints the Neovim grid with Cairo and Pango. Each tab carries a captive Neovim of its own. A Markdown preview pane is the one surface it does not paint — those pixels come from a `webkit6::WebView`, which is why the devShell supplies WebKitGTK.
+The GTK 4 and libadwaita front-end: a runnable multi-window Linux application that consumes [`wolf-core`](../wolf-core/README.md) as an ordinary Rust crate dependency and paints the Neovim grid with Cairo and Pango. Each tab carries a captive Neovim of its own. A rendered Markdown page, a preview pane's or that of an edit pane that edits in place, is the one surface it does not paint — those pixels come from a `webkit6::WebView`, which is why the devShell supplies WebKitGTK.
 
 The rationale for this directory's decisions is in [wolf-gnome's decisions](../../notes/crates-wolf-gnome-decisions.md). What this front-end does not do, and why each gap stays, is in [Present limitations](../../notes/wolf-gnome/present-limitations.md).
 
@@ -20,7 +20,7 @@ The rationale for this directory's decisions is in [wolf-gnome's decisions](../.
 | [`src/`](src/README.md)                                   | The application and its pure seams.                                                   |
 | [`src/overlays/`](src/overlays/README.md)                 | The file picker, command palette, buffer picker, terminal pickers and session picker. |
 | [`src/pane_view/`](src/pane_view/README.md)               | The pane view's child modules.                                                        |
-| [`src/preview/`](src/preview/README.md)                   | The Markdown preview's widget-free rulebooks.                                         |
+| [`src/preview/`](src/preview/README.md)                   | The widget-free rulebooks of a rendered Markdown page.                                |
 | [`src/sidebar/`](src/sidebar/README.md)                   | The sidebar, its file tree and its search panel.                                      |
 | [`src/terminal/`](src/terminal/README.md)                 | The terminal pane's seams and its painter.                                            |
 | [`tests/`](tests/README.md)                               | Integration tests.                                                                    |
