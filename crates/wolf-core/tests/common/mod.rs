@@ -1044,6 +1044,18 @@ pub fn window_file<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<String> {
         .map(|name| name.to_string_lossy().into_owned())
 }
 
+/// Edits `name` in Neovim's current window, which must be `win`, and polls until `win` shows a
+/// file of that name.
+pub fn edit_in<C: CoreApi + ?Sized>(core: &C, waiter: &FlushWaiter, win: i64, name: &str) {
+    ex_command(core, &format!("e {name}"));
+    poll_until(
+        waiter,
+        &format!("premise: window {win} to show {name}"),
+        || window_file(core, win),
+        |file| file.as_deref() == Some(name),
+    );
+}
+
 /// Advances the pane model for `dur`, as a front-end's wakes would, so a change that must not
 /// happen has its chance to. Returns the last layout.
 ///

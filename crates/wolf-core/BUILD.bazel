@@ -542,32 +542,32 @@ wolf_nvim_test(name = "pane_model_targets")
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
     name = "edit_in_place_modes",
-    # Medium: every case holds the file's lock on the setting, so the cases run one at a time.
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "file_open_placement",
-    # Medium: every case holds the file's lock on the setting, so the cases run one at a time.
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
     name = "edit_in_place_toggle",
-    # Medium: every case holds the file's lock on the setting, so the cases run one at a time.
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_saved",
-    # Medium: every case holds the file's lock on the setting, so the cases run one at a time.
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_page",
-    # Medium: every case holds the file's lock on the setting, so the cases run one at a time.
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 

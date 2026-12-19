@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    ex_command, first_pane, focus_pane_now, hold_setting, in_previews, mode_for, pane_edit_mode,
+    edit_in, first_pane, focus_pane_now, hold_setting, in_previews, mode_for, pane_edit_mode,
     pane_window, poll_layout, poll_until, set_setting, split_by_op, start_panes,
     start_served_panes, sync_settle, wait_edit_mode, window_file, FlushWaiter,
 };
@@ -66,17 +66,6 @@ fn write(cwd: &Path, name: &str, text: &str) -> PathBuf {
     let path = cwd.join(name);
     std::fs::write(&path, text).unwrap_or_else(|e| panic!("failed to write {name}: {e}"));
     path
-}
-
-/// Edits `name` in Neovim's current window and waits until `win` shows it.
-fn edit_in<C: CoreApi>(core: &C, waiter: &FlushWaiter, win: i64, name: &str) {
-    ex_command(core, &format!("e {name}"));
-    poll_until(
-        waiter,
-        &format!("premise: window {win} to show {name}"),
-        || window_file(core, win),
-        |file| file.as_deref() == Some(name),
-    );
 }
 
 /// Panes A and B as L2 and L3 need them: A, the first pane, on [`A_FILE`], and B, split right of

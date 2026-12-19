@@ -98,7 +98,7 @@ fn write_body(cwd: &Path, name: &str, body: &str) -> String {
 }
 
 /// Edits `path` in Neovim's current window, `win`, and waits until the window shows it.
-fn edit_in(core: &WolfCore, waiter: &FlushWaiter, win: i64, path: &str) {
+fn edit_path_in(core: &WolfCore, waiter: &FlushWaiter, win: i64, path: &str) {
     ex_command(core, &format!("e {path}"));
     let name = Path::new(path)
         .file_name()
@@ -292,7 +292,7 @@ fn a_lone_pane_writes_its_file_and_extras() {
     let (_, win) = s.first();
     let a = write_md(&s.cwd, "a.md");
     s.core.set_sidebar(live_sidebar());
-    edit_in(&s.core, &s.waiter, win, &a);
+    edit_path_in(&s.core, &s.waiter, win, &a);
 
     let cwd = s.cwd.to_str().expect("a UTF-8 cwd").to_owned();
     let expected = Tab {
@@ -325,10 +325,10 @@ fn a_split_and_a_resize_write_the_tree_and_weights() {
     let s = start_saving();
     let (first, first_win) = s.first();
     let (a, b) = (write_md(&s.cwd, "a.md"), write_md(&s.cwd, "b.md"));
-    edit_in(&s.core, &s.waiter, first_win, &a);
+    edit_path_in(&s.core, &s.waiter, first_win, &a);
     let (second, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Vertical);
     let layout = focus_pane_now(&s.core, &s.waiter, second);
-    edit_in(&s.core, &s.waiter, pane_window(&layout, second), &b);
+    edit_path_in(&s.core, &s.waiter, pane_window(&layout, second), &b);
 
     let leaves = layout.leaves();
     let files: Vec<&str> = leaves
@@ -448,7 +448,7 @@ fn a_preview_and_a_terminal_pane_write_their_kinds() {
     let s = start_saving();
     let (source, source_win) = s.first();
     let a = write_md(&s.cwd, "a.md");
-    edit_in(&s.core, &s.waiter, source_win, &a);
+    edit_path_in(&s.core, &s.waiter, source_win, &a);
 
     assert_ne!(
         s.core.preview_in_other(0),
@@ -550,7 +550,7 @@ fn focus_leaving_a_pane_captures_its_cursor() {
     let s = start_saving();
     let (first, first_win) = s.first();
     let long = write_long_md(&s.cwd, "long.md");
-    edit_in(&s.core, &s.waiter, first_win, &long);
+    edit_path_in(&s.core, &s.waiter, first_win, &long);
     let (second, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Vertical);
     let layout = focus_pane_now(&s.core, &s.waiter, second);
     let (second_win, second_index) = (pane_window(&layout, second), leaf_index(&layout, second));
@@ -592,7 +592,7 @@ fn capture_views_captures_every_edit_pane() {
     let s = start_saving();
     let (first, first_win) = s.first();
     let long = write_long_md(&s.cwd, "long.md");
-    edit_in(&s.core, &s.waiter, first_win, &long);
+    edit_path_in(&s.core, &s.waiter, first_win, &long);
     let (second, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Vertical);
     let layout = focus_pane_now(&s.core, &s.waiter, second);
     let second_win = pane_window(&layout, second);
@@ -632,7 +632,7 @@ fn a_held_view_is_kept_until_it_is_released() {
     let s = start_saving();
     let (pane, win) = s.first();
     let long = write_long_md(&s.cwd, "long.md");
-    edit_in(&s.core, &s.waiter, win, &long);
+    edit_path_in(&s.core, &s.waiter, win, &long);
 
     let kept = move_cursor(&s.core, &s.waiter, win, 50);
     s.core.capture_views();
@@ -701,11 +701,11 @@ fn a_restore_writes_what_was_saved() {
     let s = start_saving();
     let (first, first_win) = s.first();
     let (a, b) = (write_long_md(&s.cwd, "a.md"), write_long_md(&s.cwd, "b.md"));
-    edit_in(&s.core, &s.waiter, first_win, &a);
+    edit_path_in(&s.core, &s.waiter, first_win, &a);
     let (second, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Vertical);
     let layout = focus_pane_now(&s.core, &s.waiter, second);
     let second_win = pane_window(&layout, second);
-    edit_in(&s.core, &s.waiter, second_win, &b);
+    edit_path_in(&s.core, &s.waiter, second_win, &b);
     let (first_index, second_index) = (leaf_index(&layout, first), leaf_index(&layout, second));
 
     s.core.pane_op(PaneOp::SetArea { cols: 80, rows: 24 });
@@ -902,7 +902,7 @@ fn a_dead_neovim_keeps_the_last_written_tab() {
     let s = start_saving();
     let (_, win) = s.first();
     let a = write_md(&s.cwd, "a.md");
-    edit_in(&s.core, &s.waiter, win, &a);
+    edit_path_in(&s.core, &s.waiter, win, &a);
     s.poll_written("premise: the folder tab to be written with a.md", |tab| {
         tab.content.root == Some(edit(&a))
     });

@@ -42,9 +42,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    count_notifications, ex_command, focus_pane_now, grid_of_win, hold_setting, insert_text, key,
-    notification_count, pane_window, poll_layout, poll_until, probe_values, self_sigkill,
-    set_setting, split_by_op, start_panes, start_served_panes, sync_settle, type_str, window_file,
+    count_notifications, edit_in, ex_command, focus_pane_now, grid_of_win, hold_setting,
+    insert_text, key, notification_count, pane_window, poll_layout, poll_until, probe_values,
+    self_sigkill, set_setting, split_by_op, start_panes, start_served_panes, sync_settle, type_str,
     FlushWaiter,
 };
 use wolf_core::markdown::{preview_page, PreviewTheme};
@@ -271,17 +271,6 @@ fn open_doc<C: CoreApi>(core: &C, waiter: &FlushWaiter, win: i64) -> i64 {
         Option::is_some,
     )
     .expect("poll_until returned only once the window showed the document")
-}
-
-/// Edits `name` in Neovim's current window, which is `win`, and waits until `win` shows it.
-fn open_other<C: CoreApi>(core: &C, waiter: &FlushWaiter, win: i64, name: &str) {
-    ex_command(core, &format!("e {name}"));
-    poll_until(
-        waiter,
-        &format!("premise: window {win} to show {name}"),
-        || window_file(core, win),
-        |file| file.as_deref() == Some(name),
-    );
 }
 
 /// Toggles Edit in Place, which must flip the active pane's mode.
@@ -522,7 +511,7 @@ fn not_markdown_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let b = open_doc(&core, &waiter, win);
     wait_page(&core, &waiter, win, b, "on doc.md");
 
-    open_other(&core, &waiter, win, NOTES);
+    edit_in(&core, &waiter, win, NOTES);
     wait_page_gone(
         &core,
         &waiter,
@@ -570,7 +559,7 @@ fn closing_the_window_case<C: CoreApi>(start: fn() -> Panes<C>) {
         ..
     } = start_case(true, start);
     std::fs::write(cwd.join(NOTES), "plain notes\n").expect("failed to write notes.txt");
-    open_other(&core, &waiter, win, NOTES);
+    edit_in(&core, &waiter, win, NOTES);
     let (split, layout) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
     let split_win = pane_window(&layout, split);
     let b = open_doc(&core, &waiter, split_win);
