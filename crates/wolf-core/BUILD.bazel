@@ -193,7 +193,7 @@ wolf_nvim_test(
 
 wolf_nvim_test(
     name = "file_search_git",
-    # Medium: G3 builds a repository of more files than the walk's entry cap, twice.
+    # Medium: G3 and G3s each build a repository of more files than the walk's entry cap.
     size = "medium",
 )
 

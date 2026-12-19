@@ -6,11 +6,11 @@
 //! bazel run -c opt //crates/wolf-core:file_list_probe -- <dir>                  # macOS
 //! ```
 //!
-//! When `<dir>` is missing it is made a repository first, with [`generate`]'s layout: ten
-//! directories whose names begin with a period at the top, a nested `packages/` tree, untracked
-//! and ignored files, `LISTABLE` listable files in all. Then a core starts with `<dir>` as its
-//! cwd and one file search runs to `complete`. The probe prints one line: the entries listed,
-//! `truncated`, the milliseconds from `start_file_search` to the first read that shows
+//! When `<dir>` is missing it is made a repository first, with [`generate`]'s layout: the
+//! [`DOTTED`] directories at the top, whose names begin with a period, a nested `packages/` tree,
+//! untracked and ignored files, `LISTABLE` listable files in all. Then a core starts with `<dir>`
+//! as its cwd and one file search runs to `complete`. The probe prints one line: the entries
+//! listed, `truncated`, the milliseconds from `start_file_search` to the first read that shows
 //! `complete`, and the peak RSS in MiB before the search and after it.
 //!
 //! `WOLF_STATE_DIR` is pointed at a temp directory unless it is set, and the Neovim paths are
