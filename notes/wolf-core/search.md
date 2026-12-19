@@ -96,7 +96,7 @@ The peak memory grows with the entries listed, by the same ratio on both platfor
 
 ### What a large list costs
 
-`file_list_session_probe` runs one file search through a `SessionDaemon` in a process of its own, as `wolf internal-server` runs one, with its `SessionClient` in the probe's process. It ran on the generated layout at 251,204 and 500,204 listable files, under a root of 18 bytes on Linux and 121 on macOS, the worker's `TMPDIR`. Every absolute path repeats the root, so each per-entry figure that holds paths is about 103 bytes higher on macOS for that alone.
+`file_list_session_probe` runs one file search through a `SessionDaemon` in a process of its own, as `wolf internal-server` runs one, with its `SessionClient` in the probe's process. It ran on the generated layout at 251,204 and 500,204 listable files, under a root of 18 bytes on Linux and 121 on macOS, each a directory under the worker's `TMPDIR`. Every absolute path repeats the root, so on macOS the root adds about 103 bytes to a per-entry figure for each absolute path that figure holds per entry.
 
 The probe forces a re-list as a checkout does: it sets the modification time of `.git/index` back, its content untouched, and the watcher thread's next `REPO_STATE_POLL` forwards the changed stamp. The same files listed again would skip the swap ([above](#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)), so the probe first records a listed file in its MRU store. The re-list's MRU seed then differs from the first listing, and the server swaps and sends a `reset` of the whole list. The re-list also holds the probe's typing file, which the pump records as opened.
 
@@ -104,28 +104,30 @@ The server's times come from core's `debug` events `file search listed`, `rescan
 
 Each figure is the median of three warm runs with the defaults, `RESCAN_DEBOUNCE_DEFAULT` and `SearchBounds::flush`: Linux on 32 CPUs, macOS on 12 under Seatbelt. A pair is server / client, or as the row names it:
 
-| Figure                                                       | Linux 251,204                      | Linux 500,204      | macOS 251,204                      | macOS 500,204     |
-| ------------------------------------------------------------ | ---------------------------------- | ------------------ | ---------------------------------- | ----------------- |
-| `file_list_probe` in process, this session (the table above) | 1,558 ms, 356.6 MiB (1,553, 356.6) | —                  | 2,625 ms, 494.6 MiB (2,589, 494.1) | —                 |
-| First listing to `complete`                                  | 1,862 / 1,988 ms                   | 4,194 / 4,447 ms   | 3,627 / 3,691 ms                   | 7,746 / 7,812 ms  |
-| Updates the client applied to `complete`                     | 8                                  | 14                 | 18                                 | 34                |
-| Catch-up re-lists, none swapped                              | 1.2 s                              | 2.5 s              | 2.3–3.0 s                          | 5.2–6.3 s         |
-| Peak `ru_maxrss` at the settle                               | 509 / 271 MiB                      | 996 / 523 MiB      | 610 / 352 MiB                      | 1,053 / 658 MiB   |
-| Search bytes per entry at the settle                         | 464 / 625                          | 457 / 618          | 832 / 950                          | 849 / 968         |
-| Trigger to the re-list's start / swap                        | 702 / 2,013 ms                     | 702 / 3,400 ms     | 530 / 3,075 ms                     | 422 / 5,551 ms    |
-| Trigger to the client's next version                         | 3,054 ms                           | 5,470 ms           | 3,594 ms                           | 6,703 ms          |
-| Extra bytes per entry: re-list / send / receive              | 574 / 931 / 773                    | 576 / 932 / 772    | 949 / 1,137 / 876                  | 951 / 1,138 / 875 |
-| Peak `ru_maxrss` after the reset                             | 510 / 507 MiB                      | 996 / 993 MiB      | 786 / 650 MiB                      | 1,546 / 1,282 MiB |
-| Key latency: median before / longest after                   | 12.6 / 758 ms                      | 12.8 / 1,502 ms    | 12.0 / 407 ms                      | 12.0 / 845 ms     |
-| Keys over twice the median: count / span                     | 1 / 758 ms                         | 1 / 1,502 ms       | 3 / 2,979 ms                       | 3 / 1,363 ms      |
-| Entries: bytes per entry / clone                             | 132 / 36 ms                        | 132.5 / 72 ms      | 235 / 11.5 ms                      | 235.5 / 55 ms     |
-| `seen` bytes per entry                                       | 99.7                               | 100.2              | 202.7                              | 203.2             |
-| Tree index: bytes per entry / build / clone                  | 221 / 304 / 74 ms                  | 221 / 632 / 165 ms | 324 / 197 / 18 ms                  | 324 / 406 / 43 ms |
-| Reset frame: bytes (per entry)                               | 25.9 MB (103.0)                    | 51.8 MB (103.5)    | 51.7 MB (206.0)                    | 103.3 MB (206.5)  |
-| Reset frame: encode / decode                                 | 142 / 216 ms                       | 278 / 419 ms       | 71 / 104 ms                        | 137 / 202 ms      |
-| Frame bytes per entry of `mru_rank` / `display`              | 10.0 / 37.5                        | 10.0 / 37.7        | 10.0 / 37.5                        | 10.0 / 37.7       |
+| Figure                                                       | Linux 251,204                      | Linux 500,204        | macOS 251,204                      | macOS 500,204      |
+| ------------------------------------------------------------ | ---------------------------------- | -------------------- | ---------------------------------- | ------------------ |
+| `file_list_probe` in process, this session (the table above) | 1,558 ms, 356.6 MiB (1,553, 356.6) | —                    | 2,625 ms, 494.6 MiB (2,589, 494.1) | —                  |
+| First listing to `complete`                                  | 1,862 / 1,988 ms                   | 4,194 / 4,447 ms     | 3,627 / 3,691 ms                   | 7,746 / 7,812 ms   |
+| Updates the client applied to `complete`                     | 8                                  | 14                   | 18                                 | 34                 |
+| Catch-up re-lists, none swapped                              | 1.2 s                              | 2.5 s                | 2.3–3.0 s                          | 5.2–6.3 s          |
+| Peak `ru_maxrss` at the settle                               | 509 / 271 MiB                      | 996 / 523 MiB        | 610 / 352 MiB                      | 1,053 / 658 MiB    |
+| Search bytes per entry at the settle                         | 464 / 625                          | 457 / 618            | 832 / 950                          | 849 / 968          |
+| Trigger to the re-list's start / swap                        | 702 / 2,013 ms                     | 702 / 3,400 ms       | 530 / 3,075 ms                     | 422 / 5,551 ms     |
+| Trigger to the client's next version                         | 3,054 ms                           | 5,470 ms             | 3,594 ms                           | 6,703 ms           |
+| Extra bytes per entry: re-list / send / receive              | 574 / 931 / 773                    | 576 / 932 / 772      | 949 / 1,137 / 876                  | 951 / 1,138 / 875  |
+| Peak `ru_maxrss` after the reset                             | 510 / 507 MiB                      | 996 / 993 MiB        | 786 / 650 MiB                      | 1,546 / 1,282 MiB  |
+| Key latency: median before / longest after                   | 12.6 / 758 ms                      | 12.8 / 1,502 ms      | 12.0 / 407 ms                      | 12.0 / 845 ms      |
+| Keys over twice the median: count / sum / span               | 1 / 758 / 758 ms                   | 1 / 1,502 / 1,502 ms | 3 / 455 / 2,979 ms                 | 3 / 906 / 1,363 ms |
+| Entries: bytes per entry / clone                             | 132 / 36 ms                        | 132.5 / 72 ms        | 235 / 11.5 ms                      | 235.5 / 55 ms      |
+| `seen` bytes per entry                                       | 99.7                               | 100.2                | 202.7                              | 203.2              |
+| Tree index: bytes per entry / build / clone                  | 221 / 304 / 74 ms                  | 221 / 632 / 165 ms   | 324 / 197 / 18 ms                  | 324 / 406 / 43 ms  |
+| Reset frame: bytes (per entry)                               | 25.9 MB (103.0)                    | 51.8 MB (103.5)      | 51.7 MB (206.0)                    | 103.3 MB (206.5)   |
+| Reset frame: encode / decode                                 | 142 / 216 ms                       | 278 / 419 ms         | 71 / 104 ms                        | 137 / 202 ms       |
+| Frame bytes per entry of `mru_rank` / `display`              | 10.0 / 37.5                        | 10.0 / 37.7          | 10.0 / 37.5                        | 10.0 / 37.7        |
 
-The key latency before the trigger is the editor's own: `local_hop` gave an in-process median of 11.6 ms on the same macOS worker. On Linux one key per re-list stalled, its latency the longest after the trigger; the client's reader thread, which decodes and applies the reset, also carries the redraws. On macOS the stalls were shorter and spread, over 487 to 3,363 ms across the runs at 251,204. Every run re-listed after its first listing, as the root's watch went live, one macOS run five times; none of the changes below removes that re-list, which swaps and sends nothing.
+The key latency before the trigger is the editor's own: `local_hop` gave an in-process median of 11.6 ms on the same macOS worker. On Linux one key per re-list stalled, its latency the longest after the trigger; the client's reader thread, which decodes and applies the reset, also carries the redraws. On macOS the stalls were shorter and spread, with keys of normal latency between them: the span, from the first stalled key's send until the screen showed the last one, ran from 487 to 3,363 ms across the runs at 251,204.
+
+Every run re-listed after its first listing, as the root's watch went live, one macOS run five times; none of the changes below removes that re-list, which swaps and sends nothing.
 
 The changes the request weighs, ranked by the measured cost each would remove, largest first; this decides none of them:
 
