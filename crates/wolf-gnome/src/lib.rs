@@ -167,8 +167,8 @@ pub mod open_request;
 pub mod overlay_list;
 #[path = "overlays/overlay_style.rs"]
 mod overlay_style;
-#[path = "preview/page_follow.rs"]
-pub mod page_follow;
+#[path = "preview/page_activation.rs"]
+pub mod page_activation;
 #[path = "preview/page_host.rs"]
 pub mod page_host;
 #[path = "overlays/palette.rs"]

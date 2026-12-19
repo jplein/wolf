@@ -1,6 +1,7 @@
 //! A page's web view, a preview's or that of an edit pane that edits in place: created on the
 //! pane's host when the pane comes to host a page and dropped when it stops, framed below the
-//! strip, filled with the body core pushes, and scrolled to the cursor the page follows.
+//! strip, filled with the body core pushes, and, for an edit-in-place page, showing its cursor's
+//! unit as its active range.
 //!
 //! Its pure seams are `preview_swap_payload` and `preview_swap_script`.
 //!
@@ -9,8 +10,8 @@
 //! A pane's page is [`crate::page_host::hosted_page`]'s, and every step here serves both kinds
 //! (`specs/pane-model.md#edit-in-place`). What differs by kind is a
 //! [`crate::page_host::PageKind`] answer, read where it applies, as a clicked local file is in
-//! [`PaneInner::on_preview_link`]. Only an edit-in-place page carries a cursor to follow
-//! ([`PaneInner::follow_page_cursors`]).
+//! [`PaneInner::on_preview_link`]. Only an edit-in-place page carries a cursor, whose unit it
+//! shows as its active range ([`PaneInner::activate_page_units`]).
 //!
 //! ## A press on the page
 //!
@@ -37,6 +38,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
+use std::sync::{Arc, OnceLock};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -44,6 +46,7 @@ use gtk::{gio, glib};
 // with `adw::prelude::*` and makes every `WidgetExt` method ambiguous.
 use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
+use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::{preview_page, PreviewTheme};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
@@ -53,13 +56,14 @@ use crate::editor_inset::EDITOR_PADDING_PX;
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
-use crate::page_follow;
+use crate::page_activation::{self, Activation};
+use crate::page_host::PageKind;
 use crate::preview_link;
 use crate::preview_ui::{self, AppLoads, DocumentUpdate, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
 use crate::refusal;
 
-use super::{launch_uri, px, PaneInner};
+use super::{launch_uri, px, PaneInner, PaneWidgets};
 
 /// One live preview view, the pane view it belongs to and its pane, as
 /// [`serve_preview_asset`] looks a request's view up.
@@ -86,7 +90,8 @@ fn register_preview_scheme() {
 }
 
 /// Builds a preview web view: [`PREVIEW_SCHEME`] registered, a `webkit6::UserContentManager`
-/// running [`preview_ui::SCROLL_REPORT_JS`] with its handler registered, the settings of
+/// running [`preview_ui::SCROLL_REPORT_JS`] with its handler registered and core's
+/// [`ACTIVE_RANGE_SCRIPT`], the page logic of an edit-in-place page, the settings of
 /// [`preview_ui::preview_settings`], and no focus. Every preview view comes from here, the
 /// stylesheet's DOM tests' view included, so they load a page as a pane does.
 ///
@@ -97,6 +102,13 @@ pub fn new_preview_view() -> webkit6::WebView {
     let content = webkit6::UserContentManager::new();
     content.add_script(&webkit6::UserScript::new(
         preview_ui::SCROLL_REPORT_JS,
+        webkit6::UserContentInjectedFrames::TopFrame,
+        webkit6::UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    ));
+    content.add_script(&webkit6::UserScript::new(
+        ACTIVE_RANGE_SCRIPT,
         webkit6::UserContentInjectedFrames::TopFrame,
         webkit6::UserScriptInjectionTime::Start,
         &[],
@@ -170,15 +182,17 @@ struct DueRender {
     /// Whether this load brings the view a document it did not hold ([`preview_ui::arrives`]),
     /// which restores the scroll the pane's history recorded for the preview.
     arrives: bool,
-    /// The cursor the page follows, which a full load scrolls to once it finishes.
+    /// The cursor whose unit an edit-in-place page shows.
     cursor: MarkdownCursor,
+    /// The kind of page the pane hosts.
+    kind: PageKind,
 }
 
 impl PaneInner {
     /// Brings every pane's web view into line with its page: creates or removes the view
     /// and frames it on this wake, loads the bodies core pushed since each view's last load
-    /// through [`Self::apply_pushed_bodies`], then scrolls each page whose cursor moved to it
-    /// through [`Self::follow_page_cursors`].
+    /// through [`Self::apply_pushed_bodies`], then tells each page whose active range changed
+    /// through [`Self::activate_page_units`].
     ///
     /// Called from [`Self::on_render_wake`] AFTER [`Self::refresh_pane_state`], which
     /// is what fills `page` and `current_load`, and BEFORE [`Self::sync_pane_grids`].
@@ -194,7 +208,7 @@ impl PaneInner {
             self.apply_preview_frame(*id);
         }
         self.apply_pushed_bodies();
-        self.follow_page_cursors();
+        self.activate_page_units();
     }
 
     /// Loads each due pane's pushed body into that pane's web view.
@@ -217,12 +231,12 @@ impl PaneInner {
                     }
                     // Each `RefCell` read is its own statement, so no borrow outlives
                     // the value it produces.
-                    let (source, cursor) = p
+                    let (source, cursor, kind) = p
                         .page
                         .borrow()
                         .as_ref()
-                        .map(|page| (page.source_path.clone(), page.cursor))
-                        .unwrap_or_default();
+                        .map(|page| (page.source_path.clone(), page.cursor, page.kind))
+                        .unwrap_or((PathBuf::new(), MarkdownCursor::default(), PageKind::Preview));
                     let fragment_pending = p.pending_fragment.borrow().is_some();
                     Some(DueRender {
                         id: *id,
@@ -232,6 +246,7 @@ impl PaneInner {
                         update: preview_ui::document_update(current, loaded, fragment_pending),
                         arrives: preview_ui::arrives(current, loaded, fragment_pending),
                         cursor,
+                        kind,
                     })
                 })
                 .collect()
@@ -244,6 +259,7 @@ impl PaneInner {
             update,
             arrives,
             cursor,
+            kind,
         } in due
         {
             let (body, recorded) = {
@@ -269,12 +285,15 @@ impl PaneInner {
             if let (Some(scroll), Some(p)) = (recorded, self.panes.borrow().get(&id)) {
                 p.pending_scroll.set(Some(scroll));
             }
-            // A full load's page scrolls to the cursor once it finishes, so no wake scrolls the old one.
-            if let (DocumentUpdate::FullLoad, Some(p)) = (update, self.panes.borrow().get(&id)) {
-                p.followed.set(Some(cursor));
-            }
+            let activation = match kind {
+                PageKind::EditInPlace => {
+                    page_activation::activation(&body.units, cursor, self.metrics.cell_h)
+                }
+                PageKind::Preview => None,
+            };
             let load_start = frame_metrics::begin();
-            self.load_preview_document(id, &body.body, &source.to_string_lossy(), update);
+            let source = source.to_string_lossy();
+            self.load_preview_document(id, &body.body, &source, update, activation);
             frame_metrics::end(Bucket::PrevLoad, load_start);
             // Recorded even on the load's no-view return; sound only because every due pane has a view.
             // See notes/crates/wolf-gnome/src/pane_view/preview.rs.md#every-due-pane-has-a-view
@@ -283,6 +302,9 @@ impl PaneInner {
                     source_bufnr: load.source_bufnr,
                     body_version: body.version,
                 }));
+                *p.shown_units.borrow_mut() = Some(Arc::clone(&body.units));
+                // A full load applies it once it finishes, so no wake sends it to the page it replaces.
+                p.active.set(activation);
             }
         }
     }
@@ -453,7 +475,8 @@ impl PaneInner {
                 *p.app_loads.borrow_mut() = AppLoads::default();
                 *p.pending_fragment.borrow_mut() = None;
                 p.pending_scroll.set(None);
-                p.followed.set(None);
+                p.active.set(None);
+                *p.shown_units.borrow_mut() = None;
             }
         }
     }
@@ -560,10 +583,13 @@ impl PaneInner {
         }
     }
 
-    /// Sends the pane's root style again, then applies a waiting cross-file fragment, else a
-    /// waiting saved scroll, a restored pane's or the one its history recorded for the preview
-    /// it arrived at, else scrolls to the cursor the page follows
-    /// ([`Self::follow_page_cursor`]), once pane `pane_id`'s new document has finished loading.
+    /// Sends the pane's root style again, then applies a waiting cross-file fragment, else, for an
+    /// edit-in-place page, its cursor's unit as its active range ([`Self::activate_page_unit`]),
+    /// else a waiting saved scroll, a restored pane's or the one its history recorded for the
+    /// preview it arrived at, once pane `pane_id`'s new document has finished loading.
+    ///
+    /// An edit-in-place page takes no saved scroll: it scrolls only by the page logic's rules
+    /// (`specs/markdown-stylesheet.md#page-rules`).
     ///
     /// The style goes first, because one changed while the load was in flight is not in
     /// the loaded document's `<html>` tag, and a scroll must land on the capped layout.
@@ -604,13 +630,23 @@ impl PaneInner {
             self.scroll_preview_to_fragment(pane_id, &fragment);
             return;
         }
+        let in_place = self.panes.borrow().get(&pane_id).is_some_and(|p| {
+            let kind = p.page.borrow().as_ref().map(|page| page.kind);
+            kind == Some(PageKind::EditInPlace)
+        });
+        if in_place {
+            if let Some(p) = self.panes.borrow().get(&pane_id) {
+                p.pending_scroll.set(None);
+            }
+            self.activate_page_unit(pane_id, true);
+            return;
+        }
         let pending = self
             .panes
             .borrow()
             .get(&pane_id)
             .and_then(|p| Some((p.pending_scroll.take()?, p.web.borrow().clone()?)));
         let Some((fraction, view)) = pending else {
-            self.follow_page_cursor(pane_id);
             return;
         };
         let script = preview_ui::scroll_to_fraction_js(fraction);
@@ -621,45 +657,60 @@ impl PaneInner {
         });
     }
 
-    /// Scrolls each page whose cursor moved since it last scrolled to one to the new cursor, once
-    /// its view holds a load ([`page_follow::follow_due`]). A view whose full load is in flight
-    /// scrolls when that load finishes ([`Self::on_preview_load_finished`]).
-    fn follow_page_cursors(&self) {
+    /// Tells each page that holds a load whose active range changed
+    /// ([`Self::activate_page_unit`]). A view whose full load is in flight was recorded as owing
+    /// what that load applies once it finishes ([`Self::on_preview_load_finished`]).
+    fn activate_page_units(&self) {
         let due: Vec<PaneId> = self
             .panes
             .borrow()
             .iter()
-            .filter(|(_, p)| {
-                let cursor = p.page.borrow().as_ref().map(|page| page.cursor);
-                p.loaded.get().is_some()
-                    && cursor
-                        .is_some_and(|cursor| page_follow::follow_due(cursor, p.followed.get()))
-            })
+            .filter(|(_, p)| p.loaded.get().is_some())
             .map(|(id, _)| *id)
             .collect();
         for id in due {
-            self.follow_page_cursor(id);
+            self.activate_page_unit(id, false);
         }
     }
 
-    /// Scrolls pane `pane_id`'s page to the cursor it follows, if it follows one, and records that
-    /// cursor as followed. A preview follows none ([`crate::page_host::HostedPage::cursor`]).
-    fn follow_page_cursor(&self, pane_id: PaneId) {
-        let follow = self.panes.borrow().get(&pane_id).and_then(|p| {
-            let cursor = p.page.borrow().as_ref()?.cursor;
-            let script = page_follow::follow_js(cursor)?;
+    /// The active range pane `p`'s page owes: for an edit-in-place page, the unit of the table of
+    /// the body it shows that holds its cursor's line ([`page_activation::activation`]); `None`
+    /// for a preview, or with no table or unit.
+    fn owed_activation(&self, p: &PaneWidgets) -> Option<Activation> {
+        let page = p.page.borrow();
+        let page = page
+            .as_ref()
+            .filter(|page| page.kind == PageKind::EditInPlace)?;
+        let units = p.shown_units.borrow();
+        page_activation::activation(units.as_deref()?, page.cursor, self.metrics.cell_h)
+    }
+
+    /// Sends pane `pane_id`'s page the active range it owes ([`Self::owed_activation`]), or a
+    /// deactivation when it owes none, when that differs from the one it was last sent or when
+    /// `force`, as at a load's finish, and records it as sent.
+    fn activate_page_unit(&self, pane_id: PaneId, force: bool) {
+        let send = self.panes.borrow().get(&pane_id).and_then(|p| {
             let view = p.web.borrow().clone()?;
-            p.followed.set(Some(cursor));
-            Some((view, script))
+            let wanted = self.owed_activation(p);
+            if !force && wanted == p.active.get() {
+                return None;
+            }
+            p.active.set(wanted);
+            Some((view, p.win, wanted))
         });
-        let Some((view, script)) = follow else {
+        let Some((view, win, wanted)) = send else {
             return;
         };
-        view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
-            if let Err(err) = result {
-                stderr_line!("wolf-gnome: page cursor follow failed: {err}");
-            }
-        });
+        let call = match (force, wanted) {
+            (true, _) => "load",
+            (false, Some(_)) => "move",
+            (false, None) => "deactivate",
+        };
+        let script = match wanted {
+            Some(activation) => page_activation::activate_js(activation),
+            None => page_activation::DEACTIVATE_JS.to_owned(),
+        };
+        evaluate_active_range(&view, win, call, &script);
     }
 
     /// Hands core the scroll fraction pane `pane_id`'s page reported, when
@@ -786,6 +837,9 @@ impl PaneInner {
     /// `load_html` of core's page around it ([`preview_page`]), which carries the pane's root
     /// style in its `<html>` tag, so it never paints uncapped.
     ///
+    /// A swap with an `activation`, an edit-in-place page's, applies it in the swap's own
+    /// JavaScript task ([`page_activation::swap_js`]); a full load leaves it to the load's finish.
+    ///
     /// ## The scroll measurement — do NOT simplify this back to `load_html`
     ///
     /// A full `load_html` DESTROYS the scroll offset. Measured under `cage` on a
@@ -863,12 +917,13 @@ impl PaneInner {
         body: &str,
         source_path: &str,
         update: DocumentUpdate,
+        activation: Option<Activation>,
     ) {
-        let Some((view, root_style)) = ({
+        let Some((view, win, root_style)) = ({
             let panes = self.panes.borrow();
             panes.get(&pane_id).and_then(|p| {
                 let view = p.web.borrow().clone()?;
-                Some((view, p.root_style.borrow().clone()))
+                Some((view, p.win, p.root_style.borrow().clone()))
             })
         }) else {
             return;
@@ -878,6 +933,11 @@ impl PaneInner {
             match preview_swap_payload(body) {
                 Ok(literal) => {
                     let script = preview_swap_script(&literal);
+                    if let Some(activation) = activation {
+                        let script = page_activation::swap_js(&script, activation);
+                        evaluate_active_range(&view, win, "swap", &script);
+                        return;
+                    }
                     view.evaluate_javascript(
                         &script,
                         None,
@@ -911,6 +971,43 @@ impl PaneInner {
             base.as_deref(),
         );
     }
+}
+
+/// Whether the active-range log of [`page_activation::ACTIVE_RANGE_LOG_ENV`] is on, read once.
+fn active_range_log() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let raw = std::env::var(page_activation::ACTIVE_RANGE_LOG_ENV).ok();
+        crate::frame_stats::is_enabled(raw.as_deref())
+    })
+}
+
+/// Evaluates `script`, one that changes window `win`'s page's active range, in `view`. With the
+/// active-range log on, the page also answers its reading ([`page_activation::with_reading`]),
+/// which goes to stderr as a [`page_activation::log_line`] of `call`.
+fn evaluate_active_range(view: &webkit6::WebView, win: i64, call: &'static str, script: &str) {
+    if !active_range_log() {
+        view.evaluate_javascript(script, None, None, gio::Cancellable::NONE, |result| {
+            if let Err(err) = result {
+                stderr_line!("wolf-gnome: page active range failed: {err}");
+            }
+        });
+        return;
+    }
+    let script = page_activation::with_reading(script);
+    view.evaluate_javascript(
+        &script,
+        None,
+        None,
+        gio::Cancellable::NONE,
+        move |result| match result {
+            Ok(reading) => {
+                let reading = reading.to_str();
+                stderr_line!("{}", page_activation::log_line(win, call, &reading));
+            }
+            Err(err) => stderr_line!("wolf-gnome: page active range failed: {err}"),
+        },
+    );
 }
 
 /// `body` as a JavaScript string literal whose VALUE is `body`'s JSON text, ready to

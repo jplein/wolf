@@ -85,6 +85,8 @@ A mode, once taken, stays with the pane, unless a restore gives the pane its sav
 
 An edit pane shows the page core publishes for its window in `Snapshot.in_place` ([Output: preview](architecture.md#output-preview-core--front-end)) in place of its grid while that entry is there, which is while the pane edits in place and its window shows a named Markdown buffer, and the plain grid otherwise. It moves between the two as the entry comes and goes, with no change of focus. Either way it is an edit pane: its keys go to Neovim, and its command gates, saved view and navigation history are an edit pane's.
 
+On that page the unit under the window's cursor is replaced by an empty slot, as [Active range](markdown-stylesheet.md#active-range) specifies, so the pane shows no text for the unit being edited.
+
 ### Toggle Edit in Place
 
 The Toggle Edit in Place command runs `toggle_edit_in_place`, whether from `:WolfToggleEditInPlace`, the command palette or the macOS View menu. It flips the active pane's mode when it is an edit pane, and then sets the setting to that pane's mode after the flip. With no edit pane active, as when a preview pane, a terminal pane or the drawer is, or the tab has no pane, it flips the setting. It changes no other pane.

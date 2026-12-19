@@ -13,6 +13,8 @@ typedef struct __swift_bridge__$FfiGridSize { uint16_t cols; uint16_t rows; } __
 typedef struct __swift_bridge__$Option$FfiGridSize { bool is_some; __swift_bridge__$FfiGridSize val; } __swift_bridge__$Option$FfiGridSize;
 typedef struct __swift_bridge__$FfiViewport { uint64_t topline; uint64_t botline; uint64_t curline; uint64_t linecount; } __swift_bridge__$FfiViewport;
 typedef struct __swift_bridge__$Option$FfiViewport { bool is_some; __swift_bridge__$FfiViewport val; } __swift_bridge__$Option$FfiViewport;
+typedef struct __swift_bridge__$FfiUnit { uint32_t first_line; uint32_t last_line; } __swift_bridge__$FfiUnit;
+typedef struct __swift_bridge__$Option$FfiUnit { bool is_some; __swift_bridge__$FfiUnit val; } __swift_bridge__$Option$FfiUnit;
 typedef struct __swift_bridge__$FfiGridCursor { bool visible; uint16_t row; uint16_t col; uint8_t shape; uint32_t cell_percentage; uint32_t fill; uint32_t glyph; } __swift_bridge__$FfiGridCursor;
 typedef struct __swift_bridge__$Option$FfiGridCursor { bool is_some; __swift_bridge__$FfiGridCursor val; } __swift_bridge__$Option$FfiGridCursor;
 typedef struct FfiAttach FfiAttach;
@@ -170,6 +172,18 @@ void* __swift_bridge__$Vec_FfiInPlace$get(void* vec_ptr, uintptr_t index);
 void* __swift_bridge__$Vec_FfiInPlace$get_mut(void* vec_ptr, uintptr_t index);
 uintptr_t __swift_bridge__$Vec_FfiInPlace$len(void* vec_ptr);
 void* __swift_bridge__$Vec_FfiInPlace$as_ptr(void* vec_ptr);
+
+typedef struct FfiPushedBody FfiPushedBody;
+void __swift_bridge__$FfiPushedBody$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiPushedBody$new(void);
+void __swift_bridge__$Vec_FfiPushedBody$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiPushedBody$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiPushedBody$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiPushedBody$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiPushedBody$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiPushedBody$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiPushedBody$as_ptr(void* vec_ptr);
 
 typedef struct FfiPreviewAsset FfiPreviewAsset;
 void __swift_bridge__$FfiPreviewAsset$_free(void* self);
@@ -766,6 +780,7 @@ bool __swift_bridge__$WolfCoreHandle$is_preview_active(void* self);
 int64_t __swift_bridge__$WolfCoreHandle$edit_source(void* self);
 int64_t __swift_bridge__$WolfCoreHandle$open_preview(void* self);
 void* __swift_bridge__$WolfCoreHandle$preview_body(void* self, int64_t source_bufnr);
+void* __swift_bridge__$WolfCoreHandle$pushed_body(void* self, int64_t source_bufnr);
 void* __swift_bridge__$WolfCoreHandle$preview_page(void* self, int64_t source_bufnr, void* root_style);
 void* __swift_bridge__$WolfCoreHandle$preview_colour_properties(void* self);
 void* __swift_bridge__$WolfCoreHandle$preview_asset(void* self, int64_t win, void* uri);
@@ -866,6 +881,9 @@ void* __swift_bridge__$FfiInPlace$base_uri(void* self);
 bool __swift_bridge__$FfiInPlace$source_full_width(void* self);
 uint32_t __swift_bridge__$FfiInPlace$cursor_line(void* self);
 uint32_t __swift_bridge__$FfiInPlace$cursor_col(void* self);
+void* __swift_bridge__$FfiPushedBody$html(void* self);
+void* __swift_bridge__$FfiPushedBody$page(void* self, void* root_style);
+struct __swift_bridge__$FfiUnit __swift_bridge__$FfiPushedBody$unit_at_line(void* self, uint32_t line);
 bool __swift_bridge__$FfiPreviewAsset$found(void* self);
 void* __swift_bridge__$FfiPreviewAsset$mime(void* self);
 void* __swift_bridge__$FfiPreviewAsset$bytes(void* self);

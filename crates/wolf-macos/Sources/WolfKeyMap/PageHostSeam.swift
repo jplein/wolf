@@ -46,8 +46,8 @@ public enum PageHostSeam {
     public let baseURI: String
     /// Whether the buffer is in full-width mode, which lifts the page's column cap.
     public let fullWidth: Bool
-    /// The cursor the page follows: an editor's of the source for a preview, the window's own
-    /// for an edit-in-place page.
+    /// The cursor the page follows, an editor's of the source for a preview, or whose unit an
+    /// edit-in-place page shows, the window's own.
     public let cursor: PreviewScrollSeam.CursorPos
 
     public init(

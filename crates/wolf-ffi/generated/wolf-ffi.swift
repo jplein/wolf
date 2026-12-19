@@ -473,6 +473,45 @@ extension __swift_bridge__$Option$FfiViewport {
         }
     }
 }
+public struct FfiUnit {
+    public var first_line: UInt32
+    public var last_line: UInt32
+
+    public init(first_line: UInt32,last_line: UInt32) {
+        self.first_line = first_line
+        self.last_line = last_line
+    }
+
+    @inline(__always)
+    func intoFfiRepr() -> __swift_bridge__$FfiUnit {
+        { let val = self; return __swift_bridge__$FfiUnit(first_line: val.first_line, last_line: val.last_line); }()
+    }
+}
+extension __swift_bridge__$FfiUnit {
+    @inline(__always)
+    func intoSwiftRepr() -> FfiUnit {
+        { let val = self; return FfiUnit(first_line: val.first_line, last_line: val.last_line); }()
+    }
+}
+extension __swift_bridge__$Option$FfiUnit {
+    @inline(__always)
+    func intoSwiftRepr() -> Optional<FfiUnit> {
+        if self.is_some {
+            return self.val.intoSwiftRepr()
+        } else {
+            return nil
+        }
+    }
+
+    @inline(__always)
+    static func fromSwiftRepr(_ val: Optional<FfiUnit>) -> __swift_bridge__$Option$FfiUnit {
+        if let v = val {
+            return __swift_bridge__$Option$FfiUnit(is_some: true, val: v.intoFfiRepr())
+        } else {
+            return __swift_bridge__$Option$FfiUnit(is_some: false, val: __swift_bridge__$FfiUnit())
+        }
+    }
+}
 public struct FfiGridCursor {
     public var visible: Bool
     public var row: UInt16
@@ -1585,6 +1624,10 @@ extension WolfCoreHandleRef {
         RustString(ptr: __swift_bridge__$WolfCoreHandle$preview_body(ptr, source_bufnr))
     }
 
+    public func pushed_body(_ source_bufnr: Int64) -> FfiPushedBody {
+        FfiPushedBody(ptr: __swift_bridge__$WolfCoreHandle$pushed_body(ptr, source_bufnr))
+    }
+
     public func preview_page<GenericIntoRustString: IntoRustString>(_ source_bufnr: Int64, _ root_style: GenericIntoRustString) -> RustString {
         RustString(ptr: __swift_bridge__$WolfCoreHandle$preview_page(ptr, source_bufnr, { let rustString = root_style.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
@@ -2411,6 +2454,94 @@ extension FfiInPlace: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_FfiInPlace$len(vecPtr)
+    }
+}
+
+
+public class FfiPushedBody: FfiPushedBodyRefMut {
+    var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$FfiPushedBody$_free(ptr)
+        }
+    }
+}
+public class FfiPushedBodyRefMut: FfiPushedBodyRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class FfiPushedBodyRef {
+    var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension FfiPushedBodyRef {
+    public func html() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiPushedBody$html(ptr))
+    }
+
+    public func page<GenericIntoRustString: IntoRustString>(_ root_style: GenericIntoRustString) -> RustString {
+        RustString(ptr: __swift_bridge__$FfiPushedBody$page(ptr, { let rustString = root_style.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+    }
+
+    public func unit_at_line(_ line: UInt32) -> FfiUnit {
+        __swift_bridge__$FfiPushedBody$unit_at_line(ptr, line).intoSwiftRepr()
+    }
+}
+extension FfiPushedBody: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_FfiPushedBody$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_FfiPushedBody$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiPushedBody) {
+        __swift_bridge__$Vec_FfiPushedBody$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_FfiPushedBody$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (FfiPushedBody(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiPushedBodyRef> {
+        let pointer = __swift_bridge__$Vec_FfiPushedBody$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiPushedBodyRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiPushedBodyRefMut> {
+        let pointer = __swift_bridge__$Vec_FfiPushedBody$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiPushedBodyRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiPushedBodyRef> {
+        UnsafePointer<FfiPushedBodyRef>(OpaquePointer(__swift_bridge__$Vec_FfiPushedBody$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_FfiPushedBody$len(vecPtr)
     }
 }
 

@@ -181,6 +181,7 @@ mod close_window;
 mod compose;
 mod config;
 mod drawer_divider;
+mod edit_in_place_active;
 mod edit_in_place_page;
 mod editor;
 mod extras;

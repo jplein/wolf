@@ -96,7 +96,8 @@ use discriminants::{
 // Re-export the bridge's transparent structs so rlib consumers (the Rust tests) can name them;
 // the opaque types and `wolf_ffi_start` are already crate-root `pub` items.
 pub use ffi::{
-    FfiColor, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent, FfiViewport,
+    FfiColor, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent, FfiUnit,
+    FfiViewport,
 };
 
 /// How long [`wolf_ffi_app_state_flush`] blocks waiting for the state writer
@@ -170,6 +171,13 @@ mod ffi {
         botline: u64,
         curline: u64,
         linecount: u64,
+    }
+
+    // A unit of a body's unit table, 1-based lines; both 0 for none.
+    #[swift_bridge(swift_repr = "struct")]
+    struct FfiUnit {
+        first_line: u32,
+        last_line: u32,
     }
 
     // The cursor as an editor grid frame holds it: all 0 unless `visible`, which only the frame of
@@ -605,6 +613,9 @@ mod ffi {
         // The body core last pushed for Markdown buffer `source_bufnr`, swapped into a loaded page.
         // A snapshot read; empty before a push or when the core is gone.
         fn preview_body(&self, source_bufnr: i64) -> String;
+        // That body whole, its HTML, page and unit lookup from one snapshot read; empty before a
+        // push or when the core is gone.
+        fn pushed_body(&self, source_bufnr: i64) -> FfiPushedBody;
         // The whole page around that body with `root_style` on its `<html>` tag, for a full load.
         // A snapshot read; empty before a push or when the core is gone.
         fn preview_page(&self, source_bufnr: i64, root_style: String) -> String;
@@ -844,6 +855,17 @@ mod ffi {
         fn cursor_line(&self) -> u32;
         // The window's own cursor COLUMN, a 0-based CHARACTER column; 0 whenever the line is.
         fn cursor_col(&self) -> u32;
+    }
+
+    extern "Rust" {
+        type FfiPushedBody;
+
+        // The body's HTML; "" for none.
+        fn html(&self) -> String;
+        // The whole page around the body with `root_style` on its `<html>` tag; "" for none.
+        fn page(&self, root_style: String) -> String;
+        // The unit of the body's table that holds 1-based `line`, the last past its end; 0s for none.
+        fn unit_at_line(&self, line: u32) -> FfiUnit;
     }
 
     extern "Rust" {
@@ -3749,7 +3771,7 @@ fn dom_fixture(name: &str) -> Option<&'static str> {
 /// The active-range fixtures of wolf-core's `tests/testdata/active-range/`, each by its file
 /// stem, which [`wolf_ffi_active_range_fixture`], [`wolf_ffi_active_range_scenario`] and
 /// [`wolf_ffi_active_range_check`] serve.
-const ACTIVE_RANGE_FIXTURES: [(&str, &str); 3] = [
+const ACTIVE_RANGE_FIXTURES: [(&str, &str); 4] = [
     (
         "kinds",
         include_str!("../../wolf-core/tests/testdata/active-range/kinds.markdown"),
@@ -3757,6 +3779,10 @@ const ACTIVE_RANGE_FIXTURES: [(&str, &str); 3] = [
     (
         "scrolling",
         include_str!("../../wolf-core/tests/testdata/active-range/scrolling.markdown"),
+    ),
+    (
+        "swap",
+        include_str!("../../wolf-core/tests/testdata/active-range/swap.markdown"),
     ),
     (
         "unbalanced",
@@ -4137,6 +4163,17 @@ pub struct FfiInPlace {
     source_full_width: bool,
     cursor_line: u32,
     cursor_col: u32,
+}
+
+// --- FfiPushedBody: one body core pushed, read whole (opaque to Swift) ---
+
+/// One body core pushed for a Markdown buffer, as
+/// [`WolfCoreHandle::pushed_body`](WolfCoreHandle::pushed_body) read it in one snapshot read, so
+/// that its HTML, its page and its unit lookup all come from that one body. `None` before a push,
+/// and once the core is shut down.
+#[derive(Default)]
+pub struct FfiPushedBody {
+    body: Option<wolf_core::PreviewBody>,
 }
 
 // --- FfiPreviewAsset: one image served to a preview (opaque to Swift) ---

@@ -1,9 +1,13 @@
 //! The methods of [`FfiPreview`], one open preview pane, of [`FfiInPlace`], the page of one
-//! window of an edit pane that edits in place, and of [`FfiPreviewAsset`] and
-//! [`FfiPreviewLink`], what core answers a preview's scheme handler and a clicked link.
+//! window of an edit pane that edits in place, of [`FfiPushedBody`], one body core pushed, and of
+//! [`FfiPreviewAsset`] and [`FfiPreviewLink`], what core answers a preview's scheme handler and a
+//! clicked link.
 
 use crate::discriminants::preview_link_kind;
-use crate::{guarded, FfiInPlace, FfiPreview, FfiPreviewAsset, FfiPreviewLink};
+use crate::{
+    guarded, FfiInPlace, FfiPreview, FfiPreviewAsset, FfiPreviewLink, FfiPushedBody, FfiUnit,
+};
+use wolf_core::markdown::{preview_page, unit_at_line, PreviewTheme};
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::preview::link::{base_uri_for, PreviewLink};
 use wolf_core::{InPlaceInfo, MarkdownCursor, PreviewInfo};
@@ -223,6 +227,54 @@ impl FfiInPlace {
             cursor_line: info.cursor.line,
             cursor_col: info.cursor.col,
         }
+    }
+}
+
+impl FfiUnit {
+    /// No unit: both lines `0`.
+    const NONE: Self = Self {
+        first_line: 0,
+        last_line: 0,
+    };
+}
+
+impl FfiPushedBody {
+    /// The body's HTML, which a front-end swaps into a loaded page; `""` for none.
+    #[must_use]
+    pub fn html(&self) -> String {
+        guarded(None, String::new(), || {
+            self.body
+                .as_ref()
+                .map_or_else(String::new, |body| body.body.to_string())
+        })
+    }
+
+    /// The whole page around the body with `root_style` on its `<html>` tag, for a full load, as
+    /// [`WolfCoreHandle::preview_page`](crate::WolfCoreHandle::preview_page) composes it; `""` for
+    /// none.
+    #[must_use]
+    pub fn page(&self, root_style: String) -> String {
+        guarded(None, String::new(), || {
+            self.body.as_ref().map_or_else(String::new, |body| {
+                preview_page(PreviewTheme::Default, &body.body, &root_style)
+            })
+        })
+    }
+
+    /// The unit of the body's unit table that holds the 1-based `line`, the last unit for a line
+    /// past the table's end, as [`unit_at_line`] finds it; both lines `0` for none, as for line
+    /// `0` or no body.
+    #[must_use]
+    pub fn unit_at_line(&self, line: u32) -> FfiUnit {
+        guarded(None, FfiUnit::NONE, || {
+            self.body
+                .as_ref()
+                .and_then(|body| unit_at_line(&body.units, line))
+                .map_or(FfiUnit::NONE, |unit| FfiUnit {
+                    first_line: unit.first_line,
+                    last_line: unit.last_line,
+                })
+        })
     }
 }
 

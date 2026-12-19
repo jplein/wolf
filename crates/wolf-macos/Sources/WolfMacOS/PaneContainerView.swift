@@ -122,6 +122,12 @@ final class PaneContainerView: NSView {
   /// `previewNamesByGrid`. Read by `drawScrollbars` and the paint key to hide the synthetic
   /// scrollbar beside a page, and by the wheel, click-focus and link paths.
   var pageKinds: [Int64: PageHostSeam.Kind] = [:]
+  /// The body each window's page was last handed, by a swap or a full load, whose unit table its
+  /// active range is found in.
+  var shownBodies: [Int64: FfiPushedBody] = [:]
+  /// The active range each edit-in-place page was last sent, or that its full load in flight
+  /// applies once it finishes.
+  var appliedActivations: [Int64: PageActivationSeam.Activation] = [:]
   /// The `(sourceBufnr, bodyVersion)` each preview window's web view was last loaded
   /// at, so a reload (a pushed body swapped in, or core's page loaded) fires when the
   /// window's bound source BUFFER changed (a reused preview pane switching sources) OR

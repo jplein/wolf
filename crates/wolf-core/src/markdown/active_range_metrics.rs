@@ -227,13 +227,14 @@ for (const step of STEPS) {
   } else if (step.op === 'deactivate') {
     logic.deactivate();
   } else if (step.op === 'swap') {
+    const y = window.scrollY;
     const parsed = new DOMParser().parseFromString('<body>' + pushed, 'text/html');
     const frag = document.createDocumentFragment();
     while (parsed.body.firstChild) {
       frag.appendChild(parsed.body.firstChild);
     }
     document.body.replaceChildren(frag);
-    logic.reapply();
+    logic.reapply(y);
   } else if (step.op === 'scroll') {
     let y = 0;
     if (step.unit !== null) {
@@ -295,7 +296,7 @@ enum Op {
     },
     /// `scroll top` (`None`) or `scroll <label>`, to the unit's first displayed tag.
     Scroll(Option<(u32, u32)>),
-    /// A body swap, then `reapply()`.
+    /// A body swap, then `reapply` with the scroll position read before it.
     Swap,
     /// `deactivate()`.
     Deactivate,
@@ -472,10 +473,10 @@ impl Fixture {
     /// [`ACTIVE_RANGE_SCRIPT`], reads the page, then runs each step and reads the page after it,
     /// and returns the readings as a JSON string for [`check`].
     ///
-    /// A `swap` parses the body the page held before the first step and swaps it in with one
-    /// `replaceChildren`, then calls `reapply()`, as a front-end's own swap does. A `scroll`
-    /// scrolls through the page's own `scrollTo` and waits 100 ms, never an animation frame;
-    /// every other step runs and is read in one task.
+    /// A `swap` reads `window.scrollY`, parses the body the page held before the first step and
+    /// swaps it in with one `replaceChildren`, then calls `reapply` with the position it read, as
+    /// a front-end's own swap does. A `scroll` scrolls through the page's own `scrollTo` and
+    /// waits 100 ms, never an animation frame; every other step runs and is read in one task.
     pub fn scenario_script(&self) -> String {
         let steps: Vec<Value> = self
             .ops

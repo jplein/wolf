@@ -350,6 +350,8 @@ use super::*;
 ///   its observables are colour extents and a frozen state's scroll.
 /// * `edit_in_place_page_width_and_colours_under_cage` captures two PNGs and OCRs none: its
 ///   observables are colour extents and probes.
+/// * `edit_in_place_page_hides_the_cursors_unit_under_cage` captures nothing: its observable
+///   is the active-range log the app writes to the cage log, the page's own readings.
 /// * The New Tab smokes in `new_tab.rs` assert on [`EMPTY_STATE_OCR`] and
 ///   [`TG_OCR_TREE_ROW`], covered through their owners' rows, and on the empty tab's title,
 ///   `new_tab::NT_OCR_TITLE`, which has no row: [`TEMP_CWD_PREFIX`] spells it, so the

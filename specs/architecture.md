@@ -222,6 +222,10 @@ A front-end joins `previews` or `in_place` to `preview_bodies` by `source_bufnr`
 
 The page logic of an edit pane that edits in place is core's `ACTIVE_RANGE_SCRIPT`, as [Active range](markdown-stylesheet.md#active-range) specifies: it hides the units under the cursor behind a slot, and applies the range again to each swapped body in the swap's JavaScript task. Both front-ends evaluate that one source in the page, and neither holds a copy.
 
+Each front-end chooses the active range of an edit-in-place page: the unit that holds the line of the window's own `InPlaceInfo.cursor` in the unit table of the body the page shows, as core's `markdown::unit_at_line` finds it, the last unit for a line past the table's end. It activates that unit whenever the unit changes and after every body swap, behind a slot whose height in CSS pixels is the unit's count of source lines times the height of one editor cell.
+
+A front-end deactivates the range when its pane stops showing the page, so a preview's page never has one. An edit-in-place page scrolls only as [Page rules](markdown-stylesheet.md#page-rules) says, and follows no cursor.
+
 What a previewed document may do — the content security policy in that head, page script off in both web views, the cancelling of every navigation a front-end did not issue, core's classification of a clicked link, and the `wolf-preview:` URL scheme through which core serves a page's images under its guard — is specified in [Preview trust](preview-trust.md).
 
 Whether a pane previews or edits is derived, never stored: a pane is in preview mode iff its window appears in `Snapshot.previews`, and in edit mode otherwise. An edit pane's edit-in-place mode is [pane-model state](pane-model.md#edit-in-place). The Preview and Edit commands act in place on the active pane — `open_preview()` replaces its buffer with the preview scratch, and its inverse `edit_source()` replaces the preview with the source. Both return the resulting buffer number, or `0`, and the front-end learns the new bind on the next wake rather than from the return value.

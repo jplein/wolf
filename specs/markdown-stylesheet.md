@@ -114,11 +114,11 @@ The tags move nothing. No unit is wrapped in an element, an attribute or a comme
 
 ## Active range
 
-The page of an edit pane that edits in place shows the units under the cursor, the active range, as raw source in a slot, and the rest of the document rendered. The page logic is core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), one source that each front-end evaluates in the page as it does its own page functions. It defines `window.__wolfInPlace` with these functions:
+The page of an edit pane that edits in place hides the units under the cursor, the active range, behind an empty slot, and shows the rest of the document rendered. The page logic is core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), one source that each front-end evaluates in the page as it does its own page functions. It defines `window.__wolfInPlace` with these functions:
 
 - `activate(first, last, height)` makes the units that share a line with the 1-based source lines `first` to `last` the active range, behind one slot `height` CSS pixels tall. It releases the range active before, and given the active range again it changes only the slot's height.
 - `deactivate()` releases the active range.
-- `reapply()` applies the active range to the body as it stands. A front-end that swaps a pushed body into the page calls it in the same JavaScript task as the swap, so no frame shows the new body with nothing active.
+- `reapply(y)` applies the active range to the body as it stands and holds the scroll position `y`, or `window.scrollY` when `y` is no number. A front-end that swaps a pushed body into the page calls it with the `window.scrollY` it read before the swap, in the same JavaScript task as the swap, so no frame shows the new body with nothing active. The position is read first because the body without its slot can leave the page too short for it, and the engine then clamps the scroll.
 - `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
 
 A caller passes whole units, as the [unit table](#unit-tags) gives them. A range that shares a line with no unit hides nothing and places no slot.
@@ -141,7 +141,7 @@ Its left edge and width are the content column's, the body's content box, whatev
 
 ### Page rules
 
-`activate()`, `deactivate()` and `reapply()` each hold `window.scrollY` across their change of the page, scrolling back to it when the engine's scroll anchoring moved it. So the change scrolls nothing: everything above the range it changes, on a retarget above the upper of the range left and the range entered, keeps its place on screen, and a slot whose height changes grows or shrinks downward. Going down, a retarget's new slot therefore stands lower or higher than its rendered form stood, by the difference between the left range's rendered height and its slot's height.
+`activate()`, `deactivate()` and `reapply()` each hold the scroll position across their change of the page, scrolling back to it when the engine's scroll anchoring or clamping moved it. So the change scrolls nothing: everything above the range it changes, on a retarget above the upper of the range left and the range entered, keeps its place on screen, and a slot whose height changes grows or shrinks downward. Going down, a retarget's new slot therefore stands lower or higher than its rendered form stood, by the difference between the left range's rendered height and its slot's height.
 
 `activate()` then scrolls only when the slot is not wholly inside the viewport, `window.innerHeight` tall, and by the least whole number of pixels that shows it, with its top and bottom in the document's coordinates: to `ceil(bottom - innerHeight)` when it is below, and to `floor(top)` when it is above. A slot that no whole scroll position shows whole is shown from its top, at `floor(top)`. Scrolling never changes the active range, and a slot scrolled out of view keeps its height.
 

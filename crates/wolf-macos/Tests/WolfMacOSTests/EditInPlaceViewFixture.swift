@@ -130,6 +130,38 @@ final class EditInPlaceViewFixture {
     return evaluateInLoadedPage(script, in: web, file: file, line: line)
   }
 
+  /// The `cursor_line()` of the pane's window's `in_place()` row, or `nil` when it has none.
+  func cursorLine() -> UInt32? {
+    // `in_place()` yields borrowed refs valid only in the loop body, so copy the scalar out.
+    for row in handle.in_place() where row.win() == win {
+      return row.cursor_line()
+    }
+    return nil
+  }
+
+  /// Runs render wakes, running `script` in the page after each as `evaluateInPage` runs it, until
+  /// its answer satisfies `done` or `PreviewViewFixture.pageTimeout` passes, and returns the last
+  /// answer, or why the last run gave none.
+  func answer(_ script: String, until done: (String) -> Bool) -> String {
+    var last = ""
+    _ = base.live.waitFor(timeout: PreviewViewFixture.pageTimeout) {
+      container.onRenderWake()
+      guard let web else {
+        last = "(no web view)"
+        return false
+      }
+      switch runInPage(script, in: web) {
+      case .success(let value):
+        last = value
+        return done(value)
+      case .failure(let error):
+        last = "(\(error))"
+        return false
+      }
+    }
+    return last
+  }
+
   /// Puts back the setting `init` found, through a toggle over the active edit pane when its mode
   /// differs, which sets the setting to the mode after the flip.
   private static func restore(_ settingBefore: Bool, base: TerminalViewFixture) {

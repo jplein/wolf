@@ -13,9 +13,9 @@ use crate::{
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiEndReply, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize,
     FfiHistoryEntry, FfiInPlace, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem,
-    FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch,
-    FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer,
-    FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
+    FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiPushedBody,
+    FfiScrollEvent, FfiSearch, FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo, FfiToast,
+    FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
 use wolf_core::markdown::preview_colour_properties;
@@ -1550,6 +1550,24 @@ impl WolfCoreHandle {
                 .and_then(|c| c.preview_body(source_bufnr))
                 .map(|b| b.body.to_string())
                 .unwrap_or_default()
+        })
+    }
+
+    /// The body core last pushed for Markdown buffer `source_bufnr`, whole
+    /// ([`wolf_core::WolfCore::preview_body`]): its HTML, its page and the lookup of a line in its
+    /// unit table, all from this one read, for a front-end that keeps the table of the body its
+    /// page shows.
+    ///
+    /// A snapshot read, with no RPC. Holds no body before core pushed one, once no page shows the
+    /// source, or once the core has been shut down.
+    #[must_use]
+    pub fn pushed_body(&self, source_bufnr: i64) -> FfiPushedBody {
+        guarded(Some(self), FfiPushedBody::default(), || FfiPushedBody {
+            body: self
+                .core
+                .borrow()
+                .as_ref()
+                .and_then(|c| c.preview_body(source_bufnr)),
         })
     }
 

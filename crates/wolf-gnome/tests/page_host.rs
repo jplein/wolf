@@ -1,9 +1,11 @@
 //! Tests for `wolf_gnome::page_host`, which page a pane hosts and what each kind of page lets
-//! through, and `wolf_gnome::page_follow`, how an edit-in-place page follows its cursor.
+//! through, and `wolf_gnome::page_activation`, which unit an edit-in-place page shows as its active
+//! range and the scripts that tell the page.
 //!
 //! Pure: no display, no Neovim and no compositor. Whether the pane view hosts the page these
-//! answers name, and whether WebKitGTK scrolls as the follow script says, are the edit-in-place
-//! page smokes' questions, in `smoke_headless/edit_in_place_page.rs`.
+//! answers name, and whether WebKitGTK shows the active range the scripts ask, are the
+//! edit-in-place smokes' questions, in `smoke_headless/edit_in_place_page.rs` and
+//! `smoke_headless/edit_in_place_active.rs`.
 //!
 //! | ID | Test | Kind |
 //! | --- | --- | --- |
@@ -12,16 +14,16 @@
 //! | PG3 | [`a_window_in_both_hosts_the_preview`] | join |
 //! | PG4 | [`only_a_preview_page_forwards_the_pointer`] | kind |
 //! | PG5 | [`only_a_preview_page_previews_a_linked_file`] | kind |
-//! | PF1 | [`the_unknown_cursor_names_no_marker_and_gets_no_script`] | anchors |
-//! | PF2 | [`a_column_past_the_stride_names_its_rounded_marker_then_its_line`] | anchors |
-//! | PF3 | [`a_column_short_of_the_stride_names_its_line_marker_once`] | anchors |
-//! | PF4 | [`a_page_owes_a_scroll_to_a_known_cursor_it_has_not_followed`] | due |
-//! | PF5 | [`the_script_tries_the_cursors_markers_and_scrolls_by_the_band`] | script |
+//! | PA1 | [`the_cursors_unit_is_active_behind_a_slot_of_its_lines`] | activation |
+//! | PA2 | [`no_unit_is_active_for_an_unknown_cursor_or_cell`] | activation |
+//! | PA3 | [`the_scripts_activate_and_deactivate_through_the_page_logic`] | script |
+//! | PA4 | [`the_swap_reapplies_with_the_scroll_read_before_it`] | script |
 
 use std::path::PathBuf;
 
+use wolf_core::markdown::Unit;
 use wolf_core::{InPlaceInfo, MarkdownCursor, PreviewInfo};
-use wolf_gnome::page_follow::{anchor_ids, follow_due, follow_js};
+use wolf_gnome::page_activation::{activate_js, activation, swap_js, Activation, DEACTIVATE_JS};
 use wolf_gnome::page_host::{hosted_page, HostedPage, PageKind};
 
 /// A window's `Snapshot::previews` entry. Its buffer and path differ from [`in_place`]'s, so a
@@ -67,9 +69,9 @@ fn a_preview_window_hosts_a_preview_page_of_its_source() {
         page,
         Some(preview_page()),
         "a window with only a previews entry must host a Preview page of that entry's buffer, \
-         path and full-width flag, following no cursor (line 0). None means the preview's page \
-         is lost; another kind, buffer or flag means the entry was misread; a nonzero cursor \
-         means a preview would scroll to a cursor this front-end never gives it"
+         path and full-width flag, with no cursor (line 0) whose unit it shows. None means the \
+         preview's page is lost; another kind, buffer or flag means the entry was misread; a \
+         nonzero cursor means a preview's page has a cursor's unit to show as an active range"
     );
 }
 
@@ -88,7 +90,8 @@ fn an_in_place_window_hosts_an_edit_in_place_page_of_its_entry() {
         Some(want),
         "a window with only an in_place entry must host an EditInPlace page of that entry's \
          buffer, path, full-width flag and cursor. None means the pane shows its grid where it \
-         should show the page; a cursor of line 0 means the page never follows its cursor"
+         should show the page; a cursor of line 0 means the page never shows its cursor's unit \
+         as its active range"
     );
 }
 
@@ -132,119 +135,109 @@ fn only_a_preview_page_previews_a_linked_file() {
     );
 }
 
+/// The height of one editor cell the activation tests pass, in CSS pixels.
+const CELL_H: f64 = 17.5;
+
+/// A unit table written out by hand: a heading's unit, a paragraph's with blank lines after it,
+/// and a last paragraph's.
+fn units() -> [Unit; 3] {
+    [
+        Unit {
+            first_line: 1,
+            last_line: 2,
+        },
+        Unit {
+            first_line: 3,
+            last_line: 6,
+        },
+        Unit {
+            first_line: 7,
+            last_line: 7,
+        },
+    ]
+}
+
 #[test]
-fn the_unknown_cursor_names_no_marker_and_gets_no_script() {
-    let cursor = at(0, 7);
+fn the_cursors_unit_is_active_behind_a_slot_of_its_lines() {
+    for (line, first, last, height) in [
+        (1, 1, 2, 35.0),
+        (4, 3, 6, 70.0),
+        (5, 3, 6, 70.0),
+        (7, 7, 7, 17.5),
+        (9, 7, 7, 17.5),
+    ] {
+        let want = Activation {
+            first,
+            last,
+            height,
+        };
+        assert_eq!(
+            activation(&units(), at(line, 4), CELL_H),
+            Some(want),
+            "a cursor on line {line} must activate the unit {first}-{last} behind a slot of its \
+             {} lines times the {CELL_H} px cell, {height} px; line 9 is past the table's end, so \
+             it takes the last unit. Another unit means the cursor's line was looked up wrongly; \
+             another height means the slot is not the unit's lines in cells; None leaves the \
+             cursor's unit shown",
+            last - first + 1
+        );
+    }
+}
+
+#[test]
+fn no_unit_is_active_for_an_unknown_cursor_or_cell() {
     assert_eq!(
-        anchor_ids(cursor),
-        Vec::<String>::new(),
-        "line 0 is the cursor-unknown sentinel, so it names no marker; any id means the page \
-         scrolls to a line the cursor never reported"
-    );
-    assert_eq!(
-        follow_js(cursor),
+        activation(&units(), at(0, 0), CELL_H),
         None,
-        "the cursor-unknown sentinel gets no script; Some means the page runs a scroll with no \
-         marker to scroll to"
+        "line 0 is the cursor-unknown sentinel, so no unit is active; Some hides a unit no cursor \
+         is in"
+    );
+    assert_eq!(
+        activation(&[], at(3, 0), CELL_H),
+        None,
+        "a table with no unit gives nothing to activate"
+    );
+    for cell_h in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            activation(&units(), at(3, 0), cell_h),
+            None,
+            "a cell height of {cell_h} gives no slot height, so no unit is active; Some sends the \
+             page a slot of no usable height"
+        );
+    }
+}
+
+#[test]
+fn the_scripts_activate_and_deactivate_through_the_page_logic() {
+    let script = activate_js(Activation {
+        first: 3,
+        last: 6,
+        height: 70.0,
+    });
+    assert_eq!(
+        script, "window.__wolfInPlace && window.__wolfInPlace.activate(3, 6, 70);",
+        "the activation script must call the page logic's activate with the unit's first and last \
+         line and the slot's height"
+    );
+    assert_eq!(
+        DEACTIVATE_JS, "window.__wolfInPlace && window.__wolfInPlace.deactivate();",
+        "the deactivation script must call the page logic's deactivate"
     );
 }
 
 #[test]
-fn a_column_past_the_stride_names_its_rounded_marker_then_its_line() {
-    for (cursor, want) in [
-        (at(150, 230), ["wl-150-200", "wl-150-0"]),
-        (at(3, 100), ["wl-3-100", "wl-3-0"]),
-    ] {
-        assert_eq!(
-            anchor_ids(cursor),
-            want,
-            "cursor {cursor:?} must name the marker at its column rounded down to the stride of \
-             100, then its line's own marker. An unrounded column names a marker core never \
-             emits; a missing line marker leaves no fallback when the column marker is absent"
-        );
-    }
-}
-
-#[test]
-fn a_column_short_of_the_stride_names_its_line_marker_once() {
-    for cursor in [at(7, 42), at(7, 99)] {
-        assert_eq!(
-            anchor_ids(cursor),
-            ["wl-7-0"],
-            "cursor {cursor:?} lies before the first column marker, so it names its line's \
-             marker alone, once; two entries mean the line marker is tried twice"
-        );
-    }
-}
-
-#[test]
-fn a_page_owes_a_scroll_to_a_known_cursor_it_has_not_followed() {
-    let c = at(40, 3);
-    let other = at(41, 3);
-    for (cursor, followed, want, meaning) in [
-        (
-            at(0, 0),
-            None,
-            false,
-            "the unknown cursor is owed no scroll, even by a page that followed none",
-        ),
-        (
-            c,
-            Some(c),
-            false,
-            "a page that followed this cursor owes no second scroll, or every wake scrolls it",
-        ),
-        (
-            c,
-            None,
-            true,
-            "a page that followed no cursor owes a scroll to a known one, or it never arrives",
-        ),
-        (
-            c,
-            Some(other),
-            true,
-            "a page that followed another cursor owes a scroll, or it does not follow a move",
-        ),
-    ] {
-        assert_eq!(
-            follow_due(cursor, followed),
-            want,
-            "follow_due({cursor:?}, {followed:?}): {meaning}"
-        );
-    }
-}
-
-#[test]
-fn the_script_tries_the_cursors_markers_and_scrolls_by_the_band() {
-    let script = follow_js(at(150, 230)).expect("a known cursor gets a script");
-    for (part, meaning) in [
-        (
-            r#"ids = ["wl-150-200","wl-150-0"]"#,
-            "the cursor's own markers, column marker first",
-        ),
-        (
-            "line - i <= 200",
-            "the scan above the line, bounded at 200 lines",
-        ),
-        (
-            r#".wolf-src[data-col="0"]"#,
-            "the sweep over line markers alone",
-        ),
-        (
-            "Math.max(48, vh * 0.15)",
-            "the band's floor of 48 px and its fraction of 0.15",
-        ),
-        ("vh * 0.35)", "the band's ceiling of 0.35 of the viewport"),
-        (
-            "top - vh * 0.33)",
-            "the rest position at 0.33 of the viewport",
-        ),
-    ] {
-        assert!(
-            script.contains(part),
-            "the follow script for cursor 150/230 lacks {part:?}, {meaning}; it reads \
-             {script:?}"
-        );
-    }
+fn the_swap_reapplies_with_the_scroll_read_before_it() {
+    let activation = Activation {
+        first: 3,
+        last: 6,
+        height: 70.0,
+    };
+    assert_eq!(
+        swap_js("SWAP;", activation),
+        "(function () { var y = window.scrollY; SWAP; var logic = window.__wolfInPlace; \
+         if (!logic) { return; } logic.reapply(y); logic.activate(3, 6, 70); })();",
+        "the swap must read the scroll before the swap, run the swap, then reapply with the \
+         position it read and activate the unit, in one function. A reapply with no position \
+         holds the scroll a shorter page clamped"
+    );
 }

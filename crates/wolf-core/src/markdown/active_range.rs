@@ -16,13 +16,15 @@
 ///   releasing the range active before. Given the active range again, it changes only the slot's
 ///   height.
 /// - `deactivate()` releases the active range.
-/// - `reapply()` applies the active range to the body as it stands, after a front-end swapped a
-///   pushed body into the page, in the same JavaScript task as the swap.
+/// - `reapply(y)` applies the active range to the body as it stands, after a front-end swapped a
+///   pushed body into the page, in the same JavaScript task as the swap. `y` is the scroll
+///   position the front-end read before the swap, or `window.scrollY` when it is no number.
 /// - `slot()` answers the slot's box in the document's coordinates, `{top, left, width, height}`,
 ///   or `null` when no slot stands.
 ///
 /// Each of `activate`, `deactivate` and `reapply` holds the page's scroll position across its
-/// change, and every scroll it makes is a `window.scrollTo` to whole CSS pixels.
+/// change, `reapply` the one it is given, and every scroll it makes is a `window.scrollTo` to
+/// whole CSS pixels.
 ///
 /// It is a whole script and also valid as statements inside an async function body, so a test
 /// may run it in one script before another, as the DOM tests run it before `MEASURE_SCRIPT`.
@@ -248,8 +250,10 @@ pub const ACTIVE_RANGE_SCRIPT: &str = r##"(() => {
       range = null;
       settle(y, false);
     },
-    reapply() {
-      const y = Math.round(window.scrollY);
+    reapply(before) {
+      // A swap that left the page shorter clamps the scroll when it is next read, so the caller
+      // passes the position it read before the swap. See specs/markdown-stylesheet.md#active-range
+      const y = Math.round(Number.isFinite(before) ? before : window.scrollY);
       release();
       if (range !== null) {
         apply();

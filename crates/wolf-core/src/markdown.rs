@@ -590,6 +590,22 @@ pub fn unit_table(source: &str) -> Vec<Unit> {
     unit_walk(source).units
 }
 
+/// The unit of `units`, a unit table as [`unit_table`] gives it, that holds the 1-based source
+/// `line`, or the table's last unit for a line past its last, as when a cursor has outrun the
+/// body the table came with.
+///
+/// `None` for line `0`, the cursor-unknown sentinel of [`crate::MarkdownCursor`], and for an
+/// empty table, which [`unit_table`] never gives. It is the one lookup from a cursor's line to
+/// its unit, which each front-end makes over the table of the body its page shows.
+#[must_use]
+pub fn unit_at_line(units: &[Unit], line: u32) -> Option<Unit> {
+    if line == 0 {
+        return None;
+    }
+    let index = units.partition_point(|unit| unit.last_line < line);
+    units.get(index).or_else(|| units.last()).copied()
+}
+
 impl Unit {
     /// The unit as its tags name it, `F-L` (specs/markdown-stylesheet.md#unit-tags).
     fn tag_name(&self) -> String {

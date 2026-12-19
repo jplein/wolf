@@ -1,10 +1,12 @@
 //! The edit-in-place page smokes: an edit pane that edits in place shows its Markdown buffer's
-//! rendered page and stays an edit pane; the page takes the wheel and a click and follows the
-//! pane's own cursor; and its root carries a preview's width and colours.
+//! rendered page and stays an edit pane; the page takes the wheel and a click; and its root
+//! carries a preview's width and colours. Which unit the page hides behind its slot is
+//! `edit_in_place_active`'s question.
 //!
 //! The observables are OCR of captures, readbacks the captive Neovim writes, a saved file and
 //! raw pixels. A page is shown with `:WolfToggleEditInPlace` on the active edit pane, whose
-//! setting lands in the smoke's own state directory.
+//! setting lands in the smoke's own state directory. The page hides the unit that holds the
+//! cursor, so each capture that reads a term has the cursor in another unit.
 
 use super::config::FULLWIDTH_SMOKE_FONT_PT;
 use super::extras::{Evidence, EXTRAS_HELPERS};
@@ -109,10 +111,10 @@ const EP_A_CODES: &str = "Exit 69: Neovim did not answer the `:messages` readbac
 /// Body of [`edit_in_place_page_shows_the_rendered_buffer_under_cage`], appended to
 /// [`POINTER_PREAMBLE`] and [`EXTRAS_HELPERS`].
 ///
-/// Open [`EP_DOC_FILE`], park the cursor and capture P0; toggle in place, capture I1; type
-/// [`EP_TYPED_MARKER`] on a new line, capture I2; save with Ctrl+Shift+S; toggle plain, capture
-/// P1; toggle in place, capture I3; open [`EP_NOTE_FILE`], capture T; open [`EP_DOC_FILE`] again,
-/// capture I4. Then run `:WolfEdit` and read `:messages` back, and run `:WolfPreview` and read
+/// Open [`EP_DOC_FILE`], park the cursor on a new last line and capture P0; toggle in place,
+/// capture I1; type [`EP_TYPED_MARKER`] on a new line and move back up a line, capture I2; save
+/// with Ctrl+Shift+S; toggle plain, capture P1; toggle in place, capture I3; open
+/// [`EP_NOTE_FILE`], capture T; open [`EP_DOC_FILE`] again at its last line, capture I4. Then run `:WolfEdit` and read `:messages` back, and run `:WolfPreview` and read
 /// the current buffer's name back.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
@@ -127,6 +129,7 @@ RENDER_SETTLE=2.0
 
 # --- P0: the plain grid -------------------------------------------------------
 nvim_ex "e $EP_DOC"
+wtype -- G
 wtype -- o
 wtype -k Escape
 sleep "$SETTLE"
@@ -143,6 +146,7 @@ grim "$EP_I1"
 wtype -- o
 wtype -- "$EP_TYPED"
 wtype -k Escape
+wtype -- k
 sleep "$RENDER_SETTLE"
 grim "$EP_I2"
 
@@ -161,6 +165,7 @@ grim "$EP_I3"
 nvim_ex "e $EP_NOTE"
 grim "$EP_T"
 nvim_ex "e $EP_DOC"
+wtype -- G
 sleep "$EP_PAGE_SETTLE"
 grim "$EP_I4"
 
@@ -189,7 +194,8 @@ exit 0
 /// its plain grid, its page, a typed line, a Save, the two toggles, [`EP_NOTE_FILE`] and back,
 /// then runs `:WolfEdit` and `:WolfPreview` on the pane. The fixture's HTML comment holds
 /// [`EP_SOURCE_LINE`], which the grid draws and the page does not, so each capture says which of
-/// the two is on screen. The cursor is parked off every asserted row of a grid capture.
+/// the two is on screen. The cursor is parked off every asserted row of a grid capture, and out of
+/// the unit of every heading a page capture reads, which the page hides.
 ///
 /// ## Assertions
 ///
@@ -480,7 +486,8 @@ pub(crate) const EP_TOP_HEADING: &str = "# ZZTOPHOTEL";
 /// [`EP_TOP_HEADING`]'s word as OCR reads it, lowercased.
 pub(crate) const EP_OCR_TOP: &str = "zztophotel";
 
-/// The `h1` after [`EP_NEAR_PARAGRAPHS`] paragraphs, on [`ep_far_line`].
+/// The `h1` after [`EP_NEAR_PARAGRAPHS`] paragraphs, on [`ep_far_line`], which the wheel must not
+/// reach.
 pub(crate) const EP_FAR_HEADING: &str = "# ZZFARGOLF";
 
 /// [`EP_FAR_HEADING`]'s word as OCR reads it, lowercased.
@@ -497,7 +504,7 @@ pub(crate) const EP_OCR_HIDDEN: &str = "zzhideromeo";
 /// past what [`EP_WHEEL_DETENTS`] scroll.
 const EP_NEAR_PARAGRAPHS: usize = 400;
 
-/// How many follow [`EP_FAR_HEADING`], so the page can put it at its rest position.
+/// How many follow [`EP_FAR_HEADING`], so it is not the buffer's last line.
 const EP_FAR_PARAGRAPHS: usize = 160;
 
 /// How many wheel detents each wheel leg sends.
@@ -525,7 +532,7 @@ pub(crate) const EP_R1_NAME: &str = "wolf_gnome_ep_r1.txt";
 /// The same readback after the wheel over the strip.
 pub(crate) const EP_R2_NAME: &str = "wolf_gnome_ep_r2.txt";
 
-/// The same readback after the page returns at the far heading.
+/// The same readback after the cursor moved to the far heading and the page returned.
 pub(crate) const EP_R3_NAME: &str = "wolf_gnome_ep_r3.txt";
 
 /// The readback of `[bufname('%'), line('.')]` after the press on the strip.
@@ -571,9 +578,10 @@ const EP_B_CODES: &str = "Exit 45: Neovim did not answer readback R0, before the
 ///
 /// Open [`EP_LEFT_FILE`], split [`EP_FROM_FILE`] off to its right and toggle it in place;
 /// capture B0 and read R0. Wheel over the page, capture B1, read R1; wheel over the right
-/// pane's strip, read R2. Move the cursor to [`ep_far_line`], capture B2; toggle plain and in
-/// place, capture B3, read R3. Move to the left pane, press the right pane's strip, read R4.
-/// Move the cursor to line 1, move to the left pane, capture B4, click the link, read R5.
+/// pane's strip, read R2. Move the cursor to [`ep_far_line`], toggle plain and in place, read
+/// R3. Move to the left pane, press the right pane's strip, read R4. Move the cursor to
+/// [`EP_TOP_HEADING`]'s line and toggle plain and in place, so the page arrives at its top with
+/// the link shown; move to the left pane, capture B4, click the link, read R5.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -581,7 +589,7 @@ const EP_B_CODES: &str = "Exit 45: Neovim did not answer readback R0, before the
 /// | --- | --- |
 /// | `45` to `50` | Neovim did not answer readback R0 to R5 |
 const EP_B_BODY: &str = r#"
-# The wheel's scroll, smooth or not, and the follow's.
+# The wheel's scroll, smooth or not, and a move's.
 SCROLL_SETTLE=2.0
 
 # $1 the readback, $2 its exit code: the current window's line and top line.
@@ -622,14 +630,12 @@ read_lines "$EP_R1" 46
 wheel_at "$EP_STRIP_X" "$EP_STRIP_Y"
 read_lines "$EP_R2" 47
 
-# --- B2: a move, then B3: an arrival -------------------------------------------
+# --- R3: a move, then a return -------------------------------------------------
 nvim_ex "call cursor($EP_FAR, 1)"
 sleep "$SCROLL_SETTLE"
-grim "$EP_B2"
 nvim_ex "WolfToggleEditInPlace"
 nvim_ex "WolfToggleEditInPlace"
 sleep "$EP_PAGE_SETTLE"
-grim "$EP_B3"
 read_lines "$EP_R3" 48
 
 # --- A press on the strip from the left pane -----------------------------------
@@ -643,8 +649,10 @@ wtype -k Return
 wait_file "$EP_R4" || exit 49
 
 # --- B4: the link, clicked from the left pane ----------------------------------
-nvim_ex "call cursor(1, 1)"
-sleep "$SCROLL_SETTLE"
+nvim_ex "call cursor($EP_TOP, 1)"
+nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfToggleEditInPlace"
+sleep "$EP_PAGE_SETTLE"
 chord_w h
 hsend motion 1 1
 sleep "$SETTLE"
@@ -667,8 +675,7 @@ exit 0
 const EP_LINK_REFUSAL: &str = "Link not followed: an edit pane's page opens no linked file";
 
 /// **An edit-in-place page scrolls under the wheel with no Neovim input, its strip forwards no
-/// wheel or press, it follows its own cursor on a move and on arrival, and a click on it makes
-/// its pane active and refuses a local link.**
+/// wheel or press, and a click on it makes its pane active and refuses a local link.**
 ///
 /// ## The scenario
 ///
@@ -678,7 +685,9 @@ const EP_LINK_REFUSAL: &str = "Link not followed: an edit pane's page opens no l
 /// middle and then over the right pane's strip, moves the cursor to [`ep_far_line`], toggles
 /// the pane plain and back, presses the strip from the left pane, and clicks the page's link
 /// from the left pane, reading the right window's lines back between the legs. Points come
-/// from [`preview_theme_pane_area`] and the strip's derived height.
+/// from [`preview_theme_pane_area`] and the strip's derived height. The page hides the unit
+/// that holds the cursor, so before B4 reads the link's ink the cursor moves out of the link's
+/// unit to [`EP_TOP_HEADING`]'s line, and the two toggles bring the page back at its top.
 ///
 /// ## Assertions
 ///
@@ -694,8 +703,6 @@ const EP_LINK_REFUSAL: &str = "Link not followed: an edit pane's page opens no l
 /// | B1 | B1 does not read [`EP_OCR_FAR`] | precondition |
 /// | EP13 | R1 equals R0 | precondition |
 /// | EP14 | R2, after the wheel over the strip, equals R0 | discriminator |
-/// | EP15 | B2, after the move, reads [`EP_OCR_FAR`] and not [`EP_OCR_HIDDEN`] | discriminator |
-/// | EP16 | B3, after the return, reads [`EP_OCR_FAR`] and not [`EP_OCR_HIDDEN`] | discriminator |
 /// | R3 | R3's line is [`ep_far_line`] and its top line another | precondition |
 /// | EP17 | R4 is [`EP_FROM_FILE`] at [`ep_far_line`] | discriminator |
 /// | B4 | B4's link ink is one small cluster holding the click point | calibration |
@@ -719,6 +726,11 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
 
     let from = ep_from_body();
     let far = ep_far_line(&from);
+    let top = from
+        .lines()
+        .position(|line| line == EP_TOP_HEADING)
+        .map(|index| index + 1)
+        .expect("ep_from_body writes EP_TOP_HEADING on a line of its own");
     let from_rest = from
         .replace(EP_TOP_HEADING, "")
         .replace(EP_FAR_HEADING, "")
@@ -778,12 +790,12 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
     );
 
     let png = |name: &str| runtime_dir.join(format!("wolf_gnome_ep_{name}.png"));
-    let (b0, b1, b2, b3, b4) = (png("b0"), png("b1"), png("b2"), png("b3"), png("b4"));
+    let (b0, b1, b4) = (png("b0"), png("b1"), png("b4"));
     let [r0, r1, r2, r3, r4, r5] = [
         EP_R0_NAME, EP_R1_NAME, EP_R2_NAME, EP_R3_NAME, EP_R4_NAME, EP_R5_NAME,
     ]
     .map(|name| runtime_dir.join(name));
-    for path in [&b0, &b1, &b2, &b3, &b4, &r0, &r1, &r2, &r3, &r4, &r5] {
+    for path in [&b0, &b1, &b4, &r0, &r1, &r2, &r3, &r4, &r5] {
         clear_evidence(path, SMOKE);
     }
 
@@ -798,6 +810,7 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
     cmd.env("EP_LEFT", EP_LEFT_FILE)
         .env("EP_FROM", EP_FROM_FILE)
         .env("EP_FAR", far.to_string())
+        .env("EP_TOP", top.to_string())
         .env("EP_PAGE_SETTLE", EP_PAGE_SETTLE)
         .env("EP_DETENTS", EP_WHEEL_DETENTS.to_string())
         .env("EP_AXIS", SCROLL_AXIS_VALUE)
@@ -809,8 +822,6 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
         .env("EP_LINK_Y", EP_LINK_CLICK_Y.to_string())
         .env("EP_B0", &b0)
         .env("EP_B1", &b1)
-        .env("EP_B2", &b2)
-        .env("EP_B3", &b3)
         .env("EP_B4", &b4)
         .env("EP_R0", &r0)
         .env("EP_R1", &r1)
@@ -828,13 +839,10 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
     let evidence = Evidence {
         smoke: SMOKE,
         status,
-        files: &[&b0, &b1, &b2, &b3, &b4, &r0, &r1, &r2, &r3, &r4, &r5],
+        files: &[&b0, &b1, &b4, &r0, &r1, &r2, &r3, &r4, &r5],
         codes: EP_B_CODES,
     };
-    evidence.require(
-        &[&b0, &b1, &b2, &b3, &b4, &r0, &r1, &r2, &r3, &r4, &r5],
-        "B0 to R5",
-    );
+    evidence.require(&[&b0, &b1, &b4, &r0, &r1, &r2, &r3, &r4, &r5], "B0 to R5");
     let extents = read_output_extents(&cwd, SMOKE);
     for (what, point) in [
         ("the page point", (right_x, page_y)),
@@ -844,8 +852,7 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
         assert_inside_extents(SMOKE, what, point, extents);
     }
 
-    let [b0_text, b1_text, b2_text, b3_text] =
-        [&b0, &b1, &b2, &b3].map(|path| ocr_to_lowercase(path));
+    let [b0_text, b1_text] = [&b0, &b1].map(|path| ocr_to_lowercase(path));
     let [lines0, lines1, lines2, lines3] =
         [&r0, &r1, &r2, &r3].map(|path| read_ints(path, 2, SMOKE));
     let r4_text = read_readback(&r4, SMOKE);
@@ -854,12 +861,7 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
     let r5_buffer = r5_text.lines().next().unwrap_or_default();
     let far_line = i64::try_from(far).expect("the far heading's line fits in an i64");
     let cluster = find_link_cluster(&decode_capture(&b4, SMOKE, "B4"), link_search_rect());
-    for (label, text) in [
-        ("B0", &b0_text),
-        ("B1", &b1_text),
-        ("B2", &b2_text),
-        ("B3", &b3_text),
-    ] {
+    for (label, text) in [("B0", &b0_text), ("B1", &b1_text)] {
         eprintln!("{SMOKE} readings: {label} OCR reads {text:?}");
     }
     eprintln!(
@@ -899,8 +901,9 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
     });
     pt_check(&mut failures, "B1", !b1_text.contains(EP_OCR_FAR), || {
         format!(
-            "precondition: B1 reads {EP_OCR_FAR:?} after the wheel alone, so EP15 cannot tell a \
-             followed cursor from the wheel's scroll; B1 reads {b1_text:?}"
+            "precondition: B1 reads {EP_OCR_FAR:?} after the wheel alone, so the wheel scrolled \
+             hundreds of paragraphs where {EP_WHEEL_DETENTS} detents were set to scroll a few \
+             dozen; B1 reads {b1_text:?}"
         )
     });
     pt_check(&mut failures, "EP13", lines1 == lines0, || {
@@ -913,21 +916,6 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
         format!(
             "after {EP_WHEEL_DETENTS} detents over the page's strip, R2 is {lines2:?} where R0 \
              was {lines0:?}: the strip forwarded the wheel to Neovim"
-        )
-    });
-    let shows_far = |text: &str| text.contains(EP_OCR_FAR) && !text.contains(EP_OCR_HIDDEN);
-    pt_check(&mut failures, "EP15", shows_far(&b2_text), || {
-        format!(
-            "after the cursor moved to line {far}, B2 must read {EP_OCR_FAR:?} and not \
-             {EP_OCR_HIDDEN:?}; it reads {b2_text:?}. Neither term means the page shows neither \
-             the far heading nor its comment's line."
-        )
-    });
-    pt_check(&mut failures, "EP16", shows_far(&b3_text), || {
-        format!(
-            "after the pane returned in place with its cursor on line {far}, B3 must read \
-             {EP_OCR_FAR:?} and not {EP_OCR_HIDDEN:?}; it reads {b3_text:?}. {EP_OCR_TOP:?} \
-             means the new page stayed at its top."
         )
     });
     pt_check(
@@ -1017,7 +1005,8 @@ const EP_PRE_HEIGHT_TOLERANCE_PX: usize = 1;
 /// Body of [`edit_in_place_page_width_and_colours_under_cage`], appended to [`POINTER_PREAMBLE`]
 /// and [`EXTRAS_HELPERS`].
 ///
-/// Open `preview_margins`'s fixture, toggle it in place, park the pointer and capture A;
+/// Open `preview_margins`'s fixture, put the cursor on its first paragraph, toggle it in place,
+/// park the pointer and capture A;
 /// `:WolfFullWidth`, capture C.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
@@ -1028,6 +1017,7 @@ const EP_C_BODY: &str = r#"
 TOGGLE_SETTLE=2.0
 
 nvim_ex "e $EP_SOURCE"
+nvim_ex "call cursor($EP_PARA, 1)"
 nvim_ex "WolfToggleEditInPlace"
 sleep "$EP_PAGE_SETTLE"
 hsend motion 1 1
@@ -1048,8 +1038,9 @@ exit 0
 /// ## The scenario
 ///
 /// `preview_margins_frame_and_scroll_the_page_under_cage`'s fixture, font and code-block seed,
-/// with the page shown by `:WolfToggleEditInPlace` in place of `:WolfPreview`. [`EP_C_BODY`]
-/// captures A capped and C after `:WolfFullWidth`. The geometry and the `pre` extents are
+/// with the page shown by `:WolfToggleEditInPlace` in place of `:WolfPreview` and the cursor on
+/// the first paragraph, so the code block the probes sample is not the unit the page hides.
+/// [`EP_C_BODY`] captures A capped and C after `:WolfFullWidth`. The geometry and the `pre` extents are
 /// [`PmGeometry`]'s and `preview_margins`'s helpers', each capture's `pre` colour read from that
 /// capture at [`PmGeometry::pre_probe`].
 ///
@@ -1079,6 +1070,11 @@ fn edit_in_place_page_width_and_colours_under_cage() {
     let runtime_dir = require_smoke_env();
     let cwd = make_temp_cwd();
     let body = pm_body();
+    let para = body
+        .lines()
+        .position(|line| line.starts_with("Paragraph 01 "))
+        .map(|index| index + 1)
+        .expect("pm_body writes `Paragraph 01` at the start of a line");
     write_relaunch_fixtures(SMOKE, &cwd, &[(PM_FILE, body.as_str())]);
     let seeded = seed_code_block(&smoke_state_dir(&cwd));
 
@@ -1092,6 +1088,7 @@ fn edit_in_place_page_width_and_colours_under_cage() {
     let script = format!("{EXTRAS_HELPERS}\n{EP_C_BODY}");
     let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &png_a);
     cmd.env("EP_SOURCE", PM_FILE)
+        .env("EP_PARA", para.to_string())
         .env("EP_PAGE_SETTLE", EP_PAGE_SETTLE)
         .env("EP_C", &png_c);
     // Chained after `pointer_command` so it wins, as config.rs's column-cap smoke does.

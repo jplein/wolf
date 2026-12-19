@@ -57,31 +57,6 @@ final class EditInPlacePageTests: XCTestCase {
     return fixture
   }
 
-  /// Runs render wakes, running `script` in the page after each, until its answer satisfies
-  /// `done` or `PreviewViewFixture.pageTimeout` passes, and returns the last answer, or why the
-  /// last run gave none.
-  private func pageAnswer(
-    _ fixture: EditInPlaceViewFixture, _ script: String, until done: (String) -> Bool
-  ) -> String {
-    var last = ""
-    _ = fixture.base.live.waitFor(timeout: PreviewViewFixture.pageTimeout) {
-      fixture.container.onRenderWake()
-      guard let web = fixture.web else {
-        last = "(no web view)"
-        return false
-      }
-      switch runInPage(script, in: web) {
-      case .success(let value):
-        last = value
-        return done(value)
-      case .failure(let error):
-        last = "(\(error))"
-        return false
-      }
-    }
-    return last
-  }
-
   /// The active pane, its bound grid and its rect; `nil` before it binds.
   private func activePane(_ container: PaneContainerView) -> (
     id: PaneId, grid: UInt64, rect: CGRect
@@ -102,15 +77,6 @@ final class EditInPlacePageTests: XCTestCase {
   /// The web views the container hosts.
   private func hostedWebViews(_ container: PaneContainerView) -> [WKWebView] {
     container.subviews.compactMap { $0 as? WKWebView }
-  }
-
-  /// The `cursor_line()` of window `win`'s `in_place()` row, or `nil` when it has none.
-  private func inPlaceCursorLine(_ handle: WolfCoreHandle, win: Int64) -> UInt32? {
-    // `in_place()` yields borrowed refs valid only in the loop body, so copy the scalar out.
-    for row in handle.in_place() where row.win() == win {
-      return row.cursor_line()
-    }
-    return nil
   }
 
   /// The `;`-separated declarations of `style` that are not empty.
@@ -198,7 +164,7 @@ final class EditInPlacePageTests: XCTestCase {
 
     let typed = "Typed through Neovim"
     fixture.base.typeEx("call setline(3, '\(typed)')")
-    let after = pageAnswer(fixture, bodyText) { $0.contains(typed) }
+    let after = fixture.answer(bodyText) { $0.contains(typed) }
     XCTAssertTrue(
       after.contains(typed),
       "after Neovim set line 3 to \(typed.debugDescription), the page must hold it; its body"
@@ -234,7 +200,7 @@ final class EditInPlacePageTests: XCTestCase {
       return declared.contains { $0.hasPrefix("max-width:") }
         && declared.contains("margin-left:auto")
     }
-    let style = pageAnswer(fixture, rootStyle) { style in
+    let style = fixture.answer(rootStyle) { style in
       colours = self.declarations(handle.preview_colour_properties().toString())
       return !colours.isEmpty && missing(style).isEmpty && capped(style)
     }
@@ -249,7 +215,7 @@ final class EditInPlacePageTests: XCTestCase {
         + " buffer never toggled to full width; it reads \(style.debugDescription)")
 
     handle.toggle_full_width()
-    let full = pageAnswer(fixture, rootStyle) { style in
+    let full = fixture.answer(rootStyle) { style in
       !self.declarations(style).contains { $0.hasPrefix("max-width:") }
     }
     XCTAssertFalse(
@@ -390,7 +356,7 @@ final class EditInPlacePageTests: XCTestCase {
     var line0: UInt32 = 0
     guard
       fixture.base.wake(until: {
-        line0 = inPlaceCursorLine(handle, win: win) ?? 0
+        line0 = fixture.cursorLine() ?? 0
         return line0 > 0
       })
     else {
@@ -406,7 +372,7 @@ final class EditInPlacePageTests: XCTestCase {
     _ = fixture.base.live.waitFor(timeout: settle) {
       container.onRenderWake()
       let top = handle.grid_viewport(pane.grid).topline
-      let line = inPlaceCursorLine(handle, win: win)
+      let line = fixture.cursorLine()
       if top != top0 || line != line0 {
         moves.append("top line \(top), cursor line \(String(describing: line))")
       }

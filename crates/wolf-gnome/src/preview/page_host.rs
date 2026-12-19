@@ -52,8 +52,8 @@ pub struct HostedPage {
     pub source_path: PathBuf,
     /// Whether the buffer is in full-width mode, which lifts the page's column cap.
     pub full_width: bool,
-    /// The cursor the page follows: the window's own for an edit-in-place page, and the
-    /// cursor-unknown sentinel for a preview, whose page this front-end never scrolls to a cursor.
+    /// The cursor whose unit an edit-in-place page shows as its active range, the window's own;
+    /// the cursor-unknown sentinel for a preview, whose page has none.
     pub cursor: MarkdownCursor,
 }
 

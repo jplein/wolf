@@ -107,7 +107,7 @@ use wolf_core::saved_tab::{restored_views, PaneView};
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
-    MarkdownCursor, OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, RestorePhase,
+    OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, RestorePhase,
     TerminalCommand, TerminalId, WindowCursor,
 };
 
@@ -118,6 +118,7 @@ use crate::frame_stats::Bucket;
 use crate::grid_canvas::GridCanvas;
 use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
+use crate::page_activation;
 use crate::page_host::{self, HostedPage, PageKind};
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
@@ -274,9 +275,13 @@ struct PaneWidgets {
     /// waits, no scroll is reported to core, which keeps the saved one rather than the
     /// top-of-page scroll the page reports at load.
     pending_scroll: Cell<Option<f64>>,
-    /// The cursor the view's page last scrolled to, or scrolls to once its full load finishes
-    /// ([`PaneInner::follow_page_cursor`]). It belongs to the view and is cleared with it.
-    followed: Cell<Option<MarkdownCursor>>,
+    /// The active range the view's page was last sent, or that the full load in flight applies
+    /// once it finishes ([`PaneInner::activate_page_unit`]). It belongs to the view and is cleared
+    /// with it.
+    active: Cell<Option<page_activation::Activation>>,
+    /// The unit table of the body the view's page shows, set as a body is swapped in or loaded,
+    /// in which its active range is found. It belongs to the view and is cleared with it.
+    shown_units: RefCell<Option<Arc<Vec<wolf_core::markdown::Unit>>>>,
     /// A restored edit pane's saved view, waiting for its tab's shown grids to settle
     /// ([`PaneInner::apply_pending_views`]). While it waits, core holds the pane's view
     /// (`WolfCore::hold_view`), so a capture keeps the seed rather than the top line Neovim
@@ -336,7 +341,8 @@ impl PaneWidgets {
             app_loads: RefCell::new(AppLoads::default()),
             pending_fragment: RefCell::new(None),
             pending_scroll: Cell::new(None),
-            followed: Cell::new(None),
+            active: Cell::new(None),
+            shown_units: RefCell::new(None),
             pending_view: Cell::new(None),
             terminal: Cell::new(None),
             canvas: RefCell::new(None),
