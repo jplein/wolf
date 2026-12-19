@@ -94,6 +94,50 @@ Measured with `file_list_probe`, the median of three on a warm cache:
 
 The peak memory grows with the entries listed, by the same ratio on both platforms, so it is the listing's cost per entry, not gix's. Two and a half seconds for a quarter of a million files needs no guard, and a guard would cut the list as arbitrarily as the walk's cap does.
 
+### What a large list costs
+
+`file_list_session_probe` runs one file search through a `SessionDaemon` in a process of its own, as `wolf internal-server` runs one, with its `SessionClient` in the probe's process. It ran on the generated layout at 251,204 and 500,204 listable files, under a root of 18 bytes on Linux and 121 on macOS, the worker's `TMPDIR`. Every absolute path repeats the root, so each per-entry figure that holds paths is about 103 bytes higher on macOS for that alone.
+
+The probe forces a re-list as a checkout does: it sets the modification time of `.git/index` back, its content untouched, and the watcher thread's next `REPO_STATE_POLL` forwards the changed stamp. The same files listed again would skip the swap ([above](#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)), so the probe first records a listed file in its MRU store. The re-list's MRU seed then differs from the first listing, and the server swaps and sends a `reset` of the whole list. The re-list also holds the probe's typing file, which the pump records as opened.
+
+The server's times come from core's `debug` events `file search listed`, `rescanning file search` and `file search relisted`, since the server's wake clones and encodes the list before anything leaves the process. Keystrokes are timed as `local_hop` times them, through the server, from before the trigger until after the client applied the reset. A counting global allocator counts requested bytes in both processes, and its cost is in every time. The structure bytes and the clone, build, encode and decode times are rebuilt in the client from a copy of its entries after the session ended.
+
+Each figure is the median of three warm runs with the defaults, `RESCAN_DEBOUNCE_DEFAULT` and `SearchBounds::flush`: Linux on 32 CPUs, macOS on 12 under Seatbelt. A pair is server / client, or as the row names it:
+
+| Figure                                                       | Linux 251,204                      | Linux 500,204      | macOS 251,204                      | macOS 500,204     |
+| ------------------------------------------------------------ | ---------------------------------- | ------------------ | ---------------------------------- | ----------------- |
+| `file_list_probe` in process, this session (the table above) | 1,558 ms, 356.6 MiB (1,553, 356.6) | —                  | 2,625 ms, 494.6 MiB (2,589, 494.1) | —                 |
+| First listing to `complete`                                  | 1,862 / 1,988 ms                   | 4,194 / 4,447 ms   | 3,627 / 3,691 ms                   | 7,746 / 7,812 ms  |
+| Updates the client applied to `complete`                     | 8                                  | 14                 | 18                                 | 34                |
+| Catch-up re-lists, none swapped                              | 1.2 s                              | 2.5 s              | 2.3–3.0 s                          | 5.2–6.3 s         |
+| Peak `ru_maxrss` at the settle                               | 509 / 271 MiB                      | 996 / 523 MiB      | 610 / 352 MiB                      | 1,053 / 658 MiB   |
+| Search bytes per entry at the settle                         | 464 / 625                          | 457 / 618          | 832 / 950                          | 849 / 968         |
+| Trigger to the re-list's start / swap                        | 702 / 2,013 ms                     | 702 / 3,400 ms     | 530 / 3,075 ms                     | 422 / 5,551 ms    |
+| Trigger to the client's next version                         | 3,054 ms                           | 5,470 ms           | 3,594 ms                           | 6,703 ms          |
+| Extra bytes per entry: re-list / send / receive              | 574 / 931 / 773                    | 576 / 932 / 772    | 949 / 1,137 / 876                  | 951 / 1,138 / 875 |
+| Peak `ru_maxrss` after the reset                             | 510 / 507 MiB                      | 996 / 993 MiB      | 786 / 650 MiB                      | 1,546 / 1,282 MiB |
+| Key latency: median before / longest after                   | 12.6 / 758 ms                      | 12.8 / 1,502 ms    | 12.0 / 407 ms                      | 12.0 / 845 ms     |
+| Keys over twice the median: count / span                     | 1 / 758 ms                         | 1 / 1,502 ms       | 3 / 2,979 ms                       | 3 / 1,363 ms      |
+| Entries: bytes per entry / clone                             | 132 / 36 ms                        | 132.5 / 72 ms      | 235 / 11.5 ms                      | 235.5 / 55 ms     |
+| `seen` bytes per entry                                       | 99.7                               | 100.2              | 202.7                              | 203.2             |
+| Tree index: bytes per entry / build / clone                  | 221 / 304 / 74 ms                  | 221 / 632 / 165 ms | 324 / 197 / 18 ms                  | 324 / 406 / 43 ms |
+| Reset frame: bytes (per entry)                               | 25.9 MB (103.0)                    | 51.8 MB (103.5)    | 51.7 MB (206.0)                    | 103.3 MB (206.5)  |
+| Reset frame: encode / decode                                 | 142 / 216 ms                       | 278 / 419 ms       | 71 / 104 ms                        | 137 / 202 ms      |
+| Frame bytes per entry of `mru_rank` / `display`              | 10.0 / 37.5                        | 10.0 / 37.7        | 10.0 / 37.5                        | 10.0 / 37.7       |
+
+The key latency before the trigger is the editor's own: `local_hop` gave an in-process median of 11.6 ms on the same macOS worker. On Linux one key per re-list stalled, its latency the longest after the trigger; the client's reader thread, which decodes and applies the reset, also carries the redraws. On macOS the stalls were shorter and spread, over 487 to 3,363 ms across the runs at 251,204. Every run re-listed after its first listing, as the root's watch went live, one macOS run five times; none of the changes below removes that re-list, which swaps and sends nothing.
+
+The changes the request weighs, ranked by the measured cost each would remove, largest first; this decides none of them:
+
+- **A sorted list that sends only the changes.** It removes the time from the swap to the client's next version, 1,041 and 2,070 ms on Linux and 519 and 1,152 ms on macOS, of which the entries' clone, the encode, the decode and the tree build measure 67–74%. It removes the reset frame, the send's and the receive's extra bytes, and the key stall the reset causes. It leaves the re-list itself, 1.3–5.1 s from start to swap.
+
+  At the measured bytes per entry a reset frame passes `wire::MAX_FRAME` at about 2.59 million entries under Linux's root and 1.30 million under macOS's, where `ServedSearch::send` logs that the update did not encode and sends nothing.
+
+- **A tree index that removes a file.** A re-list builds the whole index in the server before its swap, and `Mirrors::apply_file` rebuilds it on a reset: 304 and 632 ms on Linux, 197 and 406 ms on macOS, each time. While a reset still sends the whole list, it removes only the server's build.
+- **A persistent structure with a cheap clone.** Every publish on the server and every update on the client clones the tree index over the list so far, up to 165 ms on Linux and 43 ms on macOS at 500,204, and `file_update` clones the entries for each reset. A changes-only send would remove the entries' clone, not the index's.
+- **Each path held once.** The `seen` set holds about 100 bytes per entry on Linux and 203 on macOS, `display` beside `path` costs 37.7 bytes per entry in the frame, and the index holds its own copies. The client's search bytes exceed its entries and one index by more than a second `tree_bytes`, since `Mirrors::apply_file` keeps its builder's index and publishes a clone of it.
+- **The ranks in a map.** The `mru_rank` pair is 10 bytes per entry in the frame, and its `Option<u32>` is 8 of a `FileEntry`'s 56 bytes. `rescan_session` compares the entries, ranks and MRU order included, so an open recorded between listings makes an otherwise equal re-list swap and send the whole list, as the probe's did.
+
 ### The walk and content search
 
 Outside a git working tree, the walk and content search's `rg` follow one set of ignore rules, `files::PROJECT_IGNORE`, so the two agree on the ignore files; [§6](../../specs/project-files.md#6-content-search) names where they still differ. In a git working tree the search reads the list itself ([below](#content-search-over-the-list)). The Markdown-only search takes its extensions from `markdown::MARKDOWN_EXTENSIONS`.
