@@ -34,7 +34,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 ## Panes and geometry
 
 - `PaneLayout` is the tree core's [pane model](../../../../specs/pane-model.md) publishes, decoded from the bridge's columns, and its pixel geometry; it changes no tree. The drawer is outside it, and `DrawerLayout` splits the pane area between the tree and the drawer ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#the-drawer-is-outside-the-pane-tree)).
-- `PaneGeometry`'s column cap places everything a pane paints: its grid at `paintOffsetX`, its statusbar text through `StatusbarTextSpan`, the occlusion test, and a preview's page through `PreviewWidthSeam`. Each rests on the cap `PaneContainerView.geometry(for:fullWidth:)` applies to `gridRect(ofPane:)`, so they change together ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#one-column-cap-places-a-panes-content)).
+- `PaneGeometry`'s column cap places everything a pane paints: its grid at `paintOffsetX`, its statusbar text through `StatusbarTextSpan`, the occlusion test, and a page through `PreviewWidthSeam`. Each rests on the cap `PaneContainerView.geometry(for:fullWidth:)` applies to `gridRect(ofPane:)`, so they change together ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#one-column-cap-places-a-panes-content)).
 
 ## Rendering and wakes
 
@@ -43,6 +43,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 ## Previews
 
+- `PageHostSeam` decides which windows host a rendered page, a preview's or that of an edit pane that edits in place, of which document, and what each kind lets through: the keyboard after a click, a wheel to Neovim, and a clicked local file to `preview_file`. A window in both of core's rows hosts the preview ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
 - `PreviewLinkSeam` decodes core's classification of a clicked link, failing closed on one it cannot read, and decides only a declined file's fate; `PreviewSeam.AppLoads` holds every admission of a navigation that is not a link, so `PreviewNavigationDelegate` stays glue that dispatches their answers.
 - `PaneOcclusion`'s containment tolerance is exactly zero, and no epsilon may be added ([why](../../../../notes/crates/wolf-macos/Sources/WolfKeyMap/PaneOcclusion.swift.md#why-the-tolerance-is-zero)).
 - A string a preview script interpolates goes through `PreviewLinkSeam.jsonEscape`, never raw. `PreviewScrollSeam` interpolates only numbers and has no escaper ([why](../../../../notes/crates/wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift.md#no-json-escaper)).

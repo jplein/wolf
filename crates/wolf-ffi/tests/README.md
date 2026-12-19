@@ -13,7 +13,7 @@ The rationale for the conventions below is in [the decisions of wolf-ffi's tests
 
 Each file's `//!` doc says what it covers.
 
-Together the files cover the handle's lifecycle, frames, wake routing and a panicking call; key, mouse, scroll and composed-character input; the command line, completion popup and toasts; panes, windows, the statusbar, and the published pane layout and its operations; commands, the command palette, the close answers and the edit-in-place toggle and checkmark; the file picker, file tree, content search, buffer picker, navigation history and recent folders; the preview, its links and images, and its other-pane commands; and terminal sessions.
+Together the files cover the handle's lifecycle, frames, wake routing and a panicking call; key, mouse, scroll and composed-character input; the command line, completion popup and toasts; panes, windows, the statusbar, and the published pane layout and its operations; commands, the command palette, the close answers and the edit-in-place toggle and checkmark; the file picker, file tree, content search, buffer picker, navigation history and recent folders; the preview, its links and images, and its other-pane commands, and the page of an edit pane that edits in place; and terminal sessions.
 
 They also cover the theme and the vendored colorscheme, plugin and treesitter trees; the open channel with its window commands and queries, and Open Folder; a core's saved tab committed through the app-state builder; and, headlessly, frame and toast packing, the cell shapes' columns, the stylesheet check's answers, config, licence notices and the application state.
 

@@ -53,7 +53,9 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 ## Preview
 
-Core pushes a preview's body, and `FfiPreview.body_version` moves with each push. `preview_body` reads that body for an in-place swap and `preview_page` the page around it for a full load, both from the snapshot, with no Neovim call. `preview_asset` answers a `wolf-preview:` image request under core's guard ([Preview trust §5](../../../specs/preview-trust.md#5-the-image-url-scheme)). Swift keeps no copy of core's link classification, scheme or marker stride: it reads them through `wolf_ffi_classify_preview_link`, `wolf_ffi_preview_scheme` and `wolf_ffi_marker_column_stride`.
+Core pushes a preview's body, and `FfiPreview.body_version` moves with each push. `in_place()` bridges `Snapshot.in_place`, the page of each window of an edit pane that edits in place, as `previews()` bridges `previews`, and `FfiInPlace.body_version` moves as a preview's does. `preview_body` reads that body for an in-place swap and `preview_page` the page around it for a full load, both from the snapshot, with no Neovim call.
+
+`preview_asset` answers a `wolf-preview:` image request under core's guard ([Preview trust §5](../../../specs/preview-trust.md#5-the-image-url-scheme)). Swift keeps no copy of core's link classification, scheme or marker stride: it reads them through `wolf_ffi_classify_preview_link`, `wolf_ffi_preview_scheme` and `wolf_ffi_marker_column_stride`.
 
 `is_markdown_active()` is true from launch, because the startup buffer is the Markdown-typed `Untitled.md`, and it stays true across a Markdown-to-Markdown `:e`. So it never shows that a file opened: wait on `current_file()` for that.
 

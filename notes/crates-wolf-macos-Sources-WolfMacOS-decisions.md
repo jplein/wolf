@@ -4,7 +4,7 @@ Last verified at commit `3a62e0a429331b259be6cf829d920fdd22556c56`.
 
 The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md).
 
-Two parts hold sections of their own: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; and [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
+Parts hold their own sections: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers; and [the edit-in-place page's](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md), on an edit-in-place pane's page. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
 
 ## Text input
 
@@ -38,7 +38,7 @@ The weights are core's, by [Sizes](../specs/pane-model.md#sizes), so the view ke
 
 Every pane's body paints identically whether active or inactive. The only active/inactive treatment is statusbar text weight and dimming, because that distinction is awkward to express inside Neovim itself.
 
-The statusbar strip takes the editor's default colours, `Normal`, as wolf-gnome's does, and never the titlebar colour. A colorscheme's `WolfTitlebar` colours the titlebar and never the grid, and the strip must match the grid it sits on. `PaneContainerView.draw` reads them through the handle's `default_fg()` and `default_bg()` once per draw, not from each pane's frame, because an occluded preview and a terminal pane never read their own.
+The statusbar strip takes the editor's default colours, `Normal`, as wolf-gnome's does, and never the titlebar colour. A colorscheme's `WolfTitlebar` colours the titlebar and never the grid, and the strip must match the grid it sits on. `PaneContainerView.draw` reads them through the handle's `default_fg()` and `default_bg()` once per draw, not from each pane's frame, because a pane whose page occludes its grid and a terminal pane never read their own.
 
 ## The view renders core's layout
 
@@ -76,7 +76,7 @@ Each tab is its own `MainWindow`, with its own toolbar and observer, so a tab sw
 
 ## How a preview reaches its web view
 
-Four files jointly honor one model, so do not change any of them without reading this section: `WolfKeyMap/PreviewScrollSeam` owns the rules, `PaneContainerView+Preview.swift` the bookkeeping, `PreviewScrollStateHandler` the state channel, and `PreviewNavigationDelegate` the navigation count.
+One model spans these files, so do not change any of them without reading this section: `WolfKeyMap/PageHostSeam` decides which windows host a page, `WolfKeyMap/PreviewScrollSeam` owns the rules, `PaneContainerView+Preview.swift` the bookkeeping, `PreviewScrollStateHandler` the state channel, and `PreviewNavigationDelegate` the navigation count. The page of an edit pane that edits in place reaches its web view by the same path ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
 
 A body core pushes reaches the page by an in-place swap or a full load, chosen per preview window by `PreviewScrollSeam.updateStrategy`. The typing path swaps the body in place, which is what stops the inlined base64 font CSS in the head from being re-shipped across the WebKit boundary and re-parsed on every keystroke. Every other case navigates with `loadHTMLString` of core's `preview_page`. The swap needs no comparison of heads, because core builds the head once and every page shares it.
 

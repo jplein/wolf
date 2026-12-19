@@ -26,7 +26,7 @@ Core's pane model holds the drawer outside its tree ([Focus](../specs/pane-model
 
 ## One column cap places a pane's content
 
-`PaneGeometry` caps a wide pane's grid and centres it, offsetting it by `paintOffsetX`. The statusbar text, the occlusion test and a preview's page take their left edge from the same capped grid rect; computed from another rect, the text, the grid and the page stop lining up. A preview's page centres its content through its root style rather than its frame, which `PreviewWidthSeamTests` holds against that rect.
+`PaneGeometry` caps a wide pane's grid and centres it, offsetting it by `paintOffsetX`. The statusbar text, the occlusion test and a hosted page take their left edge from the same capped grid rect; computed from another rect, the text, the grid and the page stop lining up. A page centres its content through its root style rather than its frame, which `PreviewWidthSeamTests` holds against that rect.
 
 ## A throttle, not a debounce
 
