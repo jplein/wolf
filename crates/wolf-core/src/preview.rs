@@ -3,9 +3,10 @@
 //! preview page loads through [`PREVIEW_SCHEME`] ([`asset`]).
 //!
 //! Core renders the body of each buffer a page shows, a preview's source or an edit-in-place
-//! window's own buffer, whenever its text or the code highlights' colours change, on the cadence [`coalescer`] keeps, and publishes it as
-//! [`Snapshot::preview_bodies`]. A front-end swaps a pushed body into its loaded page, and for a
-//! full load asks [`crate::WolfCore::preview_page`] for the page around it.
+//! window's own buffer, whenever its text or the code highlights' colours change, on the cadence
+//! [`coalescer`] keeps, and publishes it as [`Snapshot::preview_bodies`]. A front-end swaps a
+//! pushed body into its loaded page, and for a full load asks [`crate::WolfCore::preview_page`] for
+//! the page around it.
 
 pub mod asset;
 pub mod coalescer;

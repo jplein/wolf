@@ -920,9 +920,9 @@ impl WolfCore {
     /// in window `win` asked for, or `None` when the guard refuses it.
     ///
     /// Served only for a window showing a preview or an edit-in-place page, from the root
-    /// [`asset_root`] names for its source, under [`resolve_asset`]'s guard, an image type of at most
-    /// [`PREVIEW_ASSET_MAX_BYTES`] (`specs/preview-trust.md#5-the-image-url-scheme`). Reads the
-    /// file on the caller's thread and reaches no Neovim.
+    /// [`asset_root`] names for its source, under [`resolve_asset`]'s guard, an image type of at
+    /// most [`PREVIEW_ASSET_MAX_BYTES`] (`specs/preview-trust.md#5-the-image-url-scheme`). Reads
+    /// the file on the caller's thread and reaches no Neovim.
     #[must_use]
     pub fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset> {
         let source = preview_source(&self.snapshot.read(), win)?;
