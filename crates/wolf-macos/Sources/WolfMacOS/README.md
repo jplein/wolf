@@ -56,6 +56,7 @@ Its subdirectories are folders of this module, not modules, and this README cove
 - A view whose layer takes a dynamic system colour re-resolves it in `viewDidChangeEffectiveAppearance()`, inside `performAsCurrentDrawingAppearance`.
 - No window or view sets its own `appearance`: each inherits the `NSApp.appearance` that `AppDelegate` forces from Wolf's resolved appearance ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-titlebar)).
 - Only `MainWindow` sets the toolbar's sidebar control selection, through `SidebarToolbarSeam` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toolbar)).
+- The sidebar's file tree, `Sidebar/FileTreeView.swift`, lists the files [Project files](../../../../specs/project-files.md) defines, the set the file picker lists, and hides no name for its leading period.
 
 ## Fonts and colours
 

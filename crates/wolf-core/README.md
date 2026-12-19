@@ -12,7 +12,7 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 
 ## Decisions
 
-- Core compiles with no GUI toolkit in its dependency tree, which the `wolf-core-deps` gate checks. A new capability prefers a subprocess or a hand-rolled implementation over a crate that might pull one in ([why](../../notes/crates-wolf-core-decisions.md#the-one-hard-rule)).
+- Core compiles with no GUI toolkit in its dependency tree, which the `wolf-core-deps` gate checks. A new capability prefers a subprocess or a hand-rolled implementation over a crate that might pull one in. The project listing in a git repository is the exception: it reads the repository with `gix`, because no `git` can ship in the macOS bundle ([why](../../notes/crates-wolf-core-decisions.md#the-one-hard-rule)).
 - Every public item but `app_state`'s and `session`'s is re-exported at the crate root, so a consumer writes `wolf_core::Snapshot`. `app_state` is reached as `wolf_core::app_state::…`, and `session` as `wolf_core::session::…` but for `SessionClient`, `SessionServer`, `ClientOptions`, `ServerOptions` and `SessionError` ([why](../../notes/crates-wolf-core-decisions.md#re-exports-at-the-crate-root)).
 - The `wolf` command is a binary of this crate, `src/bin/wolf/` ([why](../../notes/crates-wolf-core-decisions.md#the-wolf-command-lives-in-this-crate)).
 
@@ -27,7 +27,7 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 | [`src/session/`](src/session/README.md) | The session protocol, its server endpoint, the registry of the servers' sockets, the daemon, the servers' saved state, the client, and its channels to another machine with the broker that answers them. |
 | [`src/bin/`](src/README.md#opening-files-from-outside-wolf) | The `wolf` command; `wolf internal-server`, a session server's process; and `wolf internal-broker` and `wolf internal-attach`, the remote ends of a client's channels. |
 | [`tests/`](tests/README.md) | Integration tests, most against a real Neovim process, and how to add one. |
-| `examples/` | `grid_dump`, a headless smoke dump of a core against the pinned nvim; `local_hop`, run by the gates, which times keystroke to flush in process and through a session server and exits non-zero over `HOP_LIMIT`; and `remote_probe`, a person's timed run against a real machine over `ssh`. |
+| `examples/` | `grid_dump`, a headless smoke dump of a core against the pinned nvim; `local_hop`, run by the gates, which times keystroke to flush in process and through a session server and exits non-zero over `HOP_LIMIT`; `remote_probe`, a person's timed run against a real machine over `ssh`; and `file_list_probe`, a person's timed run of one file search to `complete`, which generates its repository when the directory it is given is missing. |
 
 ## The public surface
 

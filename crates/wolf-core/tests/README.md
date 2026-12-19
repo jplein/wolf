@@ -79,4 +79,5 @@ A file with `mod common;` never defines a name the module defines or re-exports,
 - Cases assert membership, counts and round trips such as `grid_for_win`, never literal window or grid handles or map order.
 - A plain `:hi` fires no `ColorScheme`, so a case follows it with `:doautocmd ColorScheme`.
 - A script or binary that a case or the code under test runs, such as the core or Neovim, is written through `write_executable`, and the built `wolf` a case runs from a path of its own is linked there through `link_executable`, as [Executables a test runs](../../wolf-test-support/README.md#executables-a-test-runs) requires.
+- A case that builds a git repository runs `git` with the developer's configuration shut out on each command, through the command's own `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`, never the process's environment, as `file_search_git.rs`'s `git_in` does ([why](../../../notes/crates-wolf-core-tests-decisions.md#git-in-a-test)).
 - A missing premise or staged tool panics rather than skipping. `search.rs`'s `rg_bin_or_skip` is the exception.

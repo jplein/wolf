@@ -5,6 +5,7 @@ The transient overlays, the file picker, the command palette, the buffer picker,
 ## Conventions
 
 - An overlay's list is an `OverlayList`, the one way to build one. The overlay gives it a row source, a label function, an activation closure and an optional placeholder for its empty search entry, and owns its session and what it does before it opens, never the list's box, search entry, keys, selection or scrolling ([why](overlay_list.rs)).
+- The file picker lists the files [Project files](../../../../specs/project-files.md) defines, the set the sidebar's file tree lists, and hides no name for its leading period.
 - The buffer picker shows nothing until its candidate snapshot returns, and a refused open returns before any widget is touched.
 - Show Terminal, Kill Terminal and Rename Terminal each open their own `OverlayList` from `terminal_picker.rs`, never one list with other actions, over `WolfCore::terminal_list` as it stands at open. A tab with no running terminal refuses and opens nothing ([why](../../../../notes/wolf-gnome/terminal-panes.md)).
 - `terminal_picker.rs` ports [`TerminalPickerSeam.swift`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalPickerSeam.swift)'s rows, query filter, placeholders and Rename Terminal's target over `wolf_core::TerminalInfo`. Its open refusal is this crate's own.

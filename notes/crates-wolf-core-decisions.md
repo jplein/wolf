@@ -1,6 +1,6 @@
 # wolf-core decisions
 
-Last verified at commit `0caa4b8d7b34477e98b1f3ee12625ebd3b1d0418`.
+Last verified at commit `14b2581c898a58ddc364628bb88535ebfcb8394a`.
 
 The rationale behind the decisions of [`crates/wolf-core/README.md`](../crates/wolf-core/README.md). The decisions of the crate's modules are explained in [the `src/` decisions](crates-wolf-core-src-decisions.md).
 
@@ -21,7 +21,8 @@ Every dependency here was chosen partly because it is GUI-free:
 | Need | Dependency | Note |
 | --- | --- | --- |
 | State database | `rusqlite` (`bundled`) | Vendors SQLite via `cc`, so no system SQLite to provision. Probe SQLite's behaviour through this vendored build, never the host's `sqlite3` or Python's: those are other builds, and macOS's own keeps a failed connection's `-wal` and `-shm` where the vendored one deletes them ([`tests/db.rs`](../crates/wolf-core/tests/db.rs)) |
-| File traversal | `ignore` | ripgrep's pure-Rust walker |
+| File traversal | `ignore` | ripgrep's pure-Rust walker, for a root outside a git working tree |
+| Project listing in a git repository | `gix` (`dirwalk`, `sha1`) | Reads the index and walks the untracked files in process, so no machine needs a `git` and macOS never opens the Command Line Tools' install dialog ([why](wolf-core/search.md#reading-a-repository-with-gix)) |
 | File watching | `notify` (`=8.2.0`) | FSEvents through `fsevent-sys` on macOS, inotify on Linux. Pinned exactly because 8.2.1 swaps in `objc2-core-*` bindings, which the `wolf-core-deps` gate rejects. |
 | Config | `serde` (`derive`), `serde_yaml`, `dirs` |  |
 | State | `serde_json` |  |
@@ -35,7 +36,7 @@ Every dependency here was chosen partly because it is GUI-free:
 | Content search | none | Shells out to a pinned `rg` subprocess located via `WOLF_RG_BIN` |
 | Remote sessions | none | Runs the system `ssh` as a subprocess ([why](crates-wolf-core-src-session-decisions-remote.md#the-system-ssh)) |
 
-The `wolf` command's channel and content search are the pattern to follow when adding a capability: prefer a subprocess or a hand-rolled implementation over a crate that might drag a toolkit in.
+The `wolf` command's channel and content search are the pattern to follow when adding a capability: prefer a subprocess or a hand-rolled implementation over a crate that might drag a toolkit in. The project listing is the exception: no relocatable `git` exists to ship in the macOS bundle as `rg` ships, and the `wolf-core-deps` gate passes gix's graph.
 
 ## Re-exports at the crate root
 

@@ -47,3 +47,9 @@ Because the stand-in hands the remote `wolf` its Neovim and `init.lua`, the remo
 Each case's machine is a directory of its own, holding its home, its profile, its remote state and the stand-in's call files, so cases running in parallel share none of them, and a case's guard ends only the sessions under its own machine. `remote_base` asserts that neither `/usr/bin` nor `/bin` holds a `wolf`, so a lookup that passes found the machine's `wolf` through its profile or its path, never a system one.
 
 The stand-in writes each call's arguments to a file named for its pid, and every `exec` from the stand-in to `wolf` keeps that pid, as a probe on each worker measured for session-d task 1. A case then reads the options each channel passed, and kills the channels' `wolf` processes by those pids to drop a link.
+
+## Git in a test
+
+A developer's git configuration, such as hooks, commit signing or a default branch, would change what a case's `git` commands make, so each command shuts it out. It does so in the command's environment rather than the process's because a variable set in the process is [process-global state](#process-global-state), and the core under test reads the process's configuration as a person's Wolf would.
+
+So the core's git listing still reads the developer's global excludes file, as the git rule does, and one that matches a fixture's file changes that case's set. The fixtures are not made hermetic against it, which would take a local `core.excludesFile` in every repository a case makes.
