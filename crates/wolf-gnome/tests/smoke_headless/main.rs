@@ -180,6 +180,7 @@ mod close_window;
 mod compose;
 mod config;
 mod drawer_divider;
+mod edit_in_place_page;
 mod editor;
 mod extras;
 mod file_open;
@@ -732,6 +733,10 @@ exit_bands! {
     /// The exit codes of `packaged::packaged_terminfo_scenario`'s second leg, past its first
     /// leg's 11, 31 and 40.
     PK_TI_EXITS = 41..=44;
+    /// The exit codes `edit_in_place_page::EP_B_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    EP_B_EXITS = 45..=50;
+    /// The exit codes `edit_in_place_page::EP_A_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    EP_A_EXITS = 69..=70;
 }
 
 /// No two scenario exit bands share a code, so an exit code names one scenario's leg.

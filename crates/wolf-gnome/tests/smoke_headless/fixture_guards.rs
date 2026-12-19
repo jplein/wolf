@@ -14,6 +14,11 @@
 
 use wolf_core::MARKDOWN_EXTENSIONS;
 
+use super::edit_in_place_page::{
+    EP_DOC_FILE, EP_FROM_FILE, EP_INTO_FILE, EP_LEFT_FILE, EP_LINK_DIR, EP_NOTE_FILE, EP_OCR_FAR,
+    EP_OCR_HEAD, EP_OCR_HIDDEN, EP_OCR_NOTE, EP_OCR_SOURCE, EP_OCR_STATUS, EP_OCR_TOP,
+    EP_OCR_TYPED, EP_R0_NAME, EP_R1_NAME, EP_R2_NAME, EP_R3_NAME, EP_R4_NAME, EP_R5_NAME,
+};
 use super::editor::{
     BUFPICK_FILE_CURRENT, BUFPICK_FILE_PRESELECT, BUFPICK_FILE_TARGET, BUFPICK_OCR_ABSENT,
     BUFPICK_OCR_CURRENT, BUFPICK_OCR_PRESENT, BUFPICK_READBACK_NAME, CONFIRM_OCR_OPTIONS,
@@ -343,6 +348,8 @@ use super::*;
 ///   over the case smoke's fixtures, so it is covered through that smoke's rows.
 /// * `preview_margins_frame_and_scroll_the_page_under_cage` captures three PNGs and OCRs none:
 ///   its observables are colour extents and a frozen state's scroll.
+/// * `edit_in_place_page_width_and_colours_under_cage` captures two PNGs and OCRs none: its
+///   observables are colour extents and probes.
 /// * The New Tab smokes in `new_tab.rs` assert on [`EMPTY_STATE_OCR`] and
 ///   [`TG_OCR_TREE_ROW`], covered through their owners' rows, and on the empty tab's title,
 ///   `new_tab::NT_OCR_TITLE`, which has no row: [`TEMP_CWD_PREFIX`] spells it, so the
@@ -896,6 +903,46 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
         "HT_OCR_DIR",
         "tabs_join_the_header_bar_from_the_second_tab_under_cage",
     ),
+    (
+        EP_OCR_HEAD,
+        "EP_OCR_HEAD",
+        "edit_in_place_page_shows_the_rendered_buffer_under_cage",
+    ),
+    (
+        EP_OCR_SOURCE,
+        "EP_OCR_SOURCE",
+        "edit_in_place_page_shows_the_rendered_buffer_under_cage",
+    ),
+    (
+        EP_OCR_TYPED,
+        "EP_OCR_TYPED",
+        "edit_in_place_page_shows_the_rendered_buffer_under_cage",
+    ),
+    (
+        EP_OCR_NOTE,
+        "EP_OCR_NOTE",
+        "edit_in_place_page_shows_the_rendered_buffer_under_cage",
+    ),
+    (
+        EP_OCR_STATUS,
+        "EP_OCR_STATUS",
+        "edit_in_place_page_shows_the_rendered_buffer_under_cage",
+    ),
+    (
+        EP_OCR_TOP,
+        "EP_OCR_TOP",
+        "edit_in_place_page_pointer_and_cursor_under_cage",
+    ),
+    (
+        EP_OCR_FAR,
+        "EP_OCR_FAR",
+        "edit_in_place_page_pointer_and_cursor_under_cage",
+    ),
+    (
+        EP_OCR_HIDDEN,
+        "EP_OCR_HIDDEN",
+        "edit_in_place_page_pointer_and_cursor_under_cage",
+    ),
 ];
 
 /// Turns `"owner" => [CONST, …]` groups into `(CONST, stringify!(CONST), "owner")` rows, so a
@@ -1075,6 +1122,23 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
     // cmdline of the empty-tab smoke's OCRed capture.
     "an_empty_tabs_view_takes_its_neovims_normal_background_under_cage" => [
         TB_READ_NAME,
+    ],
+    "edit_in_place_page_shows_the_rendered_buffer_under_cage" => [
+        EP_DOC_FILE,
+        EP_NOTE_FILE,
+    ],
+    // The readbacks live under XDG_RUNTIME_DIR, but some are typed on screen before a capture.
+    "edit_in_place_page_pointer_and_cursor_under_cage" => [
+        EP_LINK_DIR,
+        EP_FROM_FILE,
+        EP_INTO_FILE,
+        EP_LEFT_FILE,
+        EP_R0_NAME,
+        EP_R1_NAME,
+        EP_R2_NAME,
+        EP_R3_NAME,
+        EP_R4_NAME,
+        EP_R5_NAME,
     ],
 };
 

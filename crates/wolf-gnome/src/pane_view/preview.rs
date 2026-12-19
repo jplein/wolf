@@ -1,17 +1,26 @@
-//! A preview pane's web view: created on the pane's host when the pane becomes a preview and
-//! dropped when it stops, framed below the strip, and filled with the body core pushes.
+//! A page's web view, a preview's or that of an edit pane that edits in place: created on the
+//! pane's host when the pane comes to host a page and dropped when it stops, framed below the
+//! strip, filled with the body core pushes, and scrolled to the cursor the page follows.
 //!
 //! Its pure seams are `preview_swap_payload` and `preview_swap_script`.
 //!
+//! ## One hosting for both kinds of page
+//!
+//! A pane's page is [`crate::page_host::hosted_page`]'s, and every step here serves both kinds
+//! (`specs/pane-model.md#edit-in-place`). What differs by kind is a
+//! [`crate::page_host::PageKind`] answer, read where it applies, as a clicked local file is in
+//! [`PaneInner::on_preview_link`]. Only an edit-in-place page carries a cursor to follow
+//! ([`PaneInner::follow_page_cursors`]).
+//!
 //! ## A press on the page
 //!
-//! A preview's page, which spans its pane below the strip, gutters and side margins
+//! A page, which spans its pane below the strip, gutters and side margins
 //! included, is not its area's but its web view's, which WebKit's own click gesture
 //! claims in the bubble phase, so the area's gesture never sees a press there.
 //! The view therefore carries one more controller, a primary-button
 //! `gtk::GestureClick` in the CAPTURE phase whose press runs
 //! [`PaneInner::on_pane_clicked`], exactly as a strip press does. It sends Neovim no
-//! mouse event: the pointer is over the page, not the scratch buffer's grid, and with
+//! mouse event: the pointer is over the page, not the grid under it, and with
 //! WebKit owning the sequence no drag or release would follow a forwarded press. It
 //! NEVER claims the sequence, because a claim stops the press before WebKit sees it,
 //! and the link click and the drag selection go with it.
@@ -38,12 +47,13 @@ use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 use wolf_core::markdown::{preview_page, PreviewTheme};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
-use wolf_core::Rgb;
+use wolf_core::{MarkdownCursor, Rgb};
 
 use crate::editor_inset::EDITOR_PADDING_PX;
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
+use crate::page_follow;
 use crate::preview_link;
 use crate::preview_ui::{self, AppLoads, DocumentUpdate, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
@@ -107,7 +117,7 @@ pub fn new_preview_view() -> webkit6::WebView {
 }
 
 /// Answers a [`PREVIEW_SCHEME`] request with the image core serves for it, or a not-found
-/// error when core refuses it or the request's view is no preview's.
+/// error when core refuses it or the request's view is no pane's.
 fn serve_preview_asset(request: &webkit6::URISchemeRequest) {
     let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
     let target = request.web_view().and_then(|view| {
@@ -160,15 +170,18 @@ struct DueRender {
     /// Whether this load brings the view a document it did not hold ([`preview_ui::arrives`]),
     /// which restores the scroll the pane's history recorded for the preview.
     arrives: bool,
+    /// The cursor the page follows, which a full load scrolls to once it finishes.
+    cursor: MarkdownCursor,
 }
 
 impl PaneInner {
-    /// Brings every pane's web view into line with its preview state: creates or
-    /// removes the view and frames it on this wake, then loads the bodies core pushed
-    /// since each view's last load through [`Self::apply_pushed_bodies`].
+    /// Brings every pane's web view into line with its page: creates or removes the view
+    /// and frames it on this wake, loads the bodies core pushed since each view's last load
+    /// through [`Self::apply_pushed_bodies`], then scrolls each page whose cursor moved to it
+    /// through [`Self::follow_page_cursors`].
     ///
     /// Called from [`Self::on_render_wake`] AFTER [`Self::refresh_pane_state`], which
-    /// is what fills `preview` and `current_load`, and BEFORE [`Self::sync_pane_grids`].
+    /// is what fills `page` and `current_load`, and BEFORE [`Self::sync_pane_grids`].
     ///
     /// **Nothing on this path may be gated on `Snapshot::seq`.** Core's publish of a body
     /// and the `wolf_windows` notification that carries a preview's source fire the wake
@@ -181,6 +194,7 @@ impl PaneInner {
             self.apply_preview_frame(*id);
         }
         self.apply_pushed_bodies();
+        self.follow_page_cursors();
     }
 
     /// Loads each due pane's pushed body into that pane's web view.
@@ -203,11 +217,11 @@ impl PaneInner {
                     }
                     // Each `RefCell` read is its own statement, so no borrow outlives
                     // the value it produces.
-                    let source = p
-                        .preview
+                    let (source, cursor) = p
+                        .page
                         .borrow()
                         .as_ref()
-                        .map(|info| info.source_path.clone())
+                        .map(|page| (page.source_path.clone(), page.cursor))
                         .unwrap_or_default();
                     let fragment_pending = p.pending_fragment.borrow().is_some();
                     Some(DueRender {
@@ -217,6 +231,7 @@ impl PaneInner {
                         source,
                         update: preview_ui::document_update(current, loaded, fragment_pending),
                         arrives: preview_ui::arrives(current, loaded, fragment_pending),
+                        cursor,
                     })
                 })
                 .collect()
@@ -228,6 +243,7 @@ impl PaneInner {
             source,
             update,
             arrives,
+            cursor,
         } in due
         {
             let (body, recorded) = {
@@ -245,13 +261,17 @@ impl PaneInner {
                 };
                 (body, recorded)
             };
-            // Gone since the join: core dropped it with the last preview of its source.
+            // Gone since the join: core dropped it with the last page of its buffer.
             let Some(body) = body else {
                 continue;
             };
             // Set before the load, so the page reports nothing until the recorded scroll applies.
             if let (Some(scroll), Some(p)) = (recorded, self.panes.borrow().get(&id)) {
                 p.pending_scroll.set(Some(scroll));
+            }
+            // A full load's page scrolls to the cursor once it finishes, so no wake scrolls the old one.
+            if let (DocumentUpdate::FullLoad, Some(p)) = (update, self.panes.borrow().get(&id)) {
+                p.followed.set(Some(cursor));
             }
             let load_start = frame_metrics::begin();
             self.load_preview_document(id, &body.body, &source.to_string_lossy(), update);
@@ -267,7 +287,7 @@ impl PaneInner {
         }
     }
 
-    /// The image `uri` core serves to pane `pane_id`'s preview, or `None` when it serves
+    /// The image `uri` core serves to pane `pane_id`'s page, or `None` when it serves
     /// none or the pane or core is gone.
     fn preview_asset(
         &self,
@@ -279,17 +299,17 @@ impl PaneInner {
         core_ref.as_ref()?.preview_asset(win, uri)
     }
 
-    /// Creates pane `pane_id`'s web view when it becomes a preview, and removes and
-    /// drops it when it stops being one. No-op when the two already agree.
+    /// Creates pane `pane_id`'s web view when it comes to host a page, and removes and
+    /// drops it when it stops. No-op when the two already agree.
     ///
     /// **Lazy, never eager.** A `WebView` spawns its own WebProcess; creating one per
     /// pane at launch would move every existing cage smoke's timing budget for panes
-    /// that will never show a preview.
+    /// that will never show a page.
     ///
     /// The view is an OVERLAY child of the pane's `host`, so it composites above the
     /// `DrawingArea` and below the window-level overlay the pickers live in — GTK 4
     /// paints overlay children after the main child and all its descendants, so a
-    /// picker is over a preview by construction.
+    /// picker is over a page by construction.
     ///
     /// The signal handlers are connected HERE, on the one path that creates a view, so
     /// a view can never exist without them: `decide-policy` routes a clicked link
@@ -313,7 +333,7 @@ impl PaneInner {
         let Some(p) = panes.get(&pane_id) else {
             return;
         };
-        let wants = p.preview.borrow().is_some();
+        let wants = p.page.borrow().is_some();
         let has = p.web.borrow().is_some();
         if wants == has {
             return;
@@ -372,7 +392,7 @@ impl PaneInner {
                     });
                     if admitted {
                         // `false` lets the default handler `use_()` the decision; `true` here
-                        // would leave the pane's own load unanswered and the preview blank.
+                        // would leave the pane's own load unanswered and the page blank.
                         return false;
                     }
                     // `true` means this handler answered the decision.
@@ -433,6 +453,7 @@ impl PaneInner {
                 *p.app_loads.borrow_mut() = AppLoads::default();
                 *p.pending_fragment.borrow_mut() = None;
                 p.pending_scroll.set(None);
+                p.followed.set(None);
             }
         }
     }
@@ -448,7 +469,7 @@ impl PaneInner {
             .is_some_and(|p| p.app_loads.borrow_mut().admit(is_other, uri))
     }
 
-    /// Carries out what a click on a link inside pane `pane_id`'s preview means,
+    /// Carries out what a click on a link inside pane `pane_id`'s page means,
     /// having already answered WebKit's navigation decision.
     ///
     /// `uri` is what WebKit resolved against the document's base URI, so the
@@ -465,22 +486,23 @@ impl PaneInner {
     /// ([`link::require_gesture`]). A link core refuses, and a local link core's
     /// `preview_file` declines, both say why through [`crate::refusal::refuse`]. A declined
     /// link is still never handed to the desktop's default handler
-    /// (`specs/preview-trust.md#4-following-a-clicked-link`).
+    /// (`specs/preview-trust.md#4-following-a-clicked-link`). A page whose kind previews no
+    /// linked file ([`crate::page_host::PageKind::previews_linked_files`]) refuses a local
+    /// link without asking core, as one core declines.
     fn on_preview_link(self: &Rc<Self>, pane_id: PaneId, uri: &str, user_gesture: bool) {
         let win = self.panes.borrow().get(&pane_id).map(|p| p.win);
         let Some(win) = win else {
             return;
         };
-        let source_path = self
+        let (source_path, previews_files) = self
             .panes
             .borrow()
             .get(&pane_id)
-            .map(|p| {
-                p.preview
-                    .borrow()
-                    .as_ref()
-                    .map(|info| info.source_path.to_string_lossy().into_owned())
-                    .unwrap_or_default()
+            .and_then(|p| {
+                p.page.borrow().as_ref().map(|page| {
+                    let source = page.source_path.to_string_lossy().into_owned();
+                    (source, page.kind.previews_linked_files())
+                })
             })
             .unwrap_or_default();
 
@@ -492,6 +514,9 @@ impl PaneInner {
             }
             PreviewLink::ScrollToFragment { fragment } => {
                 self.scroll_preview_to_fragment(pane_id, &fragment);
+            }
+            PreviewLink::PreviewFile { .. } if !previews_files => {
+                refusal::refuse(Some(&self.core), preview_link::IN_PLACE_LINKED_FILE_REFUSAL);
             }
             PreviewLink::PreviewFile { path, fragment } => {
                 // `preview_file` blocks the main thread, so it takes the same liveness gate as every other call.
@@ -537,7 +562,8 @@ impl PaneInner {
 
     /// Sends the pane's root style again, then applies a waiting cross-file fragment, else a
     /// waiting saved scroll, a restored pane's or the one its history recorded for the preview
-    /// it arrived at, once pane `pane_id`'s new document has finished loading.
+    /// it arrived at, else scrolls to the cursor the page follows
+    /// ([`Self::follow_page_cursor`]), once pane `pane_id`'s new document has finished loading.
     ///
     /// The style goes first, because one changed while the load was in flight is not in
     /// the loaded document's `<html>` tag, and a scroll must land on the capped layout.
@@ -584,12 +610,54 @@ impl PaneInner {
             .get(&pane_id)
             .and_then(|p| Some((p.pending_scroll.take()?, p.web.borrow().clone()?)));
         let Some((fraction, view)) = pending else {
+            self.follow_page_cursor(pane_id);
             return;
         };
         let script = preview_ui::scroll_to_fraction_js(fraction);
         view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
             if let Err(err) = result {
                 stderr_line!("wolf-gnome: preview scroll restore failed: {err}");
+            }
+        });
+    }
+
+    /// Scrolls each page whose cursor moved since it last scrolled to one to the new cursor, once
+    /// its view holds a load ([`page_follow::follow_due`]). A view whose full load is in flight
+    /// scrolls when that load finishes ([`Self::on_preview_load_finished`]).
+    fn follow_page_cursors(&self) {
+        let due: Vec<PaneId> = self
+            .panes
+            .borrow()
+            .iter()
+            .filter(|(_, p)| {
+                let cursor = p.page.borrow().as_ref().map(|page| page.cursor);
+                p.loaded.get().is_some()
+                    && cursor
+                        .is_some_and(|cursor| page_follow::follow_due(cursor, p.followed.get()))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in due {
+            self.follow_page_cursor(id);
+        }
+    }
+
+    /// Scrolls pane `pane_id`'s page to the cursor it follows, if it follows one, and records that
+    /// cursor as followed. A preview follows none ([`crate::page_host::HostedPage::cursor`]).
+    fn follow_page_cursor(&self, pane_id: PaneId) {
+        let follow = self.panes.borrow().get(&pane_id).and_then(|p| {
+            let cursor = p.page.borrow().as_ref()?.cursor;
+            let script = page_follow::follow_js(cursor)?;
+            let view = p.web.borrow().clone()?;
+            p.followed.set(Some(cursor));
+            Some((view, script))
+        });
+        let Some((view, script)) = follow else {
+            return;
+        };
+        view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
+            if let Err(err) = result {
+                stderr_line!("wolf-gnome: page cursor follow failed: {err}");
             }
         });
     }
@@ -616,7 +684,7 @@ impl PaneInner {
         }
     }
 
-    /// Scrolls pane `pane_id`'s preview to the element with id `fragment`.
+    /// Scrolls pane `pane_id`'s page to the element with id `fragment`.
     ///
     /// Shared by the same-document arm of [`Self::on_preview_link`] and by
     /// [`Self::on_preview_load_finished`], because the two differ only in WHEN they
@@ -665,9 +733,9 @@ impl PaneInner {
     /// pane's edge and the margins scroll and click as the page. The cap is the page's,
     /// [`preview_width::root_style`] under the same [`Self::pane_cap`] an editor grid
     /// uses, so the content lands on [`Self::pane_grid_rect_for`]'s rect. That cap comes
-    /// from the pane's own cached `full_width`, which for a preview pane is
-    /// [`wolf_core::PreviewInfo::source_full_width`]: the SOURCE buffer's flag, never the preview
-    /// window's, whose entry describes a scratch buffer nobody reads.
+    /// from the pane's own cached `full_width`, which is its page's
+    /// [`crate::page_host::HostedPage::full_width`]: for a preview the SOURCE buffer's flag,
+    /// never the preview window's, whose entry describes a scratch buffer nobody reads.
     ///
     /// The colours come from [`wolf_core::Snapshot::preview_colours`]. The view takes the
     /// background the grid fills with, `resolve(0)`'s, as its own: WebKitGTK paints that before

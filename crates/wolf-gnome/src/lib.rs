@@ -84,7 +84,7 @@
 //! header bar whose editor area is a **native pane view** ([`pane_view`]) — a tree
 //! of nested `gtk::Paned`s with one `gtk::Overlay` host per Neovim window, whose main
 //! child is that pane's `gtk::DrawingArea` and whose only overlay child is a
-//! `webkit6::WebView`, present exactly while the pane shows a Markdown preview,
+//! `webkit6::WebView`, present exactly while the pane shows a rendered Markdown page,
 //! laid out from the pane layout core publishes — plus a bottom **cmdline strip** showing the
 //! command line, with the message toast and the completion popup as the pane view's
 //! two overlay surfaces above it (the command line, messages and completions all live
@@ -167,6 +167,10 @@ pub mod open_request;
 pub mod overlay_list;
 #[path = "overlays/overlay_style.rs"]
 mod overlay_style;
+#[path = "preview/page_follow.rs"]
+pub mod page_follow;
+#[path = "preview/page_host.rs"]
+pub mod page_host;
 #[path = "overlays/palette.rs"]
 pub mod palette;
 pub mod pane_damage;

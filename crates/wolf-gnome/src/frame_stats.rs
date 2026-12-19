@@ -166,9 +166,9 @@ pub enum Bucket {
     /// That draw's read of what it paints, alone; see "`draw.read` copies no cell".
     DrawRead,
     /// The grid canvas's row repaint and blit inside that draw. Skipped, and so not recorded,
-    /// for a preview or a terminal pane.
+    /// for a pane that hosts a page or a terminal pane.
     DrawGrid,
-    /// The statusbar strip inside that draw. Recorded for a preview pane too.
+    /// The statusbar strip inside that draw. Recorded for a pane that hosts a page too.
     DrawStatus,
     /// The command-line strip's whole draw func, a sibling of [`Bucket::DrawPane`].
     DrawCmdline,

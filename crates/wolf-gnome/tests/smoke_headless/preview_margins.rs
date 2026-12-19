@@ -40,7 +40,7 @@ const PM_FENCE: &str = concat!(
 
 /// The body of [`PM_FILE`]: [`PM_FENCE`], then [`PM_PARAGRAPHS`] paragraphs short enough to
 /// stay one line capped, so the toggles do not change the page's height.
-fn pm_body() -> String {
+pub(crate) fn pm_body() -> String {
     let mut body = String::from(PM_FENCE);
     for n in 1..=PM_PARAGRAPHS {
         body.push_str(&format!(
@@ -61,7 +61,7 @@ const PM_SCROLL_RANGE: std::ops::RangeInclusive<f64> = 0.05..=0.95;
 ///
 /// An acceptance criterion: the `pre` box is 144 rows and some 700 columns, far above it,
 /// while a stray coincidence of its colour would have to line up this many pixels in one line.
-const PM_EXTENT_MIN_RUN_PX: usize = 48;
+pub(crate) const PM_EXTENT_MIN_RUN_PX: usize = 48;
 
 /// How far below the capped grid's top [`PmGeometry::pre_probe`] samples: half the `pre` box's
 /// derived height, [`PM_FENCE`]'s, so the probe lands on the box's middle row.
@@ -159,19 +159,19 @@ fn pm_cell() -> CellMetrics {
 }
 
 /// The lone pane's geometry at [`FULLWIDTH_SMOKE_FONT_PT`], in absolute output pixels.
-struct PmGeometry {
+pub(crate) struct PmGeometry {
     /// The pane area, as [`preview_theme_pane_area`] gives it: `(x, y, w, h)`.
-    area: (f64, f64, f64, f64),
+    pub(crate) area: (f64, f64, f64, f64),
     /// The statusbar strip's height, as `strip_bands` in `preview_click.rs` derives it.
-    strip_h: f64,
+    pub(crate) strip_h: f64,
     /// The capped grid rect, pane-local.
-    capped: GridRect,
+    pub(crate) capped: GridRect,
     /// The uncapped grid rect, pane-local.
-    full: GridRect,
+    pub(crate) full: GridRect,
 }
 
 impl PmGeometry {
-    fn derive() -> Self {
+    pub(crate) fn derive() -> Self {
         let cell = pm_cell();
         let layout = smoke_strip_layout(&cell);
         let area = preview_theme_pane_area();
@@ -195,7 +195,7 @@ impl PmGeometry {
 
     /// The pane below its strip, down to the rows the theme smoke's bands stop at, in absolute
     /// output pixels: where each extent is searched.
-    fn below_strip(&self) -> SampleRect {
+    pub(crate) fn below_strip(&self) -> SampleRect {
         let (x, y, w, _) = self.area;
         let output_h = exact_f64(CAGE_OUTPUT_H_EXPECTED, "CAGE_OUTPUT_H_EXPECTED");
         SampleRect {
@@ -214,7 +214,7 @@ impl PmGeometry {
 
     /// The side-margin probe: mid-way between the left padding gutter's inner edge and the
     /// capped content's left edge, at the pane area's mid-height.
-    fn margin_probe(&self) -> (i64, i64) {
+    pub(crate) fn margin_probe(&self) -> (i64, i64) {
         let (x, y, _, h) = self.area;
         (
             pixel_target(
@@ -228,7 +228,7 @@ impl PmGeometry {
     /// The `pre` probe, as a pixel: the capped content's centre column, right of every line of
     /// [`PM_FENCE`], [`PM_PRE_PROBE_DY_PX`] below the capped grid's top. The page's root padding
     /// is the grid's, so it lies inside the `pre` box in every capture, capped or full width.
-    fn pre_probe(&self) -> (usize, usize) {
+    pub(crate) fn pre_probe(&self) -> (usize, usize) {
         let (x, y, _, _) = self.area;
         (
             pixel_index(
@@ -244,7 +244,7 @@ impl PmGeometry {
 }
 
 /// What one extent assertion found, for the collected failures.
-fn extent_text(extent: Option<SampleRect>) -> String {
+pub(crate) fn extent_text(extent: Option<SampleRect>) -> String {
     extent.map_or_else(|| "no extent at all".to_owned(), |e| format!("{e:?}"))
 }
 
@@ -262,7 +262,7 @@ fn column(x: usize) -> f64 {
 
 /// Whether `extent`'s columns are `grid`'s, offset by the pane's left edge `area_x`, within
 /// [`PM_PRE_EDGE_TOLERANCE_PX`].
-fn on_grid(extent: Option<SampleRect>, grid: GridRect, area_x: f64) -> bool {
+pub(crate) fn on_grid(extent: Option<SampleRect>, grid: GridRect, area_x: f64) -> bool {
     extent.is_some_and(|e| {
         (column(e.x0) - (area_x + grid.x)).abs() <= PM_PRE_EDGE_TOLERANCE_PX
             && (column(e.x1) - (area_x + grid.x + grid.w)).abs() <= PM_PRE_EDGE_TOLERANCE_PX
