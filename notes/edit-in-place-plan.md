@@ -164,9 +164,9 @@ Points the function has to get right:
 
 The page always holds every unit rendered. Making a unit active hides its rendered form and sizes the slot. Core renders nothing for it, because moving the cursor does not change the text.
 
-The page needs to find a unit's rendered nodes from its line range. Wrapping each unit in an element would break child selectors in `markdown/base.css`. Zero-size marker spans at a unit's start and end, like the `wl-` spans, leave the stylesheet's selectors matching.
+The page needs to find a unit's rendered nodes from its line range. Wrapping each unit in an element would break child selectors in `markdown/base.css`. So `render_body` tags each unit as [Unit tags](../specs/markdown-stylesheet.md#unit-tags) specifies, from the walk that computes the unit table: `data-wolf-unit="F-L"` on a leaf's own element, a pair of zero-size `.wolf-src` spans around a tight list item's own text, and a pair of comments around a raw-markup block.
 
-A tight list item has no element of its own to hide, so hiding it means hiding a run of sibling nodes between its markers.
+A tight list item has no element of its own to hide, so hiding it means hiding the run of sibling nodes between its spans. Each body core publishes carries the unit table of the text it renders, so the page's tags and the table always match.
 
 ### Tracking in Neovim
 

@@ -85,7 +85,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 ## Preview
 
-- `markdown.rs` purely renders a preview's body and its page, whose head, built once, carries the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)). Its position markers follow [one contract](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract).
+- `markdown.rs` purely renders a preview's body and its page, whose head, built once, carries the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)). Its position markers follow [one contract](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract), and its unit tags follow [Unit tags](../../../specs/markdown-stylesheet.md#unit-tags).
 - `highlight_cache.rs` keeps code-block highlights until a `wolf_theme` or new default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
 - `preview.rs` pushes the body of each buffer a preview or an edit-in-place window shows, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). `preview/link.rs` classifies a clicked link for both front-ends ([why](../../../notes/wolf-core/preview.md#link-classification)).
 - The fold derives `Snapshot.in_place` from the `wolf_windows` report, never from the pane layout, and the publish that applies a windows report drops the bodies no page shows ([why](../../../notes/wolf-core/preview.md#the-in-place-entry-comes-from-the-windows-report)).

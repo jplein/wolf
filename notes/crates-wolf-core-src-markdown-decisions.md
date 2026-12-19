@@ -64,6 +64,22 @@ Core resolves the fallback chains, not `init.lua`, because every chain ends at `
 
 `OrlandoCodeBlock` leads the code backgrounds' chains, a choice of the person's, so that code in the preview matches the fenced blocks the editor paints. A link in `Normal`'s foreground is underlined so it stays distinct from the text around it. `color-scheme` is declared on `html`, whose inline style carries `--wolf-color-scheme`, and it is inherited, so the body follows the root's value.
 
+## The unit tags
+
+A unit is never wrapped in an element of its own, because `base.css` is full of child selectors, `blockquote > :last-child`, `li > ul` and the [edge rules](../specs/markdown-stylesheet.md#edge-rules) among them, and a wrapper would put itself between a parent and the block it selects. Where a leaf has an element, the tag is an attribute on it, which adds no node, so there is nothing new to lay out or measure.
+
+A raw-markup block takes comments rather than spans. Its markup is the author's, so it has no tag to take an attribute, and spans around it would sit between two blocks at the body's level. An end span after a block quote's last block would also take `blockquote > :last-child` from that block's last element. A comment is no element: no selector sees it, it lays out no box, and it may be any parent's last child.
+
+A table takes the attribute because a span between `<tbody>` and `<tr>` is foster-parented out of the table, so a span fits only inside a cell. pulldown-cmark writes `<table>` with no attribute and keeps the column alignments as writer state, so the renderer writes the table's start tag and each cell's itself.
+
+A unit span carries no `id`. A unit whose leaves share a line has several tags, so an id keyed by the unit would repeat, and an id per tag would name nothing a script can derive from `F-L`. `[data-wolf-unit="F-L"]` finds every element and start span of a unit, and a span with no `id`, `data-line` or `data-col` is never what a lookup of a `wl-` marker returns.
+
+The table and the tags come from one classification of the source's events, `LeafWalk::step`, because if the page and the unit window disagreed by a line, that line would be shown twice or not at all.
+
+Measured in an offscreen `WKWebView` with `base.css` inlined, every pair of pages, one as the renderer wrote it untagged and one with the tags, laid out every element and text node at the same rect: tight lists with nested lists, task and empty items, raw blocks first, last and between blocks in a block quote, a loose item and the body, and the tagged `hr`, `table`, `pre` and headings. An end span as a block quote's last child also moved nothing, because the margin collapses through it, so the case against it is the selector alone.
+
+WebKitGTK was not probed this way: the stylesheet DOM fixtures, which hold tight lists, comment-only HTML blocks, tables and rules, check it at the gate.
+
 ## Literal px values
 
 `line-height` is a length because a unitless 1.5 re-multiplies against each descendant's own font size, so inline `code`, `small` and superscripts would each declare a different line box; a length inherits as the computed 24px. The cost is that an element wanting other leading must declare it, as `h1`, `h2` and inline `code` do. A length equalizes only the declared value: inline `code` still needs its zero leading, for the reason [Inline code leading](../specs/markdown-stylesheet.md#inline-code-leading) gives.
