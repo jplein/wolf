@@ -465,10 +465,11 @@ function _G.wolf_set_in_place(wins)
 	end
 end
 
--- The buffers a page shows: each valid source a window on any tabpage previews through a scratch,
--- and each named Markdown buffer an in-place window shows.
+-- The buffers a page shows, then those an in-place window shows: a valid source a window on any
+-- tabpage previews through a scratch is in the first, a named Markdown buffer in place in both.
 local function sweep()
 	local sources = {}
+	local in_place = {}
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
 		local buf = vim.api.nvim_win_get_buf(win)
 		local src = vim.b[buf].wolf_preview_source
@@ -482,9 +483,86 @@ local function sweep()
 			and vim.bo[buf].filetype == "markdown"
 		then
 			sources[buf] = true
+			in_place[buf] = true
 		end
 	end
-	return sources
+	return sources, in_place
+end
+
+-- One extmark per unit of the table each buffer last took.
+-- See specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units
+local units_ns = vim.api.nvim_create_namespace("wolf_units")
+-- Per buffer, the table its marks came from: its tick, and each mark's unit lines by mark id.
+local unit_tables = {}
+-- The buffers the last window scan found in place, the only ones that take a table.
+local in_place_bufs = {}
+
+local function clear_units(buf)
+	if vim.api.nvim_buf_is_valid(buf) then
+		vim.api.nvim_buf_clear_namespace(buf, units_ns, 0, -1)
+	end
+	unit_tables[buf] = nil
+end
+
+function _G.wolf_set_unit_table(buf, tick, units)
+	if not in_place_bufs[buf] or not vim.api.nvim_buf_is_valid(buf) then
+		return false
+	end
+	-- A table computed from other text would mark the wrong lines, so it is dropped, never adjusted.
+	-- See runtime/nvim/README.md#decisions
+	if vim.api.nvim_buf_get_changedtick(buf) ~= tick then
+		return false
+	end
+	clear_units(buf)
+	local rows = vim.api.nvim_buf_line_count(buf)
+	local lines = {}
+	for i, unit in ipairs(units) do
+		local next_unit = units[i + 1]
+		local id = vim.api.nvim_buf_set_extmark(buf, units_ns, unit[1] - 1, 0, {
+			end_row = next_unit and next_unit[1] - 1 or rows,
+			end_col = 0,
+			end_right_gravity = true,
+		})
+		lines[id] = { unit[1], unit[2] }
+	end
+	unit_tables[buf] = { tick = tick, lines = lines }
+	return true
+end
+
+function _G.wolf_units_at(buf, line)
+	local units = {}
+	local held = unit_tables[buf]
+	if not held or not vim.api.nvim_buf_is_valid(buf) then
+		return units
+	end
+	local above, first
+	for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, units_ns, 0, -1, { details = true })) do
+		local top = mark[2] + 1
+		-- An end at a line's start closes the unit on the line above, and one inside a line, as J
+		-- leaves it, on that line, so a mark whose lines were all deleted ends above its start.
+		local bottom = mark[4].end_col == 0 and mark[4].end_row or mark[4].end_row + 1
+		local unit = {
+			first = top,
+			last = bottom,
+			table_first = held.lines[mark[1]][1],
+			table_last = held.lines[mark[1]][2],
+			tick = held.tick,
+		}
+		if top <= line and line <= bottom then
+			units[#units + 1] = unit
+		end
+		-- A line no mark covers falls back on a unit that has lines left.
+		if top <= bottom then
+			first = first or unit
+			if bottom < line then
+				above = unit
+			end
+		end
+	end
+	if #units == 0 then
+		units[1] = above or first
+	end
+	return units
 end
 
 -- 0-based character column for the wl-{L}-{C} markers. Past end-of-line in insert mode this is
@@ -598,7 +676,7 @@ function _G.wolf_setup_window_tracking(chan)
 		end
 		-- A buffer newly on a page sends its tick and cursor before wolf_windows, so the page
 		-- starts current rather than from values that went stale while nothing was sent.
-		local sources = sweep()
+		local sources, in_place = sweep()
 		for source in pairs(sources) do
 			if not shown[source] then
 				emit_dirty(chan, source)
@@ -606,6 +684,13 @@ function _G.wolf_setup_window_tracking(chan)
 			end
 		end
 		shown = sources
+		-- The marks go with the last in-place window, at the scan whose report tells core so.
+		for gone in pairs(in_place_bufs) do
+			if not in_place[gone] then
+				clear_units(gone)
+			end
+		end
+		in_place_bufs = in_place
 		vim.rpcnotify(chan, "wolf_windows", list)
 	end
 

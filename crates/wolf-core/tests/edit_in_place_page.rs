@@ -42,10 +42,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    count_notifications, edit_in, ex_command, focus_pane_now, grid_of_win, hold_setting,
-    insert_text, key, notification_count, pane_window, poll_layout, poll_until, probe_values,
-    self_sigkill, set_setting, split_by_op, start_panes, start_served_panes, sync_settle, type_str,
-    FlushWaiter,
+    count_notifications, edit_in, ex_command, flip, focus_pane_now, grid_of_win, hold_setting,
+    insert_text, key, notification_count, pane_window, poll_layout, poll_synced, poll_until,
+    preview_in_another_pane, probe_values, self_sigkill, set_setting, split_by_op, start_panes,
+    start_served_panes, sync_settle, type_str, FlushWaiter,
 };
 use wolf_core::markdown::{preview_page, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
@@ -136,25 +136,6 @@ fn entry_of<C: CoreApi>(core: &C, win: i64) -> Option<InPlaceInfo> {
 fn body_of<C: CoreApi>(core: &C, bufnr: i64) -> Option<Body> {
     core.preview_body(bufnr)
         .map(|b| (b.version, b.tick, b.body.to_string()))
-}
-
-/// Re-runs `observe` as `poll_until` does, calling `sync_panes` before each try.
-fn poll_synced<C: CoreApi, T: std::fmt::Debug>(
-    core: &C,
-    waiter: &FlushWaiter,
-    desc: &str,
-    observe: impl Fn(&C) -> T,
-    done: impl Fn(&T) -> bool,
-) -> T {
-    poll_until(
-        waiter,
-        desc,
-        || {
-            core.sync_panes();
-            observe(core)
-        },
-        done,
-    )
 }
 
 /// Polls until window `win` has an in-place entry that `done` accepts, and returns it.
@@ -271,47 +252,6 @@ fn open_doc<C: CoreApi>(core: &C, waiter: &FlushWaiter, win: i64) -> i64 {
         Option::is_some,
     )
     .expect("poll_until returned only once the window showed the document")
-}
-
-/// Toggles Edit in Place, which must flip the active pane's mode.
-fn flip<C: CoreApi>(core: &C, what: &str) {
-    let toggle = core.toggle_edit_in_place();
-    assert!(
-        toggle.pane_changed,
-        "premise: Toggle Edit in Place flips the active edit pane {what}; it answered {toggle:?}"
-    );
-}
-
-/// Previews `bufnr`, which window `win` shows in place, in another pane, and waits until a
-/// preview of it shows while `win`'s entry stands. Returns the preview's window.
-fn preview_in_another_pane<C: CoreApi>(
-    core: &C,
-    waiter: &FlushWaiter,
-    win: i64,
-    bufnr: i64,
-) -> i64 {
-    let previewed = core.preview_in_other(0);
-    assert!(
-        previewed > 0,
-        "premise: preview_in_other(0) previews {DOC}, but it answered {previewed}"
-    );
-    poll_synced(
-        core,
-        waiter,
-        &format!("premise: a preview of buffer {bufnr} beside window {win}, whose entry stands"),
-        |c| {
-            let snap = c.read_snapshot();
-            let preview = snap
-                .previews
-                .iter()
-                .find(|(_, p)| p.source_bufnr == bufnr)
-                .map(|(w, _)| *w);
-            (preview, snap.in_place.contains_key(&win))
-        },
-        |(preview, stands)| preview.is_some() && *stands,
-    )
-    .0
-    .expect("poll_until returned only once a preview showed the buffer")
 }
 
 /// Closes window `preview` through Vim's own close and waits until no preview shows in it.

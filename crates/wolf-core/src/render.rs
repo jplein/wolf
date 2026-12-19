@@ -645,8 +645,9 @@ pub struct InPlaceInfo {
 pub struct PreviewBody {
     /// Rises with every body this core publishes, for any source; `0` is never published.
     pub version: u64,
-    /// The source buffer's `changedtick` the body renders, as [`Snapshot::markdown_ticks`]
-    /// reported it when the render began, or `0` when none was reported.
+    /// The `changedtick` of the text the body renders, read in the one request that read the
+    /// source buffer's lines, so it is the text's own and can be ahead of
+    /// [`Snapshot::markdown_ticks`].
     pub tick: u64,
     /// The body's HTML.
     #[serde(with = "crate::session::wire::arc_str")]

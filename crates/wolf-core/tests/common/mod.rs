@@ -1044,6 +1044,14 @@ pub fn window_file<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<String> {
         .map(|name| name.to_string_lossy().into_owned())
 }
 
+/// The number of the buffer window `win` shows, by the snapshot's `win_buffers`.
+pub fn window_bufnr<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<i64> {
+    core.read_snapshot()
+        .win_buffers
+        .get(&win)
+        .map(|buffer| buffer.bufnr)
+}
+
 /// Edits `name` in Neovim's current window, which must be `win`, and polls until `win` shows a
 /// file of that name.
 pub fn edit_in<C: CoreApi + ?Sized>(core: &C, waiter: &FlushWaiter, win: i64, name: &str) {
@@ -1135,6 +1143,67 @@ pub fn wait_edit_mode<C: CoreApi + ?Sized>(
 /// Whether the snapshot lists window `win` as showing a preview.
 pub fn in_previews<C: CoreApi + ?Sized>(core: &C, win: i64) -> bool {
     core.read_snapshot().previews.contains_key(&win)
+}
+
+/// Re-runs `observe` as [`poll_until`] does, calling `sync_panes` before each try.
+pub fn poll_synced<C: CoreApi + ?Sized, T: std::fmt::Debug>(
+    core: &C,
+    waiter: &FlushWaiter,
+    desc: &str,
+    observe: impl Fn(&C) -> T,
+    done: impl Fn(&T) -> bool,
+) -> T {
+    poll_until(
+        waiter,
+        desc,
+        || {
+            core.sync_panes();
+            observe(core)
+        },
+        done,
+    )
+}
+
+/// Toggles Edit in Place, which must flip the active pane's mode.
+pub fn flip<C: CoreApi + ?Sized>(core: &C, what: &str) {
+    let toggle = core.toggle_edit_in_place();
+    assert!(
+        toggle.pane_changed,
+        "premise: Toggle Edit in Place flips the active edit pane {what}; it answered {toggle:?}"
+    );
+}
+
+/// Previews `bufnr`, which window `win` shows in place, in another pane, and waits until a
+/// preview of it shows while `win`'s entry stands. Returns the preview's window.
+pub fn preview_in_another_pane<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    win: i64,
+    bufnr: i64,
+) -> i64 {
+    let previewed = core.preview_in_other(0);
+    assert!(
+        previewed > 0,
+        "premise: preview_in_other(0) previews the active pane's buffer, but it answered \
+         {previewed}"
+    );
+    poll_synced(
+        core,
+        waiter,
+        &format!("premise: a preview of buffer {bufnr} beside window {win}, whose entry stands"),
+        |c| {
+            let snap = c.read_snapshot();
+            let preview = snap
+                .previews
+                .iter()
+                .find(|(_, p)| p.source_bufnr == bufnr)
+                .map(|(w, _)| *w);
+            (preview, snap.in_place.contains_key(&win))
+        },
+        |(preview, stands)| preview.is_some() && *stands,
+    )
+    .0
+    .expect("poll_until returned only once a preview showed the buffer")
 }
 
 /// The active pane of `layout`, which a starter returned only once it was set.

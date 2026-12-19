@@ -182,9 +182,23 @@ It shares one local function with `wolf_rebuild_layout`'s edit leaves, so their 
 
 #### `wolf_set_in_place(wins)`
 
-Records `wins`, a list of window handles, as the windows of the panes that edit in place ([Edit in place](pane-model.md#edit-in-place)), replacing the list it held, then re-emits `wolf_windows`. The list decides what [`wolf_windows`](#wolf_setup_window_trackingchan) reports as `in_place`, and which buffers [the Markdown notifications](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) are sent for.
+Records `wins`, a list of window handles, as the windows of the panes that edit in place ([Edit in place](pane-model.md#edit-in-place)), replacing the list it held, then re-emits `wolf_windows`. The list decides what [`wolf_windows`](#wolf_setup_window_trackingchan) reports as `in_place`, which buffers [the Markdown notifications](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) are sent for, and which hold [unit marks](#wolf_set_unit_tablebuf-tick-units).
 
 Each time core brings its pane layout up to date, it sends the whole list on its input channel when the list, or the restart generation the model last synced under, differs from what it last sent, whether or not the layout changed. A fresh Neovim starts with an empty list and numbers its windows as the dead one did, so the generation makes core send the list again after a restart, even when the windows it names keep their handles.
+
+#### `wolf_set_unit_table(buf, tick, units)`
+
+Holds `units`, the unit table core computed from buffer `buf`'s text at `changedtick` `tick`, as one extmark per unit in the namespace `wolf_units`, replacing the buffer's marks as a whole, and returns `true`. `units` lists each unit's `{ first_line, last_line }`, 1-based and inclusive, the lines [Unit tags](markdown-stylesheet.md#unit-tags) names a unit by.
+
+It takes nothing and returns `false` when `tick` is not the buffer's `changedtick` at that moment, which leaves the marks the buffer has ([why](../runtime/nvim/README.md#decisions)), or when the last window scan of [`wolf_setup_window_tracking`](#wolf_setup_window_trackingchan) found no window that [`wolf_set_in_place`](#wolf_set_in_placewins) listed showing `buf`, named and with the `filetype` `markdown`.
+
+Core calls it with the table of each body it publishes for a buffer such a window shows, and with the current body's when a window first shows such a buffer, as [Output: preview](architecture.md#output-preview-core--front-end) says. The `tick` is the body's, the `changedtick` read with the lines the body renders, and the answer tells core whether the marks came from that table.
+
+A unit's mark runs from the start of its first line to the start of the next unit's first line, or for the last unit to the end of the buffer, and its end has right gravity, so `o` on a unit's last line and `<CR>` inside it grow the unit at once. Each mark keeps its unit's first and last line in the table, and the table's tick. The window scan that finds no such window showing a buffer clears its marks, so a buffer two of them show has one set, and one that none shows has none.
+
+`init.lua` also defines `_G.wolf_units_at(buf, line)`, the lookup, which core never calls. It answers the units whose marks cover 1-based `line` of buffer `buf`, in buffer order, each `{ first, last, table_first, table_last, tick }`: its first and last line as the buffer stands, and its first and last line in the table its mark came from, with that table's tick.
+
+A mark that ends at a line's start ends its unit on the line above, so a mark whose lines were all deleted covers no line and is never answered, and one that `J` left inside a line covers that line, which the next unit's mark covers too. A line no mark covers, as one opened above the first unit's first line, takes the nearest unit above it, or the first unit when none is above. With no table taken for `buf` the lookup answers an empty list.
 
 #### `wolf_close_tab()`
 

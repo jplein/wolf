@@ -324,8 +324,9 @@ pub(crate) struct Effects {
 
 impl Effects {
     /// Carries out `outcome`: the [`publish`], handing `record` to the session server's tap, then
-    /// each effect in order, then the wake, and asks the preview renderer to render after a
-    /// change to the previews, a source's tick or the colours.
+    /// for a windows report the renderer's [`PreviewRenderer::windows_reported`], then each effect
+    /// in order, then the wake, and asks the preview renderer to render after a change to the
+    /// previews, a source's tick or the colours.
     pub(crate) async fn perform(
         &self,
         fold: &mut RedrawFold,
@@ -333,6 +334,9 @@ impl Effects {
         record: Option<PendingRecord>,
     ) {
         publish_recorded(&self.snapshot, fold, &outcome, record).await;
+        if matches!(outcome.facet, Some(Facet::Windows)) {
+            self.previews.windows_reported(&fold.state().in_place);
+        }
         let previews_may_be_due =
             matches!(outcome.facet, Some(Facet::Windows | Facet::MarkdownTicks))
                 || outcome

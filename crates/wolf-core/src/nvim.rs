@@ -1473,12 +1473,30 @@ pub(crate) async fn terminal_close(nvim: Nvim, win: i64) -> Result<(), NvimError
     Ok(())
 }
 
+/// The `nvim_exec_lua` code that reads the `changedtick` and every line of the buffer its one
+/// argument names, as `{ tick, lines }`, in one request, so that no edit lands between the two.
+const BUFFER_TEXT_LUA: &str = "\
+    local buf = ...\n\
+    local tick = vim.api.nvim_buf_get_changedtick(buf)\n\
+    return { tick, vim.api.nvim_buf_get_lines(buf, 0, -1, false) }";
+
+/// A source buffer's body as [`render_source_body`] renders it.
+pub(crate) struct RenderedSource {
+    /// The buffer's `changedtick`, read in the request that read the lines the body renders.
+    pub(crate) tick: u64,
+    /// The body's HTML.
+    pub(crate) body: String,
+    /// The unit table of those lines, whose units the body's tags name.
+    pub(crate) units: Vec<crate::markdown::Unit>,
+}
+
 /// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body and its unit table
-/// ([`crate::markdown::render_body_with_units`]) over the RPC handle `nvim`.
+/// ([`crate::markdown::render_body_with_units`]) over the RPC handle `nvim`, with the
+/// `changedtick` of the text it renders.
 ///
-/// Reads the whole buffer with `nvim_buf_get_lines(source_bufnr, 0, -1, false)`, ends
-/// every line, the last included, with `\n`, enumerates its code blocks
-/// ([`crate::markdown::code_blocks`]), takes their highlights from `highlights`
+/// Reads the whole buffer and its `changedtick` in one request, [`BUFFER_TEXT_LUA`], so the
+/// tick is the text's own, ends every line, the last included, with `\n`, enumerates its code
+/// blocks ([`crate::markdown::code_blocks`]), takes their highlights from `highlights`
 /// ([`HighlightCache::highlights`]), which asks the captive Neovim only for the blocks it
 /// does not hold, and renders the body on the runtime's blocking pool, so a long document
 /// holds no async worker.
@@ -1502,24 +1520,25 @@ pub(crate) async fn render_source_body(
     nvim: &Neovim<Compat<ChildStdin>>,
     source_bufnr: i64,
     highlights: &HighlightCache,
-) -> Result<(String, Vec<crate::markdown::Unit>), NvimError> {
+) -> Result<RenderedSource, NvimError> {
     let value = nvim
         .call(
-            "nvim_buf_get_lines",
+            "nvim_exec_lua",
             vec![
-                Value::from(source_bufnr),
-                Value::from(0),
-                Value::from(-1),
-                Value::from(false),
+                Value::from(BUFFER_TEXT_LUA),
+                Value::Array(vec![Value::from(source_bufnr)]),
             ],
         )
         .await
         .map_err(|e| NvimError::Rpc(e.to_string()))?
         .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
 
-    let Some(lines) = value.as_array() else {
+    let text = value.as_array();
+    let tick = text.and_then(|t| t.first()).and_then(Value::as_u64);
+    let lines = text.and_then(|t| t.get(1)).and_then(Value::as_array);
+    let (Some(tick), Some(lines)) = (tick, lines) else {
         return Err(NvimError::Rpc(format!(
-            "nvim_buf_get_lines did not return an array: {value:?}"
+            "the buffer's text did not come back as {{ tick, lines }}: {value:?}"
         )));
     };
     // The last line ends with a newline too: `unit_table` counts lines as Neovim counts a
@@ -1534,11 +1553,48 @@ pub(crate) async fn render_source_body(
     let blocks = crate::markdown::code_blocks(&source);
     let highlights = highlights.highlights(nvim, &blocks).await;
 
-    tokio::task::spawn_blocking(move || {
+    let (body, units) = tokio::task::spawn_blocking(move || {
         crate::markdown::render_body_with_units(&source, &highlights)
     })
     .await
-    .map_err(|e| NvimError::Rpc(format!("the preview render did not finish: {e}")))
+    .map_err(|e| NvimError::Rpc(format!("the preview render did not finish: {e}")))?;
+    Ok(RenderedSource { tick, body, units })
+}
+
+/// Offers `init.lua`'s `wolf_set_unit_table` buffer `bufnr`'s unit table `units`, computed from
+/// its text at `changedtick` `tick`, and answers whether Neovim took it, which it does only at
+/// the buffer's own tick (specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units).
+pub(crate) async fn offer_unit_table(
+    nvim: &Nvim,
+    bufnr: i64,
+    tick: u64,
+    units: &[crate::markdown::Unit],
+) -> Result<bool, NvimError> {
+    let table = units
+        .iter()
+        .map(|unit| {
+            Value::Array(vec![
+                Value::from(unit.first_line),
+                Value::from(unit.last_line),
+            ])
+        })
+        .collect();
+    let taken = nvim
+        .call(
+            "nvim_exec_lua",
+            vec![
+                Value::from(LuaHelper::SetUnitTable.call_returning()),
+                Value::Array(vec![
+                    Value::from(bufnr),
+                    Value::from(tick),
+                    Value::Array(table),
+                ]),
+            ],
+        )
+        .await
+        .map_err(|e| NvimError::Rpc(e.to_string()))?
+        .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
+    Ok(taken.as_bool() == Some(true))
 }
 
 /// Asks the captive Neovim to treesitter-highlight a BATCH of code blocks in one
