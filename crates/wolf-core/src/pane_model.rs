@@ -549,6 +549,23 @@ impl PaneModel {
         }
     }
 
+    /// The restart generation the model last synced under.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The windows of the bound panes whose mode is [`EditMode::InPlace`], sorted ascending.
+    pub(crate) fn in_place_wins(&self) -> Vec<i64> {
+        let mut wins: Vec<i64> = self
+            .bound
+            .values()
+            .filter(|b| b.mode == Some(EditMode::InPlace))
+            .map(|b| b.win)
+            .collect();
+        wins.sort_unstable();
+        wins
+    }
+
     /// The model as a [`PaneLayout`] of version `0`.
     pub(crate) fn layout(&self) -> PaneLayout {
         let binding = |id: PaneId| {

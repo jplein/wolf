@@ -149,9 +149,8 @@ impl WolfCore {
 
     /// Toggle Edit in Place: flips the active pane's mode when it is an edit pane and sets the
     /// edit-in-place setting to the mode after the flip, or, with no edit pane active, flips the
-    /// setting and queues its [`EditInPlaceToggle::toast`] as an [`InputEvent::Echo`], the one
-    /// part of it that reaches Neovim. Publishes the layout, saves the tab, which holds each edit
-    /// pane's mode, and answers what it did.
+    /// setting and queues its [`EditInPlaceToggle::toast`] as an [`InputEvent::Echo`]. Publishes
+    /// the layout, saves the tab, which holds each edit pane's mode, and answers what it did.
     ///
     /// Each pane's mode is settled over a fresh view first, so a pane Neovim has just made an
     /// edit pane counts as one. `specs/pane-model.md#toggle-edit-in-place` is the contract.
@@ -326,17 +325,39 @@ impl WolfCore {
         )
     }
 
-    /// Publishes the model's layout when it changed, with the next `version`. Returns whether it
-    /// changed.
+    /// Publishes the model's layout when it changed, with the next `version`, and tells Neovim
+    /// the in-place windows when they changed. Returns whether the layout changed.
     fn publish_panes(&self) -> bool {
-        let mut layout = self.pane_model.borrow().layout();
-        let mut published = self.pane_layout.borrow_mut();
-        layout.version = published.version;
-        if layout == **published {
-            return false;
+        let changed = {
+            let mut layout = self.pane_model.borrow().layout();
+            let mut published = self.pane_layout.borrow_mut();
+            layout.version = published.version;
+            let changed = layout != **published;
+            if changed {
+                layout.version += 1;
+                *published = Arc::new(layout);
+            }
+            changed
+        };
+        self.tell_in_place();
+        changed
+    }
+
+    /// Sends Neovim the windows of the panes that edit in place when they, or the model's restart
+    /// generation, differ from what it last sent. The generation is compared too because a
+    /// restarted Neovim starts with no list and reuses the dead one's window handles, so an
+    /// unchanged list must still reach it.
+    fn tell_in_place(&self) {
+        let told = {
+            let model = self.pane_model.borrow();
+            (model.generation(), model.in_place_wins())
+        };
+        if *self.in_place_told.borrow() == told {
+            return;
         }
-        layout.version += 1;
-        *published = Arc::new(layout);
-        true
+        self.send_input(InputEvent::SetInPlace {
+            wins: told.1.clone(),
+        });
+        *self.in_place_told.borrow_mut() = told;
     }
 }

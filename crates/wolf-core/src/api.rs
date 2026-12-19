@@ -349,6 +349,9 @@ pub struct WolfCore {
     pane_layout: RefCell<Arc<PaneLayout>>,
     /// Whether a `sync_panes` runs, so a nested one returns at once.
     pane_busy: Cell<bool>,
+    /// The model's restart generation and in-place windows last sent to Neovim as an
+    /// [`InputEvent::SetInPlace`]; `(0, [])` is what a fresh Neovim holds.
+    in_place_told: RefCell<(u64, Vec<i64>)>,
     /// The tab this core captures and posts. A borrow is never held across an RPC.
     saved: RefCell<saved_tab::SavedTabState>,
 }
@@ -668,6 +671,7 @@ impl WolfCore {
             pane_model: RefCell::new(PaneModel::new(0)),
             pane_layout: RefCell::new(Arc::default()),
             pane_busy: Cell::new(false),
+            in_place_told: RefCell::new((0, Vec::new())),
             saved: RefCell::new(saved_tab::SavedTabState::default()),
         })
     }
@@ -888,10 +892,11 @@ impl WolfCore {
     }
 
     /// The body core last pushed for the Markdown SOURCE buffer `source_bufnr`, or `None`
-    /// before it pushed one or once no preview shows the source.
+    /// before it pushed one or once neither a preview nor an edit-in-place window shows the
+    /// source.
     ///
-    /// Reads the snapshot and reaches no Neovim. Core renders a previewed source's body on its
-    /// own runtime when the source changes, and fires the wake after each publish.
+    /// Reads the snapshot and reaches no Neovim. Core renders such a source's body on its own
+    /// runtime when the source changes, and fires the wake after each publish.
     #[must_use]
     pub fn preview_body(&self, source_bufnr: i64) -> Option<PreviewBody> {
         self.snapshot
@@ -914,8 +919,8 @@ impl WolfCore {
     /// The image `uri`, a [`PREVIEW_SCHEME`](crate::preview::PREVIEW_SCHEME) URI a preview page
     /// in window `win` asked for, or `None` when the guard refuses it.
     ///
-    /// Served only for a window showing a preview, from the root [`asset_root`] names for its
-    /// source, under [`resolve_asset`]'s guard, an image type of at most
+    /// Served only for a window showing a preview or an edit-in-place page, from the root
+    /// [`asset_root`] names for its source, under [`resolve_asset`]'s guard, an image type of at most
     /// [`PREVIEW_ASSET_MAX_BYTES`] (`specs/preview-trust.md#5-the-image-url-scheme`). Reads the
     /// file on the caller's thread and reaches no Neovim.
     #[must_use]
@@ -2468,9 +2473,13 @@ pub(crate) fn start_search_in(
     SearchSession::from_parts(handles)
 }
 
-/// The source path of the preview window `win` shows in `snap`.
+/// The source path of the page window `win` shows in `snap`: a preview window's source, or an
+/// edit-in-place window's own buffer.
 pub(crate) fn preview_source(snap: &Snapshot, win: i64) -> Option<PathBuf> {
-    snap.previews.get(&win).map(|p| p.source_path.clone())
+    snap.previews
+        .get(&win)
+        .map(|p| p.source_path.clone())
+        .or_else(|| snap.in_place.get(&win).map(|p| p.source_path.clone()))
 }
 
 /// [`WolfCore::preview_page`] around `body`, or the empty string for none.

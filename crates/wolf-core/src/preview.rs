@@ -2,8 +2,8 @@
 //! classification of a link clicked in a preview ([`link`]), and the guard on the images a
 //! preview page loads through [`PREVIEW_SCHEME`] ([`asset`]).
 //!
-//! Core renders each previewed source's body whenever the source's text or the code highlights'
-//! colours change, on the cadence [`coalescer`] keeps, and publishes it as
+//! Core renders the body of each buffer a page shows, a preview's source or an edit-in-place
+//! window's own buffer, whenever its text or the code highlights' colours change, on the cadence [`coalescer`] keeps, and publishes it as
 //! [`Snapshot::preview_bodies`]. A front-end swaps a pushed body into its loaded page, and for a
 //! full load asks [`crate::WolfCore::preview_page`] for the page around it.
 
@@ -35,7 +35,7 @@ pub const PREVIEW_SCHEME: &str = "wolf-preview";
 /// and highlight epoch before core stops trying until one of them changes.
 pub(crate) const PREVIEW_RENDER_ATTEMPTS: u32 = 3;
 
-/// Renders every previewed source that is due and publishes its body into the snapshot.
+/// Renders every source a page shows that is due and publishes its body into the snapshot.
 ///
 /// The redraw handler's effects call [`request`](Self::request) after a notification that may
 /// make a source due. A pass runs on core's runtime, never on a caller's thread: its RPCs are
@@ -187,8 +187,8 @@ impl PreviewRenderer {
     }
 
     /// Publishes `body`, rendered for `source` under restart `generation` at highlight `epoch`,
-    /// unless a restart has happened since or no preview shows the source any more, then wakes
-    /// the front-end.
+    /// unless a restart has happened since or no page, a preview's or an edit-in-place window's,
+    /// shows the source any more, then wakes the front-end.
     async fn publish(&self, generation: u64, source: DueSource, epoch: u64, body: String) {
         if self.target().map(|(_, current)| current) != Some(generation) {
             return;
@@ -196,7 +196,7 @@ impl PreviewRenderer {
         {
             let mut snap = self.inner.snapshot.write_async().await;
             let source_bufnr = source.bufnr;
-            let shown: Vec<i64> = snap.previews.values().map(|p| p.source_bufnr).collect();
+            let shown = snap.page_sources();
             if !shown.contains(&source_bufnr) {
                 return;
             }
@@ -221,7 +221,7 @@ impl PreviewRenderer {
     }
 }
 
-/// The sources of `snap`'s previews that are due: no body is published for one, or its body
+/// The sources of `snap`'s pages that are due: no body is published for one, or its body
 /// renders another `changedtick` or highlight `epoch`, and [`RenderAttempts`] still allows a
 /// render under restart `generation`.
 fn due_sources(
@@ -231,9 +231,8 @@ fn due_sources(
     epoch: u64,
 ) -> Vec<DueSource> {
     let mut due: Vec<DueSource> = Vec::new();
-    for info in snap.previews.values() {
-        let bufnr = info.source_bufnr;
-        if bufnr <= 0 || due.iter().any(|d| d.bufnr == bufnr) {
+    for bufnr in snap.page_sources() {
+        if bufnr <= 0 {
             continue;
         }
         let tick = snap.markdown_ticks.get(&bufnr).copied().unwrap_or(0);

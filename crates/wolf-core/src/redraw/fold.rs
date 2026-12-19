@@ -16,7 +16,7 @@ use crate::redraw::decode::{
     Event, GridLineCell, HistoryEntry, RedrawEvent, WindowReport, WindowShows,
 };
 use crate::render::{
-    reset_snapshot, Cell, Cmdline, DefaultColors, Message, PendingConfirm, Pum, Rgb,
+    reset_snapshot, Cell, Cmdline, DefaultColors, InPlaceInfo, Message, PendingConfirm, Pum, Rgb,
     SharedSnapshot, Snapshot, ToastChunk, ToastDismissal, WinInfo,
 };
 use crate::terminal::TerminalId;
@@ -39,7 +39,7 @@ pub struct FoldOutcome {
 pub enum Facet {
     /// `current_file`, `current_filetype`, `current_is_preview` and `current_is_full_width`.
     CurrentFile,
-    /// `buffers`, `win_buffers`, `full_width` and `previews`.
+    /// `buffers`, `win_buffers`, `full_width`, `previews` and `in_place`.
     Windows,
     /// `active_win`.
     ActiveWin,
@@ -51,7 +51,7 @@ pub enum Facet {
     Theme,
     /// `markdown_ticks`.
     MarkdownTicks,
-    /// `markdown_cursors`.
+    /// `markdown_cursors`, and `in_place`, whose entries' cursors a cursor notification moves.
     MarkdownCursors,
 }
 
@@ -230,8 +230,16 @@ impl RedrawFold {
                 let changed = self.state.markdown_ticks.insert(bufnr, tick) != Some(tick);
                 facet_outcome(changed, Facet::MarkdownTicks)
             }
-            Event::MarkdownCursor { bufnr, cursor } => {
-                let changed = self.state.markdown_cursors.insert(bufnr, cursor) != Some(cursor);
+            Event::MarkdownCursor { bufnr, cursor, win } => {
+                let mut changed = self.state.markdown_cursors.insert(bufnr, cursor) != Some(cursor);
+                // Only the window the cursor was read from moves, since two panes on one buffer
+                // each keep their own cursor.
+                if let Some(entry) = win.and_then(|win| self.state.in_place.get_mut(&win)) {
+                    if entry.source_bufnr == bufnr && entry.cursor != cursor {
+                        entry.cursor = cursor;
+                        changed = true;
+                    }
+                }
                 facet_outcome(changed, Facet::MarkdownCursors)
             }
             Event::Layout(intent) => FoldOutcome {
@@ -315,19 +323,36 @@ impl RedrawFold {
         outcome
     }
 
-    /// Applies a `wolf_windows` report whole: the four per-window maps are built from it and
-    /// replace the state's together, so a window the report leaves out leaves all four.
+    /// Applies a `wolf_windows` report whole: the per-window maps are built from it and replace
+    /// the state's together, so a window the report leaves out leaves them all.
+    ///
+    /// A window enters `in_place` when it is listed in place and shows a named Markdown buffer
+    /// that is no terminal's placeholder (`specs/init-lua-contract.md`).
     fn windows(&mut self, report: Vec<WindowReport>) -> FoldOutcome {
         let mut buffers = HashMap::new();
         let mut win_buffers = HashMap::new();
         let mut full_width = HashMap::new();
         let mut previews = HashMap::new();
+        let mut in_place = HashMap::new();
         for window in report {
             full_width.insert(window.win, window.full_width);
             match window.shows {
                 WindowShows::Buffer(buffer) => {
                     if let Some(path) = &buffer.path {
                         buffers.insert(window.win, path.clone());
+                    }
+                    if let (Some(cursor), Some(path)) = (window.in_place, &buffer.path) {
+                        if window.filetype == "markdown" && buffer.terminal.is_none() {
+                            in_place.insert(
+                                window.win,
+                                InPlaceInfo {
+                                    source_bufnr: buffer.bufnr,
+                                    source_path: path.clone(),
+                                    source_full_width: window.full_width,
+                                    cursor,
+                                },
+                            );
+                        }
                     }
                     win_buffers.insert(window.win, buffer);
                 }
@@ -344,17 +369,21 @@ impl RedrawFold {
             .and_then(|buffer| buffer.terminal);
         let mut outcome = FoldOutcome::default();
         let state = &mut self.state;
-        if state.buffers != buffers
+        let shown_changed = state.buffers != buffers
             || state.win_buffers != win_buffers
             || state.full_width != full_width
-            || state.previews != previews
-        {
+            || state.previews != previews;
+        if shown_changed || state.in_place != in_place {
             state.buffers = buffers;
             state.win_buffers = win_buffers;
             state.full_width = full_width;
             state.previews = previews;
+            state.in_place = in_place;
             outcome.facet = Some(Facet::Windows);
-            outcome.effects.push(Effect::Nav(nav_steps(state)));
+            // A change to `in_place` alone moves no history target.
+            if shown_changed {
+                outcome.effects.push(Effect::Nav(nav_steps(state)));
+            }
             outcome.wake = true;
         }
         if let Some(id) = drawer {

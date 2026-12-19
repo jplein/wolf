@@ -38,14 +38,14 @@ use wolf_core::session::protocol::{
 };
 use wolf_core::session::wire;
 use wolf_core::{
-    Cell, Cmdline, CmdlineChunk, Command, EditMode, FileEntry, Grid, GridFrame, HlAttr, InputEvent,
-    Key, KeyEvent, LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, NavHistory,
-    NavTarget, OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem,
-    RestorePhase, Rgb, ScrollDirection, ScrollEvent, SearchMatch, SearchOptions, SessionId,
-    Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand,
-    TerminalCursor, TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind,
-    TerminalScrollEvent, TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo,
-    WindowCursor, DRAWER_SHARE,
+    Cell, Cmdline, CmdlineChunk, Command, EditMode, FileEntry, Grid, GridFrame, HlAttr,
+    InPlaceInfo, InputEvent, Key, KeyEvent, LayoutNode, Liveness, MarkdownCursor, Message,
+    MouseAction, MouseButton, MouseEvent, NavHistory, NavTarget, OtherSide, PaneBinding,
+    PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem, RestorePhase, Rgb, ScrollDirection,
+    ScrollEvent, SearchMatch, SearchOptions, SessionId, Snapshot, SplitOrientation, TabFiles,
+    TabId, TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle,
+    TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar,
+    TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor, DRAWER_SHARE,
 };
 
 /// A path with a space and non-ASCII letters.
@@ -653,6 +653,18 @@ fn rich_snapshot() -> Snapshot {
             source_full_width: true,
         },
     );
+    snap.in_place.insert(
+        -7,
+        InPlaceInfo {
+            source_bufnr: 8,
+            source_path: odd_path(),
+            source_full_width: true,
+            cursor: MarkdownCursor {
+                line: u32::MAX,
+                col: u32::MAX,
+            },
+        },
+    );
     snap.markdown_ticks.insert(-4, 9);
     snap.preview_bodies
         .insert(8, preview_body(3, "<h1>狼</h1>"));
@@ -895,9 +907,11 @@ fn every_server_message_round_trips() {
     };
     assert!(
         attach.published.preview_bodies.contains_key(&8)
+            && attach.published.in_place.contains_key(&-7)
             && attach.published.grids.contains_key(&1)
             && attach.published.grids.contains_key(&1000),
-        "premise: the attach's snapshot holds grids 1 and 1000 and a preview body"
+        "premise: the attach's snapshot holds grids 1 and 1000, an in-place entry and a preview \
+         body"
     );
     let raw = EditorRecord {
         event: RecordedEvent::Redraw(raw_redraw_args()),
@@ -916,6 +930,11 @@ fn every_server_message_round_trips() {
                     is_drawer: false,
                     terminal: None,
                 }),
+                filetype: "markdown".into(),
+                in_place: Some(MarkdownCursor {
+                    line: u32::MAX,
+                    col: 0,
+                }),
             },
             WindowReport {
                 win: -1,
@@ -925,6 +944,8 @@ fn every_server_message_round_trips() {
                     source_path: odd_path(),
                     source_full_width: false,
                 }),
+                filetype: String::new(),
+                in_place: None,
             },
         ])),
         reset_before: true,
@@ -1257,7 +1278,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 13,
+        PROTOCOL_VERSION, 14,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

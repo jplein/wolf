@@ -154,13 +154,13 @@ The remaining facets arrive out-of-band from [`wolf_*` notifications](init-lua-c
 
 - `current_file: Option<PathBuf>`, `current_filetype: String`, `current_is_preview: bool`, `current_is_full_width: bool` — the active buffer, all four from one notification. `is_markdown_active`, `is_preview_active` and `is_full_width_active` read them as command gates.
 - `active_win: Option<i64>` — the focused window.
-- `buffers: HashMap<i64, PathBuf>`, `win_buffers: HashMap<i64, WinBuffer>`, `full_width: HashMap<i64, bool>`, `previews: HashMap<i64, PreviewInfo>` — per-window state keyed by window handle, all four from one notification, so they always describe the same windows. `buffers` omits unnamed windows; the parallel `win_buffers` keeps them and adds `bufnr`, plus the drawer flag and the session the window shows. A preview window is in `previews` and in neither buffer map, and every window is in `full_width`.
+- `buffers: HashMap<i64, PathBuf>`, `win_buffers: HashMap<i64, WinBuffer>`, `full_width: HashMap<i64, bool>`, `previews: HashMap<i64, PreviewInfo>`, `in_place: HashMap<i64, InPlaceInfo>` — per-window state keyed by window handle, all from one notification, so they always describe the same windows. `buffers` omits unnamed windows; the parallel `win_buffers` keeps them and adds `bufnr`, plus the drawer flag and the session the window shows. A preview window is in `previews` and in neither buffer map, an `in_place` window is in both, and every window is in `full_width`.
 - `markdown_ticks: HashMap<i64, u64>` — a `changedtick` per source buffer number.
-- `preview_bodies: HashMap<i64, PreviewBody>` — the body core last rendered per previewed source buffer number. Core's own renderer writes it, not a notification, and each publish advances `generation` and fires the wake like a facet.
+- `preview_bodies: HashMap<i64, PreviewBody>` — the body core last rendered per buffer number that a preview or an `in_place` window shows. Core's own renderer writes it, not a notification, and each publish advances `generation` and fires the wake like a facet.
 - `tab_cwd: Option<PathBuf>`, `open_files: Option<TabFiles>` — the tab's working directory and its open files, each `None` until Neovim first reports it.
 - `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors, `NormalFloat`'s, the groups a preview page's colours fall back through, and Neovim's `background` (see "Theming"); every channel is `Option`.
 
-Each of these facets is replaced wholesale on its notification, `markdown_ticks` alone upserting, so a closed window vanishes rather than going stale.
+Each of these facets is replaced wholesale on its notification, `markdown_ticks` alone upserting, so a closed window vanishes rather than going stale. `wolf_markdown_cursor` also moves the cursor of an `in_place` entry.
 
 Field-level detail is in [`render.rs`](../crates/wolf-core/src/render.rs).
 
@@ -210,7 +210,13 @@ A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`
 
 Core renders each previewed source's body itself, on its own runtime, whenever the source's `changedtick` or the code highlights' colours change, and publishes it in `Snapshot.preview_bodies`, keyed by `source_bufnr`, with a `version` that rises with every publish.
 
-A front-end joins `previews` to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load asks core for the page with `preview_page(source_bufnr, root_style)`. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
+An edit pane that edits in place ([Edit in place](pane-model.md#edit-in-place)) shows its Markdown buffer as that same page, with the same head, body, colours and width rule. For each window of such a pane that shows a named buffer whose `filetype` is `markdown`, the test of the Preview command's gate applied to the window's own buffer, core reports one `InPlaceInfo { source_bufnr, source_path, source_full_width, cursor }` in `Snapshot.in_place`, keyed by window handle as `previews` is.
+
+Each field but `cursor` is read from the buffer the window shows, as a `PreviewInfo`'s is from a preview's source. The window stays an editor window, in `win_buffers` and `buffers`, and never enters `previews`. Its entry goes when the pane flips to plain, becomes a preview or a terminal, or closes, and when the window shows a buffer that is not Markdown, and it comes back with a Markdown buffer. A nameless buffer gets no entry and no body, as a preview of one is no preview pane.
+
+Core renders an entry's buffer as it renders a previewed source, on the same triggers, into the same `preview_bodies` entry, so a buffer that a preview and an edit-in-place pane both show has one body, which `preview_body` and `preview_page` answer for. A body goes once neither shows its buffer: a `wolf_windows` report that changes the windows drops the bodies of buffers no page shows, as each publish does.
+
+A front-end joins `previews` or `in_place` to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load asks core for the page with `preview_page(source_bufnr, root_style)`. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
 
 What a previewed document may do — the content security policy in that head, page script off in both web views, the cancelling of every navigation a front-end did not issue, core's classification of a clicked link, and the `wolf-preview:` URL scheme through which core serves a page's images under its guard — is specified in [Preview trust](preview-trust.md).
 
@@ -230,9 +236,11 @@ Applying the flag is the front-end's job, and it caps the content, never the pan
 
 For a full load core puts that style on the `<html>` tag of the page it composes, outside the head every page shares. Terminal panes, the drawer's included, default to full width because `init.lua` seeds the flag on their placeholders.
 
-**Cursor position.** A third out-of-band notification closes the loop from the editor cursor to the preview's scroll position. `wolf_markdown_cursor` carries three flat scalars `(source_bufnr, line, col)`, which core upserts into `Snapshot.markdown_cursors` keyed by the source buffer number — the same key space as `markdown_ticks` and `PreviewInfo.source_bufnr`, so a front-end joins all three on one key. An absent entry, or a `line` of `0`, is the cursor-unknown sentinel, and a front-end must not scroll for it.
+**Cursor position.** A third out-of-band notification closes the loop from the editor cursor to the preview's scroll position. `wolf_markdown_cursor` carries flat scalars `(source_bufnr, line, col, win)`, which core upserts into `Snapshot.markdown_cursors` keyed by the source buffer number — the same key space as `markdown_ticks` and `PreviewInfo.source_bufnr`, so a front-end joins all three on one key. An absent entry, or a `line` of `0`, is the cursor-unknown sentinel, and a front-end must not scroll for it.
 
 The column semantics are the contract: `line` is a 1-based hard buffer line and `col` a 0-based character column, not a byte offset, so nothing on the path converts. They pair with the `wl-{L}-{C}` position markers in the body core renders.
+
+An `in_place` entry's `cursor` has the same semantics but is its own window's, since two panes can show one buffer. Core takes it from each `wolf_windows` report and from each `wolf_markdown_cursor` whose `win` is the entry's window, so it is current from the window's first report and after every cursor move in the window, insert mode included, and a window that is not current keeps its own rather than taking another window's.
 
 A front-end reads a preview's cursor through `Snapshot::followed_cursor`, which answers the source's entry only while an editor pane, a window of `win_buffers`, shows the source, and the sentinel otherwise. A preview whose source no editor pane shows therefore keeps its own scroll, on arrival and on every body push. Whether a front-end follows the cursor at all is its own decision, per decision 2.
 

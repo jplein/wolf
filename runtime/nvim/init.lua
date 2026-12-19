@@ -450,7 +450,23 @@ function _G.wolf_setup_current_file_tracking(chan)
 	emit()
 end
 
--- The valid source bufnrs that a window on any tabpage previews through a scratch with a source.
+-- The windows of the panes that edit in place, as a set; core replaces it whole.
+-- See specs/init-lua-contract.md#wolf_set_in_placewins.
+local in_place_wins = {}
+
+function _G.wolf_set_in_place(wins)
+	local set = {}
+	for _, win in ipairs(wins or {}) do
+		set[win] = true
+	end
+	in_place_wins = set
+	if _G.wolf_emit_windows then
+		_G.wolf_emit_windows()
+	end
+end
+
+-- The buffers a page shows: each valid source a window on any tabpage previews through a scratch,
+-- and each named Markdown buffer an in-place window shows.
 local function sweep()
 	local sources = {}
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
@@ -459,9 +475,26 @@ local function sweep()
 		local source_bufnr = vim.b[buf].wolf_preview_source_bufnr
 		if src ~= nil and src ~= "" and source_bufnr ~= nil and vim.api.nvim_buf_is_valid(source_bufnr) then
 			sources[source_bufnr] = true
+		elseif
+			in_place_wins[win]
+			and src == nil
+			and vim.api.nvim_buf_get_name(buf) ~= ""
+			and vim.bo[buf].filetype == "markdown"
+		then
+			sources[buf] = true
 		end
 	end
 	return sources
+end
+
+-- 0-based character column for the wl-{L}-{C} markers. Past end-of-line in insert mode this is
+-- char_len, which the front-end tolerates.
+local function window_cursor(win)
+	local char_col = vim.fn.charcol(".", win) - 1
+	if char_col < 0 then
+		char_col = 0
+	end
+	return vim.fn.line(".", win), char_col
 end
 
 local function emit_dirty(chan, buf)
@@ -470,7 +503,7 @@ local function emit_dirty(chan, buf)
 	end
 end
 
--- Flat scalars (bufnr, line, char_col), never a table; core upserts them by source bufnr.
+-- Flat scalars (bufnr, line, char_col, win), never a table; core upserts them by source bufnr.
 local function emit_cursor(chan, buf, win)
 	win = win or vim.api.nvim_get_current_win()
 	if not buf or not vim.api.nvim_buf_is_valid(buf) then
@@ -490,14 +523,8 @@ local function emit_cursor(chan, buf, win)
 	if vim.bo[buf].filetype ~= "markdown" or vim.b[buf].wolf_preview_source ~= nil then
 		return
 	end
-	local line = vim.fn.line(".", win)
-	-- 0-based character column for the wl-{L}-{C} markers. Past end-of-line in insert mode this is
-	-- char_len, which the front-end tolerates.
-	local char_col = vim.fn.charcol(".", win) - 1
-	if char_col < 0 then
-		char_col = 0
-	end
-	vim.rpcnotify(chan, "wolf_markdown_cursor", buf, line, char_col)
+	local line, char_col = window_cursor(win)
+	vim.rpcnotify(chan, "wolf_markdown_cursor", buf, line, char_col, win)
 end
 
 -- The scan can run with a preview scratch's window current, as after wolf_open_preview, so the
@@ -532,7 +559,7 @@ end
 -- See specs/init-lua-contract.md#wolf_setup_window_trackingchan.
 function _G.wolf_setup_window_tracking(chan)
 	local group = vim.api.nvim_create_augroup("WolfWindows", { clear = true })
-	-- The sources the last scan found previewed.
+	-- The buffers the last scan found on a page.
 	local shown = {}
 	-- Scans every tabpage's windows and notifies core, only at a settled point: from the scheduled
 	-- delivery below, or from wolf_sync_windows once a helper's windows are made.
@@ -552,6 +579,11 @@ function _G.wolf_setup_window_tracking(chan)
 				end
 				preview = { source_bufnr, src, source_full_width }
 			end
+			local in_place = false
+			if in_place_wins[win] then
+				local line, char_col = window_cursor(win)
+				in_place = { line, char_col }
+			end
 			list[#list + 1] = {
 				win,
 				vim.api.nvim_buf_get_name(buf),
@@ -560,9 +592,11 @@ function _G.wolf_setup_window_tracking(chan)
 				vim.b[buf].wolf_terminal_id or 0,
 				vim.b[buf].wolf_full_width == true,
 				preview,
+				vim.bo[buf].filetype,
+				in_place,
 			}
 		end
-		-- A newly previewed source sends its tick and cursor before wolf_windows, so the preview
+		-- A buffer newly on a page sends its tick and cursor before wolf_windows, so the page
 		-- starts current rather than from values that went stale while nothing was sent.
 		local sources = sweep()
 		for source in pairs(sources) do
@@ -605,7 +639,16 @@ function _G.wolf_setup_window_tracking(chan)
 		pcall(vim.rpcrequest, chan, "wolf_barrier")
 	end
 	vim.api.nvim_create_autocmd(
-		{ "BufEnter", "BufWinEnter", "BufFilePost", "WinEnter", "WinNew", "WinClosed", "BufWinLeave" },
+		{
+			"BufEnter",
+			"BufWinEnter",
+			"BufFilePost",
+			"FileType",
+			"WinEnter",
+			"WinNew",
+			"WinClosed",
+			"BufWinLeave",
+		},
 		{
 			group = group,
 			callback = emit,
@@ -2663,9 +2706,9 @@ end
 function _G.wolf_setup_preview(chan)
 	local group = vim.api.nvim_create_augroup("WolfPreview", { clear = true })
 
-	-- Only a previewed buffer's tick and cursor are sent, since nothing else reads them.
+	-- Only the tick and cursor of a buffer a preview or an in-place window shows are sent.
 	-- See specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent
-	local function previewed(buf)
+	local function on_page(buf)
 		return sweep()[buf] == true
 	end
 
@@ -2678,7 +2721,7 @@ function _G.wolf_setup_preview(chan)
 	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "BufWritePost" }, {
 		group = group,
 		callback = function(ev)
-			if previewed(ev.buf) then
+			if on_page(ev.buf) then
 				emit_dirty(chan, ev.buf)
 			end
 		end,
@@ -2703,7 +2746,7 @@ function _G.wolf_setup_preview(chan)
 	vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "BufEnter", "BufWinEnter" }, {
 		group = group,
 		callback = function(ev)
-			if not previewed(ev.buf) then
+			if not on_page(ev.buf) then
 				return
 			end
 			emit_cursor(chan, ev.buf)

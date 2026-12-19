@@ -63,7 +63,7 @@ The server also sends `commands`, the commands its core queues, to the driver al
 
 At attach the server sends `attach`: its fold's state and its published snapshot, taken between two notifications, with the fold's size, Neovim's tracked working directory and the session state. From then on it sends an `editor` record of each notification its fold applies: a `redraw` notification's arguments as Neovim sent them, so a scroll stays one `grid_scroll`, and any other notification as core decoded it, its paths already canonical. A record also carries what the fold took from outside it: a respawn reset and a toast dismissal before the event, and the dismissal its publish took.
 
-A change made to the published snapshot outside the fold, a toast dismissal, a respawn reset or a pushed preview body, is sent as `published` under the lock that makes it, so the stream holds the published snapshot's changes in the order they were made. The client folds each record with the same pure fold and publishes with the same code, so its replica's fold state and published snapshot are the server's, `generation` aside.
+A change made to the published snapshot outside the fold, a toast dismissal, a respawn reset or a body pushed for a preview or an edit-in-place pane, is sent as `published` under the lock that makes it, so the stream holds the published snapshot's changes in the order they were made. The client folds each record with the same pure fold and publishes with the same code, so its replica's fold state and published snapshot are the server's, `generation` aside: the `in_place` entries the fold takes from `wolf_windows`, and the bodies a publish drops, included.
 
 Editor events cannot be skipped. When the records and published changes queued for a client pass the server's backlog bound, `ServerOptions::backlog`, it drops them and sends a `resync`, `attach`'s body taken anew, ahead of everything else still queued for that client but the answer to its hello and its `attach`, which a resync never precedes. The attach and the resync are one procedure. A client that sends `resync` is sent one the same way, and no other client is.
 
@@ -281,7 +281,7 @@ A tab of another machine's session has, through its server and that machine's di
 
 - its panes, terminals and Neovim;
 - the file tree, the file picker with that machine's recent files, and content search;
-- the preview with its images;
+- the preview, and the page of an edit pane that edits in place, with their images;
 - the edit-in-place setting of that machine's `wolf.sqlite`, which a new pane there takes and Toggle Edit in Place flips ([Edit in place](pane-model.md#edit-in-place));
 - a file `wolf FILE` opens from one of its terminals ([cli-and-file-open.md §5](cli-and-file-open.md#5-opening-a-file));
 - a title naming the machine, and an Open File, and on GNOME a Save As, that take a typed path.

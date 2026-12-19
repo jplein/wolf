@@ -89,6 +89,7 @@ declare_helpers! {
     PreviewInOther => "wolf_preview_in_other",
     RebuildLayout => "wolf_rebuild_layout",
     RefuseUnsaved => "wolf_refuse_unsaved",
+    SetInPlace => "wolf_set_in_place",
     SetWindowCursor => "wolf_set_window_cursor",
     SetupCommands => "wolf_setup_commands",
     SetupCurrentFileTracking => "wolf_setup_current_file_tracking",

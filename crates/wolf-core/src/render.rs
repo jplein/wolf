@@ -613,6 +613,28 @@ pub struct PreviewInfo {
     pub source_full_width: bool,
 }
 
+/// The page of a window of an edit pane that edits in place, while the window shows a named
+/// Markdown buffer (`specs/architecture.md#output-preview-core--front-end`).
+///
+/// Keyed in [`Snapshot::in_place`] by the WINDOW handle. The `source_*` fields are read from the
+/// buffer the window itself shows, as a [`PreviewInfo`]'s are from a preview's source, and
+/// `cursor` is that window's own. Core renders the buffer's body into
+/// [`Snapshot::preview_bodies`], shared with any preview of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InPlaceInfo {
+    /// The Neovim buffer number of the Markdown buffer the window shows. Keys into
+    /// [`Snapshot::preview_bodies`] and [`Snapshot::markdown_ticks`].
+    pub source_bufnr: i64,
+    /// Absolute, canonical path of the buffer's file.
+    pub source_path: PathBuf,
+    /// Whether the buffer is in full-width mode (it carries a truthy `b:wolf_full_width`), which
+    /// decides whether the page renders capped or full-width.
+    pub source_full_width: bool,
+    /// The window's own cursor, with [`MarkdownCursor`]'s semantics, current after every cursor
+    /// move in the window and from the window's first `wolf_windows` report.
+    pub cursor: MarkdownCursor,
+}
+
 /// A previewed source's body as core last rendered it: the inner HTML of the preview page's
 /// `<body>`, which [`crate::markdown::preview_page`] composes into a whole page.
 ///
@@ -979,30 +1001,41 @@ pub struct Snapshot {
     /// each emit, so closed preview windows vanish. Because it is not a redraw
     /// frame, updating it does NOT bump `seq`. Defaults to empty.
     pub previews: HashMap<i64, PreviewInfo>,
+    /// Per-edit-in-place-window page info, keyed by the WINDOW handle (an `i64`), for each
+    /// window of an edit pane that edits in place while it shows a named Markdown buffer. Such a
+    /// window stays in [`Snapshot::win_buffers`] and [`Snapshot::buffers`] and never enters
+    /// [`Snapshot::previews`]. Updated out-of-band from the redraw stream via the `wolf_windows`
+    /// notification (see [`crate::redraw`]): the whole map is WHOLESALE-REPLACED on each emit,
+    /// so a closed window or one that no longer qualifies vanishes, and an entry's cursor moves
+    /// on a `wolf_markdown_cursor` read from its window. Because it is not a redraw frame,
+    /// updating it does NOT bump `seq`. Defaults to empty.
+    pub in_place: HashMap<i64, InPlaceInfo>,
     /// Per-source-buffer `changedtick`, keyed by the SOURCE Markdown buffer number
     /// (an `i64`). Updated out-of-band from the redraw stream via the
     /// `wolf_markdown_dirty` notification (see [`crate::redraw`]): each emit upserts
     /// one `[bufnr, tick]` entry. Core's preview renderer compares a preview's source
     /// tick with its [`PreviewBody::tick`] to decide when to render it again. `init.lua` sends the
-    /// notification only for a previewed buffer, so a buffer no preview shows keeps a
-    /// stale entry or none. Because it is not a redraw frame, updating it does NOT bump
-    /// `seq`. Defaults to empty.
+    /// notification only for a buffer a preview or an edit-in-place window shows, so any other
+    /// buffer keeps a stale entry or none. Because it is not a redraw frame, updating it does
+    /// NOT bump `seq`. Defaults to empty.
     pub markdown_ticks: HashMap<i64, u64>,
     /// Per-source-buffer editing CURSOR position, keyed by the SOURCE Markdown
     /// buffer number (an `i64`) — the SAME key space as [`Snapshot::markdown_ticks`]
     /// and [`PreviewInfo::source_bufnr`]. Updated out-of-band from the redraw stream
     /// via the `wolf_markdown_cursor` notification (see [`crate::redraw`]): each
-    /// emit UPSERTS one `[bufnr, line, char_col]` triple. A front-end reads a preview's
-    /// cursor through [`Snapshot::followed_cursor`], never this map, to scroll the matching
-    /// `wl-{line}-{col}` marker into view. `init.lua` sends the notification only for
-    /// a previewed buffer, so a buffer no preview shows keeps a stale entry or none.
+    /// emit UPSERTS the cursor of one `[bufnr, line, char_col, win]` notification. A front-end
+    /// reads a preview's cursor through [`Snapshot::followed_cursor`], never this map, to scroll
+    /// the matching `wl-{line}-{col}` marker into view, and an edit-in-place window's through
+    /// [`InPlaceInfo::cursor`]. `init.lua` sends the notification only for a buffer a preview
+    /// or an edit-in-place window shows, so any other buffer keeps a stale entry or none.
     /// Because it is not a redraw frame, updating it does NOT bump `seq`. Defaults to
     /// empty.
     pub markdown_cursors: HashMap<i64, MarkdownCursor>,
     /// Per-source-buffer rendered preview body, keyed by the SOURCE Markdown buffer number
     /// (the key space of [`Snapshot::markdown_ticks`]). Written by core's preview renderer, not
-    /// by a notification: each publish advances `generation` and fires the wake, and drops the
-    /// bodies of sources no preview shows. Not a redraw frame, so it does NOT bump `seq`.
+    /// by a notification: each publish advances `generation` and fires the wake. Each publish, and
+    /// the publish of a `wolf_windows` report, drops the bodies of buffers that neither a preview
+    /// nor an edit-in-place window shows. Not a redraw frame, so it does NOT bump `seq`.
     /// Defaults to empty.
     pub preview_bodies: HashMap<i64, PreviewBody>,
     /// The tab's working directory, absolute and canonicalized (`getcwd(-1, 0)`: the
@@ -1151,6 +1184,20 @@ impl Snapshot {
     #[must_use]
     pub fn full_width_for_win(&self, win: i64) -> bool {
         self.full_width.get(&win).copied().unwrap_or(false)
+    }
+
+    /// The source buffers a page shows, each once, in ascending order: every
+    /// [`previews`](Self::previews) source and every [`in_place`](Self::in_place) buffer.
+    pub(crate) fn page_sources(&self) -> Vec<i64> {
+        let mut sources: Vec<i64> = self
+            .previews
+            .values()
+            .map(|p| p.source_bufnr)
+            .chain(self.in_place.values().map(|p| p.source_bufnr))
+            .collect();
+        sources.sort_unstable();
+        sources.dedup();
+        sources
     }
 
     /// Returns the editor cursor a preview of source buffer `source_bufnr` follows: its

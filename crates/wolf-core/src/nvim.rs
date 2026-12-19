@@ -725,18 +725,20 @@ impl NvimProcess {
     /// the `WolfPreview` augroup: `TextChanged`/`TextChangedI`/`BufWritePost`
     /// autocmds that `rpcnotify` `wolf_markdown_dirty` with `[source_bufnr, changedtick]`,
     /// plus `CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds that
-    /// `rpcnotify` `wolf_markdown_cursor` with the three FLAT scalars
-    /// `[source_bufnr, line, char_col]` — a 1-based LINE and a 0-based
-    /// CHARACTER column (NOT a byte column), which core UPSERTS into
-    /// [`crate::render::Snapshot::markdown_cursors`].
+    /// `rpcnotify` `wolf_markdown_cursor` with the FLAT scalars
+    /// `[source_bufnr, line, char_col, win]` — a 1-based LINE and a 0-based
+    /// CHARACTER column (NOT a byte column), read from window `win`, which core UPSERTS into
+    /// [`crate::render::Snapshot::markdown_cursors`] and gives to `win`'s
+    /// [`crate::render::Snapshot::in_place`] entry.
     ///
-    /// Both Markdown notifications are gated on the buffer being PREVIEWED: a window on
-    /// any tabpage shows its preview scratch, as a sweep of the windows at that event
-    /// finds. Nothing else reads them, and each costs core a write lock and a wake.
-    /// The window scan of [`setup_window_tracking`](Self::setup_window_tracking) decides what
-    /// is previewed: when it finds a preview of a source that the scan before it did not, it
-    /// sends that source's dirty tick, and its cursor read from a normal window showing it,
-    /// before the `wolf_windows` that reports the preview, so the preview starts current.
+    /// Both Markdown notifications are gated on a page showing the buffer: a window on any
+    /// tabpage shows its preview scratch, or a window `_G.wolf_set_in_place` last listed shows
+    /// it, named and Markdown, as a sweep of the windows at that event finds. Nothing else reads
+    /// them, and each costs core a write lock and a wake. The window scan of
+    /// [`setup_window_tracking`](Self::setup_window_tracking) decides what a page shows: when it
+    /// finds a buffer on a page that the scan before it did not, it sends that buffer's dirty
+    /// tick, and its cursor read from a normal window showing it, before the `wolf_windows` that
+    /// reports the page, so the page starts current.
     /// `_G.wolf_emit_markdown_cursor` sends ungated, for a buffer a preview is about to
     /// show: `_G.wolf_open_preview` sends the cursor before binding a preview scratch
     /// into a window, while that window still shows the source. A front-end follows it only
@@ -1130,8 +1132,9 @@ impl NvimProcess {
     /// `_G.wolf_setup_window_tracking` helper (defined in `runtime/nvim/init.lua`)
     /// over `nvim_exec_lua`, passing the channel id as a Lua vararg. The helper
     /// installs the `WolfWindows` augroup, whose `BufEnter`/`BufWinEnter`/`BufFilePost`/
-    /// `WinEnter`/`WinNew`/`WinClosed`/`BufWinLeave` autocmds schedule one `wolf_windows`
-    /// notification reporting what every window shows, and emits once at setup.
+    /// `FileType`/`WinEnter`/`WinNew`/`WinClosed`/`BufWinLeave` autocmds schedule one
+    /// `wolf_windows` notification reporting what every window shows, its buffer's filetype and,
+    /// for a window `_G.wolf_set_in_place` last listed, its cursor, and emits once at setup.
     pub async fn setup_window_tracking(&self) -> Result<(), NvimError> {
         let info = self
             .nvim

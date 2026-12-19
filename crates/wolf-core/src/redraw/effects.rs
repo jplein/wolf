@@ -16,8 +16,8 @@ use crate::preview::PreviewRenderer;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::redraw::fold::{Effect, Facet, FoldOutcome, NavStep, RedrawFold};
 use crate::render::{
-    MarkdownCursor, PreviewInfo, SharedSnapshot, Snapshot, TabFiles, ThemeColors, ToastDismissal,
-    WinBuffer,
+    InPlaceInfo, MarkdownCursor, PreviewInfo, SharedSnapshot, Snapshot, TabFiles, ThemeColors,
+    ToastDismissal, WinBuffer,
 };
 use crate::session::protocol::{EditorRecord, RecordedEvent};
 use crate::shared::{CommandQueue, EndRequest, IntentQueue, NavHistoryCell, TrackedCwd, WakeFn};
@@ -195,6 +195,7 @@ enum FacetFields {
         win_buffers: HashMap<i64, WinBuffer>,
         full_width: HashMap<i64, bool>,
         previews: HashMap<i64, PreviewInfo>,
+        in_place: HashMap<i64, InPlaceInfo>,
     },
     /// [`Facet::ActiveWin`].
     ActiveWin(Option<i64>),
@@ -207,7 +208,10 @@ enum FacetFields {
     /// [`Facet::MarkdownTicks`].
     MarkdownTicks(HashMap<i64, u64>),
     /// [`Facet::MarkdownCursors`].
-    MarkdownCursors(HashMap<i64, MarkdownCursor>),
+    MarkdownCursors {
+        markdown_cursors: HashMap<i64, MarkdownCursor>,
+        in_place: HashMap<i64, InPlaceInfo>,
+    },
 }
 
 impl FacetFields {
@@ -225,13 +229,17 @@ impl FacetFields {
                 win_buffers: state.win_buffers.clone(),
                 full_width: state.full_width.clone(),
                 previews: state.previews.clone(),
+                in_place: state.in_place.clone(),
             },
             Facet::ActiveWin => Self::ActiveWin(state.active_win),
             Facet::TabCwd => Self::TabCwd(state.tab_cwd.clone()),
             Facet::OpenFiles => Self::OpenFiles(state.open_files.clone()),
             Facet::Theme => Self::Theme(state.theme),
             Facet::MarkdownTicks => Self::MarkdownTicks(state.markdown_ticks.clone()),
-            Facet::MarkdownCursors => Self::MarkdownCursors(state.markdown_cursors.clone()),
+            Facet::MarkdownCursors => Self::MarkdownCursors {
+                markdown_cursors: state.markdown_cursors.clone(),
+                in_place: state.in_place.clone(),
+            },
         }
     }
 
@@ -254,18 +262,29 @@ impl FacetFields {
                 win_buffers,
                 full_width,
                 previews,
+                in_place,
             } => {
                 snap.buffers = buffers;
                 snap.win_buffers = win_buffers;
                 snap.full_width = full_width;
                 snap.previews = previews;
+                snap.in_place = in_place;
+                // A body goes with its last page, rather than at the renderer's next publish.
+                let shown = snap.page_sources();
+                snap.preview_bodies.retain(|bufnr, _| shown.contains(bufnr));
             }
             Self::ActiveWin(win) => snap.active_win = win,
             Self::TabCwd(cwd) => snap.tab_cwd = cwd,
             Self::OpenFiles(files) => snap.open_files = files,
             Self::Theme(theme) => snap.theme = theme,
             Self::MarkdownTicks(ticks) => snap.markdown_ticks = ticks,
-            Self::MarkdownCursors(cursors) => snap.markdown_cursors = cursors,
+            Self::MarkdownCursors {
+                markdown_cursors,
+                in_place,
+            } => {
+                snap.markdown_cursors = markdown_cursors;
+                snap.in_place = in_place;
+            }
         }
     }
 }

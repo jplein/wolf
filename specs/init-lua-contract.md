@@ -18,13 +18,17 @@ A preview scratch pane (carrying `b:wolf_preview_source`) reports `("", "", true
 
 #### `wolf_setup_window_tracking(chan)`
 
-Reports what every window shows, so the front-end can draw each pane and core can derive a per-pane navigation-history target. Notifies **`wolf_windows`** with one list of seven-element tuples `{ win, nvim_buf_get_name(buf), buf, is_drawer, terminal_id, full_width, preview }`, one per window of `nvim_list_wins()`.
+Reports what every window shows, so the front-end can draw each pane and core can derive a per-pane navigation-history target. Notifies **`wolf_windows`** with one list of tuples `{ win, nvim_buf_get_name(buf), buf, is_drawer, terminal_id, full_width, preview, filetype, in_place }`, one per window of `nvim_list_wins()`.
 
-`BufEnter`/`BufWinEnter`/`BufFilePost`/`WinEnter`/`WinNew`/`WinClosed`/`BufWinLeave` each schedule the emit through `vim.schedule`, so a burst of them sends one notification after the change is done, when a closed window has left `nvim_list_wins()` ([why](../runtime/nvim/README.md#decisions)).
+`BufEnter`/`BufWinEnter`/`BufFilePost`/`FileType`/`WinEnter`/`WinNew`/`WinClosed`/`BufWinLeave` each schedule the emit through `vim.schedule`, so a burst of them sends one notification after the change is done, when a closed window has left `nvim_list_wins()` ([why](../runtime/nvim/README.md#decisions)).
 
 `terminal_id` is the buffer's `b:wolf_terminal_id`, the core terminal session a placeholder shows, or `0`. `is_drawer` is the drawer window's tag `w:wolf_drawer`, set by `wolf_toggle_terminal`, and `full_width` is `vim.b[buf].wolf_full_width == true`. `preview` is `false` unless the buffer carries `b:wolf_preview_source`, and is otherwise `{ source_bufnr, source_abs_path, source_full_width }`: `source_bufnr` is `-1` when the source is unknown, and `source_full_width` is the source buffer's flag, which decides whether the preview renders capped or full-width.
 
-Core applies the list whole, replacing `Snapshot.buffers`, `win_buffers`, `full_width` and `previews` together, so a closed window leaves all four at once. A window whose `preview` is `false` enters `win_buffers`, with `path = nil` when unnamed, and `buffers` when named. A preview window enters `previews` and neither buffer map, which keeps the two disjoint for the history fold. Every window enters `full_width`, where a preview's own flag is unused, since the front-end caps a preview by `source_full_width`.
+`filetype` is the buffer's `'filetype'`, which the `FileType` event keeps current, since a `:set filetype` fires none of the others. `in_place` is `false` unless the window is one that [`wolf_set_in_place`](#wolf_set_in_placewins) last listed, and is otherwise `{ line, char_col }`, the window's cursor as `wolf_markdown_cursor` reads one.
+
+Core applies the list whole, replacing `Snapshot.buffers`, `win_buffers`, `full_width`, `previews` and `in_place` together, so a closed window leaves them all at once. A window whose `preview` is `false` enters `win_buffers`, with `path = nil` when unnamed, and `buffers` when named. A preview window enters `previews` and neither buffer map, which keeps the two disjoint for the history fold. Every window enters `full_width`, where a preview's own flag is unused, since the front-end caps a preview by `source_full_width`.
+
+A window whose `preview` is `false` and whose `in_place` is a cursor also enters `in_place`, with that cursor, when its buffer is named, its `filetype` is `markdown` and its `terminal_id` is `0` ([Output: preview](architecture.md#output-preview-core--front-end)). A nameless buffer enters it no more than a preview of one enters `previews`.
 
 **A preview whose `b:wolf_preview_source` is present but empty enters neither `previews` nor `win_buffers`**, so a preview of a genuinely nameless buffer never becomes a preview pane. An unsaved buffer is not that case: [`wolf_new_untitled`](#wolf_new_untitled) names it `Untitled N.md` first.
 
@@ -102,17 +106,19 @@ Takes no channel id and emits nothing, so no scroll or cursor payload ever cross
 
 Registers the autocmds of the Markdown notifications in one augroup.
 
-Markdown-guarded `TextChanged`/`TextChangedI`/`BufWritePost` autocmds notify **`wolf_markdown_dirty`** with `{ source_bufnr, changedtick }` for a [previewed](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer, which core upserts into `Snapshot.markdown_ticks` and joins to a preview's source to decide when to render it again. `init.lua` never renders Markdown; `wolf_core::markdown` does.
+Markdown-guarded `TextChanged`/`TextChangedI`/`BufWritePost` autocmds notify **`wolf_markdown_dirty`** with `{ source_bufnr, changedtick }` for a buffer [a page shows](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent), which core upserts into `Snapshot.markdown_ticks` and joins to a page's buffer to decide when to render it again. `init.lua` never renders Markdown; `wolf_core::markdown` does.
 
-`CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds notify **`wolf_markdown_cursor`** with three flat scalars `(source_bufnr, line, char_col)` for a [previewed](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer: a 1-based `line('.')` and a 0-based `charcol('.') - 1`, a character index so it pairs with the `wl-{L}-{C}` markers with no conversion. Core upserts it into `Snapshot.markdown_cursors`. Only the valid markdown buffer of a normal window that is no preview scratch emits, its cursor read from that window ([why](../runtime/nvim/README.md#decisions)).
+`CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds notify **`wolf_markdown_cursor`** with flat scalars `(source_bufnr, line, char_col, win)` for a buffer [a page shows](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent): a 1-based `line('.')` and a 0-based `charcol('.') - 1`, a character index so it pairs with the `wl-{L}-{C}` markers with no conversion, read from window `win`. Only the valid markdown buffer of a normal window that is no preview scratch emits, its cursor read from that window ([why](../runtime/nvim/README.md#decisions)).
+
+Core upserts the cursor into `Snapshot.markdown_cursors`, and gives it to the `Snapshot.in_place` entry of `win` when that entry shows `source_bufnr`.
 
 Exposes `_G.wolf_emit_markdown_cursor`.
 
 #### When `wolf_markdown_dirty` and `wolf_markdown_cursor` are sent
 
-Only for a previewed buffer: one a window on any tabpage shows the preview scratch of, as the window scan of [`wolf_setup_window_tracking`](#wolf_setup_window_trackingchan) finds them. The autocmds send neither for any other buffer, so typing in a Markdown buffer no preview shows sends nothing.
+Only for a buffer a page shows: one a window on any tabpage shows the preview scratch of, and one a window that [`wolf_set_in_place`](#wolf_set_in_placewins) last listed shows, named and with the `filetype` `markdown`, as the window scan of [`wolf_setup_window_tracking`](#wolf_setup_window_trackingchan) finds them. The autocmds send neither for any other buffer, so typing in a Markdown buffer that neither a preview nor an edit-in-place window shows sends nothing.
 
-When the window scan finds a preview of a buffer that the scan before it did not, it sends that buffer's `wolf_markdown_dirty`, and its `wolf_markdown_cursor` from a normal window showing it if one does, before the `wolf_windows` that reports the preview, so the preview starts current. `wolf_emit_markdown_cursor(buf)` sends whether or not `buf` is previewed, because its callers call it for a buffer a preview is about to show.
+When the window scan finds such a buffer that the scan before it did not, it sends that buffer's `wolf_markdown_dirty`, and its `wolf_markdown_cursor` from a normal window showing it if one does, before the `wolf_windows` that reports the page, so the page starts current. `wolf_emit_markdown_cursor(buf)` sends whether or not a page shows `buf`, because its callers call it for a buffer a preview is about to show.
 
 #### `wolf_setup_terminals(chan)`
 
@@ -173,6 +179,12 @@ It ends with `_G.wolf_sync_windows`, so core reports every returned window befor
 Applies a saved view to `win` inside `nvim_win_call`, so `win` need not be current and the current window is left alone; an invalid `win` does nothing. Core's `WolfCore::set_window_cursor` calls it.
 
 It shares one local function with `wolf_rebuild_layout`'s edit leaves, so their clamps cannot drift apart. The line is clamped to the buffer, the column goes as given, and `top_line` is clamped to `[1, line_count]`.
+
+#### `wolf_set_in_place(wins)`
+
+Records `wins`, a list of window handles, as the windows of the panes that edit in place ([Edit in place](pane-model.md#edit-in-place)), replacing the list it held, then re-emits `wolf_windows`. The list decides what [`wolf_windows`](#wolf_setup_window_trackingchan) reports as `in_place`, and which buffers [the Markdown notifications](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) are sent for.
+
+Each time core brings its pane layout up to date, it sends the whole list on its input channel when the list, or the restart generation the model last synced under, differs from what it last sent, whether or not the layout changed. A fresh Neovim starts with an empty list and numbers its windows as the dead one did, so the generation makes core send the list again after a restart, even when the windows it names keep their handles.
 
 #### `wolf_close_tab()`
 

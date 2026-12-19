@@ -401,6 +401,14 @@ pub enum InputEvent {
         /// The text to show.
         message: String,
     },
+    /// Give Neovim `wins`, the windows of the panes that edit in place, through the init.lua
+    /// `wolf_set_in_place` helper, which replaces the list it held. Core's own: sent by
+    /// [`crate::WolfCore`] each time it brings its pane layout up to date, when the in-place
+    /// windows or the model's restart generation differ from what it last sent.
+    SetInPlace {
+        /// The windows' handles.
+        wins: Vec<i64>,
+    },
 }
 
 impl InputEvent {
@@ -461,7 +469,8 @@ impl InputEvent {
             | InputEvent::SetUiFocus { .. }
             | InputEvent::RegisterWait { .. }
             | InputEvent::EchoError { .. }
-            | InputEvent::Echo { .. } => false,
+            | InputEvent::Echo { .. }
+            | InputEvent::SetInPlace { .. } => false,
         }
     }
 
@@ -498,7 +507,8 @@ impl InputEvent {
             | InputEvent::SetUiFocus { .. }
             | InputEvent::RegisterWait { .. }
             | InputEvent::EchoError { .. }
-            | InputEvent::Echo { .. } => false,
+            | InputEvent::Echo { .. }
+            | InputEvent::SetInPlace { .. } => false,
         }
     }
 }
@@ -705,6 +715,7 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
         InputEvent::RegisterWait { path, id } => register_wait(nvim, path, *id).await,
         InputEvent::EchoError { message } => echo_error(nvim, message).await,
         InputEvent::Echo { message } => echo(nvim, vec![Value::from(message.as_str())]).await,
+        InputEvent::SetInPlace { wins } => set_in_place(nvim, wins).await,
     }
 }
 
@@ -796,6 +807,22 @@ async fn register_wait(nvim: &mut impl Rpc, path: &Path, id: u64) -> Result<(), 
                 Value::from(path.to_string_lossy().as_ref()),
                 Value::from(id),
             ]),
+        ],
+    )
+    .await
+}
+
+/// Gives Neovim the windows of the panes that edit in place through the init.lua
+/// `wolf_set_in_place` helper.
+async fn set_in_place(nvim: &mut impl Rpc, wins: &[i64]) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::SetInPlace.call()),
+            Value::Array(vec![Value::Array(
+                wins.iter().map(|&w| Value::from(w)).collect(),
+            )]),
         ],
     )
     .await
