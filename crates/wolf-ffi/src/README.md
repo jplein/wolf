@@ -53,7 +53,9 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 ## Preview
 
-Core pushes a preview's body, and `FfiPreview.body_version` moves with each push. `in_place()` bridges `Snapshot.in_place`, the page of each window of an edit pane that edits in place, as `previews()` bridges `previews`, and `FfiInPlace.body_version` moves as a preview's does. `preview_body` reads that body for an in-place swap and `preview_page` the page around it for a full load, both from the snapshot, with no Neovim call.
+Core pushes a preview's body, and `FfiPreview.body_version` moves with each push. `in_place()` bridges `Snapshot.in_place`, the page of each window of an edit pane that edits in place, as `previews()` bridges `previews`, and `FfiInPlace.body_version` moves as a preview's does.
+
+`pushed_body` reads that body whole in one snapshot read, with no Neovim call: its HTML for an in-place swap, the page around it for a full load, and the unit of its table that holds a line. A front-end that keeps the `FfiPushedBody` its page was handed therefore looks the cursor up in the table that page's tags name. `preview_body` and `preview_page` read the HTML and the page alone.
 
 `preview_asset` answers a `wolf-preview:` image request under core's guard ([Preview trust §5](../../../specs/preview-trust.md#5-the-image-url-scheme)). Swift keeps no copy of core's link classification, scheme or marker stride: it reads them through `wolf_ffi_classify_preview_link`, `wolf_ffi_preview_scheme` and `wolf_ffi_marker_column_stride`.
 

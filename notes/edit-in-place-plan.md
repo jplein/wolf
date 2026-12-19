@@ -209,12 +209,17 @@ Height flows from Neovim to the page. Neovim wraps the text and is the only side
 
 The page sets the slot to the row count times the cell height when it presents that frame. [The refit measurement](#refitting-in-the-same-flush) shows that the new height, the resize and the redrawn rows arrive in one flush.
 
+Until the unit window exists, each front-end sizes the slot as the unit's count of source lines times the height of one editor cell, as [Output: preview](../specs/architecture.md#output-preview-core--front-end) says, and the slot stays empty.
+
 `nvim_win_text_height` is linear in the range's lines. A very large active range should cache its total and measure only the lines that changed.
 
 ### Page rules
 
-- On an edit, the slot grows or shrinks downward, and content above it stays put.
-- On a retarget, the new active range's top edge stays fixed on screen. The page measures and corrects its scroll in the same JavaScript task as the swap, as `__wolfUpdate` does.
+[Page rules](../specs/markdown-stylesheet.md#page-rules) holds them, and core's page logic applies them:
+
+- A change of the active range holds the scroll position, so everything above the change keeps its place on screen, and on an edit the slot grows or shrinks downward.
+- A retarget scrolls only when the new slot is not wholly in view, and then by the least that shows it.
+- A front-end that swaps a new body into the page applies the range again in the swap's own JavaScript task.
 
 ## Scrolling
 
@@ -421,12 +426,12 @@ The unit window can be a float, the pane's own window with its grid resized, or 
 
 ## Order
 
-Steps 2 to 4 depend on neither the presentation nor the choice of window, so they run alongside the prototype. Step 5 waits for both choices.
+Steps 2 to 4 are built. They depend on neither the presentation nor the choice of window. Step 5 waits for both choices.
 
 1. Prototype presentation on both hosts, since it can change the shape of everything drawn, and measure the candidates for [the unit window's window](#which-window).
 2. The unit table in core, with its partition property test.
 3. The pane kind, the setting and the Toggle Edit in Place command, showing the rendered page with no unit raw.
-4. Unit markers in the page and activation by line range, with a fixed slot height.
+4. Unit markers in the page and activation by line range, with each front-end activating the cursor's unit behind a slot of its lines in editor cells.
 5. The unit window: extmark tracking, retargeting and the refit.
 6. Page-owned scrolling, the slice and the remapped scroll commands.
 7. Visual mode's active range.

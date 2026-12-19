@@ -30,9 +30,23 @@ The synthetic scrollbar is hidden over every pane that hosts a page, of either k
 
 A preview's clicked local file goes to `preview_file`, which in an edit-in-place page would turn the pane into a preview pane and drop its mode. So a page whose `Kind.previewsLinkedFiles` is false sends the file straight to `openDeclinedFile(_:inPane:)`, the fate of a file core declines to preview ([Preview trust §4](../specs/preview-trust.md#4-following-a-clicked-link)): a text file, Markdown included, opens in that pane, which keeps its mode, and its history records an edit.
 
-The link's fragment is dropped, since the page follows the pane's cursor on arrival. A same-file `#anchor` scrolls the page as it does in a preview.
+The link's fragment is dropped, since the page shows the cursor's unit on arrival and scrolls only as [Page rules](../specs/markdown-stylesheet.md#page-rules) says. A same-file `#anchor` scrolls the page as it does in a preview.
 
 The page still reports its scroll through `set_preview_scroll`. Core's capture saves a preview view only for a window of `previews`, so the report changes neither this pane's saved view nor its history, and the fraction is right should the window turn into a preview pane on the same web view.
+
+## The active range
+
+An edit-in-place page shows its cursor's unit as its active range ([Active range](../specs/markdown-stylesheet.md#active-range)). `previewWorld` carries core's `ACTIVE_RANGE_SCRIPT` on every page web view, a preview's too, because Preview and Edit keep a window's web view and page when its kind flips. Only an edit-in-place page is activated, and `activatePageUnit` sends a page that becomes a preview's a deactivation.
+
+The unit is found in the table of the body the page was last handed, `shownBodies`, never in the latest body core published. The page's tags are that body's, and a cursor line from newer text, looked up in a newer table, would name a range the tags do not match until the body arrives, such as one spanning two of the page's units. `pushed_body` reads the body's HTML, its page and its unit lookup in one snapshot read, so all three come from one body; separate reads could straddle a push.
+
+`appliedActivations` holds what each page was last sent, and `activatePageUnit` sends only a change. `activate` scrolls whenever the slot is not wholly in view, so sending the same unit again, as on a move within it, would pull the page back to the slot after the user scrolled away, and scrolling never changes the active range.
+
+A full load records the activation its finish applies, so no wake sends it to the page being replaced, and `previewDidFinishLoad` sends it unconditionally, since no wake may follow the finish. That finish drops any saved scroll and restore: an edit-in-place pane's saved view is its cursor and top line.
+
+The page follows no cursor, and `followDirtyPreviewCursors` follows previews alone. The cursor's line marker sits inside the hidden unit, whose box reads all zeros, and with the follow put back for this kind, a move within a unit scrolled the page to its top.
+
+`PageActivationSeam.swapJS()` swaps through the page's own `__wolfUpdate` with the cursor-unknown line `0`, so the swap resolves no anchor and follows nothing, and `__wolfUpdate` and `PreviewScrollSeam` stay a preview's. It reads the scroll first and then calls `reapply` with it and `activate`, all in the swap's task, so no frame shows the new body with nothing active and the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions.md#the-scroll-hold) measures does not move the page.
 
 ## The skipped grid
 
@@ -40,7 +54,7 @@ The pane's grid is skipped while the page covers it, proved as a preview's is: `
 
 ## Present limitations
 
-- The page shows no cursor, no selection and no raw source, so a Visual selection is invisible. The unit window is a later request's.
+- The page shows no cursor, no selection and no raw source, so a Visual selection is invisible, and the cursor's unit is hidden behind an empty slot, so the pane shows no text for the unit being edited. The unit window is a later request's.
 - Copy takes the page's rendered drag selection when it holds one, as in a preview, and otherwise Neovim's Visual selection. Rendered text is copied, not source.
 - Insert-mode completion is grid-anchored, so its popup sits above the command line at the editor's left edge, as over any grid, and points at no cursor. It draws above the page, which sits below `overlayFloor`.
 - An input method does not compose, as in every editor pane ([Text input](crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)), and `firstRect(forCharacterRange:)` answers `.zero` outside a terminal pane, so a candidate window anchors nowhere.

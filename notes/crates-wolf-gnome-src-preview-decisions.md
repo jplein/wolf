@@ -28,13 +28,21 @@ The page covers its pane below the statusbar strip, so a wheel or a press over t
 
 The page reports its scroll to core as a preview's does, and core keeps it, but core's capture saves a scroll only for a preview window, and the pane's history records none for an edit entry. An edit-in-place pane's saved view is its cursor and top line, as any edit pane's.
 
-## Following the cursor
+## The active range
 
-An edit-in-place page scrolls to the cursor its entry carries, on arrival and on every move, as macOS's does. `page_follow.rs` ports the follow of [`PreviewScrollSeam.swift`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift), its marker order and its comfort band, with the same constants, so the page holds still while the cursor moves inside the viewport and the two front-ends scroll alike.
+An edit-in-place page shows its cursor's unit as its active range, as macOS's does, and the two front-ends share the lookup, core's `markdown::unit_at_line`, and the page logic, so `page_activation.rs` holds only the slot's height and the scripts. The page follows no cursor: the cursor's line marker sits inside the hidden unit, whose box reads all zeros, so a follow scrolls the page away from the slot. On macOS, a follow put back for this kind scrolled the page to its top. It scrolls only as [Page rules](../specs/markdown-stylesheet.md#page-rules) says.
 
-Arrival rides the full load's `Finished` edge, after the root style and only when no fragment or saved scroll waits. Before a full load the pane records the page's cursor as followed, so a wake while the load is in flight does not scroll the document being replaced, whose markers are not the new one's.
+The unit is looked up in the table of the body the view's page shows, kept per view as each body is swapped in or loaded, never in the latest body core published. The page's tags are that body's, and a cursor line from newer text, looked up in a newer table, would name a range the page's tags do not match until the body arrives, such as one that spans two of its units.
 
-A body swap keeps the page's scroll and does not follow again, where macOS does. A cursor move is followed on its own wake against the body the view holds then, so a line newer than that body scrolls to the nearest line marker above it, and the next move follows the new body. A preview's `HostedPage` carries the cursor-unknown sentinel, so a preview's page follows no cursor and keeps this front-end's behaviour.
+A page is sent its activation only when it differs from the one it was last sent. `activate` scrolls whenever the slot is not wholly in view, so sending the same unit again, as on a move within it, would pull the page back to the slot after the user scrolled away, and scrolling never changes the active range.
+
+A body swap reads the scroll, swaps, then reapplies with that position and activates, all in one JavaScript task, so no frame shows the new body with nothing active and the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions.md#the-scroll-hold) measures does not move the page. A full load records the activation its finish applies, so no wake sends it to the page being replaced, and its finish sends it unconditionally, since no wake may follow. That finish takes no saved scroll: an edit-in-place pane's saved view is its cursor and top line.
+
+Every page web view carries `ACTIVE_RANGE_SCRIPT`, a preview's too, because Preview and Edit over an in-place pane keep the view and its page. A page that becomes a preview's is sent a deactivation, and a page that becomes an edit-in-place page is sent its unit, with no reload.
+
+## The active-range log
+
+No GNOME test can read a live page's DOM, and the cage log is an observable the smokes already accept. So with `WOLF_ACTIVE_RANGE_LOG` set, read once with `WOLF_GEOMETRY_LOG`'s grammar, each script that changes a page's active range also answers a reading of the page, and the pane writes it to stderr, tagged with what sent it: a load's finish, a move, a swap or a deactivation. The active-range smoke reads those lines. With it unset, nothing is read and the scripts are the bare ones.
 
 ## A clicked local file in an edit-in-place page
 
