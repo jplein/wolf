@@ -413,7 +413,7 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 
 The steps still to build change these:
 
-- `specs/architecture.md`: decision 2 and its cells drawn from code, for the cells the page paints; decision 5, for a grid sized in the page's cells; and the preview output section, for the raw rows, the frame and its anchor, and a page that follows the cursor.
+- `specs/architecture.md`: decision 2 and its cells drawn from code, for the cells the page paints; decision 5, for a grid sized in the page's cells and for a scroll inside an active range taller than the viewport, which moves the cursor within the range; and the preview output section, for the slot's height in the notified rows times the page's cell, the raw rows, the frame and its anchor, and a page that follows the cursor.
 - `specs/init-lua-contract.md`: the unit table push, the refit notification, the slice request, the match list and the `incsearch` setting.
 - `specs/markdown-stylesheet.md`: the rows in the slot, a page that follows the cursor, and the highlight styles.
 - `specs/pane-model.md`: the raw source in the slot of an edit pane that edits in place.
