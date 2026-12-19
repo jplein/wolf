@@ -3802,7 +3802,7 @@ mod tests {
         let mut vanilla = String::new();
         html::push_html(&mut vanilla, Parser::new_ext(&source, markdown_options()));
 
-        // Required: pulldown-cmark writes some block tags after a raw span as `\n<p>`, and the
+        // Required: pulldown-cmark writes some block tags after a raw span as `\n<ul>`, and the
         // renderer writes tagged ones with no `\n`; both sides are normalized.
         let stripped = strip_unit_tags(&strip_marker_spans(body_of(&rendered))).replace('\n', "");
         let expected = vanilla.replace('\n', "");
