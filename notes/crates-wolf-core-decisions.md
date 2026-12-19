@@ -33,7 +33,7 @@ Every dependency here was chosen partly because it is GUI-free:
 | Random window and tab IDs | `libc` | `getentropy`, in place of the `uuid` crate, which would add a dependency for 16 bytes and two masks |
 | The `wolf` command's channel | none | std Unix-domain sockets and `serde_json` |
 | The session protocol | `rmpv`, `serde_json` | Length-prefixed msgpack frames over std Unix streams. A typed body goes through `serde_json`'s value tree, so the protocol adds no crate ([why](crates-wolf-core-src-session-decisions.md#serde-through-serde_jsons-tree)) |
-| Content search | none | Shells out to a pinned `rg` subprocess located via `WOLF_RG_BIN` |
+| Content search | none | Shells out to a pinned `rg` subprocess located via `WOLF_RG_BIN`, which in a git working tree reads the files the gix listing gives |
 | Remote sessions | none | Runs the system `ssh` as a subprocess ([why](crates-wolf-core-src-session-decisions-remote.md#the-system-ssh)) |
 
 The `wolf` command's channel and content search are the pattern to follow when adding a capability: prefer a subprocess or a hand-rolled implementation over a crate that might drag a toolkit in. The project listing is the exception: no relocatable `git` exists to ship in the macOS bundle as `rg` ships, and the `wolf-core-deps` gate passes gix's graph.

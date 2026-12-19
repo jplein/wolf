@@ -8,7 +8,7 @@ The parts under `notes/wolf-core/` hold the rest:
 
 - [Threading](wolf-core/threading.md): liveness and restart, and threading and locking.
 - [Terminal sessions](wolf-core/terminal-sessions.md): the decisions behind core's half of the terminal-pane contract.
-- [Search](wolf-core/search.md): the content-search ceiling, the file-search rescan and the repository-state poll, publishing a file search, and what a project contains: reading a repository with gix, nested repositories, the fall to the walk, the uncapped git listing, and the walk's rules that `rg` shares.
+- [Search](wolf-core/search.md): the content-search ceiling, the file-search rescan and the repository-state poll, publishing a file search, and what a project contains: reading a repository with gix, nested repositories, the fall to the walk, the uncapped git listing, the walk's rules that `rg` shares, and content search over the list.
 - [Preview](wolf-core/preview.md): the preview position-marker contract, the licence notices in the document head, the code-block highlight cache, the pushed body and its render's budget, link classification, and the image root and its guard.
 - [Layout and state](wolf-core/layout-and-state.md): the rebuild-layout wire format, saved views, the persisted zoom mark, the application-state store, the recency stores' connection and their records' transaction, and the heal guard.
 - [Opening files](wolf-core/opening-files.md): the decisions behind the `wolf` command line and core's half of the channel and of opening files.
@@ -88,7 +88,9 @@ An accept loop, the open listener's or a session server's, waits `ACCEPT_BACKOFF
 
 The file picker, the content search, the redraw stream and the terminal frames all share one shape, and a new streaming capability should adopt it rather than inventing another: a worker streams results into shared state in batches, bumps a version, and fires the same wake callback the front-end already marshals onto its UI thread. The front-end then reads through an owned guard. No callback ever crosses the FFI boundary mid-stream.
 
-Both search sessions resolve their root from the tracked live working directory cell rather than an RPC, so opening a picker never blocks on a wedged nvim. Dropping or cancelling a session stops its traversal. For content search it also kills `rg`, even one spawned after the cancel: the worker reads the flag under the child slot's lock as it publishes `rg`, and `cancel` takes that lock to kill a published one. `rg`'s exit ends the worker's read, so a search that has printed nothing stops too, and the worker reaps `rg`, so no zombie lingers.
+Both search sessions resolve their root from the tracked live working directory cell rather than an RPC, so opening a picker never blocks on a wedged nvim.
+
+Dropping or cancelling a session stops its traversal. For content search it also stops the listing that feeds a search of a git working tree, and kills the running `rg`, even one spawned after the cancel: the worker reads the flag under the child slot's lock as it publishes `rg`, and `cancel` takes that lock to kill a published one. `rg`'s exit ends the worker's read, so a search that has printed nothing stops too, and the worker reaps `rg`, so no zombie lingers.
 
 ## The redraw handler's decode, fold and effects
 
@@ -106,7 +108,7 @@ The effects run after the publish, so each session, drawer and navigation-histor
 
 ## Ripgrep arguments
 
-`rg` runs with `--no-config`, so results do not depend on the user's ripgrep config. The query follows `-e`, so a query that starts with a dash is not read as a flag, and `--` comes before the root, so a root that starts with a dash is not either.
+`rg` runs with `--no-config`, so results do not depend on the user's ripgrep config. The query follows `-e`, and the root or the listed paths follow `--`, so none of them is read as a flag when it starts with a dash, as a listed `-dash.md` measured.
 
 ## The session registry follows the current handle
 
@@ -145,6 +147,7 @@ The sextant and octant tables are transcribed from the characters' Unicode names
 - Under the walk rule, an edit to `.git/info/exclude`, to the global excludes file, or to a `.gitignore` above the session root changes what the walk lists without forcing a rescan. Under the git rule only the global excludes file goes unpolled. The watcher's filter can also go on judging events by the rules it read before such an edit until the root stops being watched.
 - Under the git rule the watcher's filter still judges events by the walk's rules, so it drops the events of a tracked file that an ignore rule matches, which the git rule lists. That file's removal on disk, outside git, shows at the next forced event or change to the index ([the filter](crates/wolf-core/src/files.rs.md#the-gitignore-chain)).
 - A git listing has no cap, so a working tree rooted at a home directory lists every file its ignore rules leave, however long that takes ([why](wolf-core/search.md#no-cap-on-a-git-listing)).
+- In a git working tree, a content search that reads every file takes at least as long as listing the project. On Linux, a word in every thousandth file of a generated repository of 251,204 files took 930 ms to `complete`, where `rg`'s own walk took 157 ms ([why](wolf-core/search.md#content-search-over-the-list)).
 - The repository-state poll runs only while the watcher thread watches a root, and only for sessions with `watch` set, so any other session takes a `git add` or an exclude edit in at its next forced event, such as an nvim trigger.
 - A launched app that exits before it listens leaves the command polling until `LAUNCH_TIMEOUT`, then exiting `2` saying Wolf is not running.
 - A highlight change that sends no `wolf_theme` and leaves the default colours alone, such as a plain `:hi`, or a parser added while Wolf runs, reaches a preview's code block only when that block's text changes ([why](wolf-core/preview.md#the-code-block-highlight-cache)).

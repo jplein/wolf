@@ -62,8 +62,8 @@ use crate::files::{EndHook, FileEntry, SearchBounds};
 use crate::search_tree::{SearchProjection, SearchProjectionCache};
 use crate::shared::WakeFn;
 
-/// The most matching lines a search keeps. rg is stopped at the first matching
-/// line past it, and [`SearchState::truncated`] is set.
+/// The most matching lines a search keeps. Once a file's matches would take the search past
+/// it, rg is stopped at that file's `end` event and [`SearchState::truncated`] is set.
 pub const SEARCH_MAX_MATCHES: usize = 2_000;
 
 /// The largest file, in bytes, a search reads: passed to a walk's rg as `--max-filesize`,
@@ -317,9 +317,10 @@ impl Drop for SearchSession {
 /// checked under the child slot's lock as each child is published (killing it), then on each
 /// line (breaking and killing the child), and before each batch. When the search ends
 /// `stop_listing` is set, `complete` is set (unless cancelled), the first abnormal exit or spawn
-/// error is recorded in `state.error`, and a final `wake` fires. A matching line past
-/// [`SEARCH_MAX_MATCHES`] kills rg and sets `truncated` instead; that stop is complete and
-/// records no error. Analog of [`crate::files::spawn_traversal`].
+/// error is recorded in `state.error`, and a final `wake` fires. At the `end` event of a file
+/// whose matches would take the search past [`SEARCH_MAX_MATCHES`], rg is killed and `truncated`
+/// set instead; that stop is complete and records no error. Analog of
+/// [`crate::files::spawn_traversal`].
 pub(crate) fn spawn_search(
     root: PathBuf,
     opts: SearchOptions,
@@ -465,8 +466,8 @@ struct RgRun {
 /// at its `end` event, counting them in `kept`, the search's matches so far.
 ///
 /// With `drop_binary`, a file whose `end` reports a binary offset shows no match. The run kills
-/// `rg` at a cancel and at the first match it would keep past [`SEARCH_MAX_MATCHES`], and
-/// classifies `rg`'s exit otherwise.
+/// `rg` at a cancel, or at the `end` of a file whose matches would take the search past
+/// [`SEARCH_MAX_MATCHES`], and otherwise classifies `rg`'s exit.
 fn run_rg(
     mut cmd: Command,
     root: &Path,

@@ -702,9 +702,10 @@ fn long_line_is_stored_as_a_bounded_window() {
 /// (8) A search finding more matching lines than `SEARCH_MAX_MATCHES` keeps exactly that many,
 /// sets `truncated`, and records no error for the rg it stopped.
 ///
-/// The matches are split over two files because the cap counts lines across files, which rg's
-/// per-file `--max-count` would not. Their JSON is about 1.2 MB, measured with pinned rg 15.2.0,
-/// far more than a pipe buffer, so rg is still running when core stops it.
+/// The matches are split over files because the cap counts lines across files, which rg's
+/// per-file `--max-count` would not. Core stops rg at the `end` of the second file rg prints, and
+/// pinned rg 15.2.0 prints each file's events together, over 300 KB of JSON a file, far more than
+/// a pipe buffer, so rg is still writing the third when core stops it.
 #[test]
 fn search_stops_at_the_match_cap() {
     let Some(_rg) = common::rg_bin_or_skip() else {
@@ -716,6 +717,7 @@ fn search_stops_at_the_match_cap() {
     let body = needle_lines(SEARCH_MAX_MATCHES);
     write_file(&cwd.join("a.md"), &body);
     write_file(&cwd.join("b.md"), &body);
+    write_file(&cwd.join("c.md"), &body);
 
     let core = start_core_in(&cwd);
     let out = run_search_outcome(&core, opts("needle", false, false, false));
@@ -724,7 +726,7 @@ fn search_stops_at_the_match_cap() {
         out.matches.len(),
         SEARCH_MAX_MATCHES,
         "the search keeps exactly the cap; {} means no cap, fewer means it stopped early",
-        2 * SEARCH_MAX_MATCHES
+        3 * SEARCH_MAX_MATCHES
     );
     assert!(
         out.truncated,

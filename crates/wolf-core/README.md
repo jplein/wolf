@@ -27,7 +27,7 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 | [`src/session/`](src/session/README.md) | The session protocol, its server endpoint, the registry of the servers' sockets, the daemon, the servers' saved state, the client, and its channels to another machine with the broker that answers them. |
 | [`src/bin/`](src/README.md#opening-files-from-outside-wolf) | The `wolf` command; `wolf internal-server`, a session server's process; and `wolf internal-broker` and `wolf internal-attach`, the remote ends of a client's channels. |
 | [`tests/`](tests/README.md) | Integration tests, most against a real Neovim process, and how to add one. |
-| `examples/` | `grid_dump`, a headless smoke dump of a core against the pinned nvim; `local_hop`, run by the gates, which times keystroke to flush in process and through a session server and exits non-zero over `HOP_LIMIT`; `remote_probe`, a person's timed run against a real machine over `ssh`; and `file_list_probe`, a person's timed run of one file search to `complete`, which generates its repository when the directory it is given is missing. |
+| `examples/` | `grid_dump`, a headless smoke dump of a core against the pinned nvim; `local_hop`, run by the gates, which times keystroke to flush in process and through a session server and exits non-zero over `HOP_LIMIT`; `remote_probe`, a person's timed run against a real machine over `ssh`; `file_list_probe`, a person's timed run of one file search to `complete`, which generates its repository when the directory it is given is missing; and `content_search_probe`, a person's timed run of content searches to their first match and to `complete`, over the same generated repository. |
 
 ## The public surface
 

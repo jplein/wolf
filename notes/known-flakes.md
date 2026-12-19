@@ -44,6 +44,7 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Target: `cargo test -p wolf-core --test commands`, Linux.
 - Signature: a timeout. `no_quit_command_notifies_close_window` failed so in session-c task 2, its message not recorded; in session-c task 6 more of its tests failed in one run, each on a 10 s timeout, their names not recorded.
 - Rate: `no_quit_command_notifies_close_window` failed once under a whole `cargo test --locked --no-fail-fast -p wolf-core` in session-c task 2 on 2026-12-10, then its binary passed 3 of 3 runs alone; that test calls neither close request that task gates on liveness. Those failed once under a fail-fast `cargo test -p wolf-core -p wolf-ffi` in session-c task 6 on 2026-12-10, a task whose change reaches the binary's code only in which ID a core's terminals carry; the binary alone then passed 43 of 43, and so did the whole rerun.
+- Rate, again: `no_quit_command_notifies_close_window` and `ex_wqa_writes_every_modified_buffer_then_closes_tab` failed at 13.6 s and 13.7 s under a whole `cargo nextest run --locked -p wolf-core --no-fail-fast` in git-file-list task 2 on 2026-12-18, a task whose change reaches no code the binary runs, their messages not kept. The binary alone then passed 47 of 47, and so did the Linux gate's run.
 - Cause: unknown. A guess, not measured: the whole crate's load slowed Neovim's answer past the tests' waits, as for `editorconfig` above.
 
 ## `buffer_picker`: `buffer_picker_lists_switches_and_restores_view`
@@ -79,3 +80,10 @@ The tests that still fail intermittently, with what is known of each; an entry l
   - A stream started after such a loop got its file's event in 0.6 s, while streams started before it never got theirs, written at the same moment. Two streams started together had the same fate for each of 20 writes, so the control watch starts beside the session's rather than at the timeout.
 - In wolf's watcher: in a run of `external_create_appears` under such a loop, no event at all reached it before the poll timed out, and the control's verdict named an FSEvents stall. Run alone, the create's events reached it within about 2 s and the case passed.
 - Not the cause: the temp root, since a directory under `TMPDIR` and one under Bazel's output base lagged alike, and notify's `FSEventsPurgeEventsForDeviceUpToEventId` on a stream's stop, which returns false for a user other than root. No wait covers a dropped event, and notify's kqueue backend would hold an open descriptor for each watched file and directory.
+
+## `file_search_git`: `git_add_of_an_ignored_file_lists_it` and `git_rm_cached_of_an_ignored_file_unlists_it_through_server`
+
+- Target: `//crates/wolf-core:file_search_git`, macOS.
+- Signature: `poll_listing` panics with `timed out after 10s waiting for …`, a re-listing after the case's `git add -f` or `git rm --cached` of an ignored file.
+- Rate: both failed in the second of two runs of the binary in git-file-list task 2 on 2026-12-18, before that task touched `src/`; it had added content-search cases to the file and changed neither case. Both passed in the first run, and in every run of the binary after it on both platforms, the macOS gate's included.
+- Cause: unknown. A guess, not measured: the load of the other run, or of the content-search cases sharing the binary, delayed the repository-state poll's rescan past `RESCAN_TIMEOUT`.
