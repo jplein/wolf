@@ -43,6 +43,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - `Snapshot` holds only flushed redraw state, under the one `SharedSnapshot` lock. [The core↔front-end contract](../../../specs/architecture.md#the-corefront-end-contract) says what wakes and what advances `generation` and `seq`.
 - The pure `RedrawFold` applies each decoded `Event` and returns the `FoldOutcome` the handler carries out, and makes no RPC, channel send, clock read or I/O ([why](../../../notes/crates-wolf-core-src-decisions.md#the-redraw-handlers-decode-fold-and-effects)).
 - `default_colors_set` marks every row of every grid changed, and `hl_attr_define` none ([why](../../../notes/crates-wolf-core-src-decisions.md#row-stamps-on-a-colour-change)).
+- The fold takes a `wolf_refit` frame only for a window whose `in_place` entry shows the frame's buffer, and publishes `in_place_frames` with the redraw state at `flush`, never as a facet. A windows report that drops an entry or shows another buffer in its window drops the frame in the same publish ([why](../../../notes/wolf-core/preview.md#a-frame-is-published-at-a-flush)).
 
 ## The pane model
 

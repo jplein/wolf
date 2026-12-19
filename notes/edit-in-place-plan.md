@@ -17,6 +17,7 @@ The view is the rendered page the preview shows. When the cursor is in a block, 
 - **Slot**: the vertical space the page reserves for the active range, in place of its rendered elements, and in which it draws the range's raw rows.
 - **Unit window**: the pane's own Neovim window, whose view shows the active range.
 - **Slice**: the part of an active range taller than the viewport that the unit window shows.
+- **Frame**: what Neovim says about one window's active range after a change, published with the grid rows it describes.
 - **Anchor**: the row of the active range that a frame's first grid row shows.
 - **Retarget**: pinning the unit window to a different active range.
 - **Projection**: drawing a source range, such as a search match, on rendered text.
@@ -124,14 +125,15 @@ During fast typing a table whose tick is not the buffer's is dropped, and the ma
 
 ### Retargeting
 
-`init.lua` looks up the cursor's unit on `CursorMoved` and `CursorMovedI` and pins the unit window to it before Neovim draws. The lookup is local and synchronous.
+The [refit](../specs/init-lua-contract.md#wolf_setup_previewchan) looks up the cursor's units on `CursorMoved` and `CursorMovedI` and pins the unit window to them before Neovim draws. The lookup is local and synchronous.
 
 With leaf units, retargeting is the hot path. Holding `j` down a list changes the active range on every key repeat: one item renders, the next turns raw, and what lies below the item left moves by the difference between its rendered height and its slot's.
 
 What the user sees when the structure changes:
 
 - Typing a blank line inside a paragraph leaves both halves raw until the next table lands. The range then shrinks to the half with the cursor.
-- Joining two paragraphs grows the range over both when the table lands.
+- Joining two paragraphs grows the range over both at once, since both units' marks cover the joined line.
+- Opening a line above a unit's first line puts it in the unit above until the next table lands.
 - Typing an opening code fence makes everything below it one unit until the fence closes. The slice absorbs that.
 - Starting a new list item renders the item above once the table lands.
 
@@ -163,16 +165,16 @@ The pin needs these, which the measurement found:
 
 The cell is the page's: the width of one character of the face the rows are set in, and one unit of the page's [baseline grid](../specs/markdown-stylesheet.md#baseline-grid) high. Wolf sizes the pane's grid in those cells, columns from the content column and rows from the viewport plus overscan, so width flows from the page to Neovim.
 
-Height flows from Neovim to the page. Neovim wraps the text and is the only side that knows how many rows the active range takes. `init.lua` refits on `TextChanged`, `TextChangedI`, `CursorMoved`, `CursorMovedI` and `WinScrolled`:
+Height flows from Neovim to the page. Neovim wraps the text and is the only side that knows how many rows the active range takes. `init.lua` refits after each change that can move the range, on the events [its contract](../specs/init-lua-contract.md#wolf_setup_previewchan) lists:
 
 1. it reads the active range from its extmarks;
 2. it asks `nvim_win_text_height` for the range's rows;
-3. it pins the top line to the range's first line, or to the slice's;
-4. it notifies core with the range, the row count, the top line and `skipcol`.
+3. it pins the top line to the range's first line when the range fits the window, and otherwise keeps Neovim's own view, never above that line;
+4. it notifies core with the range, by its table's tick and lines and as the buffer stands, the row count, the top line, `skipcol` and the anchor.
 
-The window keeps its height, so the page learns the range's rows from the notification alone. It sets the slot to the row count times the cell height when it presents that frame, and [the window measurement](#three-candidate-windows) shows that the notification, the new top line and the changed rows arrive in one flush.
+Core publishes the notification as the window's frame at the flush that carries the rows it describes. The window keeps its height, so the page learns the range's rows from the frame alone. It sets the slot to the row count times the cell height when it presents that frame, and [the window measurement](#three-candidate-windows) shows that the notification, the new top line and the changed rows arrive in one flush.
 
-Until the unit window exists, each front-end sizes the slot as the unit's count of source lines times the height of one editor cell, as [Output: preview](../specs/architecture.md#output-preview-core--front-end) says, and the slot stays empty.
+Until a front-end reads frames, it sizes the slot as the unit's count of source lines times the height of one editor cell, as [Output: preview](../specs/architecture.md#output-preview-core--front-end) says, and the slot stays empty.
 
 `nvim_win_text_height` is linear in the range's lines. A very large active range should cache its total and measure only the lines that changed.
 
@@ -416,7 +418,7 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 The steps still to build change these:
 
 - `specs/architecture.md`: decision 2 and its cells drawn from code, for the cells the page paints; decision 5, for a grid sized in the page's cells and for a scroll inside an active range taller than the viewport, which moves the cursor within the range; and the preview output section, for the slot's height in the notified rows times the page's cell, the raw rows, the frame and its anchor, and a page that follows the cursor.
-- `specs/init-lua-contract.md`: the refit notification, the slice request, the match list and the `incsearch` setting.
+- `specs/init-lua-contract.md`: the slice request, the match list and the `incsearch` setting.
 - `specs/markdown-stylesheet.md`: the rows in the slot, a page that follows the cursor, and the highlight styles.
 - `specs/pane-model.md`: the raw source in the slot of an edit pane that edits in place.
 

@@ -88,6 +88,14 @@ The fold makes `Snapshot.in_place` from the `wolf_windows` report alone, which c
 
 The cursor rides the report too, so a pane that becomes in place, or a window that first shows the buffer, has its cursor with no cursor move. A `wolf_markdown_cursor` moves only the entry of the window it names, since two panes on one buffer each keep their own cursor.
 
+## A frame is published at a flush
+
+A frame describes its window's grid rows, so it is published with them: the fold keeps each `wolf_refit` in its working copy, and `flush` publishes it with the redraw state, where a facet would publish it at once beside the rows of the moment before. `init.lua`'s refit runs before Neovim draws the change that fired it, or makes Neovim flush, so its notification precedes the flush that carries its rows ([why](../runtime-nvim-decisions.md#the-refit)).
+
+The fold takes a frame only for a window whose `in_place` entry shows the frame's buffer, so a snapshot never holds a frame for a window `in_place` lacks. `init.lua` refits every listed window after each `wolf_windows` report, so a frame dropped for arriving before the report that lists its window is replaced. A report that drops an entry, or shows another buffer in its window, drops the frame from the fold and the published snapshot at once, as it drops a body, and a restart starts both over with none until the next table's refit.
+
+An `:edit` typed in a listed window is drawn and flushed before its `wolf_windows` report is sent, since the report is scheduled ([why](../runtime-nvim-decisions.md#buffer-emits)). So the publish that first shows the new buffer's rows still holds the entry and frame of the buffer the window showed, and the report's own publish replaces the entry and drops the frame.
+
 ## The render's budget
 
 Rendering on every keystroke is the largest single cost GNOME measured on its typing path ([The measured reading](../wolf-gnome/frame-time-instrumentation.md#the-measured-reading)). A burst collapses instead into these renders and no others: one on the first edit after a quiet gap, one whenever the burst has run `PREVIEW_MAX_STALENESS` unrendered, and one after the burst ends. The rule is a pure seam, [`coalescer.rs`](../../crates/wolf-core/src/preview/coalescer.rs), which owns why the leading edge needs both of its conjuncts and why nothing cancels an armed fire.

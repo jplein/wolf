@@ -74,6 +74,20 @@ A table names the lines of the text its tick names. Text past that tick has move
 
 Core learns which buffers are in place only from `wolf_windows`, and forgets what it offered a buffer at the report that no longer shows it in place, so that the buffer is offered its table again when it comes back. Marks cleared at any other point, as at `WinClosed`, would leave a buffer that core believes marked with none until its next render.
 
+## The refit
+
+The pane's own window is the unit window, pinned to the active range, as [Which window](edit-in-place-plan.md#which-window) chose over a float and a grid resized to the range. `scrolloff` is `0` while a window is listed because a nonzero one leaves the top line above the range's first line after a jump, as that measurement found for `scrolloff=3`.
+
+On the pinned Neovim, `:split` copies the window's local `scrolloff` into the new window, and `WinNew` fires with the new window current and `winnr('#')` the window split, so a split of a listed window takes that window's own value rather than keep `0` once it leaves the list. `:set scrolloff` clears the current window's local value where `:setglobal` leaves it, and a set made inside `OptionSet` does not fire it again. A set `wolf_set_in_place` makes from an RPC call does fire it, so the helper writes each window's value while `own_scrolloff` holds no entry for that window.
+
+With a UI attached to the pinned Neovim, a notification sent from an `nvim_exec_lua` that changes nothing on screen is followed by no `flush`, nor is one after `:redraw`, `nvim__redraw({ flush = true })` or `nvim__redraw({ cursor = true, flush = true })`, while `nvim__redraw({ win = <win>, valid = true, flush = true })` sends a `win_viewport` and a `flush`. A refit from an RPC call, a report or `SafeState` therefore ends with that call, or a table taken with the view unchanged would wait for the next key. `nvim__redraw` is experimental, so a Neovim upgrade checks it again.
+
+The refits from `CursorMoved`, `CursorMovedI`, `TextChanged`, `TextChangedI` and `WinScrolled` flush nothing themselves: each runs before Neovim draws the change, and with a UI attached the notification, then the change's rows, arrived in one flush for `o`, typing that wraps, `<CR>` in Insert mode, `dd`, `u`, `J`, `j`, `G`, a search and `<C-e>`. A resize through `nvim_ui_try_resize_grid` fires none of `WinScrolled`, `WinResized`, `VimResized` and `OptionSet`, but `SafeState` runs after it is drawn and before the flush.
+
+The refit after each `wolf_windows` report runs once the report is sent, because core takes a frame only for a window whose `in_place` entry shows the frame's buffer, and a frame sent before the report that lists the window is dropped. A line no mark covers, as one `ggO` opens above the first unit, widens the range to it: without the widening the refit reported a top line of 2 over a view of line 1.
+
+A line opened with `O` above a unit's first line belongs to the unit above until the next table, by the gravity of [the marks](../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units): `2GOx<Esc>` under a heading gave the heading's unit, its lines 1 to 2.
+
 ## Cursor emit
 
 Without `BufEnter` and `BufWinEnter`, a switch to a previewed buffer that keeps the window's cursor coordinates reports nothing, since it fires no `CursorMoved`. Without the `win_gettype()` guard, a `bufload()` of a previewed, unloaded source fires both inside Neovim's synthetic autocmd window and reports a fabricated line 1, where a background-loaded source must keep the `line == 0` unknown sentinel.

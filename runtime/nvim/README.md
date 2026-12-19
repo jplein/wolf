@@ -74,6 +74,8 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 
 **A buffer's unit marks go at the window scan that finds no in-place window showing it, never at a window event** ([why](../../notes/runtime-nvim-decisions.md#unit-tables)).
 
+**The [refit](../../specs/init-lua-contract.md#wolf_setup_previewchan) pins each listed window to its active range and holds its `scrolloff` at `0` while listed, and one that no redraw follows makes Neovim flush through `nvim__redraw`, since core publishes a frame only at a flush** ([why](../../notes/runtime-nvim-decisions.md#the-refit)). A grid resized through `nvim_ui_try_resize_grid` fires no `WinScrolled`, so `SafeState` refits it.
+
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 
 **Naming a buffer treats an existing swap for the candidate name as a collision, at every naming call site**, since naming creates the swap at once, on a path where nvim has not armed `SwapExists` ([mechanism](../../notes/runtime/nvim/init.lua.md#swapfile-stays-on), [why](../../notes/runtime-nvim-decisions.md#untitled-naming)).
