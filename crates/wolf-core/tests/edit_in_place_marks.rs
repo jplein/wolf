@@ -19,7 +19,7 @@
 //! ## Premises about the components
 //!
 //! Each was measured on the pinned Neovim with `tools/nvim-probe.sh`, with a unit table taken on
-//! [`DOC_TEXT`] by the lookup's own code, as plan 1 of the task w03 records.
+//! [`DOC_TEXT`] by the lookup's own code.
 //!
 //! - P1: a mark's end at `(line_count, 0)` is accepted, and `o` on the last line moves it.
 //! - P2: for each edit of [`EDITS`], its keys leave the cursor on the line the row gives and the
