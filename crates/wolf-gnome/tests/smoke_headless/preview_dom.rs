@@ -217,11 +217,12 @@ fn fixture_dir() -> PathBuf {
 /// The fixture at `source_path` as a preview loads it: its text, the page and the base URI.
 ///
 /// The page is the app's: `preview_page` around `render_body` of the whole fixture, the root
-/// style an uncapped pane gives with `colours`, and the base URI of the fixture's own path, so
+/// style a pane under `cap` gives with `colours`, and the base URI of the fixture's own path, so
 /// the content security policy, the inlined faces and the stylesheet are those a preview loads.
 pub(crate) fn fixture_page(
     test: &str,
     source_path: &Path,
+    cap: ColumnCap,
     colours: Option<&PreviewColours>,
 ) -> (String, String, String) {
     let source_path = source_path.canonicalize().unwrap_or_else(|e| {
@@ -244,7 +245,7 @@ pub(crate) fn fixture_page(
     let page = preview_page(
         PreviewTheme::Default,
         &render_body(&text, &[]),
-        &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, colours),
+        &root_style(cap, EDITOR_PADDING_PX, colours),
     );
     (text, page, base)
 }
@@ -299,7 +300,7 @@ pub(crate) fn cage_reading(test: &str, what: &str, page: &str, base: &str, scrip
 /// the error that left it judging nothing, with the metrics.
 fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) -> Option<String> {
     let source_path = fixture_dir().join(format!("{fixture}.markdown"));
-    let (text, page, base) = fixture_page(test, &source_path, colours);
+    let (text, page, base) = fixture_page(test, &source_path, ColumnCap::uncapped(1.0), colours);
     let parsed = Fixture::parse(&text)
         .unwrap_or_else(|e| panic!("{test}: {fixture}.markdown does not parse: {e}"));
     let script = format!("{ACTIVE_RANGE_SCRIPT}\n{MEASURE_SCRIPT}");

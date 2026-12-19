@@ -78,7 +78,16 @@ for (const name of ['scrollTop', 'scrollLeft']) {
 const SCENARIO_TAIL: &str = r##"
 const UNIT = /^\d+-\d+$/;
 const OPENING = /^wolf-unit (\d+-\d+)$/;
-const origin = () => document.documentElement.getBoundingClientRect();
+// The document's origin is the corner of the root's margin box, wherever its margins put the root.
+const origin = () => {
+  const root = document.documentElement;
+  const box = root.getBoundingClientRect();
+  const style = getComputedStyle(root);
+  return {
+    left: box.left - parseFloat(style.marginLeft),
+    top: box.top - parseFloat(style.marginTop),
+  };
+};
 const toDoc = (r) => {
   const d = origin();
   return { top: r.top - d.top, bottom: r.bottom - d.top, left: r.left - d.left, right: r.right - d.left };
@@ -95,11 +104,26 @@ const rangeBox = (range) => {
     right: Math.max(...rects.map((r) => r.right)),
   });
 };
-const between = (start, isEnd) => {
+const holdsOther = (node, unit) => {
+  const walker = document.createTreeWalker(
+    node,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT,
+  );
+  for (let n = walker.currentNode; n; n = walker.nextNode()) {
+    const m = n.nodeType === Node.COMMENT_NODE ? OPENING.exec(n.data) : null;
+    const element = n.nodeType === Node.ELEMENT_NODE;
+    const name = m ? m[1] : element ? n.getAttribute('data-wolf-unit') : null;
+    if (name !== null && UNIT.test(name) && name !== unit) {
+      return true;
+    }
+  }
+  return false;
+};
+const between = (start, unit, isEnd) => {
   const range = document.createRange();
   range.setStartAfter(start);
   let end = start.nextSibling;
-  while (end && !isEnd(end)) {
+  while (end && !isEnd(end) && !holdsOther(end, unit)) {
     end = end.nextSibling;
   }
   if (end) {
@@ -118,7 +142,7 @@ const tags = (root) => {
       if (m) {
         const closing = '/wolf-unit ' + m[1];
         const box = rangeBox(
-          between(node, (n) => n.nodeType === Node.COMMENT_NODE && n.data === closing),
+          between(node, m[1], (n) => n.nodeType === Node.COMMENT_NODE && n.data === closing),
         );
         found.push({ unit: m[1], kind: 'raw', tag: '#comment', displayed: box !== null, rect: box });
       }
@@ -133,6 +157,7 @@ const tags = (root) => {
       const box = rangeBox(
         between(
           node,
+          unit,
           (n) => n.nodeType === Node.ELEMENT_NODE && n.getAttribute('data-wolf-unit-end') === unit,
         ),
       );

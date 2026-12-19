@@ -10,6 +10,11 @@
 //! premise against the viewport, so a viewport that does not set up a step's case fails rather
 //! than passing it unjudged.
 //!
+//! The page's root is capped narrower than the cage's viewport, as an edit-in-place page's root
+//! is by default, so its auto side margins put the content column right of the root's padding,
+//! and `slot()`'s left edge is judged in the document's coordinates rather than the root's. A
+//! page whose content column starts within the root's padding fails as a premise.
+//!
 //! No app runs. Each fixture runs in a cage of its own, through the stylesheet DOM tests'
 //! payload, `preview_dom::measure_page_payload`. Nothing is captured or OCRed.
 //!
@@ -18,9 +23,14 @@
 //! | AG1 | [`active_range_fixtures_hold_in_the_dom_under_cage`] |
 
 use wolf_core::markdown::active_range_metrics::{check, Fixture};
+use wolf_gnome::editor_inset::{column_cap, EDITOR_PADDING_PX};
 
 use super::preview_dom::{cage_reading, fixture_page};
 use super::*;
+
+/// The cell width the capped root's `MAX_GRID_COLS` columns are measured in, which makes the
+/// root narrower than the cage's viewport.
+const CAPPED_CELL_W: f64 = 8.0;
 
 /// wolf-core's active-range fixtures, the directory every fixture is read from.
 fn fixture_dir() -> PathBuf {
@@ -31,7 +41,8 @@ fn fixture_dir() -> PathBuf {
 /// if it does not: its violations, or the error that left it judging nothing, with the readings.
 fn fixture_failure(test: &str, fixture: &str) -> Option<String> {
     let source_path = fixture_dir().join(format!("{fixture}.markdown"));
-    let (text, page, base) = fixture_page(test, &source_path, None);
+    let (text, page, base) =
+        fixture_page(test, &source_path, column_cap(false, CAPPED_CELL_W), None);
     let parsed = Fixture::parse(&text)
         .unwrap_or_else(|e| panic!("{test}: {fixture}.markdown does not parse: {e}"));
     let readings = cage_reading(
@@ -61,13 +72,22 @@ fn fixture_failure(test: &str, fixture: &str) -> Option<String> {
                 .collect()
         })
         .unwrap_or_default();
+    let column_left = read["before"]["column"]["left"].as_f64();
     eprintln!(
-        "{test} {fixture} readings: viewport {} tall; scrollY before {} and after each step \
-         {scrolls:?}; {} violation(s)",
+        "{test} {fixture} readings: viewport {} tall; column left {column_left:?}; scrollY before \
+         {} and after each step {scrolls:?}; {} violation(s)",
         read["before"]["innerHeight"],
         read["before"]["scrollY"],
         violations.len()
     );
+    if column_left.is_none_or(|left| left < EDITOR_PADDING_PX + 1.0) {
+        return Some(format!(
+            "{fixture}.markdown: premise: the content column's left edge reads {column_left:?} in \
+             the document, within the root's {EDITOR_PADDING_PX} px padding and 1 px, so the \
+             capped root carries no left margin and the page cannot tell a document coordinate \
+             from one read against the root"
+        ));
+    }
     if violations.is_empty() {
         return None;
     }

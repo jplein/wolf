@@ -18,6 +18,11 @@ import XCTest
 /// The check judges each step's premise against the viewport too, so a preview pane too short or
 /// too tall to set up a step's case fails rather than passing it unjudged.
 ///
+/// A lone preview's root is capped narrower than its pane, as `PreviewMarginTests` premises, so
+/// its auto side margins put the content column right of the root's padding, and `slot()`'s left
+/// edge is judged in the document's coordinates rather than the root's. A page whose content
+/// column starts within the root's padding fails as a premise.
+///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
 /// | AM1 | `testEveryActiveRangeFixtureHoldsInThePreview` | each the bridge names |
@@ -69,12 +74,20 @@ final class PreviewActiveRangeDomTests: XCTestCase {
     let before = parsed["before"] as? [String: Any] ?? [:]
     let steps = parsed["steps"] as? [[String: Any]] ?? []
     let scrolls = steps.map { "\(($0["reading"] as? [String: Any])?["scrollY"] ?? "?")" }
+    let columnLeft = (before["column"] as? [String: Any])?["left"] as? Double
+    let column = columnLeft.map { "\($0)" } ?? "?"
 
     let lines = wolf_ffi_active_range_check(name, readings).map { $0.as_str().toString() }
     print(
       "PreviewActiveRangeDomTests \(name) readings: viewport \(before["innerHeight"] ?? "?") tall;"
-        + " scrollY before \(before["scrollY"] ?? "?") and after each step \(scrolls);"
-        + " \(lines.count) line(s)")
+        + " column left \(column); scrollY before \(before["scrollY"] ?? "?") and after each step"
+        + " \(scrolls); \(lines.count) line(s)")
+    XCTAssertGreaterThanOrEqual(
+      columnLeft ?? -1, EditorInset.padding + 1,
+      "premise: \(name).markdown's content column's left edge reads \(column) in the document,"
+        + " within the root's \(EditorInset.padding)-pt padding and 1 pt, so the preview's capped"
+        + " root carries no left margin and the page cannot tell a document coordinate from one"
+        + " read against the root", file: file, line: line)
     XCTAssertTrue(
       lines.isEmpty,
       "WebKit's page of \(name).markdown in the preview breaks the active range's rules. Each"

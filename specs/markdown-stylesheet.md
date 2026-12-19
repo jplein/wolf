@@ -125,7 +125,9 @@ A caller passes whole units, as the [unit table](#unit-tags) gives them. A range
 
 ### Hidden units
 
-Every node of an active unit lays out no box, and every unit outside the range stays rendered. A leaf with an element of its own is not displayed, and the nodes between a tight item's spans or a raw-markup block's comments move into a holder that is not displayed, and move back when the range is released. An active table is hidden whole.
+Every unit outside the range stays rendered, and every node of an active unit lays out no box, but for the nodes of unbalanced markup below. A leaf with an element of its own is not displayed. The nodes after a tight item's start span or a raw-markup block's opening comment move into a holder that is not displayed, and move back when the range is released: those up to its end span or closing comment, a node that is or holds another unit's `data-wolf-unit` attribute or opening comment, or the end of their parent, whichever comes first. An active table is hidden whole.
+
+Markup that leaves an element open, or closes one it did not open, can move a unit's end span or closing comment off the level of its opening one, as [Unit tags](#unit-tags) says of the comments, and the nodes of other units then follow the opening one at its level. The holder stops before the first of them, so they stay rendered, and so do the active unit's nodes past it. A `<details>` element opened in one raw-markup block and closed in a later one therefore stays rendered, with every unit it holds, while the first block is active.
 
 A list item is never hidden, so its nested lists and its siblings stay rendered. Each list item whose first unit tag in document order belongs to an active unit shows no bullet or number, through `list-style-type: none`. That is the whole rendered form of an empty item, and it hides the outer item's bullet of `- - a` too, whose line belongs to the inner item's unit.
 

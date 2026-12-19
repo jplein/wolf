@@ -3749,7 +3749,7 @@ fn dom_fixture(name: &str) -> Option<&'static str> {
 /// The active-range fixtures of wolf-core's `tests/testdata/active-range/`, each by its file
 /// stem, which [`wolf_ffi_active_range_fixture`], [`wolf_ffi_active_range_scenario`] and
 /// [`wolf_ffi_active_range_check`] serve.
-const ACTIVE_RANGE_FIXTURES: [(&str, &str); 2] = [
+const ACTIVE_RANGE_FIXTURES: [(&str, &str); 3] = [
     (
         "kinds",
         include_str!("../../wolf-core/tests/testdata/active-range/kinds.markdown"),
@@ -3757,6 +3757,10 @@ const ACTIVE_RANGE_FIXTURES: [(&str, &str); 2] = [
     (
         "scrolling",
         include_str!("../../wolf-core/tests/testdata/active-range/scrolling.markdown"),
+    ),
+    (
+        "unbalanced",
+        include_str!("../../wolf-core/tests/testdata/active-range/unbalanced.markdown"),
     ),
 ];
 

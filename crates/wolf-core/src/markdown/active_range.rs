@@ -68,10 +68,17 @@ pub const ACTIVE_RANGE_SCRIPT: &str = r##"(() => {
     }
   };
   const docTop = () => document.documentElement.getBoundingClientRect();
+  // A top is read against the root's box, which has no vertical margin, and a left edge adds
+  // `scrollX` to the client rect's, since a capped page's root has auto side margins.
   const docBox = (el) => {
     const r = el.getBoundingClientRect();
-    const d = docTop();
-    return { top: r.top - d.top, bottom: r.bottom - d.top, left: r.left - d.left, right: r.right - d.left };
+    const top = docTop().top;
+    return {
+      top: r.top - top,
+      bottom: r.bottom - top,
+      left: r.left + window.scrollX,
+      right: r.right + window.scrollX,
+    };
   };
 
   let range = null;
@@ -81,10 +88,23 @@ pub const ACTIVE_RANGE_SCRIPT: &str = r##"(() => {
     applied.styled.push({ el, style: el.getAttribute('style') });
     el.style.setProperty(property, value, 'important');
   };
-  const hold = (start, isEnd, holderTag) => {
+  const holdsOther = (node, unit) => {
+    let other = false;
+    walk(node, (tag) => {
+      other = tag.unit !== unit;
+      return !other;
+    });
+    return other;
+  };
+  // Markup left open can move the end tag off the start's level, so the holder stops before the
+  // first node holding another unit's tag. See specs/markdown-stylesheet.md#hidden-units
+  const hold = (start, unit, isEnd, holderTag) => {
     let end = start.nextSibling;
-    while (end && !isEnd(end)) {
+    while (end && !isEnd(end) && !holdsOther(end, unit)) {
       end = end.nextSibling;
+    }
+    if (start.nextSibling === end) {
+      return;
     }
     const holder = document.createElement(holderTag);
     holder.style.setProperty('display', 'none', 'important');
@@ -166,11 +186,11 @@ pub const ACTIVE_RANGE_SCRIPT: &str = r##"(() => {
         const isEnd = (node) =>
           node.nodeType === Node.ELEMENT_NODE &&
           node.getAttribute('data-wolf-unit-end') === tag.unit;
-        hold(tag.node, isEnd, 'span');
+        hold(tag.node, tag.unit, isEnd, 'span');
       } else if (tag.kind === 'raw') {
         const closing = '/wolf-unit ' + tag.unit;
         const isEnd = (node) => node.nodeType === Node.COMMENT_NODE && node.data === closing;
-        hold(tag.node, isEnd, 'div');
+        hold(tag.node, tag.unit, isEnd, 'div');
       }
     }
     for (const li of markers) {
@@ -186,7 +206,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = r##"(() => {
     slot.style.setProperty('margin-right', box.right - right + 'px');
   };
   // Scrolls back to `y`, or with `show` to the least whole scroll that shows the slot, measured
-  // from `y`. The offset is read from the root's box, since `scrollY` drops a fraction.
+  // from `y`. The offset is read from the root's box, as `docBox` reads a top.
   const settle = (y, show) => {
     let target = y;
     if (show && applied.slot) {
