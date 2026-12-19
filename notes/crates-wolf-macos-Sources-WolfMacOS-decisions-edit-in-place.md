@@ -12,7 +12,7 @@ An edit pane that edits in place shows its buffer's page in the web view a previ
 
 A window whose kind changes with the same source buffer and body version, as Edit from a preview into an edit pane that edits in place, keeps its web view and page, since its `PreviewLoad` does not move. A window in both rows hosts the preview, as `PaneModeSeam` calls its pane a preview pane; core never reports one in both.
 
-`PaneModeSeam`, `activePaneIsPreview` and `activePreviewSourcePath` read `previews()` alone, so file-open routing, the sidebar and every command gate treat an edit-in-place pane as the edit pane it is. Its statusbar, saved view and history are an edit pane's too, so its page carries no statusbar name, path or history scroll, and its grid has no entry in `previewNamesByGrid`.
+`PaneModeSeam`, `activePaneIsPreview` and `activePreviewSourcePath` read `previews()` alone, so file-open routing, the buffer picker and the sidebar treat an edit-in-place pane as the edit pane it is. `validateMenuItem`'s Preview and Edit gates read core's `is_markdown_active()` and `is_preview_active()`, which answer for it as for an edit pane. Its statusbar, saved view and history are an edit pane's too, so its page carries no statusbar name, path or history scroll, and its grid has no entry in `previewNamesByGrid`.
 
 ## The keyboard
 
