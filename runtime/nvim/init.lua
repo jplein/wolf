@@ -453,11 +453,31 @@ end
 -- The windows of the panes that edit in place, as a set; core replaces it whole.
 -- See specs/init-lua-contract.md#wolf_set_in_placewins.
 local in_place_wins = {}
+-- The local 'scrolloff' each listed window had before the list held it at 0, -1 for none.
+local own_scrolloff = {}
 
 function _G.wolf_set_in_place(wins)
 	local set = {}
 	for _, win in ipairs(wins or {}) do
 		set[win] = true
+	end
+	-- Each write fires the OptionSet handler, which records a window own_scrolloff holds: so a
+	-- window is out of own_scrolloff while its value is written.
+	for win, scrolloff in pairs(own_scrolloff) do
+		if not set[win] then
+			own_scrolloff[win] = nil
+			if vim.api.nvim_win_is_valid(win) then
+				vim.wo[win][0].scrolloff = scrolloff
+			end
+		end
+	end
+	-- A nonzero scrolloff moves the top line off the active range after a jump.
+	for win in pairs(set) do
+		if own_scrolloff[win] == nil and vim.api.nvim_win_is_valid(win) then
+			local own = vim.wo[win][0].scrolloff
+			vim.wo[win][0].scrolloff = 0
+			own_scrolloff[win] = own
+		end
 	end
 	in_place_wins = set
 	if _G.wolf_emit_windows then
@@ -504,6 +524,107 @@ local function clear_units(buf)
 	unit_tables[buf] = nil
 end
 
+-- The channel the refit notifies core on, which wolf_setup_preview sets.
+-- See specs/init-lua-contract.md#wolf_setup_previewchan
+local refit_chan = nil
+-- Each window's grid size at its last refit, which a change of size refits again.
+local refit_sizes = {}
+
+-- The active range of `win`, which shows `buf`: the units whose marks cover the cursor's line,
+-- widened to that line when the lookup falls back on a unit that does not cover it.
+local function active_range(win, buf)
+	local line = vim.api.nvim_win_get_cursor(win)[1]
+	local units = _G.wolf_units_at(buf, line)
+	if #units == 0 then
+		return nil
+	end
+	local range = {
+		first = line,
+		last = line,
+		table_first = units[1].table_first,
+		table_last = units[1].table_last,
+		tick = units[1].tick,
+	}
+	for _, unit in ipairs(units) do
+		range.first = math.min(range.first, unit.first)
+		range.last = math.max(range.last, unit.last)
+		range.table_first = math.min(range.table_first, unit.table_first)
+		range.table_last = math.max(range.table_last, unit.table_last)
+	end
+	return range
+end
+
+-- Pins a listed window's view to its active range and notifies core of the range, returning
+-- whether it notified. A window whose buffer took no table sends nothing.
+local function refit(win)
+	if refit_chan == nil or not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+		return false
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	local range = active_range(win, buf)
+	if range == nil then
+		return false
+	end
+	local first, last = range.first - 1, range.last - 1
+	local rows = vim.api.nvim_win_text_height(win, { start_row = first, end_row = last }).all
+	local view = vim.api.nvim_win_call(win, function()
+		local view = vim.fn.winsaveview()
+		-- A range taller than the window keeps Neovim's own view, which keeps the cursor in it.
+		local fits = rows <= vim.fn.winheight(win)
+		local pinned = view.topline == range.first and view.skipcol == 0
+		if view.topline < range.first or (fits and not pinned) then
+			vim.fn.winrestview({ topline = range.first, skipcol = 0 })
+			view = vim.fn.winsaveview()
+		end
+		return view
+	end)
+	local anchor = vim.api.nvim_win_text_height(win, {
+		start_row = first,
+		end_row = view.topline - 1,
+		end_vcol = view.skipcol,
+	}).all
+	refit_sizes[win] = { vim.fn.winwidth(win), vim.fn.winheight(win) }
+	vim.rpcnotify(
+		refit_chan,
+		"wolf_refit",
+		win,
+		buf,
+		range.tick,
+		range.table_first,
+		range.table_last,
+		range.first,
+		range.last,
+		rows,
+		view.topline,
+		view.skipcol,
+		anchor
+	)
+	return true
+end
+
+-- Refits each of `wins`, then flushes: a notification sent with nothing to redraw, as from an
+-- RPC call, is followed by no flush, and core publishes a frame only at one.
+local function refit_and_flush(wins)
+	local notified = nil
+	for _, win in ipairs(wins) do
+		if refit(win) then
+			notified = win
+		end
+	end
+	if notified ~= nil then
+		vim.api.nvim__redraw({ win = notified, valid = true, flush = true })
+	end
+end
+
+-- The windows the list holds, for refit_and_flush.
+local function listed_windows()
+	local wins = {}
+	for win in pairs(in_place_wins) do
+		wins[#wins + 1] = win
+	end
+	return wins
+end
+
 function _G.wolf_set_unit_table(buf, tick, units)
 	if not in_place_bufs[buf] or not vim.api.nvim_buf_is_valid(buf) then
 		return false
@@ -526,6 +647,7 @@ function _G.wolf_set_unit_table(buf, tick, units)
 		lines[id] = { unit[1], unit[2] }
 	end
 	unit_tables[buf] = { tick = tick, lines = lines }
+	refit_and_flush(vim.fn.win_findbuf(buf))
 	return true
 end
 
@@ -692,6 +814,8 @@ function _G.wolf_setup_window_tracking(chan)
 		end
 		in_place_bufs = in_place
 		vim.rpcnotify(chan, "wolf_windows", list)
+		-- After the report, so core holds each window's buffer before it reads that window's range.
+		refit_and_flush(listed_windows())
 	end
 
 	-- Coalesced via vim.schedule, but for wolf_sync_windows; see runtime/nvim/README.md#decisions
@@ -1763,6 +1887,7 @@ function _G.wolf_set_window_cursor(win, line, col, top_line)
 	vim.api.nvim_win_call(win, function()
 		apply_window_view(win, line, col, top_line)
 	end)
+	refit_and_flush({ win })
 end
 
 -- Handles come back in DFS leaf order, matching the caller's depth-first leaves; a leaf Neovim
@@ -2835,6 +2960,75 @@ function _G.wolf_setup_preview(chan)
 				return
 			end
 			emit_cursor(chan, ev.buf)
+		end,
+	})
+
+	-- Each refit runs before the redraw of the change that fired it, so core publishes its frame
+	-- at the flush that carries the rows it describes.
+	refit_chan = chan
+	vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
+		group = group,
+		callback = function()
+			refit(vim.api.nvim_get_current_win())
+		end,
+	})
+	-- An edit moves the lines of every window on the buffer, the current one or not.
+	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+		group = group,
+		callback = function(ev)
+			for _, win in ipairs(vim.fn.win_findbuf(ev.buf)) do
+				refit(win)
+			end
+		end,
+	})
+	-- A scroll that moves no cursor, as <C-e> does.
+	vim.api.nvim_create_autocmd("WinScrolled", {
+		group = group,
+		callback = function()
+			for key in pairs(vim.v.event) do
+				local win = tonumber(key)
+				if win ~= nil then
+					refit(win)
+				end
+			end
+		end,
+	})
+	-- A resize of a window's grid, which fires no WinScrolled.
+	vim.api.nvim_create_autocmd("SafeState", {
+		group = group,
+		callback = function()
+			local resized = {}
+			for win, size in pairs(refit_sizes) do
+				if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+					refit_sizes[win] = nil
+				elseif size[1] ~= vim.fn.winwidth(win) or size[2] ~= vim.fn.winheight(win) then
+					resized[#resized + 1] = win
+				end
+			end
+			refit_and_flush(resized)
+		end,
+	})
+	-- A :set or :setlocal typed in a listed window sets the value the window takes back.
+	vim.api.nvim_create_autocmd("OptionSet", {
+		group = group,
+		pattern = "scrolloff",
+		callback = function()
+			local win = vim.api.nvim_get_current_win()
+			if own_scrolloff[win] ~= nil and vim.v.option_command ~= "setglobal" then
+				own_scrolloff[win] = vim.wo[win][0].scrolloff
+				vim.wo[win][0].scrolloff = 0
+			end
+		end,
+	})
+	-- A split copies its window's local options, so a window split from a listed one takes the
+	-- 'scrolloff' that one had before the list held it at 0.
+	vim.api.nvim_create_autocmd("WinNew", {
+		group = group,
+		callback = function()
+			local from = vim.fn.win_getid(vim.fn.winnr("#"))
+			if own_scrolloff[from] ~= nil then
+				vim.wo[0][0].scrolloff = own_scrolloff[from]
+			end
 		end,
 	})
 end

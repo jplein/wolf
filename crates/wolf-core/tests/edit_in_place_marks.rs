@@ -55,12 +55,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    ch, edit_in, ex_command, first_pane, flip, grid_of_win, hold_setting, key, pane_window,
+    edit_in, ex_command, feed, first_pane, flip, grid_of_win, hold_setting, pane_window,
     poll_synced, poll_until, preview_in_another_pane, probe_values, self_sigkill, set_setting,
     split_by_op, start_panes, start_served_panes, sync_settle, wait_edit_mode, window_bufnr,
-    window_file, FlushWaiter,
+    window_file, FlushWaiter, HOLD, RELEASE,
 };
-use wolf_core::{CoreApi, EditMode, Key, Liveness, PaneLayout, SplitOrientation};
+use wolf_core::{CoreApi, EditMode, Liveness, PaneLayout, SplitOrientation};
 
 /// How long a body that must not be rendered again, or an edit that must not be reported, is
 /// given to be anyway.
@@ -113,20 +113,6 @@ const LEAVES_TEXT: &str = concat!(
     "\n",
     "> quoted paragraph\n",
 );
-
-/// The `:lua` line that holds every table core offers from here on: it keeps `init.lua`'s helper
-/// as `_G.wolf_test_take`, and a wrapper in its place keeps the last offer's arguments in
-/// `_G.wolf_test_held` and answers that it took it. Core looks the helper up by its global name
-/// at each offer.
-const HOLD: &str = "lua _G.wolf_test_take = _G.wolf_test_take or wolf_set_unit_table; \
-     _G.wolf_test_held = nil; \
-     wolf_set_unit_table = function(...) _G.wolf_test_held = { ... }; return true end";
-
-/// The `:lua` line that puts `init.lua`'s helper back after [`HOLD`] and replays the last offer
-/// it held.
-const RELEASE: &str = "lua wolf_set_unit_table = _G.wolf_test_take; \
-     if _G.wolf_test_held then \
-     wolf_set_unit_table((table.unpack or unpack)(_G.wolf_test_held)) end";
 
 /// A unit as the lookup answers it: `(first, last, table_first, table_last)`.
 type Lines = (u32, u32, u32, u32);
@@ -314,23 +300,6 @@ fn partition_misses(lines: &[Vec<Answer>], units: &[(u32, u32)], tick: u64) -> V
         }
     }
     misses
-}
-
-/// Sends `keys` as typed, reading `<CR>` and `<Esc>` in them as Enter and Escape.
-fn feed<C: CoreApi>(core: &C, keys: &str) {
-    let mut rest = keys;
-    while let Some(c) = rest.chars().next() {
-        if let Some(after) = rest.strip_prefix("<CR>") {
-            core.send_input(key(Key::Enter));
-            rest = after;
-        } else if let Some(after) = rest.strip_prefix("<Esc>") {
-            core.send_input(key(Key::Esc));
-            rest = after;
-        } else {
-            core.send_input(ch(c));
-            rest = &rest[c.len_utf8()..];
-        }
-    }
 }
 
 /// A started case: its core, its waiter, its cwd, the first pane's window, which edits the

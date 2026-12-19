@@ -40,8 +40,8 @@ use wolf_core::session::protocol::{
 use wolf_core::session::wire;
 use wolf_core::{
     Cell, Cmdline, CmdlineChunk, Command, EditMode, FileEntry, Grid, GridFrame, HlAttr,
-    InPlaceInfo, InputEvent, Key, KeyEvent, LayoutNode, Liveness, MarkdownCursor, Message,
-    MouseAction, MouseButton, MouseEvent, NavHistory, NavTarget, OtherSide, PaneBinding,
+    InPlaceFrame, InPlaceInfo, InputEvent, Key, KeyEvent, LayoutNode, Liveness, MarkdownCursor,
+    Message, MouseAction, MouseButton, MouseEvent, NavHistory, NavTarget, OtherSide, PaneBinding,
     PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem, RestorePhase, Rgb, ScrollDirection,
     ScrollEvent, SearchMatch, SearchOptions, SessionId, Snapshot, SplitOrientation, TabFiles,
     TabId, TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle,
@@ -617,6 +617,22 @@ fn preview_body(version: u64, html: &str) -> PreviewBody {
     body
 }
 
+/// An in-place frame of buffer 8 holding `u64::MAX` and `u32::MAX` among its values.
+fn extreme_frame() -> InPlaceFrame {
+    InPlaceFrame {
+        source_bufnr: 8,
+        tick: u64::MAX,
+        table_first: 1,
+        table_last: u32::MAX,
+        first_line: 2,
+        last_line: u32::MAX,
+        rows: u32::MAX,
+        anchor: 3,
+        top_line: u32::MAX,
+        skipcol: u32::MAX,
+    }
+}
+
 /// A snapshot holding something in every field a front-end reads: the outer grid and grid 1000
 /// with a wide and a highlighted cell, a window, a highlight, a toast, an active command line, a
 /// visible menu, facets keyed by negative numbers and a preview body.
@@ -694,6 +710,7 @@ fn rich_snapshot() -> Snapshot {
             },
         },
     );
+    snap.in_place_frames.insert(-7, extreme_frame());
     snap.markdown_ticks.insert(-4, 9);
     snap.preview_bodies
         .insert(8, preview_body(3, "<h1>狼</h1>"));
@@ -937,10 +954,11 @@ fn every_server_message_round_trips() {
     assert!(
         attach.published.preview_bodies.contains_key(&8)
             && attach.published.in_place.contains_key(&-7)
+            && attach.published.in_place_frames.contains_key(&-7)
             && attach.published.grids.contains_key(&1)
             && attach.published.grids.contains_key(&1000),
-        "premise: the attach's snapshot holds grids 1 and 1000, an in-place entry and a preview \
-         body"
+        "premise: the attach's snapshot holds grids 1 and 1000, an in-place entry, its frame and \
+         a preview body"
     );
     let raw = EditorRecord {
         event: RecordedEvent::Redraw(raw_redraw_args()),
@@ -981,6 +999,15 @@ fn every_server_message_round_trips() {
         dismissal_before: Some(ToastDismissal::Hidden),
         dismissal_at_publish: Some(ToastDismissal::Cleared),
     };
+    let refit = EditorRecord {
+        event: RecordedEvent::Decoded(Event::Refit {
+            win: i64::MIN,
+            frame: extreme_frame(),
+        }),
+        reset_before: false,
+        dismissal_before: None,
+        dismissal_at_publish: None,
+    };
     let messages = vec![
         ServerMessage::Hello(HelloReply {
             clients: vec![ClientInfo {
@@ -1002,6 +1029,7 @@ fn every_server_message_round_trips() {
         ServerMessage::Resync(Box::new(attach)),
         ServerMessage::Editor(raw),
         ServerMessage::Editor(decoded),
+        ServerMessage::Editor(refit),
         ServerMessage::Published(Published::Dismissal(ToastDismissal::Hidden)),
         ServerMessage::Published(Published::Dismissal(ToastDismissal::Cleared)),
         ServerMessage::Published(Published::Reset),
@@ -1307,7 +1335,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 15,
+        PROTOCOL_VERSION, 16,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

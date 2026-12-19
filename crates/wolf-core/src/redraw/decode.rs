@@ -13,9 +13,9 @@ use rmpv::Value;
 use crate::command::Command;
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::render::{
-    Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, MarkdownCursor, ModeInfo,
-    PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, TabFiles, ThemeColors, ThemeGroup, Viewport,
-    WinBuffer,
+    Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, InPlaceFrame, MarkdownCursor,
+    ModeInfo, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, TabFiles, ThemeColors, ThemeGroup,
+    Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -112,6 +112,14 @@ const MARKDOWN_DIRTY_EVENT: &str = "wolf_markdown_dirty";
 /// [`crate::nvim::NvimProcess::setup_preview`] for the full guard list.
 const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 
+/// Name of the out-of-band notification `init.lua`'s refit sends for a window
+/// `wolf_set_in_place` last listed whose buffer took a unit table, after each change that can
+/// move the window's active range (`specs/init-lua-contract.md#wolf_setup_previewchan`). The
+/// payload is flat scalars, `[win, buf, tick, table_first, table_last, first_line, last_line,
+/// rows, top_line, skipcol, anchor]`, which the fold keeps as the window's
+/// [`InPlaceFrame`](crate::render::InPlaceFrame).
+const REFIT_EVENT: &str = "wolf_refit";
+
 /// Name of the out-of-band notification carrying the tab's working directory,
 /// emitted by the `WolfTabs` `DirChanged` autocmd in `runtime/nvim/init.lua` (and
 /// once immediately at setup). The payload is one argument, the tab's cwd
@@ -195,6 +203,8 @@ pub enum LuaNotification {
     MarkdownDirty,
     /// [`MARKDOWN_CURSOR_EVENT`].
     MarkdownCursor,
+    /// [`REFIT_EVENT`].
+    Refit,
     /// [`TAB_CWD_EVENT`].
     TabCwd,
     /// [`OPEN_FILES_EVENT`].
@@ -224,6 +234,7 @@ impl LuaNotification {
             THEME_EVENT => Some(Self::Theme),
             MARKDOWN_DIRTY_EVENT => Some(Self::MarkdownDirty),
             MARKDOWN_CURSOR_EVENT => Some(Self::MarkdownCursor),
+            REFIT_EVENT => Some(Self::Refit),
             TAB_CWD_EVENT => Some(Self::TabCwd),
             OPEN_FILES_EVENT => Some(Self::OpenFiles),
             FS_CHANGED_EVENT => Some(Self::FsChanged),
@@ -296,6 +307,13 @@ pub enum Event {
         cursor: MarkdownCursor,
         /// The window the cursor was read from, `None` when it does not decode.
         win: Option<i64>,
+    },
+    /// `wolf_refit`: the active range of a window that edits in place.
+    Refit {
+        /// The window.
+        win: i64,
+        /// What the refit reported of the window's range.
+        frame: InPlaceFrame,
     },
     /// `wolf_layout`, its payload `None` when it parses to no intent.
     Layout(Option<LayoutIntent>),
@@ -601,6 +619,7 @@ impl Decoder {
                 let win = args.get(3).and_then(ext_handle);
                 Some(Event::MarkdownCursor { bufnr, cursor, win })
             }
+            LuaNotification::Refit => refit(&args),
             LuaNotification::TabCwd => Some(Event::TabCwd(canonical(
                 args.first().and_then(Value::as_str),
             ))),
@@ -703,6 +722,31 @@ fn current_file(args: &[Value]) -> CurrentFile {
         is_preview: args.get(2).and_then(Value::as_bool).unwrap_or(false),
         is_full_width: args.get(3).and_then(Value::as_bool).unwrap_or(false),
     }
+}
+
+/// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle or another
+/// argument is no unsigned integer. Each line and count saturates at `u32::MAX`.
+fn refit(args: &[Value]) -> Option<Event> {
+    let count = |at: usize| {
+        args.get(at)
+            .and_then(Value::as_u64)
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+    };
+    Some(Event::Refit {
+        win: args.first().and_then(ext_handle)?,
+        frame: InPlaceFrame {
+            source_bufnr: args.get(1).and_then(ext_handle)?,
+            tick: args.get(2).and_then(Value::as_u64)?,
+            table_first: count(3)?,
+            table_last: count(4)?,
+            first_line: count(5)?,
+            last_line: count(6)?,
+            rows: count(7)?,
+            top_line: count(8)?,
+            skipcol: count(9)?,
+            anchor: count(10)?,
+        },
+    })
 }
 
 /// Decodes a `wolf_windows` notification's single list, one [`WindowReport`] per element.

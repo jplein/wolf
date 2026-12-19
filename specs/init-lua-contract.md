@@ -114,6 +114,14 @@ Core upserts the cursor into `Snapshot.markdown_cursors`, and gives it to the `S
 
 Exposes `_G.wolf_emit_markdown_cursor`.
 
+The helper also refits each window [`wolf_set_in_place`](#wolf_set_in_placewins) lists whose buffer took a [unit table](#wolf_set_unit_tablebuf-tick-units). The window's active range is every unit whose mark covers its cursor's line, widened to that line when the lookup falls back on a unit that does not cover it, so it is one range of whole lines. `nvim_win_text_height` gives the range's rows in the window. When they fit the window's height, the view's top line is the range's first line with no `skipcol`; otherwise Neovim's own view stands, but never starts above that line.
+
+A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](markdown-stylesheet.md#unit-tags) name, and as the buffer stands, its rows, the view's `winsaveview()` `topline` and `skipcol`, and `anchor`, the count of the range's rows above the window's first row, `0` while the view is pinned.
+
+Core keeps it as the window's frame ([Output: render state](architecture.md#output-render-state-core--front-end)). The helper refits the current window on `CursorMoved` and `CursorMovedI`, each listed window showing the buffer on `TextChanged` and `TextChangedI`, each window `WinScrolled` names, and on `SafeState` each listed window whose grid changed size since its last refit, since a resize through `nvim_ui_try_resize_grid` fires no `WinScrolled`. Each of these runs before Neovim draws the change that fired it, but `SafeState`'s.
+
+It also refits every listed window after each `wolf_windows` report, each one showing a buffer that [`wolf_set_unit_table`](#wolf_set_unit_tablebuf-tick-units) takes a table for, and the window [`wolf_set_window_cursor`](#wolf_set_window_cursorwin-line-col-top_line) moves. Those refits, and `SafeState`'s, end with `nvim__redraw` flushing a refitted window, since a notification sent with nothing to redraw is followed by no `flush`, and core publishes a frame only at one.
+
 #### When `wolf_markdown_dirty` and `wolf_markdown_cursor` are sent
 
 Only for a buffer a page shows: one a window on any tabpage shows the preview scratch of, and one a window that [`wolf_set_in_place`](#wolf_set_in_placewins) last listed shows, named and with the `filetype` `markdown`, as the window scan of [`wolf_setup_window_tracking`](#wolf_setup_window_trackingchan) finds them. The autocmds send neither for any other buffer, so typing in a Markdown buffer that neither a preview nor an edit-in-place window shows sends nothing.
@@ -176,19 +184,21 @@ It ends with `_G.wolf_sync_windows`, so core reports every returned window befor
 
 #### `wolf_set_window_cursor(win, line, col, top_line)`
 
-Applies a saved view to `win` inside `nvim_win_call`, so `win` need not be current and the current window is left alone; an invalid `win` does nothing. Core's `WolfCore::set_window_cursor` calls it.
+Applies a saved view to `win` inside `nvim_win_call`, so `win` need not be current and the current window is left alone, then [refits](#wolf_setup_previewchan) `win`; an invalid `win` does nothing. Core's `WolfCore::set_window_cursor` calls it.
 
 It shares one local function with `wolf_rebuild_layout`'s edit leaves, so their clamps cannot drift apart. The line is clamped to the buffer, the column goes as given, and `top_line` is clamped to `[1, line_count]`.
 
 #### `wolf_set_in_place(wins)`
 
-Records `wins`, a list of window handles, as the windows of the panes that edit in place ([Edit in place](pane-model.md#edit-in-place)), replacing the list it held, then re-emits `wolf_windows`. The list decides what [`wolf_windows`](#wolf_setup_window_trackingchan) reports as `in_place`, which buffers [the Markdown notifications](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) are sent for, and which hold [unit marks](#wolf_set_unit_tablebuf-tick-units).
+Records `wins`, a list of window handles, as the windows of the panes that edit in place ([Edit in place](pane-model.md#edit-in-place)), replacing the list it held, then re-emits `wolf_windows`. The list decides what [`wolf_windows`](#wolf_setup_window_trackingchan) reports as `in_place`, which buffers [the Markdown notifications](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) are sent for, which hold [unit marks](#wolf_set_unit_tablebuf-tick-units), and which windows [the refit](#wolf_setup_previewchan) pins to their active range.
+
+A listed window's local `scrolloff` is `0`, and it takes back its own when it leaves the list: the local value it had when listed, one typed with `:set` or `:setlocal` while listed, or for a window split from a listed one, that window's own.
 
 Each time core brings its pane layout up to date, it sends the whole list on its input channel when the list, or the restart generation the model last synced under, differs from what it last sent, whether or not the layout changed. A fresh Neovim starts with an empty list and numbers its windows as the dead one did, so the generation makes core send the list again after a restart, even when the windows it names keep their handles.
 
 #### `wolf_set_unit_table(buf, tick, units)`
 
-Holds `units`, the unit table core computed from buffer `buf`'s text at `changedtick` `tick`, as one extmark per unit in the namespace `wolf_units`, replacing the buffer's marks as a whole, and returns `true`. `units` lists each unit's `{ first_line, last_line }`, 1-based and inclusive, the lines [Unit tags](markdown-stylesheet.md#unit-tags) names a unit by.
+Holds `units`, the unit table core computed from buffer `buf`'s text at `changedtick` `tick`, as one extmark per unit in the namespace `wolf_units`, replacing the buffer's marks as a whole, [refits](#wolf_setup_previewchan) each listed window showing `buf`, and returns `true`. `units` lists each unit's `{ first_line, last_line }`, 1-based and inclusive, the lines [Unit tags](markdown-stylesheet.md#unit-tags) names a unit by.
 
 It takes nothing and returns `false` when `tick` is not the buffer's `changedtick` at that moment, which leaves the marks the buffer has ([why](../runtime/nvim/README.md#decisions)), or when the last window scan of [`wolf_setup_window_tracking`](#wolf_setup_window_trackingchan) found no window that [`wolf_set_in_place`](#wolf_set_in_placewins) listed showing `buf`, named and with the `filetype` `markdown`.
 

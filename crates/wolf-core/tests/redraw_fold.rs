@@ -1,6 +1,7 @@
-//! Headless coverage for `RedrawFold`'s `wolf_windows` and `wolf_markdown_cursor` arms: decoded
-//! [`Event::Windows`] reports and [`Event::MarkdownCursor`] notifications go in, and each case
-//! reads the fold's state and the [`FoldOutcome`] the event returned.
+//! Headless coverage for `RedrawFold`'s `wolf_windows`, `wolf_markdown_cursor` and `wolf_refit`
+//! arms: decoded [`Event::Windows`] reports, [`Event::MarkdownCursor`] notifications and
+//! [`Event::Refit`] frames go in, and each case reads the fold's state and the [`FoldOutcome`]
+//! the event returned.
 //!
 //! No Neovim runs and nothing is published: the fold is pure, so the state it holds and the
 //! outcome it returns are everything a report does. Window handles, buffer numbers and paths are
@@ -14,7 +15,7 @@ use std::path::PathBuf;
 use wolf_core::redraw::{
     Effect, Event, Facet, FoldOutcome, NavStep, RedrawFold, WindowReport, WindowShows,
 };
-use wolf_core::render::{InPlaceInfo, MarkdownCursor, PreviewInfo, WinBuffer};
+use wolf_core::render::{InPlaceFrame, InPlaceInfo, MarkdownCursor, PreviewInfo, WinBuffer};
 use wolf_core::{NavTarget, SharedSnapshot, TerminalId};
 
 /// The outer grid's width the fold's snapshot is created at.
@@ -639,5 +640,172 @@ fn a_cursor_that_moves_only_an_entry_still_publishes() {
         (Some(Facet::MarkdownCursors), true),
         "a cursor that moves {WIN_G}'s entry but repeats markdown_cursors[{BUF_MD}] must still \
          name the MarkdownCursors facet and wake; the outcome is {outcome:?}"
+    );
+}
+
+/// The path [`BUF_OTHER`] is named.
+fn path_other() -> PathBuf {
+    PathBuf::from("/w/delta.md")
+}
+
+/// A frame of buffer `bufnr` whose fields are told apart by their values.
+fn frame_of(bufnr: i64) -> InPlaceFrame {
+    InPlaceFrame {
+        source_bufnr: bufnr,
+        tick: 41,
+        table_first: 3,
+        table_last: 6,
+        first_line: 4,
+        last_line: 7,
+        rows: 5,
+        anchor: 0,
+        top_line: 4,
+        skipcol: 0,
+    }
+}
+
+/// A fold that took a report of [`WIN_G`] listed in place on [`BUF_MD`].
+fn g_in_place() -> RedrawFold {
+    let mut fold = fold();
+    fold.apply(Event::Windows(vec![shown(
+        WIN_G,
+        BUF_MD,
+        Some(path_md()),
+        "markdown",
+        Some(at(1, 0)),
+    )]));
+    assert!(
+        fold.state().in_place.contains_key(&WIN_G),
+        "premise: the report gives {WIN_G} an in-place entry"
+    );
+    fold
+}
+
+/// F5: a refit for a window in place on the buffer it names enters the fold's state, and asks
+/// for no publish, effect or wake, since a frame goes out with the redraw state at a flush.
+#[test]
+fn a_refit_for_a_window_in_place_on_its_buffer_enters_the_state_unpublished() {
+    let mut fold = g_in_place();
+
+    let outcome = fold.apply(Event::Refit {
+        win: WIN_G,
+        frame: frame_of(BUF_MD),
+    });
+
+    assert_eq!(
+        fold.state().in_place_frames,
+        HashMap::from([(WIN_G, frame_of(BUF_MD))]),
+        "a refit for {WIN_G}, in place on buffer {BUF_MD}, must enter in_place_frames as sent; \
+         left is the state's map"
+    );
+    assert_eq!(
+        outcome,
+        FoldOutcome::default(),
+        "a refit must name no flush, facet, effect or wake: its frame is published at the next \
+         flush; left is the outcome"
+    );
+}
+
+/// F6: a refit for a window with no in-place entry, and one naming a buffer other than its
+/// entry's, enter nothing.
+#[test]
+fn a_refit_for_a_window_with_no_entry_or_another_buffer_is_dropped() {
+    let mut fold = g_in_place();
+
+    fold.apply(Event::Refit {
+        win: WIN_H,
+        frame: frame_of(BUF_MD),
+    });
+    assert_eq!(
+        fold.state().in_place_frames,
+        HashMap::new(),
+        "a refit for {WIN_H}, which has no in-place entry, must enter nothing; left is the \
+         state's map"
+    );
+
+    fold.apply(Event::Refit {
+        win: WIN_G,
+        frame: frame_of(BUF_OTHER),
+    });
+    assert_eq!(
+        fold.state().in_place_frames,
+        HashMap::new(),
+        "a refit for {WIN_G} naming buffer {BUF_OTHER}, while its entry shows {BUF_MD}, must \
+         enter nothing; left is the state's map"
+    );
+}
+
+/// F7: a windows report drops the frame of a window it leaves out or shows on another buffer,
+/// and keeps the frame of a window it keeps on its buffer.
+#[test]
+fn a_windows_report_drops_the_frame_of_an_entry_gone_or_moved() {
+    let mut fold = g_in_place();
+    fold.apply(Event::Refit {
+        win: WIN_G,
+        frame: frame_of(BUF_MD),
+    });
+
+    let outcome = fold.apply(Event::Windows(vec![
+        shown(WIN_G, BUF_MD, Some(path_md()), "markdown", Some(at(2, 0))),
+        shown(WIN_L, BUF_OTHER, Some(path_other()), "markdown", None),
+    ]));
+    assert_eq!(
+        outcome.facet,
+        Some(Facet::Windows),
+        "premise: a report that adds {WIN_L} changes the windows; the outcome is {outcome:?}"
+    );
+    assert_eq!(
+        fold.state().in_place_frames.get(&WIN_G),
+        Some(&frame_of(BUF_MD)),
+        "a report that keeps {WIN_G} in place on buffer {BUF_MD} must keep its frame; left is \
+         its frame"
+    );
+
+    fold.apply(Event::Windows(vec![shown(
+        WIN_L,
+        BUF_OTHER,
+        Some(path_other()),
+        "markdown",
+        None,
+    )]));
+    assert_eq!(
+        fold.state().in_place_frames,
+        HashMap::new(),
+        "a report that leaves {WIN_G} out must drop its frame; left is the state's map"
+    );
+
+    fold.apply(Event::Windows(vec![shown(
+        WIN_G,
+        BUF_MD,
+        Some(path_md()),
+        "markdown",
+        Some(at(1, 0)),
+    )]));
+    fold.apply(Event::Refit {
+        win: WIN_G,
+        frame: frame_of(BUF_MD),
+    });
+    assert!(
+        fold.state().in_place_frames.contains_key(&WIN_G),
+        "premise: {WIN_G}, in place on {BUF_MD} again, takes its frame again"
+    );
+    fold.apply(Event::Windows(vec![shown(
+        WIN_G,
+        BUF_OTHER,
+        Some(path_other()),
+        "markdown",
+        Some(at(1, 0)),
+    )]));
+    let entry = fold.state().in_place.get(&WIN_G).map(|e| e.source_bufnr);
+    assert_eq!(
+        entry,
+        Some(BUF_OTHER),
+        "premise: the report gives {WIN_G} an entry on {BUF_OTHER}"
+    );
+    assert_eq!(
+        fold.state().in_place_frames,
+        HashMap::new(),
+        "a report that shows {WIN_G} in place on buffer {BUF_OTHER} must drop its frame of \
+         {BUF_MD}; left is the state's map"
     );
 }

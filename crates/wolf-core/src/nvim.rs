@@ -731,6 +731,10 @@ impl NvimProcess {
     /// [`crate::render::Snapshot::markdown_cursors`] and gives to `win`'s
     /// [`crate::render::Snapshot::in_place`] entry.
     ///
+    /// The helper also sets up the refit, which sends `wolf_refit` for each window
+    /// `_G.wolf_set_in_place` lists whose buffer took a unit table
+    /// (`specs/init-lua-contract.md#wolf_setup_previewchan`).
+    ///
     /// Both Markdown notifications are gated on a page showing the buffer: a window on any
     /// tabpage shows its preview scratch, or a window `_G.wolf_set_in_place` last listed shows
     /// it, named and Markdown, as a sweep of the windows at that event finds. Nothing else reads

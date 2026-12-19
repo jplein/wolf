@@ -73,7 +73,7 @@ The grid is sized to the visible viewport only, resized through `nvim_ui_try_res
 
 A scrollbar is therefore a projection, not a control. Its position and range come from the `win_viewport` event (`topline`, `botline`, `curline`, `linecount` — 0-based buffer line indices, with `botline` one past the last visible line). Whether a front-end draws one at all is its own decision, per decision 2.
 
-An edit pane that edits in place is the exception to the forwarding while it shows its page ([Edit in place](pane-model.md#edit-in-place)). On both front-ends no scroll gesture over that pane is forwarded to Neovim, and one over its page scrolls the page in its web view, so scrolling never moves the pane's cursor.
+An edit pane that edits in place is the exception while it shows its page ([Edit in place](pane-model.md#edit-in-place)): no scroll gesture over it reaches Neovim, one over the page scrolls it, and Neovim's refit pins its window's view to the active range.
 
 ### 6. Syntax highlighting is whatever Neovim produces
 
@@ -143,6 +143,7 @@ The FFI-level shape of each contract — the Swift-facing signatures and the opa
 - `highlights: HighlightTable` — the `hl_id` table plus the editor defaults. `resolve` applies defaults and reverse video, so a front-end paints `fg`/`bg` verbatim.
 - `cursor: Cursor` — `grid`, `row`, `col`, and `mode_idx` into `mode_infos: Vec<ModeInfo>` (`name`, `shape`, `cell_percentage`, `attr_id`).
 - `windows: HashMap<u64, WinInfo>` — keyed by grid id: the window handle `win`, `start_row`/`start_col`/`width`/`height` in outer-grid cells, and a `viewport` (`topline`, `botline`, `curline`, `curcol`, `linecount`) for a synthesized scrollbar and for the cursor and top line a saved view captures.
+- `in_place_frames: HashMap<i64, InPlaceFrame>` — each `in_place` window's frame, published with its rows.
 - `seq: u64` — the frame counter.
 - `generation: u64` — the change counter: every change to the snapshot advances it, a flush and each out-of-band facet alike.
 
@@ -218,7 +219,7 @@ Each field but `cursor` is read from the buffer the window shows, as a `PreviewI
 
 Core renders an entry's buffer as it renders a previewed source, on the same triggers, into the same `preview_bodies` entry, so a buffer that a preview and an edit-in-place pane both show has one body, which `preview_body` and `preview_page` answer for. A body goes once neither shows its buffer: a `wolf_windows` report that changes the windows drops the bodies of buffers no page shows, as each publish does.
 
-For a buffer that an `in_place` window shows, core also gives Neovim the unit table of each body it publishes, and the current body's when a window first shows the buffer in place, through [`wolf_set_unit_table`](init-lua-contract.md#wolf_set_unit_tablebuf-tick-units). Neovim holds the table as extmarks, which keep the units' lines right while the user types between two renders.
+For a buffer an `in_place` window shows, core gives Neovim the unit table of each body it publishes, and the current body's when a window first shows it in place, through [`wolf_set_unit_table`](init-lua-contract.md#wolf_set_unit_tablebuf-tick-units). Neovim holds the table as extmarks, which keep the units' lines right between renders, and its [refit](init-lua-contract.md#wolf_setup_previewchan) reports each window's frame from them, naming the active range by a body's `tick` and the lines its unit tags give it.
 
 A front-end joins `previews` or `in_place` to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load loads core's page around the body it read, composed by `markdown::preview_page` with `root_style` on its `<html>` tag. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
 

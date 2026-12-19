@@ -1,0 +1,1657 @@
+//! Integration tests of the frame Neovim's refit reports for each window of an edit pane that
+//! edits in place, by specs/init-lua-contract.md#wolf_setup_previewchan, against a real, hermetic
+//! Neovim: the window's view pinned to its active range and the frame published with the grid
+//! rows it describes, after an edit, a move, a scroll and a grid resize; the window's
+//! `scrolloff`; the range of a join and of a line opened above a unit; the frame of a window that
+//! is not current after an edit in another; the table a frame names; the windows that have no
+//! frame; a session client's frame; a restart; and a restored view.
+//!
+//! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
+//! whole run. It writes its fixture into the cwd as [`DOC`], edits it in the first pane's window,
+//! asserts the units its body carries as a premise, and waits for that window's first frame. A
+//! wait for a frame reads the snapshot and sends no key, since a key makes Neovim flush, which
+//! would publish a frame that no flush of its own carried. A case that edits between two tables
+//! first types [`HOLD`].
+//!
+//! A case whose assertions hold for any client takes any `CoreApi` and runs twice: `<name>` on a
+//! `WolfCore` in process, and `<name>_through_server` on a `SessionClient` through a session
+//! server. W13 runs in process alone, for the reason `edit_in_place_page.rs`'s I11 gives.
+//!
+//! ## The recorder
+//!
+//! A case that asserts what one published snapshot holds together runs through a session server
+//! and a [`Recorder`], which keeps what every publish showed. A wake cannot read a `WolfCore`,
+//! which is not `Sync`; the records a session server sends are those its own fold applies, in
+//! order, so each publish a replica of them makes is one the server's core made. Every recorder
+//! case asserts that no recorded snapshot holds a frame for a window whose `in_place` entry is gone
+//! or shows another buffer.
+//!
+//! The row check of W2 and W4 reads a frame of the case's buffer against the grid published with
+//! it: row `k` of the window's grid holds buffer line `first_line + anchor + k`, for each row the
+//! range takes from the window's first. It holds only on a fixture no line of which wraps. It
+//! leaves out a frame of the buffer the window shows before the case's document, whose rows are
+//! not the fixture's.
+//!
+//! ## Premises about the components
+//!
+//! Each was measured on the pinned Neovim running Wolf's `init.lua`, with a msgpack UI client
+//! attached with `ext_linegrid`, `ext_multigrid`, `ext_messages`, `ext_popupmenu` and `rgb`, as
+//! core attaches, or with `tools/nvim-probe.sh` where it says so.
+//!
+//! - P1: each edit of W1 and each move of W2 leaves the cursor in the unit, and the held marks
+//!   over the lines, that its row gives, and each edit's rows are its lines', but the wrapped
+//!   line's. `init.lua` sets `linebreak`, so the wrapped line 3 breaks at its space and its first
+//!   row reads `alpha` (W1).
+//! - P2: `<C-e>` on a unit's second line scrolls the window and moves no cursor, and a flush
+//!   follows it (W3). `session_replica.rs` records that `<C-e>` scrolls a window whose text fits.
+//! - P3: with [`tall_doc`]'s cursor moved from line 1 to line 3, Neovim's own view keeps line 1
+//!   at the top, and moved on to line 30, it starts at line 7 (W4).
+//! - P4: at 40 columns, [`wide_doc`]'s third line wraps into more rows than at the default width
+//!   (W6).
+//! - P5: after `1GJ` on [`MARKS_DOC`], the marks of both of its first units cover line 1; after
+//!   `2GOx<Esc>` the first unit's mark covers line 2; after `ggOtop<Esc>` no mark covers line 1,
+//!   and the lookup answers the first unit, then on line 2 (W7, W8).
+//! - P6: an insertion above another window's cursor moves that window's cursor and its top line
+//!   down with its line and fires `WinScrolled` for it, and one below both moves neither and
+//!   fires none (W9). W9 asserts the cursor.
+//! - P7: `o<Esc>` on line 4 of [`FRAMES_DOC`] opens a blank line that ends the paragraph, so the
+//!   next body's unit holding line 5 is lines 3 to 5 (W10).
+//! - P8, with `tools/nvim-probe.sh`: `:set scrolloff=3` sets the global value and leaves the
+//!   current window none of its own, and a split copies the local value of the window it splits
+//!   into the new window (W5). W5 asserts the global value.
+//!
+//! | ID | Test |
+//! | --- | --- |
+//! | W1 | [`an_edit_publishes_its_frame_with_its_rows`] |
+//! | W2 | [`a_move_publishes_the_entered_units_frame_with_its_rows`] |
+//! | W3 | [`a_scroll_that_moves_no_cursor_is_pinned_back_in_its_flush`] |
+//! | W4 | [`a_range_taller_than_the_window_frames_its_anchor`] |
+//! | W5 | [`scrolloff_is_zero_while_listed_and_its_own_after`] |
+//! | W6 | [`a_grid_width_that_rewraps_the_range_changes_its_rows`] |
+//! | W7 | [`a_join_frames_both_units_by_their_table_lines`] |
+//! | W8 | [`a_line_opened_above_a_unit_joins_the_unit_above`] |
+//! | W9 | [`an_edit_refits_another_window_from_its_own_cursor`] |
+//! | W10 | [`a_frame_names_the_table_its_marks_came_from`] |
+//! | W11 | [`only_a_listed_markdown_window_has_a_frame`] |
+//! | W12 | [`a_session_clients_snapshot_holds_the_servers_frames`] |
+//! | W13 | [`a_frame_comes_back_after_a_restart_with_no_edit`] |
+//! | W14 | [`a_restored_view_ends_pinned_in_a_window_not_current`] |
+
+mod common;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::{
+    config_in, ctrl, edit_in, ex_command, feed, first_pane, flip, focus_pane_now, fresh_cwd,
+    grid_of_win, hold_setting, pane_window, poll_states_match, poll_synced, poll_until,
+    preview_in_another_pane, probe_values, self_sigkill, serve, set_setting, settle_for,
+    split_by_op, start_panes, start_served_panes, sync_settle, wait_edit_mode, wait_first_pane,
+    window_bufnr, window_file, FlushWaiter, RawConnection, RawReader, Served, DEFAULT_COLS,
+    DEFAULT_ROWS, HOLD,
+};
+use wolf_core::app_state::Cursor;
+use wolf_core::session::Replica;
+use wolf_core::{
+    CoreApi, EditMode, InPlaceFrame, Key, Liveness, PaneId, PaneLayout, ServerOptions,
+    SessionServer, Snapshot, SplitOrientation, WindowCursor,
+};
+
+/// How long a change that must not happen is given to happen anyway.
+const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
+
+/// The name every case's document is written under.
+const DOC: &str = "doc.md";
+
+/// A file that is not Markdown.
+const NOTES: &str = "notes.txt";
+
+/// Most cases' document: a heading, two paragraphs of three lines and a last line, every line's
+/// text its own, whose units are [`FRAMES_UNITS`]. All its lines fit the default window.
+const FRAMES_DOC: &str = "# Frames heading\n\nalpha one\nalpha two\nalpha three\n\nbravo one\n\
+                          bravo two\nbravo three\n\nlast line\n";
+
+/// The unit table of [`FRAMES_DOC`], each unit's `(first_line, last_line)`.
+const FRAMES_UNITS: [(u32, u32); 4] = [(1, 2), (3, 6), (7, 10), (11, 11)];
+
+/// `edit_in_place_marks.rs`'s document: a heading, a paragraph, a table and a last paragraph,
+/// whose units are [`MARKS_UNITS`].
+const MARKS_DOC: &str =
+    "# Heading\nalpha\nbravo\ncharlie\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nlast\n";
+
+/// The unit table of [`MARKS_DOC`].
+const MARKS_UNITS: [(u32, u32); 4] = [(1, 1), (2, 5), (6, 9), (10, 10)];
+
+/// The unit table of [`tall_doc`].
+const TALL_UNITS: [(u32, u32); 3] = [(1, 2), (3, 43), (44, 44)];
+
+/// The unit table of [`wide_doc`].
+const WIDE_UNITS: [(u32, u32); 3] = [(1, 2), (3, 4), (5, 5)];
+
+/// A heading, then a paragraph of forty lines, `tall 01` to `tall 40`, taller than the default
+/// window, then a last line.
+fn tall_doc() -> String {
+    let lines: String = (1..=40).map(|n| format!("tall {n:02}\n")).collect();
+    format!("# Tall heading\n\n{lines}\nend\n")
+}
+
+/// A heading, then a paragraph of one line of words, which wraps at the default width, then a
+/// last line.
+fn wide_doc() -> String {
+    format!("# Wide\n\n{}\n\nend\n", "words ".repeat(25))
+}
+
+/// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
+type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
+
+/// Window `win`'s frame in `core`'s snapshot.
+fn frame_in<C: CoreApi>(core: &C, win: i64) -> Option<InPlaceFrame> {
+    core.read_snapshot().in_place_frames.get(&win).copied()
+}
+
+/// A frame's `(table_first, table_last)` and `(first_line, last_line)`.
+fn spans(frame: &InPlaceFrame) -> ((u32, u32), (u32, u32)) {
+    (
+        (frame.table_first, frame.table_last),
+        (frame.first_line, frame.last_line),
+    )
+}
+
+/// Polls, with no key sent, until window `win` has a frame `done` accepts, and returns it.
+fn wait_frame<C: CoreApi>(
+    core: &C,
+    waiter: &FlushWaiter,
+    win: i64,
+    desc: &str,
+    done: impl Fn(&InPlaceFrame) -> bool,
+) -> InPlaceFrame {
+    poll_synced(
+        core,
+        waiter,
+        &format!("window {win}'s frame {desc}; the last observation is its frame"),
+        |c| frame_in(c, win),
+        |frame| frame.as_ref().is_some_and(&done),
+    )
+    .expect("the poll returned only once the window had a frame")
+}
+
+/// Window `win`'s `(grid, width, height)` in `core`'s snapshot. Panics when it has no grid.
+fn window_grid<C: CoreApi>(core: &C, win: i64) -> (u64, usize, usize) {
+    let snap = core.read_snapshot();
+    snap.windows
+        .values()
+        .find(|info| info.win == win)
+        .map(|info| (info.grid, info.width, info.height))
+        .unwrap_or_else(|| panic!("premise: window {win} has a grid in the snapshot"))
+}
+
+/// Window `win`'s viewport top line, 0-based, in `core`'s snapshot.
+fn viewport_top<C: CoreApi>(core: &C, win: i64) -> Option<u64> {
+    core.read_snapshot()
+        .windows
+        .values()
+        .find(|info| info.win == win)
+        .map(|info| info.viewport.topline)
+}
+
+/// Polls until buffer `buf`'s body carries `units`, as a premise.
+fn assert_units<C: CoreApi>(core: &C, waiter: &FlushWaiter, buf: i64, units: &[(u32, u32)]) {
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "premise: buffer {buf}'s body to carry the unit table {units:?}; the last \
+             observation is the body's"
+        ),
+        |c| {
+            c.preview_body(buf).map(|body| {
+                body.units
+                    .iter()
+                    .map(|unit| (unit.first_line, unit.last_line))
+                    .collect::<Vec<_>>()
+            })
+        },
+        |body| body.as_deref() == Some(units),
+    );
+}
+
+/// Sends `keys` as [`feed`] does, or `<C-e>` and `<C-o>` as Ctrl keys.
+fn send_keys<C: CoreApi>(core: &C, keys: &str) {
+    match keys {
+        "<C-e>" => core.send_input(ctrl(Key::Char('e'))),
+        "<C-o>" => core.send_input(ctrl(Key::Char('o'))),
+        _ => feed(core, keys),
+    }
+}
+
+/// Keys that append to the cursor's line 3 enough `x` to wrap it, `alpha one` being 9 columns, at
+/// `width`.
+fn wrap_line_3(width: usize) -> String {
+    format!("3GA{}<Esc>", "x".repeat(width.saturating_sub(8)))
+}
+
+/// What a grid row showing line 3's first row reads: the whole line, or once [`wrap_line_3`]
+/// wraps it, the word before the space `linebreak` breaks it at, by premise P1.
+const LINE_3_ROW_0: [&str; 2] = ["alpha one", "alpha"];
+
+// --- In process and through a server ---------------------------------------------------------
+
+/// A started case: its core, its waiter, the first pane and its window, which edits [`DOC`] in
+/// place, the document's buffer and a probe file.
+struct Case<C> {
+    core: C,
+    waiter: FlushWaiter,
+    pane: PaneId,
+    win: i64,
+    buf: i64,
+    _probe_dir: tempfile::TempDir,
+    probe: PathBuf,
+}
+
+/// Writes the setting on, starts a core from `start`, writes `text` as [`DOC`] into its cwd,
+/// edits it in the first pane's window, which must be in place, asserts as a premise that its
+/// body carries `units`, and waits for the window's first frame. The caller holds
+/// [`hold_setting`]'s lock.
+fn start_on<C: CoreApi>(start: fn() -> Panes<C>, text: &str, units: &[(u32, u32)]) -> Case<C> {
+    set_setting(true);
+    let (core, waiter, cwd, layout) = start();
+    std::fs::write(cwd.join(DOC), text).expect("failed to write the case's document");
+    let pane = first_pane(&layout);
+    let win = pane_window(&layout, pane);
+    let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
+    assert_eq!(
+        mode,
+        EditMode::InPlace,
+        "premise: the setting on gives the first pane InPlace"
+    );
+    edit_in(&core, &waiter, win, DOC);
+    let buf = window_bufnr(&core, win).expect("edit_in returned only once the window showed it");
+    assert_units(&core, &waiter, buf, units);
+    wait_frame(&core, &waiter, win, "to come", |_| true);
+    let probe_dir = tempfile::tempdir().expect("failed to create the probe dir");
+    let probe = probe_dir.path().join("probe.txt");
+    Case {
+        core,
+        waiter,
+        pane,
+        win,
+        buf,
+        _probe_dir: probe_dir,
+        probe,
+    }
+}
+
+/// Splits the case's pane, and waits for the new pane's window, in place on [`DOC`], to have a
+/// frame with no key sent after the split. Returns that window and its frame.
+fn split_in_place<C: CoreApi>(case: &Case<C>) -> (i64, InPlaceFrame) {
+    let (core, waiter) = (&case.core, &case.waiter);
+    let (pane, layout) = split_by_op(core, waiter, SplitOrientation::Vertical);
+    let win = pane_window(&layout, pane);
+    let frame = wait_frame(
+        core,
+        waiter,
+        win,
+        "of the split pane's window, in place on the case's buffer, with no key sent after the \
+         split",
+        |_| true,
+    );
+    (win, frame)
+}
+
+// --- The recorder ------------------------------------------------------------------------------
+
+/// What one published snapshot showed of a window's grid.
+#[derive(Debug, Clone)]
+struct View {
+    /// Each row's text, trimmed at the end.
+    rows: Vec<String>,
+    /// The viewport's first line, 0-based.
+    topline: u64,
+    /// The viewport's cursor line, 0-based.
+    curline: u64,
+}
+
+/// What one published snapshot held of the frames and of each window.
+#[derive(Debug, Clone)]
+struct Record {
+    /// The snapshot's `seq`.
+    seq: u64,
+    /// `in_place_frames`.
+    frames: HashMap<i64, InPlaceFrame>,
+    /// Each `in_place` entry's buffer, by window.
+    entries: HashMap<i64, i64>,
+    /// Each window's grid and viewport, by window.
+    views: HashMap<i64, View>,
+}
+
+impl Record {
+    /// What `snap` holds.
+    fn of(snap: &Snapshot) -> Self {
+        let views = snap
+            .windows
+            .values()
+            .map(|info| {
+                let rows = snap.grid(info.grid).map_or_else(Vec::new, |grid| {
+                    (0..grid.rows)
+                        .map(|row| grid.row_text(row).trim_end().to_owned())
+                        .collect()
+                });
+                let view = View {
+                    rows,
+                    topline: info.viewport.topline,
+                    curline: info.viewport.curline,
+                };
+                (info.win, view)
+            })
+            .collect();
+        Self {
+            seq: snap.seq,
+            frames: snap.in_place_frames.clone(),
+            entries: snap
+                .in_place
+                .iter()
+                .map(|(win, entry)| (*win, entry.source_bufnr))
+                .collect(),
+            views,
+        }
+    }
+
+    /// Window `win`'s frame.
+    fn frame(&self, win: i64) -> Option<&InPlaceFrame> {
+        self.frames.get(&win)
+    }
+
+    /// Window `win`'s grid and viewport.
+    fn view(&self, win: i64) -> Option<&View> {
+        self.views.get(&win)
+    }
+
+    /// Row `k` of window `win`'s grid.
+    fn row(&self, win: i64, k: usize) -> Option<&str> {
+        self.view(win)
+            .and_then(|view| view.rows.get(k))
+            .map(String::as_str)
+    }
+}
+
+/// A raw connection attached to a session server beside the case's client, whose records a
+/// [`Replica`] folds one message at a time, keeping a [`Record`] of each publish.
+struct Recorder {
+    /// The connection's messages.
+    reader: RawReader,
+    /// The replica the messages are applied to.
+    replica: Replica,
+    /// The published `generation` of the last record, which every publish advances.
+    generation: u64,
+    /// A record of the attach's snapshot, then one of each publish, in order.
+    records: Vec<Record>,
+}
+
+impl Recorder {
+    /// A recorder attached to `server`.
+    fn attach(server: &SessionServer) -> Self {
+        let (raw, _, attach) = RawConnection::attach(server, "recorder");
+        let replica = Replica::new(attach);
+        let (generation, first) = {
+            let published = replica.published();
+            (published.generation, Record::of(&published))
+        };
+        Self {
+            reader: raw.into_reader(),
+            replica,
+            generation,
+            records: vec![first],
+        }
+    }
+
+    /// Applies every message that has arrived, recording each publish.
+    fn pump(&mut self) {
+        for message in self.reader.drain() {
+            let _ = self.replica.apply(message);
+            let published = self.replica.published();
+            if published.generation != self.generation {
+                self.generation = published.generation;
+                self.records.push(Record::of(&published));
+            }
+        }
+    }
+
+    /// The index the next record will take, once every message that has arrived is applied.
+    fn mark(&mut self) -> usize {
+        self.pump();
+        self.records.len()
+    }
+
+    /// Polls until a record from index `from` on satisfies `done`, and returns the index of the
+    /// first that does. Panics as `poll_until` does, with the last record.
+    fn wait(
+        &mut self,
+        waiter: &FlushWaiter,
+        from: usize,
+        desc: &str,
+        done: impl Fn(&Record) -> bool,
+    ) -> usize {
+        let (found, _) = poll_until(
+            waiter,
+            &format!("{desc}; the last observation is the found index and the last record"),
+            || {
+                self.pump();
+                let found = self.records[from..]
+                    .iter()
+                    .position(&done)
+                    .map(|i| from + i);
+                (found, self.records.last().cloned())
+            },
+            |(found, _)| found.is_some(),
+        );
+        found.expect("the poll returned only once a record was found")
+    }
+
+    /// Asserts that no record holds a frame for a window whose `in_place` entry is gone or shows
+    /// another buffer.
+    fn assert_no_stale_frame(&mut self) {
+        self.pump();
+        let stale: Vec<String> = self
+            .records
+            .iter()
+            .flat_map(|record| {
+                record
+                    .frames
+                    .iter()
+                    .filter(|(win, frame)| record.entries.get(win) != Some(&frame.source_bufnr))
+                    .map(|(win, frame)| {
+                        format!(
+                            "seq {}: window {win}'s frame {frame:?} beside the entry of buffer \
+                             {:?}",
+                            record.seq,
+                            record.entries.get(win)
+                        )
+                    })
+            })
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "no published snapshot may hold a frame for a window whose in_place entry is gone or \
+             shows another buffer; the frames that are: {stale:?}"
+        );
+    }
+}
+
+/// Where `records` break the row check for window `win`'s frames of buffer `buf`, whose text is
+/// `text`: each a record's `seq`, the row, what it reads and what the frame says it holds.
+fn row_misses(records: &[Record], win: i64, buf: i64, text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut misses = Vec::new();
+    for record in records {
+        let (Some(frame), Some(view)) = (record.frame(win), record.view(win)) else {
+            continue;
+        };
+        if frame.source_bufnr != buf {
+            continue;
+        }
+        let shown = frame.rows.saturating_sub(frame.anchor) as usize;
+        for (k, row) in view.rows.iter().enumerate().take(shown) {
+            let line = frame.first_line as usize + frame.anchor as usize + k;
+            let expected = line.checked_sub(1).and_then(|i| lines.get(i)).copied();
+            if expected != Some(row.as_str()) {
+                misses.push(format!(
+                    "seq {}: row {k} reads {row:?} and line {line} is {expected:?}, by frame \
+                     {frame:?}",
+                    record.seq
+                ));
+            }
+        }
+    }
+    misses
+}
+
+/// A started recorder case: its server and client, its recorder, its cwd, the first pane and its
+/// window, which edits [`DOC`] in place, and the document's buffer.
+struct Recorded {
+    served: Served,
+    recorder: Recorder,
+    cwd: PathBuf,
+    pane: PaneId,
+    win: i64,
+    buf: i64,
+}
+
+/// Writes the setting on and `text` as [`DOC`] into a fresh cwd, serves a core there with a
+/// [`Recorder`] attached beside its client, edits the document in the first pane's window, which
+/// must be in place, asserts as a premise that its body carries `units`, and waits for the
+/// window's first recorded frame of the document's buffer. The caller holds [`hold_setting`]'s
+/// lock.
+fn start_recorded(text: &str, units: &[(u32, u32)]) -> Recorded {
+    set_setting(true);
+    let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
+    std::fs::write(cwd.join(DOC), text).expect("failed to write the case's document");
+    let served = serve(
+        config_in(cwd.clone(), DEFAULT_COLS, DEFAULT_ROWS),
+        ServerOptions::default(),
+    );
+    let mut recorder = Recorder::attach(&served.server);
+    let (client, waiter) = (&served.client, &served.waiter);
+    let layout = wait_first_pane(client, waiter);
+    let pane = first_pane(&layout);
+    let win = pane_window(&layout, pane);
+    let (mode, _) = wait_edit_mode(client, waiter, pane, "the first pane");
+    assert_eq!(
+        mode,
+        EditMode::InPlace,
+        "premise: the setting on gives the first pane InPlace"
+    );
+    edit_in(client, waiter, win, DOC);
+    let buf = window_bufnr(client, win).expect("edit_in returned only once the window showed it");
+    assert_units(client, waiter, buf, units);
+    recorder.wait(
+        waiter,
+        0,
+        &format!("window {win}'s first frame of buffer {buf}"),
+        |r| r.frame(win).is_some_and(|f| f.source_bufnr == buf),
+    );
+    Recorded {
+        served,
+        recorder,
+        cwd,
+        pane,
+        win,
+        buf,
+    }
+}
+
+// --- W1 ----------------------------------------------------------------------------------------
+
+/// An edit of W1: its keys, its frame's `(first_line, last_line, rows)` and each grid row it
+/// changes with the text the row then holds.
+struct Edit {
+    keys: String,
+    frame: (u32, u32, u32),
+    changed: &'static [(usize, &'static str)],
+}
+
+/// An [`Edit`].
+fn edit(keys: &str, frame: (u32, u32, u32), changed: &'static [(usize, &'static str)]) -> Edit {
+    Edit {
+        keys: keys.to_owned(),
+        frame,
+        changed,
+    }
+}
+
+/// W1: after each edit, one published snapshot holds the frame with the edit's rows and the grid
+/// rows the edit changed, with the view's top line on the range's first line.
+#[test]
+fn an_edit_publishes_its_frame_with_its_rows() {
+    let _lock = hold_setting();
+    let Recorded {
+        served,
+        mut recorder,
+        win,
+        ..
+    } = start_recorded(FRAMES_DOC, &FRAMES_UNITS);
+    let (client, waiter) = (&served.client, &served.waiter);
+    ex_command(client, HOLD);
+    let (_, width, _) = window_grid(client, win);
+    assert!(
+        width > 9,
+        "premise: window {win} is wider than line 3's `alpha one`; it is {width} columns"
+    );
+
+    let edits = [
+        edit("6Go", (3, 7, 5), &[(5, "bravo one")]),
+        edit("<Esc>u", (3, 6, 4), &[(4, "bravo one")]),
+        edit(
+            &wrap_line_3(width),
+            (3, 6, 5),
+            &[(0, "alpha"), (2, "alpha two")],
+        ),
+        edit("u", (3, 6, 4), &[(4, "bravo one")]),
+        edit("4G2|i<CR><Esc>", (3, 7, 5), &[(1, "a"), (2, "lpha two")]),
+        edit("u", (3, 6, 4), &[(4, "bravo one")]),
+        edit("4Gdd", (3, 5, 3), &[(1, "alpha three")]),
+        edit("u", (3, 6, 4), &[(4, "bravo one")]),
+    ];
+    for Edit {
+        keys,
+        frame: expected,
+        changed,
+    } in &edits
+    {
+        let from = recorder.mark();
+        feed(client, keys);
+        let at_rows = recorder.wait(
+            waiter,
+            from,
+            &format!("a published snapshot after {keys} whose grid shows the rows {changed:?}"),
+            |r| {
+                changed
+                    .iter()
+                    .all(|(k, text)| r.row(win, *k) == Some(*text))
+            },
+        );
+        let at_frame = recorder.wait(
+            waiter,
+            from,
+            &format!(
+                "a published snapshot after {keys} whose frame has (first_line, last_line, \
+                 rows) {expected:?}"
+            ),
+            |r| {
+                r.frame(win)
+                    .is_some_and(|f| (f.first_line, f.last_line, f.rows) == *expected)
+            },
+        );
+        assert_eq!(
+            at_frame,
+            at_rows,
+            "after {keys}, the first published snapshot holding the frame {expected:?} must be \
+             the first showing the rows {changed:?}; left is the index of the first with the \
+             frame, right of the first with the rows, of the {} records since the edit's {from}",
+            recorder.records.len()
+        );
+        let record = &recorder.records[at_frame];
+        let frame = record.frame(win).copied();
+        let seen = (
+            frame.map(|f| (f.table_first, f.table_last, f.first_line, f.top_line)),
+            record
+                .row(win, 0)
+                .is_some_and(|r| LINE_3_ROW_0.contains(&r)),
+        );
+        assert_eq!(
+            seen,
+            (Some((3, 6, 3, 3)), true),
+            "the snapshot after {keys} holding its frame must name the held table's lines 3-6, \
+             with the view's top line on the range's first line, 3, and grid row 0 must show line \
+             3's first row, one of {LINE_3_ROW_0:?}; left is the frame's (table_first, \
+             table_last, first_line, top_line) and whether row 0 does. The frame is {frame:?}, \
+             row 0 {:?}",
+            record.row(win, 0)
+        );
+    }
+
+    recorder.pump();
+    let unpinned: Vec<(u64, Option<&str>)> = recorder
+        .records
+        .iter()
+        .filter(|r| {
+            r.frame(win)
+                .is_some_and(|f| (f.table_first, f.table_last) == (3, 6))
+        })
+        .filter(|r| !r.row(win, 0).is_some_and(|row| LINE_3_ROW_0.contains(&row)))
+        .map(|r| (r.seq, r.row(win, 0)))
+        .collect();
+    assert!(
+        unpinned.is_empty(),
+        "every published snapshot whose frame names table lines 3-6 must show line 3's first \
+         row, one of {LINE_3_ROW_0:?}, in grid row 0; the seq and row 0 of those that do not: \
+         {unpinned:?}"
+    );
+    recorder.assert_no_stale_frame();
+    served.end();
+}
+
+// --- W2 ----------------------------------------------------------------------------------------
+
+/// W2: after each move into another unit, one published snapshot holds the frame naming the
+/// entered unit and the grid starting at its first line.
+#[test]
+fn a_move_publishes_the_entered_units_frame_with_its_rows() {
+    let _lock = hold_setting();
+    let Recorded {
+        served,
+        mut recorder,
+        win,
+        buf,
+        ..
+    } = start_recorded(FRAMES_DOC, &FRAMES_UNITS);
+    let (client, waiter) = (&served.client, &served.waiter);
+    let lines: Vec<&str> = FRAMES_DOC.lines().collect();
+
+    // Each move's keys and the unit it enters, the search landing on the unit's third line.
+    let moves: [(&str, (u32, u32)); 7] = [
+        ("6G", (3, 6)),
+        ("j", (7, 10)),
+        ("k", (3, 6)),
+        ("G", (11, 11)),
+        ("gg", (1, 2)),
+        ("/bravo three<CR>", (7, 10)),
+        ("<C-o>", (1, 2)),
+    ];
+    for (keys, unit) in moves {
+        let from = recorder.mark();
+        send_keys(client, keys);
+        let at = recorder.wait(
+            waiter,
+            from,
+            &format!("a published snapshot after {keys} whose frame names the unit {unit:?}"),
+            |r| {
+                r.frame(win)
+                    .is_some_and(|f| (f.table_first, f.table_last) == unit)
+            },
+        );
+        let record = &recorder.records[at];
+        let frame = record.frame(win).copied();
+        let first = lines.get(unit.0 as usize - 1).copied();
+        let seen = (
+            frame.map(|f| (f.first_line, f.top_line)),
+            record.view(win).map(|v| v.topline),
+            record.row(win, 0),
+        );
+        assert_eq!(
+            seen,
+            (Some((unit.0, unit.0)), Some(u64::from(unit.0) - 1), first),
+            "the first published snapshot after {keys} whose frame names the unit {unit:?} must \
+             start the window's view and grid at the unit's first line; left is the frame's \
+             (first_line, top_line), the viewport's 0-based top line and grid row 0. The frame \
+             is {frame:?}"
+        );
+    }
+
+    recorder.pump();
+    let misses = row_misses(&recorder.records, win, buf, FRAMES_DOC);
+    assert!(
+        misses.is_empty(),
+        "in every published snapshot, row k of window {win}'s grid must hold line first_line + \
+         anchor + k of its frame's range; the rows that do not: {misses:?}"
+    );
+    recorder.assert_no_stale_frame();
+    served.end();
+}
+
+// --- W3 ----------------------------------------------------------------------------------------
+
+/// W3: `<C-e>` on a unit's second line, which scrolls the view and moves no cursor, publishes no
+/// snapshot whose grid starts anywhere but the range's first line.
+#[test]
+fn a_scroll_that_moves_no_cursor_is_pinned_back_in_its_flush() {
+    let _lock = hold_setting();
+    let Recorded {
+        served,
+        mut recorder,
+        win,
+        ..
+    } = start_recorded(FRAMES_DOC, &FRAMES_UNITS);
+    let (client, waiter) = (&served.client, &served.waiter);
+    let from = recorder.mark();
+    feed(client, "4G");
+    recorder.wait(
+        waiter,
+        from,
+        "premise: after 4G, a frame naming the unit of lines 3-6 and the view on line 3",
+        |r| {
+            r.frame(win)
+                .is_some_and(|f| (f.table_first, f.table_last) == (3, 6))
+                && r.view(win)
+                    .is_some_and(|v| v.topline == 2 && v.curline == 3)
+        },
+    );
+
+    let from = recorder.mark();
+    let seq = recorder.records[from - 1].seq;
+    send_keys(client, "<C-e>");
+    recorder.wait(
+        waiter,
+        from,
+        &format!("premise P2: a flush after <C-e>, past seq {seq}"),
+        |r| r.seq > seq,
+    );
+    settle_for(waiter, NEGATIVE_SETTLE);
+    recorder.pump();
+    let scrolled: Vec<(u64, Option<u64>, Option<&str>)> = recorder.records[from..]
+        .iter()
+        .filter(|r| {
+            !r.view(win).is_some_and(|v| {
+                v.topline == 2 && v.rows.first().is_some_and(|row| row == "alpha one")
+            })
+        })
+        .map(|r| (r.seq, r.view(win).map(|v| v.topline), r.row(win, 0)))
+        .collect();
+    assert!(
+        scrolled.is_empty(),
+        "after <C-e> on line 4, no published snapshot may show window {win}'s view anywhere but \
+         on line 3, `alpha one`; the seq, 0-based top line and row 0 of those that do: \
+         {scrolled:?}"
+    );
+
+    let probe_dir = tempfile::tempdir().expect("failed to create the probe dir");
+    let top = probe_values(client, &["line('w0')"], &probe_dir.path().join("probe.txt"));
+    assert_eq!(
+        top,
+        ["3"],
+        "after <C-e>, Neovim's own view of window {win} must start on line 3 again; left is \
+         line('w0')"
+    );
+    recorder.assert_no_stale_frame();
+    served.end();
+}
+
+// --- W4 ----------------------------------------------------------------------------------------
+
+/// W4: a range taller than the window is pinned when entered from above, and with the cursor past
+/// the window's last row its frame's anchor counts the range's rows above the view.
+#[test]
+fn a_range_taller_than_the_window_frames_its_anchor() {
+    let _lock = hold_setting();
+    let text = tall_doc();
+    let Recorded {
+        served,
+        mut recorder,
+        win,
+        buf,
+        ..
+    } = start_recorded(&text, &TALL_UNITS);
+    let (client, waiter) = (&served.client, &served.waiter);
+    let lines: Vec<&str> = text.lines().collect();
+    let (_, _, height) = window_grid(client, win);
+    assert!(
+        height < 41,
+        "premise: the unit of lines 3-43 is taller than window {win}, of {height} rows"
+    );
+
+    let from = recorder.mark();
+    feed(client, "ggjj");
+    let at = recorder.wait(
+        waiter,
+        from,
+        "a published snapshot after ggjj whose frame names the unit of lines 3-43",
+        |r| {
+            r.frame(win)
+                .is_some_and(|f| (f.table_first, f.table_last) == (3, 43))
+        },
+    );
+    let frame = recorder.records[at].frame(win).copied();
+    assert_eq!(
+        frame.map(|f| (f.top_line, f.anchor)),
+        Some((3, 0)),
+        "a range taller than the window, entered from above, must pin the view's top line to \
+         its first line, 3, with no row above the view; left is the frame's (top_line, anchor), \
+         and (1, 0) means Neovim's own view stood. The frame is {frame:?}"
+    );
+
+    let from = recorder.mark();
+    feed(client, "30G");
+    let at = recorder.wait(
+        waiter,
+        from,
+        "a published snapshot after 30G whose viewport has the cursor on line 30",
+        |r| r.view(win).is_some_and(|v| v.curline == 29),
+    );
+    let record = &recorder.records[at];
+    let frame = record
+        .frame(win)
+        .copied()
+        .unwrap_or_else(|| panic!("the snapshot after 30G must hold window {win}'s frame"));
+    let top_text = (frame.top_line as usize)
+        .checked_sub(1)
+        .and_then(|i| lines.get(i))
+        .copied();
+    assert_eq!(
+        (
+            frame.anchor > 0,
+            i64::from(frame.anchor),
+            record.row(win, 0)
+        ),
+        (
+            true,
+            i64::from(frame.top_line) - i64::from(frame.first_line),
+            top_text
+        ),
+        "with the cursor on line 30, past the window's last row, the frame's anchor must count \
+         the range's rows above the view, top_line - first_line, and grid row 0 must hold line \
+         top_line; left is whether the anchor is above 0, the anchor and row 0. The frame is \
+         {frame:?}"
+    );
+
+    recorder.pump();
+    let above: Vec<(u64, InPlaceFrame)> = recorder
+        .records
+        .iter()
+        .filter_map(|r| r.frame(win).map(|f| (r.seq, *f)))
+        .filter(|(_, f)| f.top_line < f.first_line)
+        .collect();
+    assert!(
+        above.is_empty(),
+        "no published frame may start the view above its range's first line; the seq and frame \
+         of those that do: {above:?}"
+    );
+    let misses = row_misses(&recorder.records, win, buf, &text);
+    assert!(
+        misses.is_empty(),
+        "in every published snapshot, row k of window {win}'s grid must hold line first_line + \
+         anchor + k of its frame's range; the rows that do not: {misses:?}"
+    );
+    recorder.assert_no_stale_frame();
+    served.end();
+}
+
+// --- W5 ----------------------------------------------------------------------------------------
+
+/// W5.
+#[test]
+fn scrolloff_is_zero_while_listed_and_its_own_after() {
+    scrolloff_case(start_panes);
+}
+
+/// W5 through a session server.
+#[test]
+fn scrolloff_is_zero_while_listed_and_its_own_after_through_server() {
+    scrolloff_case(start_served_panes);
+}
+
+/// Polls until window `win`'s `in_place` entry stands, when `listed`, or is gone.
+fn wait_entry<C: CoreApi>(core: &C, waiter: &FlushWaiter, win: i64, listed: bool) {
+    poll_synced(
+        core,
+        waiter,
+        &format!("premise: window {win}'s in_place entry to stand: {listed}"),
+        |c| c.read_snapshot().in_place.contains_key(&win),
+        |stands| *stands == listed,
+    );
+}
+
+/// The effective `scrolloff` of each of `wins`, read through [`probe_values`].
+fn scrolloffs<C: CoreApi>(core: &C, wins: &[i64], probe: &Path) -> Vec<String> {
+    let exprs: Vec<String> = wins
+        .iter()
+        .map(|w| format!("getwinvar({w}, '&scrolloff')"))
+        .collect();
+    let exprs: Vec<&str> = exprs.iter().map(String::as_str).collect();
+    probe_values(core, &exprs, probe)
+}
+
+/// W5's body: with a global `scrolloff` of 3 typed in the listed window, the window's is 0 while
+/// listed and 3 once its pane is plain, and a window split from it takes 3 once plain.
+fn scrolloff_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let _lock = hold_setting();
+    let case = start_on(start, FRAMES_DOC, &FRAMES_UNITS);
+    let (core, waiter, win, probe) = (&case.core, &case.waiter, case.win, case.probe.as_path());
+
+    ex_command(core, "set scrolloff=3");
+    let read = probe_values(
+        core,
+        &[&format!("getwinvar({win}, '&scrolloff')"), "&g:scrolloff"],
+        probe,
+    );
+    assert_eq!(
+        read,
+        ["0", "3"],
+        "with :set scrolloff=3 typed in window {win}, which edits in place, its scrolloff must \
+         stay 0; left is its effective value and the global value, which premise P8 says the \
+         :set gives 3"
+    );
+
+    flip(core, "from in place to plain");
+    wait_entry(core, waiter, win, false);
+    let read = scrolloffs(core, &[win], probe);
+    assert_eq!(
+        read,
+        ["3"],
+        "once its pane is plain, window {win} must take back the scrolloff it was given while \
+         listed, so read the global 3; left is its effective value"
+    );
+
+    flip(core, "from plain back in place");
+    wait_entry(core, waiter, win, true);
+    let read = scrolloffs(core, &[win], probe);
+    assert_eq!(
+        read,
+        ["0"],
+        "once its pane edits in place again, window {win}'s scrolloff must be 0; left is its \
+         effective value"
+    );
+
+    let (pane, layout) = split_by_op(core, waiter, SplitOrientation::Vertical);
+    let split = pane_window(&layout, pane);
+    wait_entry(core, waiter, split, true);
+    flip(core, "the split pane from in place to plain");
+    wait_entry(core, waiter, split, false);
+    let read = scrolloffs(core, &[split, win], probe);
+    assert_eq!(
+        read,
+        ["3", "0"],
+        "a window split from window {win}, which held scrolloff 0 while listed, must read the \
+         global 3 once its own pane is plain, while {win} stays listed at 0; left is the split \
+         window's {split} and {win}'s effective values"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W6 ----------------------------------------------------------------------------------------
+
+/// W6.
+#[test]
+fn a_grid_width_that_rewraps_the_range_changes_its_rows() {
+    rewrap_case(start_panes);
+}
+
+/// W6 through a session server.
+#[test]
+fn a_grid_width_that_rewraps_the_range_changes_its_rows_through_server() {
+    rewrap_case(start_served_panes);
+}
+
+/// W6's body: a resize of the window's grid to a width that rewraps the range changes the
+/// frame's rows, and a resize back restores them, with no key sent.
+fn rewrap_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let _lock = hold_setting();
+    let case = start_on(start, &wide_doc(), &WIDE_UNITS);
+    let (core, waiter, win) = (&case.core, &case.waiter, case.win);
+    feed(core, "3G");
+    let before = wait_frame(core, waiter, win, "to name the unit of lines 3-4", |f| {
+        spans(f).0 == (3, 4)
+    });
+    let (grid, width, height) = window_grid(core, win);
+    assert!(
+        width > 40,
+        "premise: window {win} is wider than the 40 columns the case narrows it to; it is \
+         {width}"
+    );
+    let height = u16::try_from(height).expect("a window's height fits u16");
+    let width = u16::try_from(width).expect("a window's width fits u16");
+
+    core.resize_grid(grid, 40, height);
+    wait_frame(
+        core,
+        waiter,
+        win,
+        &format!(
+            "to take more rows than {} once its grid is 40 columns wide, by premise P4",
+            before.rows
+        ),
+        |f| f.rows > before.rows,
+    );
+    core.resize_grid(grid, width, height);
+    wait_frame(
+        core,
+        waiter,
+        win,
+        &format!(
+            "to take {} rows again once its grid is {width} columns wide again",
+            before.rows
+        ),
+        |f| f.rows == before.rows,
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W7 ----------------------------------------------------------------------------------------
+
+/// W7.
+#[test]
+fn a_join_frames_both_units_by_their_table_lines() {
+    join_case(start_panes);
+}
+
+/// W7 through a session server.
+#[test]
+fn a_join_frames_both_units_by_their_table_lines_through_server() {
+    join_case(start_served_panes);
+}
+
+/// W7's body: with the table held, `1GJ` joins the heading and the paragraph, and the frame's
+/// range covers both units, by their lines in the table and as the buffer stands.
+fn join_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let _lock = hold_setting();
+    let case = start_on(start, MARKS_DOC, &MARKS_UNITS);
+    let (core, waiter, win) = (&case.core, &case.waiter, case.win);
+    ex_command(core, HOLD);
+    feed(core, "1GJ");
+    wait_frame(
+        core,
+        waiter,
+        win,
+        "after 1GJ to name table lines 1-5, both units, and buffer lines 1-4",
+        |f| spans(f) == ((1, 5), (1, 4)),
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W8 ----------------------------------------------------------------------------------------
+
+/// W8.
+#[test]
+fn a_line_opened_above_a_unit_joins_the_unit_above() {
+    opened_above_case(start_panes);
+}
+
+/// W8 through a session server.
+#[test]
+fn a_line_opened_above_a_unit_joins_the_unit_above_through_server() {
+    opened_above_case(start_served_panes);
+}
+
+/// W8's body: with the table held, a line opened above the paragraph's first line is framed with
+/// the unit above it, and one opened above the first line with the first unit, the view's top
+/// line on the opened line.
+fn opened_above_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let _lock = hold_setting();
+    let case = start_on(start, MARKS_DOC, &MARKS_UNITS);
+    let (core, waiter, win) = (&case.core, &case.waiter, case.win);
+    ex_command(core, HOLD);
+
+    feed(core, "2GOx<Esc>");
+    wait_frame(
+        core,
+        waiter,
+        win,
+        "after 2GOx<Esc> to name table lines 1-1 and buffer lines 1-2",
+        |f| spans(f) == ((1, 1), (1, 2)),
+    );
+    feed(core, "u");
+    wait_frame(
+        core,
+        waiter,
+        win,
+        "after the u to name buffer lines other than 1-2",
+        |f| spans(f).1 != (1, 2),
+    );
+
+    feed(core, "ggOtop<Esc>");
+    wait_frame(
+        core,
+        waiter,
+        win,
+        "after ggOtop<Esc> to name table lines 1-1 and buffer lines 1-2, with the view's top \
+         line on line 1",
+        |f| spans(f) == ((1, 1), (1, 2)) && f.top_line == 1,
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W9 ----------------------------------------------------------------------------------------
+
+/// W9.
+#[test]
+fn an_edit_refits_another_window_from_its_own_cursor() {
+    other_window_case(start_panes);
+}
+
+/// W9 through a session server.
+#[test]
+fn an_edit_refits_another_window_from_its_own_cursor_through_server() {
+    other_window_case(start_served_panes);
+}
+
+/// W9's body: with the table held, a line opened in one window above the cursor of another on
+/// the same buffer refits the other from its own cursor, its range and view moved down a line,
+/// and a line opened inside the other's range below its cursor, which moves neither its cursor
+/// nor its view, grows its range by a row.
+fn other_window_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let _lock = hold_setting();
+    let case = start_on(start, FRAMES_DOC, &FRAMES_UNITS);
+    let (core, waiter, probe) = (&case.core, &case.waiter, case.probe.as_path());
+    let (other, _) = split_in_place(&case);
+    feed(core, "7G");
+    wait_frame(
+        core,
+        waiter,
+        other,
+        "after 7G in it to name the unit of lines 7-10",
+        |f| spans(f) == ((7, 10), (7, 10)),
+    );
+
+    focus_pane_now(core, waiter, case.pane);
+    ex_command(core, HOLD);
+    feed(core, "1Gonew<Esc>");
+    let frame = wait_frame(
+        core,
+        waiter,
+        other,
+        &format!(
+            "after a line opened below line 1 in window {}, to name buffer lines 8-11",
+            case.win
+        ),
+        |f| spans(f).1 == (8, 11),
+    );
+    assert_eq!(
+        (spans(&frame).0, frame.top_line),
+        ((7, 10), 8),
+        "window {other}'s frame after the edit in window {} must keep the held table's lines \
+         7-10 and pin its view to the range's first line, 8; left is its table lines and \
+         top_line. The frame is {frame:?}",
+        case.win
+    );
+    let cursor = probe_values(
+        core,
+        &[&format!(
+            "luaeval(\"vim.api.nvim_win_get_cursor({other})[1]\")"
+        )],
+        probe,
+    );
+    assert_eq!(
+        cursor,
+        ["8"],
+        "premise P6: the line opened above window {other}'s cursor moves it from line 7 to 8; \
+         left is its cursor line"
+    );
+
+    feed(core, "9Goinserted<Esc>");
+    let frame = wait_frame(
+        core,
+        waiter,
+        other,
+        &format!(
+            "after a line opened below line 9 in window {}, inside its range and below its \
+             cursor, to name buffer lines 8-12",
+            case.win
+        ),
+        |f| spans(f).1 == (8, 12),
+    );
+    assert_eq!(
+        (spans(&frame).0, frame.rows, frame.top_line),
+        ((7, 10), 5, 8),
+        "window {other}'s frame after a line opened inside its range in window {} must keep the \
+         held table's lines 7-10, take one row more than its 4 and keep its view on line 8; left \
+         is its table lines, rows and top_line. The frame is {frame:?}",
+        case.win
+    );
+    let cursor = probe_values(
+        core,
+        &[&format!(
+            "luaeval(\"vim.api.nvim_win_get_cursor({other})[1]\")"
+        )],
+        probe,
+    );
+    assert_eq!(
+        cursor,
+        ["8"],
+        "premise P6: the line opened below window {other}'s cursor leaves it on line 8; left is \
+         its cursor line"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W10 ---------------------------------------------------------------------------------------
+
+/// W10.
+#[test]
+fn a_frame_names_the_table_its_marks_came_from() {
+    table_case(start_panes);
+}
+
+/// W10 through a session server.
+#[test]
+fn a_frame_names_the_table_its_marks_came_from_through_server() {
+    table_case(start_served_panes);
+}
+
+/// W10's body: a table taken after an edit gives the frame its tick and the range's lines in it;
+/// a held table and a dropped one leave the frame's tick and table lines, while its rows follow
+/// the edit.
+fn table_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let _lock = hold_setting();
+    let case = start_on(start, FRAMES_DOC, &FRAMES_UNITS);
+    let (core, waiter, win, b, probe) = (
+        &case.core,
+        &case.waiter,
+        case.win,
+        case.buf,
+        case.probe.as_path(),
+    );
+    feed(core, "4G");
+    let t0 = wait_frame(core, waiter, win, "after 4G to name lines 3-6", |f| {
+        spans(f).0 == (3, 6)
+    })
+    .tick;
+
+    feed(core, "o<Esc>");
+    let (frame, body, cursor) = poll_synced(
+        core,
+        waiter,
+        &format!(
+            "after o<Esc>, window {win}'s frame to name the tick of buffer {b}'s body, past {t0}; \
+             the last observation is the frame, the body's tick and units, and the entry's \
+             cursor line"
+        ),
+        |c| {
+            let body = c.preview_body(b).map(|body| {
+                let units: Vec<(u32, u32)> = body
+                    .units
+                    .iter()
+                    .map(|unit| (unit.first_line, unit.last_line))
+                    .collect();
+                (body.tick, units)
+            });
+            let cursor = c
+                .read_snapshot()
+                .in_place
+                .get(&win)
+                .map(|entry| entry.cursor.line);
+            (frame_in(c, win), body, cursor)
+        },
+        |(frame, body, _)| {
+            frame
+                .as_ref()
+                .zip(body.as_ref())
+                .is_some_and(|(f, (tick, _))| f.tick == *tick && *tick > t0)
+        },
+    );
+    let frame = frame.expect("the poll returned only once the frame was there");
+    let (t1, units) = body.expect("the poll returned only once the body was there");
+    let holding = cursor.and_then(|line| {
+        units
+            .iter()
+            .find(|(first, last)| *first <= line && line <= *last)
+            .copied()
+    });
+    assert_eq!(
+        (spans(&frame).0, holding),
+        ((3, 5), Some((3, 5))),
+        "the frame naming the new table at tick {t1} must name the unit of that table holding \
+         the cursor's line {cursor:?}, which premise P7 says is lines 3-5; left is the frame's \
+         table lines and that unit. The table is {units:?}"
+    );
+
+    ex_command(core, HOLD);
+    let (_, width, _) = window_grid(core, win);
+    feed(core, &wrap_line_3(width));
+    let grown = wait_frame(
+        core,
+        waiter,
+        win,
+        &format!(
+            "once line 3 wraps, with the table held, to take one row more than {}",
+            frame.rows
+        ),
+        |f| f.rows == frame.rows + 1,
+    );
+    assert_eq!(
+        (grown.tick, spans(&grown).0),
+        (t1, (3, 5)),
+        "with the table held, the frame must keep the tick {t1} and table lines 3-5 of the last \
+         table taken while its rows follow the edit; left is its tick and table lines. The frame \
+         is {grown:?}"
+    );
+
+    let taken = probe_values(
+        core,
+        &[&format!(
+            "luaeval(\"tostring(_G.wolf_test_take({b}, \
+             vim.api.nvim_buf_get_changedtick({b}) - 1, {{{{1, 20}}}}))\")"
+        )],
+        probe,
+    );
+    assert_eq!(
+        taken,
+        ["false"],
+        "premise: init.lua's helper drops a table at a tick other than buffer {b}'s; left is its \
+         answer"
+    );
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let after = frame_in(core, win);
+    assert_eq!(
+        after.map(|f| (f.tick, spans(&f).0)),
+        Some((t1, (3, 5))),
+        "a dropped table must leave the frame's tick {t1} and table lines 3-5; left is the \
+         frame's tick and table lines. The frame is {after:?}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W11 ---------------------------------------------------------------------------------------
+
+/// W11: a pane flipped plain, a preview and a window showing a buffer that is not Markdown have
+/// no frame, a window has one again when it shows its document again, and a frame goes in the
+/// snapshot its window's entry goes in.
+#[test]
+fn only_a_listed_markdown_window_has_a_frame() {
+    let _lock = hold_setting();
+    let Recorded {
+        served,
+        mut recorder,
+        cwd,
+        pane,
+        win,
+        buf,
+    } = start_recorded(FRAMES_DOC, &FRAMES_UNITS);
+    let (client, waiter) = (&served.client, &served.waiter);
+    std::fs::write(cwd.join(NOTES), "plain notes\n").expect("failed to write notes.txt");
+
+    // (a) A split pane flipped plain.
+    let from = recorder.mark();
+    let (other_pane, layout) = split_by_op(client, waiter, SplitOrientation::Vertical);
+    let other = pane_window(&layout, other_pane);
+    recorder.wait(
+        waiter,
+        from,
+        &format!("premise: the split pane's window {other}, listed, to have a frame"),
+        |r| r.frame(other).is_some(),
+    );
+    flip(client, "the split pane from in place to plain");
+    let from = recorder.mark();
+    recorder.wait(
+        waiter,
+        from,
+        &format!("window {other}'s frame to go once its pane is plain"),
+        |r| r.frame(other).is_none() && !r.entries.contains_key(&other),
+    );
+    let from = recorder.mark();
+    feed(client, "7G");
+    recorder.wait(
+        waiter,
+        from,
+        &format!("premise: window {other}'s cursor on line 7 after 7G"),
+        |r| r.view(other).is_some_and(|v| v.curline == 6),
+    );
+    settle_for(waiter, NEGATIVE_SETTLE);
+    recorder.pump();
+    let pinned: Vec<(u64, Option<InPlaceFrame>, Option<u64>)> = recorder.records[from..]
+        .iter()
+        .filter(|r| r.frame(other).is_some() || r.view(other).is_some_and(|v| v.topline != 0))
+        .map(|r| {
+            (
+                r.seq,
+                r.frame(other).copied(),
+                r.view(other).map(|v| v.topline),
+            )
+        })
+        .collect();
+    assert!(
+        pinned.is_empty(),
+        "after 7G in window {other}, whose pane is plain, no published snapshot may hold a frame \
+         for it or move its view off line 1; the seq, frame and 0-based top line of those that \
+         do: {pinned:?}"
+    );
+
+    // (b) A preview.
+    focus_pane_now(client, waiter, pane);
+    let preview = preview_in_another_pane(client, waiter, win, buf);
+    settle_for(waiter, NEGATIVE_SETTLE);
+
+    // (c) A buffer that is not Markdown, then the document again.
+    let from = recorder.mark();
+    edit_in(client, waiter, win, NOTES);
+    recorder.wait(
+        waiter,
+        from,
+        &format!("window {win}'s frame to go once it shows {NOTES}"),
+        |r| r.frame(win).is_none(),
+    );
+    let from = recorder.mark();
+    edit_in(client, waiter, win, DOC);
+    recorder.wait(
+        waiter,
+        from,
+        &format!("window {win} to have a frame once it shows {DOC} again"),
+        |r| r.frame(win).is_some_and(|f| f.source_bufnr == buf),
+    );
+
+    // (d) The pane flipped plain.
+    flip(client, "the first pane from in place to plain");
+    let from = recorder.mark();
+    let at = recorder.wait(
+        waiter,
+        from,
+        &format!("window {win}'s in_place entry to go once its pane is plain"),
+        |r| !r.entries.contains_key(&win),
+    );
+    let gone_with = recorder.records[at].frame(win).copied();
+    assert_eq!(
+        gone_with, None,
+        "window {win}'s frame must go in the published snapshot its in_place entry goes in; \
+         left is its frame there"
+    );
+
+    recorder.pump();
+    let previewed: Vec<(u64, InPlaceFrame)> = recorder
+        .records
+        .iter()
+        .filter_map(|r| r.frame(preview).map(|f| (r.seq, *f)))
+        .collect();
+    assert!(
+        previewed.is_empty(),
+        "the preview window {preview} must never have a frame; the seq and frame of the \
+         snapshots that hold one: {previewed:?}"
+    );
+    recorder.assert_no_stale_frame();
+    served.end();
+}
+
+// --- W12 ---------------------------------------------------------------------------------------
+
+/// W12: a session client's fold state and published snapshot hold the server's frame, beside the
+/// same grid rows, folded from the records the client is sent rather than healed by a resync.
+#[test]
+fn a_session_clients_snapshot_holds_the_servers_frames() {
+    let _lock = hold_setting();
+    set_setting(true);
+    let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
+    std::fs::write(cwd.join(DOC), FRAMES_DOC).expect("failed to write the case's document");
+    let served = serve(
+        config_in(cwd, DEFAULT_COLS, DEFAULT_ROWS),
+        ServerOptions::default(),
+    );
+    let (client, waiter) = (&served.client, &served.waiter);
+    let layout = wait_first_pane(client, waiter);
+    let win = pane_window(&layout, first_pane(&layout));
+    edit_in(client, waiter, win, DOC);
+    feed(client, "5G");
+    poll_states_match(
+        waiter,
+        &served.server,
+        &format!(
+            "the client's states to equal the server's with window {win}'s frame naming the unit \
+             of lines 3-6"
+        ),
+        || client.replica_states(),
+        |s| {
+            s.in_place_frames
+                .get(&win)
+                .is_some_and(|f| spans(f).0 == (3, 6))
+        },
+    );
+    assert_eq!(
+        client.divergences(),
+        0,
+        "the client must fold window {win}'s frame from the records it is sent, so no digest may \
+         disagree with its replica and resync it; left is its count of divergences"
+    );
+    served.end();
+}
+
+// --- W13 ---------------------------------------------------------------------------------------
+
+/// W13: after a Neovim restart, the window the restarted Neovim shows the document in has a
+/// frame again with no edit, naming its new body's tick. In process alone, for I11's reason in
+/// `edit_in_place_page.rs`.
+#[test]
+fn a_frame_comes_back_after_a_restart_with_no_edit() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, FRAMES_DOC, &FRAMES_UNITS);
+    let (core, waiter) = (&case.core, &case.waiter);
+
+    self_sigkill(core);
+    poll_until(
+        waiter,
+        "liveness() to become Dead after the SIGKILL",
+        || core.liveness(),
+        |l| *l == Liveness::Dead,
+    );
+    assert!(
+        matches!(core.restart_nvim(), Ok(true)),
+        "premise: restart_nvim from Dead must respawn Neovim"
+    );
+    let w = poll_until(
+        waiter,
+        &format!("premise: the restarted Neovim's active window to have a grid and show {DOC}"),
+        || {
+            let active = core.read_snapshot().active_win;
+            active.filter(|w| window_file(core, *w).as_deref() == Some(DOC))
+        },
+        |w| w.is_some_and(|w| grid_of_win(core, w).is_some()),
+    )
+    .expect("poll_until returned only once the active window showed the document");
+    let b2 = window_bufnr(core, w).expect("the poll returned only once the window showed a buffer");
+
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "with no key sent, window {w} in the restarted Neovim to have a frame naming the tick \
+             of buffer {b2}'s body; the last observation is the frame and the body's tick"
+        ),
+        |c| (frame_in(c, w), c.preview_body(b2).map(|body| body.tick)),
+        |(frame, tick)| {
+            frame
+                .as_ref()
+                .zip(tick.as_ref())
+                .is_some_and(|(f, t)| f.tick == *t)
+        },
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W14 ---------------------------------------------------------------------------------------
+
+/// W14.
+#[test]
+fn a_restored_view_ends_pinned_in_a_window_not_current() {
+    restored_view_case(start_panes);
+}
+
+/// W14 through a session server.
+#[test]
+fn a_restored_view_ends_pinned_in_a_window_not_current_through_server() {
+    restored_view_case(start_served_panes);
+}
+
+/// W14's body: a saved view applied to a window that edits in place and is not current, its
+/// cursor in another unit, ends with the window's view pinned to that unit and its frame naming
+/// it.
+fn restored_view_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let _lock = hold_setting();
+    let case = start_on(start, FRAMES_DOC, &FRAMES_UNITS);
+    let (core, waiter) = (&case.core, &case.waiter);
+    let (other, before) = split_in_place(&case);
+    assert_eq!(
+        spans(&before).0,
+        (1, 2),
+        "premise: the split window {other} starts at the cursor of the window it split, line 1; \
+         left is its frame's table lines"
+    );
+    focus_pane_now(core, waiter, case.pane);
+
+    core.set_window_cursor(
+        other,
+        WindowCursor {
+            cursor: Cursor { line: 9, col: 0 },
+            top_line: 1,
+        },
+    );
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "window {other}'s frame to name the unit of lines 7-10 with top_line 7, and its \
+             viewport to start on line 7, after a saved view with its cursor on line 9 and top \
+             line 1; the last observation is its frame and 0-based viewport top line"
+        ),
+        |c| (frame_in(c, other), viewport_top(c, other)),
+        |(frame, top)| {
+            frame.is_some_and(|f| spans(&f).0 == (7, 10) && f.top_line == 7) && *top == Some(6)
+        },
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}

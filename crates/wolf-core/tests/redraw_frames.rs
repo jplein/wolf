@@ -1,7 +1,7 @@
 //! Headless coverage for `RedrawFold`: Neovim's `redraw` notifications are folded into a working
 //! copy and published into the shared snapshot only at `flush`, each grid as a frame whose row
-//! versions and stamp say at which flush its rows last changed. Each publish advances the
-//! snapshot's `generation` once.
+//! versions and stamp say at which flush its rows last changed, and an in-place window's frame
+//! with them. Each publish advances the snapshot's `generation` once.
 //!
 //! No Neovim runs: each case feeds hand-built batches in the wire shape Neovim sends, one
 //! `[name, args...]` array per event, and reads what a front-end would read from
@@ -12,8 +12,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rmpv::Value;
-use wolf_core::redraw::{publish, redraw_events, Event, FoldOutcome, RedrawFold};
-use wolf_core::{GridFrame, Rgb, SharedSnapshot, ThemeColors, ThemeGroup};
+use wolf_core::redraw::{
+    publish, redraw_events, Event, FoldOutcome, RedrawFold, WindowReport, WindowShows,
+};
+use wolf_core::{
+    GridFrame, InPlaceFrame, MarkdownCursor, Rgb, SharedSnapshot, ThemeColors, ThemeGroup,
+    WinBuffer,
+};
 
 /// The outer grid's width, which [`SharedSnapshot::new`] creates grid 1 at.
 const COLS: usize = 20;
@@ -65,6 +70,14 @@ impl Fold {
     /// Applies one `redraw` notification's batch and publishes what it returned.
     fn apply(&mut self, batch: Vec<Value>) -> FoldOutcome {
         let outcome = self.fold.apply(Event::Redraw(redraw_events(batch)));
+        self.rt
+            .block_on(publish(&self.shared, &mut self.fold, &outcome));
+        outcome
+    }
+
+    /// Applies one decoded notification and publishes what it returned.
+    fn event(&mut self, event: Event) -> FoldOutcome {
+        let outcome = self.fold.apply(event);
         self.rt
             .block_on(publish(&self.shared, &mut self.fold, &outcome));
         outcome
@@ -574,5 +587,123 @@ fn a_flush_keeps_the_out_of_band_facets() {
         Some(&TICK),
         "a flush must keep the published markdown_ticks; they hold {:?}",
         snap.markdown_ticks
+    );
+}
+
+/// The Markdown buffer [`WIN_A`] shows in place.
+const IN_PLACE_BUFNR: i64 = 8;
+
+/// A `wolf_windows` report of [`WIN_A`] listed in place on [`IN_PLACE_BUFNR`], a named Markdown
+/// buffer.
+fn in_place_report() -> Event {
+    Event::Windows(vec![WindowReport {
+        win: WIN_A,
+        full_width: false,
+        shows: WindowShows::Buffer(WinBuffer {
+            bufnr: IN_PLACE_BUFNR,
+            path: Some(PathBuf::from("/w/frame.md")),
+            is_drawer: false,
+            terminal: None,
+        }),
+        filetype: "markdown".to_owned(),
+        in_place: Some(MarkdownCursor { line: 1, col: 0 }),
+    }])
+}
+
+/// The frame P1 sends for [`WIN_A`].
+fn a_frame() -> InPlaceFrame {
+    InPlaceFrame {
+        source_bufnr: IN_PLACE_BUFNR,
+        tick: 5,
+        table_first: 1,
+        table_last: 2,
+        first_line: 1,
+        last_line: 2,
+        rows: 2,
+        anchor: 0,
+        top_line: 1,
+        skipcol: 0,
+    }
+}
+
+/// [`WIN_A`]'s published frame, cloned out of the read guard.
+fn published_frame(fold: &Fold) -> Option<InPlaceFrame> {
+    fold.shared.read().in_place_frames.get(&WIN_A).copied()
+}
+
+/// P1's steps up to its flush: [`WIN_A`] bound to [`GRID_A`] and reported in place, then its
+/// refit, then a batch drawing [`GRID_A`]'s row 0 as `framed` and flushing. Returns the published
+/// frame after the refit, before the flush.
+fn refit_then_flush(fold: &mut Fold) -> Option<InPlaceFrame> {
+    fold.flush(vec![
+        grid_resize(GRID_A, GRID_COLS, GRID_ROWS),
+        win_pos(GRID_A, WIN_A, GRID_COLS, GRID_ROWS),
+    ]);
+    fold.event(in_place_report());
+    assert!(
+        fold.shared.read().in_place.contains_key(&WIN_A),
+        "premise: the report publishes {WIN_A}'s in-place entry"
+    );
+    fold.event(Event::Refit {
+        win: WIN_A,
+        frame: a_frame(),
+    });
+    let before = published_frame(fold);
+    fold.flush(vec![grid_line(GRID_A, 0, 0, "framed")]);
+    before
+}
+
+/// P1: a refit is published at the next flush, with the rows that flush carries, and not before.
+#[test]
+fn a_refit_is_published_at_the_next_flush() {
+    let mut fold = Fold::new();
+
+    let before = refit_then_flush(&mut fold);
+
+    assert_eq!(
+        before, None,
+        "a refit must not publish its frame before the flush that carries its rows; left is \
+         {WIN_A}'s published frame after the refit"
+    );
+    let snap = fold.shared.read();
+    let row = snap.grid(GRID_A).map(|g| g.row_text(0));
+    let frame = snap.in_place_frames.get(&WIN_A).copied();
+    drop(snap);
+    assert_eq!(
+        (frame, row.as_deref().map(str::trim_end)),
+        (Some(a_frame()), Some("framed")),
+        "the flush after the refit must publish {WIN_A}'s frame and grid {GRID_A}'s row 0 \
+         together; left is the published frame and row"
+    );
+}
+
+/// P2: a windows report that leaves a window out drops its published frame in its own publish,
+/// with no flush between.
+#[test]
+fn a_windows_report_drops_a_published_frame_at_once() {
+    let mut fold = Fold::new();
+    refit_then_flush(&mut fold);
+    assert_eq!(
+        published_frame(&fold),
+        Some(a_frame()),
+        "premise: P1's flush publishes {WIN_A}'s frame"
+    );
+    let seq = fold.seq();
+
+    fold.event(Event::Windows(Vec::new()));
+
+    let snap = fold.shared.read();
+    let seen = (
+        snap.in_place.contains_key(&WIN_A),
+        snap.in_place_frames.get(&WIN_A).copied(),
+        snap.seq,
+    );
+    drop(snap);
+    assert_eq!(
+        seen,
+        (false, None, seq),
+        "a report without {WIN_A} must drop its in-place entry and its published frame in the \
+         report's own publish, with no flush between; left is whether the entry stands, the \
+         published frame and seq, right seq before the report"
     );
 }

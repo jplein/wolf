@@ -113,9 +113,10 @@ const EP_A_CODES: &str = "Exit 69: Neovim did not answer the `:messages` readbac
 ///
 /// Open [`EP_DOC_FILE`], park the cursor on a new last line and capture P0; toggle in place,
 /// capture I1; type [`EP_TYPED_MARKER`] on a new line and move back up a line, capture I2; save
-/// with Ctrl+Shift+S; toggle plain, capture P1; toggle in place, capture I3; open [`EP_NOTE_FILE`],
-/// capture T; open [`EP_DOC_FILE`] again at its last line, capture I4. Then run `:WolfEdit` and
-/// read `:messages` back, and run `:WolfPreview` and read the current buffer's name back.
+/// with Ctrl+Shift+S; move to the first line, toggle plain, capture P1; move to the last line,
+/// toggle in place, capture I3; open [`EP_NOTE_FILE`], capture T; open [`EP_DOC_FILE`] again at
+/// its last line, capture I4. Then run `:WolfEdit` and read `:messages` back, and run
+/// `:WolfPreview` and read the current buffer's name back.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -155,8 +156,12 @@ wtype -M ctrl -M shift -k s -m shift -m ctrl
 sleep "$SETTLE"
 
 # --- P1: plain again, then I3: in place again ---------------------------------
+# A flip to plain keeps the view the refit pinned to the cursor's unit: P1's starts at line 1.
+wtype -- gg
 nvim_ex "WolfToggleEditInPlace"
 grim "$EP_P1"
+# Out of the heading's unit, which the page hides.
+wtype -- G
 nvim_ex "WolfToggleEditInPlace"
 sleep "$EP_PAGE_SETTLE"
 grim "$EP_I3"
@@ -197,6 +202,9 @@ exit 0
 /// the two is on screen. The cursor is parked off every asserted row of a grid capture, and out of
 /// the unit of every heading a page capture reads, which the page hides.
 ///
+/// The flip to plain that P1 captures is made with the cursor on line 1, since a pane flipped to
+/// plain keeps the view `init.lua`'s refit pinned to the first line of the cursor's unit.
+///
 /// ## Assertions
 ///
 /// Preconditions panic first; EP1 among them, since no change to the pane view moves a plain
@@ -229,6 +237,9 @@ exit 0
 /// - `'hidden'` is on, as the pinned Neovim's default, which `init.lua` keeps, measured with
 ///   `--clean`: `:e` leaves a modified buffer, so a Save that did not happen still lets the
 ///   scenario reach T.
+/// - A pane flipped to plain keeps the view the refit pinned it to. Measured on this code with
+///   the flip made from the blank line under the paragraph: P1 read the grid from the paragraph
+///   down, and not [`EP_OCR_SOURCE`] above it.
 #[test]
 fn edit_in_place_page_shows_the_rendered_buffer_under_cage() {
     const SMOKE: &str = "edit_in_place_page_shows_the_rendered_buffer_under_cage";
@@ -409,7 +420,8 @@ fn edit_in_place_page_shows_the_rendered_buffer_under_cage() {
         || {
             format!(
                 "after the toggle to plain, P1 must read {EP_OCR_SOURCE:?}, which only the grid \
-                 draws; it reads {p1_text:?}. The page still covers the pane."
+                 draws; it reads {p1_text:?}. The page still covers the pane, or the grid's view \
+                 does not start at line 1, where `gg` left it."
             )
         },
     );
@@ -532,7 +544,7 @@ pub(crate) const EP_R1_NAME: &str = "wolf_gnome_ep_r1.txt";
 /// The same readback after the wheel over the strip.
 pub(crate) const EP_R2_NAME: &str = "wolf_gnome_ep_r2.txt";
 
-/// The same readback after the cursor moved to the far heading and the page returned.
+/// The same readback after the cursor moved under the far heading and the page returned.
 pub(crate) const EP_R3_NAME: &str = "wolf_gnome_ep_r3.txt";
 
 /// The readback of `[bufname('%'), line('.')]` after the press on the strip.
@@ -578,8 +590,8 @@ const EP_B_CODES: &str = "Exit 45: Neovim did not answer readback R0, before the
 ///
 /// Open [`EP_LEFT_FILE`], split [`EP_FROM_FILE`] off to its right and toggle it in place;
 /// capture B0 and read R0. Wheel over the page, capture B1, read R1; wheel over the right
-/// pane's strip, read R2. Move the cursor to [`ep_far_line`], toggle plain and in place, read
-/// R3. Move to the left pane, press the right pane's strip, read R4. Move the cursor to
+/// pane's strip, read R2. Move the cursor to the line under [`ep_far_line`], toggle plain and in
+/// place, read R3. Move to the left pane, press the right pane's strip, read R4. Move the cursor to
 /// [`EP_TOP_HEADING`]'s line and toggle plain and in place, so the page arrives at its top with
 /// the link shown; move to the left pane, capture B4, click the link, read R5.
 ///
@@ -631,7 +643,8 @@ wheel_at "$EP_STRIP_X" "$EP_STRIP_Y"
 read_lines "$EP_R2" 47
 
 # --- R3: a move, then a return -------------------------------------------------
-nvim_ex "call cursor($EP_FAR, 1)"
+# The far heading's unit owns the blank line under it, so the refit pins the top line above.
+nvim_ex "call cursor($EP_UNDER_FAR, 1)"
 sleep "$SCROLL_SETTLE"
 nvim_ex "WolfToggleEditInPlace"
 nvim_ex "WolfToggleEditInPlace"
@@ -682,12 +695,17 @@ const EP_LINK_REFUSAL: &str = "Link not followed: an edit pane's page opens no l
 /// One launch at the default font, two panes: [`EP_LEFT_FILE`] on the left and
 /// [`EP_FROM_FILE`] split off to its right and toggled in place, the window the split makes
 /// being the right one. [`EP_B_BODY`] wheels [`EP_WHEEL_DETENTS`] detents over the page's
-/// middle and then over the right pane's strip, moves the cursor to [`ep_far_line`], toggles
-/// the pane plain and back, presses the strip from the left pane, and clicks the page's link
-/// from the left pane, reading the right window's lines back between the legs. Points come
-/// from [`preview_theme_pane_area`] and the strip's derived height. The page hides the unit
-/// that holds the cursor, so before B4 reads the link's ink the cursor moves out of the link's
-/// unit to [`EP_TOP_HEADING`]'s line, and the two toggles bring the page back at its top.
+/// middle and then over the right pane's strip, moves the cursor to the blank line under
+/// [`ep_far_line`], toggles the pane plain and back, presses the strip from the left pane, and
+/// clicks the page's link from the left pane, reading the right window's lines back between the
+/// legs. Points come from [`preview_theme_pane_area`] and the strip's derived height. The page
+/// hides the unit that holds the cursor, so before B4 reads the link's ink the cursor moves out
+/// of the link's unit to [`EP_TOP_HEADING`]'s line, and the two toggles bring the page back at
+/// its top.
+///
+/// `init.lua`'s refit pins the right window's top line to the first line of a cursor's unit that
+/// fits the window. So R3's cursor is on the blank line the far heading's unit owns, a line below
+/// that top line, where a press placing the cursor at the top line would move it.
 ///
 /// ## Assertions
 ///
@@ -703,8 +721,8 @@ const EP_LINK_REFUSAL: &str = "Link not followed: an edit pane's page opens no l
 /// | B1 | B1 does not read [`EP_OCR_FAR`] | precondition |
 /// | EP13 | R1 equals R0 | precondition |
 /// | EP14 | R2, after the wheel over the strip, equals R0 | discriminator |
-/// | R3 | R3's line is [`ep_far_line`] and its top line another | precondition |
-/// | EP17 | R4 is [`EP_FROM_FILE`] at [`ep_far_line`] | discriminator |
+/// | R3 | R3's line is the one under [`ep_far_line`] and its top line another | precondition |
+/// | EP17 | R4 is [`EP_FROM_FILE`] at the line under [`ep_far_line`] | discriminator |
 /// | B4 | B4's link ink is one small cluster holding the click point | calibration |
 /// | EP18 | R5's buffer is not [`EP_LEFT_FILE`] | discriminator |
 /// | EP19 | R5's buffer is [`EP_FROM_FILE`], and its messages hold [`EP_LINK_REFUSAL`] | discriminator |
@@ -720,6 +738,10 @@ const EP_LINK_REFUSAL: &str = "Link not followed: an edit pane's page opens no l
 ///   So the strip is the drawing area's, and EP14 and EP17 see what it forwards.
 /// - `:vsplit <file>` opens the new window to the right of the current one, as the base run
 ///   measured.
+/// - A heading's unit owns the blank line under it, as `edit_in_place_frames.rs` asserts of its
+///   own fixture's heading, so with R3's cursor there the refit pins the top line to the heading.
+///   Measured on this code with the cursor on the far heading itself: R3 read the heading's line
+///   as both its line and its top line.
 #[test]
 fn edit_in_place_page_pointer_and_cursor_under_cage() {
     const SMOKE: &str = "edit_in_place_page_pointer_and_cursor_under_cage";
@@ -761,6 +783,13 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
     assert!(
         EP_HIDDEN_BLOCK.contains(EP_HIDDEN_LINE),
         "{SMOKE}: premise: EP_HIDDEN_BLOCK = {EP_HIDDEN_BLOCK:?} must hold EP_HIDDEN_LINE"
+    );
+    let under_far = far + 1;
+    assert_eq!(
+        from.lines().nth(far),
+        Some(""),
+        "{SMOKE}: premise: line {under_far}, under EP_FAR_HEADING, must be blank, so the \
+         heading's unit owns it and R3's top line is the heading's, a line above"
     );
 
     let runtime_dir = require_smoke_env();
@@ -809,7 +838,7 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
     let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &b0);
     cmd.env("EP_LEFT", EP_LEFT_FILE)
         .env("EP_FROM", EP_FROM_FILE)
-        .env("EP_FAR", far.to_string())
+        .env("EP_UNDER_FAR", under_far.to_string())
         .env("EP_TOP", top.to_string())
         .env("EP_PAGE_SETTLE", EP_PAGE_SETTLE)
         .env("EP_DETENTS", EP_WHEEL_DETENTS.to_string())
@@ -859,15 +888,16 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
     let r4_lines: Vec<&str> = r4_text.lines().collect();
     let r5_text = read_readback(&r5, SMOKE);
     let r5_buffer = r5_text.lines().next().unwrap_or_default();
-    let far_line = i64::try_from(far).expect("the far heading's line fits in an i64");
+    let under_far_line =
+        i64::try_from(under_far).expect("the line under the far heading fits in an i64");
     let cluster = find_link_cluster(&decode_capture(&b4, SMOKE, "B4"), link_search_rect());
     for (label, text) in [("B0", &b0_text), ("B1", &b1_text)] {
         eprintln!("{SMOKE} readings: {label} OCR reads {text:?}");
     }
     eprintln!(
         "{SMOKE} readings: [line, top line] R0 {lines0:?}, R1 {lines1:?}, R2 {lines2:?}, R3 \
-         {lines3:?}; the far heading is on line {far}; R4 {r4_lines:?}; R5's buffer \
-         {r5_buffer:?}; B4's link cluster {}",
+         {lines3:?}; the far heading is on line {far}, R3's cursor on {under_far}; R4 \
+         {r4_lines:?}; R5's buffer {r5_buffer:?}; B4's link cluster {}",
         cluster.as_ref().map_or_else(
             || "none".to_owned(),
             |c| format!(
@@ -921,23 +951,24 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
     pt_check(
         &mut failures,
         "R3",
-        lines3[0] == far_line && lines3[1] != far_line,
+        lines3[0] == under_far_line && lines3[1] != under_far_line,
         || {
             format!(
-                "precondition: R3 is {lines3:?}, not the far heading's line {far} with another \
-                 top line, so a press placing the cursor at the top line would not move it"
+                "precondition: R3 is {lines3:?}, not line {under_far}, under the far heading, \
+                 with another top line, so a press placing the cursor at the top line would not \
+                 move it"
             )
         },
     );
-    let far_text = far.to_string();
+    let under_far_text = under_far.to_string();
     pt_check(
         &mut failures,
         "EP17",
-        r4_lines == [EP_FROM_FILE, far_text.as_str()],
+        r4_lines == [EP_FROM_FILE, under_far_text.as_str()],
         || {
             format!(
                 "after a press on the page's strip from the left pane, R4 is {r4_lines:?}, not \
-                 [{EP_FROM_FILE:?}, {far}]. Another line means the cursor moved; \
+                 [{EP_FROM_FILE:?}, {under_far}]. Another line means the cursor moved; \
                  {EP_LEFT_FILE:?} means the pane did not become active."
             )
         },

@@ -635,6 +635,36 @@ pub struct InPlaceInfo {
     pub cursor: MarkdownCursor,
 }
 
+/// What `init.lua`'s refit last reported of the active range of a window of
+/// [`Snapshot::in_place`]: which units are raw, how many rows they take and where the window's
+/// view starts (`specs/init-lua-contract.md#wolf_setup_previewchan`).
+///
+/// Keyed in [`Snapshot::in_place_frames`] by the WINDOW handle. Every line is 1-based.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InPlaceFrame {
+    /// The buffer the window shows, its [`InPlaceInfo::source_bufnr`].
+    pub source_bufnr: i64,
+    /// The `changedtick` of the unit table the range's marks came from, a [`PreviewBody::tick`].
+    pub tick: u64,
+    /// The range's first line in that table, as the body's unit tags name it.
+    pub table_first: u32,
+    /// The range's last line in that table.
+    pub table_last: u32,
+    /// The range's first line as the buffer stands.
+    pub first_line: u32,
+    /// The range's last line as the buffer stands.
+    pub last_line: u32,
+    /// The screen rows the range takes in the window.
+    pub rows: u32,
+    /// How many of those rows lie above the window's first row: `0` while the view is pinned to
+    /// the range's first line.
+    pub anchor: u32,
+    /// The view's first line, `winsaveview().topline`.
+    pub top_line: u32,
+    /// The screen columns of `top_line` the view skips, `winsaveview().skipcol`.
+    pub skipcol: u32,
+}
+
 /// A previewed source's body as core last rendered it: the inner HTML of the preview page's
 /// `<body>`, which [`crate::markdown::preview_page`] composes into a whole page.
 ///
@@ -1015,6 +1045,13 @@ pub struct Snapshot {
     /// on a `wolf_markdown_cursor` read from its window. Because it is not a redraw frame,
     /// updating it does NOT bump `seq`. Defaults to empty.
     pub in_place: HashMap<i64, InPlaceInfo>,
+    /// Per-edit-in-place-window frame, keyed by the WINDOW handle: what the `wolf_refit`
+    /// notification last reported of the window's active range. Folded from that notification
+    /// but published with the redraw state, at the `flush` that carries the rows it describes.
+    /// The fold takes a frame only for a window whose [`in_place`](Self::in_place) entry shows the
+    /// buffer it names, so a window has none until its first refit, and loses it when its entry
+    /// goes or shows another buffer. Defaults to empty.
+    pub in_place_frames: HashMap<i64, InPlaceFrame>,
     /// Per-source-buffer `changedtick`, keyed by the SOURCE Markdown buffer number
     /// (an `i64`). Updated out-of-band from the redraw stream via the
     /// `wolf_markdown_dirty` notification (see [`crate::redraw`]): each emit upserts
@@ -1203,6 +1240,17 @@ impl Snapshot {
         sources.sort_unstable();
         sources.dedup();
         sources
+    }
+
+    /// Drops each [`in_place_frames`](Self::in_place_frames) entry whose window's
+    /// [`in_place`](Self::in_place) entry is gone or shows another buffer.
+    pub(crate) fn drop_stale_frames(&mut self) {
+        let in_place = &self.in_place;
+        self.in_place_frames.retain(|win, frame| {
+            in_place
+                .get(win)
+                .is_some_and(|entry| entry.source_bufnr == frame.source_bufnr)
+        });
     }
 
     /// Returns the editor cursor a preview of source buffer `source_bufnr` follows: its

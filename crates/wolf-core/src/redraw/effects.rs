@@ -16,8 +16,8 @@ use crate::preview::PreviewRenderer;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::redraw::fold::{Effect, Facet, FoldOutcome, NavStep, RedrawFold};
 use crate::render::{
-    InPlaceInfo, MarkdownCursor, PreviewInfo, SharedSnapshot, Snapshot, TabFiles, ThemeColors,
-    ToastDismissal, WinBuffer,
+    InPlaceFrame, InPlaceInfo, MarkdownCursor, PreviewInfo, SharedSnapshot, Snapshot, TabFiles,
+    ThemeColors, ToastDismissal, WinBuffer,
 };
 use crate::session::protocol::{EditorRecord, RecordedEvent};
 use crate::shared::{CommandQueue, EndRequest, IntentQueue, NavHistoryCell, TrackedCwd, WakeFn};
@@ -151,6 +151,7 @@ struct RedrawFields {
     mode_infos: Vec<crate::render::ModeInfo>,
     cmdline: crate::render::Cmdline,
     pum: crate::render::Pum,
+    in_place_frames: HashMap<i64, InPlaceFrame>,
 }
 
 impl RedrawFields {
@@ -163,6 +164,7 @@ impl RedrawFields {
             mode_infos: state.mode_infos.clone(),
             cmdline: state.cmdline.clone(),
             pum: state.pum.clone(),
+            in_place_frames: state.in_place_frames.clone(),
         }
     }
 
@@ -175,6 +177,7 @@ impl RedrawFields {
         snap.mode_infos = self.mode_infos;
         snap.cmdline = self.cmdline;
         snap.pum = self.pum;
+        snap.in_place_frames = self.in_place_frames;
         snap.toast = state.toast.clone();
         snap.seq = state.seq;
     }
@@ -269,6 +272,7 @@ impl FacetFields {
                 snap.full_width = full_width;
                 snap.previews = previews;
                 snap.in_place = in_place;
+                snap.drop_stale_frames();
                 // A body goes with its last page, rather than at the renderer's next publish.
                 let shown = snap.page_sources();
                 snap.preview_bodies.retain(|bufnr, _| shown.contains(bufnr));

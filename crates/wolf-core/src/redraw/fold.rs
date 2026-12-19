@@ -39,7 +39,8 @@ pub struct FoldOutcome {
 pub enum Facet {
     /// `current_file`, `current_filetype`, `current_is_preview` and `current_is_full_width`.
     CurrentFile,
-    /// `buffers`, `win_buffers`, `full_width`, `previews` and `in_place`.
+    /// `buffers`, `win_buffers`, `full_width`, `previews` and `in_place`; its publish also drops
+    /// each `in_place_frames` entry whose window's `in_place` entry went or shows another buffer.
     Windows,
     /// `active_win`.
     ActiveWin,
@@ -242,6 +243,15 @@ impl RedrawFold {
                 }
                 facet_outcome(changed, Facet::MarkdownCursors)
             }
+            // No publish: the frame goes out with the redraw state, at the flush that carries the
+            // rows it describes.
+            Event::Refit { win, frame } => {
+                let shown = self.state.in_place.get(&win);
+                if shown.is_some_and(|entry| entry.source_bufnr == frame.source_bufnr) {
+                    self.state.in_place_frames.insert(win, frame);
+                }
+                FoldOutcome::default()
+            }
             Event::Layout(intent) => FoldOutcome {
                 effects: intent.map(Effect::PushIntent).into_iter().collect(),
                 wake: true,
@@ -379,6 +389,7 @@ impl RedrawFold {
             state.full_width = full_width;
             state.previews = previews;
             state.in_place = in_place;
+            state.drop_stale_frames();
             outcome.facet = Some(Facet::Windows);
             // A change to `in_place` alone moves no history target.
             if shown_changed {

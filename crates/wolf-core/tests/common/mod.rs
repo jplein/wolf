@@ -16,7 +16,8 @@
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
 //! steps from [`start_panes`] to [`sync_settle`], the edit-in-place helpers from [`hold_setting`]
-//! to [`first_pane`], [`thread_names`] and [`child_labels`], the session helpers from [`Served`]
+//! to [`first_pane`], [`feed`], the unit-table hold [`HOLD`] and [`RELEASE`], [`thread_names`] and
+//! [`child_labels`], the session helpers from [`Served`]
 //! to [`join_within`], and the session server processes from [`enter_server_base`] to
 //! [`write_marked_init_lua`].
 //!
@@ -1213,6 +1214,37 @@ pub fn first_pane(layout: &PaneLayout) -> PaneId {
         .expect("the starter returned only with an active first pane")
 }
 
+/// Sends `keys` as typed, reading `<CR>` and `<Esc>` in them as Enter and Escape.
+pub fn feed<C: CoreApi + ?Sized>(core: &C, keys: &str) {
+    let mut rest = keys;
+    while let Some(c) = rest.chars().next() {
+        if let Some(after) = rest.strip_prefix("<CR>") {
+            core.send_input(key(Key::Enter));
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("<Esc>") {
+            core.send_input(key(Key::Esc));
+            rest = after;
+        } else {
+            core.send_input(ch(c));
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+}
+
+/// The `:lua` line that holds every table core offers from here on: it keeps `init.lua`'s helper
+/// as `_G.wolf_test_take`, and a wrapper in its place keeps the last offer's arguments in
+/// `_G.wolf_test_held` and answers that it took it. Core looks the helper up by its global name
+/// at each offer.
+pub const HOLD: &str = "lua _G.wolf_test_take = _G.wolf_test_take or wolf_set_unit_table; \
+     _G.wolf_test_held = nil; \
+     wolf_set_unit_table = function(...) _G.wolf_test_held = { ... }; return true end";
+
+/// The `:lua` line that puts `init.lua`'s helper back after [`HOLD`] and replays the last offer
+/// it held.
+pub const RELEASE: &str = "lua wolf_set_unit_table = _G.wolf_test_take; \
+     if _G.wolf_test_held then \
+     wolf_set_unit_table((table.unpack or unpack)(_G.wolf_test_held)) end";
+
 // --- The process's own threads ---------------------------------------------------
 
 /// The name of every thread of this process, read from `/proc/self/task`.
@@ -1590,6 +1622,7 @@ pub fn snapshot_differences(a: &Snapshot, b: &Snapshot) -> Vec<&'static str> {
     check("full_width", a.full_width == b.full_width);
     check("previews", a.previews == b.previews);
     check("in_place", a.in_place == b.in_place);
+    check("in_place_frames", a.in_place_frames == b.in_place_frames);
     check("markdown_ticks", a.markdown_ticks == b.markdown_ticks);
     check("markdown_cursors", a.markdown_cursors == b.markdown_cursors);
     check("preview_bodies", a.preview_bodies == b.preview_bodies);
