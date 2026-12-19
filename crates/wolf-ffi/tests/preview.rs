@@ -1,15 +1,14 @@
-//! Integration test for the `wolf-ffi` MARKDOWN-PREVIEW bridge surface: the "is
-//! the active buffer markdown" gate, the IN-PLACE `open_preview()` mechanism (the
-//! pane-mode model: the active pane's buffer is replaced by the preview scratch —
-//! no new pane, no pane-hunting heuristic), the `previews()` snapshot of
-//! `FfiPreview` rows, the body core pushes for a previewed source (announced by a row's
-//! `body_version()`, read through `preview_body` and composed into a page by `preview_page`, or
-//! read whole with its unit lookup through `pushed_body`), a row's `wolf-preview:` base URI, the
-//! image call and the link classification and marker stride that cross the bridge, the
-//! `preview_file(win, path)` / `preview_buffer(win, bufnr)` binds, and the buffer picker's per-file union listing (the preview scratch is UNLISTED, so no
-//! `Preview: <rel>` rows appear; a previewed source is made buflisted, so every
-//! source file gets exactly ONE picker row whether it is edited, previewed, or
-//! both).
+//! Integration test for the `wolf-ffi` MARKDOWN-PREVIEW bridge surface: the "is the active buffer
+//! markdown" gate, the IN-PLACE `open_preview()` mechanism (the pane-mode model: the active pane's
+//! buffer is replaced by the preview scratch — no new pane, no pane-hunting heuristic), the
+//! `previews()` snapshot of `FfiPreview` rows, the body core pushes for a previewed source
+//! (announced by a row's `body_version()`, read through `preview_body` and composed into a page by
+//! `preview_page`, or read whole with its unit lookup through `pushed_body`), a row's
+//! `wolf-preview:` base URI, the image call and the link classification and marker stride that
+//! cross the bridge, the `preview_file(win, path)` / `preview_buffer(win, bufnr)` binds, and the
+//! buffer picker's per-file union listing (the preview scratch is UNLISTED, so no `Preview: <rel>`
+//! rows appear; a previewed source is made buflisted, so every source file gets exactly ONE picker
+//! row whether it is edited, previewed, or both).
 //!
 //! It ALSO covers the scroll-sync CURSOR join: `WolfCoreHandle::previews()` hands each
 //! row the cursor `wolf_core::Snapshot::followed_cursor` answers for its `source_bufnr`,

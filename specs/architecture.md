@@ -218,7 +218,7 @@ Each field but `cursor` is read from the buffer the window shows, as a `PreviewI
 
 Core renders an entry's buffer as it renders a previewed source, on the same triggers, into the same `preview_bodies` entry, so a buffer that a preview and an edit-in-place pane both show has one body, which `preview_body` and `preview_page` answer for. A body goes once neither shows its buffer: a `wolf_windows` report that changes the windows drops the bodies of buffers no page shows, as each publish does.
 
-A front-end joins `previews` or `in_place` to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load asks core for the page with `preview_page(source_bufnr, root_style)`. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
+A front-end joins `previews` or `in_place` to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load loads core's page around the body it read, composed by `markdown::preview_page` with `root_style` on its `<html>` tag. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
 
 The page logic of an edit pane that edits in place is core's `ACTIVE_RANGE_SCRIPT`, as [Active range](markdown-stylesheet.md#active-range) specifies: it hides the units under the cursor behind a slot, and applies the range again to each swapped body in the swap's JavaScript task. Both front-ends evaluate that one source in the page, and neither holds a copy.
 

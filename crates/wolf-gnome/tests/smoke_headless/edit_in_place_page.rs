@@ -113,9 +113,9 @@ const EP_A_CODES: &str = "Exit 69: Neovim did not answer the `:messages` readbac
 ///
 /// Open [`EP_DOC_FILE`], park the cursor on a new last line and capture P0; toggle in place,
 /// capture I1; type [`EP_TYPED_MARKER`] on a new line and move back up a line, capture I2; save
-/// with Ctrl+Shift+S; toggle plain, capture P1; toggle in place, capture I3; open
-/// [`EP_NOTE_FILE`], capture T; open [`EP_DOC_FILE`] again at its last line, capture I4. Then run `:WolfEdit` and read `:messages` back, and run `:WolfPreview` and read
-/// the current buffer's name back.
+/// with Ctrl+Shift+S; toggle plain, capture P1; toggle in place, capture I3; open [`EP_NOTE_FILE`],
+/// capture T; open [`EP_DOC_FILE`] again at its last line, capture I4. Then run `:WolfEdit` and
+/// read `:messages` back, and run `:WolfPreview` and read the current buffer's name back.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -1006,8 +1006,7 @@ const EP_PRE_HEIGHT_TOLERANCE_PX: usize = 1;
 /// and [`EXTRAS_HELPERS`].
 ///
 /// Open `preview_margins`'s fixture, put the cursor on its first paragraph, toggle it in place,
-/// park the pointer and capture A;
-/// `:WolfFullWidth`, capture C.
+/// park the pointer and capture A; `:WolfFullWidth`, capture C.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -1037,12 +1036,12 @@ exit 0
 ///
 /// ## The scenario
 ///
-/// `preview_margins_frame_and_scroll_the_page_under_cage`'s fixture, font and code-block seed,
-/// with the page shown by `:WolfToggleEditInPlace` in place of `:WolfPreview` and the cursor on
-/// the first paragraph, so the code block the probes sample is not the unit the page hides.
-/// [`EP_C_BODY`] captures A capped and C after `:WolfFullWidth`. The geometry and the `pre` extents are
-/// [`PmGeometry`]'s and `preview_margins`'s helpers', each capture's `pre` colour read from that
-/// capture at [`PmGeometry::pre_probe`].
+/// `preview_margins_frame_and_scroll_the_page_under_cage`'s fixture, font and code-block seed, with
+/// the page shown by `:WolfToggleEditInPlace` in place of `:WolfPreview` and the cursor on the
+/// first paragraph, so the code block the probes sample is not the unit the page hides.
+/// [`EP_C_BODY`] captures A capped and C after `:WolfFullWidth`. The geometry and the `pre` extents
+/// are [`PmGeometry`]'s and `preview_margins`'s helpers', each capture's `pre` colour read from
+/// that capture at [`PmGeometry::pre_probe`].
 ///
 /// ## Assertions
 ///
