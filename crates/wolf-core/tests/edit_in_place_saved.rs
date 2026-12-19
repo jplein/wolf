@@ -7,9 +7,9 @@
 //! an edit pane keeps its mode while one saved as a preview takes the setting.
 //!
 //! Every core of the binary reads the edit-in-place setting from the binary's hermetic
-//! `wolf.sqlite`, so each case holds [`SETTING_LOCK`] for its whole run and writes the setting it
-//! starts from before it starts its core. An expected mode is a literal. The saved tabs hold
-//! Markdown written into the core's canonical cwd; [`GONE`] is a path in it never written.
+//! `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run and writes the
+//! setting it starts from before it starts its core. An expected mode is a literal. The saved tabs
+//! hold Markdown written into the core's canonical cwd; [`GONE`] is a path in it never written.
 //!
 //! A case whose assertions hold for any client runs as `<name>` on a `WolfCore` in process and as
 //! `<name>_through_server` on a `SessionClient`; a case that runs in process alone says why.
@@ -25,19 +25,20 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    hermetic_state_dir, pane_window, poll_layout, poll_until, split_by_op, start_core_at,
-    start_panes, start_served_panes, window_file, FlushWaiter,
+    hermetic_state_dir, hold_setting, mode_for, pane_edit_mode, pane_window, poll_layout,
+    poll_until, settings, split_by_op, start_core_at, start_panes, start_served_panes,
+    wait_edit_mode, window_file, FlushWaiter,
 };
 use wolf_core::app_state::{
     Layout, Node, Pane, PaneOrientation, Tab, TabContent, TabEntry, WindowEntry,
 };
 use wolf_core::{
-    AppStateStore, CoreApi, EditMode, PaneId, PaneLayout, RestorePhase, SettingsStore,
-    SplitOrientation, TabId, WindowId,
+    AppStateStore, CoreApi, EditMode, PaneId, PaneLayout, RestorePhase, SplitOrientation, TabId,
+    WindowId,
 };
 
 /// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
@@ -57,45 +58,6 @@ const FRAME: wolf_core::app_state::Frame = wolf_core::app_state::Frame {
     height: 600.0,
 };
 
-/// Held by every case for its whole run, since every core of the binary reads the setting from
-/// one `wolf.sqlite`.
-static SETTING_LOCK: Mutex<()> = Mutex::new(());
-
-/// Takes [`SETTING_LOCK`], whether or not a case that held it panicked.
-fn hold_setting() -> MutexGuard<'static, ()> {
-    SETTING_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A store on the binary's hermetic `wolf.sqlite`, which every core of the binary reads.
-fn settings() -> SettingsStore {
-    SettingsStore::open(&hermetic_state_dir())
-}
-
-/// The mode of `pane` in `layout`; `None` when it has none or is not bound.
-fn mode_of(layout: &PaneLayout, pane: PaneId) -> Option<EditMode> {
-    layout.pane(pane).and_then(|p| p.edit_mode)
-}
-
-/// Polls until `pane` has a mode and returns it, so a wrong mode fails at once.
-fn wait_mode<C: CoreApi>(core: &C, waiter: &FlushWaiter, pane: PaneId, what: &str) -> EditMode {
-    let layout = poll_layout(
-        core,
-        waiter,
-        &format!("pane {pane} ({what}) to have a mode"),
-        |l| mode_of(l, pane).is_some(),
-    );
-    mode_of(&layout, pane).expect("poll_layout returned only once the pane had a mode")
-}
-
-/// The mode a pane takes under the setting `on`.
-fn setting_mode(on: bool) -> EditMode {
-    if on {
-        EditMode::InPlace
-    } else {
-        EditMode::Plain
-    }
-}
-
 /// Writes the setting `on`, starts a core from `start` and waits for its first pane's mode,
 /// asserting it is the setting's. Returns the core, its waiter, its cwd and the first pane.
 fn start_in<C: CoreApi>(on: bool, start: fn() -> Panes<C>) -> (C, FlushWaiter, PathBuf, PaneId) {
@@ -104,10 +66,10 @@ fn start_in<C: CoreApi>(on: bool, start: fn() -> Panes<C>) -> (C, FlushWaiter, P
     let first = layout
         .active
         .expect("the starter returned only with an active first pane");
-    let mode = wait_mode(&core, &waiter, first, "the first pane");
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
     assert_eq!(
         mode,
-        setting_mode(on),
+        mode_for(on),
         "premise: the setting {on} gives the first pane its mode"
     );
     (core, waiter, cwd, first)
@@ -180,7 +142,7 @@ fn wait_restored<C: CoreApi>(
         &format!("the restore of {what} to end and every leaf to have a mode"),
         |l| {
             matches!(l.restore, RestorePhase::Restored | RestorePhase::Failed)
-                && l.leaves().iter().all(|&p| mode_of(l, p).is_some())
+                && l.leaves().iter().all(|&p| pane_edit_mode(l, p).is_some())
         },
     );
     assert_eq!(
@@ -197,7 +159,7 @@ fn leaf_modes(layout: &PaneLayout) -> Vec<Option<EditMode>> {
     layout
         .leaves()
         .iter()
-        .map(|&p| mode_of(layout, p))
+        .map(|&p| pane_edit_mode(layout, p))
         .collect()
 }
 
@@ -262,14 +224,14 @@ fn written<C: CoreApi>(core: &C, store: &AppStateStore) -> Option<Tab> {
 /// it in place. Returns the split.
 fn split_and_toggle<C: CoreApi>(core: &C, waiter: &FlushWaiter, first: PaneId) -> PaneId {
     let (second, _) = split_by_op(core, waiter, SplitOrientation::Vertical);
-    let mode = wait_mode(core, waiter, second, "the split");
+    let (mode, _) = wait_edit_mode(core, waiter, second, "the split");
     assert_eq!(
         mode,
         EditMode::Plain,
         "premise: a split of the plain pane {first} is Plain"
     );
     let answer = core.toggle_edit_in_place();
-    let after = mode_of(&core.pane_layout(), second);
+    let after = pane_edit_mode(&core.pane_layout(), second);
     assert!(
         answer.pane_changed && after == Some(EditMode::InPlace),
         "premise: the toggle with the split {second} active turns it in place; it answered \
@@ -340,7 +302,7 @@ fn the_toggle_saves_the_tab_at_once() {
     let _lock = hold_setting();
     let (core, waiter, _cwd, first) = start_in(false, start_panes);
     let (second, _) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
-    let mode = wait_mode(&core, &waiter, second, "the split");
+    let (mode, _) = wait_edit_mode(&core, &waiter, second, "the split");
     assert_eq!(
         mode,
         EditMode::Plain,
@@ -451,7 +413,7 @@ fn a_lone_empty_edit_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
     core.restore_panes(&lone(edit("", true)));
 
     let layout = wait_restored(&core, &waiter, "a lone empty edit pane in place", 1);
-    let seen = (layout.leaves(), mode_of(&layout, first));
+    let seen = (layout.leaves(), pane_edit_mode(&layout, first));
     assert_eq!(
         seen,
         (vec![first], Some(EditMode::InPlace)),

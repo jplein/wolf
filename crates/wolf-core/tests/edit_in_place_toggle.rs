@@ -4,10 +4,10 @@
 //! which only the active one changes, and the checkmark in each of those states.
 //!
 //! Every core of the binary reads the edit-in-place setting from the binary's hermetic
-//! `wolf.sqlite`, so each case holds [`SETTING_LOCK`] for its whole run and writes the setting it
-//! starts from before it starts its core. The setting a toggle leaves is read back through a
-//! store of the test's own. An expected mode is a literal, never the `EditMode::from_setting`
-//! under test.
+//! `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run and writes the
+//! setting it starts from before it starts its core. The setting a toggle leaves is read back
+//! through a store of the test's own. An expected mode is a literal, never the
+//! `EditMode::from_setting` under test.
 //!
 //! Every case takes any `CoreApi` and runs twice: `<name>` on a `WolfCore` in process, and
 //! `<name>_through_server` on a `SessionClient` through a session server. A client takes the
@@ -17,16 +17,15 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    ex_command, focus_pane_now, pane_window, poll_layout, poll_until, split_by_op, start_panes,
-    start_served_panes, sync_settle, window_file, FlushWaiter, FLUSH_TIMEOUT,
+    ex_command, focus_pane_now, hold_setting, pane_edit_mode, pane_window, poll_layout, poll_until,
+    settings, split_by_op, start_panes, start_served_panes, sync_settle, wait_edit_mode,
+    window_file, FlushWaiter, FLUSH_TIMEOUT,
 };
-use wolf_core::{
-    CoreApi, EditInPlaceToggle, EditMode, PaneId, PaneLayout, SettingsStore, SplitOrientation,
-};
+use wolf_core::{CoreApi, EditInPlaceToggle, EditMode, PaneId, PaneLayout, SplitOrientation};
 
 /// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
 type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
@@ -36,36 +35,6 @@ const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
 
 /// The Markdown file a case opens before it previews.
 const DOC: &str = "doc.md";
-
-/// Held by every case for its whole run, since every core of the binary reads the setting from
-/// one `wolf.sqlite`.
-static SETTING_LOCK: Mutex<()> = Mutex::new(());
-
-/// Takes [`SETTING_LOCK`], whether or not a case that held it panicked.
-fn hold_setting() -> MutexGuard<'static, ()> {
-    SETTING_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A store on the binary's hermetic `wolf.sqlite`, which every core of the binary reads.
-fn settings() -> SettingsStore {
-    SettingsStore::open(&common::hermetic_state_dir())
-}
-
-/// The mode of `pane` in `layout`; `None` when it has none or is not bound.
-fn mode_of(layout: &PaneLayout, pane: PaneId) -> Option<EditMode> {
-    layout.pane(pane).and_then(|p| p.edit_mode)
-}
-
-/// Polls until `pane` has a mode and returns it, so a wrong mode fails at once.
-fn wait_mode<C: CoreApi>(core: &C, waiter: &FlushWaiter, pane: PaneId, what: &str) -> EditMode {
-    let layout = poll_layout(
-        core,
-        waiter,
-        &format!("pane {pane} ({what}) to have a mode"),
-        |l| mode_of(l, pane).is_some(),
-    );
-    mode_of(&layout, pane).expect("poll_layout returned only once the pane had a mode")
-}
 
 /// Starts a core from `start` under the setting `on` and waits for its first pane's mode,
 /// asserting it is `expected`. Returns the core, its waiter, its cwd and the first pane.
@@ -79,7 +48,7 @@ fn start_in<C: CoreApi>(
     let first = layout
         .active
         .expect("the starter returned only with an active first pane");
-    let mode = wait_mode(&core, &waiter, first, "the first pane");
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
     assert_eq!(
         mode, expected,
         "premise: the setting {on} gives the first pane {expected:?}"
@@ -108,7 +77,7 @@ fn preview_doc<C: CoreApi>(core: &C, waiter: &FlushWaiter, cwd: &Path, pane: Pan
         core,
         waiter,
         &format!("pane {pane} to show a preview in window {win} with no mode"),
-        |l| core.read_snapshot().previews.contains_key(&win) && mode_of(l, pane).is_none(),
+        |l| core.read_snapshot().previews.contains_key(&win) && pane_edit_mode(l, pane).is_none(),
     );
 }
 
@@ -191,7 +160,7 @@ fn toggle_row_case<C: CoreApi>(
     settings().set_edit_in_place(setting_before);
 
     let answer = core.toggle_edit_in_place();
-    let after = mode_of(&core.pane_layout(), first);
+    let after = pane_edit_mode(&core.pane_layout(), first);
     let stored = settings().edit_in_place();
     assert_eq!(
         (answer, after, stored),
@@ -230,7 +199,7 @@ fn toggle_with_a_preview_active_case<C: CoreApi>(start: fn() -> Panes<C>) {
     preview_doc(&core, &waiter, &cwd, first);
 
     let answer = core.toggle_edit_in_place();
-    let after = mode_of(&core.pane_layout(), first);
+    let after = pane_edit_mode(&core.pane_layout(), first);
     let stored = settings().edit_in_place();
     assert_eq!(
         (answer, after, stored),
@@ -280,7 +249,10 @@ fn toggle_with_the_drawer_active_case<C: CoreApi>(start: fn() -> Panes<C>) {
 
     let answer = core.toggle_edit_in_place();
     let layout = core.pane_layout();
-    let (after, drawer_mode) = (mode_of(&layout, first), mode_of(&layout, drawer));
+    let (after, drawer_mode) = (
+        pane_edit_mode(&layout, first),
+        pane_edit_mode(&layout, drawer),
+    );
     let stored = settings().edit_in_place();
     assert_eq!(
         (answer, after, drawer_mode, stored),
@@ -323,7 +295,7 @@ fn toggle_changes_the_active_pane_alone_case<C: CoreApi>(start: fn() -> Panes<C>
     let _lock = hold_setting();
     let (core, waiter, _cwd, first) = start_in(false, EditMode::Plain, start);
     let (second, _) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
-    let mode = wait_mode(&core, &waiter, second, "the split");
+    let (mode, _) = wait_edit_mode(&core, &waiter, second, "the split");
     assert_eq!(
         mode,
         EditMode::Plain,
@@ -345,8 +317,8 @@ fn toggle_changes_the_active_pane_alone_case<C: CoreApi>(start: fn() -> Panes<C>
     let layout = sync_settle(&core, &waiter, NEGATIVE_SETTLE);
     let seen = (
         layout.active,
-        mode_of(&layout, second),
-        mode_of(&layout, first),
+        pane_edit_mode(&layout, second),
+        pane_edit_mode(&layout, first),
     );
     assert_eq!(
         seen,

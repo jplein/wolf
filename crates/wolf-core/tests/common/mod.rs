@@ -15,9 +15,10 @@
 //! constructors, [`ex_command`], [`insert_text`], [`self_sigkill`], [`probe_values`] and
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
-//! steps from [`start_panes`] to [`sync_settle`], [`thread_names`] and [`child_labels`], the
-//! session helpers from [`Served`] to [`join_within`], and the session server processes from
-//! [`enter_server_base`] to [`write_marked_init_lua`].
+//! steps from [`start_panes`] to [`sync_settle`], the edit-in-place helpers from [`hold_setting`]
+//! to [`first_pane`], [`thread_names`] and [`child_labels`], the session helpers from [`Served`]
+//! to [`join_within`], and the session server processes from [`enter_server_base`] to
+//! [`write_marked_init_lua`].
 //!
 //! A helper that drives a core takes any [`CoreApi`], so one test body runs in process, on a
 //! [`WolfCore`], and through a session server, on a [`SessionClient`]: a `start_served_*` starter
@@ -32,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use wolf_core::session::protocol::{
@@ -40,9 +41,9 @@ use wolf_core::session::protocol::{
 };
 use wolf_core::session::{end_session, identify, registry, wire};
 use wolf_core::{
-    ClientOptions, CoreApi, CoreConfig, InputEvent, Key, KeyEvent, PaneId, PaneLayout, PaneOp,
-    ServerOptions, SessionClient, SessionId, SessionServer, Snapshot, SplitOrientation,
-    TerminalCommand, TerminalFrame, TerminalId, TerminalTarget, WolfCore,
+    ClientOptions, CoreApi, CoreConfig, EditMode, InputEvent, Key, KeyEvent, PaneId, PaneLayout,
+    PaneOp, ServerOptions, SessionClient, SessionId, SessionServer, SettingsStore, Snapshot,
+    SplitOrientation, TerminalCommand, TerminalFrame, TerminalId, TerminalTarget, WolfCore,
 };
 
 pub use wolf_test_support::{
@@ -1061,6 +1062,74 @@ pub fn sync_settle<C: CoreApi + ?Sized>(
     }
     core.sync_panes();
     core.pane_layout()
+}
+
+// --- Edit in place -------------------------------------------------------------
+
+/// Held for its whole run by every case that writes the edit-in-place setting, since every core
+/// of the binary reads the setting from one `wolf.sqlite`. Each test binary compiles this module,
+/// so each has a lock of its own.
+static SETTING_LOCK: Mutex<()> = Mutex::new(());
+
+/// Takes [`SETTING_LOCK`], whether or not a case that held it panicked.
+pub fn hold_setting() -> MutexGuard<'static, ()> {
+    SETTING_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A store on the binary's hermetic `wolf.sqlite`, which every core of the binary reads.
+pub fn settings() -> SettingsStore {
+    SettingsStore::open(&hermetic_state_dir())
+}
+
+/// Writes the edit-in-place setting into the binary's hermetic `wolf.sqlite`, which every core of
+/// the binary reads.
+pub fn set_setting(on: bool) {
+    settings().set_edit_in_place(on);
+}
+
+/// The mode the setting `on` calls for: in place when on, else plain.
+pub fn mode_for(on: bool) -> EditMode {
+    if on {
+        EditMode::InPlace
+    } else {
+        EditMode::Plain
+    }
+}
+
+/// The edit mode of `pane` in `layout`; `None` when it has none or is not bound.
+pub fn pane_edit_mode(layout: &PaneLayout, pane: PaneId) -> Option<EditMode> {
+    layout.pane(pane).and_then(|p| p.edit_mode)
+}
+
+/// Polls until `pane` has an edit mode and returns it with that layout, so a wrong mode fails at
+/// once.
+pub fn wait_edit_mode<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    pane: PaneId,
+    what: &str,
+) -> (EditMode, Arc<PaneLayout>) {
+    let layout = poll_layout(
+        core,
+        waiter,
+        &format!("pane {pane} ({what}) to have a mode"),
+        |l| pane_edit_mode(l, pane).is_some(),
+    );
+    let mode =
+        pane_edit_mode(&layout, pane).expect("poll_layout returned only once the pane had a mode");
+    (mode, layout)
+}
+
+/// Whether the snapshot lists window `win` as showing a preview.
+pub fn in_previews<C: CoreApi + ?Sized>(core: &C, win: i64) -> bool {
+    core.read_snapshot().previews.contains_key(&win)
+}
+
+/// The active pane of `layout`, which a starter returned only once it was set.
+pub fn first_pane(layout: &PaneLayout) -> PaneId {
+    layout
+        .active
+        .expect("the starter returned only with an active first pane")
 }
 
 // --- The process's own threads ---------------------------------------------------

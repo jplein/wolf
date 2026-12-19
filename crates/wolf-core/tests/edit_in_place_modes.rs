@@ -5,10 +5,11 @@
 //! exits, a pane bound after a Neovim restart, and the modes a session client reads.
 //!
 //! Every core of the binary reads the edit-in-place setting from the binary's hermetic
-//! `wolf.sqlite`, so each case holds [`SETTING_LOCK`] for its whole run and writes the setting it
-//! starts from before it starts its core. A case flips the setting mid-run, to the value opposite
-//! the mode it expects, so a pane that took the setting at the wrong moment shows the wrong mode.
-//! An expected mode is computed by [`mode_for`], never by the `EditMode::from_setting` under test.
+//! `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run and writes the
+//! setting it starts from before it starts its core. A case flips the setting mid-run, to the value
+//! opposite the mode it expects, so a pane that took the setting at the wrong moment shows the
+//! wrong mode. An expected mode is computed by [`mode_for`], never by the `EditMode::from_setting`
+//! under test.
 //!
 //! A case whose assertions hold for any client takes any `CoreApi` and runs twice: `<name>` on a
 //! `WolfCore` in process, and `<name>_through_server` on a `SessionClient` through a session
@@ -25,17 +26,17 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    ex_command, interactive_sh, open_session, pane_window, poll_layout, poll_until, self_sigkill,
-    sh_script, split_by_op, start_panes, start_served_panes, sync_settle, term_key, wait_for_text,
-    win_terminal, window_file, FlushWaiter,
+    ex_command, first_pane, hold_setting, in_previews, interactive_sh, mode_for, open_session,
+    pane_edit_mode, pane_window, poll_layout, poll_until, self_sigkill, set_setting, sh_script,
+    split_by_op, start_panes, start_served_panes, sync_settle, term_key, wait_edit_mode,
+    wait_for_text, win_terminal, window_file, FlushWaiter,
 };
 use wolf_core::{
-    CoreApi, EditMode, Key, Liveness, PaneId, PaneLayout, SettingsStore, SplitOrientation,
-    TerminalTarget,
+    CoreApi, EditMode, Key, Liveness, PaneId, PaneLayout, SplitOrientation, TerminalTarget,
 };
 
 /// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
@@ -46,57 +47,6 @@ const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
 
 /// The Markdown file a case opens before it previews.
 const DOC: &str = "doc.md";
-
-/// Held by every case for its whole run, since every core of the binary reads the setting from
-/// one `wolf.sqlite`.
-static SETTING_LOCK: Mutex<()> = Mutex::new(());
-
-/// Takes [`SETTING_LOCK`], whether or not a case that held it panicked.
-fn hold_setting() -> MutexGuard<'static, ()> {
-    SETTING_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Writes the edit-in-place setting into the binary's hermetic `wolf.sqlite`, which every core of
-/// the binary reads.
-fn set_setting(on: bool) {
-    SettingsStore::open(&common::hermetic_state_dir()).set_edit_in_place(on);
-}
-
-/// The mode the setting `on` calls for: in place when on, else plain.
-fn mode_for(on: bool) -> EditMode {
-    if on {
-        EditMode::InPlace
-    } else {
-        EditMode::Plain
-    }
-}
-
-/// The mode of `pane` in `layout`; `None` when it has none or is not bound.
-fn mode_of(layout: &PaneLayout, pane: PaneId) -> Option<EditMode> {
-    layout.pane(pane).and_then(|p| p.edit_mode)
-}
-
-/// Polls until `pane` has a mode and returns it with that layout, so a wrong mode fails at once.
-fn wait_mode<C: CoreApi>(
-    core: &C,
-    waiter: &FlushWaiter,
-    pane: PaneId,
-    what: &str,
-) -> (EditMode, Arc<PaneLayout>) {
-    let layout = poll_layout(
-        core,
-        waiter,
-        &format!("pane {pane} ({what}) to have a mode"),
-        |l| mode_of(l, pane).is_some(),
-    );
-    let mode = mode_of(&layout, pane).expect("poll_layout returned only once the pane had a mode");
-    (mode, layout)
-}
-
-/// Whether the snapshot lists window `win` as showing a preview.
-fn in_previews<C: CoreApi>(core: &C, win: i64) -> bool {
-    core.read_snapshot().previews.contains_key(&win)
-}
 
 /// Writes [`DOC`] into `cwd`, edits it in Neovim's current window and waits until `win` shows it.
 fn edit_doc<C: CoreApi>(core: &C, waiter: &FlushWaiter, cwd: &Path, win: i64) {
@@ -116,15 +66,8 @@ fn wait_previewing<C: CoreApi>(core: &C, waiter: &FlushWaiter, pane: PaneId, win
         core,
         waiter,
         &format!("pane {pane} to show a preview in window {win} with no mode"),
-        |l| in_previews(core, win) && mode_of(l, pane).is_none(),
+        |l| in_previews(core, win) && pane_edit_mode(l, pane).is_none(),
     );
-}
-
-/// The active pane of `layout`, which a starter returned only once it was set.
-fn first_pane(layout: &PaneLayout) -> PaneId {
-    layout
-        .active
-        .expect("the starter returned only with an active first pane")
 }
 
 /// E1a: the first pane takes the setting, on.
@@ -157,7 +100,7 @@ fn first_pane_takes_the_setting_case<C: CoreApi>(on: bool, start: fn() -> Panes<
     set_setting(on);
     let (core, waiter, _cwd, layout) = start();
     let first = first_pane(&layout);
-    let (mode, _) = wait_mode(&core, &waiter, first, "the first pane");
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
     assert_eq!(
         mode,
         mode_for(on),
@@ -186,7 +129,7 @@ fn a_split_of_an_in_place_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
     set_setting(true);
     let (core, waiter, _cwd, layout) = start();
     let first = first_pane(&layout);
-    let (mode, _) = wait_mode(&core, &waiter, first, "the first pane");
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
     assert_eq!(
         mode,
         EditMode::InPlace,
@@ -195,8 +138,8 @@ fn a_split_of_an_in_place_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
 
     set_setting(false);
     let (second, _) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
-    let (split_mode, layout) = wait_mode(&core, &waiter, second, "the split");
-    let first_mode = mode_of(&layout, first);
+    let (split_mode, layout) = wait_edit_mode(&core, &waiter, second, "the split");
+    let first_mode = pane_edit_mode(&layout, first);
     assert_eq!(
         (split_mode, first_mode),
         (EditMode::InPlace, Some(EditMode::InPlace)),
@@ -225,7 +168,7 @@ fn a_new_window_from_a_plain_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
     set_setting(false);
     let (core, waiter, _cwd, layout) = start();
     let first = first_pane(&layout);
-    let (mode, _) = wait_mode(&core, &waiter, first, "the first pane");
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
     assert_eq!(
         mode,
         EditMode::Plain,
@@ -239,14 +182,15 @@ fn a_new_window_from_a_plain_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
         &waiter,
         "a typed :new to bind a new active pane with a mode",
         |l| {
-            l.active
-                .is_some_and(|a| a != first && l.leaves().contains(&a) && mode_of(l, a).is_some())
+            l.active.is_some_and(|a| {
+                a != first && l.leaves().contains(&a) && pane_edit_mode(l, a).is_some()
+            })
         },
     );
     let new = layout
         .active
         .expect("poll_layout returned only with a new active pane");
-    let new_mode = mode_of(&layout, new);
+    let new_mode = pane_edit_mode(&layout, new);
     assert_eq!(
         new_mode,
         Some(EditMode::Plain),
@@ -289,7 +233,7 @@ fn edit_on_a_preview_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
     let (core, waiter, cwd, layout) = start();
     let first = first_pane(&layout);
     let win = pane_window(&layout, first);
-    let (mode, _) = wait_mode(&core, &waiter, first, "the first pane");
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
     assert_eq!(
         mode,
         mode_for(!on),
@@ -310,7 +254,7 @@ fn edit_on_a_preview_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
         source > 0,
         "premise: edit_source on the preview edits {DOC}, but it answered {source}"
     );
-    let (edited, _) = wait_mode(&core, &waiter, first, "the pane Edit made an edit pane");
+    let (edited, _) = wait_edit_mode(&core, &waiter, first, "the pane Edit made an edit pane");
     assert_eq!(
         edited,
         mode_for(on),
@@ -356,7 +300,7 @@ fn edit_in_another_pane_into_a_preview_case<C: CoreApi>(on: bool, start: fn() ->
     let (core, waiter, cwd, layout) = start();
     let e = first_pane(&layout);
     let e_win = pane_window(&layout, e);
-    let (mode, _) = wait_mode(&core, &waiter, e, "E");
+    let (mode, _) = wait_edit_mode(&core, &waiter, e, "E");
     assert_eq!(mode, mode_for(!on), "premise: E takes the setting {}", !on);
     edit_doc(&core, &waiter, &cwd, e_win);
 
@@ -374,7 +318,7 @@ fn edit_in_another_pane_into_a_preview_case<C: CoreApi>(on: bool, start: fn() ->
                 && l.active == Some(e)
                 && l.leaves().iter().any(|&p| {
                     p != e
-                        && mode_of(l, p).is_none()
+                        && pane_edit_mode(l, p).is_none()
                         && l.pane(p).is_some_and(|b| in_previews(&core, b.win))
                 })
         },
@@ -404,8 +348,9 @@ fn edit_in_another_pane_into_a_preview_case<C: CoreApi>(on: bool, start: fn() ->
         bound > 0,
         "premise: edit_in_other into N's window {n_win} answered 0"
     );
-    let (n_mode, layout) = wait_mode(&core, &waiter, n, "N, which Edit in Another Pane edits in");
-    let e_mode = mode_of(&layout, e);
+    let (n_mode, layout) =
+        wait_edit_mode(&core, &waiter, n, "N, which Edit in Another Pane edits in");
+    let e_mode = pane_edit_mode(&layout, e);
     assert_eq!(
         (n_mode, e_mode),
         (mode_for(on), None),
@@ -450,7 +395,7 @@ fn edit_in_another_pane_into_a_split_case<C: CoreApi>(on: bool, start: fn() -> P
     let (core, waiter, cwd, layout) = start();
     let e = first_pane(&layout);
     let e_win = pane_window(&layout, e);
-    let (mode, _) = wait_mode(&core, &waiter, e, "E");
+    let (mode, _) = wait_edit_mode(&core, &waiter, e, "E");
     assert_eq!(mode, mode_for(!on), "premise: E takes the setting {}", !on);
     edit_doc(&core, &waiter, &cwd, e_win);
 
@@ -473,7 +418,7 @@ fn edit_in_another_pane_into_a_split_case<C: CoreApi>(on: bool, start: fn() -> P
         "the split to show the preview and E, which now edits, to have a mode",
         |l| {
             l.leaves().len() == 2
-                && mode_of(l, e).is_some()
+                && pane_edit_mode(l, e).is_some()
                 && l.leaves()
                     .iter()
                     .any(|&p| p != e && l.pane(p).is_some_and(|b| in_previews(&core, b.win)))
@@ -484,7 +429,7 @@ fn edit_in_another_pane_into_a_split_case<C: CoreApi>(on: bool, start: fn() -> P
         .iter()
         .find(|&&p| p != e)
         .expect("poll_layout returned only with a second leaf");
-    let (e_mode, n_mode) = (mode_of(&layout, e), mode_of(&layout, n));
+    let (e_mode, n_mode) = (pane_edit_mode(&layout, e), pane_edit_mode(&layout, n));
     assert_eq!(
         (e_mode, n_mode),
         (Some(mode_for(on)), None),
@@ -532,7 +477,7 @@ fn the_whole_tab_split_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
         &core,
         &waiter,
         "the only pane to show the session with no mode",
-        |l| win_terminal(&core, first_win) == Some(session) && mode_of(l, first).is_none(),
+        |l| win_terminal(&core, first_win) == Some(session) && pane_edit_mode(l, first).is_none(),
     );
     std::fs::write(cwd.join("d.md"), "# d\n").expect("failed to write d.md");
 
@@ -546,13 +491,13 @@ fn the_whole_tab_split_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
             let leaves = l.leaves();
             leaves.len() == 2
                 && leaves[1] == first
-                && mode_of(l, leaves[0]).is_some()
+                && pane_edit_mode(l, leaves[0]).is_some()
                 && l.pane(leaves[0])
                     .is_some_and(|b| window_file(&core, b.win).as_deref() == Some("d.md"))
         },
     );
     let new = layout.leaves()[0];
-    let new_mode = mode_of(&layout, new);
+    let new_mode = pane_edit_mode(&layout, new);
     assert_eq!(
         new_mode,
         Some(mode_for(on)),
@@ -595,7 +540,7 @@ fn another_file_keeps_the_mode_case<C: CoreApi>(on: bool, start: fn() -> Panes<C
     let (core, waiter, cwd, layout) = start();
     let first = first_pane(&layout);
     let win = pane_window(&layout, first);
-    let (mode, _) = wait_mode(&core, &waiter, first, "the first pane");
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
     assert_eq!(
         mode,
         mode_for(on),
@@ -614,7 +559,7 @@ fn another_file_keeps_the_mode_case<C: CoreApi>(on: bool, start: fn() -> Panes<C
             |file| file.as_deref() == Some(name),
         );
         let layout = sync_settle(&core, &waiter, NEGATIVE_SETTLE);
-        let after = mode_of(&layout, first);
+        let after = pane_edit_mode(&layout, first);
         assert_eq!(
             after,
             Some(mode),
@@ -649,7 +594,7 @@ fn a_terminal_pane_whose_shell_exits_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let (core, waiter, _cwd, layout) = start();
     let first = first_pane(&layout);
     let win = pane_window(&layout, first);
-    let (mode, _) = wait_mode(&core, &waiter, first, "the first pane");
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
     assert_eq!(
         mode,
         EditMode::InPlace,
@@ -666,7 +611,7 @@ fn a_terminal_pane_whose_shell_exits_case<C: CoreApi>(start: fn() -> Panes<C>) {
         &core,
         &waiter,
         "the pane to show the session with no mode",
-        |l| win_terminal(&core, win) == Some(id) && mode_of(l, first).is_none(),
+        |l| win_terminal(&core, win) == Some(id) && pane_edit_mode(l, first).is_none(),
     );
 
     set_setting(false);
@@ -684,10 +629,10 @@ fn a_terminal_pane_whose_shell_exits_case<C: CoreApi>(start: fn() -> Panes<C>) {
                 .is_some_and(|b| b.terminal.is_none());
             shows_buffer
                 && l.pane(first).is_some_and(|p| p.win == win)
-                && mode_of(l, first).is_some()
+                && pane_edit_mode(l, first).is_some()
         },
     );
-    let after = mode_of(&layout, first);
+    let after = pane_edit_mode(&layout, first);
     assert_eq!(
         after,
         Some(EditMode::Plain),
@@ -706,7 +651,7 @@ fn a_pane_bound_after_a_restart_takes_the_setting() {
     set_setting(true);
     let (core, waiter, _cwd, layout) = start_panes();
     let first = first_pane(&layout);
-    let (mode, _) = wait_mode(&core, &waiter, first, "the first pane");
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
     assert_eq!(
         mode,
         EditMode::InPlace,
@@ -731,13 +676,13 @@ fn a_pane_bound_after_a_restart_takes_the_setting() {
         "a pane of the restarted Neovim to be active with a mode",
         |l| {
             l.active
-                .is_some_and(|a| a != first && mode_of(l, a).is_some())
+                .is_some_and(|a| a != first && pane_edit_mode(l, a).is_some())
         },
     );
     let pane = layout
         .active
         .expect("poll_layout returned only with an active pane");
-    let after = mode_of(&layout, pane);
+    let after = pane_edit_mode(&layout, pane);
     assert_eq!(
         after,
         Some(EditMode::Plain),
@@ -761,9 +706,9 @@ fn a_client_reads_each_panes_mode_from_its_state() {
         &client,
         &waiter,
         "the client's layout to give the first pane a mode",
-        |l| mode_of(l, first).is_some(),
+        |l| pane_edit_mode(l, first).is_some(),
     );
-    let mode = mode_of(&layout, first);
+    let mode = pane_edit_mode(&layout, first);
     assert_eq!(
         mode,
         Some(EditMode::InPlace),
@@ -784,12 +729,12 @@ fn a_client_reads_each_panes_mode_from_its_state() {
             l.leaves().len() == 2
                 && l.leaves().iter().any(|&p| {
                     p != first
-                        && mode_of(l, p).is_none()
+                        && pane_edit_mode(l, p).is_none()
                         && l.pane(p).is_some_and(|b| in_previews(&client, b.win))
                 })
         },
     );
-    let after = mode_of(&layout, first);
+    let after = pane_edit_mode(&layout, first);
     assert_eq!(
         after,
         Some(EditMode::InPlace),

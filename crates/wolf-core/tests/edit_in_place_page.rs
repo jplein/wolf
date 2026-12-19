@@ -8,8 +8,8 @@
 //! tags as the buffer's lines change.
 //!
 //! Every core of the binary reads the edit-in-place setting from the binary's hermetic
-//! `wolf.sqlite`, so each case holds [`SETTING_LOCK`] for its whole run and writes the setting it
-//! starts from before it starts its core.
+//! `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run and writes the
+//! setting it starts from before it starts its core.
 //!
 //! A poll calls `sync_panes` before it reads the snapshot, since an in-process core advances its
 //! pane model, and so tells Neovim which windows edit in place, only on its caller's thread. A
@@ -38,19 +38,20 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    count_notifications, ex_command, focus_pane_now, grid_of_win, insert_text, key,
+    count_notifications, ex_command, focus_pane_now, grid_of_win, hold_setting, insert_text, key,
     notification_count, pane_window, poll_layout, poll_until, probe_values, self_sigkill,
-    split_by_op, start_panes, start_served_panes, sync_settle, type_str, window_file, FlushWaiter,
+    set_setting, split_by_op, start_panes, start_served_panes, sync_settle, type_str, window_file,
+    FlushWaiter,
 };
 use wolf_core::markdown::{preview_page, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
 use wolf_core::{
     CoreApi, EditMode, InPlaceInfo, InputEvent, Key, Liveness, MarkdownCursor, PaneId, PaneLayout,
-    PaneOp, SettingsStore, SplitOrientation,
+    PaneOp, SplitOrientation,
 };
 
 /// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
@@ -78,21 +79,6 @@ const NOTES: &str = "notes.txt";
 /// The bytes of I12's image beside [`DOC`].
 const IMG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nbeside the page";
 
-/// Held by every case for its whole run, since every core of the binary reads the setting from
-/// one `wolf.sqlite`.
-static SETTING_LOCK: Mutex<()> = Mutex::new(());
-
-/// Takes [`SETTING_LOCK`], whether or not a case that held it panicked.
-fn hold_setting() -> MutexGuard<'static, ()> {
-    SETTING_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Writes the edit-in-place setting into the binary's hermetic `wolf.sqlite`, which every core of
-/// the binary reads.
-fn set_setting(on: bool) {
-    SettingsStore::open(&common::hermetic_state_dir()).set_edit_in_place(on);
-}
-
 /// A started case: its core, its waiter, its cwd holding [`DOC`], and its first pane and that
 /// pane's window.
 struct Case<C> {
@@ -104,7 +90,7 @@ struct Case<C> {
 }
 
 /// Writes the setting `on`, starts a core from `start`, writes [`DOC`] into its cwd and waits for
-/// the first pane's mode, which must be the setting's. The caller holds [`SETTING_LOCK`].
+/// the first pane's mode, which must be the setting's. The caller holds [`hold_setting`]'s lock.
 fn start_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) -> Case<C> {
     set_setting(on);
     let (core, waiter, cwd, layout) = start();

@@ -6,10 +6,10 @@
 //! focused over an active preview of it.
 //!
 //! Every core of the binary reads the edit-in-place setting from the binary's hermetic
-//! `wolf.sqlite`, so each case holds [`SETTING_LOCK`] for its whole run and writes the setting it
-//! starts from before it starts its core. A case flips the setting before it places, to the
-//! value opposite the mode it expects, so a pane that took the setting where it should have kept
-//! its mode shows the wrong mode. An expected mode is computed by [`mode_for`].
+//! `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run and writes the
+//! setting it starts from before it starts its core. A case flips the setting before it places,
+//! to the value opposite the mode it expects, so a pane that took the setting where it should have
+//! kept its mode shows the wrong mode. An expected mode is computed by [`mode_for`].
 //!
 //! Each case takes any `CoreApi` and runs twice: `<name>` on a `WolfCore` in process, and
 //! `<name>_through_server` on a `SessionClient` through a session server. The file L1 to L3 place
@@ -29,14 +29,15 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    ex_command, focus_pane_now, pane_window, poll_layout, poll_until, split_by_op, start_panes,
-    start_served_panes, sync_settle, window_file, FlushWaiter,
+    ex_command, first_pane, focus_pane_now, hold_setting, in_previews, mode_for, pane_edit_mode,
+    pane_window, poll_layout, poll_until, set_setting, split_by_op, start_panes,
+    start_served_panes, sync_settle, wait_edit_mode, window_file, FlushWaiter,
 };
-use wolf_core::{CoreApi, EditMode, PaneId, PaneLayout, SettingsStore, SplitOrientation};
+use wolf_core::{CoreApi, EditMode, PaneId, PaneLayout, SplitOrientation};
 
 /// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
 type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
@@ -49,51 +50,6 @@ const A_FILE: &str = "a.md";
 
 /// The Markdown file pane B previews before a file is placed.
 const DOC: &str = "doc.md";
-
-/// Held by every case for its whole run, since every core of the binary reads the setting from
-/// one `wolf.sqlite`.
-static SETTING_LOCK: Mutex<()> = Mutex::new(());
-
-/// Takes [`SETTING_LOCK`], whether or not a case that held it panicked.
-fn hold_setting() -> MutexGuard<'static, ()> {
-    SETTING_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Writes the edit-in-place setting into the binary's hermetic `wolf.sqlite`, which every core of
-/// the binary reads.
-fn set_setting(on: bool) {
-    SettingsStore::open(&common::hermetic_state_dir()).set_edit_in_place(on);
-}
-
-/// The mode the setting `on` calls for: in place when on, else plain.
-fn mode_for(on: bool) -> EditMode {
-    if on {
-        EditMode::InPlace
-    } else {
-        EditMode::Plain
-    }
-}
-
-/// The mode of `pane` in `layout`; `None` when it has none or is not bound.
-fn mode_of(layout: &PaneLayout, pane: PaneId) -> Option<EditMode> {
-    layout.pane(pane).and_then(|p| p.edit_mode)
-}
-
-/// Polls until `pane` has a mode and returns it.
-fn wait_mode<C: CoreApi>(core: &C, waiter: &FlushWaiter, pane: PaneId, what: &str) -> EditMode {
-    let layout = poll_layout(
-        core,
-        waiter,
-        &format!("pane {pane} ({what}) to have a mode"),
-        |l| mode_of(l, pane).is_some(),
-    );
-    mode_of(&layout, pane).expect("poll_layout returned only once the pane had a mode")
-}
-
-/// Whether the snapshot lists window `win` as showing a preview.
-fn in_previews<C: CoreApi>(core: &C, win: i64) -> bool {
-    core.read_snapshot().previews.contains_key(&win)
-}
 
 /// The file name of the source window `win` previews, by the snapshot's `previews`; `None` when
 /// it shows no preview.
@@ -139,7 +95,7 @@ fn a_beside_a_preview<C: CoreApi>(
     let (b, layout) = split_by_op(core, waiter, SplitOrientation::Vertical);
     let b_win = pane_window(&layout, b);
     edit_in(core, waiter, b_win, DOC);
-    let b_mode = wait_mode(core, waiter, b, "B, before its preview");
+    let (b_mode, _) = wait_edit_mode(core, waiter, b, "B, before its preview");
 
     let preview = core.open_preview();
     assert!(
@@ -152,19 +108,12 @@ fn a_beside_a_preview<C: CoreApi>(
         &format!("premise: B ({b}) to preview {DOC} in window {b_win} with no mode, B active"),
         |l| {
             preview_source(core, b_win).as_deref() == Some(DOC)
-                && mode_of(l, b).is_none()
+                && pane_edit_mode(l, b).is_none()
                 && l.active == Some(b)
                 && l.leaves() == [a, b]
         },
     );
     (a, b, b_mode)
-}
-
-/// The active pane of `layout`, which a starter returned only once it was set.
-fn first_pane(layout: &PaneLayout) -> PaneId {
-    layout
-        .active
-        .expect("the starter returned only with an active first pane")
 }
 
 /// L1i: an active in-place pane takes the placed file and stays in place under the setting off.
@@ -207,7 +156,7 @@ fn the_active_editor_pane_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
     let (b, layout) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
     let b_win = pane_window(&layout, b);
     edit_in(&core, &waiter, b_win, "b.md");
-    let b_mode = wait_mode(&core, &waiter, b, "B");
+    let (b_mode, _) = wait_edit_mode(&core, &waiter, b, "B");
     assert_eq!(
         b_mode,
         mode_for(on),
@@ -227,7 +176,7 @@ fn the_active_editor_pane_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
         |files| *files == (Some(A_FILE.to_owned()), Some("f.md".to_owned())),
     );
     let layout = sync_settle(&core, &waiter, NEGATIVE_SETTLE);
-    let after = (layout.leaves(), layout.active, mode_of(&layout, b));
+    let after = (layout.leaves(), layout.active, pane_edit_mode(&layout, b));
     assert_eq!(
         after,
         (vec![a, b], Some(b), Some(mode_for(on))),
@@ -282,7 +231,7 @@ fn a_markdown_file_is_previewed_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let layout = sync_settle(&core, &waiter, NEGATIVE_SETTLE);
     let after = (
         preview_source(&core, b_win),
-        mode_of(&layout, b),
+        pane_edit_mode(&layout, b),
         window_file(&core, a_win),
         layout.leaves(),
         layout.active,
@@ -338,11 +287,11 @@ fn a_file_the_preview_pane_cannot_show_case<C: CoreApi>(start: fn() -> Panes<C>)
         |l| {
             window_file(&core, b_win).as_deref() == Some("notes.txt")
                 && !in_previews(&core, b_win)
-                && mode_of(l, b).is_some()
+                && pane_edit_mode(l, b).is_some()
         },
     );
     let after = (
-        mode_of(&layout, b),
+        pane_edit_mode(&layout, b),
         window_file(&core, a_win),
         layout.leaves(),
         layout.active,
@@ -447,7 +396,7 @@ fn a_pane_on_the_file_is_focused_case<C: CoreApi>(on: bool, start: fn() -> Panes
     let after = (
         layout.leaves(),
         preview_source(&core, b_win),
-        mode_of(&layout, a),
+        pane_edit_mode(&layout, a),
     );
     assert_eq!(
         after,

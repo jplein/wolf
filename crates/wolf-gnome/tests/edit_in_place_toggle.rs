@@ -5,34 +5,19 @@
 //! toast (`specs/pane-model.md#toggle-edit-in-place`).
 //!
 //! Both cases read the setting from the binary's hermetic `wolf.sqlite`, which the server's core
-//! reads too, so each holds [`SETTING_LOCK`] for its whole run and writes the setting it starts
-//! from before its core starts. No display and no compositor: the function takes the tab's core
-//! cell, not a widget. Requires `WOLF_NVIM_BIN`, which `common::config_in` panics without.
+//! reads too, so each holds [`hold_setting`]'s lock for its whole run and writes the setting it
+//! starts from before its core starts. No display and no compositor: the function takes the tab's
+//! core cell, not a widget. Requires `WOLF_NVIM_BIN`, which `common::config_in` panics without.
 
 mod common;
 
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
-use wolf_core::{
-    ClientOptions, EditMode, InputEvent, SessionClient, SettingsStore, EDIT_IN_PLACE_OFF_TOAST,
-    EDIT_IN_PLACE_ON_TOAST,
-};
+use wolf_core::{EditMode, InputEvent, EDIT_IN_PLACE_OFF_TOAST, EDIT_IN_PLACE_ON_TOAST};
 use wolf_gnome::pane_view::toggle_edit_in_place;
 use wolf_gnome::tab_core::TabCore;
-use wolf_gnome::tab_view::CoreCell;
 
-use common::{
-    config_in, hermetic_state_dir, unique_temp_dir, wake_channel, FlushWaiter, DEFAULT_COLS,
-    DEFAULT_ROWS, FLUSH_TIMEOUT,
-};
-
-/// Held by every case for its whole run, since every core of the binary reads the setting from
-/// one `wolf.sqlite`.
-static SETTING_LOCK: Mutex<()> = Mutex::new(());
+use common::{close_tab, hold_setting, poll_core, settings, start_tab, unique_temp_dir};
 
 /// The Markdown file the preview case writes into its core's working directory and previews.
 const DOC: &str = "doc.md";
@@ -41,59 +26,6 @@ const DOC: &str = "doc.md";
 /// has shown by the time this does. Premise, measured on the pinned Neovim: two echoes sent one
 /// after the other both stay in the toast, the later one beside the earlier, not over it.
 const MARKER: &str = "edit in place marker";
-
-/// How often a case reads the snapshot or the layout again.
-const POLL: Duration = Duration::from_millis(50);
-
-/// Takes [`SETTING_LOCK`], whether or not a case that held it panicked.
-fn hold_setting() -> MutexGuard<'static, ()> {
-    SETTING_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A store on the binary's hermetic `wolf.sqlite`.
-fn settings() -> SettingsStore {
-    SettingsStore::open(&hermetic_state_dir())
-}
-
-/// A tab's core cell over a session server inside the test, started in `cwd`, and its waiter.
-fn start_tab(cwd: PathBuf) -> (CoreCell, FlushWaiter) {
-    let (wake, waiter) = wake_channel();
-    let client = SessionClient::start_in_process(
-        config_in(cwd, DEFAULT_COLS, DEFAULT_ROWS),
-        wake,
-        ClientOptions::default(),
-    )
-    .expect("SessionClient::start_in_process failed (is WOLF_NVIM_BIN a valid nvim?)");
-    waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
-    let cell: CoreCell = Rc::new(RefCell::new(Some(TabCore {
-        client: Box::new(client),
-        session: None,
-        machine: None,
-    })));
-    (cell, waiter)
-}
-
-/// Runs `read` over the cell's core until `done` holds of its answer or [`FLUSH_TIMEOUT`]
-/// passes, and returns the last answer.
-fn poll_core<T>(
-    cell: &CoreCell,
-    waiter: &FlushWaiter,
-    read: impl Fn(&TabCore) -> T,
-    done: impl Fn(&T) -> bool,
-) -> T {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    loop {
-        let seen = {
-            let core = cell.borrow();
-            read(core.as_ref().expect("the case's core was taken out"))
-        };
-        if done(&seen) || Instant::now() >= deadline {
-            return seen;
-        }
-        waiter.drain();
-        std::thread::sleep(POLL);
-    }
-}
 
 /// The toast's lines, each its chunks' text, joined with `\n`.
 fn toast_text(core: &TabCore) -> String {
@@ -113,14 +45,6 @@ fn active_mode(core: &TabCore) -> Option<EditMode> {
         .active
         .and_then(|active| layout.pane(active))
         .and_then(|pane| pane.edit_mode)
-}
-
-/// Closes the case's core.
-fn close(cell: &CoreCell) {
-    let Some(core) = cell.borrow_mut().take() else {
-        panic!("the case's core was taken out");
-    };
-    core.close(false);
 }
 
 /// TE6. With the setting off and the first pane, an edit pane, active, the toggle turns that pane
@@ -170,7 +94,7 @@ fn the_toggle_on_an_edit_pane_flips_it_and_the_setting_with_no_toast() {
              {text:?}: {toast:?}"
         );
     }
-    close(&cell);
+    close_tab(&cell);
 }
 
 /// TE7. With a preview pane active, the toggle flips the setting and says what it became in the
@@ -240,5 +164,5 @@ fn the_toggle_on_a_preview_flips_the_setting_and_says_so_in_the_toast() {
              the setting before the flip"
         );
     }
-    close(&cell);
+    close_tab(&cell);
 }
