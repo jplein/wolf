@@ -170,6 +170,21 @@ public func wolf_ffi_dom_fixture<GenericIntoRustString: IntoRustString>(_ name: 
 public func wolf_ffi_dom_check<GenericIntoRustString: IntoRustString>(_ fixture: GenericIntoRustString, _ metrics: GenericIntoRustString) -> RustVec<RustString> {
     RustVec(ptr: __swift_bridge__$wolf_ffi_dom_check({ let rustString = fixture.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = metrics.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
+public func wolf_ffi_active_range_script() -> RustString {
+    RustString(ptr: __swift_bridge__$wolf_ffi_active_range_script())
+}
+public func wolf_ffi_active_range_fixture_names() -> RustVec<RustString> {
+    RustVec(ptr: __swift_bridge__$wolf_ffi_active_range_fixture_names())
+}
+public func wolf_ffi_active_range_fixture<GenericIntoRustString: IntoRustString>(_ name: GenericIntoRustString) -> RustString {
+    RustString(ptr: __swift_bridge__$wolf_ffi_active_range_fixture({ let rustString = name.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
+public func wolf_ffi_active_range_scenario<GenericIntoRustString: IntoRustString>(_ name: GenericIntoRustString) -> RustString {
+    RustString(ptr: __swift_bridge__$wolf_ffi_active_range_scenario({ let rustString = name.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
+public func wolf_ffi_active_range_check<GenericIntoRustString: IntoRustString>(_ fixture: GenericIntoRustString, _ readings: GenericIntoRustString) -> RustVec<RustString> {
+    RustVec(ptr: __swift_bridge__$wolf_ffi_active_range_check({ let rustString = fixture.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = readings.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
 public func wolf_ffi_cell_shapes_first() -> UInt32 {
     __swift_bridge__$wolf_ffi_cell_shapes_first()
 }

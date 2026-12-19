@@ -283,9 +283,9 @@ use super::*;
 ///   OCRed nowhere. Its observables are a CHROMATIC-PIXEL count inside each of two
 ///   self-located code blocks, plus the Neovim readback naming the injected langtree.
 ///   No rendered word is a colour, so no fixture filename can reach either half.
-/// * The `preview_dom` tests capture nothing and OCR nothing: their observables are the
-///   metrics their payload's script returns from a page it loads itself, with no app, sidebar
-///   or cwd listing on screen for a filename to reach.
+/// * The `preview_dom` and `preview_active_range` tests capture nothing and OCR nothing: their
+///   observables are the readings their payload's script returns from a page it loads itself,
+///   with no app, sidebar or cwd listing on screen for a filename to reach.
 /// * `file_picker_covers_the_live_preview_under_cage` is another: two captures,
 ///   OCRed neither. Its observables are pixel counts inside one self-located
 ///   rectangle, read once with the picker closed and once with it open, and the

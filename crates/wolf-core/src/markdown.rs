@@ -286,6 +286,8 @@ use pulldown_latex::{
 
 use crate::render::{PreviewColours, Rgb};
 
+pub mod active_range;
+pub mod active_range_metrics;
 pub mod dom_metrics;
 
 /// The extensions of a Markdown file, compared case-insensitively: what content

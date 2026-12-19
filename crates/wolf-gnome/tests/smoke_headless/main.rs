@@ -22,8 +22,9 @@
 //! declared below, and each smoke's own doc states its evidence.
 //!
 //! Every `*_under_cage` test is a cage smoke: it launches the real binary under `cage`,
-//! and it runs in the standard suite. The `preview_dom` tests are the exception: under `cage`
-//! they launch this binary's `#[ignore]`d payload instead of the app. Every other test, that
+//! and it runs in the standard suite. The `preview_dom` and `preview_active_range` tests are the
+//! exception: under `cage` they launch this binary's `#[ignore]`d payload instead of the app.
+//! Every other test, that
 //! payload aside, is a compositor-free guard, which
 //! mechanically enforces an invariant the cage smokes depend on but cannot check
 //! themselves: none calls `require_smoke_env`, takes a global cage slot or spawns a
@@ -197,6 +198,7 @@ mod panes;
 mod pointer;
 mod pointer_harness;
 mod preview;
+mod preview_active_range;
 mod preview_appearance;
 mod preview_click;
 mod preview_dom;

@@ -22,6 +22,12 @@ body.wolf-markdown {
   background-color: var(--wolf-normal-bg, var(--wolf-theme-bg));
 }
 
+/* An active range's slot paints the body's colour itself, so no container's background shows.
+ * See specs/markdown-stylesheet.md#the-slot */
+body.wolf-markdown .wolf-slot {
+  background-color: var(--wolf-normal-bg, var(--wolf-theme-bg));
+}
+
 body.wolf-markdown h1 {
   color: var(--wolf-h1, var(--wolf-theme-heading));
 }

@@ -1,6 +1,6 @@
 # Markdown preview stylesheet
 
-This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) of a page.
+This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) and [active range](#active-range) of a page.
 
 A difference between this file and either stylesheet is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
 
@@ -112,6 +112,39 @@ A unit span carries the class `wolf-src`, so the marker rule makes it a zero-siz
 
 The tags move nothing. No unit is wrapped in an element, an attribute or a comment lays out no box, and no selector of `base.css` stops matching an element for them, so every block of a page is laid out where it is without them. The [DOM tests](#tests), whose pages carry the tags, check the stylesheet's rules on both front-ends.
 
+## Active range
+
+The page of an edit pane that edits in place shows the units under the cursor, the active range, as raw source in a slot, and the rest of the document rendered. The page logic is core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), one source that each front-end evaluates in the page as it does its own page functions. It defines `window.__wolfInPlace` with these functions:
+
+- `activate(first, last, height)` makes the units that share a line with the 1-based source lines `first` to `last` the active range, behind one slot `height` CSS pixels tall. It releases the range active before, and given the active range again it changes only the slot's height.
+- `deactivate()` releases the active range.
+- `reapply()` applies the active range to the body as it stands. A front-end that swaps a pushed body into the page calls it in the same JavaScript task as the swap, so no frame shows the new body with nothing active.
+- `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
+
+A caller passes whole units, as the [unit table](#unit-tags) gives them. A range that shares a line with no unit hides nothing and places no slot.
+
+### Hidden units
+
+Every node of an active unit lays out no box, and every unit outside the range stays rendered. A leaf with an element of its own is not displayed, and the nodes between a tight item's spans or a raw-markup block's comments move into a holder that is not displayed, and move back when the range is released. An active table is hidden whole.
+
+A list item is never hidden, so its nested lists and its siblings stay rendered. Each list item whose first unit tag in document order belongs to an active unit shows no bullet or number, through `list-style-type: none`. That is the whole rendered form of an empty item, and it hides the outer item's bullet of `- - a` too, whose line belongs to the inner item's unit.
+
+Releasing a range restores every node and style it changed, so after `deactivate()` every unit is displayed and the page is laid out exactly as if nothing had ever been activated.
+
+### The slot
+
+While a range is active one slot stands in its place: an empty `div` of the class `wolf-slot`, before the first tag of the range's first unit, or inside the empty item when that unit is one. Its height is the caller's, and it has no margin above or below, so the blocks around it keep their own.
+
+Its left edge and width are the content column's, the body's content box, whatever containers hold the unit, through negative side margins. The raw source it will hold starts at the source's first column, so the slot is never indented like the unit's siblings. The theme paints it in the body's background colour, so it shows the page's background inside any container.
+
+### Page rules
+
+`activate()`, `deactivate()` and `reapply()` each hold `window.scrollY` across their change of the page, scrolling back to it when the engine's scroll anchoring moved it. So the change scrolls nothing: everything above the range it changes, on a retarget above the upper of the range left and the range entered, keeps its place on screen, and a slot whose height changes grows or shrinks downward. Going down, a retarget's new slot therefore stands lower or higher than its rendered form stood, by the difference between the left range's rendered height and its slot's height.
+
+`activate()` then scrolls only when the slot is not wholly inside the viewport, `window.innerHeight` tall, and by the least whole number of pixels that shows it, with its top and bottom in the document's coordinates: to `ceil(bottom - innerHeight)` when it is below, and to `floor(top)` when it is above. A slot that no whole scroll position shows whole is shown from its top, at `floor(top)`. Scrolling never changes the active range, and a slot scrolled out of view keeps its height.
+
+Every scroll the page makes is `window.scrollTo` with a whole number of CSS pixels, never `window.scrollBy` and never a fraction. After a fractional scroll, WebKitGTK's compositor paints at an offset that keeps the fraction while `window.scrollY` drops it, as the presentation prototype measured from captured frames. The difference adds up over calls, 2 px after six retargets, and lasts until the next wheel scroll, so a grid placed from `slot()` would sit that far off the slot.
+
 ## Colours
 
 Every colour the theme declares is the live Neovim colorscheme's, so a preview matches the editor beside it. Each takes the first group of its chain below that sets the channel, and every chain ends at a `Normal` channel, so a colorscheme defines the whole page. Core resolves the chains in one place, `Snapshot::preview_colours` in [`render.rs`](../crates/wolf-core/src/render.rs), from the groups [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) reports and the `Normal` colours the grid fills with.
@@ -140,3 +173,7 @@ Each front-end puts the properties, as `preview_colour_properties` in [`markdown
 The stylesheet's tests are the DOM tests. `MEASURE_SCRIPT` in [`dom_metrics.rs`](../crates/wolf-core/src/markdown/dom_metrics.rs) reads a loaded preview page's laid-out blocks, their computed styles, its faces and its elements' colours, and `check` there judges that reading against this spec's rules for a fixture of `crates/wolf-core/tests/testdata/stylesheet/`, each violation naming its section here. Each fixture declares the top-level blocks its page renders, and `check` judges no page whose blocks differ, so an empty body or an extra wrapper fails though it may break no rule.
 
 Each front-end runs every fixture in its own preview web view: wolf-gnome's [`preview_dom.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_dom.rs) in WebKitGTK, and wolf-macos's [`PreviewStylesheetDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift) in the app's `WKWebView`, reaching `check` through wolf-ffi. The macOS tests also run the colours fixture with no colour on the root in both the light and the dark colour scheme, so `check` judges both of the theme's palettes. `markdown_render.rs` checks the declared values.
+
+The [active range](#active-range)'s tests run its page logic in the same web views. For a fixture of `crates/wolf-core/tests/testdata/active-range/`, `scenario_script` in [`active_range_metrics.rs`](../crates/wolf-core/src/markdown/active_range_metrics.rs) composes one script that installs `ACTIVE_RANGE_SCRIPT`, runs the fixture's steps and reads the page after each, and `check` there judges the readings against the section's rules, each violation naming its subsection.
+
+wolf-gnome's [`preview_active_range.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_active_range.rs) and wolf-macos's [`PreviewActiveRangeDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run every such fixture. The stylesheet's DOM tests measure each of their pages with the page logic installed and nothing active.

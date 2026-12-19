@@ -1427,6 +1427,21 @@ mod ffi {
         // A free fn needing no live core, which the app does not call: a line per violation of
         // fixture `fixture` that `check` finds in `metrics`, or one saying why it judged nothing.
         fn wolf_ffi_dom_check(fixture: String, metrics: String) -> Vec<String>;
+        // A free fn needing no live core: the active range's page logic, `ACTIVE_RANGE_SCRIPT`
+        // of wolf-core's `active_range`.
+        fn wolf_ffi_active_range_script() -> String;
+        // A free fn needing no live core, which the app does not call: the file stem of each
+        // active-range fixture `wolf_ffi_active_range_fixture` serves.
+        fn wolf_ffi_active_range_fixture_names() -> Vec<String>;
+        // A free fn needing no live core, which the app does not call: the text of active-range
+        // fixture `name`, a file stem of wolf-core's `tests/testdata/active-range/`, or "".
+        fn wolf_ffi_active_range_fixture(name: String) -> String;
+        // A free fn needing no live core, which the app does not call: the scenario script of
+        // active-range fixture `name`, or "" for none or for a fixture that does not parse.
+        fn wolf_ffi_active_range_scenario(name: String) -> String;
+        // A free fn needing no live core, which the app does not call: a line per violation of
+        // fixture `fixture` that `check` finds in `readings`, or one saying why it judged nothing.
+        fn wolf_ffi_active_range_check(fixture: String, readings: String) -> Vec<String>;
         // A free fn needing no live core: the lowest code point `wolf_ffi_cell_shapes` draws,
         // `wolf_core::FIRST_SHAPED_CHAR`.
         fn wolf_ffi_cell_shapes_first() -> u32;
@@ -3726,6 +3741,113 @@ pub fn wolf_ffi_dom_check(fixture: String, metrics: String) -> Vec<String> {
 /// The text of the stylesheet fixture `name` in [`DOM_FIXTURES`], if any.
 fn dom_fixture(name: &str) -> Option<&'static str> {
     DOM_FIXTURES
+        .iter()
+        .find(|&&(fixture, _)| fixture == name)
+        .map(|&(_, text)| text)
+}
+
+/// The active-range fixtures of wolf-core's `tests/testdata/active-range/`, each by its file
+/// stem, which [`wolf_ffi_active_range_fixture`], [`wolf_ffi_active_range_scenario`] and
+/// [`wolf_ffi_active_range_check`] serve.
+const ACTIVE_RANGE_FIXTURES: [(&str, &str); 2] = [
+    (
+        "kinds",
+        include_str!("../../wolf-core/tests/testdata/active-range/kinds.markdown"),
+    ),
+    (
+        "scrolling",
+        include_str!("../../wolf-core/tests/testdata/active-range/scrolling.markdown"),
+    ),
+];
+
+/// What [`wolf_ffi_active_range_check`] answers when the check panics: a line, so that a panic
+/// never reads as the empty answer that passes.
+const ACTIVE_RANGE_CHECK_PANICKED: &str = "the active-range check panicked, so it judged nothing";
+
+/// Returns [`wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT`], the active range's page
+/// logic, which a front-end evaluates in a preview page.
+///
+/// A free FFI fn (no live core required), which the macOS DOM tests read.
+#[must_use]
+pub fn wolf_ffi_active_range_script() -> String {
+    guarded(None, String::new(), || {
+        wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT.to_owned()
+    })
+}
+
+/// Returns the file stem of each active-range fixture [`wolf_ffi_active_range_fixture`] serves,
+/// in the order the bridge holds them, so that a test runs every fixture without a list of its
+/// own.
+///
+/// A free FFI fn (no live core required), which the macOS active-range tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_active_range_fixture_names() -> Vec<String> {
+    guarded(None, Vec::new(), || {
+        ACTIVE_RANGE_FIXTURES
+            .iter()
+            .map(|&(stem, _)| stem.to_owned())
+            .collect()
+    })
+}
+
+/// Returns the text of the active-range fixture `name`, a file stem of wolf-core's
+/// `tests/testdata/active-range/`, or the empty string when no fixture has that name.
+///
+/// A free FFI fn (no live core required), which the macOS active-range tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_active_range_fixture(name: String) -> String {
+    guarded(None, String::new(), || {
+        active_range_fixture(&name).unwrap_or_default().to_owned()
+    })
+}
+
+/// Returns the scenario script of the active-range fixture `name`, as
+/// [`wolf_core::markdown::active_range_metrics::Fixture::scenario_script`] composes it, or the
+/// empty string when no fixture has that name or the fixture does not parse.
+///
+/// A free FFI fn (no live core required), which the macOS active-range tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_active_range_scenario(name: String) -> String {
+    guarded(None, String::new(), || {
+        active_range_fixture(&name)
+            .and_then(|text| wolf_core::markdown::active_range_metrics::Fixture::parse(text).ok())
+            .map(|fixture| fixture.scenario_script())
+            .unwrap_or_default()
+    })
+}
+
+/// Judges `readings`, the JSON that the scenario of the active-range fixture `fixture` returned
+/// in a loaded preview page, through [`wolf_core::markdown::active_range_metrics::check`]. It
+/// answers one line per violation, the violation's `Display`.
+///
+/// An unknown fixture, a fixture that does not parse, readings `check` cannot judge and a panic
+/// each answer one line saying so, so only the empty answer is a pass.
+///
+/// A free FFI fn (no live core required), which the macOS active-range tests call; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_active_range_check(fixture: String, readings: String) -> Vec<String> {
+    guarded(None, vec![ACTIVE_RANGE_CHECK_PANICKED.to_owned()], || {
+        let Some(text) = active_range_fixture(&fixture) else {
+            return vec![format!("no active-range fixture is named {fixture:?}")];
+        };
+        let parsed = match wolf_core::markdown::active_range_metrics::Fixture::parse(text) {
+            Ok(parsed) => parsed,
+            Err(e) => return vec![format!("fixture {fixture:?} does not parse: {e}")],
+        };
+        match wolf_core::markdown::active_range_metrics::check(&parsed, &readings) {
+            Ok(violations) => violations.iter().map(ToString::to_string).collect(),
+            Err(e) => vec![format!("the check could not judge the readings: {e}")],
+        }
+    })
+}
+
+/// The text of the active-range fixture `name` in [`ACTIVE_RANGE_FIXTURES`], if any.
+fn active_range_fixture(name: &str) -> Option<&'static str> {
+    ACTIVE_RANGE_FIXTURES
         .iter()
         .find(|&&(fixture, _)| fixture == name)
         .map(|&(_, text)| text)

@@ -2,15 +2,19 @@
 //! `tests/testdata/stylesheet/` into a preview web view built by the app's own constructor,
 //! reads the laid-out page with `MEASURE_SCRIPT`, and asserts that `check` finds no violation of
 //! specs/markdown-stylesheet.md in it, its colours included: each coloured element in the colour
-//! the root style carries for it, or in the theme's palette when the root carries none. One test
+//! the root style carries for it, or in the theme's palette when the root carries none. Each page
+//! is measured with the active range's page logic, `ACTIVE_RANGE_SCRIPT`, installed and nothing
+//! active, so the rules hold on a page that can edit in place before any unit is active. One test
 //! loads every fixture of the directory with no colour on the root, and DG1 and DG2 load the
 //! colours fixture under given root colours.
 //!
 //! No app runs. Each fixture runs this binary again inside a cage of its own, on the `#[ignore]`d
 //! payload [`measure_page_payload`], which builds the view, loads the fixture's page as
-//! `preview_page` composes it, and writes the script's JSON into the cage's runtime directory;
-//! the test then judges that JSON against the fixture's expectations, its top-level blocks
-//! included. Nothing is captured or OCRed.
+//! `preview_page` composes it, runs the script its test gives it, and writes the JSON the script
+//! answers into the cage's runtime directory; the test then judges that JSON against the
+//! fixture's expectations, its top-level blocks included. Nothing is captured or OCRed. The
+//! `preview_active_range` tests run their scenarios through the same payload, by
+//! [`fixture_page`] and [`cage_reading`].
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -21,6 +25,7 @@ use gtk::{gio, glib};
 // Targeted, never `webkit6::prelude::*`: see crates/wolf-gnome/src/pane_view/preview.rs.
 use webkit6::prelude::WebViewExt;
 
+use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
 use wolf_core::markdown::{preview_page, render_body, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
@@ -44,11 +49,18 @@ const DOM_BASE_ENV: &str = "WOLF_DOM_BASE";
 /// The variable naming the file the payload writes the script's JSON to.
 const DOM_OUT_ENV: &str = "WOLF_DOM_OUT";
 
+/// The variable naming the file holding the script the payload runs, as the body of an async
+/// function, once the page has loaded.
+const DOM_SCRIPT_ENV: &str = "WOLF_DOM_SCRIPT";
+
 /// The page file's name in the cage's runtime directory.
 const DOM_PAGE_NAME: &str = "wolf_gnome_dom_page.html";
 
 /// The JSON file's name in the cage's runtime directory.
 const DOM_OUT_NAME: &str = "wolf_gnome_dom_metrics.json";
+
+/// The script file's name in the cage's runtime directory.
+const DOM_SCRIPT_NAME: &str = "wolf_gnome_dom_script.js";
 
 /// How long the payload waits for the page to load and the script to answer. The page's faces
 /// are inline `data:` URIs, so nothing waits on a network; widen it, never tighten it, when a
@@ -88,10 +100,11 @@ const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
     Rgb { r, g, b }
 }
 
-/// The payload each DOM test runs inside its cage: loads the page `WOLF_DOM_PAGE` names under
-/// the base URI `WOLF_DOM_BASE` into a view from `wolf_gnome::pane_view::new_preview_view`, in a
-/// presented window, runs `MEASURE_SCRIPT` once the load finishes, and writes the JSON it returns
-/// to `WOLF_DOM_OUT`. It panics naming the failed load, the script's error or the deadline.
+/// The payload each DOM test and active-range test runs inside its cage: loads the page
+/// `WOLF_DOM_PAGE` names under the base URI `WOLF_DOM_BASE` into a view from
+/// `wolf_gnome::pane_view::new_preview_view`, in a presented window, runs the script the file
+/// `WOLF_DOM_SCRIPT` names once the load finishes, and writes the string it returns to
+/// `WOLF_DOM_OUT`. It panics naming the failed load, the script's error or the deadline.
 ///
 /// It returns at once when `WOLF_DOM_PAGE` is unset, as wolf-core's re-executed payloads do, so
 /// a run of the ignored tests outside a DOM test's cage passes it.
@@ -111,6 +124,14 @@ fn measure_page_payload() {
         panic!(
             "{PAYLOAD}: failed to read the page {}: {e}",
             Path::new(&page_path).display()
+        )
+    });
+    let script_path = std::env::var_os(DOM_SCRIPT_ENV)
+        .unwrap_or_else(|| panic!("{PAYLOAD}: {DOM_SCRIPT_ENV} is not set beside {DOM_PAGE_ENV}"));
+    let script = std::fs::read_to_string(&script_path).unwrap_or_else(|e| {
+        panic!(
+            "{PAYLOAD}: failed to read the script {}: {e}",
+            Path::new(&script_path).display()
         )
     });
 
@@ -134,7 +155,7 @@ fn measure_page_payload() {
             }
             let answer = Rc::clone(&answer);
             view.call_async_javascript_function(
-                MEASURE_SCRIPT,
+                &script,
                 None,
                 None,
                 None,
@@ -193,19 +214,16 @@ fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../wolf-core/tests/testdata/stylesheet")
 }
 
-/// Loads `fixture`'s page in its own cage through [`measure_page_payload`] and returns why
-/// `check` does not pass the metrics the payload wrote, if it does not: its violations, judging
-/// each element's colour against `colours` on the root, or against the theme's palette when it
-/// is `None`, or the error that left it judging nothing, with the metrics. A cage that fails or
-/// writes no metrics panics.
+/// The fixture at `source_path` as a preview loads it: its text, the page and the base URI.
 ///
 /// The page is the app's: `preview_page` around `render_body` of the whole fixture, the root
 /// style an uncapped pane gives with `colours`, and the base URI of the fixture's own path, so
 /// the content security policy, the inlined faces and the stylesheet are those a preview loads.
-/// The cage's slot is taken here and freed on return, so a caller holds none between fixtures.
-fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) -> Option<String> {
-    let runtime_dir = require_smoke_env();
-    let source_path = fixture_dir().join(format!("{fixture}.markdown"));
+pub(crate) fn fixture_page(
+    test: &str,
+    source_path: &Path,
+    colours: Option<&PreviewColours>,
+) -> (String, String, String) {
     let source_path = source_path.canonicalize().unwrap_or_else(|e| {
         panic!(
             "{test}: the fixture {} does not resolve: {e}",
@@ -218,8 +236,6 @@ fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) 
             source_path.display()
         )
     });
-    let parsed = Fixture::parse(&text)
-        .unwrap_or_else(|e| panic!("{test}: {fixture}.markdown does not parse: {e}"));
     let source_str = source_path
         .to_str()
         .unwrap_or_else(|| panic!("{test}: {} is not UTF-8", source_path.display()));
@@ -227,13 +243,25 @@ fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) 
         .unwrap_or_else(|| panic!("{test}: {source_str} gives no preview base URI"));
     let page = preview_page(
         PreviewTheme::Default,
-        &render_body(parsed.source(), &[]),
+        &render_body(&text, &[]),
         &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, colours),
     );
+    (text, page, base)
+}
 
+/// Loads `page` under `base` in a cage of its own through [`measure_page_payload`], runs
+/// `script` there once the page has loaded, and returns the string the script answered. `what`
+/// names the page in a failure. A cage that fails or writes no answer panics.
+///
+/// The cage's slot is taken here and freed on return, so a caller holds none between pages.
+pub(crate) fn cage_reading(test: &str, what: &str, page: &str, base: &str, script: &str) -> String {
+    let runtime_dir = require_smoke_env();
     let page_path = runtime_dir.join(DOM_PAGE_NAME);
-    std::fs::write(&page_path, &page)
+    std::fs::write(&page_path, page)
         .unwrap_or_else(|e| panic!("{test}: failed to write {}: {e}", page_path.display()));
+    let script_path = runtime_dir.join(DOM_SCRIPT_NAME);
+    std::fs::write(&script_path, script)
+        .unwrap_or_else(|e| panic!("{test}: failed to write {}: {e}", script_path.display()));
     let out = runtime_dir.join(DOM_OUT_NAME);
     clear_evidence(&out, test);
     let exe = std::env::current_exe()
@@ -242,25 +270,40 @@ fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) 
     let status = cage_command(DOM_SCENARIO, &make_temp_cwd(), &runtime_dir)
         .env("DOM_BIN", &exe)
         .env(DOM_PAGE_ENV, &page_path)
-        .env(DOM_BASE_ENV, &base)
+        .env(DOM_BASE_ENV, base)
+        .env(DOM_SCRIPT_ENV, &script_path)
         .env(DOM_OUT_ENV, &out)
         .status()
         .unwrap_or_else(|e| panic!("{test}: failed to spawn `cage` for the DOM payload: {e}"));
     assert!(
         status.success(),
-        "{test}: the cage running the DOM payload on {fixture}.markdown exited {status}. A 101 \
-         is the payload panicking, and its message in the cage log names a failed load, a script \
-         error or the deadline; any other code is the cage, its bus or the scenario failing \
-         before or around the payload."
+        "{test}: the cage running the DOM payload on {what} exited {status}. A 101 is the payload \
+         panicking, and its message in the cage log names a failed load, a script error or the \
+         deadline; any other code is the cage, its bus or the scenario failing before or around \
+         the payload."
     );
     assert!(
         out.exists(),
-        "{test}: the cage exited 0 but the payload wrote no metrics of {fixture}.markdown to {}: \
-         its `--exact` name matched no test, so nothing loaded the page.",
+        "{test}: the cage exited 0 but the payload wrote no answer for {what} to {}: its \
+         `--exact` name matched no test, so nothing loaded the page.",
         out.display()
     );
-    let metrics = std::fs::read_to_string(&out)
-        .unwrap_or_else(|e| panic!("{test}: failed to read {}: {e}", out.display()));
+    std::fs::read_to_string(&out)
+        .unwrap_or_else(|e| panic!("{test}: failed to read {}: {e}", out.display()))
+}
+
+/// Loads `fixture`'s page in its own cage through [`cage_reading`], measures it with
+/// `MEASURE_SCRIPT` after installing `ACTIVE_RANGE_SCRIPT` with nothing active, and returns why
+/// `check` does not pass the metrics, if it does not: its violations, judging each element's
+/// colour against `colours` on the root, or against the theme's palette when it is `None`, or
+/// the error that left it judging nothing, with the metrics.
+fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) -> Option<String> {
+    let source_path = fixture_dir().join(format!("{fixture}.markdown"));
+    let (text, page, base) = fixture_page(test, &source_path, colours);
+    let parsed = Fixture::parse(&text)
+        .unwrap_or_else(|e| panic!("{test}: {fixture}.markdown does not parse: {e}"));
+    let script = format!("{ACTIVE_RANGE_SCRIPT}\n{MEASURE_SCRIPT}");
+    let metrics = cage_reading(test, &format!("{fixture}.markdown"), &page, &base, &script);
     let violations = match check(&parsed, &metrics) {
         Ok(violations) => violations,
         Err(e) => {

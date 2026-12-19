@@ -421,6 +421,24 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+# The active-range fixtures, which wolf-ffi also compiles in for the macOS active-range tests.
+filegroup(
+    name = "active_range_fixtures",
+    srcs = glob(["tests/testdata/active-range/*.markdown"]),
+    visibility = ["//crates/wolf-ffi:__pkg__"],
+)
+
+rust_test(
+    name = "markdown_active_range",
+    srcs = ["tests/markdown_active_range.rs"],
+    crate_root = "tests/markdown_active_range.rs",
+    data = [":active_range_fixtures"],
+    env = {"WOLF_TEST_ACTIVE_RANGE_FIXTURES": "$(rootpaths :active_range_fixtures)"},
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
 rust_test(
     name = "preview_page",
     srcs = ["tests/preview_page.rs"],

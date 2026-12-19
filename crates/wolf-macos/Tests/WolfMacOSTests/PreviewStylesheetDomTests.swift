@@ -11,7 +11,9 @@ import XCTest
 /// wolf-core's `tests/testdata/stylesheet/` alone in a pane, through the app's own path from the
 /// source buffer to the preview's `WKWebView`, and waits for the page. It then runs wolf-core's
 /// `MEASURE_SCRIPT` in `PaneContainerView.previewWorld`, with page script off as the app sets
-/// it, and asserts that `wolf_ffi_dom_check` answers no line for the reading.
+/// it, and asserts that `wolf_ffi_dom_check` answers no line for the reading. The page is
+/// measured with the active range's page logic, `ACTIVE_RANGE_SCRIPT`, installed and nothing
+/// active, so the rules hold on a page that can edit in place before any unit is active.
 ///
 /// A loaded page also shows that WebKit asked about the container's `loadHTMLString` as `.other`
 /// at its base URL, since `PreviewNavigationDelegate` cancels every other navigation.
@@ -165,6 +167,12 @@ final class PreviewStylesheetDomTests: XCTestCase {
 
   // MARK: - Helpers
 
+  /// The script every test measures its page with: wolf-core's `ACTIVE_RANGE_SCRIPT`, which
+  /// installs the active range's page logic and activates nothing, then `MEASURE_SCRIPT`.
+  private static var measureScript: String {
+    wolf_ffi_active_range_script().toString() + "\n" + wolf_ffi_dom_measure_script().toString()
+  }
+
   /// Previews the stylesheet fixture `name` alone in a pane and waits for its page; `nil`, with
   /// the test failed, when either does not happen. The caller shuts the fixture down.
   private func loadedFixture(
@@ -194,7 +202,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
   ) -> (metrics: String, reading: [String: Any])? {
     guard
       let metrics = fixture.evaluateInPage(
-        wolf_ffi_dom_measure_script().toString(), file: file, line: line)
+        Self.measureScript, file: file, line: line)
     else { return nil }
     guard
       let reading = (try? JSONSerialization.jsonObject(with: Data(metrics.utf8)))
@@ -278,7 +286,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
     defer { fixture.shutdown() }
     guard fixture.waitForPage(file: file, line: line),
       let metrics = fixture.evaluateInPage(
-        wolf_ffi_dom_measure_script().toString(), file: file, line: line)
+        Self.measureScript, file: file, line: line)
     else { return }
 
     let reading =
