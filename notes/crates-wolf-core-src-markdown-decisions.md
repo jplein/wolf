@@ -124,13 +124,19 @@ A list item is never hidden, because hiding it would hide its nested lists, whic
 
 The slot goes before the first tag of the range's first unit, never after a run's start span: a `Range` from after a start span to before its end span holds whatever stands between them, a slot too, and that `Range` is how the check reads whether a run is displayed.
 
+A holder stops before the first node that is or holds another unit's tag, because markup that leaves an element open moves a unit's end tag off its start tag's level, and a holder that ran to the end of the parent would take every later block of the document with it.
+
+Measured in an offscreen `WKWebView`, a `<details>` opened in one raw-markup block and closed in a later one put the first block's closing comment inside the `details`, after its `summary` and before the units it holds. An unclosed inline `<span>` in a tight item put that item's end span and its nested list inside the author's `span`, and left the item's sibling untouched. The fixture [`unbalanced.markdown`](../crates/wolf-core/tests/testdata/active-range/unbalanced.markdown) holds both.
+
 ## The scroll hold
 
 WebKit anchors scroll, so a change of the page above the viewport moves `scrollY` with no scroll call. Measured in an offscreen `WKWebView`, at `scrollY` 1500, growing a paragraph above the viewport from 24 to 300 px read 1776 in the same task, and hiding the block at the viewport's top behind a 200 px `div` moved 1510 to 1662.
 
 WebKitGTK anchors too: with the hold removed, the scrolling fixture's retarget from a range above the viewport read `scrollY` 4 px off on both front-ends. So each change scrolls back to the position it read before it, or [Page rules](../specs/markdown-stylesheet.md#page-rules) fails on a retarget.
 
-`scrollY` drops a fraction: in the same `WKWebView`, `scrollTo(0, 100.5)` read 100, and so did `documentElement.scrollTop`, `pageYOffset` and `visualViewport.pageTop`. So the hold compares the root element's offset, read from its box, with the position to hold, and the logic reads every document coordinate from that box too, so an anchoring adjustment by a fraction is still scrolled back and the in-view test stays exact. Why every scroll is a whole-pixel `scrollTo` is the spec's.
+`scrollY` drops a fraction: in the same `WKWebView`, `scrollTo(0, 100.5)` read 100, and so did `documentElement.scrollTop`, `pageYOffset` and `visualViewport.pageTop`. The root's box top read −100 too, and an anchoring adjustment by 20.25 px or by 7.5 px read whole in `scrollY` and in the root's top alike. The hold compares the root element's offset, read from its box, with the position to hold. Why every scroll is a whole-pixel `scrollTo` is the spec's.
+
+A top is read against the root's box, which no front-end gives a vertical margin. A left edge is the client rect's plus `scrollX`, never one read against the root's box, because a capped page's root has auto side margins: [`root_style`](../crates/wolf-gnome/src/preview/preview_width.rs) in wolf-gnome, and `PreviewWidthSeam.rootStyle` on macOS. Measured in an offscreen `WKWebView` 960 px wide, a 760 px root's box sat 100 px right of the document's left edge, so a left edge read against it came out 100 px short.
 
 ## The slot colour
 
@@ -143,6 +149,8 @@ A slot with no background shows its container's, such as a block quote's, so the
 The steps run in one script, and every step but `scroll` is synchronous, so no other task runs between a change and its reading, as none may run between a swap and its `reapply()`. Measured in the macOS tests' offscreen window, `requestAnimationFrame` never ran within 2 s and `scrollTo` fired no `scroll` event within 100 ms, so no step awaits a frame and a `scroll` step waits on a timer. A `scroll` event does reach the page under `cage` within that wait, so only the GNOME test can show the effect of a scroll listener.
 
 Each front-end's viewport has its own height, so a step that is meant to place its slot below the viewport may not on another. A step's premise says where its slot lies before the step, and `check` judges it, so a viewport that does not set up the case fails rather than passing the step unjudged.
+
+The reading measures every position against the corner of the root's margin box, from the root's box and its used margins, never with the logic's origin, so the check compares `slot()` with the slot's box in the document rather than in a frame the two share. `getComputedStyle` reads an `auto` margin as its used length: 100 px for the 760 px root in a 960 px `WKWebView` ([The scroll hold](#the-scroll-hold)).
 
 ## Accepted residuals
 
