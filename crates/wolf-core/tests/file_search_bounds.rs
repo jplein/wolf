@@ -331,7 +331,7 @@ fn truncated_listing_rescans_only_on_a_forced_event() {
         result.truncated,
         result.entries.len()
     );
-    // Lets the catch-up a new watch forwards drain before the tree changes.
+    // Lets any catch-up a new watch owes the session drain before the tree changes.
     std::thread::sleep(DEBOUNCE_SETTLE);
 
     let before_prime = search.read().version;

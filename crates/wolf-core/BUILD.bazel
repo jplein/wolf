@@ -246,6 +246,14 @@ rust_test(
 # Own binary: each test mutates the process-global `WOLF_SEARCH_*` env vars.
 wolf_nvim_test(name = "file_search_bounds")
 
+# Own binary: its cases set the process-global `WOLF_FS_WATCH*` and `WOLF_SEARCH_MAX_ENTRIES`
+# env vars and install the process's `tracing` subscriber.
+wolf_nvim_test(
+    name = "file_search_watch_gap",
+    # Medium: a case holds its root's watch back for seconds.
+    size = "medium",
+)
+
 # Own binary: its cases set the process-global `WOLF_SEARCH_FLUSH_MS` and `WOLF_RESCAN_DEBOUNCE_MS`.
 wolf_nvim_test(
     name = "file_search_publish",

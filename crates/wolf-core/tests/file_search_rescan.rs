@@ -101,10 +101,10 @@ fn start_search(core: &WolfCore, wake: WakeFn, watched: bool) -> FileSearch {
 }
 
 /// Sleeps [`DEBOUNCE_SETTLE`]. Every watcher case calls it right after
-/// `wait_for_search_complete`, so the catch-up rescan a new watch forwards and any
-/// startup trigger have drained before the case touches the tree. Without it,
-/// a late catch-up walk could surface the change with no live watch at all,
-/// and the falsifier "skip the watch call" would pass (a) and (b).
+/// `wait_for_search_complete`, so the catch-up re-list a new watch may owe the
+/// session and any startup trigger have drained before the case touches the tree.
+/// Without it, a late catch-up walk could surface the change with no live watch at
+/// all, and the falsifier "skip the watch call" would pass (a) and (b).
 fn settle() {
     std::thread::sleep(DEBOUNCE_SETTLE);
 }

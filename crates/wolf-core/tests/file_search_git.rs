@@ -25,8 +25,10 @@
 //!   and a checkout that differs only by an ignored file writes only that file outside `.git/`.
 //!   The watcher forwards neither, so in G4 to G6 only a re-listing on the repository's state
 //!   makes the change show. G6's `.gitignore` lies above the session's root, outside its watch.
-//! - A new watch forwards a catch-up rescan, so the re-listing cases [`settle`] once the search is
-//!   complete, before they change the repository; else a late catch-up would list the change.
+//! - A first listing that starts before its root's watch goes live is listed again once the watch
+//!   is live, on macOS in a git working tree too, so the re-listing cases [`settle`] once the
+//!   search is complete, before they change the repository; else a late catch-up would list the
+//!   change.
 //! - Opening a symbolic link to itself fails with `ELOOP` for every account, which G7 asserts.
 //!   gix counts a pattern file as absent only on `NotFound`, `IsADirectory` or `NotADirectory`
 //!   (`read_in_full_ignore_missing` and `io_err_is_dir` in gix-glob 0.30.0's
@@ -112,7 +114,7 @@ const LARGE_LISTING_TIMEOUT: Duration = Duration::from_secs(60);
 const RESCAN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a re-listing case waits once its search is complete, before it changes the
-/// repository: past the debounce of the catch-up rescan a new watch forwards.
+/// repository: past the catch-up re-list a new watch may owe the session.
 const SETTLE: Duration = Duration::from_millis(1500);
 
 /// How many files G3 puts under `pkg/`: more than the walk's `SEARCH_MAX_ENTRIES_DEFAULT`

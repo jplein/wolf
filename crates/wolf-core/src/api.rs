@@ -1641,6 +1641,14 @@ impl WolfCore {
     /// lives, unless `WOLF_FS_WATCH=0`, which is read on the calling thread
     /// beside the caps. Off, a file created, renamed or deleted outside nvim
     /// reaches the session only through an nvim trigger.
+    ///
+    /// A watched session's listing first waits for that watch to go live, for at
+    /// most `files::FS_WATCH_WAIT_DEFAULT`, which `WOLF_FS_WATCH_WAIT_MS`
+    /// overrides when the core starts. A listing that starts first is listed again
+    /// once the watch is live, unless it is a truncated walk or, off macOS, a git
+    /// listing, which the repository-state poll covers: there a change made in
+    /// between that leaves the repository's state alone waits for the next event
+    /// that lists the session again.
     #[must_use]
     pub fn start_file_search(&self, wake: WakeFn) -> FileSearch {
         let root = self.resolve_search_root();
@@ -2394,7 +2402,7 @@ pub(crate) fn start_file_search_in(
 
     // Register before the traversal spawns so no `wolf_fs_changed` slips between walk and
     // registration; dropping the `FileSearch` sets `cancel`, which prunes the entry.
-    registry.register(files::SessionEntry::new(
+    let gate = registry.register(files::SessionEntry::new(
         state.clone(),
         cancel.clone(),
         root.clone(),
@@ -2411,6 +2419,7 @@ pub(crate) fn start_file_search_in(
         wake,
         runtime.clone(),
         bounds,
+        gate,
     );
 
     FileSearch::from_parts(state, cancel)

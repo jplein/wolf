@@ -25,9 +25,10 @@
 //!
 //! - `run`: the mirror's `entries` at `complete`, the canonical root's `root_bytes` and the size
 //!   of a [`FileEntry`];
-//! - `first_listing`: the milliseconds from `start_file_search` to the server's listing and to
-//!   the client mirror's `complete`, the updates applied, the catch-up re-lists, each as its
-//!   milliseconds and whether it swapped, and each process's peak RSS and search bytes;
+//! - `first_listing`: the milliseconds from `start_file_search` to the server's watch on the
+//!   root going live, `none` when no watch went live, to the server's listing and to the client
+//!   mirror's `complete`, the updates applied, the catch-up re-lists, each as its milliseconds and
+//!   whether it swapped, and each process's peak RSS and search bytes;
 //! - `rerank`: the milliseconds from the first trigger to the server's re-list start, to its end
 //!   and to the client mirror's next update, and the bytes of the frames that sent only the ranks;
 //! - `unchanged`: the milliseconds from the next trigger to the server's re-list start and to its
@@ -61,8 +62,9 @@
 //!
 //! `WOLF_STATE_DIR` is always pointed at the probe's temp directory; `WOLF_NVIM_BIN` and
 //! `WOLF_TEST_INIT_LUA` are found as `local_hop`'s are and made absolute; and the server runs
-//! without `WOLF_FS_WATCH`, `WOLF_SEARCH_FLUSH_MS` and `WOLF_RESCAN_DEBOUNCE_MS`, so it watches
-//! with the defaults. `git` runs with the developer's configuration shut out.
+//! without `WOLF_FS_WATCH`, `WOLF_FS_WATCH_WAIT_MS`, `WOLF_FS_WATCH_DELAY_MS`,
+//! `WOLF_SEARCH_FLUSH_MS` and `WOLF_RESCAN_DEBOUNCE_MS`, so it watches with the defaults. `git`
+//! runs with the developer's configuration shut out.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::HashSet;
@@ -460,6 +462,7 @@ impl Subscriber for Marks {
             return;
         }
         match fields.message.as_str() {
+            "fs watch live" => println!("mark watch-live {ns}"),
             "file search listed" => println!("mark listed {ns}"),
             "rescanning file search" => println!("mark relist-start {ns}"),
             "file search relisted" => {
@@ -543,6 +546,8 @@ fn serve(dir: PathBuf) -> ! {
 /// One of the server's `mark` lines.
 #[derive(Clone, Copy, Debug)]
 enum Mark {
+    /// The watch on the root went live.
+    WatchLive(u64),
     /// The first listing completed.
     Listed(u64),
     /// A re-list started.
@@ -592,6 +597,7 @@ fn timeline(seen: &Seen, from: u64, zero: u64) -> String {
         .marks
         .iter()
         .map(|m| match *m {
+            Mark::WatchLive(ns) => (ns, "watch-live".to_owned()),
             Mark::Listed(ns) => (ns, "listed".to_owned()),
             Mark::RelistStart(ns) => (ns, "relist-start".to_owned()),
             Mark::Relisted {
@@ -736,6 +742,7 @@ fn parse_mark(line: &str) -> Option<Mark> {
     let kind = words.next()?;
     let ns: u64 = words.next()?.parse().ok()?;
     match kind {
+        "watch-live" => Some(Mark::WatchLive(ns)),
         "listed" => Some(Mark::Listed(ns)),
         "relist-start" => Some(Mark::RelistStart(ns)),
         "relisted" => Some(Mark::Relisted {
@@ -779,6 +786,8 @@ impl Server {
             .arg(dir)
             .env("WOLF_TEST_INIT_LUA", init_lua)
             .env_remove("WOLF_FS_WATCH")
+            .env_remove("WOLF_FS_WATCH_WAIT_MS")
+            .env_remove("WOLF_FS_WATCH_DELAY_MS")
             .env_remove("WOLF_SEARCH_FLUSH_MS")
             .env_remove("WOLF_RESCAN_DEBOUNCE_MS")
             .stdin(Stdio::piped())
@@ -1382,8 +1391,16 @@ fn first_listing(
 
     let (server_settled, _, server_rss) = server.mem().map_err(|e| format!("step 6: {e}"))?;
     let client_settled = live();
+    let watch_live = shared.0.lock().unwrap().marks.iter().find_map(|m| match m {
+        Mark::WatchLive(ns) if *ns > started => Some(*ns),
+        _ => None,
+    });
     let entries = complete.entries;
     let mut line = Line::new("first_listing");
+    match watch_live {
+        Some(ns) => line.ms("watch_live_ms", ms(started, ns)),
+        None => line.put("watch_live_ms", "none"),
+    }
     line.ms("server_complete_ms", ms(started, listed));
     line.ms("client_complete_ms", ms(started, complete.ns));
     line.put("updates", done + 1);

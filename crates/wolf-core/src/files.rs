@@ -48,6 +48,13 @@
 //! each watched session's git listing recorded ([`FileSearchState::repo_stamps`]),
 //! and forwards a changed one as a forced event. A checkout, a `git add` or an
 //! exclude edit changes only files under `.git/`, whose events the watcher drops.
+//!
+//! A watched session's first listing passes a [`WatchGate`] first, which holds it until the
+//! watch on its root is live, for at most the registry's wait ([`FS_WATCH_WAIT_DEFAULT`]). A
+//! listing that starts before the watch is live gets a catch-up once it is: [`rescan_session`]
+//! lists it again, unless [`catch_up_skipped`] says the gap needs no listing. Off macOS, the
+//! inotify queue overflow that a new watch's own add causes is left to that catch-up
+//! ([`Watching::on_overflow`]).
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -60,7 +67,7 @@ use std::time::{Duration, Instant};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use parking_lot::{ArcRwLockReadGuard, Mutex, RawRwLock, RwLock};
+use parking_lot::{ArcRwLockReadGuard, Condvar, Mutex, RawRwLock, RwLock};
 use serde::{Deserialize, Serialize};
 
 use crate::git_listing::{self, FileStamp};
@@ -165,6 +172,34 @@ const RESCAN_COMPLETE_POLL: Duration = Duration::from_millis(25);
 /// How often the `wolf-fs-watch` thread stamps the repository-state files of the watched
 /// sessions' git listings ([`FileSearchState::repo_stamps`]), while it watches any root.
 const REPO_STATE_POLL: Duration = Duration::from_millis(500);
+
+/// How long after a reconcile pass made a watch live an overflow the watcher's callback gets is
+/// still taken for that watch's own ([`own_overflow`]). notify reports the overflow its own
+/// recursive add causes as soon as the add returns; the grace bounds how late an unrelated
+/// overflow can be taken for it.
+const OWN_OVERFLOW_GRACE: Duration = Duration::from_secs(1);
+
+/// How long a watched session's first listing waits for the watch on its root to go live, unless
+/// `WOLF_FS_WATCH_WAIT_MS` trims and parses to a count of milliseconds, zero included, when the
+/// registry is made. macOS waits, as an FSEvents stream starts without reading the tree; a
+/// recursive inotify watch walks the whole tree first, so Linux lists at once and catches up
+/// (notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap).
+#[cfg(target_os = "macos")]
+const FS_WATCH_WAIT_DEFAULT: Duration = Duration::from_millis(250);
+
+/// How long a watched session's first listing waits for its root's watch: not at all, off macOS.
+/// See the macOS constant.
+#[cfg(not(target_os = "macos"))]
+const FS_WATCH_WAIT_DEFAULT: Duration = Duration::ZERO;
+
+/// The milliseconds `var` trims and parses to, zero included, or `None` when it is unset or
+/// does not parse.
+fn millis_from_env(var: &str) -> Option<Duration> {
+    std::env::var(var)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+}
 
 /// The bounds that keep a single file-search walk from running away (e.g. a
 /// fallback walk of the entire `$HOME` tree): an entry cap, a wall-clock budget,
@@ -546,6 +581,10 @@ impl Drop for FileSearch {
 
 /// Spawns the streaming traversal of `root` onto the tokio runtime `handle`.
 ///
+/// It first passes `gate` ([`WatchGate::pass`]), which holds a watched session's listing until
+/// the watch on `root` is live, for at most the registry's wait, and logs `spawn_traversal
+/// walking` at `debug` with `ahead_of_watch`, whether the listing passed the gate closed.
+///
 /// The listing ([`list_files`]) is blocking IO, so it runs on `spawn_blocking`. Found files
 /// are published to `state` every [`SearchBounds::flush`] and once at the end,
 /// each publish merging the batch into the entries by [`entry_order`] and carrying the tree
@@ -572,9 +611,11 @@ pub(crate) fn spawn_traversal(
     wake: WakeFn,
     handle: tokio::runtime::Handle,
     bounds: SearchBounds,
+    gate: Arc<WatchGate>,
 ) {
     handle.spawn_blocking(move || {
-        tracing::debug!(root = %root.display(), "spawn_traversal walking");
+        let ahead_of_watch = !gate.pass();
+        tracing::debug!(root = %root.display(), ahead_of_watch, "spawn_traversal walking");
         // Local dedup set and index, seeded from the synchronous MRU seed. The traversal is
         // the only producer after start, so local copies avoid locking per entry.
         let (mut seen, mut tree) = {
@@ -946,6 +987,11 @@ pub(crate) struct SessionEntry {
     /// ([`fs_watch_from_env`]). Off, the session still receives every event the
     /// registry is notified of, but its root adds no watch.
     watch: bool,
+    /// The gate the first listing passes, which [`SearchRegistry::register`] sets.
+    gate: Arc<WatchGate>,
+    /// Set when the watch on `root` went live after the first listing passed its gate, so a
+    /// change in between owes a catch-up ([`rescan_session`]).
+    catch_up: AtomicBool,
 }
 
 impl SessionEntry {
@@ -971,7 +1017,77 @@ impl SessionEntry {
             rescan_running: AtomicBool::new(false),
             rescan_dirty: AtomicBool::new(false),
             watch,
+            gate: Arc::new(WatchGate::unwatched()),
+            catch_up: AtomicBool::new(false),
         }
+    }
+}
+
+/// Holds a watched session's first listing until the watch on its root is live, for at most its
+/// `wait`. The watcher thread opens it once that watch is live, has failed or will not be made,
+/// so a listing never waits out its `wait` for a watch that does not come.
+pub(crate) struct WatchGate {
+    /// Where the gate stands.
+    state: Mutex<Gate>,
+    /// Notified when the watcher thread opens the gate.
+    signal: Condvar,
+    /// The longest the listing waits.
+    wait: Duration,
+}
+
+/// Where a [`WatchGate`] stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    /// Neither has the listing passed nor the watcher thread opened it.
+    Closed,
+    /// The watcher thread opened it, before the listing passed or with no listing to hold.
+    Open,
+    /// The listing passed it closed, when its wait ran out.
+    Passed,
+}
+
+impl WatchGate {
+    /// A gate the listing passes at once: its session has no watch to wait for.
+    fn unwatched() -> Self {
+        Self {
+            state: Mutex::new(Gate::Open),
+            signal: Condvar::new(),
+            wait: Duration::ZERO,
+        }
+    }
+
+    /// A closed gate, which holds the listing for at most `wait`.
+    fn closed(wait: Duration) -> Self {
+        Self {
+            state: Mutex::new(Gate::Closed),
+            signal: Condvar::new(),
+            wait,
+        }
+    }
+
+    /// Waits until the gate opens or its wait runs out, and returns whether it opened. A gate
+    /// still closed then is marked passed.
+    fn pass(&self) -> bool {
+        let deadline = Instant::now() + self.wait;
+        let mut state = self.state.lock();
+        while *state == Gate::Closed {
+            if self.signal.wait_until(&mut state, deadline).timed_out() {
+                *state = Gate::Passed;
+            }
+        }
+        *state == Gate::Open
+    }
+
+    /// Opens the gate, and returns whether it held the listing still, which then lists under the
+    /// watch. `false` when the listing had passed it, or it was already open.
+    fn open(&self) -> bool {
+        let mut state = self.state.lock();
+        let held = *state == Gate::Closed;
+        if held {
+            *state = Gate::Open;
+            self.signal.notify_all();
+        }
+        held
     }
 }
 
@@ -1036,6 +1152,8 @@ pub struct SearchRegistry {
     pending: Mutex<Pending>,
     /// The watcher thread's inbox; `None` when the thread could not be spawned.
     watch_tx: Option<Sender<WatchMsg>>,
+    /// How long a watched session's first listing waits for the watch on its root.
+    watch_wait: Duration,
 }
 
 impl SearchRegistry {
@@ -1050,6 +1168,11 @@ impl SearchRegistry {
     /// `Weak`, so it never keeps the registry alive. If it cannot be spawned,
     /// one warning is logged and the nvim `wolf_fs_changed` triggers remain the
     /// only source of rescans.
+    ///
+    /// A watched session's first listing waits for the watch on its root for
+    /// [`FS_WATCH_WAIT_DEFAULT`], or `WOLF_FS_WATCH_WAIT_MS`. The thread waits
+    /// `WOLF_FS_WATCH_DELAY_MS` before each new watch, none when it is unset: a
+    /// test holds a watch back with it, to change the tree after a listing starts.
     pub(crate) fn new(handle: tokio::runtime::Handle) -> Arc<Self> {
         let debounce = std::env::var("WOLF_RESCAN_DEBOUNCE_MS")
             .ok()
@@ -1057,13 +1180,15 @@ impl SearchRegistry {
             .filter(|&ms| ms > 0)
             .map(Duration::from_millis)
             .unwrap_or(RESCAN_DEBOUNCE_DEFAULT);
+        let watch_wait = millis_from_env("WOLF_FS_WATCH_WAIT_MS").unwrap_or(FS_WATCH_WAIT_DEFAULT);
+        let delay = millis_from_env("WOLF_FS_WATCH_DELAY_MS").unwrap_or(Duration::ZERO);
         Arc::new_cyclic(|registry| {
             let (tx, rx) = mpsc::channel();
             let thread_registry = registry.clone();
             let callback_tx = tx.clone();
             let spawned = std::thread::Builder::new()
                 .name("wolf-fs-watch".into())
-                .spawn(move || watch_thread(thread_registry, rx, callback_tx));
+                .spawn(move || watch_thread(thread_registry, rx, callback_tx, delay));
             let watch_tx = match spawned {
                 Ok(_) => Some(tx),
                 Err(err) => {
@@ -1081,6 +1206,7 @@ impl SearchRegistry {
                 sessions: Mutex::new(Vec::new()),
                 pending: Mutex::new(Pending::default()),
                 watch_tx,
+                watch_wait,
             }
         })
     }
@@ -1093,13 +1219,24 @@ impl SearchRegistry {
     ///
     /// After the lock drops it asks the watcher thread to reconcile its watched
     /// roots with the live entries; the watch itself happens on that thread.
-    pub(crate) fn register(&self, entry: SessionEntry) {
+    ///
+    /// Returns the gate the session's first listing passes ([`spawn_traversal`]): closed
+    /// for the registry's wait when the session is watched and the watcher thread runs,
+    /// which opens it, and open otherwise.
+    pub(crate) fn register(&self, mut entry: SessionEntry) -> Arc<WatchGate> {
+        let gate = if entry.watch && self.watch_tx.is_some() {
+            Arc::new(WatchGate::closed(self.watch_wait))
+        } else {
+            Arc::new(WatchGate::unwatched())
+        };
+        entry.gate = Arc::clone(&gate);
         {
             let mut sessions = self.sessions.lock();
             sessions.retain(|s| !s.cancel.load(Ordering::SeqCst));
             sessions.push(Arc::new(entry));
         }
         self.send_watch(WatchMsg::Reconcile);
+        gate
     }
 
     /// Folds one `wolf_fs_changed` event into the pending burst, marking it the
@@ -1233,6 +1370,16 @@ impl SearchRegistry {
         stamps
     }
 
+    /// Each live session with `watch` set, under a brief lock.
+    fn watched_sessions(&self) -> Vec<Arc<SessionEntry>> {
+        self.sessions
+            .lock()
+            .iter()
+            .filter(|entry| entry.watch && !entry.cancel.load(Ordering::SeqCst))
+            .cloned()
+            .collect()
+    }
+
     /// Hands `msg` to the watcher thread. A send never blocks; it fails only
     /// once the thread has exited, which leaves nothing to tell.
     fn send_watch(&self, msg: WatchMsg) {
@@ -1253,12 +1400,27 @@ impl Drop for SearchRegistry {
 /// Requests a rescan of `entry`, spawning the walk on the blocking pool unless
 /// one is already running (in which case the running walk re-runs once at the
 /// end — that is what `rescan_dirty` records).
-///
-/// The dirty flag is set BEFORE the running CAS, so a request that loses the
-/// race to a finishing walk is still observed: the finisher re-checks dirty
-/// after clearing `rescan_running` and loops if it can re-acquire the flag.
 fn request_rescan(entry: Arc<SessionEntry>, handle: &tokio::runtime::Handle) {
     entry.rescan_dirty.store(true, Ordering::SeqCst);
+    run_rescans(entry, handle);
+}
+
+/// Requests a catch-up of `entry`, whose first listing passed its gate before the watch on its
+/// root went live, on the worker [`request_rescan`] uses. A rescan asked for beside it is a full
+/// one, which covers the catch-up.
+fn request_catch_up(entry: Arc<SessionEntry>, handle: &tokio::runtime::Handle) {
+    entry.catch_up.store(true, Ordering::SeqCst);
+    run_rescans(entry, handle);
+}
+
+/// Spawns `entry`'s rescan worker on the blocking pool unless one is running, which then takes
+/// the request its caller flagged. The worker runs [`rescan_session`] while `rescan_dirty` or
+/// `catch_up` is set, as a catch-up only when `rescan_dirty` is not.
+///
+/// The caller sets its flag BEFORE the running CAS, so a request that loses the race to a
+/// finishing worker is still observed: the finisher re-checks both flags after clearing
+/// `rescan_running` and loops if it can re-acquire the run flag.
+fn run_rescans(entry: Arc<SessionEntry>, handle: &tokio::runtime::Handle) {
     if entry
         .rescan_running
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -1267,13 +1429,20 @@ fn request_rescan(entry: Arc<SessionEntry>, handle: &tokio::runtime::Handle) {
         return;
     }
     handle.spawn_blocking(move || loop {
-        while entry.rescan_dirty.swap(false, Ordering::SeqCst) {
-            rescan_session(&entry);
+        loop {
+            let full = entry.rescan_dirty.swap(false, Ordering::SeqCst);
+            let catch_up = entry.catch_up.swap(false, Ordering::SeqCst);
+            if !full && !catch_up {
+                break;
+            }
+            rescan_session(&entry, !full);
         }
         entry.rescan_running.store(false, Ordering::SeqCst);
-        // A request landing between the dirty check and the store spawned nothing, so re-check;
+        // A request landing between the flag checks and the store spawned nothing, so re-check;
         // whoever wins the CAS on the run flag owns the next iteration.
-        if entry.rescan_dirty.load(Ordering::SeqCst)
+        let requested =
+            entry.rescan_dirty.load(Ordering::SeqCst) || entry.catch_up.load(Ordering::SeqCst);
+        if requested
             && entry
                 .rescan_running
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -1305,13 +1474,17 @@ fn request_rescan(entry: Arc<SessionEntry>, handle: &tokio::runtime::Handle) {
 /// is replaced under the write lock either way. The session wake fires once,
 /// strictly after the lock drops, when anything was replaced.
 ///
-/// It logs `rescanning file search` at `debug` once the first listing is complete, and
-/// `file search relisted`, with `swapped`, `reranked`, the change's `removed` and `added` counts
-/// and `tree_us`, the microseconds its tree index took (`0` when it did not swap), once the
-/// lock drops and before any wake; `WOLF_LOG` shows both.
+/// A `catch_up` rescan, asked for only because the first listing passed its gate before the
+/// watch on the root went live, lists nothing when [`catch_up_skipped`] says so, and logs
+/// `catch-up skipped` at `debug` instead.
+///
+/// It logs `rescanning file search` at `debug`, with `catch_up`, once the first listing is
+/// complete, and `file search relisted`, with `swapped`, `reranked`, the change's `removed` and
+/// `added` counts and `tree_us`, the microseconds its tree index took (`0` when it did not swap),
+/// once the lock drops and before any wake; `WOLF_LOG` shows both.
 /// `crates/wolf-core/examples/file_list_session_probe.rs` times a session server's re-list by
 /// them, since the server's wake goes on to send the change.
-fn rescan_session(entry: &SessionEntry) {
+fn rescan_session(entry: &SessionEntry, catch_up: bool) {
     loop {
         if entry.cancel.load(Ordering::SeqCst) {
             return;
@@ -1327,7 +1500,11 @@ fn rescan_session(entry: &SessionEntry) {
         std::thread::sleep(RESCAN_COMPLETE_POLL);
     }
 
-    tracing::debug!(root = %entry.root.display(), "rescanning file search");
+    if catch_up && catch_up_skipped(&entry.state.read()) {
+        tracing::debug!(root = %entry.root.display(), "catch-up skipped");
+        return;
+    }
+    tracing::debug!(root = %entry.root.display(), catch_up, "rescanning file search");
 
     // Fresh MRU seed, then the shared listing, all into locals — the state lock is
     // untouched until the swap.
@@ -1423,6 +1600,13 @@ fn rescan_session(entry: &SessionEntry) {
     }
 }
 
+/// Whether a catch-up of a session whose complete listing is `state` lists nothing: a truncated
+/// walk's re-walk would reproduce the same list, as [`needs_rescan`] holds for an unforced event,
+/// and off macOS the repository-state poll covers a git listing, whose stamps predate its read.
+fn catch_up_skipped(state: &FileSearchState) -> bool {
+    state.truncated || (cfg!(not(target_os = "macos")) && !state.repo_stamps.is_empty())
+}
+
 /// The ranks of `recent`, most recent first, at each entry's position in `entries`, which are
 /// in [`entry_order`]. An entry that `entries` lacks gets no rank.
 fn ranks_in(entries: &[FileEntry], recent: &[FileEntry]) -> MruRanks {
@@ -1436,8 +1620,9 @@ fn ranks_in(entries: &[FileEntry], recent: &[FileEntry]) -> MruRanks {
 enum WatchMsg {
     /// The live entries changed: re-derive the watched roots from them.
     Reconcile,
-    /// One event from the `notify` watcher, passed on untouched by its callback.
-    Event(notify::Result<notify::Event>),
+    /// One event from the `notify` watcher, passed on untouched by its callback with the instant
+    /// the callback got it.
+    Event(notify::Result<notify::Event>, Instant),
     /// The registry dropped: exit.
     Shutdown,
 }
@@ -1455,8 +1640,9 @@ fn watch_thread(
     registry: Weak<SearchRegistry>,
     rx: Receiver<WatchMsg>,
     callback_tx: Sender<WatchMsg>,
+    delay: Duration,
 ) {
-    let mut watching = Watching::new(callback_tx);
+    let mut watching = Watching::new(callback_tx, delay);
     loop {
         let msg = if watching.filters.is_empty() {
             match rx.recv() {
@@ -1473,7 +1659,7 @@ fn watch_thread(
         let mut live = match msg {
             Some(WatchMsg::Shutdown) => false,
             Some(WatchMsg::Reconcile) => watching.reconcile(&registry),
-            Some(WatchMsg::Event(res)) => watching.on_event(&registry, res),
+            Some(WatchMsg::Event(res, at)) => watching.on_event(&registry, res, at),
             None => true,
         };
         if live && !watching.filters.is_empty() && watching.last_poll.elapsed() >= REPO_STATE_POLL {
@@ -1524,10 +1710,39 @@ struct Watching {
     filters: HashMap<PathBuf, WatchFilter>,
     /// Set once an event error has been logged, so a failing backend warns once.
     warned_event_error: bool,
+    /// How long to wait before each new watch, `WOLF_FS_WATCH_DELAY_MS`.
+    delay: Duration,
+    /// The last reconcile pass that made a watch live, until an overflow is judged against it.
+    fresh: Option<FreshWatch>,
+}
+
+/// A reconcile pass that made a watch live, which [`Watching::on_overflow`] judges an overflow
+/// against.
+struct FreshWatch {
+    /// When the pass's watches were all live.
+    ended: Instant,
+    /// The sessions the pass gave a catch-up ([`request_catch_up`]).
+    caught_up: Vec<Weak<SessionEntry>>,
+}
+
+impl FreshWatch {
+    /// Whether the pass gave `entry` a catch-up.
+    fn covers(&self, entry: &Arc<SessionEntry>) -> bool {
+        self.caught_up
+            .iter()
+            .any(|caught| std::ptr::eq(caught.as_ptr(), Arc::as_ptr(entry)))
+    }
+}
+
+/// Whether an overflow the watcher's callback got at `at` is the own overflow of the watches a
+/// reconcile pass made live by `ended`: no later than [`OWN_OVERFLOW_GRACE`] after, and off
+/// macOS, as an FSEvents stream reads no directory when it starts.
+fn own_overflow(at: Instant, ended: Instant) -> bool {
+    cfg!(not(target_os = "macos")) && at <= ended + OWN_OVERFLOW_GRACE
 }
 
 impl Watching {
-    fn new(callback_tx: Sender<WatchMsg>) -> Self {
+    fn new(callback_tx: Sender<WatchMsg>, delay: Duration) -> Self {
         Self {
             callback_tx,
             forwarded: HashMap::new(),
@@ -1538,6 +1753,8 @@ impl Watching {
             failed: HashSet::new(),
             filters: HashMap::new(),
             warned_event_error: false,
+            delay,
+            fresh: None,
         }
     }
 
@@ -1549,7 +1766,7 @@ impl Watching {
         if self.watcher.is_none() && !self.disabled {
             let tx = self.callback_tx.clone();
             let handler = move |res: notify::Result<notify::Event>| {
-                let _ = tx.send(WatchMsg::Event(res));
+                let _ = tx.send(WatchMsg::Event(res, Instant::now()));
             };
             let config = notify::Config::default().with_follow_symlinks(false);
             match RecommendedWatcher::new(handler, config) {
@@ -1576,11 +1793,13 @@ impl Watching {
     /// covers the roots under it. Every stale watch is dropped before any new
     /// one is made. See notes/crates/wolf-core/src/files.rs.md#unwatch-before-watch
     ///
-    /// A watch that goes live forwards each desired root under it once, as a
-    /// non-force path: the session's walk may have started before the watch,
-    /// and a change in that gap would otherwise be lost. A root is a directory,
-    /// never in `seen`, so [`needs_rescan`] rescans the untruncated sessions
-    /// rooted there.
+    /// A watch that goes live logs `fs watch live` at `debug`. Then the [`WatchGate`] of each
+    /// live watched session rooted at a desired root opens, as that root's watch is live, failed
+    /// or will not be made. A session whose listing had passed its gate before a watch that went
+    /// live here covered its root gets a catch-up ([`request_catch_up`]): a change between the
+    /// listing's start and the watch would otherwise be lost. A pass that made a watch live is
+    /// kept in [`Watching::fresh`], so that the queue overflow its own add may cause is told
+    /// from another ([`Watching::on_overflow`]).
     fn reconcile(&mut self, registry: &Weak<SearchRegistry>) -> bool {
         let Some(live) = registry.upgrade() else {
             return false;
@@ -1600,7 +1819,7 @@ impl Watching {
         }
         self.failed.retain(|root| desired.contains_key(root));
 
-        let mut catch_up: Vec<(PathBuf, bool)> = Vec::new();
+        let mut went_live: Vec<PathBuf> = Vec::new();
         while !self.disabled {
             let effective = effective_roots(desired.keys().filter(|r| !self.failed.contains(*r)));
             let stale: Vec<PathBuf> = self.watched.difference(&effective).cloned().collect();
@@ -1613,18 +1832,15 @@ impl Watching {
             let fresh: Vec<PathBuf> = effective.difference(&self.watched).cloned().collect();
             let mut newly_failed = false;
             for root in fresh {
+                std::thread::sleep(self.delay);
                 let result = match self.watcher() {
                     Some(watcher) => watcher.watch(&root, RecursiveMode::Recursive),
                     None => break,
                 };
                 match result {
                     Ok(()) => {
-                        catch_up.extend(
-                            desired
-                                .keys()
-                                .filter(|r| r.starts_with(&root))
-                                .map(|r| (r.clone(), false)),
-                        );
+                        tracing::debug!(root = %root.display(), "fs watch live");
+                        went_live.push(root.clone());
                         self.watched.insert(root);
                     }
                     Err(err) => {
@@ -1647,19 +1863,38 @@ impl Watching {
                 break;
             }
         }
-        forward(registry, catch_up)
+
+        let ended = Instant::now();
+        let Some(live) = registry.upgrade() else {
+            return false;
+        };
+        let mut caught_up: Vec<Weak<SessionEntry>> = Vec::new();
+        for entry in live.watched_sessions() {
+            if !desired.contains_key(&entry.root) {
+                continue;
+            }
+            let held = entry.gate.open();
+            if !held && went_live.iter().any(|root| entry.root.starts_with(root)) {
+                caught_up.push(Arc::downgrade(&entry));
+                request_catch_up(entry, &live.handle);
+            }
+        }
+        if !went_live.is_empty() {
+            self.fresh = Some(FreshWatch { ended, caught_up });
+        }
+        true
     }
 
-    /// Judges one watcher event and forwards each path the walk could list.
-    /// Returns `false` once the registry is gone.
+    /// Judges one watcher event, which the callback got at `at`, and forwards each path the walk
+    /// could list. Returns `false` once the registry is gone.
     ///
-    /// An event that asks for a rescan (inotify queue overflow, FSEvents
-    /// dropped events) names no reliable path, so it forwards one desired root
-    /// as `force`.
+    /// An event that asks for a rescan (inotify queue overflow, FSEvents dropped events) names no
+    /// reliable path, so [`Watching::on_overflow`] handles it.
     fn on_event(
         &mut self,
         registry: &Weak<SearchRegistry>,
         res: notify::Result<notify::Event>,
+        at: Instant,
     ) -> bool {
         let event = match res {
             Ok(event) => event,
@@ -1672,10 +1907,7 @@ impl Watching {
             }
         };
         if event.need_rescan() {
-            let Some(root) = self.filters.keys().next().cloned() else {
-                return true;
-            };
-            return forward(registry, vec![(root, true)]);
+            return self.on_overflow(registry, at);
         }
         let Some(force) = event_force(&event.kind) else {
             return true;
@@ -1687,6 +1919,44 @@ impl Watching {
             .filter_map(|path| self.judge(canonical_event_path(path), force, kind_dir))
             .collect();
         forward(registry, changes)
+    }
+
+    /// Handles an event that asks for a rescan, which the callback got at `at`. Returns `false`
+    /// once the registry is gone.
+    ///
+    /// notify's recursive inotify add opens each directory it watches while no thread reads the
+    /// queue, so on a large tree the queue overflows before the watch is live, and notify reports
+    /// it once the add returns. An overflow [`own_overflow`] takes for that of the last pass that
+    /// made a watch live ([`Watching::fresh`]) needs nothing more in a session the pass gave a
+    /// catch-up, which covers what the queue dropped: every other session is rescanned. Any other
+    /// overflow forwards one desired root as `force`, which rescans every session.
+    ///
+    /// It logs `fs watch overflow` at `debug` for each session, with `own`, whether the session's
+    /// catch-up stands for the overflow.
+    fn on_overflow(&mut self, registry: &Weak<SearchRegistry>, at: Instant) -> bool {
+        let Some(live) = registry.upgrade() else {
+            return false;
+        };
+        let fresh = self
+            .fresh
+            .take()
+            .filter(|fresh| own_overflow(at, fresh.ended));
+        let sessions: Vec<Arc<SessionEntry>> = live.sessions.lock().clone();
+        for entry in sessions {
+            let own = fresh.as_ref().is_some_and(|fresh| fresh.covers(&entry));
+            tracing::debug!(root = %entry.root.display(), own, "fs watch overflow");
+            if fresh.is_some() && !own {
+                request_rescan(entry, &live.handle);
+            }
+        }
+        if fresh.is_some() {
+            return true;
+        }
+        let Some(root) = self.filters.keys().next().cloned() else {
+            return true;
+        };
+        live.notify_fs_changed(root, true);
+        true
     }
 
     /// The verdict on one canonical event `path`: `Some((path, force))` when
@@ -2327,5 +2597,17 @@ mod watch_tests {
             .collect();
         let expected: HashSet<PathBuf> = ["/a", "/ab", "/c"].iter().map(PathBuf::from).collect();
         assert_eq!(effective_roots(&roots), expected);
+    }
+
+    #[test]
+    fn own_overflow_ends_at_its_grace_off_macos() {
+        let ended = Instant::now();
+        let off_macos = cfg!(not(target_os = "macos"));
+        assert_eq!(own_overflow(ended, ended), off_macos);
+        assert_eq!(own_overflow(ended + OWN_OVERFLOW_GRACE, ended), off_macos);
+        assert!(!own_overflow(
+            ended + OWN_OVERFLOW_GRACE + Duration::from_millis(1),
+            ended
+        ));
     }
 }
