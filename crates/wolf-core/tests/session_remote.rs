@@ -1436,7 +1436,7 @@ fn file_uri(path: &Path) -> String {
 }
 
 /// RM17. A client through the relay reads the machine's recent files, which an open through it
-/// records, and a file search it starts lists the recent file first.
+/// records, and a file search it starts ranks the recent file first.
 #[test]
 fn a_client_through_the_relay_reads_the_machines_recent_files() {
     let m = machine("rm17-recent", Profile::BashLogin);
@@ -1471,18 +1471,18 @@ fn a_client_through_the_relay_reads_the_machines_recent_files() {
         || listing(&search),
         |(complete, _)| *complete,
     );
-    let first = {
+    let top_rank = {
         let view = search.read();
         view.entries
-            .first()
-            .map(|entry| (entry.display.clone(), view.ranks.get(0)))
+            .iter()
+            .position(|entry| entry.display == "top.md")
+            .map(|index| (index, view.ranks.get(index)))
     };
-    assert_eq!(
-        first,
-        Some(("top.md".to_owned(), Some(0))),
-        "the file search's first entry must be the recent top.md at rank 0, as Some((display, \
-         rank)); other.md first is a search seeded with no recent file, and top.md with None is \
-         a first entry the client's ranks do not rank"
+    assert!(
+        matches!(top_rank, Some((_, Some(0)))),
+        "the file search must rank the recent top.md 0, as Some((its index in the entries, its \
+         rank)); it gives {top_rank:?}. None is a search that does not list top.md, and a rank \
+         of None or another number is one whose ranks do not put the recent file first"
     );
 }
 

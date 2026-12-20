@@ -27,6 +27,7 @@ use wolf_core::app_state::{
     Cursor as PaneCursor, Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, Sidebar, Tab,
     TabContent, TabTerminals, TerminalLabel,
 };
+use wolf_core::files::ListChange;
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::redraw::{Event, WindowReport, WindowShows};
 use wolf_core::render::ToastDismissal;
@@ -975,25 +976,34 @@ fn every_server_message_round_trips() {
         },
         ServerMessage::FileSearch(FileSearchUpdate {
             search: u64::MAX,
-            reset: true,
-            entries: vec![
-                FileEntry {
-                    path: odd_path(),
-                    display: "a dir/ünïcode 狼.md".to_owned(),
+            changes: vec![
+                ListChange {
+                    removed: vec![0, usize::MAX],
+                    added: vec![
+                        FileEntry {
+                            path: odd_path(),
+                            display: "a dir/ünïcode 狼.md".to_owned(),
+                        },
+                        FileEntry {
+                            path: PathBuf::from("/w/top.md"),
+                            display: "top.md".to_owned(),
+                        },
+                    ],
                 },
-                FileEntry {
-                    path: PathBuf::from("/w/top.md"),
-                    display: "top.md".to_owned(),
+                ListChange {
+                    removed: vec![3],
+                    added: Vec::new(),
                 },
             ],
+            more: true,
             complete: true,
             truncated: true,
             ranks: Some(MruRanks::new([(0, 0)])),
         }),
         ServerMessage::FileSearch(FileSearchUpdate {
             search: 0,
-            reset: false,
-            entries: Vec::new(),
+            changes: Vec::new(),
+            more: false,
             complete: false,
             truncated: false,
             ranks: None,
@@ -1248,7 +1258,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 12,
+        PROTOCOL_VERSION, 13,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

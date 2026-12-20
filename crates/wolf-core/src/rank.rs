@@ -146,6 +146,12 @@ impl MruRanks {
     pub fn is_empty(&self) -> bool {
         self.pairs.is_empty()
     }
+
+    /// The number of entries that hold a rank.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
 }
 
 impl From<Vec<(usize, u32)>> for MruRanks {

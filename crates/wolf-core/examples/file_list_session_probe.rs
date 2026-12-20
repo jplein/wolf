@@ -29,31 +29,37 @@
 //!   the client mirror's `complete`, the updates applied, the catch-up re-lists, each as its
 //!   milliseconds and whether it swapped, and each process's peak RSS and search bytes;
 //! - `rerank`: the milliseconds from the first trigger to the server's re-list start, to its end
-//!   and to the client mirror's next update, and the frame of an update carrying only the ranks;
+//!   and to the client mirror's next update, and the bytes of the frames that sent only the ranks;
+//! - `unchanged`: the milliseconds from the next trigger to the server's re-list start and to its
+//!   end, and the frames it sent, which must be none;
 //! - `relist`: the milliseconds from the trigger to the server's re-list start, to its swap and
-//!   to the client mirror's next update, that update's entries, and the extra bytes the server
-//!   held while re-listing and while sending, and the client while receiving;
+//!   to the client mirror's next update, the change's added and removed counts and its frames and
+//!   their bytes, the mirror's entries once it applied it, and the extra bytes the server held
+//!   while re-listing and while sending, and the client while receiving;
 //! - `pause`: keystroke-to-flush latency, timed as `local_hop` times it, before the trigger and
 //!   after it, and the keys over twice the median before;
-//! - `structures`: the bytes and times of the entries, a `seen` set, the tree index and the reset's
-//!   frame, rebuilt in the client after the session ended; `rank_frame_bytes` is what the ranks
-//!   add to that frame.
+//! - `structures`: the bytes and times of the entries, a `seen` set, the tree index and the frame
+//!   of the list sent as one change, rebuilt in the client after the session ended;
+//!   `rank_frame_bytes` is what the ranks add to that frame.
 //!
 //! Every `_bytes` figure outside `run` has a `_per_entry` figure, per `entries` for the first
-//! listing and per the re-list's entries otherwise. Times read `CLOCK_MONOTONIC` in both
+//! listing and per the mirror's entries otherwise. Times read `CLOCK_MONOTONIC` in both
 //! processes. Bytes are requested bytes, counted by a global allocator in both processes, whose
 //! cost is in every time. One invocation is one run, since a process's peak RSS never falls.
 //!
 //! The probe opens its typing file, outside the repository, before the search starts, so the
 //! first listing's recent-files seed holds it. It then records a listed file in the MRU store and
 //! triggers a re-list, which lists the same files: it must not swap, and must send only the new
-//! ranks, the `rerank` line. To force the measured swap it records a second file outside the
+//! ranks, the `rerank` line. It triggers once more with nothing changed, which must send nothing,
+//! the `unchanged` line. To force the measured swap it records a second file outside the
 //! repository, which the seed adds to the list, and triggers again, moving the index's time a
-//! further [`INDEX_STEP`]. `WOLF_STATE_DIR` is always pointed at the probe's temp
-//! directory; `WOLF_NVIM_BIN` and `WOLF_TEST_INIT_LUA` are found as `local_hop`'s are and made
-//! absolute; and the server runs without `WOLF_FS_WATCH`, `WOLF_SEARCH_FLUSH_MS` and
-//! `WOLF_RESCAN_DEBOUNCE_MS`, so it watches with the defaults. `git` runs with the developer's
-//! configuration shut out.
+//! further [`INDEX_STEP`]: the server must send that file alone, as one change. The server
+//! reports its re-lists and its updates by core's `debug` events.
+//!
+//! `WOLF_STATE_DIR` is always pointed at the probe's temp directory; `WOLF_NVIM_BIN` and
+//! `WOLF_TEST_INIT_LUA` are found as `local_hop`'s are and made absolute; and the server runs
+//! without `WOLF_FS_WATCH`, `WOLF_SEARCH_FLUSH_MS` and `WOLF_RESCAN_DEBOUNCE_MS`, so it watches
+//! with the defaults. `git` runs with the developer's configuration shut out.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::HashSet;
@@ -71,6 +77,7 @@ use rmpv::Value;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
+use wolf_core::files::ListChange;
 use wolf_core::session::protocol::{FileSearchUpdate, ServerMessage};
 use wolf_core::session::{wire, SessionDaemon};
 use wolf_core::{
@@ -130,8 +137,8 @@ const PRE_KEYS: usize = 500;
 /// How long keys go on being timed after the client applied the re-list.
 const TAIL: Duration = Duration::from_secs(1);
 
-/// How long one key's flush may take: the client's reader thread decodes the reset while a key
-/// waits.
+/// How long one key's flush may take: the client's reader thread decodes and applies the re-list's
+/// change while a key waits.
 const KEY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long the server may take to start, to answer, and to exit.
@@ -154,6 +161,9 @@ const SERVE: &str = "--serve";
 
 /// The target of core's file-search events.
 const FILES_TARGET: &str = "wolf_core::files";
+
+/// The target of the session server's search events.
+const SEARCHES_TARGET: &str = "wolf_core::session::searches";
 
 /// The requested bytes allocated and not yet freed.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
@@ -364,6 +374,14 @@ struct Fields {
     swapped: Option<bool>,
     /// `reranked`, when the event has it.
     reranked: Option<bool>,
+    /// `removed`, when the event has it.
+    removed: Option<u64>,
+    /// `added`, when the event has it.
+    added: Option<u64>,
+    /// `frames`, when the event has it.
+    frames: Option<u64>,
+    /// `bytes`, when the event has it.
+    bytes: Option<u64>,
     /// Every field, as `name=value`, for a warning.
     all: Vec<String>,
 }
@@ -378,6 +396,17 @@ impl Visit for Fields {
         self.all.push(format!("{}={value}", field.name()));
     }
 
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        match field.name() {
+            "removed" => self.removed = Some(value),
+            "added" => self.added = Some(value),
+            "frames" => self.frames = Some(value),
+            "bytes" => self.bytes = Some(value),
+            _ => {}
+        }
+        self.all.push(format!("{}={value}", field.name()));
+    }
+
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         if field.name() == "message" {
             self.message = format!("{value:?}");
@@ -387,14 +416,15 @@ impl Visit for Fields {
     }
 }
 
-/// The server's subscriber: a `mark` line on stdout for each of core's file-search events the
-/// probe times, and any warning or error on stderr.
+/// The server's subscriber: a `mark` line on stdout for each of core's file-search and
+/// served-search events the probe times, and any warning or error on stderr.
 struct Marks;
 
 impl Subscriber for Marks {
     fn enabled(&self, meta: &Metadata<'_>) -> bool {
         *meta.level() <= Level::WARN
-            || (meta.target() == FILES_TARGET && *meta.level() <= Level::DEBUG)
+            || ([FILES_TARGET, SEARCHES_TARGET].contains(&meta.target())
+                && *meta.level() <= Level::DEBUG)
     }
 
     fn new_span(&self, _: &Attributes<'_>) -> Id {
@@ -428,11 +458,21 @@ impl Subscriber for Marks {
                 let peak = PEAK.load(Ordering::Relaxed);
                 let swapped = fields.swapped.unwrap_or(false);
                 let reranked = fields.reranked.unwrap_or(false);
+                let removed = fields.removed.unwrap_or(0);
+                let added = fields.added.unwrap_or(0);
                 println!(
-                    "mark relisted {ns} swapped={swapped} reranked={reranked} live={live} peak={peak}"
+                    "mark relisted {ns} swapped={swapped} reranked={reranked} removed={removed} \
+                     added={added} live={live} peak={peak}"
                 );
                 reset_peak();
             }
+            "file search update sent" => println!(
+                "mark sent {ns} frames={} bytes={} added={} removed={}",
+                fields.frames.unwrap_or(0),
+                fields.bytes.unwrap_or(0),
+                fields.added.unwrap_or(0),
+                fields.removed.unwrap_or(0)
+            ),
             _ => {}
         }
     }
@@ -505,11 +545,80 @@ enum Mark {
         swapped: bool,
         /// Whether it replaced only the ranks.
         reranked: bool,
+        /// The positions its change removed.
+        removed: u64,
+        /// The entries its change added.
+        added: u64,
         /// The server's live bytes then.
         live: u64,
         /// The server's peak bytes since its last reset.
         peak: u64,
     },
+    /// The server sent an update.
+    Sent(Sent),
+}
+
+/// An update the server sent, as its `sent` mark reports it.
+#[derive(Clone, Copy, Debug)]
+struct Sent {
+    /// When.
+    ns: u64,
+    /// The frames it pushed.
+    frames: u64,
+    /// Their bytes, length prefixes included.
+    bytes: u64,
+    /// The entries their changes add.
+    added: u64,
+    /// The positions their changes remove.
+    removed: u64,
+}
+
+/// The marks and the mirror's updates after `from`, each as its kind and its milliseconds from
+/// `zero`, in order: what a failed step reports.
+fn timeline(seen: &Seen, from: u64, zero: u64) -> String {
+    let mut events: Vec<(u64, String)> = seen
+        .marks
+        .iter()
+        .map(|m| match *m {
+            Mark::Listed(ns) => (ns, "listed".to_owned()),
+            Mark::RelistStart(ns) => (ns, "relist-start".to_owned()),
+            Mark::Relisted {
+                ns,
+                swapped,
+                reranked,
+                removed,
+                added,
+                ..
+            } => (
+                ns,
+                format!("relisted(swapped={swapped},reranked={reranked},-{removed},+{added})"),
+            ),
+            Mark::Sent(sent) => (
+                sent.ns,
+                format!("sent(-{},+{},{}B)", sent.removed, sent.added, sent.bytes),
+            ),
+        })
+        .chain(
+            seen.applied
+                .iter()
+                .map(|a| (a.ns, format!("applied({})", a.entries))),
+        )
+        .filter(|(ns, _)| *ns > from)
+        .collect();
+    events.sort_by_key(|(ns, _)| *ns);
+    events
+        .iter()
+        .map(|(ns, kind)| format!("{kind}@{:.0}", ms(zero, *ns)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The first update the server sent after `after`.
+fn sent_after(seen: &Seen, after: u64) -> Option<Sent> {
+    seen.marks.iter().find_map(|m| match *m {
+        Mark::Sent(sent) if sent.ns > after => Some(sent),
+        _ => None,
+    })
 }
 
 /// One update the client's mirror applied, as the search wake read it.
@@ -559,9 +668,18 @@ fn parse_mark(line: &str) -> Option<Mark> {
             ns,
             swapped: line.contains("swapped=true"),
             reranked: line.contains("reranked=true"),
+            removed: field(line, "removed")?,
+            added: field(line, "added")?,
             live: field(line, "live")?,
             peak: field(line, "peak")?,
         }),
+        "sent" => Some(Mark::Sent(Sent {
+            ns,
+            frames: field(line, "frames")?,
+            bytes: field(line, "bytes")?,
+            added: field(line, "added")?,
+            removed: field(line, "removed")?,
+        })),
         _ => None,
     }
 }
@@ -985,7 +1103,8 @@ fn settle(shared: &Shared, from: u64, last: u64) -> Option<Vec<(f64, bool)>> {
 
 /// Step 8: records the listed file `last` in the MRU store, triggers a re-list, which lists the
 /// same files, and waits for it to reach the client and settle. Fails unless it replaced only the
-/// ranks and the mirror ranks `last` first. Prints the `rerank` line.
+/// ranks, changed no entry, sent an update that carries no entry, and the mirror ranks `last`
+/// first. Prints the `rerank` line.
 fn rerank(
     setup: &Setup,
     shared: &Shared,
@@ -1003,32 +1122,51 @@ fn rerank(
             _ => None,
         })?;
         let end = seen.marks.iter().find_map(|m| match *m {
-            Mark::Relisted {
-                ns,
-                swapped,
-                reranked,
-                ..
-            } if ns > start => Some((ns, swapped, reranked)),
+            Mark::Relisted { ns, .. } if ns > start => Some(*m),
             _ => None,
         })?;
-        let applied = seen.applied.iter().find(|a| a.ns > end.0).copied()?;
-        Some((start, end, applied))
+        let Mark::Relisted { ns: end_ns, .. } = end else {
+            return None;
+        };
+        let sent = sent_after(seen, end_ns)?;
+        let applied = seen.applied.iter().find(|a| a.ns > end_ns).copied()?;
+        Some((start, end, sent, applied))
     });
-    let Some((start, (end, swapped, reranked), applied)) = found else {
+    let Some((
+        start,
+        Mark::Relisted {
+            ns: end,
+            swapped,
+            reranked,
+            removed,
+            added,
+            ..
+        },
+        sent,
+        applied,
+    )) = found
+    else {
         return Err(format!(
             "step 8: no re-list reached the client within {RELIST_TIMEOUT:?} of the trigger"
         ));
     };
-    if swapped || !reranked {
+    if swapped || !reranked || removed != 0 || added != 0 {
         return Err(format!(
-            "step 8: the rank-only re-list had swapped={swapped} reranked={reranked}"
+            "step 8: the rank-only re-list had swapped={swapped} reranked={reranked} \
+             removed={removed} added={added}"
+        ));
+    }
+    if sent.added != 0 || sent.removed != 0 {
+        return Err(format!(
+            "step 8: the rank-only update carried added={} removed={}",
+            sent.added, sent.removed
         ));
     }
     settle(shared, trigger, applied.ns).ok_or(format!(
         "step 8: the rank-only re-list did not settle within {SETTLE_TIMEOUT:?}"
     ))?;
 
-    let ranks = {
+    {
         let view = file_search.read();
         let at = view.entries.iter().position(|e| e.path == last);
         if at.and_then(|at| view.ranks.get(at)) != Some(0) {
@@ -1037,26 +1175,80 @@ fn rerank(
                 last.display()
             ));
         }
-        view.ranks.clone()
-    };
-    let message = ServerMessage::FileSearch(FileSearchUpdate {
-        search: 1,
-        reset: false,
-        entries: Vec::new(),
-        complete: true,
-        truncated: false,
-        ranks: Some(ranks),
-    });
-    let value = message
-        .encode()
-        .map_err(|e| format!("step 8: the ranks did not encode: {e}"))?;
-    let bytes = frame(&value).map_err(|e| format!("step 8: {e}"))?;
+    }
 
     let mut line = Line::new("rerank");
     line.ms("rerank_start_ms", ms(trigger, start));
     line.ms("rerank_end_ms", ms(trigger, end));
     line.ms("rerank_client_ms", ms(trigger, applied.ns));
-    line.put("rerank_frame_bytes", bytes.len());
+    line.put("rerank_frame_bytes", sent.bytes);
+    println!("{}", line.0);
+    Ok(())
+}
+
+/// Step 9: triggers a re-list with nothing changed, and waits for it to end and [`SETTLE`] more.
+/// Fails unless it neither swapped nor re-ranked, its change is empty, and neither a `sent` mark
+/// nor a mirror update came after the trigger. Prints the `unchanged` line.
+fn unchanged(setup: &Setup, shared: &Shared, moved: &mut Option<IndexTime>) -> Result<(), String> {
+    let trigger = now_ns();
+    IndexTime::step(moved, &setup.index).map_err(|e| format!("step 9: {e}"))?;
+    let found = wait_seen(shared, RELIST_TIMEOUT, |seen| {
+        let start = seen.marks.iter().find_map(|m| match m {
+            Mark::RelistStart(ns) if *ns > trigger => Some(*ns),
+            _ => None,
+        })?;
+        let end = seen.marks.iter().find_map(|m| match *m {
+            Mark::Relisted { ns, .. } if ns > start => Some(*m),
+            _ => None,
+        })?;
+        let Mark::Relisted { ns: end_ns, .. } = end else {
+            return None;
+        };
+        (now_ns() >= end_ns + nanos(SETTLE)).then_some((start, end))
+    });
+    let Some((
+        start,
+        Mark::Relisted {
+            ns: end,
+            swapped,
+            reranked,
+            removed,
+            added,
+            ..
+        },
+    )) = found
+    else {
+        return Err(format!(
+            "step 9: no re-list ended within {RELIST_TIMEOUT:?} of the trigger"
+        ));
+    };
+    if swapped || reranked || removed != 0 || added != 0 {
+        return Err(format!(
+            "step 9: the unchanged re-list had swapped={swapped} reranked={reranked} \
+             removed={removed} added={added}"
+        ));
+    }
+    let (sent, applied) = {
+        let seen = shared.0.lock().unwrap();
+        (
+            sent_after(&seen, trigger),
+            seen.applied.iter().any(|a| a.ns > trigger),
+        )
+    };
+    if let Some(sent) = sent {
+        return Err(format!(
+            "step 9: the unchanged re-list sent {} frames carrying added={} removed={}",
+            sent.frames, sent.added, sent.removed
+        ));
+    }
+    if applied {
+        return Err("step 9: the mirror applied an update after the trigger".to_owned());
+    }
+
+    let mut line = Line::new("unchanged");
+    line.ms("unchanged_start_ms", ms(trigger, start));
+    line.ms("unchanged_end_ms", ms(trigger, end));
+    line.put("unchanged_frames", 0);
     println!("{}", line.0);
     Ok(())
 }
@@ -1149,7 +1341,7 @@ fn first_listing(
 
 /// The keys timed around the trigger.
 struct Keys {
-    /// The keys of step 10.
+    /// The keys of step 11.
     before: Vec<Timed>,
     /// The keys sent after the trigger.
     after: Vec<Timed>,
@@ -1159,13 +1351,13 @@ struct Keys {
 struct Relist {
     /// The trigger.
     trigger: u64,
-    /// The server's live bytes at step 9.
+    /// The server's live bytes at step 10.
     server_reset: u64,
-    /// The client's live bytes at step 9.
+    /// The client's live bytes at step 10.
     client_reset: u64,
 }
 
-/// Steps 10 to 12: the keys before the trigger, the trigger, and the keys after it until the
+/// Steps 11 to 13: the keys before the trigger, the trigger, and the keys after it until the
 /// client applied an update and [`TAIL`] more.
 fn type_through(
     typist: &mut Typist<'_>,
@@ -1175,14 +1367,14 @@ fn type_through(
 ) -> Result<(Keys, u64), String> {
     let mut before = Vec::with_capacity(PRE_KEYS);
     for _ in 0..PRE_KEYS {
-        before.push(typist.key().map_err(|e| format!("step 10: {e}"))?);
+        before.push(typist.key().map_err(|e| format!("step 11: {e}"))?);
     }
     let trigger = now_ns();
-    IndexTime::step(moved, index).map_err(|e| format!("step 11: {e}"))?;
+    IndexTime::step(moved, index).map_err(|e| format!("step 12: {e}"))?;
     let mut after = Vec::new();
     let mut until = None;
     loop {
-        after.push(typist.key().map_err(|e| format!("step 12: {e}"))?);
+        after.push(typist.key().map_err(|e| format!("step 13: {e}"))?);
         let now = now_ns();
         if until.is_none() {
             let seen = shared.0.lock().unwrap();
@@ -1212,7 +1404,7 @@ fn type_through(
                     "the client's update"
                 };
                 return Err(format!(
-                    "step 12: no {missing} within {RELIST_TIMEOUT:?} of the trigger"
+                    "step 13: no {missing} within {RELIST_TIMEOUT:?} of the trigger"
                 ));
             }
             None => {}
@@ -1222,7 +1414,8 @@ fn type_through(
 }
 
 /// Prints the `relist` line from the marks and updates after the trigger, and returns the
-/// re-list's entries.
+/// mirror's entries once it applied the re-list's change. Fails unless the re-list swapped, its
+/// change added one entry and removed none, and the first update sent after it carried that.
 fn relist_figures(
     shared: &Shared,
     relist: &Relist,
@@ -1240,27 +1433,55 @@ fn relist_figures(
             Mark::Relisted {
                 ns,
                 swapped,
+                removed,
+                added,
                 live,
                 peak,
                 ..
-            } if ns > start => Some((ns, swapped, live, peak)),
+            } if ns > start => Some((ns, swapped, removed, added, live, peak)),
             _ => None,
         })?;
+        let sent = sent_after(seen, swap.0)?;
         let applied = seen.applied.iter().find(|a| a.ns > trigger).copied()?;
-        Some((start, swap, applied))
+        Some((start, swap, sent, applied))
     });
-    let Some((start, (swap, swapped, live_at, peak_at), applied)) = found else {
-        return Err("step 13: the re-list's marks did not all arrive".to_owned());
+    let Some((start, (swap, swapped, removed, added, live_at, peak_at), sent, applied)) = found
+    else {
+        let seen = shared.0.lock().unwrap();
+        return Err(format!(
+            "step 14: the re-list's marks did not all arrive; the marks and updates from 20 s \
+             before the trigger, in ms from it: {}",
+            timeline(
+                &seen,
+                trigger.saturating_sub(nanos(Duration::from_secs(20))),
+                trigger
+            )
+        ));
     };
     if !swapped {
-        return Err("step 13: the re-list after the trigger did not swap".to_owned());
+        return Err("step 14: the re-list after the trigger did not swap".to_owned());
+    }
+    if added != 1 || removed != 0 {
+        return Err(format!(
+            "step 14: the re-list's change had added={added} removed={removed}, not one addition"
+        ));
+    }
+    if sent.added != 1 || sent.removed != 0 {
+        return Err(format!(
+            "step 14: the update after the re-list carried added={} removed={}, not one addition",
+            sent.added, sent.removed
+        ));
     }
     let n = applied.entries;
     let mut line = Line::new("relist");
     line.ms("relist_start_ms", ms(trigger, start));
     line.ms("relist_swap_ms", ms(trigger, swap));
     line.ms("relist_client_ms", ms(trigger, applied.ns));
-    line.put("reset_entries", n);
+    line.put("change_added", sent.added);
+    line.put("change_removed", sent.removed);
+    line.put("change_frames", sent.frames);
+    line.put("change_frame_bytes", sent.bytes);
+    line.put("client_entries", n);
     line.bytes("relist_extra_bytes", delta(relist.server_reset, peak_at), n);
     line.bytes("send_extra_bytes", delta(live_at, server_peak), n);
     line.bytes(
@@ -1313,30 +1534,42 @@ fn frame(value: &Value) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// `value`, a `[name, body]` message, with the pair named `key` removed from each map under the
-/// body's `entries`.
+/// The value of the pair named `key` in `map`, when `map` is a map that holds one.
+fn member<'a>(map: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+    let Value::Map(pairs) = map else {
+        return None;
+    };
+    pairs
+        .iter_mut()
+        .find(|(name, _)| name.as_str() == Some(key))
+        .map(|(_, value)| value)
+}
+
+/// `value`, a `[name, body]` message, with the pair named `key` removed from each entry under the
+/// body's `changes[*].added`.
 fn without(value: &Value, key: &str) -> Value {
     let mut value = value.clone();
-    if let Value::Array(parts) = &mut value {
-        if let Some(Value::Map(body)) = parts.get_mut(1) {
-            for (name, entries) in body.iter_mut() {
-                if name.as_str() != Some("entries") {
-                    continue;
-                }
-                if let Value::Array(entries) = entries {
-                    for entry in entries.iter_mut() {
-                        if let Value::Map(pairs) = entry {
-                            pairs.retain(|(k, _)| k.as_str() != Some(key));
-                        }
-                    }
-                }
+    let Value::Array(parts) = &mut value else {
+        return value;
+    };
+    let Some(Value::Array(changes)) = parts.get_mut(1).and_then(|body| member(body, "changes"))
+    else {
+        return value;
+    };
+    for change in changes.iter_mut() {
+        let Some(Value::Array(added)) = member(change, "added") else {
+            continue;
+        };
+        for entry in added.iter_mut() {
+            if let Value::Map(pairs) = entry {
+                pairs.retain(|(k, _)| k.as_str() != Some(key));
             }
         }
     }
     value
 }
 
-/// Step 15: the structures rebuilt from `copy`, the mirror's entries, and `ranks`, the mirror's
+/// Step 16: the structures rebuilt from `copy`, the mirror's entries, and `ranks`, the mirror's
 /// ranks, and their `structures` line. `copy_bytes` and `clone_ms` are the copy's own.
 fn structure_figures(
     copy: Vec<FileEntry>,
@@ -1371,8 +1604,11 @@ fn structure_figures(
 
     let message = ServerMessage::FileSearch(FileSearchUpdate {
         search: 1,
-        reset: true,
-        entries: copy,
+        changes: vec![ListChange {
+            removed: Vec::new(),
+            added: copy,
+        }],
+        more: false,
         complete: true,
         truncated: false,
         ranks: Some(ranks),
@@ -1380,28 +1616,28 @@ fn structure_figures(
     let t = now_ns();
     let value = message
         .encode()
-        .map_err(|e| format!("step 15: the reset did not encode: {e}"))?;
-    let bytes = frame(&value).map_err(|e| format!("step 15: {e}"))?;
+        .map_err(|e| format!("step 16: the list did not encode: {e}"))?;
+    let bytes = frame(&value).map_err(|e| format!("step 16: {e}"))?;
     let encoded = now_ns();
     drop(message);
-    line.bytes("reset_frame_bytes", bytes.len() as i64, n);
+    line.bytes("list_frame_bytes", bytes.len() as i64, n);
     line.ms("encode_ms", ms(t, encoded));
 
     let t = now_ns();
     let decoded = wire::read_frame(&mut bytes.as_slice())
-        .map_err(|e| format!("step 15: the frame did not read: {e}"))
+        .map_err(|e| format!("step 16: the frame did not read: {e}"))
         .and_then(|v| {
-            ServerMessage::decode(v).map_err(|e| format!("step 15: the frame did not decode: {e}"))
+            ServerMessage::decode(v).map_err(|e| format!("step 16: the frame did not decode: {e}"))
         })?;
     line.ms("decode_ms", ms(t, now_ns()));
     let ServerMessage::FileSearch(mut unranked) = decoded else {
-        return Err("step 15: the frame decoded as another message".to_owned());
+        return Err("step 16: the frame decoded as another message".to_owned());
     };
     unranked.ranks = None;
     let unranked = ServerMessage::FileSearch(unranked)
         .encode()
-        .map_err(|e| format!("step 15: the reset did not encode: {e}"))?;
-    let smaller = frame(&unranked).map_err(|e| format!("step 15: {e}"))?;
+        .map_err(|e| format!("step 16: the list did not encode: {e}"))?;
+    let smaller = frame(&unranked).map_err(|e| format!("step 16: {e}"))?;
     drop(unranked);
     line.bytes(
         "rank_frame_bytes",
@@ -1409,7 +1645,7 @@ fn structure_figures(
         n,
     );
 
-    let smaller = frame(&without(&value, "display")).map_err(|e| format!("step 15: {e}"))?;
+    let smaller = frame(&without(&value, "display")).map_err(|e| format!("step 16: {e}"))?;
     line.bytes(
         "display_frame_bytes",
         bytes.len() as i64 - smaller.len() as i64,
@@ -1475,7 +1711,7 @@ fn setup(state: &Path) -> Result<Setup, String> {
     })
 }
 
-/// Steps 2 to 15, with `shared` the server's marks and the mirror's updates.
+/// Steps 2 to 16, with `shared` the server's marks and the mirror's updates.
 fn run(setup: &Setup, shared: &Shared) -> Result<(), String> {
     // Dropped after `server`, so the index's time goes back once the server has exited.
     let mut moved: Option<IndexTime> = None;
@@ -1530,18 +1766,19 @@ fn run(setup: &Setup, shared: &Shared) -> Result<(), String> {
         .map(|e| e.path.clone())
         .ok_or("step 8: the mirror holds no entry")?;
     rerank(setup, shared, &file_search, &last, &mut moved)?;
+    unchanged(setup, shared, &mut moved)?;
 
     let forced = typing_dir.path().join("forced.md");
-    std::fs::write(&forced, "x\n").map_err(|e| format!("step 9: no forced file: {e}"))?;
-    let forced = std::fs::canonicalize(&forced).map_err(|e| format!("step 9: {e}"))?;
-    MruStore::open(&std::env::current_dir().map_err(|e| format!("step 9: {e}"))?)
+    std::fs::write(&forced, "x\n").map_err(|e| format!("step 10: no forced file: {e}"))?;
+    let forced = std::fs::canonicalize(&forced).map_err(|e| format!("step 10: {e}"))?;
+    MruStore::open(&std::env::current_dir().map_err(|e| format!("step 10: {e}"))?)
         .record(&setup.dir, &forced);
 
-    let server_reset = server.reset_peak().map_err(|e| format!("step 9: {e}"))?;
+    let server_reset = server.reset_peak().map_err(|e| format!("step 10: {e}"))?;
     let client_reset = reset_peak() as u64;
     let (keys, trigger) = type_through(&mut typist, shared, &setup.index, &mut moved)?;
 
-    let (_, server_peak, server_rss) = server.mem().map_err(|e| format!("step 13: {e}"))?;
+    let (_, server_peak, server_rss) = server.mem().map_err(|e| format!("step 14: {e}"))?;
     let client_peak = PEAK.load(Ordering::Relaxed) as u64;
     let relist = Relist {
         trigger,
@@ -1559,7 +1796,7 @@ fn run(setup: &Setup, shared: &Shared) -> Result<(), String> {
     let ranks = file_search.read().ranks.clone();
     if copy.len() != n {
         eprintln!(
-            "probe: the mirror holds {} entries, the re-list's update {n}",
+            "probe: the mirror holds {} entries, {n} once it applied the re-list's change",
             copy.len()
         );
     }
@@ -1570,15 +1807,15 @@ fn run(setup: &Setup, shared: &Shared) -> Result<(), String> {
     drop(file_search);
     client
         .shutdown()
-        .map_err(|e| format!("step 14: the client did not shut down: {e}"))?;
+        .map_err(|e| format!("step 15: the client did not shut down: {e}"))?;
     if !server.finish() {
         return Err(format!(
-            "step 14: the server did not exit within {CHILD_TIMEOUT:?}"
+            "step 15: the server did not exit within {CHILD_TIMEOUT:?}"
         ));
     }
     drop(server);
     if let Some(mut moved) = moved.take() {
-        moved.restore().map_err(|e| format!("step 14: {e}"))?;
+        moved.restore().map_err(|e| format!("step 15: {e}"))?;
     }
     eprintln!("probe: the server exited, and the index's time reads back as it was");
     structure_figures(copy, ranks, copy_bytes, clone_ms)

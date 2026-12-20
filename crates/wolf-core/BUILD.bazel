@@ -190,6 +190,18 @@ wolf_nvim_test(
     size = "medium",
 )
 
+wolf_nvim_test(
+    name = "file_search_order",
+    # Medium: a case starts a session server of its own.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "file_search_changes",
+    # Medium: a case starts a session server of its own.
+    size = "medium",
+)
+
 # Unsandboxed also for the rg subprocess.
 wolf_nvim_test(
     name = "search",

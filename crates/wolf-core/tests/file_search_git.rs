@@ -8,9 +8,10 @@
 //! Markdown filter, binary skipping, toggles and errors.
 //!
 //! Each case builds its repository with the real `git`, through [`git_in`], before its core
-//! starts, and asserts the set of displays a complete search lists, or the set of `rel_path`s a
-//! complete content search matches, written out by hand. Each runs in process and, as
-//! `<name>_through_server`, on a session client, whose search the server lists and sends.
+//! starts, and asserts the set of displays a complete search lists, or in G11 their sequence, or
+//! the set of `rel_path`s a complete content search matches, written out by hand. Each runs in
+//! process and, as `<name>_through_server`, on a session client, whose search the server lists
+//! and sends.
 //!
 //! ## Premises about the components
 //!
@@ -80,6 +81,8 @@
 //! | G9s | [`content_search_of_the_list_skips_what_rg_would_through_server`] |
 //! | G10 | [`content_search_of_the_list_keeps_the_toggles_and_errors`] |
 //! | G10s | [`content_search_of_the_list_keeps_the_toggles_and_errors_through_server`] |
+//! | G11 | [`the_git_rule_lists_in_byte_order`] |
+//! | G11s | [`the_git_rule_lists_in_byte_order_through_server`] |
 
 mod common;
 
@@ -1174,4 +1177,77 @@ fn content_search_of_the_list_keeps_the_toggles_and_errors() {
 #[test]
 fn content_search_of_the_list_keeps_the_toggles_and_errors_through_server() {
     toggles_case(start_served_at);
+}
+
+// --- G11 -------------------------------------------------------------------------------------
+
+/// G11's body: a repository whose listing emits the index's entries, then an untracked file,
+/// then a submodule's file (`crates/wolf-core/src/git_listing.rs`), each group's first path
+/// sorting before the group before it ends.
+fn byte_order_case<C: CoreApi>(start: fn(PathBuf) -> (C, FlushWaiter)) {
+    let (_dir, root) = canonical_tempdir();
+    let (_lib_dir, lib) = canonical_tempdir();
+
+    git_init(&root);
+    write_text(&root.join("Zeta.md"), "# zeta\n");
+    write_text(&root.join("m/tracked.md"), "# tracked\n");
+    write_text(&root.join("z.md"), "# z\n");
+    git_in(&root, &["add", "-A"]);
+
+    git_init(&lib);
+    write_text(&lib.join("lib.md"), "# lib\n");
+    git_in(&lib, &["add", "-A"]);
+    git_commit(&lib);
+    let lib_path = lib.to_str().expect("the temp path is UTF-8");
+    git_in(
+        &root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            lib_path,
+            "a/lib",
+        ],
+    );
+    git_commit(&root);
+    write_text(&root.join("b/untracked.md"), "untracked\n");
+
+    let (core, _waiter, search) = started(start, &root);
+    let listed: Vec<String> = search
+        .read()
+        .entries
+        .iter()
+        .map(|e| e.display.clone())
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ".gitmodules",
+            "Zeta.md",
+            "a/lib/lib.md",
+            "b/untracked.md",
+            "m/tracked.md",
+            "z.md",
+        ],
+        "a complete search in a git working tree must list its displays in byte order (right), \
+         the untracked file and the submodule's file among the tracked ones; left is the order \
+         it lists. `b/untracked.md` then `a/lib/lib.md` last is the listing's own order, and \
+         `Zeta.md` last an order that ignores case"
+    );
+    finish(core, search);
+}
+
+/// G11. In a repository with an untracked file and a submodule, a search lists in byte order of
+/// the displays.
+#[test]
+fn the_git_rule_lists_in_byte_order() {
+    byte_order_case(start_core_at);
+}
+
+/// G11s. G11 through a session server.
+#[test]
+fn the_git_rule_lists_in_byte_order_through_server() {
+    byte_order_case(start_served_at);
 }

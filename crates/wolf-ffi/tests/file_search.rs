@@ -303,8 +303,8 @@ fn file_search_bounds_large_tree() {
 /// `beta.md` is recorded in the recent files of the cwd before the core starts, in the
 /// store at the state dir the test process points the core at. For `"a"`, `alpha.md`
 /// matches at its start and `beta.md` only at its end, so by score alone `alpha.md` leads:
-/// only the rank puts `beta.md` first. The empty query does not discriminate, since the
-/// recent files lead the list anyway.
+/// only the rank puts `beta.md` first. The empty query discriminates too: the list is in path
+/// order, which puts `alpha.md` first, so again only the rank puts `beta.md` first.
 #[test]
 fn file_search_ranks_a_recent_file_first() {
     if common::nvim_bin_or_skip().is_none() {

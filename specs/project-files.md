@@ -34,6 +34,8 @@ Wolf never hides a file or a directory because its name begins with a period, on
 
 The file picker and the sidebar's file tree list the same set, the one these rules give. Each runs a file search of its own at Neovim's working directory, and the tree is built from its search's entries.
 
+A search keeps its list in path order, compared byte by byte on each file's path relative to the root, in every version it publishes, its first listing's included. With an empty query the file picker shows the recently-opened files first, from the most recent, and then the rest in the list's order.
+
 ## 6. Content search
 
 When the root lies in a git working tree whose repository opens, content search searches the files the list holds and no other, among them a tracked file that an ignore rule matches and a symbolic link to a file.

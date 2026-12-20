@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::WindowCursor;
 use crate::app_state::{Sidebar, Tab, TabContent};
 use crate::command::Command;
-use crate::files::FileEntry;
+use crate::files::ListChange;
 use crate::ids::{SessionId, TabId};
 use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
 use crate::layout::SplitOrientation;
@@ -37,7 +37,9 @@ use crate::terminal::{
 /// A change to what a message carries raises it, such as a new [`Command`] variant, which
 /// `commands` carries by its variant name, or a field added to the snapshot `attach` carries: a
 /// client ends its connection at a message it cannot decode.
-pub const PROTOCOL_VERSION: u32 = 12;
+/// `frozen_messages_are_the_contracts_bytes` in `crates/wolf-core/tests/session_protocol.rs`
+/// asserts the value, so a raise changes that check too.
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -725,15 +727,17 @@ pub struct FrameDelta {
     pub changed: Vec<(u16, Vec<TerminalCell>)>,
 }
 
-/// What a file search the client started holds past what was last sent of it.
+/// What a file search the client started changed since the last update it was sent
+/// (`specs/sessions.md#searches`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FileSearchUpdate {
     /// The client's id for the search.
     pub search: u64,
-    /// Whether `entries` replace every entry sent before, as after a rescan.
-    pub reset: bool,
-    /// The entries past those last sent, or every entry when `reset`.
-    pub entries: Vec<FileEntry>,
+    /// The changes to the search's list, in order, each to the list the one before it left.
+    pub changes: Vec<ListChange>,
+    /// Whether the next `file_search` of this search goes on with this update: the client holds
+    /// these changes and applies them with that one's, so no reader sees part of an update.
+    pub more: bool,
     /// Whether the walk has finished.
     pub complete: bool,
     /// Whether the walk stopped at a cap.
@@ -808,7 +812,7 @@ pub enum ServerMessage {
         /// The status.
         status: i32,
     },
-    /// `file_search`: what a file search the client started holds past what was last sent.
+    /// `file_search`: what a file search the client started changed since the last update.
     FileSearch(FileSearchUpdate),
     /// `search`: what a content search the client started holds past what was last sent.
     Search(SearchUpdate),

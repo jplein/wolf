@@ -630,6 +630,9 @@ fn serve(
         socket: opts.socket,
         panic_on: opts.panic_on,
         protocol: opts.protocol,
+        search_frame: opts
+            .search_frame
+            .min(usize::try_from(wire::MAX_FRAME).unwrap_or(usize::MAX)),
         writers: Vec::new(),
         driver: None,
         claims: 0,
@@ -803,6 +806,9 @@ struct Server {
     panic_on: Option<String>,
     /// The protocol version the server speaks, a test's seam.
     protocol: u32,
+    /// The bound of a `file_search` frame's body, `ServerOptions::search_frame` clamped to
+    /// `wire::MAX_FRAME`.
+    search_frame: usize,
     /// The connections' writer threads, each with its stream, pruned as they end.
     writers: Vec<(JoinHandle<()>, UnixStream)>,
     /// The attached connection that drives, `None` while none is attached.
@@ -1445,7 +1451,7 @@ impl Server {
         let live = self.shared.served.clone();
         let served = match opts {
             Some(opts) => ServedSearch::content(core, search, opts, push, live),
-            None => ServedSearch::file(core, search, push, live),
+            None => ServedSearch::file(core, search, push, live, self.search_frame),
         };
         searches.insert(search, served.clone());
         served.send();

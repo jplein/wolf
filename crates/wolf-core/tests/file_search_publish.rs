@@ -7,6 +7,8 @@
 //!   entries before it publishes them as a new `version`.
 //! - `FileSearchState::tree`: the tree index of `entries`, published with every version, the
 //!   initial walk's and a rescan's swap alike, and `TreeIndex::rel_path_for`.
+//! - `FileSearchState::entries`: in byte order of `display` at every version, the initial walk's
+//!   and a rescan's swap alike (`specs/project-files.md#5-one-list-for-the-picker-and-the-sidebar`).
 //! - `WOLF_RESCAN_DEBOUNCE_MS`, read by `WolfCore::start`: a burst of `wolf_fs_changed` events is
 //!   decided once it has been quiet for the window, and no later than
 //!   `wolf_core::files::RESCAN_MAX_WAIT_WINDOWS` windows after its first event.
@@ -212,6 +214,21 @@ fn displays(entries: &[FileEntry]) -> HashSet<String> {
     entries.iter().map(|e| e.display.clone()).collect()
 }
 
+/// `None` when the displays of `entries` strictly ascend in byte order; otherwise the first pair
+/// out of order, with its position.
+fn order_break(entries: &[FileEntry]) -> Option<String> {
+    entries.windows(2).enumerate().find_map(|(i, pair)| {
+        (pair[0].display.as_bytes() >= pair[1].display.as_bytes()).then(|| {
+            format!(
+                "{:?} at {i} is not below {:?} at {}",
+                pair[0].display,
+                pair[1].display,
+                i + 1
+            )
+        })
+    })
+}
+
 /// `None` when `tree` is the index `TreeIndex::build` makes of `entries`; otherwise a summary of
 /// the first listed directory whose children differ, rather than either whole index.
 fn index_mismatch(tree: &TreeIndex, entries: &[FileEntry]) -> Option<String> {
@@ -251,8 +268,9 @@ fn index_mismatch(tree: &TreeIndex, entries: &[FileEntry]) -> Option<String> {
 // --- Tests -----------------------------------------------------------------
 
 /// (1) Every version a walk publishes carries the tree index of exactly the entries it
-/// publishes, from the first flush to `complete`, and so does a rescan's swap. At `complete`,
-/// `rel_path_for` maps every listed path to its `display` and an unlisted path to nothing.
+/// publishes, in byte order of their displays, from the first flush to `complete`, and so does a
+/// rescan's swap. At `complete`, `rel_path_for` maps every listed path to its `display` and an
+/// unlisted path to nothing.
 ///
 /// The walk flushes every [`SHORT_FLUSH_MS`], so the case reads several versions mid-walk.
 #[test]
@@ -282,6 +300,15 @@ fn published_tree_indexes_the_published_entries() {
                  {checked:?}",
                 entries.len(),
                 mismatch.unwrap_or_default()
+            );
+            let unordered = order_break(&entries);
+            assert!(
+                unordered.is_none(),
+                "version {version} (complete={complete}, {} entries) published entries whose \
+                 displays do not strictly ascend in byte order: {}; versions checked before it: \
+                 {checked:?}",
+                entries.len(),
+                unordered.unwrap_or_default()
             );
             checked.push(version);
         }
@@ -340,6 +367,14 @@ fn published_tree_indexes_the_published_entries() {
          than the index of its entries: {}",
         entries.len(),
         mismatch.unwrap_or_default()
+    );
+    let unordered = order_break(&entries);
+    assert!(
+        unordered.is_none(),
+        "after the rescan's swap, version {version} ({} entries) carries entries whose displays \
+         do not strictly ascend in byte order: {}",
+        entries.len(),
+        unordered.unwrap_or_default()
     );
     let late = TreeNode::File {
         name: "new.md".to_string(),

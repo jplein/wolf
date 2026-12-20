@@ -55,7 +55,7 @@ A server answers a refused `end` to its sender alone. When the session ends, by 
 | Session state               | server to client | `state`                                   | Replaced whole on each change                                               |
 | Input and layout operations | client to server | `op`                                      | Ordered, fire-and-forget                                                    |
 | Requests                    | client to server | `request`, answered by `reply`            | A reply each, with the neutral fallback on timeout                          |
-| Searches                    | server to client | `file_search`, `search`                   | What each search the client started holds past what was last sent, in order |
+| Searches                    | server to client | `file_search`, `search`                   | What each search the client started changed since the last update, in order |
 
 The server also sends `commands`, the commands its core queues, to the driver alone ([The driver](#the-driver)), `wait_ended`, the end of a wait a client handed it, `driver`, and `digest` ([Divergence](#divergence)). A client also sends `drive`, `end_search` and `resync`.
 
@@ -99,9 +99,13 @@ The client blocks the calling thread for the reply up to `ClientOptions::request
 
 A client starts a file or content search with an operation of the method's name, carrying an ID it gives the search in place of the wake. The server starts its core's search of that name, rooted at its Neovim's working directory, a file search seeded with its machine's recent files. It sends `file_search` or `search` under the ID at once and each time the search publishes.
 
-Each update carries the entries or matches past those last sent, with `complete` and `truncated`, and a content search's `error`. A file search's update also carries the ranks of its recently-opened entries, each by the entry's position in the list, when they differ from those last sent. A re-list whose files or `truncated` differ from the list's replaces the entries and sends them whole, marked `reset`. One that lists the same files keeps the entries and sends none of them, and when only the ranks differ it sends the ranks alone.
+A content search's update carries the matches past those last sent, with `complete`, `truncated` and its `error`. A file search's update carries the changes to its list since the last update, in order, with `complete` and `truncated`, and the ranks of its recently-opened entries, each by the entry's position in the list, when they differ from those last sent. A change holds the positions, in the list before it, of the entries it removes, and the entries it adds, each placed by the list's path order ([Project files §5](project-files.md#5-one-list-for-the-picker-and-the-sidebar)).
 
-The client applies each update in order, builds a file search's tree index from the entries it takes, and fires the wake it was handed. Dropping or cancelling the client's handle sends `end_search`, which ends the server's search, and a connection's end ends each of its searches.
+The first listing's batches are additions, the first of them holding the recent-files seed. A re-list sends the files it removed and added against the current list, so a re-list of the same files sends no change, and only the ranks when they differ.
+
+The server splits a file search's update whose frame would pass `ServerOptions::search_frame` bytes, which is never more than `MAX_FRAME`, across `file_search` messages, each but the last marked `more`, and cuts a change too large for one message into changes applied in order. The client holds the changes of a message marked `more` and applies them with those of the message that ends the update, so no list makes a frame past `MAX_FRAME`, and no reader sees part of an update.
+
+The client applies each update in order, so its list equals the server's after each one, builds a file search's tree index from its list, and fires the wake it was handed. Dropping or cancelling the client's handle sends `end_search`, which ends the server's search, and a connection's end ends each of its searches.
 
 ### The driver
 

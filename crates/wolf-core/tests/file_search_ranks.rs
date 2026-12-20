@@ -4,8 +4,8 @@
 //!
 //! Each case runs in process and through a session server
 //! (`crates/wolf-core/tests/README.md`, Conventions). Through a server, a raw connection also
-//! reads what the server sends: after the open it sends the ranks alone, with no entries and no
-//! `reset`.
+//! reads what the server sends: after the open it sends the ranks alone, with no change to the
+//! list.
 //!
 //! The binary owns `WOLF_FS_WATCH`: every case sets it to `0` before its core or server starts,
 //! and asks for the re-list with a `FocusGained` edge, so no watcher event can list the project
@@ -226,10 +226,9 @@ fn read_raw_updates(
         if update.search != RAW_SEARCH {
             continue;
         }
-        if update.reset {
-            entries.clear();
+        for change in &update.changes {
+            common::apply_raw_change(entries, &change.removed, &change.added);
         }
-        entries.extend(update.entries.iter().cloned());
         let accepted = done(&update);
         updates.push(update);
         if accepted {
@@ -262,7 +261,7 @@ fn an_open_between_listings_reranks_without_a_swap() {
 
 /// Through a session server, a file opened between two listings ranks first in the client's
 /// search, which keeps its entries and their tree index, and the server sends the new ranks
-/// alone: no update after the open carries entries or `reset`.
+/// alone: no update after the open carries a non-empty change.
 #[test]
 fn an_open_between_listings_reranks_without_a_swap_through_server() {
     let (_dir, cwd) = project();
@@ -293,14 +292,14 @@ fn an_open_between_listings_reranks_without_a_swap_through_server() {
         "an update of the raw connection's search that carries ranks, after the open",
         |update| update.ranks.is_some(),
     );
-    let swapped: Vec<&FileSearchUpdate> = updates
+    let changed: Vec<&FileSearchUpdate> = updates
         .iter()
-        .filter(|update| update.reset || !update.entries.is_empty())
+        .filter(|update| update.changes.iter().any(|change| !change.is_empty()))
         .collect();
     assert!(
-        swapped.is_empty(),
-        "no update of the raw connection's search after the open may carry entries or `reset`, \
-         since the re-list listed the same files; these did: {swapped:?}"
+        changed.is_empty(),
+        "no update of the raw connection's search after the open may carry a non-empty change, \
+         since the re-list listed the same files; these did: {changed:?}"
     );
     let index = raw_entries.iter().position(|e| e.path == listed.opened);
     let rank = updates

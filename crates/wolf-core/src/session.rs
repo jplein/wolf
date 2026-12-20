@@ -65,6 +65,10 @@ pub const BACKLOG_DEFAULT: usize = 16 * 1024 * 1024;
 /// default (`specs/sessions.md#divergence`).
 pub const DIGEST_INTERVAL: Duration = Duration::from_secs(2);
 
+/// The most bytes a server puts in one `file_search` frame by default, past which it splits an
+/// update across frames (`specs/sessions.md#searches`).
+pub const SEARCH_FRAME_DEFAULT: usize = 4 * 1024 * 1024;
+
 /// Errors of the session protocol and its connections.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -141,11 +145,16 @@ pub struct ServerOptions {
     /// published snapshot, which a client that disagrees resynchronizes on
     /// (`specs/sessions.md#divergence`). `None` sends none.
     pub digest: Option<Duration>,
+    /// A test's seam: the most bytes the server puts in one `file_search` frame, past which it
+    /// splits an update across frames, [`SEARCH_FRAME_DEFAULT`] by default and never more than
+    /// [`wire::MAX_FRAME`]. The `wolf` binary never sets another.
+    pub search_frame: usize,
 }
 
 impl Default for ServerOptions {
     /// [`BACKLOG_DEFAULT`], a random ID, no saved state, socket or panic, [`PROTOCOL_VERSION`],
-    /// and a digest every [`DIGEST_INTERVAL`] in a build with debug assertions, none otherwise.
+    /// a digest every [`DIGEST_INTERVAL`] in a build with debug assertions, none otherwise, and
+    /// [`SEARCH_FRAME_DEFAULT`].
     fn default() -> Self {
         Self {
             backlog: BACKLOG_DEFAULT,
@@ -155,6 +164,7 @@ impl Default for ServerOptions {
             panic_on: None,
             protocol: PROTOCOL_VERSION,
             digest: cfg!(debug_assertions).then_some(DIGEST_INTERVAL),
+            search_frame: SEARCH_FRAME_DEFAULT,
         }
     }
 }

@@ -16,7 +16,8 @@
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
 //! steps from [`start_panes`] to [`sync_settle`], [`thread_names`] and [`child_labels`], the
-//! session helpers from [`Served`] to [`join_within`], and the session server processes from
+//! session helpers from [`Served`] to [`join_within`], the tests' own applier of a file-search
+//! change [`apply_raw_change`], and the session server processes from
 //! [`enter_server_base`] to [`write_marked_init_lua`].
 //!
 //! A helper that drives a core takes any [`CoreApi`], so one test body runs in process, on a
@@ -40,8 +41,8 @@ use wolf_core::session::protocol::{
 };
 use wolf_core::session::{end_session, identify, registry, wire};
 use wolf_core::{
-    ClientOptions, CoreApi, CoreConfig, InputEvent, Key, KeyEvent, PaneId, PaneLayout, PaneOp,
-    ServerOptions, SessionClient, SessionId, SessionServer, Snapshot, SplitOrientation,
+    ClientOptions, CoreApi, CoreConfig, FileEntry, InputEvent, Key, KeyEvent, PaneId, PaneLayout,
+    PaneOp, ServerOptions, SessionClient, SessionId, SessionServer, Snapshot, SplitOrientation,
     TerminalCommand, TerminalFrame, TerminalId, TerminalTarget, WolfCore,
 };
 
@@ -1392,6 +1393,46 @@ impl RawReader {
     /// Every message that has arrived and is not taken yet.
     pub fn drain(&self) -> Vec<ServerMessage> {
         self.rx.try_iter().collect()
+    }
+}
+
+/// Applies one file-search change to `entries`, a client's list in byte order of `display`, as
+/// `specs/sessions.md#searches` says a client applies it, by code of the tests' own rather than
+/// core's: it removes the entries at `removed`, positions in the list before the change, then
+/// inserts each of `added` at its place in byte order of `display`.
+///
+/// Panics, naming the list's length, at a removed position that does not ascend strictly or lies
+/// past the end, and at an added display the list already holds. It takes slices rather than a
+/// `ListChange`, so a test can hand it a change's fields or ones it built.
+pub fn apply_raw_change(entries: &mut Vec<FileEntry>, removed: &[usize], added: &[FileEntry]) {
+    let len = entries.len();
+    let mut previous: Option<usize> = None;
+    for &position in removed {
+        assert!(
+            previous.is_none_or(|p| p < position) && position < len,
+            "a change removes position {position} (after {previous:?}) from a list of {len} \
+             entries: its removed positions must ascend strictly and lie below the list's length; \
+             they are {removed:?}"
+        );
+        previous = Some(position);
+    }
+    let mut position = 0;
+    let mut doomed = removed.iter().peekable();
+    entries.retain(|_| {
+        let remove = doomed.next_if_eq(&&position).is_some();
+        position += 1;
+        !remove
+    });
+    for entry in added {
+        match entries.binary_search_by(|e| e.display.as_bytes().cmp(entry.display.as_bytes())) {
+            Ok(at) => panic!(
+                "a change adds {:?}, whose display the list of {} entries already holds at {at}: \
+                 an addition must name a file the list does not hold",
+                entry.display,
+                entries.len()
+            ),
+            Err(at) => entries.insert(at, entry.clone()),
+        }
     }
 }
 

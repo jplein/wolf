@@ -329,8 +329,7 @@ fn paths_equal(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// The set of `display` strings of `entries` (traversal order is
-/// nondeterministic, so tests assert on the SET rather than a sequence).
+/// The set of `display` strings of `entries`.
 fn displays(entries: &[FileEntry]) -> HashSet<String> {
     entries.iter().map(|e| e.display.clone()).collect()
 }
