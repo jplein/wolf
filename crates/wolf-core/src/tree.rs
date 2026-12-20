@@ -268,12 +268,11 @@ mod tests {
 
     use crate::FileEntry;
 
-    // Builds a `FileEntry` whose `path` is `/root/{display}`, with no MRU rank.
+    // Builds a `FileEntry` whose `path` is `/root/{display}`.
     fn fe(display: &str) -> FileEntry {
         FileEntry {
             path: PathBuf::from(format!("/root/{display}")),
             display: display.into(),
-            mru_rank: None,
         }
     }
 

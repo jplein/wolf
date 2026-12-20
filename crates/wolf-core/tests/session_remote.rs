@@ -1471,16 +1471,18 @@ fn a_client_through_the_relay_reads_the_machines_recent_files() {
         || listing(&search),
         |(complete, _)| *complete,
     );
-    let first = search
-        .read()
-        .entries
-        .first()
-        .map(|entry| (entry.display.clone(), entry.mru_rank));
+    let first = {
+        let view = search.read();
+        view.entries
+            .first()
+            .map(|entry| (entry.display.clone(), view.ranks.get(0)))
+    };
     assert_eq!(
         first,
         Some(("top.md".to_owned(), Some(0))),
         "the file search's first entry must be the recent top.md at rank 0, as Some((display, \
-         rank)); other.md first, or a rank of None, is a search seeded with no recent file"
+         rank)); other.md first is a search seeded with no recent file, and top.md with None is \
+         a first entry the client's ranks do not rank"
     );
 }
 

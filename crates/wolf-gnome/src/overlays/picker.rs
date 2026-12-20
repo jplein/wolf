@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use gtk::glib;
 
-use wolf_core::{rank_matches_top_n, FileEntry, FileSearch, InputEvent, WakeFn};
+use wolf_core::{rank_matches_top_n, FileEntry, FileSearch, InputEvent, MruRanks, WakeFn};
 
 use crate::overlay_list::{top_row, Activation, FocusTarget, ListHeight, ListParts, OverlayList};
 use crate::tab_view::{with_core, CoreSource, FileOpener};
@@ -45,13 +45,14 @@ pub const PICKER_MAX_ROWS: usize = 200;
 /// just means a refresh is already pending), mirroring the app's main wake channel.
 const PICKER_WAKE_CHANNEL_CAP: usize = 1;
 
-/// The file picker's rows for `query`: the best [`PICKER_MAX_ROWS`] of `entries`, best first.
+/// The file picker's rows for `query`: the best [`PICKER_MAX_ROWS`] of `entries`, best first,
+/// ranked with the recently-opened entries' `ranks`.
 ///
 /// The bounded ranker keeps only those rows as it ranks, so a keystroke over a large
 /// listing sorts and clones no other match.
 #[must_use]
-pub fn picker_rows(query: &str, entries: &[FileEntry]) -> Vec<FileEntry> {
-    rank_matches_top_n(query, entries, PICKER_MAX_ROWS)
+pub fn picker_rows(query: &str, entries: &[FileEntry], ranks: &MruRanks) -> Vec<FileEntry> {
+    rank_matches_top_n(query, entries, ranks, PICKER_MAX_ROWS)
         .into_iter()
         .map(|found| entries[found.index].clone())
         .collect()
@@ -138,7 +139,10 @@ pub fn build(
             let search = search.borrow();
             search
                 .as_ref()
-                .map(|fs| picker_rows(query, &fs.read().entries))
+                .map(|fs| {
+                    let view = fs.read();
+                    picker_rows(query, &view.entries, &view.ranks)
+                })
                 .unwrap_or_default()
         })
     };

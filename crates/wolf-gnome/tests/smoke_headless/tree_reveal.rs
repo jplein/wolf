@@ -196,7 +196,6 @@ fn walk_entries<'a>(rels: impl IntoIterator<Item = &'a str>) -> Vec<FileEntry> {
         .map(|rel| FileEntry {
             path: Path::new("/reveal-fixture").join(rel),
             display: rel.to_owned(),
-            mru_rank: None,
         })
         .collect()
 }

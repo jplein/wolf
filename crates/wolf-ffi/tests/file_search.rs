@@ -10,6 +10,9 @@
 //!   * `FfiFileEntry::display() -> String` / `FfiFileEntry::path() -> String`
 //!   * `WolfCoreHandle::open(path: String)`
 //!
+//! A case that records a recent file does so in `wolf_core::MruStore` at
+//! `wolf_test_support::hermetic_state_dir()`, the state dir the core reads.
+//!
 //! ## What this asserts (and what it does NOT)
 //!
 //! The strong assertion is `ranked` correctness: a freshly seeded cwd streams its
@@ -25,6 +28,7 @@ mod common;
 use std::path::Path;
 
 use common::{poll_last, start_core};
+use wolf_core::MruStore;
 
 /// Maximum ranked rows requested from `ranked` — mirrors the picker's
 /// `PICKER_MAX_ROWS` (well above the two seeded files).
@@ -287,6 +291,81 @@ fn file_search_bounds_large_tree() {
             "every bounded result must contain an a-l-p-h-a subsequence, but {display:?} does not"
         );
     }
+
+    handle.shutdown();
+    drop(search);
+    drop(tmp);
+}
+
+/// `ranked` puts a recently-opened file first, for the empty query and for a query
+/// another file matches better.
+///
+/// `beta.md` is recorded in the recent files of the cwd before the core starts, in the
+/// store at the state dir the test process points the core at. For `"a"`, `alpha.md`
+/// matches at its start and `beta.md` only at its end, so by score alone `alpha.md` leads:
+/// only the rank puts `beta.md` first. The empty query does not discriminate, since the
+/// recent files lead the list anyway.
+#[test]
+fn file_search_ranks_a_recent_file_first() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+
+    let init_lua = common::init_lua_path();
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    let cwd = tmp
+        .path()
+        .canonicalize()
+        .expect("failed to canonicalize temp cwd");
+    std::fs::write(cwd.join(FILE_ALPHA), "# alpha\n").expect("failed to seed alpha.md");
+    std::fs::write(cwd.join(FILE_BETA), "# beta\n").expect("failed to seed beta.md");
+
+    let store = MruStore::open(&wolf_test_support::hermetic_state_dir());
+    store.record(&cwd, &cwd.join(FILE_BETA));
+    let stored: Vec<String> = store.recent(&cwd).into_iter().map(|e| e.display).collect();
+    assert_eq!(
+        stored,
+        vec![FILE_BETA.to_owned()],
+        "premise: the recent files of the cwd, read back from the store before the core \
+         starts, as displays; anything but [{FILE_BETA:?}] is a record that did not land"
+    );
+
+    let handle = start_core(&init_lua, &cwd);
+    let search = handle.start_file_search();
+
+    let ranked_displays = |query: &str| -> Vec<String> {
+        search
+            .ranked(query.to_owned(), MAX_RESULTS)
+            .iter()
+            .map(|e| e.display())
+            .collect()
+    };
+    let listed = poll_last(
+        || ranked_displays(""),
+        |displays: &Vec<String>| {
+            displays.iter().any(|d| d == FILE_ALPHA) && displays.iter().any(|d| d == FILE_BETA)
+        },
+    );
+    assert!(
+        listed.iter().any(|d| d == FILE_ALPHA) && listed.iter().any(|d| d == FILE_BETA),
+        "ranked(\"\") must list both {FILE_ALPHA:?} and {FILE_BETA:?} once the search has \
+         streamed in (got {listed:?})"
+    );
+
+    let empty = ranked_displays("");
+    assert_eq!(
+        empty.first().map(String::as_str),
+        Some(FILE_BETA),
+        "ranked(\"\") must put the recent {FILE_BETA:?} first (got {empty:?})"
+    );
+    let query = ranked_displays("a");
+    assert_eq!(
+        query,
+        vec![FILE_BETA.to_owned(), FILE_ALPHA.to_owned()],
+        "ranked(\"a\") must put the recent {FILE_BETA:?} before {FILE_ALPHA:?}, which \
+         outscores it (got {query:?}); [{FILE_ALPHA:?}, {FILE_BETA:?}] is the order by score \
+         alone"
+    );
 
     handle.shutdown();
     drop(search);

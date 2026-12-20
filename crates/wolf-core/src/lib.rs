@@ -185,7 +185,7 @@ pub use pane_model::{
 };
 pub use pane_status::{pane_status, PaneStatus, NO_NAME};
 pub use pump::SAVE_AS_AFTER_RESTART;
-pub use rank::{rank_matches, rank_matches_top_n, Match, MatchKey};
+pub use rank::{rank_matches, rank_matches_top_n, Match, MatchKey, MruRanks};
 pub use recent_dirs::{RecentDirs, RecentFolder, RECENT_DIRS_LIMIT};
 pub use redraw::{LuaNotification, LuaRequest};
 pub use render::{

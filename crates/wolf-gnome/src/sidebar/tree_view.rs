@@ -989,13 +989,11 @@ mod tests {
     const ROOT_LABEL: &str = "myproj";
 
     /// One fixture entry. CONVENTION: the absolute path is
-    /// `{FIXTURE_ROOT}/{display}`, and the MRU rank is irrelevant to the
-    /// projection, so it is always `None`.
+    /// `{FIXTURE_ROOT}/{display}`.
     fn fe(display: &str) -> FileEntry {
         FileEntry {
             path: PathBuf::from(format!("{FIXTURE_ROOT}/{display}")),
             display: display.to_string(),
-            mru_rank: None,
         }
     }
 

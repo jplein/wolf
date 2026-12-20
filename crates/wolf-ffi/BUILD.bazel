@@ -99,7 +99,11 @@ wolf_nvim_test(name = "bridge_smoke")
 
 wolf_nvim_test(name = "unicode_key")
 
-wolf_nvim_test(name = "file_search")
+# wolf-core is a direct dep so a case can record a recent file before its core starts.
+wolf_nvim_test(
+    name = "file_search",
+    deps = ["//crates/wolf-core:wolf_core"],
+)
 
 wolf_nvim_test(name = "tree_search")
 

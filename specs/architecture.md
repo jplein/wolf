@@ -168,7 +168,7 @@ Field-level detail is in [`render.rs`](../crates/wolf-core/src/render.rs).
 
 `start_file_search(wake)` returns a `FileSearch` whose `read()` yields an owned guard over `entries: Vec<FileEntry>`, `complete`, `truncated`, a monotonic `version`, and `tree`, the tree index of `entries`, which core builds with each `version` so a front-end never builds one. In process the recent-files seed is present synchronously, and through a session client it arrives with the server's first update ([sessions.md](sessions.md#searches)); a background listing streams the rest in, bumping `version` and firing the same wake after each batch.
 
-[Project files](project-files.md) specifies which files a search lists, the same set for the file picker and the sidebar. Dropping or cancelling the handle stops the traversal. A `FileEntry` carries an absolute `path`, a root-relative `display`, and an optional `mru_rank`.
+[Project files](project-files.md) specifies which files a search lists, the same set for the file picker and the sidebar. Dropping or cancelling the handle stops the traversal. A `FileEntry` carries an absolute `path` and a root-relative `display`; the recently-opened entries' ranks lie beside them, in the guard's `ranks`, each by its entry's position in `entries`.
 
 A live session also tracks the filesystem: a change on disk, which core's filesystem watcher reports, or one made through the captive Neovim lists the session again and swaps its entry list, bumping `version` and firing the same wake, so a long-lived session — the tree sidebar — follows the project.
 

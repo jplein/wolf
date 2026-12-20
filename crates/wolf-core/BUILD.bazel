@@ -184,6 +184,12 @@ wolf_nvim_test(
     flaky = True,
 )
 
+wolf_nvim_test(
+    name = "file_search_ranks",
+    # Medium: a case starts a session server of its own.
+    size = "medium",
+)
+
 # Unsandboxed also for the rg subprocess.
 wolf_nvim_test(
     name = "search",

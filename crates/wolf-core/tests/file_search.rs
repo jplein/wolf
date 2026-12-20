@@ -140,6 +140,21 @@ fn rel(parts: &[&str]) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// How many of the search's entries show as `display`, and the rank the first of them
+/// holds in the search's ranks.
+fn listed_rank(search: &FileSearch, display: &str) -> (usize, Option<u32>) {
+    let view = search.read();
+    let indices: Vec<usize> = view
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.display == display)
+        .map(|(index, _)| index)
+        .collect();
+    let rank = indices.first().and_then(|&index| view.ranks.get(index));
+    (indices.len(), rank)
+}
+
 /// True if any entry is the directory `top` itself or lives beneath it.
 fn any_under(entries: &[FileEntry], top: &str) -> bool {
     let prefix = format!("{top}{}", std::path::MAIN_SEPARATOR);
@@ -399,7 +414,7 @@ fn wolf_cache_dir_is_excluded() {
 }
 
 /// (7) The MRU seed is present SYNCHRONOUSLY (before `complete`), and an MRU file
-/// rediscovered by traversal is listed exactly once, keeping its `mru_rank`.
+/// rediscovered by traversal is listed exactly once, and still holds a rank.
 #[test]
 fn mru_seed_is_synchronous_and_not_duplicated() {
     let _ = common::require_nvim_bin();
@@ -429,44 +444,38 @@ fn mru_seed_is_synchronous_and_not_duplicated() {
     let search = core.start_file_search(wake);
 
     // SYNCHRONOUS seed: immediately after start (traversal may or may not have
-    // finished yet), the MRU entry must already be present with an mru_rank.
-    {
-        let view = search.read();
-        let seeded: Vec<&FileEntry> = view
+    // finished yet), the MRU entry must already be present and hold a rank.
+    let (count, rank) = listed_rank(&search, "seeded.md");
+    assert_eq!(
+        count,
+        1,
+        "the MRU seed must be present synchronously right after start; entries={:?}",
+        search
+            .read()
             .entries
             .iter()
-            .filter(|e| e.display == "seeded.md")
-            .collect();
-        assert_eq!(
-            seeded.len(),
-            1,
-            "the MRU seed must be present synchronously right after start; entries={:?}",
-            view.entries
-                .iter()
-                .map(|e| e.display.clone())
-                .collect::<Vec<_>>()
-        );
-        assert!(
-            seeded[0].mru_rank.is_some(),
-            "the seeded entry must carry an mru_rank (Some)"
-        );
-    }
+            .map(|e| e.display.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        rank.is_some(),
+        "the seeded entry must hold a rank in the search's ranks right after start; its rank \
+         is {rank:?}"
+    );
 
     let entries = wait_for_search_complete(&search, &wakes);
 
-    let seeded: Vec<&FileEntry> = entries
-        .iter()
-        .filter(|e| e.display == "seeded.md")
-        .collect();
+    let (count, rank) = listed_rank(&search, "seeded.md");
     assert_eq!(
-        seeded.len(),
+        count,
         1,
         "an MRU file rediscovered by traversal must be listed exactly once; got {:?}",
         displays(&entries)
     );
     assert!(
-        seeded[0].mru_rank.is_some(),
-        "the deduped entry must KEEP its mru_rank (Some), not be reset to None"
+        rank.is_some(),
+        "the deduped entry must still hold a rank once the search is complete; its rank is \
+         {rank:?}"
     );
     assert!(
         displays(&entries).contains("other.md"),
@@ -672,18 +681,18 @@ fn mru_seed_follows_nvim_cd() {
     let entries = wait_for_search_complete(&search, &wakes);
 
     // The MRU entry's display must be RELATIVE to B (the core regression guard):
-    // exactly one entry equals `sub/recent_b.md`, carrying an mru_rank from the seed.
+    // exactly one entry equals `sub/recent_b.md`, holding a rank from the seed.
     let nested = rel(&["sub", "recent_b.md"]);
-    let seeded: Vec<&FileEntry> = entries.iter().filter(|e| e.display == nested).collect();
+    let (count, rank) = listed_rank(&search, &nested);
     assert_eq!(
-        seeded.len(),
+        count,
         1,
         "the MRU seed must follow nvim's cwd (B) and show RELATIVE to B as {nested:?}; got {:?}",
         displays(&entries)
     );
     assert!(
-        seeded[0].mru_rank.is_some(),
-        "the B-relative entry must carry an mru_rank (Some) — it came from B's MRU seed"
+        rank.is_some(),
+        "the B-relative entry must hold a rank, from B's MRU seed; its rank is {rank:?}"
     );
 
     // A's MRU must not leak into B's seed.

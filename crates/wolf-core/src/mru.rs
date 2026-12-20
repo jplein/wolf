@@ -121,7 +121,7 @@ impl MruStore {
     /// `opened_at DESC, rowid DESC`. Entries whose backing file no longer exists on
     /// disk are omitted AND pruned from the cache (best-effort `DELETE` via the same
     /// connection — a transient prune failure never heals/recreates the whole DB).
-    /// `mru_rank` is the 0-based position in the returned list. Returns an empty
+    /// The returned order is the rank: index 0 is the most recent. Returns an empty
     /// `Vec` on any failure (disabled store, open/query error).
     #[must_use]
     pub fn recent(&self, directory: &Path) -> Vec<FileEntry> {
@@ -160,12 +160,7 @@ impl MruStore {
                         continue;
                     }
                     let display = display_for(&dir_norm, &path);
-                    let rank = u32::try_from(entries.len()).unwrap_or(u32::MAX);
-                    entries.push(FileEntry {
-                        path,
-                        display,
-                        mru_rank: Some(rank),
-                    });
+                    entries.push(FileEntry { path, display });
                 }
 
                 Ok(entries)

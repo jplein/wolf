@@ -21,8 +21,8 @@
 //!   upsert; `directory` is canonicalized internally, `file` stored absolute)
 //! - `MruStore::recent(&self, directory: &Path) -> Vec<wolf_core::FileEntry>`
 //!   (rows whose normalized `directory` matches, most-recent-first, capped at
-//!   `MRU_LIMIT`, missing files pruned inline)
-//! - `wolf_core::FileEntry { path: PathBuf, display: String, mru_rank: Option<u32> }`
+//!   `MRU_LIMIT`, missing files pruned inline; an entry's position is its rank)
+//! - `wolf_core::FileEntry { path: PathBuf, display: String }`
 //! - `wolf_core::MRU_LIMIT` (the 50-entry per-directory cap)
 //!
 //! IMPORTANT (canonicalization): `record`/`recent` normalize the `directory` arg
@@ -256,13 +256,10 @@ fn records_are_recent_first_and_rerecord_moves_to_front() {
     let recent = store.recent(&dir_a);
     assert_eq!(recent.len(), 3, "all three records should be present");
 
-    // Most-recent first: c, b, a, with ascending ranks 0, 1, 2.
+    // Most-recent first: c, b, a, at ranks 0, 1, 2.
     assert!(ends_with(&recent[0].path, "c.md"), "newest should be first");
     assert!(ends_with(&recent[1].path, "b.md"));
     assert!(ends_with(&recent[2].path, "a.md"), "oldest should be last");
-    assert_eq!(recent[0].mru_rank, Some(0), "rank 0 = most recent");
-    assert_eq!(recent[1].mru_rank, Some(1));
-    assert_eq!(recent[2].mru_rank, Some(2));
 
     // Re-record the OLDEST entry: it must jump to the front (rank 0) and the list
     // must still hold exactly three entries (upsert, not duplicate).
@@ -279,7 +276,6 @@ fn records_are_recent_first_and_rerecord_moves_to_front() {
         ends_with(&recent[0].path, "a.md"),
         "the re-recorded entry should now be most recent"
     );
-    assert_eq!(recent[0].mru_rank, Some(0));
     assert_eq!(
         count_named(&recent, "a.md"),
         1,
@@ -396,7 +392,6 @@ fn recent_is_capped_at_mru_limit() {
         newest,
         "the most-recently recorded file should be rank 0"
     );
-    assert_eq!(recent[0].mru_rank, Some(0));
     assert!(
         !recent.iter().any(|e| e.path.file_name() == oldest),
         "the oldest record should be beyond the cap and not returned"

@@ -9,12 +9,14 @@
 //!
 //! ## Contract
 //!
-//! [`rank_matches`] takes `(query, entries)` and returns a `Vec<Match>` where
-//! each [`Match`] carries the `index` into the input `entries` slice (callers
-//! map results back by index, never by inspecting `MatchKey` internals).
+//! [`rank_matches`] takes `(query, entries, ranks)` and returns a `Vec<Match>`
+//! where each [`Match`] carries the `index` into the input `entries` slice
+//! (callers map results back by index, never by inspecting `MatchKey`
+//! internals). `ranks` is the [`MruRanks`] of the recently-opened entries, each
+//! keyed by its index into `entries`.
 //!
 //! [`rank_matches_top_n`] is the BOUNDED companion the picker FFI uses: it
-//! returns EXACTLY `rank_matches(query, entries).into_iter().take(n).collect()`
+//! returns EXACTLY `rank_matches(query, entries, ranks).into_iter().take(n).collect()`
 //! for all inputs, but selects the top `n` with an `O(M log n)` bounded max-heap
 //! and clones each surviving `display` only `≤ n` times (never once per entry).
 //! The empty / all-whitespace query takes a fast path that emits the MRU entries
@@ -31,8 +33,8 @@
 //! tokenizes to NO terms.
 //!
 //! - NO terms (empty / all-whitespace query) => return ALL entries, ordered
-//!   **MRU-first**: entries whose `mru_rank` is `Some` come first (ascending
-//!   `mru_rank`), then the non-MRU entries in stable original order.
+//!   **MRU-first**: entries that `ranks` holds come first (ascending rank),
+//!   then the non-MRU entries in stable original order.
 //! - SOME terms => an entry MATCHES iff EVERY term is a case-insensitive
 //!   SUBSEQUENCE of `display` (logical AND), each term matched INDEPENDENTLY
 //!   over the full display (so terms are ORDER-INDEPENDENT). An entry that
@@ -60,8 +62,8 @@
 //!
 //! ### Sort key, ascending (lower = better), in priority order:
 //!
-//! 1. `mru_group`: `0` if `mru_rank.is_some()` else `1`  [MRU FIRST — LOCKED]
-//! 2. `mru_rank.unwrap_or(MAX)`
+//! 1. `mru_group`: `0` if `ranks` holds the entry else `1`  [MRU FIRST — LOCKED]
+//! 2. `mru_rank`: the entry's rank, or `MAX` when `ranks` does not hold it
 //! 3. `score` wrapped in `Reverse` (so a HIGHER score sorts FIRST)
 //! 4. `match_start`: smallest first-matched-char index across the terms
 //! 5. `span`: sum over terms of `last_matched - first_matched`
@@ -69,6 +71,8 @@
 //! 7. `display` lexicographic
 
 use std::collections::BinaryHeap;
+
+use serde::{Deserialize, Serialize};
 
 use crate::files::FileEntry;
 
@@ -93,6 +97,68 @@ const WORD_START_BONUS: u32 = 20;
 /// Bonus when a term appears as a contiguous substring of the display (the
 /// weakest tier; see [`COMPONENT_START_BONUS`] for why `100 > 20 > 4`).
 const CONTIGUOUS_BONUS: u32 = 4;
+
+/// The ranks of the recently-opened entries, held beside the entries they rank.
+///
+/// Each pair is an index into the `entries` slice being ranked and that entry's
+/// rank, `0` the most recent. The pairs are kept sorted by index, one per index,
+/// so [`MruRanks::get`] is a binary search and hashes no path. The same type is
+/// on the wire, where a decoded value goes through [`MruRanks::new`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Vec<(usize, u32)>", into = "Vec<(usize, u32)>")]
+pub struct MruRanks {
+    pairs: Vec<(usize, u32)>,
+}
+
+impl MruRanks {
+    /// Builds the ranks from `(index, rank)` pairs in any order. Of two pairs with
+    /// one index, the first given is kept.
+    #[must_use]
+    pub fn new(pairs: impl IntoIterator<Item = (usize, u32)>) -> Self {
+        let mut pairs: Vec<(usize, u32)> = pairs.into_iter().collect();
+        pairs.sort_by_key(|&(index, _)| index);
+        pairs.dedup_by_key(|&mut (index, _)| index);
+        Self { pairs }
+    }
+
+    /// The ranks of entries laid out most recent first: entry `i` has rank `i`,
+    /// for each `i < n`.
+    #[must_use]
+    pub fn leading(n: usize) -> Self {
+        Self {
+            pairs: (0..n)
+                .map(|i| (i, u32::try_from(i).unwrap_or(u32::MAX)))
+                .collect(),
+        }
+    }
+
+    /// The rank of the entry at `index`, or `None` when it holds none.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<u32> {
+        self.pairs
+            .binary_search_by_key(&index, |&(i, _)| i)
+            .ok()
+            .map(|at| self.pairs[at].1)
+    }
+
+    /// Whether no entry holds a rank.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+}
+
+impl From<Vec<(usize, u32)>> for MruRanks {
+    fn from(pairs: Vec<(usize, u32)>) -> Self {
+        Self::new(pairs)
+    }
+}
+
+impl From<MruRanks> for Vec<(usize, u32)> {
+    fn from(ranks: MruRanks) -> Self {
+        ranks.pairs
+    }
+}
 
 /// A ranked picker result: the `index` into the input `entries` slice plus the
 /// opaque sort [`MatchKey`] that produced its position.
@@ -131,21 +197,22 @@ pub struct MatchKey {
 
 /// Ranks `entries` for `query`, returning the matches best-first.
 ///
-/// An EMPTY or ALL-WHITESPACE query returns ALL entries MRU-first (ascending
-/// `mru_rank`) then the non-MRU entries in stable original order. Otherwise the
-/// query is tokenized into whitespace-delimited TERMS and only entries for which
-/// EVERY term is a case-insensitive subsequence of `display` are kept (logical
-/// AND, order-independent), ordered by the [`MatchKey`] contract documented on
-/// this module.
+/// `ranks` holds the recently-opened entries' ranks, by index into `entries`. An
+/// EMPTY or ALL-WHITESPACE query returns ALL entries MRU-first (ascending rank)
+/// then the non-MRU entries in stable original order. Otherwise the query is
+/// tokenized into whitespace-delimited TERMS and only entries for which EVERY
+/// term is a case-insensitive subsequence of `display` are kept (logical AND,
+/// order-independent), ordered by the [`MatchKey`] contract documented on this
+/// module.
 #[must_use]
-pub fn rank_matches(query: &str, entries: &[FileEntry]) -> Vec<Match> {
+pub fn rank_matches(query: &str, entries: &[FileEntry], ranks: &MruRanks) -> Vec<Match> {
     let terms: Vec<String> = query
         .split_whitespace()
         .map(|t| t.to_ascii_lowercase())
         .collect();
 
     if terms.is_empty() {
-        return rank_empty(entries);
+        return rank_empty(entries, ranks);
     }
 
     let mut matches: Vec<Match> = Vec::new();
@@ -155,9 +222,10 @@ pub fn rank_matches(query: &str, entries: &[FileEntry]) -> Vec<Match> {
             continue;
         };
 
+        let (mru_group, mru_rank) = mru_key(ranks, index);
         let key = MatchKey {
-            mru_group: mru_group(entry),
-            mru_rank: entry.mru_rank.unwrap_or(u32::MAX),
+            mru_group,
+            mru_rank,
             score: core::cmp::Reverse(score),
             match_start,
             span,
@@ -195,7 +263,7 @@ struct KeyRef<'a> {
 }
 
 /// Ranks `entries` for `query`, returning at most the top `n` matches best-first
-/// — EXACTLY `rank_matches(query, entries).into_iter().take(n).collect()`.
+/// — EXACTLY `rank_matches(query, entries, ranks).into_iter().take(n).collect()`.
 ///
 /// This is the bounded companion to [`rank_matches`] used by the picker FFI. It
 /// selects the top `n` with an `O(M log n)` bounded max-heap (keyed by the
@@ -204,14 +272,19 @@ struct KeyRef<'a> {
 /// all-whitespace query delegates to the MRU-first fast path (`rank_empty_top_n`)
 /// which avoids a global sort; `n == 0` returns an empty `Vec` immediately.
 #[must_use]
-pub fn rank_matches_top_n(query: &str, entries: &[FileEntry], n: usize) -> Vec<Match> {
+pub fn rank_matches_top_n(
+    query: &str,
+    entries: &[FileEntry],
+    ranks: &MruRanks,
+    n: usize,
+) -> Vec<Match> {
     let terms: Vec<String> = query
         .split_whitespace()
         .map(|t| t.to_ascii_lowercase())
         .collect();
 
     if terms.is_empty() {
-        return rank_empty_top_n(entries, n);
+        return rank_empty_top_n(entries, ranks, n);
     }
     if n == 0 {
         return Vec::new();
@@ -226,9 +299,10 @@ pub fn rank_matches_top_n(query: &str, entries: &[FileEntry], n: usize) -> Vec<M
             continue;
         };
 
+        let (mru_group, mru_rank) = mru_key(ranks, index);
         let cand = KeyRef {
-            mru_group: mru_group(entry),
-            mru_rank: entry.mru_rank.unwrap_or(u32::MAX),
+            mru_group,
+            mru_rank,
             score: core::cmp::Reverse(score),
             match_start,
             span,
@@ -267,22 +341,11 @@ pub fn rank_matches_top_n(query: &str, entries: &[FileEntry], n: usize) -> Vec<M
 /// EMPTY / all-whitespace query path: every entry, ordered by
 /// `(mru_group, mru_rank, index)` so MRU entries come first (ascending rank) and
 /// non-MRU entries keep their stable original order.
-fn rank_empty(entries: &[FileEntry]) -> Vec<Match> {
+fn rank_empty(entries: &[FileEntry], ranks: &MruRanks) -> Vec<Match> {
     let mut matches: Vec<Match> = entries
         .iter()
         .enumerate()
-        .map(|(index, entry)| Match {
-            index,
-            key: MatchKey {
-                mru_group: mru_group(entry),
-                mru_rank: entry.mru_rank.unwrap_or(u32::MAX),
-                score: core::cmp::Reverse(0),
-                match_start: usize::MAX,
-                span: 0,
-                len: entry.display.chars().count(),
-                display: entry.display.clone(),
-            },
-        })
+        .map(|(index, entry)| empty_match(index, entry, ranks))
         .collect();
 
     matches.sort_by(|a, b| {
@@ -295,52 +358,58 @@ fn rank_empty(entries: &[FileEntry]) -> Vec<Match> {
 /// [`rank_empty`] truncated to `n`, but WITHOUT sorting the whole set.
 ///
 /// The order is only `(mru_group, mru_rank, index)`, so we partition in index
-/// order into `mru` (has an `mru_rank`) and `nonmru` (already in index order),
-/// stable-sort the small `mru` set by `mru_rank`, then take the first `n` of
+/// order into `mru` (holds a rank) and `nonmru` (already in index order),
+/// stable-sort the small `mru` set by `(rank, index)`, then take the first `n` of
 /// `mru ++ nonmru`. The MRU set is bounded by `MRU_LIMIT`, so this is `O(M)` plus
-/// a tiny sort, with at most `n` `display` clones.
-fn rank_empty_top_n(entries: &[FileEntry], n: usize) -> Vec<Match> {
+/// a tiny sort, with at most `n` `display` clones. An index in `ranks` at or past
+/// `entries.len()` is never visited, so it is ignored.
+fn rank_empty_top_n(entries: &[FileEntry], ranks: &MruRanks, n: usize) -> Vec<Match> {
     if n == 0 {
         return Vec::new();
     }
 
-    let mut mru: Vec<usize> = Vec::new();
+    let mut mru: Vec<(u32, usize)> = Vec::new();
     let mut nonmru: Vec<usize> = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        if entry.mru_rank.is_some() {
-            mru.push(index);
-        } else {
-            nonmru.push(index);
+    for index in 0..entries.len() {
+        match mru_key(ranks, index) {
+            (0, rank) => mru.push((rank, index)),
+            _ => nonmru.push(index),
         }
     }
-    // Stable sort keeps the index order among any equal `mru_rank`s, matching
-    // `rank_empty`'s `(mru_rank, index)` ordering for the MRU group.
-    mru.sort_by_key(|&i| entries[i].mru_rank.unwrap_or(u32::MAX));
+    mru.sort_unstable();
 
     mru.into_iter()
+        .map(|(_, index)| index)
         .chain(nonmru)
         .take(n)
-        .map(|index| {
-            let entry = &entries[index];
-            Match {
-                index,
-                key: MatchKey {
-                    mru_group: mru_group(entry),
-                    mru_rank: entry.mru_rank.unwrap_or(u32::MAX),
-                    score: core::cmp::Reverse(0),
-                    match_start: usize::MAX,
-                    span: 0,
-                    len: entry.display.chars().count(),
-                    display: entry.display.clone(),
-                },
-            }
-        })
+        .map(|index| empty_match(index, &entries[index], ranks))
         .collect()
 }
 
-/// `0` if the entry is in the MRU cache, else `1`.
-fn mru_group(entry: &FileEntry) -> u8 {
-    u8::from(entry.mru_rank.is_none())
+/// The [`Match`] of the entry at `index` under the empty query.
+fn empty_match(index: usize, entry: &FileEntry, ranks: &MruRanks) -> Match {
+    let (mru_group, mru_rank) = mru_key(ranks, index);
+    Match {
+        index,
+        key: MatchKey {
+            mru_group,
+            mru_rank,
+            score: core::cmp::Reverse(0),
+            match_start: usize::MAX,
+            span: 0,
+            len: entry.display.chars().count(),
+            display: entry.display.clone(),
+        },
+    }
+}
+
+/// The `(mru_group, mru_rank)` of the entry at `index`: `(0, rank)` when `ranks`
+/// holds it, else `(1, u32::MAX)`.
+fn mru_key(ranks: &MruRanks, index: usize) -> (u8, u32) {
+    match ranks.get(index) {
+        Some(rank) => (0, rank),
+        None => (1, u32::MAX),
+    }
 }
 
 /// Walks the already-lowercased `term` through `display` as an in-order
@@ -447,14 +516,23 @@ mod tests {
     use super::*;
     use crate::FileEntry;
 
-    /// Builds a [`FileEntry`] from a `display` string (the path is synthesized
-    /// from it, since ranking only reads `display` + `mru_rank`).
-    fn entry(display: &str, mru_rank: Option<u32>) -> FileEntry {
-        FileEntry {
-            path: PathBuf::from(display),
-            display: display.to_string(),
-            mru_rank,
-        }
+    /// Builds the entries and their ranks from `(display, rank)` rows, each rank
+    /// keyed by its row's index (the path is synthesized from `display`, since
+    /// ranking only reads `display` and the ranks).
+    fn ranked(rows: &[(&str, Option<u32>)]) -> (Vec<FileEntry>, MruRanks) {
+        let entries = rows
+            .iter()
+            .map(|(display, _)| FileEntry {
+                path: PathBuf::from(display),
+                display: (*display).to_string(),
+            })
+            .collect();
+        let ranks = MruRanks::new(
+            rows.iter()
+                .enumerate()
+                .filter_map(|(index, (_, rank))| rank.map(|rank| (index, rank))),
+        );
+        (entries, ranks)
     }
 
     /// Maps the ranked results to their original-input indices (the only part of
@@ -469,18 +547,18 @@ mod tests {
         matches.iter().position(|m| m.index == idx)
     }
 
-    /// EMPTY query returns ALL entries, MRU-first: `mru_rank` `Some` first
+    /// EMPTY query returns ALL entries, MRU-first: the ranked entries first
     /// (ascending rank), then non-MRU entries in stable original order.
     #[test]
     fn empty_query_returns_all_mru_first() {
-        let entries = [
-            entry("b.md", None),    // 0: non-MRU
-            entry("c.md", Some(1)), // 1: MRU rank 1
-            entry("a.md", Some(0)), // 2: MRU rank 0 (most recent)
-            entry("d.md", None),    // 3: non-MRU
-        ];
+        let (entries, ranks) = ranked(&[
+            ("b.md", None),    // 0: non-MRU
+            ("c.md", Some(1)), // 1: MRU rank 1
+            ("a.md", Some(0)), // 2: MRU rank 0 (most recent)
+            ("d.md", None),    // 3: non-MRU
+        ]);
 
-        let got = rank_matches("", &entries);
+        let got = rank_matches("", &entries, &ranks);
 
         // All four returned; MRU rank0 (idx 2), MRU rank1 (idx 1), then the
         // non-MRU entries in their original order (idx 0, idx 3).
@@ -491,8 +569,8 @@ mod tests {
     #[test]
     fn match_is_case_insensitive() {
         // "readme" matches both differently-cased displays.
-        let entries = [entry("README.md", None), entry("Readme.md", None)];
-        let got = rank_matches("readme", &entries);
+        let (entries, ranks) = ranked(&[("README.md", None), ("Readme.md", None)]);
+        let got = rank_matches("readme", &entries, &ranks);
         assert!(
             position_of(&got, 0).is_some(),
             "README.md should match 'readme'"
@@ -503,8 +581,8 @@ mod tests {
         );
 
         // An uppercase query matches a lowercase display as a subsequence.
-        let entries = [entry("readme.md", None)];
-        let got = rank_matches("RDM", &entries);
+        let (entries, ranks) = ranked(&[("readme.md", None)]);
+        let got = rank_matches("RDM", &entries, &ranks);
         assert_eq!(
             indices(&got),
             vec![0],
@@ -517,13 +595,13 @@ mod tests {
     #[test]
     fn subsequence_match_and_nonmatch_excluded() {
         // "rdm" is a subsequence of "readme.md" (r..d..m).
-        let entries = [entry("readme.md", None)];
-        let got = rank_matches("rdm", &entries);
+        let (entries, ranks) = ranked(&[("readme.md", None)]);
+        let got = rank_matches("rdm", &entries, &ranks);
         assert_eq!(indices(&got), vec![0]);
 
         // "xyz" is a subsequence of neither display -> empty result.
-        let entries = [entry("readme.md", None), entry("main.rs", None)];
-        let got = rank_matches("xyz", &entries);
+        let (entries, ranks) = ranked(&[("readme.md", None), ("main.rs", None)]);
+        let got = rank_matches("xyz", &entries, &ranks);
         assert!(got.is_empty(), "no entry contains 'xyz' as a subsequence");
     }
 
@@ -538,12 +616,12 @@ mod tests {
     /// regardless of score, so idx1 ranks first.
     #[test]
     fn mru_outranks_better_non_mru_match() {
-        let entries = [
-            entry("main.rs", None),           // 0: non-MRU, "ma" -> 124
-            entry("docs/manual.md", Some(0)), // 1: MRU rank 0, "ma" -> 124
-        ];
+        let (entries, ranks) = ranked(&[
+            ("main.rs", None),           // 0: non-MRU, "ma" -> 124
+            ("docs/manual.md", Some(0)), // 1: MRU rank 0, "ma" -> 124
+        ]);
 
-        let got = rank_matches("ma", &entries);
+        let got = rank_matches("ma", &entries, &ranks);
 
         // MRU entry first despite "main.rs" being an equally-strong prefix match.
         assert_eq!(indices(&got), vec![1, 0]);
@@ -554,16 +632,16 @@ mod tests {
     /// "doc" (the assertion compares only idx2 vs idx1):
     #[test]
     fn strict_prefix_beats_scattered_subsequence() {
-        let entries = [
+        let (entries, ranks) = ranked(&[
             // 0: component start +100, word start +20, contiguous +4 = 124 (not asserted).
-            entry("docs/intro.md", None),
+            ("docs/intro.md", None),
             // 1: "doc" only appears inside "mydocument", so contiguous +4 only = 4.
-            entry("mydocument.md", None),
+            ("mydocument.md", None),
             // 2: component start +100, word start +20, contiguous +4 = 124.
-            entry("doc_notes.md", None),
-        ];
+            ("doc_notes.md", None),
+        ]);
 
-        let got = rank_matches("doc", &entries);
+        let got = rank_matches("doc", &entries, &ranks);
 
         // The component/word-start entry (idx2, 124) ranks ahead of the merely
         // contiguous/scattered one (idx1, 4) on the higher `score`.
@@ -585,14 +663,14 @@ mod tests {
     /// 24 > 4, so the word-start match (idx0) ranks first.
     #[test]
     fn word_splitting_on_separators() {
-        let entries = [
+        let (entries, ranks) = ranked(&[
             // 0: word "intro" starts with "in" (+20) + contiguous (+4) = 24.
-            entry("main_intro.md", None),
+            ("main_intro.md", None),
             // 1: no word starts with "in", only contiguous (+4) = 4.
-            entry("browsing.md", None),
-        ];
+            ("browsing.md", None),
+        ]);
 
-        let got = rank_matches("in", &entries);
+        let got = rank_matches("in", &entries, &ranks);
 
         let p_word = position_of(&got, 0).expect("main_intro.md should match 'in'");
         let p_scatter = position_of(&got, 1).expect("browsing.md should match 'in'");
@@ -613,12 +691,12 @@ mod tests {
     /// 7 < 15, so main.rs ranks first.
     #[test]
     fn full_word_match_ranks_top_of_prefix_group() {
-        let entries = [
-            entry("main.rs", None),        // 0: 124, len 7
-            entry("maintenance.md", None), // 1: 124, len 15
-        ];
+        let (entries, ranks) = ranked(&[
+            ("main.rs", None),        // 0: 124, len 7
+            ("maintenance.md", None), // 1: 124, len 15
+        ]);
 
-        let got = rank_matches("main", &entries);
+        let got = rank_matches("main", &entries, &ranks);
 
         assert_eq!(
             indices(&got),
@@ -631,16 +709,16 @@ mod tests {
     /// ordered by display length, then lexicographically.
     #[test]
     fn deterministic_tie_breaks() {
-        let entries = [
-            entry("ab.md", None), // 0: len 5
-            entry("a.md", None),  // 1: len 4  (shortest -> first)
-            entry("ay.md", None), // 2: len 5, lexicographically after "ax.md"
-            entry("ax.md", None), // 3: len 5, lexicographically before "ay.md"
-        ];
+        let (entries, ranks) = ranked(&[
+            ("ab.md", None), // 0: len 5
+            ("a.md", None),  // 1: len 4  (shortest -> first)
+            ("ay.md", None), // 2: len 5, lexicographically after "ax.md"
+            ("ax.md", None), // 3: len 5, lexicographically before "ay.md"
+        ]);
 
         // All four score 124 with match_start 0 and span 0, so only `len` (key 6) then
         // `display` (key 7) decide: "a.md" < "ab.md" < "ax.md" < "ay.md".
-        let got = rank_matches("a", &entries);
+        let got = rank_matches("a", &entries, &ranks);
         assert_eq!(indices(&got), vec![1, 0, 3, 2]);
     }
 
@@ -662,12 +740,12 @@ mod tests {
     /// sort would produce [0, 1] and fail this assertion.
     #[test]
     fn match_start_is_decisive() {
-        let entries = [
-            entry("bxazcd", None), // 0: match_start=1, span=2, len=6
-            entry("xazbcd", None), // 1: match_start=0, span=2, len=6
-        ];
+        let (entries, ranks) = ranked(&[
+            ("bxazcd", None), // 0: match_start=1, span=2, len=6
+            ("xazbcd", None), // 1: match_start=0, span=2, len=6
+        ]);
 
-        let got = rank_matches("xz", &entries);
+        let got = rank_matches("xz", &entries, &ranks);
 
         assert_eq!(
             indices(&got),
@@ -690,12 +768,12 @@ mod tests {
     /// produce [0, 1] and fail this assertion.
     #[test]
     fn span_is_decisive() {
-        let entries = [
-            entry("bxaaz", None), // 0: match_start=1, span=3, len=5
-            entry("bxzcd", None), // 1: match_start=1, span=1, len=5
-        ];
+        let (entries, ranks) = ranked(&[
+            ("bxaaz", None), // 0: match_start=1, span=3, len=5
+            ("bxzcd", None), // 1: match_start=1, span=1, len=5
+        ]);
 
-        let got = rank_matches("xz", &entries);
+        let got = rank_matches("xz", &entries, &ranks);
 
         assert_eq!(
             indices(&got),
@@ -716,12 +794,12 @@ mod tests {
     ///        is not a subsequence -> term fails the AND -> DROPPED.
     #[test]
     fn space_separated_terms_match_and() {
-        let entries = [
-            entry("crates/wolf-gnome/README.md", None), // 0: matches both terms
-            entry("crates/wolf-macos/main.rs", None),   // 1: lacks "wolf-gnome"/"readme"
-        ];
+        let (entries, ranks) = ranked(&[
+            ("crates/wolf-gnome/README.md", None), // 0: matches both terms
+            ("crates/wolf-macos/main.rs", None),   // 1: lacks "wolf-gnome"/"readme"
+        ]);
 
-        let got = rank_matches("wolf-gnome README", &entries);
+        let got = rank_matches("wolf-gnome README", &entries, &ranks);
 
         assert!(
             position_of(&got, 0).is_some(),
@@ -740,12 +818,12 @@ mod tests {
     /// (idx0 kept, idx1 dropped).
     #[test]
     fn terms_are_order_independent() {
-        let entries = [
-            entry("crates/wolf-gnome/README.md", None), // 0: matches both terms
-            entry("crates/wolf-macos/main.rs", None),   // 1: lacks "wolf-gnome"/"readme"
-        ];
+        let (entries, ranks) = ranked(&[
+            ("crates/wolf-gnome/README.md", None), // 0: matches both terms
+            ("crates/wolf-macos/main.rs", None),   // 1: lacks "wolf-gnome"/"readme"
+        ]);
 
-        let got = rank_matches("README wolf-gnome", &entries);
+        let got = rank_matches("README wolf-gnome", &entries, &ranks);
 
         assert!(
             position_of(&got, 0).is_some(),
@@ -766,11 +844,11 @@ mod tests {
     fn whitespace_is_harmless() {
         // (a) Padded/extra-spaced query still tokenizes to ["wolf-gnome","readme"]
         //     and matches the README entry.
-        let entries = [
-            entry("crates/wolf-gnome/README.md", None), // 0: matches both terms
-            entry("crates/wolf-macos/main.rs", None),   // 1: lacks "wolf-gnome"/"readme"
-        ];
-        let got = rank_matches("  wolf-gnome   readme  ", &entries);
+        let (entries, ranks) = ranked(&[
+            ("crates/wolf-gnome/README.md", None), // 0: matches both terms
+            ("crates/wolf-macos/main.rs", None),   // 1: lacks "wolf-gnome"/"readme"
+        ]);
+        let got = rank_matches("  wolf-gnome   readme  ", &entries, &ranks);
         assert!(
             position_of(&got, 0).is_some(),
             "surrounding/extra whitespace must not break the match: {got:?}",
@@ -779,15 +857,15 @@ mod tests {
 
         // (b) All-whitespace query == empty query: both return ALL entries
         //     MRU-first. Use an MRU-mixed set so the ordering is meaningful.
-        let set = [
-            entry("b.md", None),    // 0: non-MRU
-            entry("c.md", Some(1)), // 1: MRU rank 1
-            entry("a.md", Some(0)), // 2: MRU rank 0 (most recent)
-            entry("d.md", None),    // 3: non-MRU
-        ];
+        let (set, set_ranks) = ranked(&[
+            ("b.md", None),    // 0: non-MRU
+            ("c.md", Some(1)), // 1: MRU rank 1
+            ("a.md", Some(0)), // 2: MRU rank 0 (most recent)
+            ("d.md", None),    // 3: non-MRU
+        ]);
         assert_eq!(
-            indices(&rank_matches("   ", &set)),
-            indices(&rank_matches("", &set)),
+            indices(&rank_matches("   ", &set, &set_ranks)),
+            indices(&rank_matches("", &set, &set_ranks)),
             "all-whitespace query must behave exactly like the empty query",
         );
     }
@@ -803,12 +881,12 @@ mod tests {
     /// group (mru_group 1), so idx1 ranks first.
     #[test]
     fn mru_dominates_stronger_non_mru() {
-        let entries = [
-            entry("wolf/core.md", None), // 0: non-MRU, perfect component start (124)
-            entry("xwxoxlxf.md", Some(0)), // 1: MRU, weak scattered match (0)
-        ];
+        let (entries, ranks) = ranked(&[
+            ("wolf/core.md", None),   // 0: non-MRU, perfect component start (124)
+            ("xwxoxlxf.md", Some(0)), // 1: MRU, weak scattered match (0)
+        ]);
 
-        let got = rank_matches("wolf", &entries);
+        let got = rank_matches("wolf", &entries, &ranks);
 
         assert_eq!(
             indices(&got),
@@ -827,12 +905,12 @@ mod tests {
     /// 124 > 0, so idx1 ranks ahead of idx0 (placed at input index 0).
     #[test]
     fn component_start_beats_scattered() {
-        let entries = [
-            entry("wxoxlxf.md", None),               // 0: scattered (0)
-            entry("crates/wolf-core/main.rs", None), // 1: component start (124)
-        ];
+        let (entries, ranks) = ranked(&[
+            ("wxoxlxf.md", None),               // 0: scattered (0)
+            ("crates/wolf-core/main.rs", None), // 1: component start (124)
+        ]);
 
-        let got = rank_matches("wolf", &entries);
+        let got = rank_matches("wolf", &entries, &ranks);
 
         let p_component = position_of(&got, 1).expect("wolf-core matches 'wolf'");
         let p_scatter = position_of(&got, 0).expect("wxoxlxf matches 'wolf'");
@@ -854,12 +932,12 @@ mod tests {
     /// (placed at input index 0).
     #[test]
     fn contiguity_beats_scattered_among_non_component() {
-        let entries = [
-            entry("azbzc.md", None),   // 0: scattered, no contiguity (0)
-            entry("zzabczz.md", None), // 1: contiguous "abc" (4)
-        ];
+        let (entries, ranks) = ranked(&[
+            ("azbzc.md", None),   // 0: scattered, no contiguity (0)
+            ("zzabczz.md", None), // 1: contiguous "abc" (4)
+        ]);
 
-        let got = rank_matches("abc", &entries);
+        let got = rank_matches("abc", &entries, &ranks);
 
         let p_contig = position_of(&got, 1).expect("zzabczz matches 'abc'");
         let p_scatter = position_of(&got, 0).expect("azbzc matches 'abc'");
@@ -884,12 +962,12 @@ mod tests {
     /// index 0 so a no-op sort would fail.
     #[test]
     fn multi_term_more_component_hits_score_higher() {
-        let entries = [
-            entry("crates/wolf-core/main.rs", None), // 0: 124 + 24 = 148
-            entry("core/wolf-stuff.md", None),       // 1: 124 + 124 = 248
-        ];
+        let (entries, ranks) = ranked(&[
+            ("crates/wolf-core/main.rs", None), // 0: 124 + 24 = 148
+            ("core/wolf-stuff.md", None),       // 1: 124 + 124 = 248
+        ]);
 
-        let got = rank_matches("wolf core", &entries);
+        let got = rank_matches("wolf core", &entries, &ranks);
 
         assert_eq!(
             indices(&got),
@@ -907,12 +985,12 @@ mod tests {
     /// No entry survives -> the result is empty.
     #[test]
     fn all_terms_required_dropped_when_one_missing() {
-        let entries = [
-            entry("crates/wolf-gnome/README.md", None), // 0: lacks "zzz"
-            entry("main.rs", None),                     // 1: lacks both terms
-        ];
+        let (entries, ranks) = ranked(&[
+            ("crates/wolf-gnome/README.md", None), // 0: lacks "zzz"
+            ("main.rs", None),                     // 1: lacks both terms
+        ]);
 
-        let got = rank_matches("wolf zzz", &entries);
+        let got = rank_matches("wolf zzz", &entries, &ranks);
 
         assert!(
             got.is_empty(),

@@ -14,9 +14,10 @@
 //!    by `bufnr` ASCending). This puts the current buffer (highest `lastused`) at
 //!    index 0 — INCLUDED in the result, not filtered out.
 //! 2. Each sorted buffer is projected into a [`FileEntry`](crate::files::FileEntry)
-//!    (empty path, its cwd-relative display string, `mru_rank` = its sorted index)
-//!    and ranked via [`rank_matches`](crate::rank::rank_matches), truncated to
-//!    `max`, and each surviving `Match.index` maps back to a cloned [`BufferRow`].
+//!    (empty path, its cwd-relative display string), its sorted index is its rank
+//!    in an [`MruRanks`], and the entries are ranked via
+//!    [`rank_matches`](crate::rank::rank_matches), truncated to `max`, and each
+//!    surviving `Match.index` maps back to a cloned [`BufferRow`].
 //!
 //! ## Display string (no `~`-home fold)
 //!
@@ -28,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use crate::files::FileEntry;
 use crate::pane_status::NO_NAME;
-use crate::rank::rank_matches;
+use crate::rank::{rank_matches, MruRanks};
 
 /// One open buffer as queried from Neovim (`getbufinfo({'buflisted': 1})`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -85,19 +86,18 @@ pub fn rank_buffers(
         })
         .collect();
 
-    // Project into parallel FileEntry candidates (path is unused by ranking), with
-    // each candidate's MRU rank = its index in the lastused-sorted order.
+    // Project into parallel FileEntry candidates (path is unused by ranking), each
+    // ranked by its index in the lastused-sorted order.
     let entries: Vec<FileEntry> = rows
         .iter()
-        .enumerate()
-        .map(|(i, row)| FileEntry {
+        .map(|row| FileEntry {
             path: PathBuf::new(),
             display: row.display.clone(),
-            mru_rank: u32::try_from(i).ok(),
         })
         .collect();
+    let ranks = MruRanks::leading(rows.len());
 
-    rank_matches(query, &entries)
+    rank_matches(query, &entries, &ranks)
         .into_iter()
         .take(max)
         .map(|m| rows[m.index].clone())

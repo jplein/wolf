@@ -26,16 +26,17 @@ impl FfiFileSearch {
                 return Vec::new();
             };
             let view = search.read();
-            let entries: Vec<FfiFileEntry> = rank_matches_top_n(&query, &view.entries, max)
-                .into_iter()
-                .map(|m| {
-                    let entry = &view.entries[m.index];
-                    FfiFileEntry {
-                        path: entry.path.clone(),
-                        display: entry.display.clone(),
-                    }
-                })
-                .collect();
+            let entries: Vec<FfiFileEntry> =
+                rank_matches_top_n(&query, &view.entries, &view.ranks, max)
+                    .into_iter()
+                    .map(|m| {
+                        let entry = &view.entries[m.index];
+                        FfiFileEntry {
+                            path: entry.path.clone(),
+                            display: entry.display.clone(),
+                        }
+                    })
+                    .collect();
             entries
         })
     }

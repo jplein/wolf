@@ -39,13 +39,13 @@ use wolf_core::session::protocol::{
 use wolf_core::session::wire;
 use wolf_core::{
     Cell, Cmdline, CmdlineChunk, Command, FileEntry, Grid, GridFrame, HlAttr, InputEvent, Key,
-    KeyEvent, LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, NavHistory,
-    NavTarget, OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem,
-    RestorePhase, Rgb, ScrollDirection, ScrollEvent, SearchMatch, SearchOptions, SessionId,
-    Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand,
-    TerminalCursor, TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind,
-    TerminalScrollEvent, TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo,
-    WindowCursor, DRAWER_SHARE,
+    KeyEvent, LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, MruRanks,
+    NavHistory, NavTarget, OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo,
+    Pum, PumItem, RestorePhase, Rgb, ScrollDirection, ScrollEvent, SearchMatch, SearchOptions,
+    SessionId, Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth,
+    TerminalCommand, TerminalCursor, TerminalCursorStyle, TerminalId, TerminalMouseEvent,
+    TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar, TerminalTarget, Toast, ToastChunk,
+    WinBuffer, WinInfo, WindowCursor, DRAWER_SHARE,
 };
 
 /// A path with a space and non-ASCII letters.
@@ -980,16 +980,15 @@ fn every_server_message_round_trips() {
                 FileEntry {
                     path: odd_path(),
                     display: "a dir/ünïcode 狼.md".to_owned(),
-                    mru_rank: Some(0),
                 },
                 FileEntry {
                     path: PathBuf::from("/w/top.md"),
                     display: "top.md".to_owned(),
-                    mru_rank: None,
                 },
             ],
             complete: true,
             truncated: true,
+            ranks: Some(MruRanks::new([(0, 0)])),
         }),
         ServerMessage::FileSearch(FileSearchUpdate {
             search: 0,
@@ -997,6 +996,7 @@ fn every_server_message_round_trips() {
             entries: Vec::new(),
             complete: false,
             truncated: false,
+            ranks: None,
         }),
         ServerMessage::Search(SearchUpdate {
             search: 7,
@@ -1248,7 +1248,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 11,
+        PROTOCOL_VERSION, 12,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

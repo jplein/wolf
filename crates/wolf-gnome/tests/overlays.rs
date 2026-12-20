@@ -1,14 +1,16 @@
 //! Tests for the pure seams behind the transient overlays: `wolf_gnome::overlay_list`'s
-//! scroll rule, which keeps a selected row in view, and `wolf_gnome::picker::picker_rows`,
-//! the file picker's rows. A guard over the picker's source holds it to the bounded ranker.
+//! scroll rule, which keeps a selected row in view, `wolf_gnome::picker::picker_rows`, the
+//! file picker's rows, and `wolf_gnome::palette::palette_rows`, the command palette's rows. A
+//! guard over the picker's source holds it to the bounded ranker.
 //!
 //! Pure: no display, no Neovim and no compositor. Whether the list applies the scroll rule
 //! when the selection moves is `smoke_headless/editor.rs`'s scroll smoke.
 
 use std::path::{Path, PathBuf};
 
-use wolf_core::FileEntry;
+use wolf_core::{FileEntry, MruRanks, PaletteRow};
 use wolf_gnome::overlay_list::scroll_to_show;
+use wolf_gnome::palette::palette_rows;
 use wolf_gnome::picker::{picker_rows, PICKER_MAX_ROWS};
 
 /// One row's height in the scroll table, in pixels: the picker's selected row as
@@ -66,7 +68,6 @@ fn descending_entries() -> Vec<FileEntry> {
             FileEntry {
                 path: PathBuf::from(format!("/proj/{display}")),
                 display,
-                mru_rank: None,
             }
         })
         .collect()
@@ -94,7 +95,7 @@ fn picker_rows_are_the_bounded_rankers_best_rows() {
     }
     let entries = descending_entries();
 
-    let ranked = picker_rows("f", &entries);
+    let ranked = picker_rows("f", &entries, &MruRanks::default());
     assert_eq!(
         ranked.len(),
         PICKER_MAX_ROWS,
@@ -114,7 +115,7 @@ fn picker_rows_are_the_bounded_rankers_best_rows() {
          the rows are not the ranker's best"
     );
 
-    let unranked = picker_rows("", &entries);
+    let unranked = picker_rows("", &entries, &MruRanks::default());
     assert_eq!(
         unranked.len(),
         PICKER_MAX_ROWS,
@@ -189,7 +190,6 @@ fn entry(display: &str) -> FileEntry {
     FileEntry {
         path: PathBuf::from(format!("/proj/{display}")),
         display: display.to_owned(),
-        mru_rank: None,
     }
 }
 
@@ -203,7 +203,7 @@ fn picker_rows_list_files_under_dotted_directories() {
         entry("src/main.rs"),
     ];
 
-    let all = displays(&picker_rows("", &entries));
+    let all = displays(&picker_rows("", &entries, &MruRanks::default()));
     for dotted in [".circleci/config.yml", ".buildkite/pipeline/README.md"] {
         assert!(
             all.iter().any(|display| display == dotted),
@@ -212,10 +212,109 @@ fn picker_rows_list_files_under_dotted_directories() {
         );
     }
 
-    let named = displays(&picker_rows("circleci", &entries));
+    let named = displays(&picker_rows("circleci", &entries, &MruRanks::default()));
     assert_eq!(
         named.first().map(String::as_str),
         Some(".circleci/config.yml"),
         "picker_rows(\"circleci\") must give .circleci/config.yml first; it gives {named:?}"
+    );
+}
+
+/// The picker's fixture of recently-opened files: seven entries under `/proj`, three of them
+/// ranked, with the ranks beside the entries.
+fn recent_fixture() -> (Vec<FileEntry>, MruRanks) {
+    let entries = [
+        "crates/wolf-core/src/rank.rs",
+        "crates/wolf-core/src/files.rs",
+        "crates/wolf-macos/main.swift",
+        "README.md",
+        "docs/manual.md",
+        "src/main.rs",
+        "core/wolf-stuff.md",
+    ]
+    .map(entry)
+    .to_vec();
+    let ranks = MruRanks::new([(3, 0), (4, 1), (1, 2)]);
+    (entries, ranks)
+}
+
+/// The file picker puts its recently-opened files first, by rank: for the empty query ahead
+/// of every other file, and for a query ahead of a stronger match.
+///
+/// The fixture is `crates/wolf-core/tests/rank_bounded.rs`'s `mru_mixed_set`, and the rows are
+/// the order its `ranks_order_*` tests assert, as displays. With no ranks the empty query keeps
+/// the input's order, and `s` puts `src/main.rs` first and `docs/manual.md` last.
+#[test]
+fn picker_rows_put_recent_files_first_as_today() {
+    let (entries, ranks) = recent_fixture();
+
+    let all = displays(&picker_rows("", &entries, &ranks));
+    let want = [
+        "README.md",
+        "docs/manual.md",
+        "crates/wolf-core/src/files.rs",
+        "crates/wolf-core/src/rank.rs",
+        "crates/wolf-macos/main.swift",
+        "src/main.rs",
+        "core/wolf-stuff.md",
+    ];
+    assert_eq!(
+        all, want,
+        "picker_rows(\"\") must give the ranked README.md, docs/manual.md and files.rs first, \
+         by rank, then the rest in the input's order. The input's order throughout is a picker \
+         that ranks with no ranks"
+    );
+
+    let matched = displays(&picker_rows("s", &entries, &ranks));
+    let want = [
+        "docs/manual.md",
+        "crates/wolf-core/src/files.rs",
+        "src/main.rs",
+        "crates/wolf-core/src/rank.rs",
+        "crates/wolf-macos/main.swift",
+        "core/wolf-stuff.md",
+    ];
+    assert_eq!(
+        matched, want,
+        "picker_rows(\"s\") must give the ranked docs/manual.md and files.rs first, by rank, \
+         then the rest by score. src/main.rs first and docs/manual.md last is the order by score \
+         alone"
+    );
+}
+
+/// The displays of the leading `n` palette rows, in order.
+fn leading_palette_displays(rows: &[PaletteRow], n: usize) -> Vec<String> {
+    rows.iter().take(n).map(|row| row.display.clone()).collect()
+}
+
+/// The command palette puts its recently-run commands first, by rank: for the empty query
+/// ahead of every other row, and for a query ahead of a stronger match.
+///
+/// `recent` lists Show Terminal… before New Terminal, the reverse of their registry order.
+/// For `terminal`, Terminal matches at its start, and New Terminal and Kill Terminal… rank
+/// ahead of Show Terminal… by text, so by text alone the order is Terminal, New Terminal, Kill
+/// Terminal…, Show Terminal…: only the ranks put Show Terminal… first.
+#[test]
+fn palette_rows_put_recent_commands_first_as_today() {
+    let recent = ["show_terminal".to_owned(), "new_terminal".to_owned()];
+
+    let all = palette_rows(&[], &[], &recent, "", usize::MAX);
+    let got = leading_palette_displays(&all, 3);
+    assert_eq!(
+        got,
+        ["Show Terminal…", "New Terminal", "New Window"],
+        "palette_rows(\"\") must lead with the recent Show Terminal… and New Terminal, by rank, \
+         then the first row of the registry; New Window first is the registry's order with no \
+         ranks"
+    );
+
+    let matched = palette_rows(&[], &[], &recent, "terminal", usize::MAX);
+    let got = leading_palette_displays(&matched, 3);
+    assert_eq!(
+        got,
+        ["Show Terminal…", "New Terminal", "Terminal"],
+        "palette_rows(\"terminal\") must lead with the recent Show Terminal… and New Terminal, \
+         by rank, then Terminal; Terminal, New Terminal, Kill Terminal… is the order by text \
+         alone"
     );
 }

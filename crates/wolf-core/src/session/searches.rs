@@ -15,6 +15,7 @@ use parking_lot::{Mutex, RwLock};
 
 use crate::api::WolfCore;
 use crate::files::{FileSearch, FileSearchState};
+use crate::rank::MruRanks;
 use crate::search::{SearchOptions, SearchSession, SearchState};
 use crate::session::protocol::{FileSearchUpdate, SearchUpdate, ServerMessage};
 use crate::session::wire;
@@ -43,6 +44,8 @@ struct Sent {
     complete: bool,
     /// `truncated` as sent.
     truncated: bool,
+    /// The file search's ranks as sent.
+    ranks: MruRanks,
     /// The content search's `error` as sent.
     error: Option<String>,
 }
@@ -140,8 +143,8 @@ impl Drop for ServedSearch {
 }
 
 /// The update of file search `id` past `sent`, which it records: every entry, marked `reset`,
-/// when a rescan replaced the listing, else the entries past those sent. `None` when nothing
-/// changed.
+/// when a rescan replaced the listing, else the entries past those sent, and the ranks when they
+/// differ from those sent. `None` when nothing changed.
 fn file_update(id: u64, state: &FileSearchState, sent: &mut Sent) -> Option<FileSearchUpdate> {
     let reset = state.listing != sent.listing;
     let entries = if reset {
@@ -149,8 +152,10 @@ fn file_update(id: u64, state: &FileSearchState, sent: &mut Sent) -> Option<File
     } else {
         state.entries.get(sent.count..).unwrap_or_default().to_vec()
     };
+    let ranks = (state.ranks != sent.ranks).then(|| state.ranks.clone());
     if !reset
         && entries.is_empty()
+        && ranks.is_none()
         && state.complete == sent.complete
         && state.truncated == sent.truncated
     {
@@ -160,12 +165,16 @@ fn file_update(id: u64, state: &FileSearchState, sent: &mut Sent) -> Option<File
     sent.count = state.entries.len();
     sent.complete = state.complete;
     sent.truncated = state.truncated;
+    if let Some(ranks) = &ranks {
+        sent.ranks.clone_from(ranks);
+    }
     Some(FileSearchUpdate {
         search: id,
         reset,
         entries,
         complete: state.complete,
         truncated: state.truncated,
+        ranks,
     })
 }
 
@@ -238,21 +247,30 @@ impl Mirrors {
     }
 
     /// Applies `update` to its file search, and returns the search's wake for the caller to fire
-    /// once it holds no lock. `None` for a search not mirrored.
+    /// once it holds no lock. `None` for a search not mirrored. An update with no entries and no
+    /// reset keeps the tree index, so one that carries only ranks clones no tree.
     pub(crate) fn apply_file(&mut self, update: FileSearchUpdate) -> Option<WakeFn> {
         let mirror = self.files.get_mut(&update.search)?;
-        if update.reset {
-            mirror.tree = TreeIndexBuilder::default();
-        }
-        mirror.tree.extend(&update.entries);
-        let tree = Arc::new(mirror.tree.index().clone());
+        let rebuild = update.reset || !update.entries.is_empty();
+        let tree = rebuild.then(|| {
+            if update.reset {
+                mirror.tree = TreeIndexBuilder::default();
+            }
+            mirror.tree.extend(&update.entries);
+            Arc::new(mirror.tree.index().clone())
+        });
         let mut state = mirror.state.write();
         if update.reset {
             state.entries = update.entries;
         } else {
             state.entries.extend(update.entries);
         }
-        state.tree = tree;
+        if let Some(tree) = tree {
+            state.tree = tree;
+        }
+        if let Some(ranks) = update.ranks {
+            state.ranks = ranks;
+        }
         state.complete = update.complete;
         state.truncated = update.truncated;
         state.version += 1;

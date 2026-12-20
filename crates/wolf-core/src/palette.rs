@@ -18,18 +18,18 @@
 //!    its machine, labeled by its path, or by `<machine>:<path>` for a folder of
 //!    another machine.
 //!
-//! Each candidate's MRU rank is the index of its `mru_key` in
-//! `command_mru_recent` (or `None`). The candidates are projected into a parallel
+//! The candidates are projected into a parallel
 //! `Vec<`[`FileEntry`](crate::files::FileEntry)`>` (empty path, the display
-//! string, the MRU rank), ranked via
-//! [`rank_matches`](crate::rank::rank_matches), truncated to `max`, and each
-//! surviving `Match.index` maps back to a cloned [`PaletteRow`].
+//! string), each candidate's MRU rank, the index of its `mru_key` in
+//! `command_mru_recent`, goes into an [`MruRanks`] by its index, and the entries
+//! are ranked via [`rank_matches`](crate::rank::rank_matches), truncated to
+//! `max`, and each surviving `Match.index` maps back to a cloned [`PaletteRow`].
 
 use std::path::PathBuf;
 
 use crate::command::{Command, COMMAND_SPECS};
 use crate::files::FileEntry;
-use crate::rank::rank_matches;
+use crate::rank::{rank_matches, MruRanks};
 use crate::recent_dirs::RecentFolder;
 
 /// The kind of a [`PaletteRow`] — which of the three palette actions it performs.
@@ -149,18 +149,21 @@ pub fn rank_palette(
         });
     }
 
-    // Project into parallel FileEntry candidates (path is unused by ranking), with
-    // each candidate's MRU rank = index of its mru_key in `command_mru_recent`.
+    // Project into parallel FileEntry candidates (path is unused by ranking), each
+    // ranked by the index of its mru_key in `command_mru_recent`.
     let entries: Vec<FileEntry> = rows
         .iter()
         .map(|row| FileEntry {
             path: PathBuf::new(),
             display: row.display.clone(),
-            mru_rank: mru_rank(&row.mru_key, command_mru_recent),
         })
         .collect();
+    let ranks =
+        MruRanks::new(rows.iter().enumerate().filter_map(|(i, row)| {
+            mru_rank(&row.mru_key, command_mru_recent).map(|rank| (i, rank))
+        }));
 
-    rank_matches(query, &entries)
+    rank_matches(query, &entries, &ranks)
         .into_iter()
         .take(max)
         .map(|m| rows[m.index].clone())

@@ -12,7 +12,7 @@
 //! `[packages]` `packages/p<n>` directories, [`PACKAGES_DEFAULT`] when it is not given: 250 gives
 //! `file_list_probe`'s 251,204 listable files, and 499 gives 500,204.
 //!
-//! An existing `<dir>` is left as it was, and the probe runs no `git` there. The re-list is
+//! An existing `<dir>` is left as it was, and the probe runs no `git` there. Each re-list is
 //! triggered as a checkout triggers it: the modification time of the repository's index is set
 //! [`INDEX_STEP`] earlier, its content untouched, and restored and checked once the server has
 //! exited. A `<dir>` with no `.git` directory or `.git` file naming one exits `2`.
@@ -28,21 +28,28 @@
 //! - `first_listing`: the milliseconds from `start_file_search` to the server's listing and to
 //!   the client mirror's `complete`, the updates applied, the catch-up re-lists, each as its
 //!   milliseconds and whether it swapped, and each process's peak RSS and search bytes;
+//! - `rerank`: the milliseconds from the first trigger to the server's re-list start, to its end
+//!   and to the client mirror's next update, and the frame of an update carrying only the ranks;
 //! - `relist`: the milliseconds from the trigger to the server's re-list start, to its swap and
 //!   to the client mirror's next update, that update's entries, and the extra bytes the server
 //!   held while re-listing and while sending, and the client while receiving;
 //! - `pause`: keystroke-to-flush latency, timed as `local_hop` times it, before the trigger and
 //!   after it, and the keys over twice the median before;
 //! - `structures`: the bytes and times of the entries, a `seen` set, the tree index and the reset's
-//!   frame, rebuilt in the client after the session ended.
+//!   frame, rebuilt in the client after the session ended; `rank_frame_bytes` is what the ranks
+//!   add to that frame.
 //!
 //! Every `_bytes` figure outside `run` has a `_per_entry` figure, per `entries` for the first
 //! listing and per the re-list's entries otherwise. Times read `CLOCK_MONOTONIC` in both
 //! processes. Bytes are requested bytes, counted by a global allocator in both processes, whose
 //! cost is in every time. One invocation is one run, since a process's peak RSS never falls.
 //!
-//! Before the trigger the probe records a listed file in the MRU store, so the re-list differs
-//! from the first listing and swaps. `WOLF_STATE_DIR` is always pointed at the probe's temp
+//! The probe opens its typing file, outside the repository, before the search starts, so the
+//! first listing's recent-files seed holds it. It then records a listed file in the MRU store and
+//! triggers a re-list, which lists the same files: it must not swap, and must send only the new
+//! ranks, the `rerank` line. To force the measured swap it records a second file outside the
+//! repository, which the seed adds to the list, and triggers again, moving the index's time a
+//! further [`INDEX_STEP`]. `WOLF_STATE_DIR` is always pointed at the probe's temp
 //! directory; `WOLF_NVIM_BIN` and `WOLF_TEST_INIT_LUA` are found as `local_hop`'s are and made
 //! absolute; and the server runs without `WOLF_FS_WATCH`, `WOLF_SEARCH_FLUSH_MS` and
 //! `WOLF_RESCAN_DEBOUNCE_MS`, so it watches with the defaults. `git` runs with the developer's
@@ -67,8 +74,8 @@ use tracing::{Event, Level, Metadata, Subscriber};
 use wolf_core::session::protocol::{FileSearchUpdate, ServerMessage};
 use wolf_core::session::{wire, SessionDaemon};
 use wolf_core::{
-    ClientOptions, CoreApi, CoreConfig, FileEntry, FileSearch, InputEvent, Key, KeyEvent, MruStore,
-    ServerOptions, SessionClient, TreeIndex, WakeFn,
+    ClientOptions, CoreApi, CoreConfig, FileEntry, FileSearch, InputEvent, Key, KeyEvent, MruRanks,
+    MruStore, ServerOptions, SessionClient, TreeIndex, WakeFn,
 };
 
 /// The directories at the top of the generated repository whose names begin with a period.
@@ -111,7 +118,7 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// How long the first listing may take to settle.
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// How long the forced re-list may take to reach the client.
+/// How long the forced re-list, or the rank-only one, may take to reach the client.
 const RELIST_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The keys sent before timing starts.
@@ -130,7 +137,7 @@ const KEY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long the server may take to start, to answer, and to exit.
 const CHILD_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How much earlier than it was the trigger sets the index's modification time.
+/// How much earlier than it was each trigger sets the index's modification time.
 const INDEX_STEP: Duration = Duration::from_secs(1);
 
 /// The grid width.
@@ -355,14 +362,18 @@ struct Fields {
     message: String,
     /// `swapped`, when the event has it.
     swapped: Option<bool>,
+    /// `reranked`, when the event has it.
+    reranked: Option<bool>,
     /// Every field, as `name=value`, for a warning.
     all: Vec<String>,
 }
 
 impl Visit for Fields {
     fn record_bool(&mut self, field: &Field, value: bool) {
-        if field.name() == "swapped" {
-            self.swapped = Some(value);
+        match field.name() {
+            "swapped" => self.swapped = Some(value),
+            "reranked" => self.reranked = Some(value),
+            _ => {}
         }
         self.all.push(format!("{}={value}", field.name()));
     }
@@ -416,7 +427,10 @@ impl Subscriber for Marks {
                 let live = LIVE.load(Ordering::Relaxed);
                 let peak = PEAK.load(Ordering::Relaxed);
                 let swapped = fields.swapped.unwrap_or(false);
-                println!("mark relisted {ns} swapped={swapped} live={live} peak={peak}");
+                let reranked = fields.reranked.unwrap_or(false);
+                println!(
+                    "mark relisted {ns} swapped={swapped} reranked={reranked} live={live} peak={peak}"
+                );
                 reset_peak();
             }
             _ => {}
@@ -489,6 +503,8 @@ enum Mark {
         ns: u64,
         /// Whether it swapped the list.
         swapped: bool,
+        /// Whether it replaced only the ranks.
+        reranked: bool,
         /// The server's live bytes then.
         live: u64,
         /// The server's peak bytes since its last reset.
@@ -542,6 +558,7 @@ fn parse_mark(line: &str) -> Option<Mark> {
         "relisted" => Some(Mark::Relisted {
             ns,
             swapped: line.contains("swapped=true"),
+            reranked: line.contains("reranked=true"),
             live: field(line, "live")?,
             peak: field(line, "peak")?,
         }),
@@ -664,7 +681,7 @@ fn nanos(d: Duration) -> u64 {
     u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// The index's modification time, moved by the trigger and put back on the drop.
+/// The index's modification time, moved by each trigger and put back on the drop.
 struct IndexTime {
     /// The index.
     path: PathBuf,
@@ -695,6 +712,28 @@ impl IndexTime {
             original,
             restored: false,
         })
+    }
+
+    /// Moves the index at `path` [`INDEX_STEP`] earlier than it is: by [`IndexTime::trigger`] the
+    /// first time, and further each time after.
+    fn step(moved: &mut Option<Self>, path: &Path) -> Result<(), String> {
+        let Some(time) = moved else {
+            *moved = Some(Self::trigger(path)?);
+            return Ok(());
+        };
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&time.path)
+            .map_err(|e| format!("could not open {}: {e}", time.path.display()))?;
+        let current = file
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|e| format!("no modification time on {}: {e}", time.path.display()))?;
+        let earlier = current
+            .checked_sub(INDEX_STEP)
+            .ok_or("the index's time is too early to move")?;
+        file.set_modified(earlier)
+            .map_err(|e| format!("could not set the time of {}: {e}", time.path.display()))
     }
 
     /// Puts the time back, and checks it reads back as it was.
@@ -822,6 +861,22 @@ fn temp_file() -> Result<(tempfile::TempDir, PathBuf), String> {
     Ok((dir, file))
 }
 
+/// Polls `client`'s recent files until they list `path`, for at most [`CHILD_TIMEOUT`]: the
+/// server records an open after the flush that shows it.
+fn wait_recent(client: &SessionClient, path: &Path) -> Result<(), String> {
+    let deadline = now_ns() + nanos(CHILD_TIMEOUT);
+    while now_ns() < deadline {
+        if client.mru_recent().iter().any(|e| e.path == path) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err(format!(
+        "{} was not among the recent files within {CHILD_TIMEOUT:?}",
+        path.display()
+    ))
+}
+
 /// Waits on `shared` until `done` holds of it or `timeout` passes, then returns `done`'s value.
 fn wait_seen<T>(
     shared: &Shared,
@@ -906,6 +961,106 @@ fn search_in(slot: &Slot) -> Option<Arc<FileSearch>> {
     held.as_ref().and_then(Weak::upgrade)
 }
 
+/// Waits until no re-list started after `from` is running and none has ended for [`SETTLE`]
+/// since `last`, and returns those re-lists, each as its milliseconds and whether it swapped.
+fn settle(shared: &Shared, from: u64, last: u64) -> Option<Vec<(f64, bool)>> {
+    wait_seen(shared, SETTLE_TIMEOUT, |seen| {
+        let mut start = None;
+        let mut last = last;
+        let mut relists = Vec::new();
+        for mark in &seen.marks {
+            match *mark {
+                Mark::RelistStart(ns) if ns > from => start = Some(ns),
+                Mark::Relisted { ns, swapped, .. } if ns > from => {
+                    relists.push((ms(start.unwrap_or(ns), ns), swapped));
+                    start = None;
+                    last = last.max(ns);
+                }
+                _ => {}
+            }
+        }
+        (start.is_none() && now_ns() >= last + nanos(SETTLE)).then_some(relists)
+    })
+}
+
+/// Step 8: records the listed file `last` in the MRU store, triggers a re-list, which lists the
+/// same files, and waits for it to reach the client and settle. Fails unless it replaced only the
+/// ranks and the mirror ranks `last` first. Prints the `rerank` line.
+fn rerank(
+    setup: &Setup,
+    shared: &Shared,
+    file_search: &FileSearch,
+    last: &Path,
+    moved: &mut Option<IndexTime>,
+) -> Result<(), String> {
+    MruStore::open(&std::env::current_dir().map_err(|e| format!("step 8: {e}"))?)
+        .record(&setup.dir, last);
+    let trigger = now_ns();
+    IndexTime::step(moved, &setup.index).map_err(|e| format!("step 8: {e}"))?;
+    let found = wait_seen(shared, RELIST_TIMEOUT, |seen| {
+        let start = seen.marks.iter().find_map(|m| match m {
+            Mark::RelistStart(ns) if *ns > trigger => Some(*ns),
+            _ => None,
+        })?;
+        let end = seen.marks.iter().find_map(|m| match *m {
+            Mark::Relisted {
+                ns,
+                swapped,
+                reranked,
+                ..
+            } if ns > start => Some((ns, swapped, reranked)),
+            _ => None,
+        })?;
+        let applied = seen.applied.iter().find(|a| a.ns > end.0).copied()?;
+        Some((start, end, applied))
+    });
+    let Some((start, (end, swapped, reranked), applied)) = found else {
+        return Err(format!(
+            "step 8: no re-list reached the client within {RELIST_TIMEOUT:?} of the trigger"
+        ));
+    };
+    if swapped || !reranked {
+        return Err(format!(
+            "step 8: the rank-only re-list had swapped={swapped} reranked={reranked}"
+        ));
+    }
+    settle(shared, trigger, applied.ns).ok_or(format!(
+        "step 8: the rank-only re-list did not settle within {SETTLE_TIMEOUT:?}"
+    ))?;
+
+    let ranks = {
+        let view = file_search.read();
+        let at = view.entries.iter().position(|e| e.path == last);
+        if at.and_then(|at| view.ranks.get(at)) != Some(0) {
+            return Err(format!(
+                "step 8: the mirror does not rank {} first",
+                last.display()
+            ));
+        }
+        view.ranks.clone()
+    };
+    let message = ServerMessage::FileSearch(FileSearchUpdate {
+        search: 1,
+        reset: false,
+        entries: Vec::new(),
+        complete: true,
+        truncated: false,
+        ranks: Some(ranks),
+    });
+    let value = message
+        .encode()
+        .map_err(|e| format!("step 8: the ranks did not encode: {e}"))?;
+    let bytes = frame(&value).map_err(|e| format!("step 8: {e}"))?;
+
+    let mut line = Line::new("rerank");
+    line.ms("rerank_start_ms", ms(trigger, start));
+    line.ms("rerank_end_ms", ms(trigger, end));
+    line.ms("rerank_client_ms", ms(trigger, applied.ns));
+    line.put("rerank_frame_bytes", bytes.len());
+    println!("{}", line.0);
+    Ok(())
+}
+
 /// Steps 3 to 6: the first listing, to `complete` in both processes, then its settle. Returns
 /// the search, the mirror's entries at `complete`, and the `first_listing` line.
 fn first_listing(
@@ -954,24 +1109,7 @@ fn first_listing(
         ));
     };
 
-    let catchups = wait_seen(shared, SETTLE_TIMEOUT, |seen| {
-        let mut start = None;
-        let mut last = complete.ns.max(listed);
-        let mut relists = Vec::new();
-        for mark in &seen.marks {
-            match *mark {
-                Mark::RelistStart(ns) => start = Some(ns),
-                Mark::Relisted { ns, swapped, .. } => {
-                    relists.push((ms(start.unwrap_or(ns), ns), swapped));
-                    start = None;
-                    last = last.max(ns);
-                }
-                Mark::Listed(_) => {}
-            }
-        }
-        (start.is_none() && now_ns() >= last + nanos(SETTLE)).then_some(relists)
-    })
-    .ok_or(format!(
+    let catchups = settle(shared, 0, complete.ns.max(listed)).ok_or(format!(
         "step 5: the first listing did not settle within {SETTLE_TIMEOUT:?}"
     ))?;
 
@@ -1040,7 +1178,7 @@ fn type_through(
         before.push(typist.key().map_err(|e| format!("step 10: {e}"))?);
     }
     let trigger = now_ns();
-    *moved = Some(IndexTime::trigger(index).map_err(|e| format!("step 11: {e}"))?);
+    IndexTime::step(moved, index).map_err(|e| format!("step 11: {e}"))?;
     let mut after = Vec::new();
     let mut until = None;
     loop {
@@ -1104,6 +1242,7 @@ fn relist_figures(
                 swapped,
                 live,
                 peak,
+                ..
             } if ns > start => Some((ns, swapped, live, peak)),
             _ => None,
         })?;
@@ -1197,9 +1336,14 @@ fn without(value: &Value, key: &str) -> Value {
     value
 }
 
-/// Step 15: the structures rebuilt from `copy`, the mirror's entries, and their `structures`
-/// line. `copy_bytes` and `clone_ms` are the copy's own.
-fn structure_figures(copy: Vec<FileEntry>, copy_bytes: i64, clone_ms: f64) -> Result<(), String> {
+/// Step 15: the structures rebuilt from `copy`, the mirror's entries, and `ranks`, the mirror's
+/// ranks, and their `structures` line. `copy_bytes` and `clone_ms` are the copy's own.
+fn structure_figures(
+    copy: Vec<FileEntry>,
+    ranks: MruRanks,
+    copy_bytes: i64,
+    clone_ms: f64,
+) -> Result<(), String> {
     let n = copy.len();
     let mut line = Line::new("structures");
     line.bytes("entries_bytes", copy_bytes, n);
@@ -1231,6 +1375,7 @@ fn structure_figures(copy: Vec<FileEntry>, copy_bytes: i64, clone_ms: f64) -> Re
         entries: copy,
         complete: true,
         truncated: false,
+        ranks: Some(ranks),
     });
     let t = now_ns();
     let value = message
@@ -1249,15 +1394,27 @@ fn structure_figures(copy: Vec<FileEntry>, copy_bytes: i64, clone_ms: f64) -> Re
             ServerMessage::decode(v).map_err(|e| format!("step 15: the frame did not decode: {e}"))
         })?;
     line.ms("decode_ms", ms(t, now_ns()));
-    drop(decoded);
+    let ServerMessage::FileSearch(mut unranked) = decoded else {
+        return Err("step 15: the frame decoded as another message".to_owned());
+    };
+    unranked.ranks = None;
+    let unranked = ServerMessage::FileSearch(unranked)
+        .encode()
+        .map_err(|e| format!("step 15: the reset did not encode: {e}"))?;
+    let smaller = frame(&unranked).map_err(|e| format!("step 15: {e}"))?;
+    drop(unranked);
+    line.bytes(
+        "rank_frame_bytes",
+        bytes.len() as i64 - smaller.len() as i64,
+        n,
+    );
 
-    for (key, figure) in [
-        ("mru_rank", "rank_frame_bytes"),
-        ("display", "display_frame_bytes"),
-    ] {
-        let smaller = frame(&without(&value, key)).map_err(|e| format!("step 15: {e}"))?;
-        line.bytes(figure, bytes.len() as i64 - smaller.len() as i64, n);
-    }
+    let smaller = frame(&without(&value, "display")).map_err(|e| format!("step 15: {e}"))?;
+    line.bytes(
+        "display_frame_bytes",
+        bytes.len() as i64 - smaller.len() as i64,
+        n,
+    );
     println!("{}", line.0);
     Ok(())
 }
@@ -1337,6 +1494,17 @@ fn run(setup: &Setup, shared: &Shared) -> Result<(), String> {
     })
     .map_err(|e| format!("step 2: {e}"))?;
 
+    // Opened before the search, so the first listing's seed holds it: see the module doc.
+    let (typing_dir, typing) = temp_file().map_err(|e| format!("step 2: {e}"))?;
+    client.send_input(InputEvent::Open {
+        path: typing.clone(),
+    });
+    wait_flush(&client, &rx, KEY_TIMEOUT, "the typing file to show", |c| {
+        row0(c).contains(LINE)
+    })
+    .map_err(|e| format!("step 2: {e}"))?;
+    wait_recent(&client, &typing).map_err(|e| format!("step 2: {e}"))?;
+
     let (file_search, entries, first) = first_listing(&client, &mut server, shared)?;
     let mut line = Line::new("run");
     line.put("entries", entries);
@@ -1345,12 +1513,6 @@ fn run(setup: &Setup, shared: &Shared) -> Result<(), String> {
     println!("{}", line.0);
     println!("{}", first.0);
 
-    let (_typing_dir, typing) = temp_file().map_err(|e| format!("step 7: {e}"))?;
-    client.send_input(InputEvent::Open { path: typing });
-    wait_flush(&client, &rx, KEY_TIMEOUT, "the typing file to show", |c| {
-        row0(c).contains(LINE)
-    })
-    .map_err(|e| format!("step 7: {e}"))?;
     client.send_input(key(Key::Char('i')));
     let mut typist = Typist {
         client: &client,
@@ -1367,8 +1529,13 @@ fn run(setup: &Setup, shared: &Shared) -> Result<(), String> {
         .last()
         .map(|e| e.path.clone())
         .ok_or("step 8: the mirror holds no entry")?;
-    MruStore::open(&std::env::current_dir().map_err(|e| format!("step 8: {e}"))?)
-        .record(&setup.dir, &last);
+    rerank(setup, shared, &file_search, &last, &mut moved)?;
+
+    let forced = typing_dir.path().join("forced.md");
+    std::fs::write(&forced, "x\n").map_err(|e| format!("step 9: no forced file: {e}"))?;
+    let forced = std::fs::canonicalize(&forced).map_err(|e| format!("step 9: {e}"))?;
+    MruStore::open(&std::env::current_dir().map_err(|e| format!("step 9: {e}"))?)
+        .record(&setup.dir, &forced);
 
     let server_reset = server.reset_peak().map_err(|e| format!("step 9: {e}"))?;
     let client_reset = reset_peak() as u64;
@@ -1389,6 +1556,7 @@ fn run(setup: &Setup, shared: &Shared) -> Result<(), String> {
     let copy = file_search.read().entries.clone();
     let clone_ms = ms(t, now_ns());
     let copy_bytes = delta(before, live());
+    let ranks = file_search.read().ranks.clone();
     if copy.len() != n {
         eprintln!(
             "probe: the mirror holds {} entries, the re-list's update {n}",
@@ -1413,7 +1581,7 @@ fn run(setup: &Setup, shared: &Shared) -> Result<(), String> {
         moved.restore().map_err(|e| format!("step 14: {e}"))?;
     }
     eprintln!("probe: the server exited, and the index's time reads back as it was");
-    structure_figures(copy, copy_bytes, clone_ms)
+    structure_figures(copy, ranks, copy_bytes, clone_ms)
 }
 
 fn main() {

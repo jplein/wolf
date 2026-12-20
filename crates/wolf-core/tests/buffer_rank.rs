@@ -203,3 +203,28 @@ fn max_truncates_output() {
         "truncation keeps the MRU-first head (c.md, b.md): {rows:?}"
     );
 }
+
+/// (f) A query puts the more recently used buffer first even when an older one
+/// matches it better: recency leads the match score. Query "ma":
+///   - "main.rs" matches at its start, the stronger match;
+///   - "xmaz.md" matches mid-word, and is the more recently used.
+///
+/// Without recency the order is main.rs, then xmaz.md.
+#[test]
+fn query_puts_the_recent_buffer_before_a_stronger_match() {
+    let buffers = [
+        buf(1, "/tmp/proj/main.rs", LASTUSED_OLD),
+        buf(2, "/tmp/proj/xmaz.md", LASTUSED_NEW),
+    ];
+
+    let rows = rank_buffers(&buffers, Some(cwd()), "ma", A_LARGE_MAX);
+
+    let order: Vec<i64> = rows.iter().map(|r| r.bufnr).collect();
+    assert_eq!(
+        order,
+        vec![2, 1],
+        "query \"ma\" must put the more recently used xmaz.md (2) before main.rs (1), as bufnrs; \
+         [1, 2] is the order by match score alone, and fewer rows is a filter that dropped a \
+         match: {rows:?}"
+    );
+}

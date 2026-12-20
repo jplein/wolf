@@ -65,6 +65,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::git_listing::{self, FileStamp};
 use crate::mru::MruStore;
+use crate::rank::MruRanks;
 use crate::shared::WakeFn;
 use crate::tree::{TreeIndex, TreeIndexBuilder};
 
@@ -232,18 +233,16 @@ impl SearchBounds {
     }
 }
 
-/// A file known to the picker: an absolute `path` (used to open the file), a
+/// A file known to the picker: an absolute `path` (used to open the file) and a
 /// `display` string (the path relative to the search root, what the UI shows and
-/// ranks), and an optional `mru_rank` (`Some(0)` = most recently opened).
+/// ranks). Its recently-opened rank, if any, lies beside it, in
+/// [`FileSearchState::ranks`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEntry {
     /// Absolute path to the file (used to issue `InputEvent::Open`).
     pub path: PathBuf,
     /// Path relative to the search root (the cwd), what the UI shows and ranks.
     pub display: String,
-    /// MRU rank: `Some(0)` is the most recently opened file; `None` if the entry
-    /// is not in the MRU cache.
-    pub mru_rank: Option<u32>,
 }
 
 /// The collected state of a [`FileSearch`]: the entries found so far, whether the
@@ -252,9 +251,12 @@ pub struct FileEntry {
 /// `seen` is the dedup set of absolute paths already emitted (seeded with the MRU
 /// paths so a rediscovered MRU file is not listed twice); it is internal.
 pub struct FileSearchState {
-    /// All entries collected so far (MRU seed first, then streamed traversal
-    /// results in discovery order).
+    /// All entries collected so far: the MRU seed of the first listing or of the
+    /// last swap first, then the listing in discovery order.
     pub entries: Vec<FileEntry>,
+    /// The recently-opened entries' ranks, by index into `entries`, rank 0 the
+    /// most recent.
+    pub ranks: MruRanks,
     /// `true` once the background traversal has finished (or will never run).
     pub complete: bool,
     /// `true` when the walk stopped early at the entry cap or the time budget —
@@ -279,14 +281,16 @@ pub struct FileSearchState {
 }
 
 impl FileSearchState {
-    /// Builds the initial state from the synchronous MRU `seed`, deriving the
-    /// dedup set from the seeded entries' paths. Starts at `version = 1`,
-    /// `complete = false`.
+    /// Builds the initial state from the synchronous MRU `seed`, most recent
+    /// first, deriving the dedup set from the seeded entries' paths and ranking
+    /// `seed[i]` at `i`. Starts at `version = 1`, `complete = false`.
     pub(crate) fn seeded(seed: Vec<FileEntry>) -> Self {
         let seen = seed.iter().map(|e| e.path.clone()).collect();
         let tree = Arc::new(TreeIndex::build(&seed));
+        let ranks = MruRanks::leading(seed.len());
         Self {
             entries: seed,
+            ranks,
             complete: false,
             truncated: false,
             version: 1,
@@ -542,7 +546,6 @@ fn walk_files(
             FileEntry {
                 path: abs,
                 display: display_for(root, path),
-                mru_rank: None,
             },
             len,
         );
@@ -634,7 +637,6 @@ fn accept_listed(
         FileEntry {
             display: display_for(root, &path),
             path,
-            mru_rank: None,
         },
         len,
     );
@@ -854,8 +856,10 @@ impl Pending {
 /// (`WOLF_RESCAN_DEBOUNCE_MS`) without an event, or [`RESCAN_MAX_WAIT_WINDOWS`]
 /// windows after its first event. Then each surviving session decides via
 /// [`needs_rescan`] and rescans with list-then-swap: collect into a local
-/// `Vec`, then replace `entries`/`seen`/`tree`/`truncated` and bump `version`
-/// under one short write lock, firing the session wake after the lock drops.
+/// `Vec`, then, when its files differ, replace `entries`/`seen`/`tree`/
+/// `truncated`/`ranks` and bump `version` under one short write lock, firing the
+/// session wake after the lock drops. When only the ranks differ it replaces
+/// `ranks` alone.
 pub struct SearchRegistry {
     /// The core's tokio runtime handle: the debounce timer runs on it and each
     /// rescan walk runs on its blocking pool.
@@ -1125,18 +1129,22 @@ fn request_rescan(entry: Arc<SessionEntry>, handle: &tokio::runtime::Handle) {
 /// Waits ([`RESCAN_COMPLETE_POLL`] cadence, until the session is cancelled) for
 /// the INITIAL traversal to reach `complete`, so a swap never races
 /// [`append_batch`]. Then re-seeds from
-/// `MruStore::recent(&root)` (which prunes rows for since-deleted files),
-/// lists again into a LOCAL vec via [`list_files`] (no lock held across IO), builds
-/// its tree index, and — unless the result equals the current listing (a no-op,
-/// e.g. `:bdelete` of a still-existing file) — replaces
-/// `entries`/`seen`/`tree`/`truncated` and bumps `version` under one short
-/// write lock, keeping `complete = true`. [`FileSearchState::repo_stamps`] is
-/// replaced under that lock either way. The
-/// session wake fires once, strictly after the lock drops.
+/// `MruStore::recent(&root)` (which prunes rows for since-deleted files) and
+/// lists again into a LOCAL vec via [`list_files`] (no lock held across IO).
+///
+/// When the result holds the current listing's files, compared as a set with
+/// `truncated`, it keeps `entries` and their tree, and replaces only
+/// [`FileSearchState::ranks`], bumping `version`, when the fresh seed ranks them
+/// differently; an equal result (a no-op, e.g. `:bdelete` of a still-existing
+/// file) bumps nothing. Otherwise it builds the tree index and replaces
+/// `entries`/`seen`/`tree`/`truncated`/`ranks` and bumps `version` under one
+/// short write lock, keeping `complete = true`. [`FileSearchState::repo_stamps`]
+/// is replaced under the write lock either way. The session wake fires once,
+/// strictly after the lock drops, when anything was replaced.
 ///
 /// It logs `rescanning file search` at `debug` once the first listing is complete, and
-/// `file search relisted`, with `swapped`, once the lock drops and before any wake; `WOLF_LOG`
-/// shows both. `crates/wolf-core/examples/file_list_session_probe.rs` times a session server's
+/// `file search relisted`, with `swapped` and `reranked`, once the lock drops and before any
+/// wake; `WOLF_LOG` shows both. `crates/wolf-core/examples/file_list_session_probe.rs` times a session server's
 /// re-list by them, since the server's wake goes on to encode the whole list.
 fn rescan_session(entry: &SessionEntry) {
     loop {
@@ -1159,7 +1167,8 @@ fn rescan_session(entry: &SessionEntry) {
     // Fresh MRU seed, then the shared listing, all into locals — the state lock is
     // untouched until the swap.
     let seed = entry.mru.recent(&entry.root);
-    let mut seen: HashSet<PathBuf> = seed.iter().map(|e| e.path.clone()).collect();
+    let recent: Vec<PathBuf> = seed.iter().map(|e| e.path.clone()).collect();
+    let mut seen: HashSet<PathBuf> = recent.iter().cloned().collect();
     let mut entries = seed;
     let Listing {
         truncated,
@@ -1176,31 +1185,58 @@ fn rescan_session(entry: &SessionEntry) {
     if entry.cancel.load(Ordering::SeqCst) {
         return;
     }
-    let tree = Arc::new(TreeIndex::build(&entries));
 
-    let swapped = {
+    // The seed leads `entries`, so an open reorders an otherwise equal listing: compare the
+    // files as a set. A rescan is the only writer here, so the read can decide the write.
+    let same_ranks = {
+        let guard = entry.state.read();
+        let same_files = guard.truncated == truncated && guard.seen == seen;
+        same_files.then(|| ranks_at(&guard.entries, &recent))
+    };
+
+    let (swapped, reranked) = if let Some(ranks) = same_ranks {
         let mut guard = entry.state.write();
         // Set in both branches: after a commit the stamps differ while the listing is equal.
         guard.repo_stamps = repo_stamps;
-        if guard.entries == entries && guard.truncated == truncated {
-            // Equal listing: skip the swap AND the version bump, so a no-op
-            // rescan causes no UI churn.
-            false
-        } else {
-            guard.entries = entries;
-            guard.seen = seen;
-            guard.tree = tree;
-            guard.truncated = truncated;
+        let reranked = guard.ranks != ranks;
+        if reranked {
+            guard.ranks = ranks;
             guard.version += 1;
-            guard.listing += 1;
-            true
         }
+        (false, reranked)
         // Write lock drops here, before the wake.
+    } else {
+        let tree = Arc::new(TreeIndex::build(&entries));
+        let mut guard = entry.state.write();
+        guard.repo_stamps = repo_stamps;
+        guard.entries = entries;
+        guard.seen = seen;
+        guard.tree = tree;
+        guard.truncated = truncated;
+        guard.ranks = MruRanks::leading(recent.len());
+        guard.version += 1;
+        guard.listing += 1;
+        (true, false)
     };
-    tracing::debug!(root = %entry.root.display(), swapped, "file search relisted");
-    if swapped {
+    tracing::debug!(root = %entry.root.display(), swapped, reranked, "file search relisted");
+    if swapped || reranked {
         (entry.wake)();
     }
+}
+
+/// The ranks of `recent`, most recent first, at each path's index in `entries`. A path that
+/// `entries` lacks gets no rank.
+fn ranks_at(entries: &[FileEntry], recent: &[PathBuf]) -> MruRanks {
+    let rank_of: HashMap<&Path, u32> = recent
+        .iter()
+        .enumerate()
+        .map(|(rank, path)| (path.as_path(), u32::try_from(rank).unwrap_or(u32::MAX)))
+        .collect();
+    MruRanks::new(
+        entries.iter().enumerate().filter_map(|(index, file)| {
+            rank_of.get(file.path.as_path()).map(|&rank| (index, rank))
+        }),
+    )
 }
 
 /// A message to the `wolf-fs-watch` thread.
@@ -1942,7 +1978,6 @@ mod append_batch_seen_tests {
         let mut batch = vec![FileEntry {
             path: path.clone(),
             display: String::from("discovered.md"),
-            mru_rank: None,
         }];
 
         append_batch(

@@ -4314,10 +4314,9 @@ fn picker_top(names: &[&str], cwd: &Path, query: &str) -> Option<String> {
         .map(|name| wolf_core::FileEntry {
             path: cwd.join(name),
             display: (*name).to_owned(),
-            mru_rank: None,
         })
         .collect();
-    wolf_core::rank_matches(query, &entries)
+    wolf_core::rank_matches(query, &entries, &wolf_core::MruRanks::default())
         .first()
         .map(|m| entries[m.index].display.clone())
 }
@@ -4693,13 +4692,12 @@ fn the_picker_keeps_its_selected_row_in_view_under_cage() {
         .map(|name| wolf_core::FileEntry {
             path: cwd.join(name),
             display: name.clone(),
-            mru_rank: None,
         })
         .collect();
     let full_query = format!("{OVSC_QUERY}{OVSC_SUFFIX}");
     let matched = (
-        wolf_core::rank_matches(OVSC_QUERY, &entries).len(),
-        wolf_core::rank_matches(&full_query, &entries).len(),
+        wolf_core::rank_matches(OVSC_QUERY, &entries, &wolf_core::MruRanks::default()).len(),
+        wolf_core::rank_matches(&full_query, &entries, &wolf_core::MruRanks::default()).len(),
     );
     assert!(
         matched == (OVSC_FILES, OVSC_FILES) && OVSC_DOWNS < OVSC_FILES,

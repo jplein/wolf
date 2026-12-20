@@ -21,6 +21,7 @@ use crate::liveness::Liveness;
 use crate::nav_history::NavHistory;
 use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneOp};
 use crate::preview::asset::{image_mime, PreviewAsset};
+use crate::rank::MruRanks;
 use crate::redraw::Event;
 use crate::render::{PreviewBody, Rgb, Snapshot, ToastDismissal};
 use crate::search::{SearchMatch, SearchOptions};
@@ -36,7 +37,7 @@ use crate::terminal::{
 /// A change to what a message carries raises it, such as a new [`Command`] variant, which
 /// `commands` carries by its variant name, or a field added to the snapshot `attach` carries: a
 /// client ends its connection at a message it cannot decode.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -737,6 +738,9 @@ pub struct FileSearchUpdate {
     pub complete: bool,
     /// Whether the walk stopped at a cap.
     pub truncated: bool,
+    /// The ranks of the recently-opened entries, by index into the entries the client holds
+    /// once it applies this update, when they differ from those last sent; `None` leaves them.
+    pub ranks: Option<MruRanks>,
 }
 
 /// What a content search the client started holds past what was last sent of it.
