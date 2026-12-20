@@ -68,7 +68,7 @@ The pane's grid is skipped while the page covers it, proved as a preview's is: `
 
 The page draws the pane's rows in its own cells, `anchor + row` page cells below the slot's top, so a place computed from the native cells and the pane's grid origin can be pages away from the cell the user sees. So a completion popup anchored to a cell of such a pane's grid asks the page for the cell's box, through `PagePresentationSeam.cellJS` in `previewWorld`, where the page logic lives, and adds the web view's frame origin. The popup draws above the page, which sits below `overlayFloor`.
 
-The answer is asynchronous. Until it arrives, the popup stays where the last answer for the same cell put it, so typing that keeps the anchor, as filtering the menu does, moves nothing. With no answer yet for a new cell it is hidden rather than placed at a guess, and a failed ask counts as no answer.
+The answer is asynchronous. Until it arrives, the popup stays where the last answer for the same cell put it, so typing that keeps the anchor, as filtering the menu does, moves nothing. With no answer yet for a new cell it is hidden rather than placed at a guess. A failed ask is taken as an answer of none, which hides the popup, even under the cell the last answer placed it at, until a later ask answers a box.
 
 Each ask raises a token and only the latest ask's answer is taken, because an earlier answer may name a cell of a frame the page has since replaced. A web view runs scripts in the order given, so an ask sent after a present reads the page that present drew. A cell's box moves only when its anchor changes or the page is presented a frame or scrolled, so those are the asks, and a `null` answer sets off no other.
 
