@@ -43,11 +43,13 @@ The debounce is a trailing edge: the registry decides a burst once it has gone t
 
 The refocus-edge triggers stay beside the watcher because the edges are human-paced and the debounce plus the equality skip bound each to at most one no-op rescan, and because they are the only path when the watcher cannot run or FSEvents drops its events (see [the limitations](../crates-wolf-core-src-decisions.md#present-limitations)).
 
-A rescan is list-then-swap, never streaming: a delete can only be expressed by wholesale replacement, so the rescan collects into a local vec and replaces the session's list under one short write lock, bumping `version`. A result with the current listing's files, compared as a set with `truncated`, keeps the entries and their tree, and builds no tree index. It replaces only `FileSearchState::ranks`, bumping `version`, when the fresh MRU seed ranks the files differently, and bumps nothing when it does not, so a no-op event — a `:bdelete` of a still-existing file — causes no UI churn.
+A rescan is list-then-swap, never streaming: it collects into a local vec, sorts it by `files::entry_order`, and takes its `ListChange` against the entries, the positions it removes and the entries it adds. When that change is not empty, or `truncated` differs, it swaps the vec in under one short write lock, bumping `version`, and the change is what a served search sends ([Sessions](../../specs/sessions.md#searches)).
 
-The files are compared as a set because the MRU seed leads the entries: opening a listed file moves it to the head of the next listing without changing its files. An ordered comparison would swap at every such open, and through a session server send the whole list marked `reset`.
+It swaps in the vec it listed rather than applying the change, so a test that compares a client's list with the server's checks `ListChange::apply` against a list it did not make.
 
-So one order differs from a fresh listing's. A listed file that leaves the recent list, as an open evicts one when the store holds `mru::MRU_LIMIT` files, keeps its index at the head of the entries with no rank until the next swap, and the empty query sorts it first among the unranked entries rather than at its listing position. Ranked entries and every non-empty query order as a fresh listing would, since `MatchKey` breaks ties on `display` before the index. Moving the file would take a swap, and a reset through a server, at every open while the recent list is full.
+An empty change with the same `truncated` keeps the entries and their tree, and builds no tree index. It replaces only `FileSearchState::ranks`, bumping `version`, when the fresh MRU seed ranks the files differently, and bumps nothing when it does not, so a no-op event — a `:bdelete` of a still-existing file — causes no UI churn.
+
+The list is in path order, whatever order the walk or the index gives, so that a re-list compares it position by position and an open, which changes only the MRU seed, changes only the ranks. A seed at the head of the list would move a file at every open, which a server would send as a change. A file that leaves the recent list, as an open evicts one when the store holds `mru::MRU_LIMIT` files, keeps its path position and loses its rank at the next re-list, so the empty query orders as a fresh listing does.
 
 The registry holds strong handles to each session's state; its liveness signal is the session's existing `cancel` flag, which `Drop` sets. Dead entries are pruned on every register and every notify, so a closed picker or sidebar stops costing rescans after at most one more event. Do not add a separate unregister handshake — the flag is already the single cancellation truth, and a second signal could disagree with it.
 
@@ -58,6 +60,8 @@ A file search publishes on a timer, every `SearchBounds::flush`, rather than eve
 The tree index is built on the listing's thread and published with each version as `FileSearchState::tree`, so no front-end builds one on its UI thread, and the macOS bridge and GNOME's tree read the same index. The listing's thread keeps a `TreeIndexBuilder` and extends it by each batch, splitting and deduplicating only the batch's entries and re-sorting only the directories the batch added to, so no publish repeats that work for the whole index. The clone each publish makes still copies the whole index, so a publish costs in proportion to the listing, not to the batch.
 
 Each publish clones the index into a new `Arc` before it takes the write lock, which only swaps the `Arc` in, so the lock stays short and a reader holding the previous index keeps it unchanged. A rescan, which swaps once, builds its index whole before its swap.
+
+Each publish sorts its batch by `files::entry_order` and merges it into the entries with `ListChange::apply`, moving entries and cloning none, so every version is in path order. A session client applies an addition with the same function, so a first listing's list is built by the code that mirrors it. A served search also logs each batch as an addition for its sender ([why only a served one](../crates-wolf-core-src-session-decisions.md#searches-run-in-the-server)).
 
 ## What a project contains
 
@@ -104,9 +108,9 @@ The peak memory grows with the entries listed, by the same ratio on both platfor
 
 The probe triggers a re-list as a checkout does: it sets the modification time of `.git/index` back, its content untouched, and the watcher thread's next `REPO_STATE_POLL` forwards the changed stamp. It opens its typing file, outside the repository, before the search starts, so the first listing's MRU seed holds it.
 
-It then records a listed file in its MRU store and triggers a re-list of the same files, which keeps the entries ([above](#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)) and sends the ranks alone: the `rerank` line. To force the measured swap it records a second file outside the repository, which the seed adds to the list, and triggers again, so the server swaps and sends a `reset` of the whole list.
+It then records a listed file in its MRU store and triggers a re-list of the same files, which keeps the entries and sends the ranks alone: the `rerank` line. It triggers once more with nothing changed, which must send nothing: the `unchanged` line. To force the measured swap it records `forced.md`, a second file outside the repository, which the seed adds to the list, and triggers again, so the server swaps and sends that file alone, as one change. The code of commits `ea82ea95` and `97aa118c` sent the whole list instead, marked `reset`.
 
-The server's times come from core's `debug` events `file search listed`, `rescanning file search` and `file search relisted`, since the server's wake clones and encodes the list before anything leaves the process. Keystrokes are timed as `local_hop` times them, through the server, from before the trigger until after the client applied the reset. A counting global allocator counts requested bytes in both processes, and its cost is in every time. The structure bytes and the clone, build, encode and decode times are rebuilt in the client from a copy of its entries after the session ended.
+The server's times come from core's `debug` events `file search listed`, `rescanning file search` and `file search relisted`, which come before the server's send, and its frames from `file search update sent`. Keystrokes are timed as `local_hop` times them, through the server, from before the trigger until after the client applied the update. A counting global allocator counts requested bytes in both processes, and its cost is in every time. The structure bytes and the clone, build, encode and decode times are rebuilt in the client from a copy of its entries after the session ended.
 
 The first table measured the code of commit `ea82ea95`, where each `FileEntry` carried its rank and the probe forced its swap by recording a listed file. Each figure is the median of three warm runs with the defaults, `RESCAN_DEBOUNCE_DEFAULT` and `SearchBounds::flush`: Linux on 32 CPUs, macOS on 12 under Seatbelt. A pair is server / client, or as the row names it:
 
@@ -121,65 +125,72 @@ The first table measured the code of commit `ea82ea95`, where each `FileEntry` c
 | Trigger to the re-list's start / swap                        | 702 / 2,013 ms                     | 702 / 3,400 ms       | 530 / 3,075 ms                     | 422 / 5,551 ms     |
 | Trigger to the client's next version                         | 3,054 ms                           | 5,470 ms             | 3,594 ms                           | 6,703 ms           |
 | Extra bytes per entry: re-list / send / receive              | 574 / 931 / 773                    | 576 / 932 / 772      | 949 / 1,137 / 876                  | 951 / 1,138 / 875  |
-| Peak `ru_maxrss` after the reset                             | 510 / 507 MiB                      | 996 / 993 MiB        | 786 / 650 MiB                      | 1,546 / 1,282 MiB  |
+| Peak `ru_maxrss` after the forced re-list                    | 510 / 507 MiB                      | 996 / 993 MiB        | 786 / 650 MiB                      | 1,546 / 1,282 MiB  |
 | Key latency: median before / longest after                   | 12.6 / 758 ms                      | 12.8 / 1,502 ms      | 12.0 / 407 ms                      | 12.0 / 845 ms      |
 | Keys over twice the median: count / sum / span               | 1 / 758 / 758 ms                   | 1 / 1,502 / 1,502 ms | 3 / 455 / 2,979 ms                 | 3 / 906 / 1,363 ms |
 | Entries: bytes per entry / clone                             | 132 / 36 ms                        | 132.5 / 72 ms        | 235 / 11.5 ms                      | 235.5 / 55 ms      |
 | `seen` bytes per entry                                       | 99.7                               | 100.2                | 202.7                              | 203.2              |
 | Tree index: bytes per entry / build / clone                  | 221 / 304 / 74 ms                  | 221 / 632 / 165 ms   | 324 / 197 / 18 ms                  | 324 / 406 / 43 ms  |
-| Reset frame: bytes (per entry)                               | 25.9 MB (103.0)                    | 51.8 MB (103.5)      | 51.7 MB (206.0)                    | 103.3 MB (206.5)   |
-| Reset frame: encode / decode                                 | 142 / 216 ms                       | 278 / 419 ms         | 71 / 104 ms                        | 137 / 202 ms       |
+| Whole-list frame: bytes (per entry)                          | 25.9 MB (103.0)                    | 51.8 MB (103.5)      | 51.7 MB (206.0)                    | 103.3 MB (206.5)   |
+| Whole-list frame: encode / decode                            | 142 / 216 ms                       | 278 / 419 ms         | 71 / 104 ms                        | 137 / 202 ms       |
 | Frame bytes per entry of `mru_rank` / `display`              | 10.0 / 37.5                        | 10.0 / 37.7          | 10.0 / 37.5                        | 10.0 / 37.7        |
 
-The key latency before the trigger is the editor's own: `local_hop` gave an in-process median of 11.6 ms on the same macOS worker. On Linux one key per re-list stalled, its latency the longest after the trigger; the client's reader thread, which decodes and applies the reset, also carries the redraws. On macOS the stalls were shorter and spread, with keys of normal latency between them: the span, from the first stalled key's send until the screen showed the last one, ran from 487 to 3,363 ms across the runs at 251,204.
+The key latency before the trigger is the editor's own: `local_hop` gave an in-process median of 11.6 ms on the same macOS worker. On Linux one key per re-list stalled, its latency the longest after the trigger; the client's reader thread, which decoded and applied the whole list, also carries the redraws. On macOS the stalls were shorter and spread, with keys of normal latency between them: the span, from the first stalled key's send until the screen showed the last one, ran from 487 to 3,363 ms across the runs at 251,204.
 
 Every run re-listed after its first listing, as the root's watch went live, one macOS run five times; none of the changes below removes that re-list, which swaps and sends nothing.
 
 A person ran the probe with the first table's code on a Firefox checkout at `ac8fd43fe1a8`, 497,618 files. Each figure is the median of runs 2–4 of four. The macOS runs shared the machine with another regina run, at a load of 9–14, so their times are high; their bytes are not affected.
 
-| Figure                                                | macOS              | Linux              |
-| ----------------------------------------------------- | ------------------ | ------------------ |
-| First listing to `complete`, server / client          | 10,256 / 10,338 ms | 4,415 / 4,739 ms   |
-| Catch-up re-list, none swapped                        | 8,269 ms           | 2,755 ms           |
-| Peak `ru_maxrss` at the settle, server / client       | 1,133 / 738 MiB    | 1,500 / 773 MiB    |
-| Trigger to the re-list's swap / client's next version | 7,024 / 8,648 ms   | 3,690 / 6,317 ms   |
-| Peak `ru_maxrss` after the reset, server / client     | 1,560 / 1,395 MiB  | 1,500 / 1,242 MiB  |
-| Key latency: median before / longest after            | 11.5 / 1,327 ms    | 12.4 / 1,851 ms    |
-| Keys over twice the median: span                      | 5,916 ms           | 2,131 ms           |
-| Reset frame bytes (per entry)                         | 112.4 MB (225.8)   | 111.9 MB (224.8)   |
-| `display` frame bytes per entry                       | 87.9               | 87.9               |
-| Encode / decode / tree build                          | 177 / 186 / 599 ms | 352 / 470 / 888 ms |
+| Figure                                                     | macOS              | Linux              |
+| ---------------------------------------------------------- | ------------------ | ------------------ |
+| First listing to `complete`, server / client               | 10,256 / 10,338 ms | 4,415 / 4,739 ms   |
+| Catch-up re-list, none swapped                             | 8,269 ms           | 2,755 ms           |
+| Peak `ru_maxrss` at the settle, server / client            | 1,133 / 738 MiB    | 1,500 / 773 MiB    |
+| Trigger to the re-list's swap / client's next version      | 7,024 / 8,648 ms   | 3,690 / 6,317 ms   |
+| Peak `ru_maxrss` after the forced re-list, server / client | 1,560 / 1,395 MiB  | 1,500 / 1,242 MiB  |
+| Key latency: median before / longest after                 | 11.5 / 1,327 ms    | 12.4 / 1,851 ms    |
+| Keys over twice the median: span                           | 5,916 ms           | 2,131 ms           |
+| Whole-list frame bytes (per entry)                         | 112.4 MB (225.8)   | 111.9 MB (224.8)   |
+| `display` frame bytes per entry                            | 87.9               | 87.9               |
+| Encode / decode / tree build                               | 177 / 186 / 599 ms | 352 / 470 / 888 ms |
 
-The code of commit `97aa118c` holds the ranks beside the entries ([above](#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)), and the probe ran it at 500,204 files on both workers. The roots were 27 bytes on Linux and 116 on macOS, and the load 2.9–4.6 and 2.9–3.4. Each figure is the median of runs 2–4 of four, the first of which generated the repository:
+The code of commit `97aa118c` holds the ranks beside the entries, and that of `aa48b9e3` keeps the list in path order and sends its changes ([above](#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)). The probe ran each at 500,204 files on both workers, under roots of 27 and 28 bytes on Linux and 116 and 124 on macOS. Each figure is the median of runs 2–4 of four, the first of which generated the repository, but for `aa48b9e3` on macOS, the median of the six of nine runs that passed.
 
-| Figure                                                            | Linux 500,204          | macOS 500,204          |
-| ----------------------------------------------------------------- | ---------------------- | ---------------------- |
-| `FileEntry` bytes                                                 | 48                     | 48                     |
-| First listing to `complete`                                       | 3,686 / 3,957 ms       | 6,109 / 6,182 ms       |
-| Catch-up re-lists, none swapped                                   | 1,794 ms               | 4,820 ms               |
-| Peak `ru_maxrss` at the settle                                    | 943 / 546 MiB          | 1,118 / 662 MiB        |
-| Rank-only re-list: trigger to start / end / client's next version | 702 / 2,544 / 2,545 ms | 317 / 4,999 / 4,999 ms |
-| Rank-only update's frame                                          | 80 bytes               | 80 bytes               |
-| Forced re-list: trigger to start / swap                           | 702 / 3,045 ms         | 469 / 5,437 ms         |
-| Trigger to the client's next version                              | 5,128 ms               | 6,561 ms               |
-| Peak `ru_maxrss` after the reset                                  | 944 / 1,000 MiB        | 1,523 / 1,266 MiB      |
-| Key latency: median before / longest after                        | 12.9 / 1,541 ms        | 12.0 / 815 ms          |
-| Reset frame: bytes (per entry)                                    | 51.3 MB (102.5)        | 95.8 MB (191.5)        |
-| Reset frame: encode / decode                                      | 242 / 398 ms           | 123 / 136 ms           |
-| Frame bytes of the ranks, in all                                  | 9                      | 9                      |
+The load was 2.9–4.6 on Linux and 2.9–3.4 on macOS for `97aa118c`. For `aa48b9e3` it was 4.7–5.5 on Linux, after 10.7–24.5 over the five minutes before each run from work outside the probe, and 2.0–3.4 on macOS. The whole-list frame is the list as one update, encoded in the client after the session ended: a `reset` under `97aa118c`, one change under `aa48b9e3`.
 
-A `FileEntry` is 8 bytes smaller than in the first table, and the reset frame carries the ranks' 9 bytes in all, not a 10-byte `mru_rank` pair per entry. On macOS the frame is 15 bytes per entry smaller, 5 of them the shorter root; on Linux it is 1 smaller, since the longer root adds 9 to each path.
+| Figure                                                            | Linux `97aa118c`       | Linux `aa48b9e3`       | macOS `97aa118c`       | macOS `aa48b9e3`       |
+| ----------------------------------------------------------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- |
+| First listing to `complete`                                       | 3,686 / 3,957 ms       | 3,733 / 3,972 ms       | 6,109 / 6,182 ms       | 6,109 / 6,173 ms       |
+| Catch-up re-lists, none swapped                                   | 1,794 ms               | 1,594 ms               | 4,820 ms               | 4,707 ms               |
+| Peak `ru_maxrss` at the settle                                    | 943 / 546 MiB          | 949 / 575 MiB          | 1,118 / 662 MiB        | 1,114 / 661 MiB        |
+| Rank-only re-list: trigger to start / end / client's next version | 702 / 2,544 / 2,545 ms | 702 / 2,406 / 2,406 ms | 317 / 4,999 / 4,999 ms | 432 / 4,967 / 4,967 ms |
+| Rank-only update's frame                                          | 80 bytes               | 80 bytes               | 80 bytes               | 80 bytes               |
+| Unchanged re-list: trigger to start / end, frames                 | —                      | 702 / 2,254 ms, none   | —                      | 546 / 5,141 ms, none   |
+| Forced re-list: trigger to start / swap                           | 702 / 3,045 ms         | 702 / 3,119 ms         | 469 / 5,437 ms         | 535 / 5,588 ms         |
+| Trigger to the client's next version                              | 5,128 ms               | 3,274 ms               | 6,561 ms               | 5,684 ms               |
+| Forced re-list's frames: count, bytes                             | 1, 51.3 MB             | 1, 203 bytes           | 1, 95.8 MB             | 1, 403 bytes           |
+| Peak `ru_maxrss` after the forced re-list                         | 944 / 1,000 MiB        | 1,118 / 577 MiB        | 1,523 / 1,266 MiB      | 1,114 / 661 MiB        |
+| Key latency: median before / longest after                        | 12.9 / 1,541 ms        | 12.3 / 160 ms          | 12.0 / 815 ms          | 12.0 / 96 ms           |
+| Whole-list frame: bytes (per entry)                               | 51.3 MB (102.5)        | 51.8 MB (103.5)        | 95.8 MB (191.5)        | 99.8 MB (199.5)        |
+| Whole-list frame: encode / decode                                 | 242 / 398 ms           | 238 / 366 ms           | 123 / 136 ms           | 134 / 165 ms           |
 
-A re-list of the same files builds no tree index, so its start to end, 1,842 ms on Linux and 4,682 ms on macOS, is shorter than the forced re-list's start to swap, 2,344 and 4,968 ms, and the catch-up re-lists are shorter than the first table's. Through the server it sends the 80-byte update, which the client applied within half a millisecond of its end, with no tree rebuilt. The first table records no load, so its other differences from this one are not attributed to the change.
+Under `97aa118c` a `FileEntry` is 8 bytes smaller than in the first table, and the reset frame carries the ranks' 9 bytes in all, not a 10-byte `mru_rank` pair per entry. On macOS that frame is 15 bytes per entry smaller, 5 of them the shorter root; on Linux it is 1 smaller, since the longer root adds 9 to each path. Under `aa48b9e3` the whole-list frame grows by the longer roots alone, 1 byte per entry on Linux and 8 on macOS.
 
-The changes these figures weigh, ranked by the cost the first table measures for each, largest first. The last is in the code, and the figures decide none of the others:
+A re-list of the same files builds no tree index, so under `97aa118c` its start to end, 1,842 ms on Linux and 4,682 ms on macOS, is shorter than the forced re-list's start to swap, 2,344 and 4,968 ms, and the catch-up re-lists are shorter than the first table's. Through the server it sends the 80-byte update, which the client applied within half a millisecond of its end, with no tree rebuilt. The first table records no load, so its other differences from `97aa118c`'s are not attributed to the change.
 
-- **A sorted list that sends only the changes.** It removes the time from the swap to the client's next version, 1,041 and 2,070 ms on Linux and 519 and 1,152 ms on macOS, of which the entries' clone, the encode, the decode and the tree build measure 67–74%. It removes the reset frame, the send's and the receive's extra bytes, and the key stall the reset causes. It leaves the re-list itself, 1.3–5.1 s from start to swap.
+Against `97aa118c`, `aa48b9e3`'s forced re-list reaches the client's next version 1,854 ms sooner on Linux and 877 ms sooner on macOS. Its start to swap, 2,417 and 5,053 ms, is within 4% of `97aa118c`'s; what went is the gap from the swap to the client, from 2,083 to 155 ms on Linux and from 1,124 to 96 ms on macOS. It sends `forced.md` and the ranks in one frame of 203 bytes on Linux and 403 on macOS, and the unchanged re-list sends no frame.
 
-  At the measured bytes per entry a reset frame passes `wire::MAX_FRAME` at about 2.59 million entries under Linux's root and 1.30 million under macOS's, where `ServedSearch::send` logs that the update did not encode and sends nothing.
+The longest key after the trigger fell from 1,541 to 160 ms on Linux and from 815 to 96 ms on macOS. Each run had one key over twice the median, that longest one, but a macOS run that had two, over a span of 1,116 ms. The client still extends its tree index by the addition and clones the whole index, which the `structures` line times at 172 ms on Linux and 38 ms on macOS; the figures do not split the rest of the stall.
 
-- **A tree index that removes a file.** A re-list builds the whole index in the server before its swap, and `Mirrors::apply_file` rebuilds it on a reset: 304 and 632 ms on Linux, 197 and 406 ms on macOS, each time. While a reset still sends the whole list, it removes only the server's build.
-- **A persistent structure with a cheap clone.** Every publish on the server and every update on the client clones the tree index over the list so far, up to 165 ms on Linux and 43 ms on macOS at 500,204, and `file_update` clones the entries for each reset. A changes-only send would remove the entries' clone, not the index's.
+The client's peak `ru_maxrss` after the forced re-list stays at its settle's, where the reset raised it to 1,000 MiB on Linux and 1,266 on macOS. The server's on Linux rose from 944 to 1,118 MiB, and its re-list's extra bytes are 652 per entry against the first table's 576; the figures do not attribute that.
+
+Three of the nine macOS runs, all within about five minutes of the repository's generation, failed at the forced re-list's step because its marks did not all arrive, and printed no detail. A guess, not measured: an FSEvents catch-up re-list that began before the trigger read the index's stamp after it and swapped `forced.md` in, leaving the trigger nothing to re-list. The probe prints the marks around the trigger when that step fails.
+
+The changes these figures weigh, ranked by the cost the first table measures for each, largest first. The first and the last are in the code, and the figures decide none of the others:
+
+- **A sorted list that sends only the changes.** In the first table the swap to the client's next version took 1,041 and 2,070 ms on Linux and 519 and 1,152 ms on macOS, 67–74% of it the reset's entries' clone, encode, decode and tree build; the `aa48b9e3` columns measure what is left. The re-list itself stays, 2.4 s on Linux and 5.1 s on macOS from start to swap. A change too large for one frame is split across frames that the client applies as one ([why](../crates-wolf-core-src-session-decisions.md#searches-run-in-the-server)), so no list size passes `wire::MAX_FRAME`.
+- **A tree index that removes a file.** A re-list builds the whole index in the server before its swap, and `Mirrors::apply_file` rebuilds it from a clone of the client's entries for an update that removes: 304 and 632 ms on Linux, 197 and 406 ms on macOS, each time. An update that only adds extends the client's index.
+- **A persistent structure with a cheap clone.** Every publish on the server and every update on the client that changes the list clones the tree index over the list so far, up to 165 ms on Linux and 43 ms on macOS at 500,204, and the forced re-list's addition still costs the client that clone. A served search also clones each first-listing batch into its log, and the client clones its entries for an update that removes.
 - **Each path held once.** The `seen` set holds about 100 bytes per entry on Linux and 203 on macOS, `display` beside `path` costs 37.7 bytes per entry in the frame, and the index holds its own copies. The client's search bytes exceed its entries and one index by more than a second `tree_bytes`, since `Mirrors::apply_file` keeps its builder's index and publishes a clone of it.
 - **The ranks beside the entries.** In the first table each entry carries its rank: a 10-byte `mru_rank` pair per entry in the frame, and 8 of a `FileEntry`'s 56 bytes. An open recorded between listings then reorders an otherwise equal re-list, which swaps and sends the whole list. `FileSearchState::ranks` holds the ranks by position instead, and a re-list of the same files sends them alone.
 
