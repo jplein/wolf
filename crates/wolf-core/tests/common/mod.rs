@@ -17,8 +17,8 @@
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
 //! steps from [`start_panes`] to [`sync_settle`], [`thread_names`] and [`child_labels`], the
 //! session helpers from [`Served`] to [`join_within`], the tests' own applier of a file-search
-//! change [`apply_raw_change`], and the session server processes from
-//! [`enter_server_base`] to [`write_marked_init_lua`].
+//! change [`apply_raw_change`], the check of a file search's tree index [`index_mismatch`], and
+//! the session server processes from [`enter_server_base`] to [`write_marked_init_lua`].
 //!
 //! A helper that drives a core takes any [`CoreApi`], so one test body runs in process, on a
 //! [`WolfCore`], and through a session server, on a [`SessionClient`]: a `start_served_*` starter
@@ -27,6 +27,7 @@
 
 #![allow(dead_code, unused_imports)] // Not every helper is used by every test binary.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,7 @@ use wolf_core::session::protocol::{
     Attach, ClientMessage, Hello, HelloReply, ServerMessage, PROTOCOL_VERSION,
 };
 use wolf_core::session::{end_session, identify, registry, wire};
+use wolf_core::tree::TreeIndex;
 use wolf_core::{
     ClientOptions, CoreApi, CoreConfig, FileEntry, InputEvent, Key, KeyEvent, PaneId, PaneLayout,
     PaneOp, ServerOptions, SessionClient, SessionId, SessionServer, Snapshot, SplitOrientation,
@@ -1434,6 +1436,42 @@ pub fn apply_raw_change(entries: &mut Vec<FileEntry>, removed: &[usize], added: 
             Err(at) => entries.insert(at, entry.clone()),
         }
     }
+}
+
+/// `None` when `tree` is the index `TreeIndex::build` makes of `entries`; otherwise a summary of
+/// the first listed directory whose children differ, rather than either whole index.
+pub fn index_mismatch(tree: &TreeIndex, entries: &[FileEntry]) -> Option<String> {
+    let expected = TreeIndex::build(entries);
+    if *tree == expected {
+        return None;
+    }
+    let mut dirs: BTreeSet<&str> = BTreeSet::from([""]);
+    for entry in entries {
+        let mut path = entry.display.as_str();
+        while let Some((parent, _)) = path.rsplit_once('/') {
+            dirs.insert(parent);
+            path = parent;
+        }
+    }
+    for dir in dirs {
+        let published = tree.children_of(dir);
+        let built = expected.children_of(dir);
+        if published != built {
+            return Some(format!(
+                "directory {dir:?} has {} published children against {} built from the \
+                 entries; first published {:?}, first built {:?}",
+                published.len(),
+                built.len(),
+                published.first(),
+                built.first()
+            ));
+        }
+    }
+    Some(
+        "every listed directory has the built children, so the published index also holds a \
+         directory no listed entry implies"
+            .to_string(),
+    )
 }
 
 /// `states`, a fold state and a published snapshot, with the published snapshot's `generation`

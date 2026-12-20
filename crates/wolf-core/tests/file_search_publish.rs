@@ -6,7 +6,9 @@
 //! - `WOLF_SEARCH_FLUSH_MS`, read by `WolfCore::start_file_search`: how long the walk gathers
 //!   entries before it publishes them as a new `version`.
 //! - `FileSearchState::tree`: the tree index of `entries`, published with every version, the
-//!   initial walk's and a rescan's swap alike, and `TreeIndex::rel_path_for`.
+//!   initial walk's and a rescan's swap alike, and `TreeIndex::rel_path_for`. A rescan that
+//!   removes and adds files applies its change to the index, sharing the directories it leaves
+//!   untouched with the version before.
 //! - `FileSearchState::entries`: in byte order of `display` at every version, the initial walk's
 //!   and a rescan's swap alike (`specs/project-files.md#5-one-list-for-the-picker-and-the-sidebar`).
 //! - `WOLF_RESCAN_DEBOUNCE_MS`, read by `WolfCore::start`: a burst of `wolf_fs_changed` events is
@@ -25,14 +27,14 @@
 
 mod common;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use wolf_core::files::RESCAN_MAX_WAIT_WINDOWS;
-use wolf_core::tree::{TreeIndex, TreeNode};
+use wolf_core::tree::TreeNode;
 use wolf_core::{FileEntry, FileSearch, WakeFn, WolfCore};
 
 /// The `version` a session starts at, before its walk publishes anything
@@ -79,6 +81,32 @@ const REMOVE_AFTER: Duration = Duration::from_millis(300);
 
 /// Slack past the debounce cap within which the removed file must leave the listing.
 const GONE_SLACK: Duration = Duration::from_secs(3);
+
+/// The files the change case writes before its first listing, in byte order.
+const CHANGE_BEFORE: [&str; 6] = [
+    "gone/deep/only.md",
+    "keep/a.md",
+    "keep/b.md",
+    "mid/x.md",
+    "mid/y.md",
+    "top.md",
+];
+
+/// The files the change case deletes, leaving their directories on disk.
+const CHANGE_GONE: [&str; 2] = ["gone/deep/only.md", "mid/x.md"];
+
+/// The files the change case creates.
+const CHANGE_NEW: [&str; 2] = ["late/new.md", "mid/z.md"];
+
+/// The files listed after the change case's rescan.
+const CHANGE_AFTER: [&str; 6] = [
+    "keep/a.md",
+    "keep/b.md",
+    "late/new.md",
+    "mid/y.md",
+    "mid/z.md",
+    "top.md",
+];
 
 /// Serializes every `{set or clear a variable; start; clear}` section of this binary.
 /// Mirrors `file_search_bounds.rs`'s `BOUNDS_ENV_LOCK`.
@@ -214,6 +242,11 @@ fn displays(entries: &[FileEntry]) -> HashSet<String> {
     entries.iter().map(|e| e.display.clone()).collect()
 }
 
+/// `files` as a set of owned display strings.
+fn displays_set(files: &[&str]) -> HashSet<String> {
+    files.iter().map(|f| (*f).to_owned()).collect()
+}
+
 /// `None` when the displays of `entries` strictly ascend in byte order; otherwise the first pair
 /// out of order, with its position.
 fn order_break(entries: &[FileEntry]) -> Option<String> {
@@ -227,42 +260,6 @@ fn order_break(entries: &[FileEntry]) -> Option<String> {
             )
         })
     })
-}
-
-/// `None` when `tree` is the index `TreeIndex::build` makes of `entries`; otherwise a summary of
-/// the first listed directory whose children differ, rather than either whole index.
-fn index_mismatch(tree: &TreeIndex, entries: &[FileEntry]) -> Option<String> {
-    let expected = TreeIndex::build(entries);
-    if *tree == expected {
-        return None;
-    }
-    let mut dirs: BTreeSet<&str> = BTreeSet::from([""]);
-    for entry in entries {
-        let mut path = entry.display.as_str();
-        while let Some((parent, _)) = path.rsplit_once('/') {
-            dirs.insert(parent);
-            path = parent;
-        }
-    }
-    for dir in dirs {
-        let published = tree.children_of(dir);
-        let built = expected.children_of(dir);
-        if published != built {
-            return Some(format!(
-                "directory {dir:?} has {} published children against {} built from the \
-                 entries; first published {:?}, first built {:?}",
-                published.len(),
-                built.len(),
-                published.first(),
-                built.first()
-            ));
-        }
-    }
-    Some(
-        "every listed directory has the built children, so the published index also holds a \
-         directory no listed entry implies"
-            .to_string(),
-    )
 }
 
 // --- Tests -----------------------------------------------------------------
@@ -292,7 +289,7 @@ fn published_tree_indexes_the_published_entries() {
             (view.version, view.complete, entries, Arc::clone(&view.tree))
         };
         if checked.last() != Some(&version) {
-            let mismatch = index_mismatch(&tree, &entries);
+            let mismatch = common::index_mismatch(&tree, &entries);
             assert!(
                 mismatch.is_none(),
                 "version {version} (complete={complete}, {} entries) published a tree index \
@@ -360,7 +357,7 @@ fn published_tree_indexes_the_published_entries() {
         let view = search.read();
         (view.version, view.entries.clone(), Arc::clone(&view.tree))
     };
-    let mismatch = index_mismatch(&tree, &entries);
+    let mismatch = common::index_mismatch(&tree, &entries);
     assert!(
         mismatch.is_none(),
         "after the rescan's swap, version {version} ({} entries) carries a tree index other \
@@ -546,6 +543,89 @@ fn steady_churn_still_rescans_within_the_max_wait() {
     assert!(
         listed.contains("keeper.md") && listed.contains("churn.md"),
         "the files left on disk must stay listed; got {listed:?}"
+    );
+
+    drop(search);
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (6) A rescan that deletes files and creates others publishes a version whose tree index is the
+/// index of its entries, a directory whose last file went among them, and that shares the
+/// children of a directory the rescan left untouched with the version before, rather than
+/// copying them.
+#[test]
+fn a_rescan_that_removes_and_adds_files_applies_its_change_to_the_index() {
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+    for display in CHANGE_BEFORE {
+        write_file(&cwd.join(display), "c\n");
+    }
+
+    let core = start_core_for(&cwd, None);
+    let (wake, wakes) = common::wake_channel();
+    let search = start_listing(&core, wake, None);
+    wait_listing_complete(&search, &wakes);
+
+    let (entries, old) = {
+        let view = search.read();
+        (view.entries.clone(), Arc::clone(&view.tree))
+    };
+    assert_eq!(
+        displays(&entries),
+        displays_set(&CHANGE_BEFORE),
+        "premise: the first listing (left) holds the files written (right)"
+    );
+    let mismatch = common::index_mismatch(&old, &entries);
+    assert!(
+        mismatch.is_none(),
+        "premise: the first listing's tree index is the index of its entries: {}",
+        mismatch.unwrap_or_default()
+    );
+    assert_eq!(
+        old.children_of("keep").len(),
+        2,
+        "premise: keep/ has two children before the rescan, so the sharing check below compares \
+         two allocations rather than two empty slices; it has {:?}",
+        old.children_of("keep")
+    );
+
+    for display in CHANGE_GONE {
+        fs::remove_file(cwd.join(display))
+            .unwrap_or_else(|e| panic!("failed to delete {display}: {e}"));
+    }
+    for display in CHANGE_NEW {
+        write_file(&cwd.join(display), "c\n");
+    }
+    refocus_ui(&core);
+    let after = displays_set(&CHANGE_AFTER);
+    poll_listing(
+        &search,
+        &wakes,
+        LISTING_TIMEOUT,
+        "the rescan after the deletes, the creates and a FocusGained edge to list the files left",
+        |listed| *listed == after,
+    );
+
+    let (version, entries, tree) = {
+        let view = search.read();
+        (view.version, view.entries.clone(), Arc::clone(&view.tree))
+    };
+    let mismatch = common::index_mismatch(&tree, &entries);
+    assert!(
+        mismatch.is_none(),
+        "after a rescan that removed {CHANGE_GONE:?} and added {CHANGE_NEW:?}, version {version} \
+         ({} entries) carries a tree index other than the index of its entries: {}",
+        entries.len(),
+        mismatch.unwrap_or_default()
+    );
+    let (before_keep, after_keep) = (old.children_of("keep"), tree.children_of("keep"));
+    assert!(
+        std::ptr::eq(before_keep, after_keep),
+        "the rescan left keep/ untouched, so version {version} must share keep/'s children with \
+         the version before it; they are at {:p} after and {:p} before ({after_keep:?} against \
+         {before_keep:?}). Another address is a copy, as an index built or cloned whole makes",
+        after_keep.as_ptr(),
+        before_keep.as_ptr()
     );
 
     drop(search);

@@ -67,7 +67,7 @@ use crate::git_listing::{self, FileStamp};
 use crate::mru::MruStore;
 use crate::rank::MruRanks;
 use crate::shared::WakeFn;
-use crate::tree::{TreeIndex, TreeIndexBuilder};
+use crate::tree::TreeIndex;
 
 /// How long the streaming traversal buffers what it finds before it publishes
 /// it (a version bump, a tree index and a wake). Overridable via
@@ -369,8 +369,9 @@ pub struct FileSearchState {
     pub truncated: bool,
     /// Monotonic version, bumped on each publish so readers can detect changes.
     pub version: u64,
-    /// The tree index of `entries`, built on the listing's thread and published
-    /// with each `version`, so a tree view never builds one.
+    /// The tree index of `entries`, kept on the listing's thread and published with each
+    /// `version`, so a tree view never builds one. Each version shares the directories a change
+    /// left untouched with the one before, and does not change once published.
     pub tree: Arc<TreeIndex>,
     /// Each repository-state file the last complete git listing read, with its stamp from
     /// before the read; empty for a walk. The watcher re-lists the session when one differs.
@@ -578,9 +579,7 @@ pub(crate) fn spawn_traversal(
         // the only producer after start, so local copies avoid locking per entry.
         let (mut seen, mut tree) = {
             let guard = state.read();
-            let mut tree = TreeIndexBuilder::default();
-            tree.extend(&guard.entries);
-            (guard.seen.clone(), tree)
+            (guard.seen.clone(), TreeIndex::clone(&guard.tree))
         };
         let mut batch: Vec<FileEntry> = Vec::new();
         let mut last_publish = Instant::now();
@@ -793,9 +792,9 @@ fn accept_listed(
 /// with [`ListChange::apply`], as a session client applies an addition, then bumps `version`,
 /// re-ranks the entries, marks the search finished when `complete`, and marks it `truncated`
 /// when the walk stopped early at a cap. A non-empty batch joins the change log when it exists.
-/// `repo_stamps`, when given, replaces [`FileSearchState::repo_stamps`]. `tree` is extended by
-/// the batch and its index cloned before the write lock, which only swaps the clone in. The
-/// write lock is held only for this short, IO-free critical section and never across a wake.
+/// `repo_stamps`, when given, replaces [`FileSearchState::repo_stamps`]. `tree` adds the batch
+/// before the write lock, under which a version sharing its directories goes in. The write lock
+/// is held only for this short, IO-free critical section and never across a wake.
 ///
 /// The batch's paths are also folded into [`FileSearchState::seen`], so the
 /// shared set stays the FULL membership set (MRU seed + every streamed entry).
@@ -805,14 +804,14 @@ fn accept_listed(
 fn append_batch(
     state: &Arc<RwLock<FileSearchState>>,
     batch: &mut Vec<FileEntry>,
-    tree: &mut TreeIndexBuilder,
+    tree: &mut TreeIndex,
     complete: bool,
     truncated: bool,
     repo_stamps: Option<Vec<(PathBuf, Option<FileStamp>)>>,
 ) {
     batch.sort_by(entry_order);
-    tree.extend(batch);
-    let index = Arc::new(tree.index().clone());
+    tree.add(batch);
+    let index = Arc::new(tree.clone());
     let change = ListChange {
         removed: Vec::new(),
         added: std::mem::take(batch),
@@ -1299,15 +1298,17 @@ fn request_rescan(entry: Arc<SessionEntry>, handle: &tokio::runtime::Handle) {
 /// `truncated` is the same, it keeps `entries` and their tree, and replaces only
 /// [`FileSearchState::ranks`], bumping `version`, when the fresh seed ranks them
 /// differently; an equal result (a no-op, e.g. `:bdelete` of a still-existing
-/// file) bumps nothing. Otherwise it builds the tree index and swaps the listing in as
-/// `entries`, with `seen`/`tree`/`truncated`/`ranks`, bumps `version` and logs the change under
-/// one short write lock, keeping `complete = true`. [`FileSearchState::repo_stamps`]
+/// file) bumps nothing. Otherwise it applies the change to the tree index, whose version
+/// shares every directory the change leaves untouched, and swaps the listing in as `entries`,
+/// with `seen`/`tree`/`truncated`/`ranks`, bumps `version` and logs the change under one short
+/// write lock, keeping `complete = true`. [`FileSearchState::repo_stamps`]
 /// is replaced under the write lock either way. The session wake fires once,
 /// strictly after the lock drops, when anything was replaced.
 ///
 /// It logs `rescanning file search` at `debug` once the first listing is complete, and
-/// `file search relisted`, with `swapped`, `reranked` and the change's `removed` and `added`
-/// counts, once the lock drops and before any wake; `WOLF_LOG` shows both.
+/// `file search relisted`, with `swapped`, `reranked`, the change's `removed` and `added` counts
+/// and `tree_us`, the microseconds its tree index took (`0` when it did not swap), once the
+/// lock drops and before any wake; `WOLF_LOG` shows both.
 /// `crates/wolf-core/examples/file_list_session_probe.rs` times a session server's re-list by
 /// them, since the server's wake goes on to send the change.
 fn rescan_session(entry: &SessionEntry) {
@@ -1352,16 +1353,24 @@ fn rescan_session(entry: &SessionEntry) {
     listed.sort_by(entry_order);
     let ranks = ranks_in(&listed, &recent);
     // A rescan is the only writer here, so the read can decide the write.
-    let (change, same_truncated) = {
+    let (change, same_truncated, gone, tree) = {
         let guard = entry.state.read();
+        let change = ListChange::between(&guard.entries, &listed);
+        let gone: Vec<FileEntry> = change
+            .removed
+            .iter()
+            .map(|&i| guard.entries[i].clone())
+            .collect();
         (
-            ListChange::between(&guard.entries, &listed),
+            change,
             guard.truncated == truncated,
+            gone,
+            Arc::clone(&guard.tree),
         )
     };
     let (removed, added) = (change.removed.len(), change.added.len());
 
-    let (swapped, reranked) = if change.is_empty() && same_truncated {
+    let (swapped, reranked, tree_us) = if change.is_empty() && same_truncated {
         let mut guard = entry.state.write();
         // Set in both branches: after a commit the stamps differ while the listing is equal.
         guard.repo_stamps = repo_stamps;
@@ -1371,10 +1380,19 @@ fn rescan_session(entry: &SessionEntry) {
             guard.ranks = ranks;
             guard.version += 1;
         }
-        (false, reranked)
+        (false, reranked, 0)
         // Write lock drops here, before the wake.
     } else {
-        let tree = Arc::new(TreeIndex::build(&listed));
+        let started = Instant::now();
+        let tree = if change.is_empty() {
+            tree
+        } else {
+            let mut next = TreeIndex::clone(&tree);
+            next.add(&change.added);
+            next.remove(&listed, &gone);
+            Arc::new(next)
+        };
+        let tree_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
         let mut guard = entry.state.write();
         guard.repo_stamps = repo_stamps;
         guard.entries = listed;
@@ -1389,7 +1407,7 @@ fn rescan_session(entry: &SessionEntry) {
                 log.push(change);
             }
         }
-        (true, false)
+        (true, false, tree_us)
     };
     tracing::debug!(
         root = %entry.root.display(),
@@ -1397,6 +1415,7 @@ fn rescan_session(entry: &SessionEntry) {
         reranked,
         removed,
         added,
+        tree_us,
         "file search relisted"
     );
     if swapped || reranked {
@@ -2157,7 +2176,7 @@ mod append_batch_seen_tests {
         append_batch(
             &state,
             &mut batch,
-            &mut TreeIndexBuilder::default(),
+            &mut TreeIndex::default(),
             false,
             false,
             None,

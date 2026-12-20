@@ -9,11 +9,22 @@
 //! ancestor dirs must be expanded to reveal this file" helper used when the
 //! current buffer changes.
 //!
+//! A file search keeps its projection as a [`TreeIndex`], which applies the list's changes
+//! rather than being rebuilt: after [`TreeIndex::add`] of the entries a change adds and
+//! [`TreeIndex::remove`] of those it removes, in either order, the index of a list equals
+//! [`TreeIndex::build`] of the list after the change.
+//!
 //! Keeping this toolkit-free is what lets it be unit-tested headlessly, exactly
 //! mirroring how `rank.rs` and `layout.rs` keep their decisions pure and
 //! testable with no display server, no widget, and no live Neovim. The platform
 //! tree views (`wolf-gnome`'s `tree_view.rs`, `wolf-macos`'s `FileTreeView`) are
 //! the only places that wrap these results in widgets.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::FileEntry;
 
 /// One immediate child of a directory in the projected tree: either a
 /// sub-directory (`Dir`) or a leaf file (`File`).
@@ -49,9 +60,10 @@ pub enum TreeNode {
 /// lives under `dir`. The component immediately after `dir` becomes either a
 /// `File` (when it is the entry's final component) or a `Dir` (when more
 /// components follow). Directory nodes are deduped by `rel_path` (many files may
-/// imply one dir); files are unique but deduped defensively. The result is
-/// sorted directories-first, then files, each group case-insensitively by `name`
-/// with `rel_path` as a deterministic tie-break.
+/// imply one dir). A file and a directory of one path show as the file, and
+/// entries of one display show as the one first in [`crate::files::entry_order`].
+/// The result is sorted directories-first, then files, each group
+/// case-insensitively by `name` with `rel_path` as a deterministic tie-break.
 #[must_use]
 pub fn children_of(entries: &[crate::FileEntry], dir: &str) -> Vec<TreeNode> {
     TreeIndex::build(entries).children_of(dir).to_vec()
@@ -61,54 +73,213 @@ pub fn children_of(entries: &[crate::FileEntry], dir: &str) -> Vec<TreeNode> {
 /// then case-insensitively by `name` (via `to_ascii_lowercase`), with `rel_path`
 /// as a deterministic tie-break.
 fn node_cmp(a: &TreeNode, b: &TreeNode) -> std::cmp::Ordering {
-    let a_is_dir = matches!(a, TreeNode::Dir { .. });
-    let b_is_dir = matches!(b, TreeNode::Dir { .. });
+    key_cmp(node_key(a), node_key(b))
+}
+
+/// [`node_cmp`] over the `(is a directory, name, rel_path)` keys of two nodes.
+fn key_cmp<'a>(a: (bool, &'a str, &'a str), b: (bool, &'a str, &'a str)) -> std::cmp::Ordering {
+    let (a_is_dir, a_name, a_rel) = a;
+    let (b_is_dir, b_name, b_rel) = b;
+    let lower = |name: &'a str| name.bytes().map(|byte| byte.to_ascii_lowercase());
     // Directories first.
     b_is_dir.cmp(&a_is_dir).then_with(|| {
-        let (a_name, a_rel) = node_name_rel(a);
-        let (b_name, b_rel) = node_name_rel(b);
-        a_name
-            .to_ascii_lowercase()
-            .cmp(&b_name.to_ascii_lowercase())
+        lower(a_name)
+            .cmp(lower(b_name))
             .then_with(|| a_rel.cmp(b_rel))
     })
 }
 
-/// A per-snapshot index from a directory's rel-path to its IMMEDIATE children.
+/// The `(is a directory, name, rel_path)` key that [`node_cmp`] orders a node by.
+fn node_key(node: &TreeNode) -> (bool, &str, &str) {
+    let (name, rel_path) = node_name_rel(node);
+    (matches!(node, TreeNode::Dir { .. }), name, rel_path)
+}
+
+/// A file search's projection: each directory's rel-path mapped to its IMMEDIATE children.
 ///
 /// This is the O(children) counterpart of the free [`children_of`]: instead of
-/// re-scanning the entire flat list (and doing a linear dedup) on every
-/// per-directory query, the index groups each entry's ancestor directories and
-/// leaf file under the correct parent once, sorting each per-directory `Vec` with
-/// [`node_cmp`]. A later lookup is a hash probe returning a borrowed slice, so
-/// AppKit's per-child callback storm hits memory, not a full rescan.
+/// re-scanning the entire flat list on every per-directory query, the index keeps each
+/// directory's children sorted with [`node_cmp`]. A lookup is a hash probe per path component
+/// returning a borrowed slice, so AppKit's per-child callback storm hits memory, not a full
+/// rescan.
 ///
-/// The file-search walk builds it incrementally ([`TreeIndexBuilder`]) and
-/// publishes it with each version as [`crate::files::FileSearchState::tree`].
+/// The index applies a list's changes: after [`add`](Self::add) of the entries a change adds
+/// and [`remove`](Self::remove) of those it removes, in either order, the index of a list L
+/// equals [`TreeIndex::build`] of L less the removed entries plus the added ones. The file
+/// search publishes it with each version as [`crate::files::FileSearchState::tree`].
+///
+/// A clone shares every directory with the original. A change copies only the directories it
+/// touches and those on the path to them, and a version never changes once made, so a reader
+/// holding one keeps it whole while later versions are made from it.
 ///
 /// The projection semantics are IDENTICAL to the free `children_of`: directories
 /// first, then files, each group case-insensitively by `name` with `rel_path` as a
 /// tie-break; directory nodes deduped by `rel_path` (many files may imply one
-/// dir); files as leaves; `dir == ""` == the cwd root.
+/// dir); files as leaves; a file and a directory of one path show as the file;
+/// entries of one display show as the one first in [`crate::files::entry_order`];
+/// `dir == ""` == the cwd root.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TreeIndex {
-    children: std::collections::HashMap<String, Vec<TreeNode>>,
+    /// The node above every directory: a directory's node is the one its rel-path's
+    /// `/`-separated components reach through [`Node::next`], so `""` is `root.next[""]`.
+    root: Arc<Node>,
+}
+
+/// One directory of a [`TreeIndex`], and the trie below it.
+///
+/// No node but the index's root is empty, without children and `next`, so two indexes that
+/// project alike are equal.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Node {
+    /// The directory's immediate children, in [`node_cmp`] order.
+    children: Arc<Vec<TreeNode>>,
+    /// The nodes one path component below, by component.
+    next: HashMap<Arc<str>, Arc<Node>>,
+}
+
+impl Node {
+    fn is_empty(&self) -> bool {
+        self.children.is_empty() && self.next.is_empty()
+    }
+}
+
+/// Which node one entry contributes to a path: a directory, or a file of that absolute path.
+#[derive(Clone, Copy)]
+enum Pick<'a> {
+    Dir,
+    File(&'a Path),
+}
+
+impl Pick<'_> {
+    /// Of two contributions to one path, whether `self` shows rather than `other`: a file beats
+    /// a directory, and of two files the one whose absolute path is lower in bytes, as
+    /// [`crate::files::entry_order`] places it first.
+    fn beats(self, other: Pick<'_>) -> bool {
+        match (self, other) {
+            (Pick::File(_), Pick::Dir) => true,
+            (Pick::File(a), Pick::File(b)) => a.as_os_str() < b.as_os_str(),
+            (Pick::Dir, _) => false,
+        }
+    }
+
+    /// The pick that `node` shows.
+    fn of(node: &TreeNode) -> Pick<'_> {
+        match node {
+            TreeNode::Dir { .. } => Pick::Dir,
+            TreeNode::File { abs_path, .. } => Pick::File(abs_path),
+        }
+    }
+
+    /// The node that shows the pick at `rel_path`.
+    fn node(self, rel_path: &str) -> TreeNode {
+        let name = last_component(rel_path).to_string();
+        let rel_path = rel_path.to_string();
+        match self {
+            Pick::Dir => TreeNode::Dir { name, rel_path },
+            Pick::File(abs_path) => TreeNode::File {
+                name,
+                rel_path,
+                abs_path: abs_path.to_path_buf(),
+            },
+        }
+    }
+}
+
+/// One step of an entry's display: a non-empty component's rel-path, `child`, under the
+/// rel-path before it, `parent`, and whether it is the display's last component.
+struct Step<'a> {
+    parent: &'a str,
+    child: &'a str,
+    last: bool,
+}
+
+/// The steps of `display`, root first. Empty components contribute no node.
+fn steps(display: &str) -> impl Iterator<Item = Step<'_>> {
+    let mut start = 0;
+    display.split('/').filter_map(move |component| {
+        let begin = start;
+        let end = begin + component.len();
+        start = end + 1;
+        (!component.is_empty()).then(|| Step {
+            parent: &display[..begin.saturating_sub(1)],
+            child: &display[..end],
+            last: end == display.len(),
+        })
+    })
+}
+
+/// The last `/`-separated component of `rel_path`.
+fn last_component(rel_path: &str) -> &str {
+    rel_path.rsplit('/').next().unwrap_or(rel_path)
+}
+
+/// The position in `children`, sorted by [`node_cmp`], of the node whose rel-path is
+/// `rel_path`.
+fn position(children: &[TreeNode], rel_path: &str) -> Option<usize> {
+    let name = last_component(rel_path);
+    [true, false].into_iter().find_map(|is_dir| {
+        children
+            .binary_search_by(|node| key_cmp(node_key(node), (is_dir, name, rel_path)))
+            .ok()
+    })
+}
+
+/// The node that `entries`, in [`crate::files::entry_order`], show at `rel_path`: a file for the
+/// first entry that displays as it, else a directory when an entry lies under it.
+fn shown(entries: &[FileEntry], rel_path: &str) -> Option<TreeNode> {
+    let first = entries.partition_point(|entry| entry.display.as_str() < rel_path);
+    if let Some(entry) = entries.get(first).filter(|entry| entry.display == rel_path) {
+        return Some(Pick::File(&entry.path).node(rel_path));
+    }
+    let under = format!("{rel_path}/");
+    let first = first + entries[first..].partition_point(|entry| entry.display < under);
+    entries
+        .get(first)
+        .filter(|entry| entry.display.starts_with(&under))
+        .map(|_| Pick::Dir.node(rel_path))
+}
+
+/// Edits the children of the directory that `path`'s components reach below `node`, copying
+/// each node on the way that another version shares, and drops each node the edit empties.
+fn edit<'a>(
+    node: &mut Arc<Node>,
+    mut path: impl Iterator<Item = &'a str>,
+    change: impl FnOnce(&mut Vec<TreeNode>),
+) {
+    let node = Arc::make_mut(node);
+    match path.next() {
+        None => change(Arc::make_mut(&mut node.children)),
+        Some(component) => {
+            let below = node.next.entry(Arc::from(component)).or_default();
+            edit(below, path, change);
+            if below.is_empty() {
+                node.next.remove(component);
+            }
+        }
+    }
 }
 
 impl TreeIndex {
-    /// Builds the index in a single pass over the flat entry slice.
+    /// Builds the index of `entries`, in any order.
     #[must_use]
     pub fn build(entries: &[crate::FileEntry]) -> TreeIndex {
-        let mut builder = TreeIndexBuilder::default();
-        builder.extend(entries);
-        builder.index
+        let mut index = TreeIndex::default();
+        index.add(entries);
+        index
     }
 
     /// The IMMEDIATE children of `dir` (`""` == the cwd root) as a borrowed slice,
     /// or the empty slice for an unknown directory.
     #[must_use]
     pub fn children_of(&self, dir: &str) -> &[TreeNode] {
-        self.children.get(dir).map_or(&[][..], Vec::as_slice)
+        let mut node = &self.root;
+        for component in dir.split('/') {
+            match node.next.get(component) {
+                Some(below) => node = below,
+                None => return &[],
+            }
+        }
+        node.children.as_slice()
     }
 
     /// The `rel_path` of the file node whose absolute path is exactly `abs`, or
@@ -116,88 +287,103 @@ impl TreeIndex {
     /// entries.
     #[must_use]
     pub fn rel_path_for(&self, abs: &std::path::Path) -> Option<&str> {
-        self.children
-            .values()
-            .flatten()
-            .find_map(|node| match node {
+        let mut nodes = vec![&self.root];
+        while let Some(node) = nodes.pop() {
+            let found = node.children.iter().find_map(|child| match child {
                 TreeNode::File {
                     rel_path, abs_path, ..
                 } if abs_path == abs => Some(rel_path.as_str()),
                 _ => None,
-            })
-    }
-}
-
-/// A [`TreeIndex`] grown batch by batch, as the file-search walk streams
-/// entries: each [`extend`](Self::extend) re-sorts only the directories it
-/// added to.
-#[derive(Default)]
-pub(crate) struct TreeIndexBuilder {
-    index: TreeIndex,
-    /// Per-parent set of already-seen child rel-paths, so dir dedup is O(1)
-    /// rather than a linear `.any()` scan.
-    seen: std::collections::HashMap<String, std::collections::HashSet<String>>,
-}
-
-impl TreeIndexBuilder {
-    /// Adds `entries` to the index, keeping every directory's children in
-    /// projection order.
-    pub(crate) fn extend(&mut self, entries: &[crate::FileEntry]) {
-        let mut touched: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-        for entry in entries {
-            let display = entry.display.as_str();
-            if display.is_empty() {
-                continue;
+            });
+            if found.is_some() {
+                return found;
             }
+            nodes.extend(node.next.values());
+        }
+        None
+    }
 
-            let components: Vec<&str> = display.split('/').collect();
-            let k = components.len() - 1;
-            for i in 0..=k {
-                // Skip empty components (mirrors the `rest.is_empty()` guard of
-                // the original single-scan projection).
-                if components[i].is_empty() {
-                    continue;
-                }
-                let parent = components[..i].join("/");
-                let child_rel = components[..=i].join("/");
-
-                let seen_here = self.seen.entry(parent.clone()).or_default();
-                if !seen_here.insert(child_rel.clone()) {
-                    continue;
-                }
-
-                let node = if i == k {
-                    TreeNode::File {
-                        name: components[i].to_string(),
-                        rel_path: child_rel,
-                        abs_path: entry.path.clone(),
-                    }
+    /// Adds `added` to the index, each entry showing where it beats the node a path holds.
+    pub(crate) fn add(&mut self, added: &[FileEntry]) {
+        let mut dirs: HashMap<&str, HashMap<&str, Pick<'_>>> = HashMap::new();
+        for entry in added {
+            for step in steps(&entry.display) {
+                let pick = if step.last {
+                    Pick::File(&entry.path)
                 } else {
-                    TreeNode::Dir {
-                        name: components[i].to_string(),
-                        rel_path: child_rel,
-                    }
+                    Pick::Dir
                 };
-                self.index
-                    .children
-                    .entry(parent.clone())
+                dirs.entry(step.parent)
                     .or_default()
-                    .push(node);
-                touched.insert(parent);
+                    .entry(step.child)
+                    .and_modify(|held| {
+                        if pick.beats(*held) {
+                            *held = pick;
+                        }
+                    })
+                    .or_insert(pick);
             }
         }
-
-        for dir in touched {
-            if let Some(nodes) = self.index.children.get_mut(&dir) {
-                nodes.sort_by(node_cmp);
-            }
+        for (dir, picks) in dirs {
+            let children = self.children_of(dir);
+            let changes = picks
+                .into_iter()
+                .filter_map(|(rel_path, pick)| {
+                    let held = position(children, rel_path);
+                    let shows = held.is_none_or(|i| pick.beats(Pick::of(&children[i])));
+                    shows.then(|| (held, Some(pick.node(rel_path))))
+                })
+                .collect();
+            self.replace(dir, changes);
         }
     }
 
-    /// The index as extended so far.
-    pub(crate) fn index(&self) -> &TreeIndex {
-        &self.index
+    /// Removes `removed` from the index, given `entries`, the list without them, in
+    /// [`crate::files::entry_order`]: each path a removed entry touched shows what `entries`
+    /// show there.
+    pub(crate) fn remove(&mut self, entries: &[FileEntry], removed: &[FileEntry]) {
+        let mut dirs: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for entry in removed {
+            for step in steps(&entry.display) {
+                dirs.entry(step.parent).or_default().insert(step.child);
+            }
+        }
+        for (dir, paths) in dirs {
+            let children = self.children_of(dir);
+            let changes = paths
+                .into_iter()
+                .filter_map(|rel_path| {
+                    let held = position(children, rel_path);
+                    let shows = shown(entries, rel_path);
+                    (held.map(|i| &children[i]) != shows.as_ref()).then_some((held, shows))
+                })
+                .collect();
+            self.replace(dir, changes);
+        }
+    }
+
+    /// Replaces children of `dir`: each change drops the child at its position, when it has
+    /// one, and puts its node in, when it has one. Touches nothing when there is no change.
+    fn replace(&mut self, dir: &str, changes: Vec<(Option<usize>, Option<TreeNode>)>) {
+        if changes.is_empty() {
+            return;
+        }
+        let mut gone: Vec<usize> = changes.iter().filter_map(|(held, _)| *held).collect();
+        gone.sort_unstable();
+        edit(&mut self.root, dir.split('/'), |children| {
+            let mut gone = gone.into_iter().peekable();
+            let mut position = 0;
+            children.retain(|_| {
+                let keep = gone.peek() != Some(&position);
+                if !keep {
+                    gone.next();
+                }
+                position += 1;
+                keep
+            });
+            children.extend(changes.into_iter().filter_map(|(_, node)| node));
+            children.sort_by(node_cmp);
+        });
     }
 }
 
@@ -264,6 +450,7 @@ pub fn rel_path_for(entries: &[crate::FileEntry], abs: &std::path::Path) -> Opti
 mod tests {
     use super::*;
 
+    use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
     use crate::FileEntry;
@@ -513,8 +700,8 @@ mod tests {
         assert_eq!(ancestors_to_reveal(""), Vec::<String>::new());
     }
 
-    // TreeIndex / TreeIndexBuilder: the index's `children_of` must return the same vecs as the
-    // free `children_of`, however many batches built it.
+    // TreeIndex: the index's `children_of` must return the same vecs as the free `children_of`,
+    // however many changes made it.
 
     #[test]
     fn tree_index_equivalence_all_cases() {
@@ -685,12 +872,11 @@ mod tests {
     }
 
     #[test]
-    fn builder_extends_across_batches_in_projection_order() {
-        let mut builder = TreeIndexBuilder::default();
-        builder.extend(&[fe("src/b.rs"), fe("z.md")]);
-        builder.extend(&[fe("src/a.rs"), fe("docs/x.md"), fe("a.md")]);
+    fn add_extends_across_batches_in_projection_order() {
+        let mut index = TreeIndex::default();
+        index.add(&[fe("src/b.rs"), fe("z.md")]);
+        index.add(&[fe("src/a.rs"), fe("docs/x.md"), fe("a.md")]);
 
-        let index = builder.index();
         assert_eq!(
             index.children_of(""),
             &[dir("docs"), dir("src"), file("a.md"), file("z.md")][..],
@@ -701,5 +887,216 @@ mod tests {
             &[file("src/a.rs"), file("src/b.rs")][..],
             "a directory extended by two batches must hold both, sorted"
         );
+    }
+
+    #[test]
+    fn removing_a_nested_dirs_last_file_removes_each_dir_it_empties_and_no_other() {
+        let mut entries = vec![
+            fe("a/b/c/only.md"),
+            fe("a/keep.md"),
+            fe("x.md"),
+            fe("y/z.md"),
+        ];
+        let mut index = TreeIndex::build(&entries);
+
+        entries.retain(|entry| entry.display != "a/b/c/only.md");
+        index.remove(&entries, &[fe("a/b/c/only.md")]);
+        assert_eq!(
+            index.children_of(""),
+            &[dir("a"), dir("y"), file("x.md")][..],
+            "removing a/b/c/only.md must keep a, which still holds a file, and y"
+        );
+        assert_eq!(
+            index.children_of("a"),
+            &[file("a/keep.md")][..],
+            "a/b held only a/b/c/only.md, so it must leave a"
+        );
+        assert_eq!(index.children_of("a/b"), &[][..], "a/b must be empty");
+        assert_eq!(index.children_of("a/b/c"), &[][..], "a/b/c must be empty");
+        assert_eq!(
+            index,
+            TreeIndex::build(&entries),
+            "after removing a/b/c/only.md"
+        );
+
+        entries.retain(|entry| entry.display != "a/keep.md");
+        index.remove(&entries, &[fe("a/keep.md")]);
+        assert_eq!(
+            index.children_of(""),
+            &[dir("y"), file("x.md")][..],
+            "a held only a/keep.md, so it must leave the root"
+        );
+        assert_eq!(index.children_of("a"), &[][..], "a must be empty");
+        assert_eq!(
+            index,
+            TreeIndex::build(&entries),
+            "after removing a/keep.md"
+        );
+    }
+
+    // The components a generated display joins, and the odds of each choice
+    // `random_changes_keep_the_index_of_the_list` makes.
+    const COMPONENTS: [&str; 6] = ["a", "A", "b", "B", "c.md", "x"];
+    const SEEDS: u64 = 200;
+    const STEPS: usize = 30;
+    const MAX_COMPONENTS: usize = 3;
+    const ABSOLUTE_ONE_IN: usize = 8;
+    const OTHER_ROOT_ONE_IN: usize = 6;
+    const REMOVED_ONE_IN: usize = 4;
+    const MAX_ADDED: usize = 5;
+
+    /// splitmix64, so each seed replays the same changes.
+    struct SplitMix64(u64);
+
+    impl SplitMix64 {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        /// A number in `0..n`.
+        fn below(&mut self, n: usize) -> usize {
+            usize::try_from(self.next() % n as u64).expect("below n")
+        }
+    }
+
+    /// A `FileEntry` whose `path` is `{root}/{display}`.
+    fn fe_in(root: &str, display: &str) -> FileEntry {
+        FileEntry {
+            path: PathBuf::from(format!("{root}/{display}")),
+            display: display.into(),
+        }
+    }
+
+    /// An entry of 1 to `MAX_COMPONENTS` components, now and then absolute or under another root.
+    fn generated(rng: &mut SplitMix64) -> FileEntry {
+        let count = 1 + rng.below(MAX_COMPONENTS);
+        let components: Vec<&str> = (0..count)
+            .map(|_| COMPONENTS[rng.below(COMPONENTS.len())])
+            .collect();
+        let mut display = components.join("/");
+        if rng.below(ABSOLUTE_ONE_IN) == 0 {
+            display = format!("/abs/{display}");
+        }
+        let root = if rng.below(OTHER_ROOT_ONE_IN) == 0 {
+            "/other"
+        } else {
+            "/root"
+        };
+        fe_in(root, &display)
+    }
+
+    /// The index as a map from each directory's rel-path to its children.
+    fn flattened(index: &TreeIndex) -> BTreeMap<String, Vec<TreeNode>> {
+        let mut flat = BTreeMap::new();
+        let mut nodes: Vec<(String, &Node)> = index
+            .root
+            .next
+            .iter()
+            .map(|(component, node)| (component.to_string(), &**node))
+            .collect();
+        while let Some((dir, node)) = nodes.pop() {
+            if !node.children.is_empty() {
+                flat.insert(dir.clone(), node.children.to_vec());
+            }
+            nodes.extend(
+                node.next
+                    .iter()
+                    .map(|(component, below)| (format!("{dir}/{component}"), &**below)),
+            );
+        }
+        flat
+    }
+
+    /// The projection of `entries`, in `entry_order`, made apart from `TreeIndex`: the first entry
+    /// to reach a directory's child gives its node, and each directory is sorted by `node_cmp`.
+    fn reference(entries: &[FileEntry]) -> BTreeMap<String, Vec<TreeNode>> {
+        let mut flat: BTreeMap<String, Vec<TreeNode>> = BTreeMap::new();
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        for entry in entries {
+            let components: Vec<&str> = entry.display.split('/').collect();
+            let last = components.len() - 1;
+            for (i, component) in components.iter().enumerate() {
+                if component.is_empty() {
+                    continue;
+                }
+                let parent = components[..i].join("/");
+                let rel_path = components[..=i].join("/");
+                if !seen.insert((parent.clone(), rel_path.clone())) {
+                    continue;
+                }
+                let name = (*component).to_string();
+                let node = if i == last {
+                    TreeNode::File {
+                        name,
+                        rel_path,
+                        abs_path: entry.path.clone(),
+                    }
+                } else {
+                    TreeNode::Dir { name, rel_path }
+                };
+                flat.entry(parent).or_default().push(node);
+            }
+        }
+        for children in flat.values_mut() {
+            children.sort_by(node_cmp);
+        }
+        flat
+    }
+
+    #[test]
+    fn random_changes_keep_the_index_of_the_list() {
+        for seed in 0..SEEDS {
+            let mut rng = SplitMix64(seed);
+            let mut entries: Vec<FileEntry> = Vec::new();
+            let mut index = TreeIndex::default();
+            for step in 0..STEPS {
+                let mut removed = Vec::new();
+                entries.retain(|entry| {
+                    let keep = rng.below(REMOVED_ONE_IN) != 0;
+                    if !keep {
+                        removed.push(entry.clone());
+                    }
+                    keep
+                });
+                let mut added: Vec<FileEntry> = Vec::new();
+                for _ in 0..rng.below(MAX_ADDED + 1) {
+                    let entry = generated(&mut rng);
+                    if ![&entries, &removed, &added]
+                        .iter()
+                        .any(|list| list.contains(&entry))
+                    {
+                        added.push(entry);
+                    }
+                }
+                entries.extend(added.iter().cloned());
+                entries.sort_by(crate::files::entry_order);
+                added.sort_by(crate::files::entry_order);
+
+                let adds_first = rng.below(2) == 0;
+                if adds_first {
+                    index.add(&added);
+                    index.remove(&entries, &removed);
+                } else {
+                    index.remove(&entries, &removed);
+                    index.add(&added);
+                }
+                assert_eq!(
+                    index,
+                    TreeIndex::build(&entries),
+                    "seed {seed}, step {step}, adds first: {adds_first}: the index after the \
+                     change must equal the index built from the list after it"
+                );
+                assert_eq!(
+                    flattened(&index),
+                    reference(&entries),
+                    "seed {seed}, step {step}, adds first: {adds_first}: the index must project \
+                     as the first entry in entry_order to reach each path"
+                );
+            }
+        }
     }
 }

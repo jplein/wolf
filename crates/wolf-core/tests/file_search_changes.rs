@@ -3,9 +3,11 @@
 //! that its list equals the server's, in path order (`specs/sessions.md#searches`). A change too
 //! large for one `file_search` frame comes in several, which the client applies as one.
 //!
-//! Every case runs through a server only, since it reads the frames the server sends: a raw
+//! Every case runs through a server only. C1 to C4 read the frames the server sends: a raw
 //! connection starts a search of its own and applies each change it reads with
-//! `common::apply_raw_change`, code of the tests' own, beside a `SessionClient`'s search.
+//! `common::apply_raw_change`, code of the tests' own, beside a `SessionClient`'s search. C5
+//! reads the client's search alone, and checks that the tree index it publishes is the index of
+//! its list and shares the directories a re-list leaves untouched with the version before.
 //!
 //! The binary owns `WOLF_FS_WATCH`: every case sets it to `0` before its server starts, and asks
 //! for the re-list with a `FocusGained` edge, so no watcher event lists the project on its own
@@ -17,12 +19,14 @@
 //! | C2 | [`a_deleted_file_reaches_the_client_as_one_removal`] |
 //! | C3 | [`a_renamed_file_reaches_the_client_as_a_removal_and_an_addition`] |
 //! | C4 | [`a_change_past_the_frame_limit_is_split_and_applied_once`] |
+//! | C5 | [`a_relist_that_removes_and_adds_files_applies_its_change_to_the_clients_index`] |
 
 mod common;
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{RawConnection, Served};
@@ -59,6 +63,32 @@ const NEW_FILES: usize = 60;
 
 /// The files C4 keeps.
 const KEPT_FILES: [&str; 3] = ["a.md", "m/kept.md", "z.md"];
+
+/// The files C5 starts with, in byte order.
+const INDEX_BEFORE: [&str; 6] = [
+    "gone/deep/only.md",
+    "keep/a.md",
+    "keep/b.md",
+    "mid/x.md",
+    "mid/y.md",
+    "top.md",
+];
+
+/// The files C5 deletes, leaving their directories on disk.
+const INDEX_GONE: [&str; 2] = ["gone/deep/only.md", "mid/x.md"];
+
+/// The files C5 creates.
+const INDEX_NEW: [&str; 2] = ["late/new.md", "mid/z.md"];
+
+/// The files C5 ends with, in byte order.
+const INDEX_AFTER: [&str; 6] = [
+    "keep/a.md",
+    "keep/b.md",
+    "late/new.md",
+    "mid/y.md",
+    "mid/z.md",
+    "top.md",
+];
 
 /// One `file_search` message of [`RAW_SEARCH`] the raw connection read.
 #[derive(Debug)]
@@ -447,4 +477,82 @@ fn a_change_past_the_frame_limit_is_split_and_applied_once() {
         frames.len()
     );
     s.end();
+}
+
+/// C5. After a re-list that deletes files and creates others, the client's search publishes a
+/// tree index that is the index of its list, a directory whose last file went among them, and
+/// that shares the children of a directory the re-list left untouched with the version before,
+/// rather than copying them.
+#[test]
+fn a_relist_that_removes_and_adds_files_applies_its_change_to_the_clients_index() {
+    let (_dir, cwd) = project(&owned(&INDEX_BEFORE));
+    let served = common::serve(
+        common::config_in(cwd.clone(), common::DEFAULT_COLS, common::DEFAULT_ROWS),
+        ServerOptions::default(),
+    );
+    let (wake, wakes) = common::wake_channel();
+    let search = served.client.start_file_search(wake);
+    let before = listing(&cwd, &owned(&INDEX_BEFORE));
+    poll_client(&search, &wakes, &before, "the first listing");
+
+    let (entries, old) = {
+        let view = search.read();
+        (view.entries.clone(), Arc::clone(&view.tree))
+    };
+    assert_eq!(
+        displays_of(&entries),
+        owned(&INDEX_BEFORE),
+        "premise: the client's first listing (left) holds the files written (right)"
+    );
+    let mismatch = common::index_mismatch(&old, &entries);
+    assert!(
+        mismatch.is_none(),
+        "premise: the client's tree index at its first listing is the index of its list: {}",
+        mismatch.unwrap_or_default()
+    );
+    assert_eq!(
+        old.children_of("keep").len(),
+        2,
+        "premise: keep/ has two children in the client's index before the re-list, so the \
+         sharing check below compares two allocations rather than two empty slices; it has {:?}",
+        old.children_of("keep")
+    );
+
+    for display in INDEX_GONE {
+        std::fs::remove_file(cwd.join(display))
+            .unwrap_or_else(|e| panic!("failed to delete {display}: {e}"));
+    }
+    for display in INDEX_NEW {
+        write_file(&cwd, display);
+    }
+    relist(&served);
+    let after = listing(&cwd, &owned(&INDEX_AFTER));
+    poll_client(&search, &wakes, &after, "the list after the change");
+
+    let (version, entries, tree) = {
+        let view = search.read();
+        (view.version, view.entries.clone(), Arc::clone(&view.tree))
+    };
+    let mismatch = common::index_mismatch(&tree, &entries);
+    assert!(
+        mismatch.is_none(),
+        "after a re-list that removed {INDEX_GONE:?} and added {INDEX_NEW:?}, the client's \
+         version {version} ({} entries) carries a tree index other than the index of its list: \
+         {}",
+        entries.len(),
+        mismatch.unwrap_or_default()
+    );
+    let (before_keep, after_keep) = (old.children_of("keep"), tree.children_of("keep"));
+    assert!(
+        std::ptr::eq(before_keep, after_keep),
+        "the re-list left keep/ untouched, so the client's version {version} must share keep/'s \
+         children with its version before; they are at {:p} after and {:p} before \
+         ({after_keep:?} against {before_keep:?}). Another address is a copy, as an index built \
+         or cloned whole makes",
+        after_keep.as_ptr(),
+        before_keep.as_ptr()
+    );
+
+    drop(search);
+    served.end();
 }

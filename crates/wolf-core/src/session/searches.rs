@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
 
@@ -20,7 +21,7 @@ use crate::search::{SearchOptions, SearchSession, SearchState};
 use crate::session::protocol::{FileSearchUpdate, SearchUpdate, ServerMessage};
 use crate::session::{wire, SessionError};
 use crate::shared::WakeFn;
-use crate::tree::TreeIndexBuilder;
+use crate::tree::TreeIndex;
 
 /// The most msgpack bytes an entry of a change takes past its path's and its display's: its map
 /// header (1), the keys `path` (5) and `display` (8), and two string headers (5 each).
@@ -409,8 +410,9 @@ fn content_update(id: u64, state: &SearchState, sent: &mut Sent) -> Option<Searc
 struct FileMirror {
     /// The state the client's [`FileSearch`] reads.
     state: Arc<RwLock<FileSearchState>>,
-    /// The tree index of the entries applied.
-    tree: TreeIndexBuilder,
+    /// The tree index of the entries applied, which each version's [`FileSearchState::tree`]
+    /// shares.
+    tree: TreeIndex,
     /// The changes of the parts of an update marked `more`, applied with its last part's.
     pending: Vec<ListChange>,
     /// The wake the search was started with.
@@ -439,7 +441,7 @@ impl Mirrors {
     pub(crate) fn add_file(&mut self, id: u64, state: Arc<RwLock<FileSearchState>>, wake: WakeFn) {
         let mirror = FileMirror {
             state,
-            tree: TreeIndexBuilder::default(),
+            tree: TreeIndex::default(),
             pending: Vec::new(),
             wake,
         };
@@ -460,39 +462,66 @@ impl Mirrors {
     /// Applies `update` to its file search, and returns the search's wake for the caller to fire
     /// once it holds no lock. `None` for a search not mirrored, and for an update marked `more`,
     /// whose changes it holds until the update's last part. An update with no change keeps the
-    /// tree index, so one that carries only ranks clones no tree.
+    /// tree index and its `Arc`; one that changes the list applies its changes to the index, whose
+    /// version shares every directory they leave untouched.
+    ///
+    /// An update that changes the list logs `file search update applied` at `debug`, with the
+    /// positions `removed` and entries `added` it carries, `tree_us`, the microseconds its tree
+    /// index took, and `apply_us`, those of the whole apply to the write lock's drop;
+    /// `crates/wolf-core/examples/file_list_session_probe.rs` reads it.
     pub(crate) fn apply_file(&mut self, update: FileSearchUpdate) -> Option<WakeFn> {
+        let started = Instant::now();
         let mirror = self.files.get_mut(&update.search)?;
         mirror.pending.extend(update.changes);
         if update.more {
             return None;
         }
         let changes = std::mem::take(&mut mirror.pending);
-        let mut state = if changes.iter().any(|change| !change.removed.is_empty()) {
-            let mut entries = mirror.state.read().entries.clone();
-            apply_changes(update.search, &mut entries, changes);
-            mirror.tree = TreeIndexBuilder::default();
-            mirror.tree.extend(&entries);
-            let tree = Arc::new(mirror.tree.index().clone());
-            let mut state = mirror.state.write();
-            state.entries = entries;
-            state.tree = tree;
-            state
-        } else {
-            let adds = changes.iter().any(|change| !change.added.is_empty());
-            let tree = adds.then(|| {
-                for change in &changes {
-                    mirror.tree.extend(&change.added);
-                }
-                Arc::new(mirror.tree.index().clone())
-            });
-            let mut state = mirror.state.write();
-            apply_changes(update.search, &mut state.entries, changes);
-            if let Some(tree) = tree {
-                state.tree = tree;
+        let changed = changes.iter().any(|change| !change.is_empty());
+        let (mut removed, mut added) = (0, 0);
+        let mut tree_time = Duration::ZERO;
+        if changed {
+            let tree_started = Instant::now();
+            for change in &changes {
+                mirror.tree.add(&change.added);
             }
-            state
-        };
+            tree_time += tree_started.elapsed();
+        }
+        let mut state = mirror.state.write();
+        if changed {
+            // A change's positions name entries in the list the changes before it leave.
+            let mut gone = Vec::new();
+            let mut all_applied = true;
+            for change in changes {
+                let (removes, adds) = (change.removed.len(), change.added.len());
+                removed += removes;
+                added += adds;
+                let entries: Vec<FileEntry> = change
+                    .removed
+                    .iter()
+                    .filter_map(|&i| state.entries.get(i).cloned())
+                    .collect();
+                if change.apply(&mut state.entries) {
+                    gone.extend(entries);
+                } else {
+                    all_applied = false;
+                    tracing::warn!(
+                        search = update.search,
+                        removed = removes,
+                        added = adds,
+                        "a file search change did not apply"
+                    );
+                }
+            }
+            let tree_started = Instant::now();
+            if all_applied {
+                mirror.tree.remove(&state.entries, &gone);
+            } else {
+                mirror.tree = TreeIndex::build(&state.entries);
+            }
+            state.tree = Arc::new(mirror.tree.clone());
+            tree_time += tree_started.elapsed();
+        }
         if let Some(ranks) = update.ranks {
             state.ranks = ranks;
         }
@@ -500,6 +529,17 @@ impl Mirrors {
         state.truncated = update.truncated;
         state.version += 1;
         drop(state);
+        let apply_time = started.elapsed();
+        if changed {
+            tracing::debug!(
+                search = update.search,
+                removed,
+                added,
+                tree_us = micros(tree_time),
+                apply_us = micros(apply_time),
+                "file search update applied"
+            );
+        }
         Some(mirror.wake.clone())
     }
 
@@ -518,15 +558,9 @@ impl Mirrors {
     }
 }
 
-/// Applies `changes` to the entries of file search `search` in order, warning about and skipping
-/// a change that does not apply.
-fn apply_changes(search: u64, entries: &mut Vec<FileEntry>, changes: Vec<ListChange>) {
-    for change in changes {
-        let (removed, added) = (change.removed.len(), change.added.len());
-        if !change.apply(entries) {
-            tracing::warn!(search, removed, added, "a file search change did not apply");
-        }
-    }
+/// `elapsed` in whole microseconds.
+fn micros(elapsed: Duration) -> u64 {
+    u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

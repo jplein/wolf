@@ -33,9 +33,11 @@
 //! - `unchanged`: the milliseconds from the next trigger to the server's re-list start and to its
 //!   end, and the frames it sent, which must be none;
 //! - `relist`: the milliseconds from the trigger to the server's re-list start, to its swap and
-//!   to the client mirror's next update, the change's added and removed counts and its frames and
-//!   their bytes, the mirror's entries once it applied it, and the extra bytes the server held
-//!   while re-listing and while sending, and the client while receiving;
+//!   to the client mirror's next update, and from the swap to that update; the microseconds of the
+//!   server's tree index in the re-list, and of the client's whole apply of its change and of its
+//!   tree index there; the change's added and removed counts and its frames and their bytes, the
+//!   mirror's entries once it applied it, and the extra bytes the server held while re-listing
+//!   and while sending, and the client while receiving;
 //! - `pause`: keystroke-to-flush latency, timed as `local_hop` times it, before the trigger and
 //!   after it, and the keys over twice the median before;
 //! - `structures`: the bytes and times of the entries, a `seen` set, the tree index and the frame
@@ -54,7 +56,8 @@
 //! the `unchanged` line. To force the measured swap it records a second file outside the
 //! repository, which the seed adds to the list, and triggers again, moving the index's time a
 //! further [`INDEX_STEP`]: the server must send that file alone, as one change. The server
-//! reports its re-lists and its updates by core's `debug` events.
+//! reports its re-lists and its updates by core's `debug` events, and the client its applied
+//! changes by its `file search update applied` event.
 //!
 //! `WOLF_STATE_DIR` is always pointed at the probe's temp directory; `WOLF_NVIM_BIN` and
 //! `WOLF_TEST_INIT_LUA` are found as `local_hop`'s are and made absolute; and the server runs
@@ -382,6 +385,10 @@ struct Fields {
     frames: Option<u64>,
     /// `bytes`, when the event has it.
     bytes: Option<u64>,
+    /// `tree_us`, when the event has it.
+    tree_us: Option<u64>,
+    /// `apply_us`, when the event has it.
+    apply_us: Option<u64>,
     /// Every field, as `name=value`, for a warning.
     all: Vec<String>,
 }
@@ -402,6 +409,8 @@ impl Visit for Fields {
             "added" => self.added = Some(value),
             "frames" => self.frames = Some(value),
             "bytes" => self.bytes = Some(value),
+            "tree_us" => self.tree_us = Some(value),
+            "apply_us" => self.apply_us = Some(value),
             _ => {}
         }
         self.all.push(format!("{}={value}", field.name()));
@@ -460,9 +469,10 @@ impl Subscriber for Marks {
                 let reranked = fields.reranked.unwrap_or(false);
                 let removed = fields.removed.unwrap_or(0);
                 let added = fields.added.unwrap_or(0);
+                let tree_us = fields.tree_us.unwrap_or(0);
                 println!(
                     "mark relisted {ns} swapped={swapped} reranked={reranked} removed={removed} \
-                     added={added} live={live} peak={peak}"
+                     added={added} tree_us={tree_us} live={live} peak={peak}"
                 );
                 reset_peak();
             }
@@ -549,6 +559,8 @@ enum Mark {
         removed: u64,
         /// The entries its change added.
         added: u64,
+        /// The microseconds its tree index took.
+        tree_us: u64,
         /// The server's live bytes then.
         live: u64,
         /// The server's peak bytes since its last reset.
@@ -639,12 +651,74 @@ struct Seen {
     marks: Vec<Mark>,
     /// The client mirror's updates, in order.
     applied: Vec<Applied>,
+    /// The client's `file search update applied` events, in order.
+    client_applies: Vec<ClientApply>,
     /// Whether the server's stdout ended.
     gone: bool,
 }
 
 /// [`Seen`] and the condition its writers signal.
 type Shared = Arc<(Mutex<Seen>, Condvar)>;
+
+/// An update that changed the client mirror's list, as its `file search update applied` event
+/// reports it.
+#[derive(Clone, Copy, Debug)]
+struct ClientApply {
+    /// When.
+    ns: u64,
+    /// The microseconds of the whole apply.
+    apply_us: u64,
+    /// The microseconds its tree index took.
+    tree_us: u64,
+}
+
+/// The probe's subscriber: records each `file search update applied` event of the client into
+/// [`Seen`], and prints any warning or error on stderr, as [`Marks`] does the server's.
+struct ClientMarks(Shared);
+
+impl Subscriber for ClientMarks {
+    fn enabled(&self, meta: &Metadata<'_>) -> bool {
+        *meta.level() <= Level::WARN
+            || (meta.target() == SEARCHES_TARGET && *meta.level() <= Level::DEBUG)
+    }
+
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+    fn event(&self, event: &Event<'_>) {
+        let ns = now_ns();
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        let meta = event.metadata();
+        if *meta.level() <= Level::WARN {
+            eprintln!(
+                "probe {} {}: {} {}",
+                meta.level(),
+                meta.target(),
+                fields.message,
+                fields.all.join(" ")
+            );
+            return;
+        }
+        if fields.message == "file search update applied" {
+            self.0 .0.lock().unwrap().client_applies.push(ClientApply {
+                ns,
+                apply_us: fields.apply_us.unwrap_or(0),
+                tree_us: fields.tree_us.unwrap_or(0),
+            });
+            self.0 .1.notify_all();
+        }
+    }
+
+    fn enter(&self, _: &Id) {}
+
+    fn exit(&self, _: &Id) {}
+}
 
 /// The value of `key=` among `line`'s words.
 fn field(line: &str, key: &str) -> Option<u64> {
@@ -670,6 +744,7 @@ fn parse_mark(line: &str) -> Option<Mark> {
             reranked: line.contains("reranked=true"),
             removed: field(line, "removed")?,
             added: field(line, "added")?,
+            tree_us: field(line, "tree_us")?,
             live: field(line, "live")?,
             peak: field(line, "peak")?,
         }),
@@ -1435,17 +1510,23 @@ fn relist_figures(
                 swapped,
                 removed,
                 added,
+                tree_us,
                 live,
                 peak,
                 ..
-            } if ns > start => Some((ns, swapped, removed, added, live, peak)),
+            } if ns > start => Some((ns, swapped, removed, added, tree_us, live, peak)),
             _ => None,
         })?;
         let sent = sent_after(seen, swap.0)?;
         let applied = seen.applied.iter().find(|a| a.ns > trigger).copied()?;
         Some((start, swap, sent, applied))
     });
-    let Some((start, (swap, swapped, removed, added, live_at, peak_at), sent, applied)) = found
+    let Some((
+        start,
+        (swap, swapped, removed, added, server_tree_us, live_at, peak_at),
+        sent,
+        applied,
+    )) = found
     else {
         let seen = shared.0.lock().unwrap();
         return Err(format!(
@@ -1472,11 +1553,19 @@ fn relist_figures(
             sent.added, sent.removed
         ));
     }
+    let client = wait_seen(shared, CHILD_TIMEOUT, |seen| {
+        seen.client_applies.iter().find(|c| c.ns > swap).copied()
+    })
+    .ok_or("step 14: no `file search update applied` event of the client after the swap")?;
     let n = applied.entries;
     let mut line = Line::new("relist");
     line.ms("relist_start_ms", ms(trigger, start));
     line.ms("relist_swap_ms", ms(trigger, swap));
     line.ms("relist_client_ms", ms(trigger, applied.ns));
+    line.ms("relist_swap_client_ms", ms(swap, applied.ns));
+    line.put("server_tree_us", server_tree_us);
+    line.put("client_apply_us", client.apply_us);
+    line.put("client_tree_us", client.tree_us);
     line.put("change_added", sent.added);
     line.put("change_removed", sent.removed);
     line.put("change_frames", sent.frames);
@@ -1845,6 +1934,10 @@ fn main() {
         }
     };
     let shared: Shared = Arc::default();
+    if let Err(e) = tracing::subscriber::set_global_default(ClientMarks(Arc::clone(&shared))) {
+        eprintln!("file_list_session_probe: the subscriber did not install: {e}");
+        std::process::exit(1);
+    }
     let result = run(&setup, &shared);
     let _ = std::env::set_current_dir(std::env::temp_dir());
     drop(state);
