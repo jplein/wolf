@@ -112,6 +112,8 @@ The load was 3.6–5.2 on macOS. On Linux it was 4.1–4.7 at 251,204, and 14.3�
 | Swap to the client's next version                | 5.2 ms             | 8.7 ms             | 3.3 ms             | 6.7 ms             |
 | Tree index: the re-list's / the client's apply's | 23 / 24 µs         | 23 / 25 µs         | 42 / 51 µs         | 97 / 195 µs        |
 | The client's whole apply                         | 5.2 ms             | 8.6 ms             | 3.3 ms             | 6.6 ms             |
+| Forced re-list's frames: count, bytes            | 1, 203 bytes       | 1, 203 bytes       | 1, 399 bytes       | 1, 399 bytes       |
+| Extra bytes per entry: re-list / send / receive  | 418.8 / 0.3 / 48.1 | 420.5 / 0.1 / 48.0 | 708.6 / 0.3 / 48.1 | 709.9 / 0.1 / 48.0 |
 | Peak `ru_maxrss` after the forced re-list        | 402 / 629 MiB      | 682 / 626 MiB      | 451 / 198 MiB      | 759 / 337 MiB      |
 | Key latency: median before / longest after       | 11.9 / 13.4 ms     | 10.0 / 18.3 ms     | 11.7 / 18.3 ms     | 11.6 / 19.3 ms     |
 | Keys over twice the median                       | 0                  | 0                  | 0                  | 0                  |
@@ -120,6 +122,7 @@ The load was 3.6–5.2 on macOS. On Linux it was 4.1–4.7 at 251,204, and 14.3�
 | Tree index: bytes per entry / build / clone      | 244.6 / 151 / 0 ms | 245.3 / 351 / 0 ms | 338.5 / 109 / 0 ms | 339.2 / 226 / 0 ms |
 | Whole-list frame: bytes (per entry)              | 26.6 MB (106.0)    | 53.3 MB (106.5)    | 50.2 MB (200.0)    | 100.3 MB (200.5)   |
 | Whole-list frame: encode / decode                | 125 / 188 ms       | 259 / 378 ms       | 78 / 102 ms        | 139 / 209 ms       |
+| `display` frame bytes per entry                  | 37.5               | 37.7               | 37.5               | 37.7               |
 
 At 500,204, the swap to the client's next version took 8.7 ms on Linux and 6.7 ms on macOS, against `aa48b9e3`'s 155 and 96 ms, and the longest key after the trigger 18.3 and 19.3 ms, against 160 and 96 ms. The re-list's start to swap took 1,727 ms on Linux and 5,115 ms on macOS, against `aa48b9e3`'s 2,417 and 5,053, whose server built its index whole; the figures do not attribute the difference.
 
