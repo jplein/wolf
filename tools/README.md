@@ -44,6 +44,34 @@ What a probe cannot show:
 - A fed command that itself takes events, such as `:sleep`, lets a read be answered before the keys after it.
 - What Neovim sends after the flush that ends a step, as from a timer, prints among a later step's events, or not at all after the last step.
 
+## The web-view probe
+
+`webview-probe.sh [--size WIDTHxHEIGHT] [--root-style STYLE] (--html FILE | --markdown FILE) STEP...`, with each `STEP` a `--js BODY` or a `--js-file FILE`, loads a page into the platform's web view in the dev shell, runs each step in it and prints each step's answer, as [`build.md`](../build.md#running-a-script-in-a-web-view) shows. Options and steps stand in any order, and a relative `FILE` resolves against the caller's directory.
+
+- `--html FILE` loads the file as it is.
+- `--markdown FILE` loads core's page of an edit pane for the file's text, ended with a newline when it lacks one: `preview_page` around `render_body`, under `--root-style`'s style. Every code block is plain, since core highlights a block through Neovim, which the probe does not start.
+- `--size` is the view's size in CSS pixels, `800x600` unless given.
+
+The steps run in order on one loaded page. Each is the body of an async function, and prints one line: the JSON `JSON.stringify` writes for its awaited value, or `null` when it writes none, as for `undefined`. The probe waits for the page's load, then for `document.fonts.ready` inside the first step's function, before that step's body; a face nothing on the page uses yet stays `unloaded` after it ([Measuring the cell](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)).
+
+The steps run as the front-end runs its own, with page script off ([Preview trust §2](../specs/preview-trust.md#2-page-script-is-off)). On macOS, `//crates/wolf-macos:webview_probe` runs them through `callAsyncJavaScript` in `PreviewSeam.contentWorldName`'s world, with `ACTIVE_RANGE_SCRIPT` its only user script, in a window never shown.
+
+On Linux, the `webview_probe` example of wolf-gnome runs them through `call_async_javascript_function` in the default world of a view from `new_preview_view`, with every script that installs, under `cage`'s headless backend with a private session bus, as the smokes run. Neither needs a display.
+
+It exits 0 when every step answered. It exits 1, with a `webview-probe.sh:` line, when the page does not load, a step throws, rejects or answers what `JSON.stringify` cannot serialize, or the load or a step outruns the step timeout, `stepTimeout` in `main.swift` and `STEP_TIMEOUT` in the example, and the steps after it do not run.
+
+It exits 2 on a usage or setup error: a run outside the dev shell, a bad option, a failed build, no `cage` or `dbus-run-session` on Linux, or a program that exits another way, whose log's tail it prints. The answers printed before a failure stay on stdout, which carries nothing else ([why](../notes/tools-decisions.md#the-web-view-probe)).
+
+It builds its program with the build the platform's gate uses, Bazel on macOS and `cargo build --locked --workspace --example webview_probe` on Linux. It writes nothing in the checkout but Cargo's output under `target/`, and everything else in a scratch directory under `TMPDIR` that it removes.
+
+What it cannot show:
+
+- The page has no base URI, so a relative image or link loads nothing.
+- On macOS no animation frame runs in a window never shown, so a step that awaits `requestAnimationFrame` times out. Under `cage` frames run.
+- No input event reaches the page.
+
+[`lint/webview_probe_test.sh`](lint/webview_probe_test.sh) tests it in both platforms' gates.
+
 ## The plan diff
 
 `plan-diff.sh` carries the edits a regina plan hands an owner as a diff, as [the architect's definition](../.claude/skills/regina/agents/architect.md#before-you-plan) and the owners' say. The form of a plan's diff block is this script's alone.

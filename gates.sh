@@ -245,7 +245,8 @@ if [ "$platform" = linux ]; then
   # Flush the build's output first, or the tests' file operations stall behind its writeback.
   # See notes/gates.sh.md#linux-gates
   run writeback sync
-  # After build, which builds the example the probe runs. See notes/gates.sh.md#linux-gates
+  # After build, whose output the probe's own build reuses in part.
+  # See notes/gates.sh.md#linux-gates
   run webview-probe-test ./tools/lint/webview_probe_test.sh
   # nextest runs each test in a process of its own, within .config/nextest.toml's bounds, and runs
   # no doctest, so the doctest step does. See notes/gates.sh.md#linux-gates

@@ -24,7 +24,7 @@ On regina's Linux worker each command runs in a fresh rootless Podman container.
 
 ## Gate order
 
-Every gate runs even after one fails, so one run reports every failure, and they run fast to slow, so a formatting slip shows within seconds. The format and Markdown checks compile nothing, nor do the other `tools/lint/` scripts that run as steps of their own, the tests among them, but for `rustdoc-links-test`, which documents scratch crates and runs after `clippy`, just before the step it tests, and for macOS's `nvim-probe-test`, which runs last ([why](#macos-gates)).
+Every gate runs even after one fails, so one run reports every failure, and they run fast to slow, so a formatting slip shows within seconds. The format and Markdown checks compile nothing, nor do the other `tools/lint/` scripts that run as steps of their own, the tests among them, but for `rustdoc-links-test`, which documents scratch crates and runs after `clippy`, just before the step it tests, for macOS's `nvim-probe-test`, which runs last ([why](#macos-gates)), and for `webview-probe-test`, which builds its program, after `build` on Linux and last on macOS.
 
 doc-lint is a small crate with no dependencies, so its gates come next, on macOS after [`fmt-gnome`](#macos-gates), a format check that compiles nothing and is a run's first Bazel command. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses.
 
@@ -94,6 +94,8 @@ The package steps stay on `cargo test`, because `print_packaged` copies libtest'
 
 `nvim-probe-test` runs [the probe client's test](../tools/lint/nvim_probe_test.sh) against the shell's `WOLF_NVIM_BIN`. On macOS it is a gate step as well, and no member of `//tools/lint:check`, for the reason [the decisions of `tools/lint/`](tools-lint-decisions.md#checks-with-no-target) give.
 
+`webview-probe-test` runs [the web-view probe's test](../tools/lint/webview_probe_test.sh) after `build`, whose output the probe's own Cargo build reuses in part ([measured](tools-decisions.md#the-web-view-probe)).
+
 `rustdoc-links` runs `tools/lint/rustdoc_links.sh`, which denies `rustdoc::broken_intra_doc_links` alone, so an unresolved or ambiguous link fails. It passes `--document-private-items` because without it rustdoc drops a library's private items before resolving their links, so a broken link in a private item passes. `rustdoc-links-test` runs the script's test, `tools/lint/rustdoc_links_test.sh`. `env` scopes `RUSTDOCFLAGS` to this one step, since exported for the run it would also reach the rustdoc invocations of the `doctest` step.
 
 `--no-deps` documents only the workspace's own crates, whose links are the only ones this repository can fix. With private items documented, a public doc's link to a private item resolves, so the script allows `rustdoc::private_intra_doc_links`, the warning such a link raises. A link to a private item in a private sibling module does not resolve even so, and rustdoc reports no item of that name in the module; making the item `pub(crate)` fixes it.
@@ -144,7 +146,7 @@ The routes, in process and through a server, take turns key by key with both cor
 
 Measured for session-c task 7 on its tree over commit `ce3641d03a5fd890f63252b034be320012bf3e2f`, idle, the hop was 341–416 µs on the macOS worker and 504–670 µs on regina's Linux worker, each run within the limit at its first attempt. With a `yes > /dev/null` per CPU running, it was 86, 1070 and 1519 µs on macOS, all under `HOP_LIMIT`, with 1070 and 1519 µs over `HOP_BUDGET`, and 96–134 µs on Linux, whose hop shrank under load. A 3 ms sleep before each key's `SendInput` in the client gave 3866–4950 µs, over the limit in every run on both workers.
 
-On macOS the step runs after `test` because a `-c opt` command discards Bazel's analysis cache, as its log's `--compilation_mode has changed` warning says, so a default-configuration build after it configures every target again. It runs before `nvim-probe-test`, which stays last ([why](#macos-gates)), and on Linux before the package steps. It took 12 s in the macOS gate's log.
+On macOS the step runs after `test` because a `-c opt` command discards Bazel's analysis cache, as its log's `--compilation_mode has changed` warning says, so a default-configuration build after it configures every target again. It runs before the probes' tests, which stay last ([why](#macos-gates)), and on Linux before the package steps. It took 12 s in the macOS gate's log.
 
 ## macOS gates
 
@@ -164,7 +166,7 @@ The step and Linux's `fmt` run different rustfmt builds, the nightly `MODULE.baz
 
 Why it is a gate step and not a target is in [the decisions of `tools/lint/`](tools-lint-decisions.md#checks-with-no-target). It runs just before `build`, which loads every package of `//...` anyway, so on the warm server the query adds only the probe and takes under a second.
 
-`nvim-probe-test` runs last, after `test`, because its probe resolves Neovim through `bazel info`, after which the next Bazel build configures its targets again (measured on `//bazel/nvim:nvim_tree`, where a `cquery` alone does not). Anywhere before `build`, the step would cost `build` a re-analysis of `//...`.
+`nvim-probe-test` and `webview-probe-test` run last, after `test`, because each probe resolves what it runs through `bazel info`, after which the next Bazel build configures its targets again (measured on `//bazel/nvim:nvim_tree`, where a `cquery` alone does not). Anywhere before `build`, either step would cost `build` a re-analysis of `//...`.
 
 `wolf-core-deps` queries `kind(rule, deps(//crates/wolf-core:wolf_core) + deps(//crates/wolf-test-support:wolf_test_support))`, and the `kind(rule, …)` wrapper is load-bearing. A bare `deps()` also returns every source file in the graph, and `libc` vendors its bindings under `src/new/glibc/…`, whose paths match the `glib` pattern, so the gate would fail on every run. crate_universe resolves only the darwin triples in `MODULE.bazel`, so this gate covers the macOS graph alone, and Linux's `--target all` covers every target.
 

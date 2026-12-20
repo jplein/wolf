@@ -308,6 +308,14 @@ With `--ui` it attaches a UI as core does, and prints the redraw events and noti
 nix develop --command tools/nvim-probe.sh --ui 40x4 --only grid_line,flush --keys ihello
 ```
 
+## Running a script in a web view
+
+[`tools/webview-probe.sh`](tools/README.md#the-web-view-probe) loads a page into the platform's web view, `WKWebView` on macOS and WebKitGTK on Linux, runs the scripts it is given in order, and prints each answer as one line of JSON. From the repository root, this prints `[480,360]` and `"Wolf"`, one to a line:
+
+```sh
+nix develop --command tools/webview-probe.sh --size 480x360 --markdown README.md --js 'return [window.innerWidth, window.innerHeight]' --js "return document.querySelector('h1').textContent"
+```
+
 ## Reading a crate's source
 
 On macOS, Bazel fetches a crate's source into its output base: any crate `Cargo.Bazel.lock` pins, a Linux-only one such as `gdk4` too. A task's output base starts with no `external/`, so fetch the crate first. Neither command writes in the checkout, and `--lockfile_mode=error` keeps them from rewriting `MODULE.bazel.lock`:

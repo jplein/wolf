@@ -22,6 +22,7 @@ The rationale for this directory's decisions is in [wolf-macos's decisions](../.
 | [`Sources/WolfKeyMap/`](Sources/WolfKeyMap/README.md) | The pure seam: Foundation and the generated FFI glue, no AppKit. Every decision testable without a window. |
 | [`Sources/WolfMacOS/`](Sources/WolfMacOS/README.md)   | The AppKit application: windows, views, menus, and the coordinator.                                        |
 | `Sources/WolfMain/`                                   | The process entry point, alone in its module.                                                              |
+| `Sources/WebViewProbe/`                               | The program [`tools/webview-probe.sh`](../../tools/README.md#the-web-view-probe) runs on macOS.            |
 | [`Tests/`](Tests/README.md)                           | The XCTest suites.                                                                                         |
 
 ## Bazel targets
@@ -35,6 +36,7 @@ The rationale for this directory's decisions is in [wolf-macos's decisions](../.
 | `:WolfKeyMapTests`, `:WolfMacOSTests` | The suites under [`Tests/`](Tests/README.md).                                                                                                                   |
 | `:bundle_layout_test`                 | Asserts the `:Wolf` bundle's layout as [Bundle contents](#bundle-contents) lists it, its `bin/wolf`, and the document types and version `Info.plist` declares.  |
 | `:install_wolf_test`                  | Runs `install_wolf.sh` on a synthetic archive with a temporary `HOME` and a fake `lsregister`.                                                                  |
+| `:webview_probe`                      | The program of [the web-view probe](../../tools/README.md#the-web-view-probe), from `Sources/WebViewProbe/`.                                                    |
 
 [Building the macOS app](../../build.md#building-the-macos-app) and [Running the tests](../../build.md#running-the-tests) have the commands.
 

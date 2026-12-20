@@ -286,6 +286,8 @@ Inside the active range the matches are Neovim's own highlights in the grid, whi
 2. **Core maps source ranges to rendered text.** pulldown-cmark reports each text run's source range, and `wolf_core::markdown` already relies on those bytes being identical to the rendered text. Core turns a match into a unit and character offsets in that unit's rendered text. The `wl-` markers are too coarse for this.
 3. **The page paints without changing its elements.** The CSS Custom Highlight API styles text ranges with no added elements, so the stylesheet's selectors and the layout are untouched.
 
+Both engines have the API. Run from the repository root, `nix develop --command tools/webview-probe.sh --markdown README.md --js "return 'highlights' in CSS"` prints `true` on the macOS worker, whose `WKWebView` is macOS 27.0.1's, and on the Linux worker, whose WebKitGTK is 2.54.1.
+
 A match with no rendered text, such as one inside a link's address or one covering only `**`, shows nothing on the page. `n` still reaches it, and the unit turns raw when the cursor lands.
 
 ### Incremental search
@@ -459,7 +461,6 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 - **Wrapping in tables.** Whether the unit window sets `nowrap` for a table, and scrolls sideways.
 - **Cursor in a tall range.** Keeping the cursor still while a tall active range scrolls needs a hidden window for the cursor and another for the slice. It is left out unless the moving cursor proves unwelcome.
 - **Autocmd coverage.** `CursorMoved` does not fire for every cursor move. A frame whose anchor lies outside the active range should not be presented, as a guard.
-- **The highlight API on Linux.** WKWebView has it at the macOS build's minimum OS. For WebKitGTK it is inferred from the pinned nixpkgs revision's age, and evaluating `'highlights' in CSS` in the preview would confirm it.
 - **Projection through altered text.** Entities, math and image alt text render as something other than their source bytes, so a match inside one maps to the whole run or to nothing.
 
 ## Specs and docs to change

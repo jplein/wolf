@@ -150,7 +150,8 @@ darwin_program() {
     && echo "${exec_root}/${program}"
 }
 
-# --workspace resolves features as the gate's --all-targets build does, so its output serves.
+# --workspace selects every member, as the gate's build does.
+# See notes/tools-decisions.md#the-web-view-probe
 linux_program() {
   cd "${root}" \
     && cargo build --locked --quiet --workspace --example webview_probe \

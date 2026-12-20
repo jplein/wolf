@@ -23,3 +23,24 @@ The probe holds its own copies of `ui_attach`'s options, `spawn`'s arguments and
 `cut` takes each owner's paths from the architect rather than from `flow.yaml`'s write sets, which overlap: `README.md` is in the coder's set and the technical writer's, and `BUILD.bazel` in the test writer's and the coder's. Which owner edits a file is the plan's choice.
 
 `cut` refuses a second block for an owner because `extract` prints the first, which a second cut would leave in force. `extract` prints nothing from a block with no closing line, so that its pipe into `git apply` never applies a truncated diff.
+
+## The web-view probe
+
+One wrapper serves both platforms, so the command line, the step wrapping and the exit statuses have one copy, and each program only loads a page and runs the bodies it is given. The wrapper makes each step's JSON in the page, with `JSON.stringify`, so both engines print their own engine's text and no bridge converts a value: measured on both, `[1, null, 'a']` prints `[1,null,"a"]`, and `null` and `undefined` print `null`.
+
+The fonts wait sits in the first step's function, since a `font-display: swap` face reads `error` until it loads ([Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)). Without the wait, a first step that read `document.fonts.status` on a page whose text uses a `data:` woff2 face still read `loaded` in 5 runs of 5 on macOS, so no test checks the wait.
+
+The Linux program is an example of wolf-gnome, not a binary, so that `cargo run -p wolf-gnome` ([`build.md`](../build.md#building-and-testing)) still names one binary, and the gate's `--all-targets` build compiles it. Cargo builds it with `--workspace`, so that the `--example` build takes the dev-dependencies of every member, as the gate's build does.
+
+Its output still does not serve the probe's build: measured on the Linux worker, the probe's build right after the gate's compiled one crate, and after an edit to `wolf-core` it compiled `wolf-core`, `wolf-gnome` and `wolf-test-support` again, in 3 s, the two builds giving `wolf_core` different `-C metadata` hashes. Whether `-p wolf-gnome` would share more is unmeasured.
+
+The macOS program sits in wolf-macos and links `WolfKeyMap`, so its world's name, its page logic and its page are the app's own sources, and the package's swift-format and comment globs reach it. It installs only `ACTIVE_RANGE_SCRIPT`, because the app's other preview scripts post to a pane's message handlers. It sets no activation policy: under Seatbelt `setActivationPolicy(.prohibited)` returned `false`, and the view loaded and answered without it.
+
+Each program writes its answers and its error line to files the wrapper names, never to stdout, because under `cage` the program's stdout and stderr also carry GTK's accessibility-bus warning, WebKit's bubblewrap notice and wlroots' lines.
+
+Measured with scratch programs that ran each script as the probe does, on macOS 27.0.1 and WebKitGTK 2.54.1:
+
+- A 480×360 view reads `[innerWidth, innerHeight, devicePixelRatio]` as `[480,360,1]` on both engines, and a 2000×1500 view as `[2000,1500,1]` on Linux, which sizes the view with `set_size_request` and aligns it to `Start`.
+- `window.scrollTo(0, 100)` in one call and `window.scrollY` in the next read `100` on both, so a scroll holds between steps.
+- On both, a thrown `Error('boom')` and a rejected `Error('nope')` fail with the messages `Error: boom` and `Error: nope`, a rejected `'plain'` with `plain`, and a `BigInt` answer with `TypeError: JSON.stringify cannot serialize BigInt.`: macOS's `WKJavaScriptExceptionMessage` and Linux's `GError` message.
+- A `requestAnimationFrame` raced against a 2 s timeout lost on macOS, in a window never shown, and won under `cage`.
