@@ -84,7 +84,40 @@ A body is left out as having the table Neovim holds only while the renderer reco
 
 `Effects::perform` calls `PreviewRenderer::windows_reported` after it publishes each windows report, which forgets the offers of buffers no in-place window shows. `init.lua` clears a buffer's marks at exactly the window scan that report carried ([why](../runtime-nvim-decisions.md#unit-tables)), so a buffer that leaves and comes back is offered again even when two reports land between two passes, which a pass reading only the latest snapshot would miss.
 
-The offer lock is taken before a snapshot read and never while a snapshot guard is held, so a pass reads the windows and records its offers with no forget between them. What taking a table costs, one extmark per unit set in Neovim's main loop, is unmeasured.
+The offer lock is taken before a snapshot read and never while a snapshot guard is held, so a pass reads the windows and records its offers with no forget between them.
+
+Taking a table sets one extmark per unit in Neovim's main loop. On an Apple M4 Pro, one `wolf_set_unit_table` call on a buffer of 20,000 lines in 5,000 units, with one listed window showing it, took 3.4 to 5.4 ms in each of 21 calls over three runs, timed inside Neovim and so without decoding the call's arguments. The probe, run from the repository root:
+
+```sh
+p=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXXXX")
+cat > "$p/setup.lua" <<EOF
+dofile("$PWD/runtime/nvim/init.lua")
+local sink = vim.fn.jobstart({ "sh", "-c", "cat > /dev/null" }, { rpc = true })
+_G.wolf_setup_window_tracking(sink)
+_G.wolf_setup_preview(sink)
+local lines = {}
+for u = 1, 5000 do
+  vim.list_extend(lines, { "Paragraph " .. u .. " opens here.", "Its second line.", "Its third line.", "" })
+end
+vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+vim.api.nvim_buf_set_name(0, "$p/doc.md")
+vim.bo.filetype = "markdown"
+_G.wolf_set_in_place({ vim.api.nvim_get_current_win() })
+EOF
+cat > "$p/time.lua" <<'EOF'
+local buf, units, ms = vim.api.nvim_get_current_buf(), {}, {}
+for u = 1, 5000 do
+  units[u] = { 4 * u - 3, 4 * u }
+end
+for i = 1, 7 do
+  local t0 = vim.uv.hrtime()
+  assert(_G.wolf_set_unit_table(buf, vim.api.nvim_buf_get_changedtick(buf), units))
+  ms[i] = (vim.uv.hrtime() - t0) / 1e6
+end
+return ms
+EOF
+nix develop --command tools/nvim-probe.sh --lua "$p/setup.lua" --lua "$p/time.lua"
+```
 
 ## The in-place entry comes from the windows report
 
@@ -98,7 +131,7 @@ A frame describes its window's grid rows, so it is published with them: the fold
 
 The fold takes a frame only for a window whose `in_place` entry shows the frame's buffer, so a snapshot never holds a frame for a window `in_place` lacks. `init.lua` refits every listed window after each `wolf_windows` report, so a frame dropped for arriving before the report that lists its window is replaced. A report that drops an entry, or shows another buffer in its window, drops the frame from the fold and the published snapshot at once, as it drops a body, and a restart starts both over with none until the next table's refit.
 
-An `:edit` typed in a listed window is drawn and flushed before its `wolf_windows` report is sent, since the report is scheduled ([why](../runtime-nvim-decisions.md#buffer-emits)). So the publish that first shows the new buffer's rows still holds the entry and frame of the buffer the window showed, and the report's own publish replaces the entry and drops the frame.
+A buffer switch in a listed window that leaves its `wolf_windows` report to `vim.schedule` is drawn and flushed before the report is sent ([why](../runtime-nvim-decisions.md#buffer-emits)): an `:edit` typed there, core's `wolf_switch_buffer`, whose `BufEnter` schedules the report, and the history moves `wolf_history_set_buf` and `wolf_history_open`, which switch through it and schedule the report too. So the publish that first shows the new buffer's rows still holds the entry and frame of the buffer the window showed, and the report's own publish replaces the entry and drops the frame.
 
 ## A frame names its body
 

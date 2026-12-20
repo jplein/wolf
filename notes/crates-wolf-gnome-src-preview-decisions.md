@@ -32,7 +32,7 @@ The page reports its scroll to core as a preview's does, and core keeps it, but 
 
 An edit-in-place page shares the page logic with macOS, and core builds what it draws, so `page_presentation.rs` holds only when a page is presented, the scripts, and the rules of a menu anchored to a cell of the page ([A cell of the page](crates-wolf-gnome-src-pane_view-decisions.md#a-cell-of-the-page)). A frame's lines number the units of the body it names ([A frame names its body](wolf-core/preview.md#a-frame-names-its-body)), so once a window has a frame its page takes no other body: the newest body's tags could hide the wrong blocks under the frame's range.
 
-A page shows another body than the frame names, or is presented, in one script that reads the scroll, swaps, then presents with that position, all in one JavaScript task. No frame of the web view then shows the old body under the new range or the new body with nothing active, and the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions.md#the-scroll-hold) measures does not move the page.
+A page shows another body than the frame names, or is presented, in one script that reads the scroll, swaps, then presents with that position, all in one JavaScript task. No frame of the web view then shows the old body under the new range or the new body with nothing active, and the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions-active-range.md#the-scroll-hold) measures does not move the page.
 
 What the pane records as presented is what the page holds, so a wake sends nothing the page already shows. So nothing is presented while a full load is in flight, and the load's finish presents unconditionally, since no wake may follow.
 
@@ -44,7 +44,7 @@ Every page web view carries `ACTIVE_RANGE_SCRIPT`, a preview's too, because Prev
 
 ## The page's grid
 
-The rows are drawn at the page's cell ([The page's cell](crates-wolf-core-src-markdown-decisions.md#the-pages-cell)), so Neovim must wrap a line where the page's content column ends. GTK 4 emits no signal when an overlay child's allocation changes, so `PAGE_GRID_JS` posts `metrics()`'s columns and rows on the page's `resize`, as the page pushes its scroll, and the pane asks for the same report after a load and after it sends a changed root style, which a full-width flip and a font-size change both are. The pane sets no WebKitGTK page zoom, so no zoom change needs an ask of its own.
+The rows are drawn at [the page's cell](crates-wolf-core-src-markdown-decisions-active-range.md#the-pages-cell), so Neovim must wrap a line where the page's content column ends. GTK 4 emits no signal when an overlay child's allocation changes, so `PAGE_GRID_JS` posts `metrics()`'s columns and rows on the page's `resize`, as the page pushes its scroll, and the pane asks for the same report after a load and after it sends a changed root style, which a full-width flip and a font-size change both are. The pane sets no WebKitGTK page zoom, so no zoom change needs an ask of its own.
 
 A pane keeps one record of the size it last sent Neovim, whichever cells gave it, and the native resize sends nothing while the pane shows an edit-in-place page. So a flip to the plain grid sends the native size, because it differs from the page's, and a returning page sends its answer, because it differs from the native size. The geometry seam's readiness compares Neovim's grid with that same record.
 

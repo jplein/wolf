@@ -40,7 +40,7 @@ An edit-in-place page shows its window's frames ([Active range](../specs/markdow
 
 `in_place_frame` reads a frame's presentation and the body it names in one snapshot read, so the rows the page draws are those the frame describes, and the body is the one whose unit tags its range names. Separate reads could straddle a publish.
 
-When the page shows another body than the frame names, `PagePresentationSeam.swapAndPresentJS` swaps the named body in and presents in one `callAsyncJavaScript` task. So no frame of the web view shows the new body with nothing active, or the old body with the new range, whose lines can name other units of the old body. It reads the scroll position before the swap and passes it to `present`, or the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions.md#the-scroll-hold) measures moves the page.
+When the page shows another body than the frame names, `PagePresentationSeam.swapAndPresentJS` swaps the named body in and presents in one `callAsyncJavaScript` task. So no frame of the web view shows the new body with nothing active, or the old body with the new range, whose lines can name other units of the old body. It reads the scroll position before the swap and passes it to `present`, or the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions-active-range.md#the-scroll-hold) measures moves the page.
 
 Once a window has a frame, `reloadDirtyPreviews` swaps no body into its page, so a swap brings in only a body a frame names, in the task that presents that frame. A full load, as after a source switch or a failed swap, loads the newest body, and its finish swaps the named one back in as it presents.
 

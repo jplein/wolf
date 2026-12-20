@@ -2,7 +2,7 @@
 
 Last verified at commit `673b149116aa9ede8b1ef2fe3ba575f2af837a55`.
 
-The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md).
+The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md). Those of the active range's page logic and its check are in [a part of their own](crates-wolf-core-src-markdown-decisions-active-range.md).
 
 ## The marker rule
 
@@ -72,13 +72,25 @@ A raw-markup block takes comments rather than spans. Its markup is the author's,
 
 A table takes the attribute because a span between `<tbody>` and `<tr>` is foster-parented out of the table, so a span fits only inside a cell. pulldown-cmark writes `<table>` with no attribute and keeps the column alignments as writer state, so the renderer writes the table's start tag and each cell's itself.
 
-A unit span carries no `id`. A unit whose leaves share a line has several tags, so an id keyed by the unit would repeat, and an id per tag would name nothing a script can derive from `F-L`. `[data-wolf-unit="F-L"]` finds every element and start span of a unit, and a span with no `id`, `data-line` or `data-col` is never what a lookup of a `wl-` marker returns.
+A unit span carries no `id`. A unit whose leaves share a line has several tags, so an id keyed by the unit would repeat, and an id per tag would name nothing a script can derive from `F-L`. `[data-wolf-unit="F-L K"]` finds every element and start span of a unit, and a span with no `id`, `data-line` or `data-col` is never what a lookup of a `wl-` marker returns.
 
 The table and the tags come from one classification of the source's events, `LeafWalk::step`, because if the page and the unit window disagreed by a line, that line would be shown twice or not at all.
 
 Measured in an offscreen `WKWebView` with `base.css` inlined, every pair of pages, one as the renderer wrote it untagged and one with the tags, laid out every element and text node at the same rect: tight lists with nested lists, task and empty items, raw blocks first, last and between blocks in a block quote, a loose item and the body, and the tagged `hr`, `table`, `pre` and headings. An end span as a block quote's last child also moved nothing, because the margin collapses through it, so the case against it is the selector alone.
 
 WebKitGTK was not probed this way: the stylesheet DOM fixtures, which hold tight lists, comment-only HTML blocks, tables and rules, check it at the gate.
+
+## The key in each tag
+
+A page takes a node for a tag only when it carries the key its body declares, rather than core escaping a tag's names where a document's markup writes them. Escaping would have core read the raw HTML it passes through untouched: pulldown-cmark hands a raw-markup block over line by line, an attribute name may be written in either case, and the escape must leave text, attribute values and raw-text elements such as `style` and `xmp` alone, or a preview would render the document otherwise. An escape that missed a form would fail silently, where a node without the key is never a tag.
+
+The key is drawn at random once per process, because a key computed from the document could be computed by its author too and written into an attribute value through character references. It is part of each tag's own value, `F-L K`, rather than an attribute of its own, because markup that leaves an attribute value open draws the attributes of the markup after it into its own start tag.
+
+Measured in an offscreen `WKWebView` through `DOMParser`, an authored `<div data-wolf-unit="1-2" title="` before a tag with a separate `data-wolf-key="K"` took that attribute onto the `div`. With the key in the unit's own value, the `div` kept its own `data-wolf-unit` and took no key, and a `div` that wrote no `data-wolf-unit` took the next tag's whole, which then names the unit the renderer wrote it for. That residual is accepted.
+
+The declaration is an element, the body's first node, because both front-ends swap a body in by parsing its string as a document with `DOMParser`, which puts a comment that opens the string in the document rather than its body: the same probe read such a body as opening with the `p` after the comment. No markup a document carries can come before the body's first node, and as a `.wolf-src` span the declaration lays out nothing, as a position marker lays out nothing.
+
+A page's CSS can read the key through the attributes it selects and send it away in an image URL, since the [preview's policy](../specs/preview-trust.md#1-the-content-security-policy) leaves images unrestricted, but only a document rewritten while the same process still runs could carry it back, which is accepted. A tag's kind comes from its element's name, never its class, because a heading's attributes can give it any class, `wolf-src` among them.
 
 ## Literal px values
 
@@ -109,94 +121,6 @@ Positions are compared to within `TOLERANCE_PX`, below WebKit's 1/64 px layout u
 A face counts as loaded only when its `FontFaceSet` entry's `status` reads `loaded` and `document.fonts.check()` agrees, because `check()` alone proves nothing. Measured on WebKitGTK 2.54.1, it answered true for a family no rule declares, for the italic of a family with only a normal face, with Source Serif 4's italic `@font-face` removed, and with Source Code Pro's italic given a corrupt payload, whose `status` read `error`.
 
 Which faces a page uses is read from the computed styles of the elements holding text of their own, because on WebKitGTK 2.54.1 every `data:` face read `loaded` once `document.fonts.ready` settled, unused ones included. That a glyph is drawn from a loaded face is inferred from the font stack, not measured.
-
-## One page logic
-
-`ACTIVE_RANGE_SCRIPT` is one source in core, as `MEASURE_SCRIPT` is, so the two front-ends' pages cannot disagree on what an active range hides or where its slot stands, and the [check](#checking-the-active-range) judges the script a pane runs rather than a copy of it. Page script is off in both web views ([Preview trust](../specs/preview-trust.md)), so a front-end evaluates the source in its page as it evaluates its own page functions.
-
-The script defines `window.__wolfInPlace` only when the page has none, and installing it touches no node, so a test can install it before `MEASURE_SCRIPT` and measure a page on which nothing is active.
-
-## Hiding in place
-
-A unit's nodes are hidden where they stand rather than wrapped or removed, for the reason [The unit tags](#the-unit-tags) gives against a wrapper: `base.css`'s child selectors select a block by its parent. A holder takes the place of the nodes it holds, inside the same parent, and like an element with `display: none` it lays out no box. Release moves each node back and restores each element's whole `style` attribute, an absent one included, so a page after `deactivate()` is the page before.
-
-A list item is never hidden, because hiding it would hide its nested lists, which stay rendered, and because CSS's `list-item` counter counts only an item that lays out a box, so a hidden item of an ordered list would renumber the items after it (CSS Lists 3, unmeasured here). Its bullet goes by `list-style-type: none`. Measured in an offscreen `WKWebView`, an empty `li` read 24 px tall, and 0 with `list-style-type: none`, which is why that is an empty item's whole hiding.
-
-The slot goes before the first tag of the range's first unit, never after a run's start span: a `Range` from after a start span to before its end span holds whatever stands between them, a slot too, and that `Range` is how the check reads whether a run is displayed.
-
-A holder stops before the first node that is or holds another unit's tag, because markup that leaves an element open moves a unit's end tag off its start tag's level, and a holder that ran to the end of the parent would take every later block of the document with it.
-
-Measured in an offscreen `WKWebView`, a `<details>` opened in one raw-markup block and closed in a later one put the first block's closing comment inside the `details`, after its `summary` and before the units it holds. An unclosed inline `<span>` in a tight item put that item's end span and its nested list inside the author's `span`, and left the item's sibling untouched. The fixture [`unbalanced.markdown`](../crates/wolf-core/tests/testdata/active-range/unbalanced.markdown) holds both.
-
-## The scroll hold
-
-WebKit anchors scroll, so a change of the page above the viewport moves `scrollY` with no scroll call. Measured in an offscreen `WKWebView`, at `scrollY` 1500, growing a paragraph above the viewport from 24 to 300 px read 1776 in the same task, and hiding the block at the viewport's top behind a 200 px `div` moved 1510 to 1662.
-
-WebKitGTK anchors too: with the hold removed, the scrolling fixture's retarget from a range above the viewport read `scrollY` 4 px off on both front-ends. So each change scrolls back to the position it read before it, or [Page rules](../specs/markdown-stylesheet.md#page-rules) fails on a retarget.
-
-A swap that leaves the page shorter than its scroll position clamps the scroll at the next read, and the clamp outlives the page growing back. Measured in an offscreen 800 by 600 `WKWebView`, a 4000 px page scrolled to 3400 read 2400 after a 1000 px block was removed, and still 2400 once the block was back; with no read in between, it read 3400.
-
-WebKitGTK clamps too: with the position read after the swap, the `swap` fixture read 799 where it wants 1056 under `cage`, as it read 880 where it wants 1137 in WebKit. A body swapped in without its slot can be that short, so `reapply` takes the position its caller read before the swap, and reads `scrollY` only when given no number.
-
-`scrollY` drops a fraction: in the same `WKWebView`, `scrollTo(0, 100.5)` read 100, and so did `documentElement.scrollTop`, `pageYOffset` and `visualViewport.pageTop`. The root's box top read −100 too, and an anchoring adjustment by 20.25 px or by 7.5 px read whole in `scrollY` and in the root's top alike. The hold compares the root element's offset, read from its box, with the position to hold. Why every scroll is a whole-pixel `scrollTo` is the spec's.
-
-A top is read against the root's box, which no front-end gives a vertical margin. A left edge is the client rect's plus `scrollX`, never one read against the root's box, because a capped page's root has auto side margins: [`root_style`](../crates/wolf-gnome/src/preview/preview_width.rs) in wolf-gnome, and `PreviewWidthSeam.rootStyle` on macOS. Measured in an offscreen `WKWebView` 960 px wide, a 760 px root's box sat 100 px right of the document's left edge, so a left edge read against it came out 100 px short.
-
-## The slot colour
-
-A slot with no background shows its container's, such as a block quote's, so the theme paints it in the body's colour. That is a rule of the theme rather than a colour the script reads and sets inline, because the colours ride the root style ([The page colours](#the-page-colours)), and a colour read once would go stale when a colorscheme change restyles the page.
-
-## Every row each time
-
-A presentation carries every row of its range the grid holds, though the grid frame's `row_versions` could say which changed. A delta would need a contract for which presentation it follows, and a page that missed one would draw a stale row until the next change to it. The page already keeps what it drew, so it compares each row with the row it drew and writes only what differs, and a presentation holds no more rows than the window's grid, which `metrics()` sizes to the viewport and its overscan.
-
-## Pinned runs
-
-The page's character advance is its own, not the host's cell: the presentation prototype's page measured about 7.8 px a character against the Linux host's 8.0 px cell ([Presentation](edit-in-place-plan.md#presentation)), so text left to flow drifted off its cells along a row. Each run therefore sits at its column times the page's cell width and is as wide as its cells, so nothing a run draws moves the run after it.
-
-A glyph the code face lacks is drawn from a fallback face, at that face's advance. Core cannot know which glyphs a face covers: a CoreText probe of `source-code-pro-upright.woff2` found no glyph for `ა` (U+10D0), `漢`, `☃`, `ก`, `א`, braille or emoji, and found glyphs for `╭`, `█`, U+E0B0, `→`, Cyrillic and Greek. So every grapheme that is not printable ASCII is a run of its own, pinned to its column, and a wide character's run covers its empty second cell.
-
-## The page's cell
-
-The rows are drawn in the page, in the page's code face, so the cell is the page's: its width is that face's advance as the page measures it, and its height the baseline grid's unit, so a slot of whole rows keeps every block below it on the grid. A front-end's native cell would place runs at the native face's advance, off the page's glyphs, and a native line height would take the blocks below the slot off the grid.
-
-So width flows from the page to Neovim: a front-end sizes the pane's grid from `metrics()`, in the page's cells. The overscan rows are core's `OVERSCAN_ROWS`, which `ACTIVE_RANGE_SCRIPT` writes into its source through `concat!` and a macro, so the script and the check that judges `metrics()` read one value. It is declared inside the script's function, because a second evaluation in one realm would redeclare a top-level `const`.
-
-## Measuring the cell
-
-The code face loads lazily in WebKit. Measured with an offscreen `WKWebView`, a page whose `@font-face` "Source Code Pro" was a `data:` woff2 that nothing used read `unloaded` after `document.fonts.ready`. A `pre > code` probe then measured 8.654 px, a fallback face, and after `await document.fonts.ready` it measured 8.40000732 px, where CoreText gives the face 8.4 px at 14 px.
-
-So `metrics()` answers `null` while a `normal` face of the probe's first family reads `unloaded` or `loading`, or reads `error` while `document.fonts.status` reads `loading`, and measuring starts its load. A face whose load failed has settled, since a `null` for good would leave a pane no grid size, and the engine then draws the rows in a fallback face, which the probe measures.
-
-`error` alone is no failure: WebKit's `FontFace::status()` reads it for `CSSFontFace::Status::TimedOut`, the end of a face's block period, while its load goes on, and `font-display: swap`, which `TEXT_FONT_FACES` gives every text face, makes that period zero. So the code face reads `error` from the moment its load starts until it loads. Such a face keeps `CSSFontFaceSet`'s count of active loads above zero, which only a success or a failure lowers, so the set reads `loading` until it ends.
-
-Measured in an offscreen `WKWebView`, a `swap` face read `error` with the set `loading` while its load was in progress, and a failed one read `error` with the set `loaded` after `document.fonts.ready`. A face's own `load()` promise is no signal: after `document.fonts.ready`, most failed faces' rejection handlers had not yet run. Counting every `error` as settled let a pane's grid take the fallback face's cell, 93 columns where the page answered 96.
-
-The probe is a `pre > code` holding a hundred characters, so the width is a code block's advance to a hundredth, and its computed face and size are the rows', so the script never names a face. It is out of flow and under a `.wolf-src` holder, whose zero size extends nothing and which both [edge rules](#the-edge-selectors) pass over, and it is removed in the same call. Measured in the same view, `documentElement.scrollHeight` read 600 with the probe and without it.
-
-## A cell's box
-
-`cell()` answers in the viewport's coordinates because a front-end places a native widget over its web view, whose origin is the viewport's, so it adds that origin alone. The document's coordinates would need the page's scroll too, which reaches a front-end only by a later report.
-
-The box is where `draw()` pins the cell's run, in the cell it last drew with, whatever glyph is there. A row the page did not draw has nothing to anchor to, so it answers `null`.
-
-## Checking the active range
-
-`active_range_metrics` follows [Checking the stylesheet from the DOM](#checking-the-stylesheet-from-the-dom): a script reads the page after each step, and `check`, pure and in core, judges the readings once for both front-ends. Because `scrollY` drops a fraction, a whole `scrollY` cannot fail in WebKit, so the scenario wraps every scroll API before it installs the logic and records each call, and `check` judges the calls: only that record shows a fractional or `scrollBy` scroll.
-
-The steps run in one script, and every step but `scroll` and `fail-face` runs and is read in one task, so no other task runs between a change and its reading, as none may run between a swap and its `reapply`. Measured in the macOS tests' offscreen window, `requestAnimationFrame` never ran within 2 s and `scrollTo` fired no `scroll` event within 100 ms, so no step awaits a frame and a `scroll` step waits on a timer. A `scroll` event does reach the page under `cage` within that wait, so only the GNOME test can show the effect of a scroll listener.
-
-Each front-end's viewport has its own height, so a step that is meant to place its slot below the viewport may not on another. A step's premise says where its slot lies before the step, and `check` judges it, so a viewport that does not set up the case fails rather than passing the step unjudged.
-
-A present step's reading holds the records of a `MutationObserver` that stood on the slot before the call, so the check sees which rows a presentation of one changed row rewrote. That shows a rewrite even when it leaves the page alike: measured in an offscreen `WKWebView`, a style write of the same value made no record, and a changed one made one `attributes` record.
-
-The reading measures every position against the corner of the root's margin box, from the root's box and its used margins, never with the logic's origin, so the check compares `slot()` with the slot's box in the document rather than in a frame the two share. `getComputedStyle` reads an `auto` margin as its used length: 100 px for the 760 px root in a 960 px `WKWebView` ([The scroll hold](#the-scroll-hold)).
-
-A `present()` whose range the body lacks places no slot, and it drops the rows it drew, because a later `reapply()` would otherwise put the rows of an earlier presentation in the slot it places. Every front-end presents after swapping to the body a frame names, and a fixture's `swap` brings back its own pushed body, so no other step leaves the page lacking a range. The `cut` step removes a unit's elements from the page so a fixture can present a range the page lacks.
-
-Every reading asks `cell()` for the first cell of each run of the latest presentation composed, and for the row below its last, and records the document's origin. The check moves each answer into the document's coordinates and compares it with the run element's box, cut to that cell. A step that leaves no presentation drawn, such as an `activate`, asks the same cells and wants `null`.
-
-The `fail-face` step's face has `font-display: swap`, as the page's own faces do. The step asks `metrics()` again in the task that started the load, where its premise is a face reading `error` with `document.fonts.status` reading `loading`, and the check wants `null` there. After `document.fonts.ready` the premise is a face reading `error`, and the check wants the cell.
 
 ## Accepted residuals
 
