@@ -278,11 +278,13 @@ const mutation = (record) => {
   }
   return 'slot';
 };
-const read = (mutated) => {
+const unquote = (family) => family.trim().replace(/^["']|["']$/g, '');
+const read = (mutated, cells, unsettled) => {
   const body = document.body;
   const style = getComputedStyle(body);
   const outer = toDoc(body.getBoundingClientRect());
   const measured = probe();
+  const face = unquote(measured.codeFace.family.split(',')[0]);
   const slots = Array.from(document.querySelectorAll('.wolf-slot'), (slot) => ({
     ...toDoc(slot.getBoundingClientRect()),
     background: getComputedStyle(slot).backgroundColor,
@@ -318,6 +320,12 @@ const read = (mutated) => {
     codeFace: measured.codeFace,
     rows: rowsReading(),
     mutated,
+    cells: cells.map(([row, col]) => ({ row, col, box: window.__wolfInPlace.cell(row, col) })),
+    origin: origin(),
+    codeFaces: Array.from(document.fonts)
+      .filter((f) => unquote(f.family) === face && f.style === 'normal')
+      .map((f) => f.status),
+    unsettled,
   };
 };
 const swapBody = () => {
@@ -328,14 +336,25 @@ const swapBody = () => {
   }
   document.body.replaceChildren(frag);
 };
+// A code face whose `src` holds no font, so its load ends in `error`. Its `swap`, as the page's
+// faces have, makes WebKit read `error` while the load is still in progress too.
+const FAIL_FACE_CSS = `
+@font-face {
+  font-family: 'Wolf Unloadable';
+  font-display: swap;
+  src: url(data:font/ttf;base64,AAAA);
+}
+body.wolf-markdown code { font-family: 'Wolf Unloadable', monospace !important; }
+`;
 const logic = window.__wolfInPlace;
 // The first measurement starts the code face's load, which `fonts.ready` then awaits.
 logic.metrics();
 await document.fonts.ready;
-const before = read([]);
+const before = read([], [[0, 0]], null);
 const readings = [];
 for (const step of STEPS) {
   calls.length = 0;
+  let unsettled = null;
   const standing = document.querySelector('.wolf-slot');
   const observer = standing ? new MutationObserver(() => {}) : null;
   if (observer) {
@@ -372,13 +391,28 @@ for (const step of STEPS) {
     }
     rawScrollTo(window.scrollX, y);
     await new Promise((resolve) => setTimeout(resolve, 100));
+  } else if (step.op === 'fail-face') {
+    const style = document.createElement('style');
+    style.textContent = FAIL_FACE_CSS;
+    document.head.appendChild(style);
+    // The first ask starts the face's load, and the second, in the same task, finds it running.
+    logic.metrics();
+    unsettled = {
+      cell: logic.metrics(),
+      codeFaces: Array.from(document.fonts)
+        .filter((f) => unquote(f.family) === 'Wolf Unloadable')
+        .map((f) => f.status),
+      fonts: document.fonts.status,
+    };
+    await document.fonts.ready;
   }
   const records = observer ? observer.takeRecords() : [];
   if (observer) {
     observer.disconnect();
   }
   const presented = step.op === 'present' || step.op === 'swap-present';
-  readings.push({ step: step.text, reading: read(presented ? records.map(mutation) : []) });
+  const mutated = presented ? records.map(mutation) : [];
+  readings.push({ step: step.text, reading: read(mutated, step.cells, unsettled) });
 }
 return JSON.stringify({ before, steps: readings });
 "##;
@@ -465,6 +499,8 @@ enum Op {
         change: Option<usize>,
         premise: Option<Premise>,
     },
+    /// `fail-face`: the code blocks' face becomes one whose load fails.
+    FailFace,
 }
 
 /// An active-range fixture: Markdown that a front-end's test renders whole, and the scenario of
@@ -504,6 +540,8 @@ impl Fixture {
     /// - `cut <label>`, which removes from the page every element whose `data-wolf-unit` is the
     ///   label's unit, as a body that lacks the unit, until a `swap` or `swap-present` swaps the
     ///   pushed body in again;
+    /// - `fail-face`, which gives the code blocks a face whose load fails, for the steps after it
+    ///   too;
     /// - `deactivate`.
     ///
     /// A label is a word, a maximal run of ASCII letters and digits, that occurs on exactly one
@@ -624,6 +662,7 @@ impl Fixture {
                 ("scroll", [label]) => Op::Scroll(Some(labels.unit(label)?)),
                 ("swap", []) => Op::Swap,
                 ("cut", [label]) => Op::Cut(labels.unit(label)?),
+                ("fail-face", []) => Op::FailFace,
                 ("deactivate", []) => {
                     in_force = None;
                     Op::Deactivate
@@ -648,8 +687,8 @@ impl Fixture {
     /// `resize`, `F-L` the range's first and last line and `H` the height in Rust's `{}` form,
     /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ change K][ premise]`
     /// for a `present`, every option written out, the same after `swap-present` for one,
-    /// `scroll top`, `scroll F-L`, `swap`, `cut F-L` or `deactivate`. The scenario's readings name
-    /// their steps by these texts.
+    /// `scroll top`, `scroll F-L`, `swap`, `cut F-L`, `fail-face` or `deactivate`. The scenario's
+    /// readings name their steps by these texts.
     pub fn steps(&self) -> &[String] {
         &self.steps
     }
@@ -676,20 +715,31 @@ impl Fixture {
     /// swaps it in with one `replaceChildren`, then calls `reapply` with the position it read, as
     /// a front-end's own swap does. A `present` calls `present` with the step's presentation, and
     /// a `swap-present` swaps as `swap` does and then calls `present` with the position it read.
-    /// A `cut` removes every element whose `data-wolf-unit` is the step's unit.
-    /// A `scroll` scrolls through the page's own `scrollTo` and waits 100 ms, never an animation
-    /// frame; every other step runs and is read in one task.
+    /// A `cut` removes every element whose `data-wolf-unit` is the step's unit. A `fail-face`
+    /// appends a style giving code an `@font-face` with `font-display: swap` whose `data:` URL
+    /// holds no font, calls `metrics()`, which starts the face's load, asks it again in the same
+    /// task, and awaits `document.fonts.ready`. A `scroll` scrolls through the page's own
+    /// `scrollTo` and waits 100 ms, never an animation frame; every other step runs and is read
+    /// in one task.
     ///
     /// Each reading also holds `metrics()`'s answer, a code block's advance and face measured by
-    /// a probe of the scenario's own, the baseline unit, the body's top and text colour, the rows
-    /// the page draws, and for a present step the mutations, row by row, that a
-    /// `MutationObserver` on the slot standing before the step recorded.
+    /// a probe of the scenario's own, the statuses of the loaded faces of that face's first
+    /// family, the baseline unit, the body's top and text colour, the document's origin in the
+    /// viewport, the rows the page draws, and for a present step the mutations, row by row, that
+    /// a `MutationObserver` on the slot standing before the step recorded. It holds what `cell()`
+    /// answers for the first column of each run of each line of the latest presentation the
+    /// steps composed up to it, and for the row below its last line, column 0; before any
+    /// present step, for row 0, column 0. A `fail-face` step's reading also holds what its second
+    /// ask answered, with the code face's load statuses and `document.fonts.status` then.
     pub fn scenario_script(&self) -> String {
+        let asked = self.asked_cells();
         let steps: Vec<Value> = self
             .ops
             .iter()
             .zip(&self.steps)
-            .map(|(op, text)| match op {
+            .zip(asked)
+            .map(|((op, text), cells)| (op, text, cells))
+            .map(|(op, text, cells)| match op {
                 Op::Activate {
                     first,
                     last,
@@ -697,16 +747,20 @@ impl Fixture {
                     ..
                 } => serde_json::json!({
                     "text": text, "op": "activate", "first": first, "last": last, "height": height,
+                    "cells": cells,
                 }),
                 Op::Scroll(unit) => serde_json::json!({
                     "text": text,
                     "op": "scroll",
                     "unit": unit.map(|(first, last)| format!("{first}-{last}")),
+                    "cells": cells,
                 }),
-                Op::Swap => serde_json::json!({ "text": text, "op": "swap" }),
-                Op::Deactivate => serde_json::json!({ "text": text, "op": "deactivate" }),
+                Op::Swap => serde_json::json!({ "text": text, "op": "swap", "cells": cells }),
+                Op::Deactivate => {
+                    serde_json::json!({ "text": text, "op": "deactivate", "cells": cells })
+                }
                 Op::Cut((first, last)) => serde_json::json!({
-                    "text": text, "op": "cut", "unit": format!("{first}-{last}"),
+                    "text": text, "op": "cut", "unit": format!("{first}-{last}"), "cells": cells,
                 }),
                 Op::Present {
                     swap, presentation, ..
@@ -714,7 +768,11 @@ impl Fixture {
                     "text": text,
                     "op": if *swap { "swap-present" } else { "present" },
                     "presentation": presentation,
+                    "cells": cells,
                 }),
+                Op::FailFace => {
+                    serde_json::json!({ "text": text, "op": "fail-face", "cells": cells })
+                }
             })
             .collect();
         format!(
@@ -722,6 +780,35 @@ impl Fixture {
             Value::Array(steps)
         )
     }
+
+    /// The cells each step's reading asks `cell()` for, as `(row, col)`, step by step: those of
+    /// [`asked_cells`] for the latest presentation composed at or before the step.
+    fn asked_cells(&self) -> Vec<Vec<(usize, usize)>> {
+        let mut latest: Option<&Presentation> = None;
+        self.ops
+            .iter()
+            .map(|op| {
+                if let Op::Present { presentation, .. } = op {
+                    latest = Some(presentation);
+                }
+                asked_cells(latest)
+            })
+            .collect()
+    }
+}
+
+/// The cells a reading asks `cell()` for under `latest`: the first column of each run of each of
+/// its lines and column 0 of the row below its last, or with none row 0, column 0.
+fn asked_cells(latest: Option<&Presentation>) -> Vec<(usize, usize)> {
+    let Some(p) = latest else {
+        return vec![(0, 0)];
+    };
+    p.lines
+        .iter()
+        .enumerate()
+        .flat_map(|(row, runs)| runs.iter().map(move |run| (row, run.col)))
+        .chain([(p.lines.len(), 0)])
+        .collect()
 }
 
 /// What resolves a fixture's labels: the lines outside its expectation block, its unit table
@@ -836,6 +923,7 @@ fn step_text(op: &Op) -> String {
         Op::Swap => "swap".to_string(),
         Op::Deactivate => "deactivate".to_string(),
         Op::Cut((first, last)) => format!("cut {first}-{last}"),
+        Op::FailFace => "fail-face".to_string(),
         Op::Present {
             swap,
             presentation,
@@ -865,7 +953,7 @@ pub enum Rule {
     /// § The rows: a presentation's rows in the slot, each run at its column in its colours and
     /// attributes, the cursor at its cell, and a changed row the only one a presentation touches.
     Rows,
-    /// § The cell: what `metrics()` answers.
+    /// § The cell: what `metrics()` and `cell()` answer.
     Cell,
     /// § Page rules: what stays where across a change, the least whole scroll, and every scroll
     /// a whole-pixel `scrollTo`.
@@ -997,6 +1085,41 @@ struct Reading {
     #[serde(deserialize_with = "Option::deserialize")]
     rows: Option<rows::Rows>,
     mutated: Vec<String>,
+    cells: Vec<rows::Asked>,
+    origin: Origin,
+    code_faces: Vec<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    unsettled: Option<Unsettled>,
+}
+
+/// What a `fail-face` step read when it asked `metrics()` again in the task that started the
+/// code face's load: the answer, that face's load statuses and `document.fonts.status`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Unsettled {
+    #[serde(deserialize_with = "Option::deserialize")]
+    cell: Option<rows::Cell>,
+    code_faces: Vec<String>,
+    fonts: String,
+}
+
+/// Where the document's origin lies in the viewport.
+#[derive(Clone, Copy, Deserialize)]
+struct Origin {
+    left: f64,
+    top: f64,
+}
+
+/// The steps the readings name, read before the readings themselves, so readings of other steps
+/// are [`CheckError::Steps`] whatever else they lack.
+#[derive(Deserialize)]
+struct Named {
+    steps: Vec<NamedStep>,
+}
+
+#[derive(Deserialize)]
+struct NamedStep {
+    step: String,
 }
 
 #[derive(Deserialize)]
@@ -1206,14 +1329,15 @@ impl Judge<'_> {
 /// Readings whose steps are not the fixture's are [`CheckError::Steps`], judged by no rule;
 /// readings missing a key the script writes are [`CheckError::Readings`].
 pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckError> {
-    let readings: Readings = serde_json::from_str(readings).map_err(CheckError::Readings)?;
-    let read: Vec<String> = readings.steps.iter().map(|s| s.step.clone()).collect();
+    let named: Named = serde_json::from_str(readings).map_err(CheckError::Readings)?;
+    let read: Vec<String> = named.steps.into_iter().map(|s| s.step).collect();
     if read != fixture.steps {
         return Err(CheckError::Steps {
             declared: fixture.steps.clone(),
             read,
         });
     }
+    let readings: Readings = serde_json::from_str(readings).map_err(CheckError::Readings)?;
 
     let before = &readings.before;
     let mut judge = Judge {
@@ -1235,13 +1359,21 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         check_every_kind(&mut judge, fixture);
     }
     rows::check_cell(&mut judge, before);
+    rows::check_cells(&mut judge, before, None, &asked_cells(None));
 
     let mut in_force: Option<(u32, u32, Height)> = None;
     let mut presented: Option<&Presentation> = None;
     // A cut leaves the page without a unit's tags, so they are not judged against `before`.
     let mut cut = false;
     let mut previous = before;
-    for (index, (op, step)) in fixture.ops.iter().zip(&readings.steps).enumerate() {
+    let asked = fixture.asked_cells();
+    for (index, ((op, step), asked)) in fixture
+        .ops
+        .iter()
+        .zip(&readings.steps)
+        .zip(&asked)
+        .enumerate()
+    {
         judge.step = Some(index);
         judge.step_text = Some(step.step.clone());
         let reading = &step.reading;
@@ -1277,6 +1409,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             Op::Swap => cut = false,
             Op::Cut(_) => cut = true,
             Op::Scroll(_) => {}
+            Op::FailFace => check_failed_face(&mut judge, reading),
         }
         let range = in_force.map(|(first, last, _)| (first, last));
         let tags_match = !cut && check_tags_match(&mut judge, reading);
@@ -1294,11 +1427,54 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         if let Some(presentation) = presented {
             rows::check_rows(&mut judge, reading, presentation, change);
         }
+        rows::check_cells(&mut judge, reading, presented, asked);
         let tags_kept = tags_match && same_tags(previous, reading);
         check_page(&mut judge, op, left, previous, reading, tags_kept);
         previous = reading;
     }
     Ok(judge.found)
+}
+
+/// `Premise`: after a `fail-face` step, a face of the code blocks' first family reads `error`,
+/// and in the task that started its load it read `error` while `document.fonts` read `loading`.
+/// `Cell`: `metrics()` asked in that task answers `null`, since that load has not settled.
+fn check_failed_face(judge: &mut Judge, reading: &Reading) {
+    if !reading.code_faces.iter().any(|status| status == "error") {
+        judge.fail(
+            Rule::Premise,
+            format!(
+                "the code face {:?} reads the load statuses {:?}, wants one `error`",
+                reading.code_face, reading.code_faces
+            ),
+        );
+    }
+    let Some(unsettled) = &reading.unsettled else {
+        judge.fail(
+            Rule::Premise,
+            "the step read nothing in the task that started the code face's load".to_string(),
+        );
+        return;
+    };
+    if unsettled.fonts != "loading" || !unsettled.code_faces.iter().any(|status| status == "error")
+    {
+        judge.fail(
+            Rule::Premise,
+            format!(
+                "in the task that started the code face's load, the face reads {:?} and the font \
+                 set {:?}, wants an `error` while a load is in progress",
+                unsettled.code_faces, unsettled.fonts
+            ),
+        );
+    }
+    if let Some(cell) = unsettled.cell {
+        judge.fail(
+            Rule::Cell,
+            format!(
+                "metrics() asked in the task that started the code face's load reads {cell:?}, \
+                 wants null while that load is in progress"
+            ),
+        );
+    }
 }
 
 /// `Premise`: the activations together share a line with a displayed tag of each kind.
@@ -1522,7 +1698,7 @@ fn check_page(
             Some(left.map_or(first, |(was, _)| was.min(first)))
         }
         Op::Swap | Op::Scroll(_) => Some(u32::MAX),
-        Op::Deactivate | Op::Cut(_) => None,
+        Op::Deactivate | Op::Cut(_) | Op::FailFace => None,
     };
     if let (Some(upper), true) = (kept_above, tags_kept) {
         for (tag, was) in reading.units.iter().zip(&previous.units) {

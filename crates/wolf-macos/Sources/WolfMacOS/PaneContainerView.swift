@@ -130,6 +130,9 @@ final class PaneContainerView: NSView {
   var pageGridSizes: [Int64: PagePresentationSeam.GridSize] = [:]
   /// The shape each edit-in-place page was last asked its grid at, which its load's finish drops.
   var pageShapesAsked: [Int64: PagePresentationSeam.PageShape] = [:]
+  /// The completion popup's anchor to a cell of an edit-in-place page's grid and the page's
+  /// answers for it, anchored nowhere while the popup is hidden or placed above the command line.
+  var cellAnchor = PagePresentationSeam.CellAnchor()
   /// The `(sourceBufnr, bodyVersion)` each preview window's web view was last loaded
   /// at, so a reload (a pushed body swapped in, or core's page loaded) fires when the
   /// window's bound source BUFFER changed (a reused preview pane switching sources) OR
@@ -382,7 +385,8 @@ final class PaneContainerView: NSView {
   // No reserved band, so the editor grid keeps its full cols×rows when nothing is showing.
   /// The native command line (`ext_cmdline`).
   private let cmdlineView: CmdlineView
-  /// The completion popup (`ext_popupmenu`), rendered above the command line.
+  /// The completion popup (`ext_popupmenu`), rendered above the command line, or under its cell
+  /// in a pane that shows its edit-in-place page.
   private let completionPopupView: CompletionPopupView
   /// The message toast (`ext_messages`), pinned bottom-left.
   let toastView: ToastView
@@ -810,7 +814,10 @@ final class PaneContainerView: NSView {
   /// the editor area: the command line spans the bottom row, the completion popup
   /// sits directly above it anchored at the cmdline byte column, and the toast is
   /// pinned bottom-left (above the command line when it is active).
-  private func refreshOverlays() {
+  ///
+  /// A completion popup anchored to a cell of a pane that shows its edit-in-place page opens
+  /// under the box the page answers for that cell (`placePagePopup(win:width:height:)`).
+  func refreshOverlays() {
     let defaultFg = WolfColor.cgColor(handle.default_fg(), fallback: WolfColor.fallbackFg)
     let defaultBg = WolfColor.cgColor(handle.default_bg(), fallback: WolfColor.fallbackBg)
 
@@ -830,17 +837,27 @@ final class PaneContainerView: NSView {
     }
     let cmdlineTop = cmdlineActive ? bounds.height - cmdlineHeight : bounds.height
 
-    // Completion popup: directly ABOVE the command line, anchored at the byte
-    // column when it is cmdline-anchored (`anchor_grid == -1`).
+    // Completion popup: under its cell in an edit-in-place page, else directly ABOVE the command
+    // line, anchored at the byte column when it is cmdline-anchored (`anchor_grid == -1`).
     if pumVisible {
       let popupHeight = completionPopupView.preferredHeight
       let popupWidth = min(completionPopupView.preferredWidth, bounds.width)
-      // Shift the box left by its own text inset so the item text column lands
-      // on the completed word's glyph in the command line, not the box border.
-      let anchorX = pumAnchorX(pum: pum, cmdline: cmdline) - completionPopupView.leadingTextInset
-      let x = max(0, min(anchorX, max(0, bounds.width - popupWidth)))
-      completionPopupView.frame = CGRect(
-        x: x, y: max(0, cmdlineTop - popupHeight), width: popupWidth, height: popupHeight)
+      if let win = pageCellWin(pum: pum) {
+        let token = cellAnchor.place(win: win, row: pum.anchor_row(), col: pum.anchor_col())
+        if let token { askMenuCell(win: win, token: token) }
+        placePagePopup(win: win, width: popupWidth, height: popupHeight)
+      } else {
+        cellAnchor.clear()
+        // Shift the box left by its own text inset so the item text column lands
+        // on the completed word's glyph in the command line, not the box border.
+        let anchorX =
+          pumAnchorX(pum: pum, cmdline: cmdline) - completionPopupView.leadingTextInset
+        let x = max(0, min(anchorX, max(0, bounds.width - popupWidth)))
+        completionPopupView.frame = CGRect(
+          x: x, y: max(0, cmdlineTop - popupHeight), width: popupWidth, height: popupHeight)
+      }
+    } else {
+      cellAnchor.clear()
     }
 
     // Toast: bottom-left, above the command line when it is active.
@@ -852,11 +869,39 @@ final class PaneContainerView: NSView {
     }
   }
 
-  /// The x origin (points) for the completion popup: for a cmdline-anchored popup
-  /// (`anchor_grid == -1`) it is the per-pane padding plus the rendered width of
-  /// the `firstc` + the cmdline text up to the popup's byte column; otherwise it
-  /// falls back to the padding (a window-grid-anchored popup is placed above the
-  /// command line at the left edge in v1).
+  /// The window of the pane whose bound grid the popup `pum` is anchored to, when that pane shows
+  /// its edit-in-place page in a web view; `nil` for any other popup.
+  private func pageCellWin(pum: FfiPum) -> Int64? {
+    guard pum.anchor_grid() >= 0 else { return nil }
+    let grid = UInt64(pum.anchor_grid())
+    guard let binding = panes.values.first(where: { $0.boundGrid == grid }),
+      pageKinds[binding.win] == .editInPlace, previewWebViews[binding.win] != nil
+    else { return nil }
+    return binding.win
+  }
+
+  /// Places the completion popup, `width` by `height`, under the box window `win`'s page last
+  /// answered for its cell, by `PagePresentationSeam.menuOrigin` in the web view's frame, or hides
+  /// it while no answer for the cell gives a box.
+  private func placePagePopup(win: Int64, width: CGFloat, height: CGFloat) {
+    guard let web = previewWebViews[win], let cell = cellAnchor.held else {
+      completionPopupView.isHidden = true
+      return
+    }
+    let origin = PagePresentationSeam.menuOrigin(cell: cell, viewHeight: Double(web.frame.height))
+    // As above the command line, the item text column lands on the cell, not the box border.
+    let anchorX = web.frame.minX + CGFloat(origin.x) - completionPopupView.leadingTextInset
+    let x = max(0, min(anchorX, max(0, bounds.width - width)))
+    completionPopupView.frame = CGRect(
+      x: x, y: web.frame.minY + CGFloat(origin.y), width: width, height: height)
+  }
+
+  /// The x origin (points) for the completion popup placed above the command line: for a
+  /// cmdline-anchored popup (`anchor_grid == -1`) it is the per-pane padding plus the rendered
+  /// width of the `firstc` + the cmdline text up to the popup's byte column; otherwise it falls
+  /// back to the padding, so a popup anchored to a cell of a plain grid sits above the command
+  /// line at the left edge. One anchored to a cell of an edit-in-place page is placed by
+  /// `placePagePopup(win:width:height:)` instead.
   ///
   /// The BARE `EditorInset.padding` is correct here and must NOT acquire a
   /// `PaneGeometry.paintOffsetX` term by analogy with `paintStatusbar`: the popup is

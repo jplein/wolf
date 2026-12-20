@@ -1,4 +1,5 @@
-// When an edit-in-place page is presented a frame or asked its grid, and the scripts that do it.
+// When an edit-in-place page is presented a frame or asked its grid, the scripts that do it, and
+// where a menu anchored to a cell of the presented grid opens.
 
 import Foundation
 import XCTest
@@ -6,8 +7,9 @@ import XCTest
 @testable import WolfKeyMap
 
 /// `PagePresentationSeam`: the step a wake takes for a page whose window has a frame, the focus a
-/// presentation carries, when a page is asked its grid and what is sent of its answer, and the
-/// scripts that tell the page. Whether the page draws what it is given is the question of
+/// presentation carries, when a page is asked its grid and what is sent of its answer, the scripts
+/// that tell the page, and where a menu anchored to a cell of the presented grid opens and which
+/// of the page's answers it holds. Whether the page draws what it is given is the question of
 /// `EditInPlaceFrameTests` in `WolfMacOSTests`.
 ///
 /// | ID | Test |
@@ -19,11 +21,27 @@ import XCTest
 /// | PP5 | `testAnAnswerDecodesToAGridOfWholeCells` |
 /// | PP6 | `testAGridIsSentOnlyWhenTheAnswerDiffersFromTheLastSent` |
 /// | PP7 | `testTheScriptsPresentSwapAndAskThroughThePageLogic` |
+/// | PP8 | `testAMenuOpensUnderItsCellOrACellAtTheViewsNearestEdge` |
+/// | PP9 | `testOnlyTheLatestAskForTheMenusCellIsTaken` |
 final class PagePresentationSeamTests: XCTestCase {
 
   /// The shape the grid cases start from.
   private let shape = PagePresentationSeam.PageShape(
     width: 480, height: 640, rootStyle: "--wolf-cap: 80ch")
+
+  /// The window whose grid the menu cases anchor the menu to.
+  private let win: Int64 = 1000
+
+  /// Another window.
+  private let otherWin: Int64 = 1001
+
+  /// The height of the web view the menu cases place a menu in.
+  private let viewHeight = 600.0
+
+  /// A cell's box in the view, 20 tall, at `top`.
+  private func cell(top: Double) -> PagePresentationSeam.CellBox {
+    PagePresentationSeam.CellBox(left: 37.5, top: top, width: 8.5, height: 20)
+  }
 
   // MARK: - PP1
 
@@ -198,5 +216,112 @@ final class PagePresentationSeamTests: XCTestCase {
         + "return m === null ? null : [m.columns, m.rows];",
       "the ask must answer the page logic's columns and rows, asking again once the fonts settle"
         + " when the first answer is null")
+  }
+
+  // MARK: - PP8
+
+  /// PP8. A menu anchored to a cell opens under it at its left edge, and under a cell on the
+  /// view's top or bottom row when the cell lies above or below the view.
+  func testAMenuOpensUnderItsCellOrACellAtTheViewsNearestEdge() {
+    let cases: [(top: Double, want: Double, place: String)] = [
+      (100, 120, "inside the view, under the cell"),
+      (-50, 20, "above the view, under a cell on the view's top row"),
+      (590, viewHeight, "below the view, under a cell on the view's bottom row"),
+    ]
+    for c in cases {
+      let box = cell(top: c.top)
+      let origin = PagePresentationSeam.menuOrigin(cell: box, viewHeight: viewHeight)
+      XCTAssertEqual(
+        [origin.x, origin.y], [box.left, c.want],
+        "a menu anchored to the cell \(box) in a view \(viewHeight) tall must open \(c.place), at"
+          + " the cell's left edge; left is menuOrigin's [x, y], right the wanted one")
+    }
+  }
+
+  // MARK: - PP9
+
+  /// PP9. The menu asks when its cell changes and when its window's page is presented or
+  /// scrolled, takes only the latest ask's answer, drops the box of a cell it left, and keeps an
+  /// earlier ask superseded across a clear.
+  func testOnlyTheLatestAskForTheMenusCellIsTaken() {
+    let boxed = cell(top: 100)
+    var anchor = PagePresentationSeam.CellAnchor()
+    let first = anchor.place(win: win, row: 3, col: 4)
+    XCTAssertNotNil(
+      first,
+      "anchoring the menu to a cell it was not anchored to must answer an ask's token; nil means"
+        + " the menu never asks the page where its cell is")
+    XCTAssertNil(
+      anchor.place(win: win, row: 3, col: 4),
+      "anchoring the menu to the cell it is anchored to must ask nothing; a token asks the page"
+        + " again on every placement, each answer re-placing the menu")
+    let second = anchor.again(win: win)
+    XCTAssertTrue(
+      second != nil && second != first,
+      "a present or scroll of the anchored window's page must answer a fresh token; it answered"
+        + " \(String(describing: second)) after \(String(describing: first))")
+    XCTAssertFalse(
+      anchor.answered(token: first ?? 0, answer: boxed),
+      "the answer to the ask \(String(describing: first)), which the ask"
+        + " \(String(describing: second)) superseded, must be refused; taking it places the menu"
+        + " at a cell of a frame the page has since replaced")
+    XCTAssertNil(
+      anchor.held,
+      "a refused answer must leave no box held; it holds \(String(describing: anchor.held))")
+    XCTAssertTrue(
+      anchor.answered(token: second ?? 0, answer: boxed),
+      "the answer to the latest ask \(String(describing: second)) must be taken; refusing it"
+        + " leaves the menu hidden")
+    XCTAssertEqual(
+      anchor.held, boxed,
+      "the latest ask's answer must be held for the cell the menu is anchored to")
+    XCTAssertTrue(
+      anchor.cell.map { $0 == (win, 3, 4) } ?? false,
+      "the menu must stay anchored to window \(win)'s row 3, col 4; it is anchored to"
+        + " \(String(describing: anchor.cell))")
+    XCTAssertNil(
+      anchor.again(win: otherWin),
+      "a present or scroll of window \(otherWin)'s page must ask nothing while the menu is"
+        + " anchored in window \(win); a token supersedes the anchored window's ask with one of"
+        + " another page")
+
+    let third = anchor.place(win: win, row: 3, col: 5)
+    XCTAssertTrue(
+      third != nil && anchor.held == nil,
+      "anchoring the menu to another cell must ask and drop the box held for the last; it"
+        + " answered \(String(describing: third)) and holds \(String(describing: anchor.held)),"
+        + " which places the menu at the old cell's box")
+    let fourth = anchor.again(win: win)
+    XCTAssertNotNil(fourth, "a present or scroll of the anchored window's page must ask again")
+    XCTAssertFalse(
+      anchor.answered(token: third ?? 0, answer: boxed),
+      "the ask \(String(describing: fourth)) after the ask \(String(describing: third)) must"
+        + " supersede it, so the earlier answer is refused")
+    XCTAssertTrue(
+      anchor.answered(token: fourth ?? 0, answer: boxed) && anchor.held == boxed,
+      "the answer to the latest ask \(String(describing: fourth)) must be taken and held; held is"
+        + " \(String(describing: anchor.held))")
+
+    anchor.clear()
+    XCTAssertTrue(
+      anchor.cell == nil && anchor.held == nil,
+      "a cleared anchor must hold no cell and no box; it holds \(String(describing: anchor.cell))"
+        + " and \(String(describing: anchor.held))")
+    XCTAssertNil(
+      anchor.again(win: win),
+      "a present or scroll must ask nothing while the menu is anchored nowhere")
+    let fifth = anchor.place(win: win, row: 3, col: 4)
+    let earlier = [first, second, third, fourth]
+    XCTAssertTrue(
+      fifth != nil && !earlier.contains(fifth),
+      "after a clear, anchoring the menu must answer a token none of the earlier asks had; it"
+        + " answered \(String(describing: fifth)) after \(earlier)")
+    for token in earlier {
+      XCTAssertFalse(
+        anchor.answered(token: token ?? 0, answer: boxed) || anchor.held != nil,
+        "after a clear and a new ask \(String(describing: fifth)), the answer to the earlier ask"
+          + " \(String(describing: token)) must be refused; it was taken, or a box is held:"
+          + " \(String(describing: anchor.held))")
+    }
   }
 }

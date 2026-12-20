@@ -8,7 +8,8 @@ import Foundation
 ///
 /// Core builds each presentation, as `FfiInPlaceFrame.presentation()` answers it, and the page
 /// logic, core's `ACTIVE_RANGE_SCRIPT`, draws it; this seam decides when a page is given one and
-/// with which body, and reads no cell.
+/// with which body, and reads no cell. It also decides where a menu anchored to a cell of the
+/// presented grid opens and which of the page's answers for that cell it holds.
 public enum PagePresentationSeam {
   /// A grid's size in cells.
   public struct GridSize: Equatable {
@@ -150,4 +151,109 @@ public enum PagePresentationSeam {
     + "  m = window.__wolfInPlace.metrics();\n"
     + "}\n"
     + "return m === null ? null : [m.columns, m.rows];"
+
+  /// The key of the `callAsyncJavaScript` argument holding the row ``cellJS`` asks for.
+  public static let rowArgumentName = "row"
+
+  /// The key of the `callAsyncJavaScript` argument holding the column ``cellJS`` asks for.
+  public static let colArgumentName = "col"
+
+  /// The `callAsyncJavaScript` function body that answers the box of the cell at row
+  /// ``rowArgumentName`` and column ``colArgumentName`` of the presented grid, as the JSON string
+  /// `cell()` answers, or `"null"` without the page logic.
+  public static let cellJS =
+    "if (!window.__wolfInPlace) { return 'null'; }\n"
+    + "return JSON.stringify(window.__wolfInPlace.cell(\(rowArgumentName), \(colArgumentName)));"
+
+  /// The box of a cell of the presented grid, as the page's `cell()` answers it: CSS pixels in
+  /// the page's viewport, which are its web view's points.
+  public struct CellBox: Equatable {
+    public let left: Double
+    public let top: Double
+    public let width: Double
+    public let height: Double
+
+    public init(left: Double, top: Double, width: Double, height: Double) {
+      self.left = left
+      self.top = top
+      self.width = width
+      self.height = height
+    }
+  }
+
+  /// The box a page answered to ``cellJS``, as `callAsyncJavaScript` hands it over: a string
+  /// holding a JSON object whose `left`, `top`, `width` and `height` are finite numbers, the last
+  /// two above 0; `nil` for any other answer, such as the `"null"` of a row the page did not draw.
+  public static func cellBox(answer: Any?) -> CellBox? {
+    guard let text = answer as? String, let data = text.data(using: .utf8),
+      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return nil }
+    func number(_ key: String) -> Double? {
+      guard let value = object[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID()
+      else { return nil }
+      let number = value.doubleValue
+      return number.isFinite ? number : nil
+    }
+    guard let left = number("left"), let top = number("top"), let width = number("width"),
+      let height = number("height"), width > 0, height > 0
+    else { return nil }
+    return CellBox(left: left, top: top, width: width, height: height)
+  }
+
+  /// Where a menu anchored to `cell` puts its top-left corner in a web view `viewHeight` tall:
+  /// under the cell at its left edge, or under a cell at the view's nearest edge when `cell` lies
+  /// above or below the view.
+  public static func menuOrigin(cell: CellBox, viewHeight: Double) -> (x: Double, y: Double) {
+    let top = Swift.min(Swift.max(cell.top, 0), Swift.max(viewHeight - cell.height, 0))
+    return (cell.left, top + cell.height)
+  }
+
+  /// What a container's completion menu holds of its page's answers: the cell it is anchored to,
+  /// as a window's grid row and column, the latest ask's token and the box answered to it.
+  public struct CellAnchor {
+    public private(set) var cell: (win: Int64, row: Int64, col: Int64)?
+    public private(set) var held: CellBox?
+    private var asked: UInt64 = 0
+
+    public init() {}
+
+    private init(asked: UInt64) {
+      self.asked = asked
+    }
+
+    /// Anchors the menu to row `row` and column `col` of window `win`'s grid, answering the token
+    /// of an ask to send when that cell differs from the one it was anchored to, whose box it
+    /// drops.
+    public mutating func place(win: Int64, row: Int64, col: Int64) -> UInt64? {
+      if let cell, cell.win == win, cell.row == row, cell.col == col {
+        return nil
+      }
+      cell = (win, row, col)
+      held = nil
+      asked += 1
+      return asked
+    }
+
+    /// The token of another ask for the menu's cell, after window `win`'s page was presented a
+    /// frame or scrolled: `nil` unless the menu is anchored to a cell of that window.
+    public mutating func again(win: Int64) -> UInt64? {
+      guard let cell, cell.win == win else { return nil }
+      asked += 1
+      return asked
+    }
+
+    /// Takes `answer` to the ask `token`, unless a later ask superseded it, and answers whether
+    /// it took it.
+    public mutating func answered(token: UInt64, answer: CellBox?) -> Bool {
+      guard token == asked else { return false }
+      held = answer
+      return true
+    }
+
+    /// Anchors the menu nowhere, keeping the token count, so an answer to an earlier ask stays
+    /// superseded.
+    public mutating func clear() {
+      self = CellAnchor(asked: asked)
+    }
+  }
 }

@@ -49,9 +49,9 @@ final class CompletionPopupView: NSView {
   var rowHeight: CGFloat { ceil(metrics.cellHeight) + Self.rowExtraHeight }
 
   /// The leading inset (points) from the popup's left edge to where each row's
-  /// text is actually drawn. The container subtracts this from the cmdline byte
-  /// anchor so the item text column aligns vertically with the completed word in
-  /// the command line, not the popup's border.
+  /// text is actually drawn. The container subtracts this from any anchor's x, the cmdline
+  /// byte anchor's and an edit-in-place page cell's, so the item text column aligns with
+  /// the completed word, not the popup's border.
   var leadingTextInset: CGFloat { Self.rowPadding }
 
   /// The number of rows actually shown (capped at `maxVisibleRows`).

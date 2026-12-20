@@ -119,6 +119,7 @@ use crate::grid_canvas::GridCanvas;
 use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
 use crate::page_host::{self, HostedPage, PageKind};
+use crate::page_presentation::CellAnchor;
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
@@ -448,6 +449,13 @@ struct PaneInner {
     /// Whether the previous wake's toast was an unanswered `confirm` prompt, for
     /// [`crate::cmdline_ui::prompt_answered`].
     toast_was_prompt: Cell<bool>,
+    /// The completion popup's anchor to a cell of an edit-in-place page's grid and the page's
+    /// answers for it ([`crate::page_presentation::CellAnchor`]), anchored nowhere while the
+    /// popup is hidden or placed by the grid's own cells or the command line.
+    cell_anchor: Cell<CellAnchor>,
+    /// The last answer taken for the popup's cell with the active-range log on, the JSON
+    /// [`crate::page_presentation::cell_reading_js`] answers, which the menu log writes.
+    menu_page: RefCell<Option<String>>,
     /// Shared cell metrics (measured once in `app.rs`).
     metrics: Rc<CellMetrics>,
     /// The per-pane statusbar strip's vertical layout, in device pixels.
@@ -1673,6 +1681,8 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
         toast_scroll_acc: Cell::new(ScrollAccumulator::new()),
         toast_lines: Cell::new(0),
         toast_was_prompt: Cell::new(false),
+        cell_anchor: Cell::new(CellAnchor::default()),
+        menu_page: RefCell::new(None),
         statusbar,
         statusbar_primary: strip_font(&metrics.font, ui_family.as_deref(), primary_px, false),
         statusbar_primary_bold: strip_font(&metrics.font, ui_family.as_deref(), primary_px, true),

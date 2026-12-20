@@ -2,7 +2,7 @@
 //! place, `markdown::presentation::build`, by specs/markdown-stylesheet.md#the-presentation,
 //! against a real, hermetic Neovim: the grid rows its range takes and none below, a wide
 //! character's run at its own column, the cursor only on its own window's grid, and each run's
-//! colours and attributes those of its highlight.
+//! colours and attributes those of its highlight, on every cell it covers.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its document into the cwd as [`DOC`], edits it in the first pane's
@@ -23,6 +23,9 @@
 //!
 //! - P1: the line `ab漢cd ა end` lays `漢` in column 2 and an empty cell in column 3, its second,
 //!   and `ა` in column 7, one cell wide (PR2). PR2 asserts the first two.
+//! - P2: with that client spawned at 60 by 20 and `:e doc.md` of [`STYLED_DOC`], the treesitter
+//!   highlighter active, grid row 2, the styled line, changes `hl_id` at columns 0, 5, 6, 16, 17,
+//!   26, 27, 37, 38 and 44 (PR5). PR5 checks that the line's cells resolve to more than one style.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -30,6 +33,7 @@
 //! | PR2 | [`a_wide_characters_run_starts_at_its_own_column`] |
 //! | PR3 | [`the_cursor_is_presented_only_on_its_windows_grid`] |
 //! | PR4 | [`a_runs_colours_are_its_highlights_with_the_default_background_as_none`] |
+//! | PR5 | [`every_cell_of_a_run_has_the_runs_highlight`] |
 
 mod common;
 
@@ -60,7 +64,7 @@ const NEXT_UNITS_LINE: &str = "bravo one";
 /// one cell wide outside ASCII, and a last line, whose units are [`ONE_LINE_UNITS`].
 const WIDE_DOC: &str = "# Wide heading\n\nab漢cd ა end\n\nlast line\n";
 
-/// PR4's document: a heading, a paragraph of one line in several inline styles and a last line,
+/// PR4's and PR5's document: a heading, a paragraph of one line in several inline styles and a last line,
 /// whose units are [`ONE_LINE_UNITS`].
 const STYLED_DOC: &str =
     "# Styled heading\n\nplain **strong** *slanted* ~~struck~~ `code` end\n\nlast line\n";
@@ -214,6 +218,42 @@ fn number(run: &Value, key: &str) -> u64 {
 fn hex(rgb: Option<Rgb>) -> Value {
     rgb.map_or(Value::Null, |c| {
         Value::String(format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b))
+    })
+}
+
+/// The colours and attributes a run of highlight `hl_id` carries in `snap`, as the presentation
+/// writes them, with `bg` null where it is the default background.
+fn highlight_json(snap: &Snapshot, hl_id: u64) -> Value {
+    let defaults = snap.highlights.defaults;
+    let style = snap.highlights.resolve(hl_id);
+    let bg = if style.bg.is_none() || style.bg == defaults.bg {
+        None
+    } else {
+        style.bg
+    };
+    serde_json::json!({
+        "fg": hex(style.fg),
+        "bg": hex(bg),
+        "sp": hex(style.special),
+        "bold": style.bold,
+        "italic": style.italic,
+        "underline": style.underline,
+        "undercurl": style.undercurl,
+        "strikethrough": style.strikethrough,
+    })
+}
+
+/// A run's colours and attributes, in [`highlight_json`]'s shape.
+fn run_json(run: &Value) -> Value {
+    serde_json::json!({
+        "fg": run["fg"],
+        "bg": run["bg"],
+        "sp": run["sp"],
+        "bold": run["bold"],
+        "italic": run["italic"],
+        "underline": run["underline"],
+        "undercurl": run["undercurl"],
+        "strikethrough": run["strikethrough"],
     })
 }
 
@@ -490,33 +530,11 @@ fn a_runs_colours_are_its_highlights_with_the_default_background_as_none() {
         for run in runs {
             let col = number(run, "col") as usize;
             let hl_id = grid.cell(k, col).map_or(0, |c| c.hl_id);
-            let style = snap.highlights.resolve(hl_id);
-            let bg = if style.bg.is_none() || style.bg == defaults.bg {
+            let wanted = highlight_json(&snap, hl_id);
+            if wanted["bg"].is_null() {
                 default_bg += 1;
-                None
-            } else {
-                style.bg
-            };
-            let wanted = serde_json::json!({
-                "fg": hex(style.fg),
-                "bg": hex(bg),
-                "sp": hex(style.special),
-                "bold": style.bold,
-                "italic": style.italic,
-                "underline": style.underline,
-                "undercurl": style.undercurl,
-                "strikethrough": style.strikethrough,
-            });
-            let read = serde_json::json!({
-                "fg": run["fg"],
-                "bg": run["bg"],
-                "sp": run["sp"],
-                "bold": run["bold"],
-                "italic": run["italic"],
-                "underline": run["underline"],
-                "undercurl": run["undercurl"],
-                "strikethrough": run["strikethrough"],
-            });
+            }
+            let read = run_json(run);
             if read != wanted {
                 misses.push(format!(
                     "line {k}, col {col}, hl {hl_id}: the run reads {read} and its highlight \
@@ -536,6 +554,65 @@ fn a_runs_colours_are_its_highlights_with_the_default_background_as_none() {
         default_bg > 0,
         "premise: some run's cell resolves to the default background, so a null bg is judged; \
          none does. The presentation is {p}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// PR5: every cell a run covers, not only its first, resolves to the run's colours and
+/// attributes, on a line Neovim colours in more than one highlight, so a run ends where the
+/// highlight changes.
+#[test]
+fn every_cell_of_a_run_has_the_runs_highlight() {
+    let _lock = hold_setting();
+    let case = start_case(STYLED_DOC, &ONE_LINE_UNITS);
+    feed(&case.core, "3G");
+    let snap = pinned_on(&case, case.win, (3, 4));
+    let grid = grid_in(&snap, case.win);
+    let text = grid.row_text(0);
+    let styles: Vec<(u64, Value)> = (0..text.trim_end().chars().count().min(grid.cols))
+        .filter_map(|col| grid.cell(0, col).map(|c| c.hl_id))
+        .map(|hl_id| (hl_id, highlight_json(&snap, hl_id)))
+        .collect();
+    let mut distinct: Vec<&Value> = styles.iter().map(|(_, style)| style).collect();
+    distinct.sort_by_key(|style| style.to_string());
+    distinct.dedup();
+    assert!(
+        distinct.len() >= 2,
+        "premise P2: grid row 0, the styled line {text:?}, resolves to at least two styles, so a \
+         run that spans a change of highlight is told from one that does not; its cells' \
+         (hl_id, style), column by column: {styles:?}"
+    );
+
+    let p = presentation(&snap, case.win, true);
+    let lines = lines_of(&p);
+    let mut judged = 0;
+    let mut misses = Vec::new();
+    for (k, runs) in lines.iter().enumerate() {
+        for run in runs {
+            let (col, cells) = (number(run, "col") as usize, number(run, "cells") as usize);
+            let read = run_json(run);
+            for c in col..col + cells {
+                judged += 1;
+                let hl_id = grid.cell(k, c).map_or(0, |cell| cell.hl_id);
+                let wanted = highlight_json(&snap, hl_id);
+                if read != wanted {
+                    misses.push(format!(
+                        "line {k}, the run at col {col} of {cells} cell(s), its cell {c} of hl \
+                         {hl_id}: the run reads {read} and the cell resolves to {wanted}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        judged > 0,
+        "premise: the presentation holds a run with a cell to judge: {p}"
+    );
+    assert!(
+        misses.is_empty(),
+        "every cell a run covers must resolve to the run's colours and attributes; of {judged} \
+         cells judged, those that differ:\n{}\nThe presentation is {p}",
+        misses.join("\n")
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }

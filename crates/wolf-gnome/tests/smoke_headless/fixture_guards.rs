@@ -356,6 +356,8 @@ use super::*;
 ///   readings, and readbacks of its window's size.
 /// * `edit_in_place_pages_of_two_panes_and_of_an_unfocused_window_under_cage` captures nothing
 ///   either: its observables are the same log and readbacks of its windows' handles and buffer.
+/// * `edit_in_place_menu_opens_under_the_cursors_cell_under_cage` captures nothing either: its
+///   observables are the menu lines the app writes to the cage log and a readback of its window.
 /// * The New Tab smokes in `new_tab.rs` assert on [`EMPTY_STATE_OCR`] and
 ///   [`TG_OCR_TREE_ROW`], covered through their owners' rows, and on the empty tab's title,
 ///   `new_tab::NT_OCR_TITLE`, which has no row: [`TEMP_CWD_PREFIX`] spells it, so the

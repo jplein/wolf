@@ -20,30 +20,18 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// The script that installs the active range's page logic: it defines `window.__wolfInPlace`,
 /// unless the page defines it already, and touches no node of the document and measures nothing.
 ///
-/// `window.__wolfInPlace` has these functions, as specs/markdown-stylesheet.md#active-range
-/// specifies them:
+/// `window.__wolfInPlace` has these functions, whose behaviour
+/// specs/markdown-stylesheet.md#active-range specifies:
 ///
-/// - `activate(first, last, height)` makes the units that share a line with the 1-based source
-///   lines `first` to `last` the active range, behind one empty slot `height` CSS pixels tall,
-///   releasing the range active before and dropping any drawn rows. Given the active range
-///   again, it changes only the slot's height and drops any rows drawn in it.
-/// - `deactivate()` releases the active range and drops the rows.
-/// - `reapply(y)` applies the active range to the body as it stands, after a front-end swapped a
-///   pushed body into the page, in the same JavaScript task as the swap, and moves the drawn rows
-///   into the slot it places. `y` is the scroll position the front-end read before the swap, or
-///   `window.scrollY` when it is no number.
-/// - `present(presentation, y)` makes the range of a presentation, which
-///   [`super::presentation::build`] answers, active behind a slot of its rows, as `activate`
-///   does, and draws the rows in the slot, and placing no slot, it drops the rows. Given the
-///   active range again, it changes only what differs. It holds `y` as `reapply` does.
-/// - `metrics()` answers the page's cell and the grid that fits the page, `{width, height,
-///   columns, rows}`, or `null` while the code face has not loaded.
-/// - `slot()` answers the slot's box in the document's coordinates, `{top, left, width, height}`,
-///   or `null` when no slot stands.
-///
-/// Each of `activate`, `deactivate`, `reapply` and `present` holds the page's scroll position
-/// across its change, `reapply` and `present` the one they are given, and every scroll it makes
-/// is a `window.scrollTo` to whole CSS pixels.
+/// - `activate(first, last, height)` makes a range of source lines active behind an empty slot.
+/// - `deactivate()` releases the active range.
+/// - `reapply(y)` applies the active range to a body a front-end swapped in.
+/// - `present(presentation, y)` makes a presentation's range active and draws its rows, for a
+///   presentation [`super::presentation::build`] answers.
+/// - `metrics()` answers the page's cell and the grid that fits the page.
+/// - `slot()` answers the slot's box in the document's coordinates.
+/// - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's
+///   coordinates.
 ///
 /// It is a whole script and also valid as statements inside an async function body, so a test
 /// may run it in one script before another, as the DOM tests run it before `MEASURE_SCRIPT`.
@@ -109,7 +97,14 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   let range = null;
   let applied = { slot: null, styled: [], holders: [] };
   let presented = null;
-  const undrawn = () => ({ container: null, face: null, rows: [], cursor: null, cursorKey: null });
+  const undrawn = () => ({
+    container: null,
+    face: null,
+    cell: null,
+    rows: [],
+    cursor: null,
+    cursorKey: null,
+  });
   let drawn = undrawn();
 
   const restyle = (el, property, value) => {
@@ -295,8 +290,12 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     };
     probe.remove();
     const first = unquote(cell.family.split(',')[0]);
+    // WebKit reads `error` on a face whose block period ended while it still loads, so `error` is
+    // a failed load only once no font load is in progress.
+    const loading = document.fonts.status === 'loading';
     for (const face of document.fonts) {
-      if (unquote(face.family) === first && face.style === 'normal' && face.status !== 'loaded') {
+      const settled = face.status === 'loaded' || (face.status === 'error' && !loading);
+      if (unquote(face.family) === first && face.style === 'normal' && !settled) {
         cell.loaded = false;
         if (face.status === 'unloaded') {
           face.load().catch(() => {});
@@ -412,6 +411,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       drawn.container = container;
     }
     const container = drawn.container;
+    drawn.cell = cell;
     if (container.parentNode !== applied.slot) {
       applied.slot.appendChild(container);
     }
@@ -573,6 +573,19 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         left: box.left,
         width: box.right - box.left,
         height: box.bottom - box.top,
+      };
+    },
+    cell(row, col) {
+      const standing = applied.slot !== null && applied.slot.isConnected && presented !== null;
+      if (!standing || !drawn.rows[row]) {
+        return null;
+      }
+      const slot = applied.slot.getBoundingClientRect();
+      return {
+        left: slot.left + col * drawn.cell.width,
+        top: slot.top + (presented.frame.anchor + row) * drawn.cell.height,
+        width: drawn.cell.width,
+        height: drawn.cell.height,
       };
     },
   };

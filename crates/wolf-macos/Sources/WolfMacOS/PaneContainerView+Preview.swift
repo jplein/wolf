@@ -538,13 +538,16 @@ extension PaneContainerView {
   /// (`set_preview_scroll`), which the saved tab's next capture takes for a preview pane only;
   /// an edit-in-place pane's capture is its cursor and top line.
   ///
-  /// Deliberately does NOTHING else — no repaint, no wake, no reload. It is a cache write
+  /// Deliberately does NOTHING else — no repaint, no wake, no reload — but ask the page again
+  /// for the completion popup's cell when the popup is anchored in `win`
+  /// (`askMenuCellAgain(win:)`). It is a cache write
   /// on the main thread, at most once per animation frame per preview, read by the
   /// synchronous capture in `reloadDirtyPreviews`. Nothing is reported before the page has
   /// loaded or while its saved scroll still waits to apply, since the page then shows a scroll
   /// the user never chose. A late message for an already-removed window writes a dead entry,
   /// which the next `syncPreviewWebViews` prune drops; that is benign.
   func recordPreviewScrollState(win: Int64, state: PreviewScrollSeam.ScrollState) {
+    askMenuCellAgain(win: win)
     previewScrollStates[win] = state
     if previewLoadedWins.contains(win), pendingSavedScrolls[win] == nil {
       handle.set_preview_scroll(win, PreviewScrollSeam.scrollFraction(state))
@@ -647,6 +650,7 @@ extension PaneContainerView {
     case .present:
       presentedFrames[win] = presentation
       evaluatePreviewJS(PagePresentationSeam.presentJS(presentation), in: web)
+      askMenuCellAgain(win: win)
     case .swapAndPresent:
       presentedFrames[win] = presentation
       pageBodyVersions[win] = named
@@ -658,7 +662,39 @@ extension PaneContainerView {
         PagePresentationSeam.swapAndPresentJS(presentation),
         arguments: [PagePresentationSeam.htmlArgumentName: frame.html().toString()],
         in: nil, in: Self.previewWorld, completionHandler: inPlaceUpdateSettled(win: win))
+      askMenuCellAgain(win: win)
     }
+  }
+
+  /// Asks window `win`'s page the box of the completion popup's cell (`PagePresentationSeam.cellJS`)
+  /// as the ask `token` of `cellAnchor`, and re-places the popup when the anchor takes the answer.
+  /// A failed ask answers none, which hides the popup until a later ask answers a box.
+  func askMenuCell(win: Int64, token: UInt64) {
+    guard let web = previewWebViews[win], let cell = cellAnchor.cell, cell.win == win else {
+      return
+    }
+    let arguments: [String: Any] = [
+      PagePresentationSeam.rowArgumentName: NSNumber(value: cell.row),
+      PagePresentationSeam.colArgumentName: NSNumber(value: cell.col),
+    ]
+    web.callAsyncJavaScript(
+      PagePresentationSeam.cellJS, arguments: arguments, in: nil, in: Self.previewWorld
+    ) { [weak self] result in
+      guard let self else { return }
+      var answer: Any?
+      if case .success(let value) = result { answer = value }
+      let box = PagePresentationSeam.cellBox(answer: answer)
+      if self.cellAnchor.answered(token: token, answer: box) {
+        self.refreshOverlays()
+      }
+    }
+  }
+
+  /// Asks window `win`'s page again for the completion popup's cell, when the popup is anchored to
+  /// a cell of that window's grid: its page was presented a frame or scrolled.
+  func askMenuCellAgain(win: Int64) {
+    guard let token = cellAnchor.again(win: win) else { return }
+    askMenuCell(win: win, token: token)
   }
 
   /// Asks window `win`'s loaded edit-in-place page, with no full load in flight, the grid that
@@ -733,6 +769,9 @@ extension PaneContainerView {
     // A page that comes back sends its answer again, though it equals the size last sent.
     pageGridSizes[win] = nil
     pageShapesAsked[win] = nil
+    if cellAnchor.cell?.win == win {
+      cellAnchor.clear()
+    }
     pendingPreviewRestores[win] = nil
     pendingSavedScrolls[win] = nil
     previewSourcePaths[win] = nil

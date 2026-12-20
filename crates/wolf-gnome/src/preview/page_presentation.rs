@@ -1,18 +1,20 @@
 //! The page of an edit pane that edits in place: when it is presented its window's frame, whether
-//! its pane counts as focused, the grid its pane takes from the page's answer, and the scripts
-//! that tell the page, through `ACTIVE_RANGE_SCRIPT`'s `window.__wolfInPlace`
-//! (`specs/markdown-stylesheet.md#active-range`).
+//! its pane counts as focused, the grid its pane takes from the page's answer, the scripts that
+//! tell the page, through `ACTIVE_RANGE_SCRIPT`'s `window.__wolfInPlace`
+//! (`specs/markdown-stylesheet.md#active-range`), and where a menu anchored to a cell of the
+//! presented grid opens and which of the page's answers for that cell it holds.
 //!
 //! Data in, data out, so it runs in the fast unit suite. Whether WebKitGTK shows what the scripts
-//! ask is the edit-in-place frame smokes' question, which reads the log [`ACTIVE_RANGE_LOG_ENV`]
-//! turns on.
+//! ask, and where the menu opens over it, are the edit-in-place smokes' questions, which read the
+//! log [`ACTIVE_RANGE_LOG_ENV`] turns on.
 
 use crate::layout::PaneId;
 
 /// The environment variable that turns on the active-range log, a diagnostic: with it set, read
 /// with `WOLF_FRAME_STATS`'s grammar, [`crate::frame_stats::is_enabled`], each script a pane sends
 /// that changes its page's active range answers [`PAGE_READING_JS`], and the pane writes a
-/// [`log_line`] of the answer to stderr.
+/// [`log_line`] of the answer to stderr. Each placement of a completion popup anchored to a grid
+/// cell writes a [`menu_log_line`] too, and the ask for that cell's box is [`cell_reading_js`].
 pub const ACTIVE_RANGE_LOG_ENV: &str = "WOLF_ACTIVE_RANGE_LOG";
 
 /// The start of every active-range log line, which [`log_line`] writes.
@@ -165,8 +167,9 @@ pub const PAGE_GRID_JS: &str = "(function () {
 /// - `cell`, what `metrics()` answers;
 /// - `rows`, the `textContent` of each row drawn in the slot, in row order, with trailing white
 ///   space removed;
-/// - `cursor`, the cursor drawn in the slot as `{width, border, background}`, its box's width,
-///   its computed `borderTopStyle` and its computed `backgroundColor`, or `null`;
+/// - `cursor`, the cursor drawn in the slot as `{width, left, top, height, border, background}`,
+///   its box's width, its client rect's left, top and height, its computed `borderTopStyle` and
+///   its computed `backgroundColor`, or `null`;
 /// - `tops`, for each unit, the top in the document's coordinates of its first element that is
 ///   no run of source and lays out a box.
 pub const PAGE_READING_JS: &str = "(function () {
@@ -197,8 +200,12 @@ pub const PAGE_READING_JS: &str = "(function () {
   var cursor = null;
   if (box) {
     var style = getComputedStyle(box);
+    var rect = box.getBoundingClientRect();
     cursor = {
-      width: box.getBoundingClientRect().width,
+      width: rect.width,
+      left: rect.left,
+      top: rect.top,
+      height: rect.height,
       border: style.borderTopStyle,
       background: style.backgroundColor
     };
@@ -228,4 +235,163 @@ pub fn with_reading(script: &str) -> String {
 #[must_use]
 pub fn log_line(win: i64, call: &str, reading: &str) -> String {
     format!("{ACTIVE_RANGE_LOG_PREFIX} win={win} call={call} page={reading}")
+}
+
+/// The start of every menu log line, which [`menu_log_line`] writes.
+pub const MENU_LOG_PREFIX: &str = "wolf-menu:";
+
+/// The script that answers the box of the cell at row `row` and column `col` of the presented
+/// grid, the JSON `cell()` answers, or `null` without the page logic.
+#[must_use]
+pub fn cell_js(row: i64, col: i64) -> String {
+    format!(
+        "(function () {{ var logic = window.__wolfInPlace; \
+         return JSON.stringify(logic ? logic.cell({row}, {col}) : null); }})()"
+    )
+}
+
+/// As [`cell_js`], for the active-range log: the JSON `{answer, reading}`, `answer` what
+/// [`cell_js`] answers and `reading` [`PAGE_READING_JS`]'s object, read in the same task.
+#[must_use]
+pub fn cell_reading_js(row: i64, col: i64) -> String {
+    format!(
+        "(function () {{ var logic = window.__wolfInPlace; \
+         return JSON.stringify({{answer: logic ? logic.cell({row}, {col}) : null, \
+         reading: JSON.parse({PAGE_READING_JS})}}); }})()"
+    )
+}
+
+/// The box of a cell of the presented grid, as the page's `cell()` answers it: CSS pixels in the
+/// page's viewport, which are its view's logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellBox {
+    /// The left edge.
+    pub left: f64,
+    /// The top edge.
+    pub top: f64,
+    /// The width.
+    pub width: f64,
+    /// The height.
+    pub height: f64,
+}
+
+/// The box the page's answer `answer` names, the JSON object [`cell_js`] answers: `None` unless
+/// its `left`, `top`, `width` and `height` are finite numbers and the last two above 0, as for
+/// `null`, which the page answers for a row it did not draw.
+#[must_use]
+pub fn cell_box(answer: &str) -> Option<CellBox> {
+    let value: serde_json::Value = serde_json::from_str(answer).ok()?;
+    let number = |key: &str| value.get(key)?.as_f64().filter(|n| n.is_finite());
+    let cell = CellBox {
+        left: number("left")?,
+        top: number("top")?,
+        width: number("width")?,
+        height: number("height")?,
+    };
+    (cell.width > 0.0 && cell.height > 0.0).then_some(cell)
+}
+
+/// Where a menu anchored to `cell` puts its top-left corner in a view `view_height` tall: under
+/// the cell at its left edge, or under a cell at the view's nearest edge when `cell` lies above
+/// or below the view.
+#[must_use]
+pub fn menu_origin(cell: CellBox, view_height: f64) -> (f64, f64) {
+    let top = cell.top.clamp(0.0, (view_height - cell.height).max(0.0));
+    (cell.left, top + cell.height)
+}
+
+/// What a pane's completion menu holds of its page's answers: the cell it is anchored to, as a
+/// window's grid row and column, the latest ask's token and the box answered to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CellAnchor {
+    cell: Option<(i64, i64, i64)>,
+    asked: u64,
+    held: Option<CellBox>,
+}
+
+impl CellAnchor {
+    /// Anchors the menu to row `row` and column `col` of window `win`'s grid, answering the token
+    /// of an ask to send when that cell differs from the one it was anchored to, whose box it
+    /// drops.
+    pub fn place(&mut self, win: i64, row: i64, col: i64) -> Option<u64> {
+        if self.cell == Some((win, row, col)) {
+            return None;
+        }
+        self.cell = Some((win, row, col));
+        self.held = None;
+        self.asked += 1;
+        Some(self.asked)
+    }
+
+    /// The token of another ask for the menu's cell, after window `win`'s page was presented a
+    /// frame or scrolled: `None` unless the menu is anchored to a cell of that window.
+    pub fn again(&mut self, win: i64) -> Option<u64> {
+        self.cell.filter(|cell| cell.0 == win)?;
+        self.asked += 1;
+        Some(self.asked)
+    }
+
+    /// Takes `answer` to the ask `token`, unless a later ask superseded it, and answers whether
+    /// it took it.
+    pub fn answered(&mut self, token: u64, answer: Option<CellBox>) -> bool {
+        if token != self.asked {
+            return false;
+        }
+        self.held = answer;
+        true
+    }
+
+    /// The box the latest ask taken answered, `None` while none has been or it answered none.
+    #[must_use]
+    pub fn held(&self) -> Option<CellBox> {
+        self.held
+    }
+
+    /// The cell the menu is anchored to, as `(win, row, col)`.
+    #[must_use]
+    pub fn cell(&self) -> Option<(i64, i64, i64)> {
+        self.cell
+    }
+
+    /// Anchors the menu nowhere, keeping the token count, so an answer to an earlier ask stays
+    /// superseded.
+    pub fn clear(&mut self) {
+        *self = Self {
+            asked: self.asked,
+            ..Self::default()
+        };
+    }
+}
+
+/// One menu log line, with no newline: [`MENU_LOG_PREFIX`], then `win=<win> row=<row> col=<col>
+/// placed=<x>,<y> native=<x>,<y> view=<x>,<y>,<w>,<h> page=<page>`.
+///
+/// `cell` is the popup's anchor cell of window `win`'s grid, `placed` the popup's margins as set
+/// and `native` where the grid's own cells put the anchor cell, in the pane view's container.
+/// `view` is the bounds of the page's view in the same container and `page` the last answer to
+/// [`cell_reading_js`] taken, running to the end of the line; a popup over a plain grid writes
+/// `view=none page=none`.
+#[must_use]
+pub fn menu_log_line(
+    win: i64,
+    cell: (i64, i64),
+    placed: (i32, i32),
+    native: (f64, f64),
+    view: Option<(f64, f64, f64, f64)>,
+    page: Option<&str>,
+) -> String {
+    let view = view.map_or_else(
+        || "none".to_owned(),
+        |(x, y, w, h)| format!("{x},{y},{w},{h}"),
+    );
+    format!(
+        "{MENU_LOG_PREFIX} win={win} row={} col={} placed={},{} native={},{} view={view} page={}",
+        cell.0,
+        cell.1,
+        placed.0,
+        placed.1,
+        native.0,
+        native.1,
+        page.unwrap_or("none")
+    )
 }

@@ -339,6 +339,24 @@ pub(super) struct Cell {
     rows: f64,
 }
 
+/// A cell the scenario asked `cell()` for, and what it answered.
+#[derive(Deserialize)]
+pub(super) struct Asked {
+    row: usize,
+    col: usize,
+    #[serde(rename = "box", deserialize_with = "Option::deserialize")]
+    answer: Option<CellBox>,
+}
+
+/// What `cell()` answers for a cell.
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct CellBox {
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+}
+
 /// A code block's computed face, as the scenario's probe reads it.
 #[derive(Debug, Deserialize)]
 pub(super) struct Face {
@@ -423,7 +441,8 @@ pub(super) fn check_cell(judge: &mut Judge, reading: &Reading) {
     let Some(cell) = reading.cell else {
         judge.fail(
             rule,
-            "metrics() reads null, wants the cell once the code face has loaded".to_string(),
+            "metrics() reads null, wants the cell once the code face's load has settled"
+                .to_string(),
         );
         return;
     };
@@ -471,6 +490,96 @@ pub(super) fn check_cell(judge: &mut Judge, reading: &Reading) {
             );
         }
     }
+}
+
+/// `Cell`, at every reading: the reading asked `cell()` for the cells of `asked`, and each
+/// answer, moved into the document's coordinates, is the box of the cell in the run element
+/// drawn there while `presented` draws its row, and `null` everywhere else.
+pub(super) fn check_cells(
+    judge: &mut Judge,
+    reading: &Reading,
+    presented: Option<&Presentation>,
+    asked: &[(usize, usize)],
+) {
+    let rule = Rule::Cell;
+    let read: Vec<(usize, usize)> = reading.cells.iter().map(|c| (c.row, c.col)).collect();
+    if read != asked {
+        judge.fail(
+            rule,
+            format!("the reading asked cell() for {read:?}, wants {asked:?}"),
+        );
+    }
+    for cell in &reading.cells {
+        let (row, col) = (cell.row, cell.col);
+        let runs = presented.and_then(|p| p.lines.get(row));
+        let answer = cell.answer.map(|b| Rect {
+            top: b.top - reading.origin.top,
+            bottom: b.top + b.height - reading.origin.top,
+            left: b.left - reading.origin.left,
+            right: b.left + b.width - reading.origin.left,
+        });
+        let Some(runs) = runs else {
+            if let Some(answer) = answer {
+                judge.fail(
+                    rule,
+                    format!(
+                        "cell({row}, {col}) reads {answer:?}, wants null, as the page draws no \
+                         row {row}"
+                    ),
+                );
+            }
+            continue;
+        };
+        let Some(want) = drawn_cell(reading, runs, row, col) else {
+            judge.fail(
+                rule,
+                format!(
+                    "cell({row}, {col}) reads {answer:?}, and the page drew no run element \
+                     covering it to compare"
+                ),
+            );
+            continue;
+        };
+        let same = answer.is_some_and(|a| {
+            near(a.top, want.top)
+                && near(a.bottom, want.bottom)
+                && near(a.left, want.left)
+                && near(a.right, want.right)
+        });
+        if !same {
+            judge.fail(
+                rule,
+                format!(
+                    "cell({row}, {col}) reads {answer:?} in the document, wants the box of its \
+                     cell in the run drawn there, {want:?}"
+                ),
+            );
+        }
+    }
+}
+
+/// The box, in the document's coordinates, of the cell at `col` of row `row` as the page drew
+/// it: the run element covering it, cut to that cell, with its row element's top and height.
+fn drawn_cell(reading: &Reading, runs: &[Run], row: usize, col: usize) -> Option<Rect> {
+    let index = runs
+        .iter()
+        .position(|run| run.col <= col && col < run.col + run.cells)?;
+    let run = &runs[index];
+    let line = reading
+        .rows
+        .as_ref()?
+        .lines
+        .iter()
+        .find(|line| line.row == row as f64)?;
+    let element = line.runs.get(index)?.rect;
+    let width = (element.right - element.left) / run.cells as f64;
+    let left = element.left + (col - run.col) as f64 * width;
+    Some(Rect {
+        top: line.rect.top,
+        bottom: line.rect.bottom,
+        left,
+        right: left + width,
+    })
 }
 
 /// `Slot`, after a present step: every displayed element or item whose top is at or below the

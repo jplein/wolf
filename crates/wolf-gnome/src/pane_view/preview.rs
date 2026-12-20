@@ -782,6 +782,7 @@ impl PaneInner {
                     *widgets.presented.borrow_mut() = Some(p);
                 }
                 evaluate_active_range(&view, win, "present", &script);
+                self.ask_menu_cell_again(win, &view);
             }
             Step::SwapAndPresent => match preview_swap_payload(&html) {
                 Ok(literal) => {
@@ -792,6 +793,7 @@ impl PaneInner {
                         widgets.loaded.set(Some(named));
                     }
                     evaluate_active_range(&view, win, "swap-present", &script);
+                    self.ask_menu_cell_again(win, &view);
                 }
                 Err(err) => stderr_line!(
                     "wolf-gnome: the body of window {win}'s frame could not be encoded ({err}); \
@@ -853,6 +855,14 @@ impl PaneInner {
     /// [`preview_ui::reported_scroll`] accepts it and no restored scroll waits to apply, which
     /// core's next capture of the pane takes (`WolfCore::set_preview_scroll`).
     fn on_scroll_report(&self, pane_id: PaneId, value: f64) {
+        let target = self
+            .panes
+            .borrow()
+            .get(&pane_id)
+            .and_then(|p| Some((p.win, p.web.borrow().clone()?)));
+        if let Some((win, view)) = target {
+            self.ask_menu_cell_again(win, &view);
+        }
         let Some(scroll) = preview_ui::reported_scroll(value) else {
             return;
         };
@@ -869,6 +879,82 @@ impl PaneInner {
         if let Some(core) = core_ref.as_ref() {
             core.set_preview_scroll(win, scroll);
         }
+    }
+
+    /// Asks the page in `view` the box of the completion popup's cell, row `row` and column `col`
+    /// of its grid, as the ask `token` (`page_presentation::CellAnchor`), whose answer reaches
+    /// [`Self::on_menu_cell`]. With the active-range log on, the page answers its reading too.
+    pub(super) fn ask_menu_cell(&self, view: &webkit6::WebView, token: u64, row: i64, col: i64) {
+        let script = if active_range_log() {
+            page_presentation::cell_reading_js(row, col)
+        } else {
+            page_presentation::cell_js(row, col)
+        };
+        let weak = PREVIEW_VIEWS.with(|views| {
+            views
+                .borrow()
+                .iter()
+                .find(|(weak, _, _)| weak.upgrade().as_ref() == Some(view))
+                .map(|(_, inner, _)| inner.clone())
+        });
+        let Some(weak) = weak else {
+            return;
+        };
+        view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, move |result| {
+            match result {
+                Ok(answer) => {
+                    if let Some(inner) = weak.upgrade() {
+                        inner.on_menu_cell(token, &answer.to_str());
+                    }
+                }
+                Err(err) => stderr_line!("wolf-gnome: the menu's cell ask failed: {err}"),
+            }
+        });
+    }
+
+    /// Asks window `win`'s page in `view` again for the completion popup's cell, when the popup is
+    /// anchored to a cell of that window's grid: its page was presented a frame or scrolled.
+    fn ask_menu_cell_again(&self, win: i64, view: &webkit6::WebView) {
+        let mut anchor = self.cell_anchor.get();
+        let Some(token) = anchor.again(win) else {
+            return;
+        };
+        self.cell_anchor.set(anchor);
+        if let Some((_, row, col)) = anchor.cell() {
+            self.ask_menu_cell(view, token, row, col);
+        }
+    }
+
+    /// Takes the page's answer to the ask `token` for the completion popup's cell, unless a later
+    /// ask superseded it, and re-places the popup when it took it.
+    fn on_menu_cell(&self, token: u64, answer: &str) {
+        let logged = active_range_log();
+        let cell = if logged {
+            let value: Option<serde_json::Value> = serde_json::from_str(answer).ok();
+            let inner = value
+                .as_ref()
+                .and_then(|v| v.get("answer"))
+                .map(ToString::to_string);
+            inner.and_then(|inner| page_presentation::cell_box(&inner))
+        } else {
+            page_presentation::cell_box(answer)
+        };
+        let mut anchor = self.cell_anchor.get();
+        if !anchor.answered(token, cell) {
+            return;
+        }
+        self.cell_anchor.set(anchor);
+        if logged {
+            *self.menu_page.borrow_mut() = Some(answer.to_owned());
+        }
+        let snap = {
+            let core_ref = self.core.borrow();
+            let Some(core) = core_ref.as_ref() else {
+                return;
+            };
+            core.read_snapshot()
+        };
+        self.place_pum(&snap);
     }
 
     /// Scrolls pane `pane_id`'s page to the element with id `fragment`.
@@ -1122,7 +1208,7 @@ impl PaneInner {
 }
 
 /// Whether the active-range log of [`page_presentation::ACTIVE_RANGE_LOG_ENV`] is on, read once.
-fn active_range_log() -> bool {
+pub(super) fn active_range_log() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let raw = std::env::var(page_presentation::ACTIVE_RANGE_LOG_ENV).ok();

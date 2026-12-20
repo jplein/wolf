@@ -152,7 +152,7 @@ The FFI-level shape of each contract — the Swift-facing signatures and the opa
 The native widget surfaces are folded from the same notifications and published at the same `flush`:
 
 - `cmdline: Cmdline` — `active`, `firstc`, `prompt`, `content` chunks, `pos` (a byte offset), `indent`, `level`.
-- `pum: Pum` — `visible`, `items` (`word`/`kind`/`menu`/`info`), `selected`, and the anchor `grid`/`row`/`col`, where `grid == -1` anchors to the command line.
+- `pum: Pum` — `visible`, `items` (`word`/`kind`/`menu`/`info`), `selected`, and the anchor `grid`/`row`/`col`, where `grid == -1` anchors to the command line. While the edit pane whose grid it names shows its page, a front-end places it, as everything it places by a cell of that grid, by the box the page's [`cell()`](markdown-stylesheet.md#the-cell) answers for the cell, and as for a cell at the pane's nearest edge while that box is scrolled out of the page's viewport.
 - `toast: Toast` — `visible` plus `messages`, each a `kind`, an `id` and styled `lines`.
 
 The remaining facets arrive out-of-band from [`wolf_*` notifications](init-lua-contract.md#setup-helpers), each advancing `generation` and firing the wake when it changes the facet, without bumping `seq`:

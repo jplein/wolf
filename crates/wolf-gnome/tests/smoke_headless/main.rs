@@ -182,6 +182,7 @@ mod compose;
 mod config;
 mod drawer_divider;
 mod edit_in_place_frames;
+mod edit_in_place_menu;
 mod edit_in_place_page;
 mod editor;
 mod extras;
@@ -749,6 +750,8 @@ exit_bands! {
     /// The exit codes `edit_in_place_frames::FC_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and
     /// 40, between [`TPK_KILL_EXITS`] and [`CT_EXITS`].
     FC_EXITS = 177..=179;
+    /// The exit code `edit_in_place_menu::EM_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    EM_EXITS = 29..=29;
 }
 
 /// No two scenario exit bands share a code, so an exit code names one scenario's leg.

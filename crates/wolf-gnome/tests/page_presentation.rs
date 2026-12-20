@@ -1,6 +1,7 @@
 //! Tests for `wolf_gnome::page_presentation`: when the page of an edit pane that edits in place is
 //! presented its window's frame, whether its pane counts as focused, the grid its pane takes from
-//! the page's answer, and the scripts that tell the page.
+//! the page's answer, the scripts that tell the page, and where a menu anchored to a cell of the
+//! presented grid opens and which of the page's answers it holds.
 //!
 //! Pure: no display, no Neovim and no compositor. Whether WebKitGTK shows what the scripts ask,
 //! and whether the pane's grid takes the answer, are the questions of
@@ -14,11 +15,13 @@
 //! | PP4 | [`a_grid_answer_is_two_whole_counts_of_cells`] | grid |
 //! | PP5 | [`the_grid_is_sent_only_an_answer_it_was_not_last_sent`] | grid |
 //! | PP6 | [`the_scripts_present_through_the_page_logic`] | script |
+//! | PP7 | [`a_menu_opens_under_its_cell_or_a_cell_at_the_views_nearest_edge`] | menu |
+//! | PP8 | [`only_the_latest_ask_for_the_menus_cell_is_taken`] | menu |
 
 use wolf_gnome::layout::PaneId;
 use wolf_gnome::page_presentation::{
-    grid_size, is_focused, present_js, resize, step, swap_and_present_js, swap_js, GridSize, Step,
-    ASK_GRID_JS, DEACTIVATE_JS,
+    grid_size, is_focused, menu_origin, present_js, resize, step, swap_and_present_js, swap_js,
+    CellAnchor, CellBox, GridSize, Step, ASK_GRID_JS, DEACTIVATE_JS,
 };
 
 /// The version of the body a frame names in the step tests.
@@ -35,6 +38,25 @@ const PANE: PaneId = 4;
 
 /// Another pane of the same tab.
 const OTHER_PANE: PaneId = 5;
+
+/// The window whose grid the menu tests anchor the menu to.
+const WIN: i64 = 1000;
+
+/// Another window.
+const OTHER_WIN: i64 = 1001;
+
+/// The height of the view the menu tests place a menu in.
+const VIEW_HEIGHT: f64 = 600.0;
+
+/// A cell's box in the view, 20 tall, at `top`.
+fn cell_at(top: f64) -> CellBox {
+    CellBox {
+        left: 37.5,
+        top,
+        width: 8.5,
+        height: 20.0,
+    }
+}
 
 #[test]
 fn a_page_showing_another_body_swaps_the_named_one_in() {
@@ -181,4 +203,120 @@ fn the_scripts_present_through_the_page_logic() {
         ASK_GRID_JS, "window.__wolfReportGrid && window.__wolfReportGrid();",
         "the grid's ask must call the page's report of its grid, guarded for a page that lacks it"
     );
+}
+
+#[test]
+fn a_menu_opens_under_its_cell_or_a_cell_at_the_views_nearest_edge() {
+    for (top, want, place) in [
+        (100.0, 120.0, "inside the view, under the cell"),
+        (
+            -50.0,
+            20.0,
+            "above the view, under a cell on the view's top row",
+        ),
+        (
+            590.0,
+            VIEW_HEIGHT,
+            "below the view, under a cell on the view's bottom row",
+        ),
+    ] {
+        let cell = cell_at(top);
+        assert_eq!(
+            menu_origin(cell, VIEW_HEIGHT),
+            (cell.left, want),
+            "a menu anchored to the cell {cell:?} in a view {VIEW_HEIGHT} tall must open {place}, \
+             at the cell's left edge; left is menu_origin's (x, y), right the wanted one"
+        );
+    }
+}
+
+#[test]
+fn only_the_latest_ask_for_the_menus_cell_is_taken() {
+    let boxed = cell_at(100.0);
+    let mut anchor = CellAnchor::default();
+    let first = anchor.place(WIN, 3, 4);
+    assert!(
+        first.is_some(),
+        "anchoring the menu to a cell it was not anchored to must answer an ask's token; None \
+         means the menu never asks the page where its cell is"
+    );
+    assert_eq!(
+        anchor.place(WIN, 3, 4),
+        None,
+        "anchoring the menu to the cell it is anchored to must ask nothing; Some asks the page \
+         again on every placement, each answer re-placing the menu"
+    );
+    let second = anchor.again(WIN);
+    assert!(
+        second.is_some() && second != first,
+        "a present or scroll of the anchored window's page must answer a fresh token; it \
+         answered {second:?} after {first:?}"
+    );
+    assert!(
+        !anchor.answered(first.unwrap(), Some(boxed)) && anchor.held().is_none(),
+        "the answer to the ask {first:?}, which the ask {second:?} superseded, must be refused \
+         and leave no box held; it was taken, or a box is held: {:?}. Taking it places the menu \
+         at a cell of a frame the page has since replaced",
+        anchor.held()
+    );
+    assert!(
+        anchor.answered(second.unwrap(), Some(boxed)),
+        "the answer to the latest ask {second:?} must be taken; refusing it leaves the menu \
+         hidden"
+    );
+    assert_eq!(
+        (anchor.held(), anchor.cell()),
+        (Some(boxed), Some((WIN, 3, 4))),
+        "the latest ask's answer must be held for the cell the menu is anchored to; left is \
+         (held, cell)"
+    );
+    assert_eq!(
+        anchor.again(OTHER_WIN),
+        None,
+        "a present or scroll of window {OTHER_WIN}'s page must ask nothing while the menu is \
+         anchored in window {WIN}; Some supersedes the anchored window's ask with one of another \
+         page"
+    );
+
+    let third = anchor.place(WIN, 3, 5);
+    assert!(
+        third.is_some() && anchor.held().is_none(),
+        "anchoring the menu to another cell must ask and drop the box held for the last; it \
+         answered {third:?} and holds {:?}, which places the menu at the old cell's box",
+        anchor.held()
+    );
+    let fourth = anchor.again(WIN);
+    assert!(
+        fourth.is_some() && !anchor.answered(third.unwrap(), Some(boxed)),
+        "a present or scroll after the ask {third:?} must answer a fresh token, {fourth:?}, that \
+         supersedes it, so the earlier answer is refused"
+    );
+    assert!(
+        anchor.answered(fourth.unwrap(), Some(boxed)) && anchor.held() == Some(boxed),
+        "the answer to the latest ask {fourth:?} must be taken and held; held is {:?}",
+        anchor.held()
+    );
+
+    anchor.clear();
+    assert_eq!(
+        (anchor.cell(), anchor.held(), anchor.again(WIN)),
+        (None, None, None),
+        "a cleared anchor must hold no cell and no box, and a present or scroll must then ask \
+         nothing; left is (cell, held, again's token)"
+    );
+    let fifth = anchor.place(WIN, 3, 4);
+    let earlier = [first, second, third, fourth];
+    assert!(
+        fifth.is_some() && !earlier.contains(&fifth),
+        "after a clear, anchoring the menu must answer a token none of the earlier asks had; \
+         it answered {fifth:?} after {earlier:?}"
+    );
+    for token in earlier {
+        assert!(
+            !anchor.answered(token.unwrap(), Some(boxed)) && anchor.held().is_none(),
+            "after a clear and a new ask {fifth:?}, the answer to the earlier ask {token:?} must \
+             be refused; it was taken, holding {:?}",
+            anchor.held()
+        );
+    }
 }

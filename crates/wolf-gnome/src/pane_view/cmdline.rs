@@ -25,6 +25,8 @@ use crate::cmdline_ui::{self, PumView, ToastView};
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::mouse;
+use crate::page_host::PageKind;
+use crate::page_presentation;
 use crate::render::{draw_cells, draw_cmdline_row, FALLBACK_BG, FALLBACK_FG};
 use crate::statusbar_layout;
 use crate::CellMetrics;
@@ -212,15 +214,16 @@ impl PaneInner {
 
     /// Sizes and anchors the completion popup, or hides it.
     ///
-    /// Two anchors, both reusing arithmetic that already exists.
-    /// `Pum::grid == -1` anchors to the command line, whose `col` is a BYTE offset
-    /// into the cmdline text — [`cmdline_ui::cmdline_columns`] converts it, the same
+    /// Three anchors. `Pum::grid == -1` anchors to the command line, whose `col` is a BYTE
+    /// offset into the cmdline text — [`cmdline_ui::cmdline_columns`] converts it, the same
     /// call the caret makes, less the strip's scroll, [`cmdline_ui::cmdline_view`]'s
-    /// `first`. Any other grid anchors to that pane's cell, which is
-    /// [`crate::editor_inset::grid_rect`]'s rectangle (the centring offset, in the one place
-    /// it lives) offset by the pane's own position inside the container.
-    fn place_pum(&self, snap: &Snapshot) {
+    /// `first`. A grid whose pane shows its edit-in-place page anchors to the box the page
+    /// answers for the cell ([`Self::place_page_pum`]). Any other grid anchors to that pane's
+    /// cell, which is [`crate::editor_inset::grid_rect`]'s rectangle (the centring offset, in
+    /// the one place it lives) offset by the pane's own position inside the container.
+    pub(super) fn place_pum(&self, snap: &Snapshot) {
         if !snap.pum.visible || snap.pum.items.is_empty() {
+            self.clear_cell_anchor();
             self.pum_area.set_visible(false);
             return;
         }
@@ -228,16 +231,16 @@ impl PaneInner {
         let (_, view, cols) = self.pum_layout(snap);
         let w = (cols as f64).mul_add(metrics.cell_w, 2.0 * cmdline_ui::SURFACE_PADDING_PX);
         let h = (view.len as f64).mul_add(metrics.cell_h, 2.0 * cmdline_ui::SURFACE_PADDING_PX);
-
-        let container_w = f64::from(self.container.width().max(0));
-        let anchor = self.pum_anchor(snap, metrics);
-        let x = match container_w {
-            cw if cw > 0.0 => anchor.0.clamp(0.0, (cw - w).max(0.0)),
-            _ => anchor.0.max(0.0),
-        };
-
         self.pum_area.set_content_width(px(w));
         self.pum_area.set_content_height(px(h));
+        if let Some(win) = self.page_pum_win(snap) {
+            self.place_page_pum(snap, win, w);
+            return;
+        }
+        self.clear_cell_anchor();
+
+        let anchor = self.pum_anchor(snap, metrics);
+        let x = self.pum_x(anchor.0, w);
         self.pum_area.set_margin_start(px(x));
         match anchor.1 {
             // Anchored to the command line: the popup sits directly above the strip.
@@ -247,15 +250,115 @@ impl PaneInner {
                 self.pum_area
                     .set_margin_bottom(strip_height(metrics.cell_h));
             }
-            // Anchored to a grid cell: `row` is the first row BELOW the completed
-            // word, so the popup's top edge is that row's top edge.
+            // Anchored to a grid cell: Neovim's `row` is the completed word's own row, and the
+            // popup's top edge is that row's top edge.
             Some(y) => {
                 self.pum_area.set_valign(gtk::Align::Start);
                 self.pum_area.set_margin_bottom(0);
                 self.pum_area.set_margin_top(px(y.max(0.0)));
+                if super::preview::active_range_log() {
+                    self.log_menu(snap, anchor, None);
+                }
             }
         }
         self.pum_area.set_visible(true);
+    }
+
+    /// The window of the pane whose grid the popup is anchored to, when that pane shows its
+    /// edit-in-place page in a web view.
+    fn page_pum_win(&self, snap: &Snapshot) -> Option<i64> {
+        let grid = u64::try_from(snap.pum.grid).ok()?;
+        let panes = self.panes.borrow();
+        let pane = panes.values().find(|p| p.grid.get() == Some(grid))?;
+        let kind = pane.page.borrow().as_ref().map(|page| page.kind);
+        (kind == Some(PageKind::EditInPlace) && pane.web.borrow().is_some()).then_some(pane.win)
+    }
+
+    /// Places the popup, `w` wide, under the box window `win`'s page answers for its cell,
+    /// asking the page when the cell changes, or hides it until an answer for the cell gives a
+    /// box (`page_presentation::CellAnchor`).
+    fn place_page_pum(&self, snap: &Snapshot, win: i64, w: f64) {
+        let (row, col) = (snap.pum.row, snap.pum.col);
+        let web = self
+            .panes
+            .borrow()
+            .values()
+            .find(|p| p.win == win)
+            .and_then(|p| p.web.borrow().clone());
+        let mut anchor = self.cell_anchor.get();
+        let token = anchor.place(win, row, col);
+        self.cell_anchor.set(anchor);
+        if let (Some(token), Some(web)) = (token, &web) {
+            self.ask_menu_cell(web, token, row, col);
+        }
+        let bounds = web
+            .as_ref()
+            .and_then(|web| web.compute_bounds(&self.container));
+        let (Some(web), Some(cell), Some(bounds)) = (web, anchor.held(), bounds) else {
+            self.pum_area.set_visible(false);
+            return;
+        };
+        let (x, y) = page_presentation::menu_origin(cell, f64::from(web.height()));
+        let x = self.pum_x(f64::from(bounds.x()) + x, w);
+        let y = f64::from(bounds.y()) + y;
+        self.pum_area.set_margin_start(px(x));
+        self.pum_area.set_valign(gtk::Align::Start);
+        self.pum_area.set_margin_bottom(0);
+        self.pum_area.set_margin_top(px(y.max(0.0)));
+        self.pum_area.set_visible(true);
+        if super::preview::active_range_log() {
+            let view = (
+                f64::from(bounds.x()),
+                f64::from(bounds.y()),
+                f64::from(bounds.width()),
+                f64::from(bounds.height()),
+            );
+            let native = self.pum_anchor(snap, &self.metrics);
+            self.log_menu(snap, native, Some(view));
+        }
+    }
+
+    /// The popup's left margin for an anchor at `x`: inside the container, for a popup `w` wide.
+    fn pum_x(&self, x: f64, w: f64) -> f64 {
+        let container_w = f64::from(self.container.width().max(0));
+        match container_w {
+            cw if cw > 0.0 => x.clamp(0.0, (cw - w).max(0.0)),
+            _ => x.max(0.0),
+        }
+    }
+
+    /// Anchors the popup to no page's cell.
+    fn clear_cell_anchor(&self) {
+        let mut anchor = self.cell_anchor.get();
+        anchor.clear();
+        self.cell_anchor.set(anchor);
+    }
+
+    /// Writes the popup's menu log line (`page_presentation::menu_log_line`): `native` is what
+    /// [`Self::pum_anchor`] answers for its cell and `view` the bounds of its page's view, `None`
+    /// over a plain grid.
+    fn log_menu(
+        &self,
+        snap: &Snapshot,
+        native: (f64, Option<f64>),
+        view: Option<(f64, f64, f64, f64)>,
+    ) {
+        let win = self
+            .panes
+            .borrow()
+            .values()
+            .find(|p| u64::try_from(snap.pum.grid).ok() == p.grid.get())
+            .map_or(-1, |p| p.win);
+        let page = view.and_then(|_| self.menu_page.borrow().clone());
+        let line = page_presentation::menu_log_line(
+            win,
+            (snap.pum.row, snap.pum.col),
+            (self.pum_area.margin_start(), self.pum_area.margin_top()),
+            (native.0, native.1.unwrap_or(0.0)),
+            view,
+            page.as_deref(),
+        );
+        stderr_line!("{line}");
     }
 
     /// The popup's container-local `(x, Some(y))`, or `(x, None)` when it is anchored
