@@ -12,11 +12,11 @@ mod common;
 use std::path::Path;
 
 use common::{
-    bufnr_for_suffix, canonicalize, poll, poll_last, poll_until, ranked_snapshot, send_ex_command,
-    start_attached, wait_for_current_file,
+    bufnr_for_suffix, canonicalize, in_place_row, poll, poll_last, poll_until, ranked_snapshot,
+    send_ex_command, start_attached, wait_for_current_file,
 };
 use wolf_core::SettingsStore;
-use wolf_ffi::{FfiInPlace, FfiPreview, WolfCoreHandle};
+use wolf_ffi::FfiPreview;
 
 /// The Markdown file the case opens.
 const DOC: &str = "doc.md";
@@ -26,13 +26,6 @@ const DOC_TEXT: &str = "# Bridge Heading\n\nalpha\nbravo\ncharlie\n";
 
 /// The text of [`DOC_TEXT`]'s heading, which a body rendered from it holds.
 const HEADING: &str = "Bridge Heading";
-
-/// The `in_place()` row of window `win`, after a `sync_panes`, which advances the in-process
-/// pane model that tells Neovim which windows edit in place.
-fn row_of(handle: &WolfCoreHandle, win: i64) -> Option<FfiInPlace> {
-    handle.sync_panes();
-    handle.in_place().into_iter().find(|row| row.win() == win)
-}
 
 /// IF1: a window of an edit pane that edits in place crosses the bridge as an `in_place()` row
 /// with its buffer, path, base, width flag and own cursor, beside a pushed body, and no row is
@@ -59,7 +52,7 @@ fn an_in_place_window_crosses_the_bridge() {
             "an in_place() row for the active window on the canonical {canonical_doc:?} with a \
              pushed body (body_version above 0)"
         ),
-        || row_of(&handle, handle.active_win()),
+        || in_place_row(&handle, handle.active_win()),
         |row| {
             row.as_ref().is_some_and(|row| {
                 canonical_doc.as_path() == Path::new(&row.source_path()) && row.body_version() > 0
@@ -102,7 +95,7 @@ fn an_in_place_window_crosses_the_bridge() {
 
     send_ex_command(&handle, ":call cursor(3, 1)");
     let cursor = poll_last(
-        || row_of(&handle, win).map(|row| (row.cursor_line(), row.cursor_col())),
+        || in_place_row(&handle, win).map(|row| (row.cursor_line(), row.cursor_col())),
         |cursor| *cursor == Some((3, 0)),
     );
     assert_eq!(
@@ -114,7 +107,7 @@ fn an_in_place_window_crosses_the_bridge() {
     );
 
     handle.toggle_edit_in_place();
-    let left = poll_last(|| row_of(&handle, win).is_some(), |&present| !present);
+    let left = poll_last(|| in_place_row(&handle, win).is_some(), |&present| !present);
     assert!(
         !left,
         "toggle_edit_in_place() over the in-place pane turns it plain, so window {win} must \
@@ -123,7 +116,7 @@ fn an_in_place_window_crosses_the_bridge() {
     handle.toggle_edit_in_place();
     poll(
         &format!("window {win}'s row to return once the pane edits in place again"),
-        || row_of(&handle, win).is_some(),
+        || in_place_row(&handle, win).is_some(),
     );
 
     handle.shutdown();

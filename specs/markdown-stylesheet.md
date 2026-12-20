@@ -118,14 +118,18 @@ The page of an edit pane that edits in place hides the units under the cursor, t
 
 - `activate(first, last, height)` makes the units that share a line with the 1-based source lines `first` to `last` the active range, behind one slot `height` CSS pixels tall. It releases the range active before, and given the active range again it changes only the slot's height and drops any rows drawn in it.
 - `deactivate()` releases the active range.
-- `reapply(y)` applies the active range to the body as it stands and holds the scroll position `y`, or `window.scrollY` when `y` is no number. A front-end that swaps a pushed body into the page calls it with the `window.scrollY` it read before the swap, in the same JavaScript task as the swap, so no frame shows the new body with nothing active. The position is read first because the body without its slot can leave the page too short for it, and the engine then clamps the scroll.
+- `reapply(y)` applies the active range to the body as it stands and holds the scroll position `y`, or `window.scrollY` when `y` is no number. A front-end that swaps a pushed body into the page calls it, or `present()` when it presents a frame on that body, with the `window.scrollY` it read before the swap, in the same JavaScript task as the swap, so no frame shows the new body with nothing active. The position is read first because the body without its slot can leave the page too short for it, and the engine then clamps the scroll.
 - `present(presentation, y)` makes the range of a [presentation](#the-presentation) active behind a slot of its rows, as `activate` does, and draws the rows in the slot, as [The rows](#the-rows) says, in one JavaScript task. Given the active range again, it changes only what differs. It holds `y` as `reapply` does, so a front-end that swaps a pushed body in before it presents passes the position it read before the swap.
 - `metrics()` answers [the cell](#the-cell) and the grid that fits the page.
 - `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
 
 A caller passes whole units, as the [unit table](#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
 
-Each front-end chooses the active range of an edit-in-place page: the unit that holds the line of the window's own `InPlaceInfo.cursor` in the unit table of the body the page shows, as core's `markdown::unit_at_line` finds it. It activates that unit whenever the unit changes and after every body swap, behind a slot whose height in CSS pixels is the unit's count of source lines times the height of one editor cell. It deactivates the range when its pane stops showing the page, so a preview's page never has one, and its page scrolls only as [Page rules](#page-rules) says, following no cursor.
+Each front-end chooses the active range of an edit-in-place page. On macOS the window's frame chooses it: the front-end presents each frame with `present()`, so the slot holds the frame's rows and is as tall as they are. Before the window's first frame its page has nothing active, and once it has a frame the front-end swaps no body into the page but one a frame names, in the task that presents that frame.
+
+On GNOME it is the unit that holds the line of the window's own `InPlaceInfo.cursor` in the unit table of the body the page shows, as core's `markdown::unit_at_line` finds it. The front-end activates that unit whenever the unit changes and after every body swap, behind a slot whose height in CSS pixels is the unit's count of source lines times the height of one editor cell.
+
+Each front-end deactivates the range when its pane stops showing the page, so a preview's page never has one, and its page scrolls only as [Page rules](#page-rules) says, following no cursor.
 
 ### Hidden units
 

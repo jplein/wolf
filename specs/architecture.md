@@ -75,7 +75,7 @@ The grid is sized to the visible viewport only, resized through `nvim_ui_try_res
 
 A scrollbar is therefore a projection, not a control. Its position and range come from the `win_viewport` event (`topline`, `botline`, `curline`, `linecount` — 0-based buffer line indices, with `botline` one past the last visible line). Whether a front-end draws one at all is its own decision, per decision 2.
 
-An edit pane that edits in place is the exception while it shows its page ([Edit in place](pane-model.md#edit-in-place)): no scroll gesture over it reaches Neovim, one over the page scrolls it, and Neovim's refit pins its window's view to the active range.
+An edit pane that edits in place is the exception while it shows its page ([Edit in place](pane-model.md#edit-in-place)): no scroll gesture over it reaches Neovim, one over the page scrolls it, and Neovim's refit pins its window's view to the active range. On macOS its grid is then sized in the page's cells, the columns and rows `metrics()` answers ([The cell](markdown-stylesheet.md#the-cell)), so a raw line wraps at the page's content column, and it is sized in the native cells again once the pane shows its plain grid.
 
 ### 6. Syntax highlighting is whatever Neovim produces
 
@@ -226,6 +226,10 @@ A frame names by `body_version` the newest body at its tick, whose table numbers
 A front-end joins `previews` or `in_place` to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load loads core's page around the body it read, composed by `markdown::preview_page` with `root_style` on its `<html>` tag. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
 
 The page logic of an edit pane that edits in place is core's `ACTIVE_RANGE_SCRIPT`, which both front-ends evaluate in the page and neither copies; [Active range](markdown-stylesheet.md#active-range) specifies it and how each front-end chooses the range. Core also builds what the page draws of a window's frame: [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs) turns the frame, the grid rows its range takes, the cursor on that grid and whether the pane is focused into one string, which a front-end passes to the page logic unchanged and reads no cell for.
+
+On macOS a window's frame chooses its page's active range, and the frame's rows give the slot's height; GNOME chooses the unit that holds the window's cursor line, as [Active range](markdown-stylesheet.md#active-range) says. The macOS front-end presents the frame of each `in_place` window whose page it shows, and again whenever the presentation changes, reading the presentation and the body the frame names in one snapshot read, wolf-ffi's `in_place_frame`.
+
+When the page shows another body, one script swaps the named body in and presents, in one JavaScript task, and once a window has a frame its page takes no swap of the newest body, as the join above gives every other page.
 
 What a previewed document may do — the content security policy in that head, page script off in both web views, the cancelling of every navigation a front-end did not issue, core's classification of a clicked link, and the `wolf-preview:` URL scheme through which core serves a page's images under its guard — is specified in [Preview trust](preview-trust.md).
 

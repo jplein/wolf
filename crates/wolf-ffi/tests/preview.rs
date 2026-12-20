@@ -3,7 +3,7 @@
 //! buffer is replaced by the preview scratch — no new pane, no pane-hunting heuristic), the
 //! `previews()` snapshot of `FfiPreview` rows, the body core pushes for a previewed source
 //! (announced by a row's `body_version()`, read through `preview_body` and composed into a page by
-//! `preview_page`, or read whole with its unit lookup through `pushed_body`), a row's
+//! `preview_page`, or read whole through `pushed_body`), a row's
 //! `wolf-preview:` base URI, the image call and the link classification and marker stride that
 //! cross the bridge, the `preview_file(win, path)` / `preview_buffer(win, bufnr)` binds, and the
 //! buffer picker's per-file union listing (the preview scratch is UNLISTED, so no `Preview: <rel>`
@@ -591,11 +591,9 @@ fn the_pushed_body_carries_math_and_the_page_the_fonts() {
     drop(tmp);
 }
 
-/// `pushed_body(source_bufnr)` reads one pushed body whole: its HTML, its page and the lookup of
-/// a cursor's line in its unit table. Its source's units are `1-2`, `3-6` and `7-7`, as
-/// wolf-core's `markdown_units.rs` asserts of the same text.
+/// `pushed_body(source_bufnr)` reads one pushed body whole: its HTML and its page.
 #[test]
-fn the_pushed_body_carries_its_page_and_unit_lookup() {
+fn the_pushed_body_carries_its_page() {
     if common::nvim_bin_or_skip().is_none() {
         return;
     }
@@ -646,27 +644,6 @@ fn the_pushed_body_carries_its_page_and_unit_lookup() {
          is {} bytes",
         page.len()
     );
-    for (line, want, meaning) in [
-        (4, (3, 6), "line 4 lies in the paragraph's unit"),
-        (
-            9,
-            (7, 7),
-            "line 9 is past the table's last line 7, so it takes the last unit",
-        ),
-        (
-            0,
-            (0, 0),
-            "line 0 is the cursor-unknown sentinel, which finds no unit, (0, 0)",
-        ),
-    ] {
-        let unit = pushed.unit_at_line(line);
-        assert_eq!(
-            (unit.first_line, unit.last_line),
-            want,
-            "unit_at_line({line}) over the pushed body's table: {meaning}"
-        );
-    }
-
     let none = handle.pushed_body(999_999).html();
     assert!(
         none.is_empty(),

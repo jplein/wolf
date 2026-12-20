@@ -1,13 +1,14 @@
 //! The methods of [`FfiPreview`], one open preview pane, of [`FfiInPlace`], the page of one
-//! window of an edit pane that edits in place, of [`FfiPushedBody`], one body core pushed, and of
-//! [`FfiPreviewAsset`] and [`FfiPreviewLink`], what core answers a preview's scheme handler and a
-//! clicked link.
+//! window of an edit pane that edits in place, of [`FfiPushedBody`], one body core pushed, of
+//! [`FfiInPlaceFrame`], one such window's frame, and of [`FfiPreviewAsset`] and
+//! [`FfiPreviewLink`], what core answers a preview's scheme handler and a clicked link.
 
 use crate::discriminants::preview_link_kind;
 use crate::{
-    guarded, FfiInPlace, FfiPreview, FfiPreviewAsset, FfiPreviewLink, FfiPushedBody, FfiUnit,
+    guarded, FfiInPlace, FfiInPlaceFrame, FfiPreview, FfiPreviewAsset, FfiPreviewLink,
+    FfiPushedBody,
 };
-use wolf_core::markdown::{preview_page, unit_at_line, PreviewTheme};
+use wolf_core::markdown::{preview_page, PreviewTheme};
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::preview::link::{base_uri_for, PreviewLink};
 use wolf_core::{InPlaceInfo, MarkdownCursor, PreviewInfo};
@@ -230,14 +231,6 @@ impl FfiInPlace {
     }
 }
 
-impl FfiUnit {
-    /// No unit: both lines `0`.
-    const NONE: Self = Self {
-        first_line: 0,
-        last_line: 0,
-    };
-}
-
 impl FfiPushedBody {
     /// The body's HTML, which a front-end swaps into a loaded page; `""` for none.
     #[must_use]
@@ -260,20 +253,33 @@ impl FfiPushedBody {
             })
         })
     }
+}
 
-    /// The unit of the body's unit table that holds the 1-based `line`, the last unit for a line
-    /// past the table's end, as [`unit_at_line`] finds it; both lines `0` for none, as for line
-    /// `0` or no body.
+impl FfiInPlaceFrame {
+    /// The [`PreviewBody::version`](wolf_core::PreviewBody::version) of the body the frame names,
+    /// which a front-end swaps into the page it presents the frame on; `0` for no frame.
     #[must_use]
-    pub fn unit_at_line(&self, line: u32) -> FfiUnit {
-        guarded(None, FfiUnit::NONE, || {
+    pub fn body_version(&self) -> u64 {
+        guarded(None, 0, || {
+            self.body.as_ref().map_or(0, |body| body.version)
+        })
+    }
+
+    /// The frame's presentation, the JSON `ACTIVE_RANGE_SCRIPT`'s `present()` takes, as
+    /// [`wolf_core::markdown::presentation::build`] answers it; `""` while the window has no
+    /// frame, no grid or no published grid frame.
+    #[must_use]
+    pub fn presentation(&self) -> String {
+        guarded(None, String::new(), || self.presentation.clone())
+    }
+
+    /// The HTML of the body the frame names; `""` for none.
+    #[must_use]
+    pub fn html(&self) -> String {
+        guarded(None, String::new(), || {
             self.body
                 .as_ref()
-                .and_then(|body| unit_at_line(&body.units, line))
-                .map_or(FfiUnit::NONE, |unit| FfiUnit {
-                    first_line: unit.first_line,
-                    last_line: unit.last_line,
-                })
+                .map_or_else(String::new, |body| body.body.to_string())
         })
     }
 }

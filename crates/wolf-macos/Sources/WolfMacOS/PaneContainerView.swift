@@ -122,12 +122,14 @@ final class PaneContainerView: NSView {
   /// `previewNamesByGrid`. Read by `drawScrollbars` and the paint key to hide the synthetic
   /// scrollbar beside a page, and by the wheel, click-focus and link paths.
   var pageKinds: [Int64: PageHostSeam.Kind] = [:]
-  /// The body each window's page was last handed, by a swap or a full load, whose unit table its
-  /// active range is found in.
-  var shownBodies: [Int64: FfiPushedBody] = [:]
-  /// The active range each edit-in-place page was last sent, or that its full load in flight
-  /// applies once it finishes.
-  var appliedActivations: [Int64: PageActivationSeam.Activation] = [:]
+  /// The version of the body each window's page was last handed, by a swap or a full load.
+  var pageBodyVersions: [Int64: UInt64] = [:]
+  /// The presentation each edit-in-place page was last given, which a full load drops.
+  var presentedFrames: [Int64: String] = [:]
+  /// The grid each edit-in-place page's pane was last sent, in the page's cells.
+  var pageGridSizes: [Int64: PagePresentationSeam.GridSize] = [:]
+  /// The shape each edit-in-place page was last asked its grid at, which its load's finish drops.
+  var pageShapesAsked: [Int64: PagePresentationSeam.PageShape] = [:]
   /// The `(sourceBufnr, bodyVersion)` each preview window's web view was last loaded
   /// at, so a reload (a pushed body swapped in, or core's page loaded) fires when the
   /// window's bound source BUFFER changed (a reused preview pane switching sources) OR
@@ -674,6 +676,9 @@ final class PaneContainerView: NSView {
   /// A pane hidden by zoom is not in `paneRects()` and keeps its last size: Neovim
   /// re-divides only the grids the front-end has not sized, so the grid holds with no
   /// request, and an unzoom needs no reflow.
+  ///
+  /// A pane that shows an edit-in-place page is left to its page, which sizes its grid in the
+  /// page's cells (`askPageGrid(win:)`).
   func syncGridSizes() {
     guard bounds.width > 0, bounds.height > 0 else { return }
 
@@ -693,6 +698,8 @@ final class PaneContainerView: NSView {
 
     for (id, rect) in paneRects() {
       guard let grid = panes[id]?.boundGrid else { continue }
+      // An edit-in-place page sizes its pane's grid in its own cells, through `askPageGrid(win:)`.
+      if let win = panes[id]?.win, pageKinds[win] == .editInPlace { continue }
       // Size from the grid rect, the pane minus its statusbar, so nvim sees the rows actually
       // painted. Full-width panes lift the `maxGridCols` cap.
       let geo = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forGrid: grid))

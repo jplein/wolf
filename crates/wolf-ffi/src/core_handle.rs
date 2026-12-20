@@ -12,13 +12,13 @@ use crate::{
     clamp_u16, guarded, registered_filesearch_wake, registered_search_wake, registered_tree_wake,
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiEndReply, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize,
-    FfiHistoryEntry, FfiInPlace, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem,
-    FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiPushedBody,
+    FfiHistoryEntry, FfiInPlace, FfiInPlaceFrame, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent,
+    FfiOpenItem, FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiPushedBody,
     FfiScrollEvent, FfiSearch, FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo, FfiToast,
     FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
-use wolf_core::markdown::preview_colour_properties;
+use wolf_core::markdown::{presentation, preview_colour_properties};
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
@@ -1554,9 +1554,7 @@ impl WolfCoreHandle {
     }
 
     /// The body core last pushed for Markdown buffer `source_bufnr`, whole
-    /// ([`wolf_core::WolfCore::preview_body`]): its HTML, its page and the lookup of a line in its
-    /// unit table, all from this one read, for a front-end that keeps the table of the body its
-    /// page shows.
+    /// ([`wolf_core::WolfCore::preview_body`]): its HTML and its page, both from this one read.
     ///
     /// A snapshot read, with no RPC. Holds no body before core pushed one, once no page shows the
     /// source, or once the core has been shut down.
@@ -1823,6 +1821,28 @@ impl WolfCoreHandle {
                     FfiInPlace::from_in_place(win, info, body_version)
                 })
                 .collect()
+        })
+    }
+
+    /// Window `win`'s frame ([`wolf_core::render::Snapshot::in_place_frame`]): the body it names
+    /// and its presentation, which [`presentation::build`] makes with `focused` the focus of the
+    /// window's pane, both from one snapshot read, so the presentation's rows are the rows the
+    /// frame describes and the body is the one whose unit tags its range names.
+    ///
+    /// A snapshot read with no Neovim call. Holds no frame while the window has none, and once the
+    /// core has been shut down; the presentation is empty too while the window has no grid.
+    #[must_use]
+    pub fn in_place_frame(&self, win: i64, focused: bool) -> FfiInPlaceFrame {
+        guarded(Some(self), FfiInPlaceFrame::default(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiInPlaceFrame::default();
+            };
+            let snap = core.read_snapshot();
+            FfiInPlaceFrame {
+                body: snap.in_place_frame(win).map(|(_, body)| body.clone()),
+                presentation: presentation::build(&snap, win, focused).unwrap_or_default(),
+            }
         })
     }
 

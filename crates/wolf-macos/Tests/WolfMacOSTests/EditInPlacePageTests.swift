@@ -33,6 +33,14 @@ final class EditInPlacePageTests: XCTestCase {
   /// The script that answers the page's body text.
   private let bodyText = "return document.body.textContent ?? '';"
 
+  /// The script that answers the page's body text outside its slot, whose rows are the raw source
+  /// of the active range.
+  private let renderedText = """
+    const body = document.body.cloneNode(true);
+    body.querySelectorAll('.wolf-slot').forEach((e) => e.remove());
+    return body.textContent ?? '';
+    """
+
   /// The script that answers the page's root `style` attribute.
   private let rootStyle = "return document.documentElement.getAttribute('style') ?? '';"
 
@@ -122,7 +130,8 @@ final class EditInPlacePageTests: XCTestCase {
   // MARK: - IP1
 
   /// IP1. The pane hosts its page in a web view that loads, the page holds the buffer's rendered
-  /// text, and an edit made through Neovim reaches the page.
+  /// text outside the slot that shows the active range as raw source, and an edit made through
+  /// Neovim reaches the page.
   func testThePageHoldsItsBuffersRenderedTextAndAnEdit() {
     guard let fixture = EditInPlaceViewFixture() else { return }
     defer { fixture.shutdown() }
@@ -156,11 +165,11 @@ final class EditInPlacePageTests: XCTestCase {
       heading, "Probe",
       "the page's h1 must be the rendered heading of probe.md's `# Probe`; left is the h1's"
         + " text, empty for a page with no h1")
-    let body = fixture.evaluateInPage(bodyText) ?? ""
+    let body = fixture.evaluateInPage(renderedText) ?? ""
     XCTAssertTrue(
       body.contains("A short document to preview.") && !body.contains("# Probe"),
-      "the page's body must hold probe.md's paragraph and not its raw `# Probe` source line; it"
-        + " reads \(body.debugDescription)")
+      "outside its slot, the page's body must hold probe.md's paragraph and not its raw `# Probe`"
+        + " source line; with every .wolf-slot removed it reads \(body.debugDescription)")
 
     let typed = "Typed through Neovim"
     fixture.base.typeEx("call setline(3, '\(typed)')")

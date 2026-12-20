@@ -96,8 +96,7 @@ use discriminants::{
 // Re-export the bridge's transparent structs so rlib consumers (the Rust tests) can name them;
 // the opaque types and `wolf_ffi_start` are already crate-root `pub` items.
 pub use ffi::{
-    FfiColor, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent, FfiUnit,
-    FfiViewport,
+    FfiColor, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent, FfiViewport,
 };
 
 /// How long [`wolf_ffi_app_state_flush`] blocks waiting for the state writer
@@ -171,13 +170,6 @@ mod ffi {
         botline: u64,
         curline: u64,
         linecount: u64,
-    }
-
-    // A unit of a body's unit table, 1-based lines; both 0 for none.
-    #[swift_bridge(swift_repr = "struct")]
-    struct FfiUnit {
-        first_line: u32,
-        last_line: u32,
     }
 
     // The cursor as an editor grid frame holds it: all 0 unless `visible`, which only the frame of
@@ -613,8 +605,8 @@ mod ffi {
         // The body core last pushed for Markdown buffer `source_bufnr`, swapped into a loaded page.
         // A snapshot read; empty before a push or when the core is gone.
         fn preview_body(&self, source_bufnr: i64) -> String;
-        // That body whole, its HTML, page and unit lookup from one snapshot read; empty before a
-        // push or when the core is gone.
+        // That body whole, its HTML and page from one snapshot read; empty before a push or when
+        // the core is gone.
         fn pushed_body(&self, source_bufnr: i64) -> FfiPushedBody;
         // The whole page around that body with `root_style` on its `<html>` tag, for a full load.
         // A snapshot read; empty before a push or when the core is gone.
@@ -648,6 +640,9 @@ mod ffi {
         // One `FfiInPlace` per window of an edit pane that edits in place while it shows a named
         // Markdown buffer, joined to its pushed body. Empty when the core is gone.
         fn in_place(&self) -> Vec<FfiInPlace>;
+        // Window `win`'s frame, the body it names and its presentation with `focused` its pane's
+        // focus, from one snapshot read; empty while it has no frame or when the core is gone.
+        fn in_place_frame(&self, win: i64, focused: bool) -> FfiInPlaceFrame;
         // Whether pane `win` can go Back in its navigation history; a snapshot read with no RPC.
         // False for an unknown window, a never-navigated pane, the terminal drawer, or a gone core.
         fn history_can_back(&self, win: i64) -> bool;
@@ -864,8 +859,17 @@ mod ffi {
         fn html(&self) -> String;
         // The whole page around the body with `root_style` on its `<html>` tag; "" for none.
         fn page(&self, root_style: String) -> String;
-        // The unit of the body's table that holds 1-based `line`, the last past its end; 0s for none.
-        fn unit_at_line(&self, line: u32) -> FfiUnit;
+    }
+
+    extern "Rust" {
+        type FfiInPlaceFrame;
+
+        // The version of the body the frame names; 0 for no frame.
+        fn body_version(&self) -> u64;
+        // The frame's presentation, the JSON `present()` takes; "" while there is no frame or grid.
+        fn presentation(&self) -> String;
+        // The HTML of the body the frame names; "" for none.
+        fn html(&self) -> String;
     }
 
     extern "Rust" {
@@ -4181,11 +4185,24 @@ pub struct FfiInPlace {
 
 /// One body core pushed for a Markdown buffer, as
 /// [`WolfCoreHandle::pushed_body`](WolfCoreHandle::pushed_body) read it in one snapshot read, so
-/// that its HTML, its page and its unit lookup all come from that one body. `None` before a push,
-/// and once the core is shut down.
+/// that its HTML and its page both come from that one body. `None` before a push, and once the
+/// core is shut down.
 #[derive(Default)]
 pub struct FfiPushedBody {
     body: Option<wolf_core::PreviewBody>,
+}
+
+// --- FfiInPlaceFrame: one edit-in-place window's frame, read whole (opaque to Swift) ---
+
+/// One edit-in-place window's frame, as
+/// [`WolfCoreHandle::in_place_frame`](WolfCoreHandle::in_place_frame) read it in one snapshot
+/// read: the body the frame names and the frame's presentation, so the presentation's rows are
+/// those the frame describes and the body is the one whose unit tags its range names. Empty while
+/// the window has no frame, and once the core is shut down.
+#[derive(Default)]
+pub struct FfiInPlaceFrame {
+    body: Option<wolf_core::PreviewBody>,
+    presentation: String,
 }
 
 // --- FfiPreviewAsset: one image served to a preview (opaque to Swift) ---

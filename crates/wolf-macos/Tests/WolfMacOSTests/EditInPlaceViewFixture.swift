@@ -2,9 +2,9 @@
 
 import AppKit
 import WebKit
-import WolfKeyMap
 import XCTest
 
+@testable import WolfKeyMap
 @testable import WolfMacOS
 
 /// A `TerminalViewFixture` whose lone pane is an edit pane that edits in place on `probe.md`, a
@@ -16,6 +16,10 @@ import XCTest
 /// window, never for a web view or a page; only a test that calls `waitForPage()` may depend on
 /// the page. Every step that does not happen fails the calling test with a `premise:` message and
 /// makes `init` return `nil`.
+///
+/// It also reads what the edit-in-place tests compare: a window's page as a `PageRead`, the
+/// frame core holds for the window as a `CoreFrame`, and the pane's grid as Neovim holds it, as
+/// the page's `metrics()` answers it and as the native cells give it.
 @MainActor
 final class EditInPlaceViewFixture {
   /// The fixture the container, window and core come from.
@@ -174,5 +178,350 @@ final class EditInPlaceViewFixture {
   func shutdown() {
     Self.restore(settingBefore, base: base)
     base.shutdown()
+  }
+
+  // MARK: - Loading and moving
+
+  /// A fixture over `source` whose page has loaded; `nil`, with the test failed, when either does
+  /// not happen. The caller shuts the fixture down.
+  static func loaded(source: String, file: StaticString = #filePath, line: UInt = #line)
+    -> EditInPlaceViewFixture?
+  {
+    guard let fixture = EditInPlaceViewFixture(source: source, file: file, line: line) else {
+      return nil
+    }
+    guard fixture.waitForPage(file: file, line: line) else {
+      fixture.shutdown()
+      return nil
+    }
+    return fixture
+  }
+
+  /// Runs render wakes until the window's `in_place()` row reads cursor line `want`; fails the
+  /// calling test with a `premise:` message and answers `false` when it never does.
+  func waitForCursorLine(_ want: UInt32, file: StaticString = #filePath, line: UInt = #line)
+    -> Bool
+  {
+    var seen: UInt32?
+    let reached = base.wake(until: {
+      seen = cursorLine()
+      return seen == want
+    })
+    if !reached {
+      XCTFail(
+        "premise: window \(win)'s in_place() row must read cursor line \(want); it reads"
+          + " \(String(describing: seen))", file: file, line: line)
+    }
+    return reached
+  }
+
+  /// Moves the cursor to `line`, column 1, and waits for the row to report it.
+  func moveCursor(to line: UInt32, file: StaticString = #filePath, at callLine: UInt = #line)
+    -> Bool
+  {
+    base.typeEx("call cursor(\(line), 1)")
+    return waitForCursorLine(line, file: file, line: callLine)
+  }
+
+  // MARK: - Keys
+
+  /// Types `text` into Neovim, one printable character at a time, as an editor pane's keys go.
+  func type(_ text: String) {
+    for scalar in text.unicodeScalars {
+      handle.send_key(
+        FfiKeyEvent(
+          kind: KeyKind.char.rawValue, ch: scalar.value, fnum: 0, ctrl: false, shift: false,
+          alt: false, meta: false))
+    }
+  }
+
+  /// Presses Return.
+  func pressReturn() {
+    handle.send_key(
+      FfiKeyEvent(
+        kind: KeyKind.enter.rawValue, ch: 0, fnum: 0, ctrl: false, shift: false, alt: false,
+        meta: false))
+  }
+
+  /// Presses Escape.
+  func pressEscape() {
+    handle.send_key(
+      FfiKeyEvent(
+        kind: KeyKind.esc.rawValue, ch: 0, fnum: 0, ctrl: false, shift: false, alt: false,
+        meta: false))
+  }
+
+  // MARK: - Reading a page
+
+  /// How far a height or an edge may stray from the one asked, in CSS pixels: WebKit lays a
+  /// height out in 1/64 px units.
+  static let tolerance = 1.0 / 32
+
+  /// How long a state that must hold is sampled for, at every wake.
+  static let settle: TimeInterval = 1.5
+
+  /// The script that answers a page's reading, as JSON. A row's text has its trailing spaces
+  /// trimmed, since a row holds every cell of the grid's width.
+  static let readingScript = """
+    const logic = window.__wolfInPlace;
+    const tagged = document.querySelectorAll('[data-wolf-unit]');
+    const hidden = Array.prototype.filter.call(
+      tagged, (e) => getComputedStyle(e).display === 'none'
+    ).map((e) => e.getAttribute('data-wolf-unit'));
+    const slot = document.querySelector('.wolf-slot');
+    const rows = slot
+      ? Array.prototype.slice.call(slot.querySelectorAll('.wolf-row'))
+          .sort((a, b) => Number(a.dataset.row) - Number(b.dataset.row))
+          .map((e) => e.textContent.replace(/ +$/, ''))
+      : [];
+    const box = document.querySelector('.wolf-cursor');
+    let cursor = null;
+    if (box) {
+      const style = getComputedStyle(box);
+      cursor = {
+        width: box.getBoundingClientRect().width,
+        border: style.borderTopStyle,
+        background: style.backgroundColor,
+      };
+    }
+    const units = {};
+    for (const e of tagged) {
+      const r = e.getBoundingClientRect();
+      units[e.getAttribute('data-wolf-unit')] = { text: e.textContent, top: r.top, bottom: r.bottom };
+    }
+    return JSON.stringify({
+      slot: logic ? logic.slot() : null,
+      slots: document.querySelectorAll('.wolf-slot').length,
+      hidden,
+      rows,
+      cell: logic ? logic.metrics() : null,
+      scroll: -document.documentElement.getBoundingClientRect().top,
+      viewport: innerHeight,
+      cursor,
+      units,
+    });
+    """
+
+  /// One reading of a page.
+  struct PageReading: Decodable {
+    /// A box in the document's coordinates, as `slot()` answers it.
+    struct Box: Decodable {
+      let top: Double
+      let left: Double
+      let width: Double
+      let height: Double
+    }
+    /// The page's cell and the grid that fits the page, as `metrics()` answers them.
+    struct Cell: Decodable {
+      let width: Double
+      let height: Double
+      let columns: Int
+      let rows: Int
+    }
+    /// The drawn cursor: its width, its computed `borderTopStyle` and `backgroundColor`.
+    struct Cursor: Decodable {
+      let width: Double
+      let border: String
+      let background: String
+    }
+    /// A tagged element: its `textContent`, and its top and bottom in the viewport.
+    struct Unit: Decodable {
+      let text: String
+      let top: Double
+      let bottom: Double
+    }
+    /// `slot()`'s box, `nil` when no slot stands.
+    let slot: Box?
+    /// The count of `.wolf-slot` elements.
+    let slots: Int
+    /// The `data-wolf-unit` of each tagged element whose computed `display` is `none`.
+    let hidden: [String]
+    /// The text of each `.wolf-row` in the slot, in `data-row` order.
+    let rows: [String]
+    /// `metrics()`'s answer, `nil` while the code face loads.
+    let cell: Cell?
+    /// How far the root's top sits above the viewport's.
+    let scroll: Double
+    /// `innerHeight`.
+    let viewport: Double
+    /// The drawn cursor, `nil` for none.
+    let cursor: Cursor?
+    /// Each tagged element by its `data-wolf-unit`.
+    let units: [String: Unit]
+  }
+
+  /// A reading and its raw text, or why the script answered none.
+  struct PageRead {
+    let reading: PageReading?
+    let raw: String
+
+    /// The reading without its units, for a failure message, or the raw text when it is none.
+    var summary: String {
+      guard let r = reading else { return raw }
+      let slot = r.slot.map { "{top \($0.top), height \($0.height)}" } ?? "nil"
+      let cell = r.cell.map { "{\($0.width) x \($0.height), \($0.columns) x \($0.rows)}" } ?? "nil"
+      let cursor = r.cursor.map { "{width \($0.width), \($0.border), \($0.background)}" } ?? "nil"
+      return "{slots \(r.slots), hidden \(r.hidden), rows \(r.rows), slot \(slot), cell \(cell),"
+        + " scroll \(r.scroll), viewport \(r.viewport), cursor \(cursor)}"
+    }
+  }
+
+  /// One reading of window `win`'s page, the pane's own when `nil`, with no render wake.
+  func readOnce(_ win: Int64? = nil) -> PageRead {
+    guard let web = container.previewWebViews[win ?? self.win] else {
+      return PageRead(reading: nil, raw: "(no web view)")
+    }
+    switch runInPage(Self.readingScript, in: web) {
+    case .success(let raw):
+      let reading = try? JSONDecoder().decode(PageReading.self, from: Data(raw.utf8))
+      return PageRead(reading: reading, raw: raw)
+    case .failure(let error):
+      return PageRead(reading: nil, raw: "(\(error))")
+    }
+  }
+
+  /// Runs render wakes, reading window `win`'s page after each and handing every read to `each`,
+  /// until `done` holds of a reading or `timeout` passes, `PreviewViewFixture.pageTimeout` when
+  /// `nil`; answers whether `done` held.
+  @discardableResult
+  func watch(
+    _ win: Int64? = nil, for timeout: TimeInterval? = nil,
+    until done: (PageReading) -> Bool = { _ in false }, each: (PageRead) -> Void = { _ in }
+  ) -> Bool {
+    base.live.waitFor(timeout: timeout ?? PreviewViewFixture.pageTimeout) {
+      container.onRenderWake()
+      let read = readOnce(win)
+      each(read)
+      return read.reading.map(done) ?? false
+    }
+  }
+
+  /// Runs render wakes, reading window `win`'s page after each, until `done` holds of a reading
+  /// or `PreviewViewFixture.pageTimeout` passes; answers the last read.
+  func read(_ win: Int64? = nil, until done: (PageReading) -> Bool) -> PageRead {
+    var last = PageRead(reading: nil, raw: "(no read)")
+    watch(win, until: done) { last = $0 }
+    return last
+  }
+
+  /// Why `read` is not window `win`'s page presented `unit` with `rows`, or `nil` when it is:
+  /// exactly `unit` hidden behind one slot holding `rows`, as tall as the rows of the frame core
+  /// holds for the window, in the page's cells.
+  func notPresented(_ read: PageRead, unit: String, rows: [String], win: Int64? = nil) -> String? {
+    guard let reading = read.reading else { return "no reading: \(read.raw)" }
+    var wrong: [String] = []
+    if reading.hidden != [unit] {
+      wrong.append("the hidden units are \(reading.hidden), not [\(unit)]")
+    }
+    if reading.slots != 1 {
+      wrong.append("\(reading.slots) slots stand, not 1")
+    }
+    if reading.rows != rows {
+      wrong.append("the slot's rows are \(reading.rows), not \(rows)")
+    }
+    let frame = coreFrame(win)
+    if let slot = reading.slot, let cell = reading.cell, let frame {
+      let want = Double(frame.rows) * cell.height
+      if abs(slot.height - want) > Self.tolerance {
+        wrong.append(
+          "the slot is \(slot.height) px tall, not the frame's \(frame.rows) rows of"
+            + " \(cell.height) px, \(want) px")
+      }
+    } else {
+      wrong.append(
+        "the slot, the page's cell or core's frame is missing: slot \(String(describing: reading.slot)),"
+          + " cell \(String(describing: reading.cell)), frame \(String(describing: frame))")
+    }
+    return wrong.isEmpty ? nil : wrong.joined(separator: "; ") + ". The reading is \(read.summary)"
+  }
+
+  /// Whether `reading` is window `win`'s page presented `unit` with `rows`, as `notPresented`
+  /// judges it.
+  func presents(_ reading: PageReading, unit: String, rows: [String], win: Int64? = nil) -> Bool {
+    notPresented(PageRead(reading: reading, raw: ""), unit: unit, rows: rows, win: win) == nil
+  }
+
+  // MARK: - Core's frame
+
+  /// The frame core holds for a window, as its presentation carries it.
+  struct CoreFrame: Equatable {
+    /// The version of the body the frame names.
+    let version: UInt64
+    /// The range's first line in that body's unit table.
+    let first: Int
+    /// The range's last line.
+    let last: Int
+    /// The screen rows the range takes.
+    let rows: Int
+    /// How many of those rows lie above the window's first row.
+    let anchor: Int
+  }
+
+  /// The frame of window `win`, the pane's own when `nil`, decoded from
+  /// `in_place_frame(win, false).presentation()`; `nil` while it has none.
+  func coreFrame(_ win: Int64? = nil) -> CoreFrame? {
+    let text = handle.in_place_frame(win ?? self.win, false).presentation().toString()
+    guard
+      let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+      let frame = object["frame"] as? [String: Any],
+      let version = (frame["version"] as? NSNumber)?.uint64Value,
+      let first = (frame["first"] as? NSNumber)?.intValue,
+      let last = (frame["last"] as? NSNumber)?.intValue,
+      let rows = (frame["rows"] as? NSNumber)?.intValue,
+      let anchor = (frame["anchor"] as? NSNumber)?.intValue
+    else { return nil }
+    return CoreFrame(version: version, first: first, last: last, rows: rows, anchor: anchor)
+  }
+
+  // MARK: - The grid
+
+  /// A grid's size in cells.
+  struct GridCells: Equatable, CustomStringConvertible {
+    let cols: Int
+    let rows: Int
+
+    var description: String { "\(cols) x \(rows)" }
+  }
+
+  /// The grid bound to window `win`'s pane, the pane's own when `nil`; `nil` when unbound.
+  func boundGrid(_ win: Int64? = nil) -> UInt64? {
+    container.paneForWin(win ?? self.win).flatMap { container.panes[$0]?.boundGrid }
+  }
+
+  /// The size Neovim holds for window `win`'s grid; `nil` when the pane has none.
+  func gridCells(_ win: Int64? = nil) -> GridCells? {
+    guard let grid = boundGrid(win) else { return nil }
+    let size = handle.grid_size(grid)
+    return GridCells(cols: Int(size.cols), rows: Int(size.rows))
+  }
+
+  /// The size the native cells give window `win`'s grid, as the container sizes a plain grid.
+  func nativeGrid(_ win: Int64? = nil) -> GridCells? {
+    guard let pane = container.paneForWin(win ?? self.win), let grid = boundGrid(win),
+      let rect = container.paneRects().first(where: { $0.0 == pane })?.1
+    else { return nil }
+    let geometry = container.geometry(
+      for: container.gridRect(ofPane: rect), fullWidth: container.fullWidth(forGrid: grid))
+    return GridCells(cols: geometry.cols, rows: geometry.rows)
+  }
+
+  /// The grid window `win`'s page answers through `metrics()`, its columns and rows, asked again
+  /// once the fonts settle while it answers `null`; `nil` when it answers none.
+  func pageGrid(_ win: Int64? = nil) -> GridCells? {
+    guard let web = container.previewWebViews[win ?? self.win] else { return nil }
+    let script = """
+      const logic = window.__wolfInPlace;
+      if (!logic) { return ''; }
+      let m = logic.metrics();
+      if (m === null) {
+        await document.fonts.ready;
+        m = logic.metrics();
+      }
+      return m === null ? '' : m.columns + ' ' + m.rows;
+      """
+    guard case .success(let answer) = runInPage(script, in: web) else { return nil }
+    let parts = answer.split(separator: " ").compactMap { Int($0) }
+    guard parts.count == 2 else { return nil }
+    return GridCells(cols: parts[0], rows: parts[1])
   }
 }
