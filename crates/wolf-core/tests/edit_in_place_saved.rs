@@ -26,12 +26,11 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use common::{
-    hermetic_state_dir, hold_setting, mode_for, pane_edit_mode, pane_window, poll_layout,
-    poll_until, settings, split_by_op, start_core_at, start_panes, start_served_panes,
-    wait_edit_mode, window_file, FlushWaiter,
+    hermetic_state_dir, hold_setting, leaf_index, mode_for, pane_edit_mode, pane_window,
+    poll_layout, poll_until, settings, split_by_op, start_core_at, start_panes, start_served_panes,
+    wait_edit_mode, window_file, written, FlushWaiter,
 };
 use wolf_core::app_state::{
     Layout, Node, Pane, PaneOrientation, Tab, TabContent, TabEntry, WindowEntry,
@@ -43,9 +42,6 @@ use wolf_core::{
 
 /// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
 type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
-
-/// How long a case waits for the store's writer.
-const STORE_FLUSH: Duration = Duration::from_secs(10);
 
 /// The name of the file a saved tab names and the case never writes.
 const GONE: &str = "gone.md";
@@ -182,16 +178,6 @@ fn leaf_files<C: CoreApi>(core: &C, waiter: &FlushWaiter, layout: &PaneLayout) -
     .collect()
 }
 
-/// The position of `pane` among `layout`'s leaves, depth-first: the index a saved tab names it
-/// by.
-fn leaf_index(layout: &PaneLayout, pane: PaneId) -> usize {
-    layout
-        .leaves()
-        .iter()
-        .position(|&p| p == pane)
-        .unwrap_or_else(|| panic!("pane {pane} is no leaf of {layout:?}"))
-}
-
 /// The saved panes of `tab`, depth-first.
 fn saved_panes(tab: &Tab) -> Vec<Pane> {
     tab.content
@@ -204,20 +190,6 @@ fn saved_panes(tab: &Tab) -> Vec<Pane> {
 /// Whether `pane` is a saved edit pane whose `in_place` is `in_place`.
 fn is_edit(pane: Option<&Pane>, in_place: bool) -> bool {
     matches!(pane, Some(Pane::Edit { in_place: i, .. }) if *i == in_place)
-}
-
-/// The tab `store` wrote for its one window, after a sync and a flush; `None` when no window
-/// was written.
-fn written<C: CoreApi>(core: &C, store: &AppStateStore) -> Option<Tab> {
-    core.sync_panes();
-    assert!(
-        store.flush(STORE_FLUSH),
-        "flush must return true within {STORE_FLUSH:?}: the writer never attempted the write"
-    );
-    store
-        .window_state()
-        .and_then(|state| state.windows.into_iter().next())
-        .and_then(|window| window.tabs.into_iter().next())
 }
 
 /// Splits `first`'s pane and waits for the split's mode, asserting it is `Plain`, then toggles

@@ -49,6 +49,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use wolf_core::markdown::unit_key;
 use wolf_core::{
     code_blocks, render_html, render_html_with_highlights, theme_css, BlockHighlight,
     HighlightSpan, HighlightStyle, PreviewTheme,
@@ -62,6 +63,12 @@ use wolf_core::{
 // The anchor id format is `wl-{L}-{C}` with double-quoted `id="…"`.
 fn marker_id(line: u32, col: u32) -> String {
     format!("id=\"wl-{line}-{col}\"")
+}
+
+/// The start tag of a paragraph that is the unit `unit`, `F-L`, as its tag names it with the
+/// process's key (specs/markdown-stylesheet.md#unit-tags).
+fn tagged_p(unit: &str) -> String {
+    format!("<p data-wolf-unit=\"{unit} {}\">", unit_key())
 }
 
 /// `html` from its `<body` tag on, or a marker saying it has none: what a failure
@@ -135,9 +142,9 @@ fn render_html_wraps_body_in_a_themed_document() {
         "`# Title` must render an <h1>: {shown}"
     );
     assert!(
-        html.contains("<p data-wolf-unit=\"3-3\">"),
-        "`Hello` must render a <p> tagged as the unit of line 3, `<p data-wolf-unit=\"3-3\">`: \
-         {shown}"
+        html.contains(&tagged_p("3-3")),
+        "`Hello` must render a <p> tagged as the unit of line 3, `{}`: {shown}",
+        tagged_p("3-3")
     );
     assert!(
         html.contains("Title") && html.contains("Hello"),
@@ -356,14 +363,15 @@ fn multi_line_paragraph_collapses_its_markers_before_the_single_p() {
     let shown = shown_body(&html);
 
     assert_eq!(
-        html.matches("<p data-wolf-unit=\"1-3\">").count(),
+        html.matches(&tagged_p("1-3")).count(),
         1,
-        "the three lines must render as exactly one <p>, tagged as the unit of lines 1-3, \
-         `<p data-wolf-unit=\"1-3\">`: {shown}"
+        "the three lines must render as exactly one <p>, tagged as the unit of lines 1-3, `{}`: \
+         {shown}",
+        tagged_p("1-3")
     );
     let p_idx = html
-        .find("<p data-wolf-unit=\"1-3\">")
-        .expect("the paragraph must render a <p data-wolf-unit=\"1-3\">");
+        .find(&tagged_p("1-3"))
+        .expect("the paragraph must render a <p> tagged as the unit of lines 1-3");
 
     for line in 1..=3u32 {
         let marker = marker_id(line, 0);
@@ -2589,10 +2597,10 @@ fn long_single_line_paragraph_anchors_inside_the_paragraph() {
     let html = render_html(&source, PreviewTheme::Default);
     let shown = shown_body(&html);
 
-    let p_open = html.find("<p data-wolf-unit=\"3-3\">").unwrap_or_else(|| {
+    let p_open = html.find(&tagged_p("3-3")).unwrap_or_else(|| {
         panic!(
-            "the long line must render one <p>, tagged as the unit of line 3, \
-             `<p data-wolf-unit=\"3-3\">`: {shown}"
+            "the long line must render one <p>, tagged as the unit of line 3, `{}`: {shown}",
+            tagged_p("3-3")
         )
     });
     let p_close = html
@@ -2791,14 +2799,15 @@ fn column_zero_markers_still_collapse_to_the_block_top() {
     let shown = shown_body(&html);
 
     assert_eq!(
-        html.matches("<p data-wolf-unit=\"1-3\">").count(),
+        html.matches(&tagged_p("1-3")).count(),
         1,
         "the three hard lines must render as exactly one <p>, tagged as the unit of lines 1-3, \
-         `<p data-wolf-unit=\"1-3\">`: {shown}"
+         `{}`: {shown}",
+        tagged_p("1-3")
     );
     let p_open = html
-        .find("<p data-wolf-unit=\"1-3\">")
-        .expect("the paragraph must render a <p data-wolf-unit=\"1-3\">");
+        .find(&tagged_p("1-3"))
+        .expect("the paragraph must render a <p> tagged as the unit of lines 1-3");
     let p_close = html
         .find("</p>")
         .unwrap_or_else(|| panic!("the <p> must be closed: {shown}"));

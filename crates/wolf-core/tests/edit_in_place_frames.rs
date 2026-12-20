@@ -16,9 +16,9 @@
 //!
 //! A case whose assertions hold for any client takes any `CoreApi` and runs twice: `<name>` on a
 //! `WolfCore` in process, and `<name>_through_server` on a `SessionClient` through a session
-//! server. W13 runs in process alone, for the reason `edit_in_place_page.rs`'s I11 gives, and W15
-//! in process alone, since what it asserts is Neovim's refit, which a session client relays as
-//! W12 covers.
+//! server. W13 also runs through a server with a [`Recorder`], so that the publish of the
+//! restart's reset is judged with the rest, and W15 runs in process alone, since what it asserts
+//! is Neovim's refit, which a session client relays as W12 covers.
 //!
 //! ## The recorder
 //!
@@ -29,7 +29,7 @@
 //! case asserts that no recorded snapshot holds a frame for a window whose `in_place` entry is gone
 //! or shows another buffer.
 //!
-//! The row check of W2 and W4 reads a frame of the case's buffer against the grid published with
+//! The row check of W1, W2 and W4 reads a frame of the case's buffer against the grid published with
 //! it: row `k` of the window's grid holds buffer line `first_line + anchor + k`, for each row the
 //! range takes from the window's first. It holds only on a fixture no line of which wraps. It
 //! leaves out a frame of the buffer the window shows before the case's document, whose rows are
@@ -61,7 +61,10 @@
 //!   next body's unit holding line 5 is lines 3 to 5 (W10).
 //! - P8, with `tools/nvim-probe.sh`: `:set scrolloff=3` sets the global value and leaves the
 //!   current window none of its own, and a split copies the local value of the window it splits
-//!   into the new window (W5). W5 asserts the global value.
+//!   into the new window (W5). W5 asserts the global value. After `:set scrolloff=3`,
+//!   `:setlocal scrolloff=5` gives the window a local 5 beside the global 3, measured with
+//!   `tools/nvim-probe.sh --ex 'set scrolloff=3' --ex 'setlocal scrolloff=5' --eval
+//!   '[&l:scrolloff, &g:scrolloff, &scrolloff]'`, which printed `[5,3,5]` (W5).
 //! - P9, with a msgpack UI client in Lua over `vim.mpack.Session`, run by `nvim --clean -l`, which
 //!   spawned `nvim --embed --clean -u runtime/nvim/init.lua -i NONE` and attached at 40 by 20, on
 //!   a first line of 30 columns, with `completeopt=menu,menuone,noinsert`: after `A`, ` s` and
@@ -621,25 +624,44 @@ fn start_recorded(text: &str, units: &[(u32, u32)]) -> Recorded {
 
 // --- W1 ----------------------------------------------------------------------------------------
 
-/// An edit of W1: its keys, its frame's `(first_line, last_line, rows)` and each grid row it
-/// changes with the text the row then holds.
+/// An edit of W1: its keys, its frame's `(first_line, last_line, rows)`, each grid row it
+/// changes with the text the row then holds, and the document's text after it, `None` for one
+/// whose rows the row check cannot read.
 struct Edit {
     keys: String,
     frame: (u32, u32, u32),
     changed: &'static [(usize, &'static str)],
+    text: Option<String>,
 }
 
 /// An [`Edit`].
-fn edit(keys: &str, frame: (u32, u32, u32), changed: &'static [(usize, &'static str)]) -> Edit {
+fn edit(
+    keys: &str,
+    frame: (u32, u32, u32),
+    changed: &'static [(usize, &'static str)],
+    text: Option<String>,
+) -> Edit {
     Edit {
         keys: keys.to_owned(),
         frame,
         changed,
+        text,
     }
 }
 
+/// [`FRAMES_DOC`] with its lines changed by `change`.
+fn frames_doc_with(change: impl FnOnce(&mut Vec<&'static str>)) -> String {
+    let mut lines: Vec<&'static str> = FRAMES_DOC.lines().collect();
+    change(&mut lines);
+    lines.iter().map(|line| format!("{line}\n")).collect()
+}
+
 /// W1: after each edit, one published snapshot holds the frame with the edit's rows and the grid
-/// rows the edit changed, with the view's top line on the range's first line.
+/// rows the edit changed, with the view's top line on the range's first line. Every published
+/// snapshot passes the row check against the text it shows: [`FRAMES_DOC`] before the first
+/// edit, and around each edit the text before it up to the first snapshot holding its frame and
+/// the edit's own from there. The snapshots from the wrapping edit until its undo lands are left
+/// out, since the check holds only where no line wraps.
 #[test]
 fn an_edit_publishes_its_frame_with_its_rows() {
     let _lock = hold_setting();
@@ -647,6 +669,7 @@ fn an_edit_publishes_its_frame_with_its_rows() {
         served,
         mut recorder,
         win,
+        buf,
         ..
     } = start_recorded(FRAMES_DOC, &FRAMES_UNITS);
     let (client, waiter) = (&served.client, &served.waiter);
@@ -657,24 +680,49 @@ fn an_edit_publishes_its_frame_with_its_rows() {
         "premise: window {win} is wider than line 3's `alpha one`; it is {width} columns"
     );
 
+    let undone = || Some(FRAMES_DOC.to_owned());
     let edits = [
-        edit("6Go", (3, 7, 5), &[(5, "bravo one")]),
-        edit("<Esc>u", (3, 6, 4), &[(4, "bravo one")]),
+        edit(
+            "6Go",
+            (3, 7, 5),
+            &[(5, "bravo one")],
+            Some(frames_doc_with(|l| l.insert(6, ""))),
+        ),
+        edit("<Esc>u", (3, 6, 4), &[(4, "bravo one")], undone()),
         edit(
             &wrap_line_3(width),
             (3, 6, 5),
             &[(0, "alpha"), (2, "alpha two")],
+            None,
         ),
-        edit("u", (3, 6, 4), &[(4, "bravo one")]),
-        edit("4G2|i<CR><Esc>", (3, 7, 5), &[(1, "a"), (2, "lpha two")]),
-        edit("u", (3, 6, 4), &[(4, "bravo one")]),
-        edit("4Gdd", (3, 5, 3), &[(1, "alpha three")]),
-        edit("u", (3, 6, 4), &[(4, "bravo one")]),
+        edit("u", (3, 6, 4), &[(4, "bravo one")], undone()),
+        edit(
+            "4G2|i<CR><Esc>",
+            (3, 7, 5),
+            &[(1, "a"), (2, "lpha two")],
+            Some(frames_doc_with(|l| {
+                l[3] = "a";
+                l.insert(4, "lpha two");
+            })),
+        ),
+        edit("u", (3, 6, 4), &[(4, "bravo one")], undone()),
+        edit(
+            "4Gdd",
+            (3, 5, 3),
+            &[(1, "alpha three")],
+            Some(frames_doc_with(|l| {
+                l.remove(3);
+            })),
+        ),
+        edit("u", (3, 6, 4), &[(4, "bravo one")], undone()),
     ];
+    // Each edit's mark and the index of the first snapshot holding its frame.
+    let mut landed: Vec<(usize, usize)> = Vec::new();
     for Edit {
         keys,
         frame: expected,
         changed,
+        ..
     } in &edits
     {
         let from = recorder.mark();
@@ -709,6 +757,7 @@ fn an_edit_publishes_its_frame_with_its_rows() {
              frame, right of the first with the rows, of the {} records since the edit's {from}",
             recorder.records.len()
         );
+        landed.push((from, at_frame));
         let record = &recorder.records[at_frame];
         let frame = record.frame(win).copied();
         let seen = (
@@ -746,8 +795,55 @@ fn an_edit_publishes_its_frame_with_its_rows() {
          row, one of {LINE_3_ROW_0:?}, in grid row 0; the seq and row 0 of those that do not: \
          {unpinned:?}"
     );
+
+    let misses = edit_row_misses(&recorder.records, win, buf, &edits, &landed);
+    assert!(
+        misses.is_empty(),
+        "in every published snapshot around W1's edits, row k of window {win}'s grid must hold \
+         line first_line + anchor + k of its frame's range in the text the snapshot shows; the \
+         rows that do not, each by the text it was read against: {misses:?}"
+    );
     recorder.assert_no_stale_frame();
     served.end();
+}
+
+/// [`row_misses`] over every one of `records` that W1's `edits` publish, each edit's mark and
+/// first snapshot with its frame being `landed`'s: the records before the first mark against
+/// [`FRAMES_DOC`], those from each mark to its landing against the text before the edit, and
+/// those from the landing to the next mark, or the end, against the edit's own text. The records
+/// whose text an edit gives as `None`, from its mark to the next edit's landing, are left out.
+fn edit_row_misses(
+    records: &[Record],
+    win: i64,
+    buf: i64,
+    edits: &[Edit],
+    landed: &[(usize, usize)],
+) -> Vec<String> {
+    let start = landed.first().map_or(records.len(), |&(from, _)| from);
+    let mut spans: Vec<(usize, usize, Option<&str>, String)> = vec![(
+        0,
+        start,
+        Some(FRAMES_DOC),
+        "before the first edit".to_owned(),
+    )];
+    let mut before = Some(FRAMES_DOC);
+    for (i, (edit, &(from, at))) in edits.iter().zip(landed).enumerate() {
+        let text = edit.text.as_deref();
+        let next = landed.get(i + 1).map_or(records.len(), |&(from, _)| from);
+        let ahead = before.filter(|_| text.is_some());
+        spans.push((from, at, ahead, format!("before {} landed", edit.keys)));
+        spans.push((at, next, text, format!("after {}", edit.keys)));
+        before = text;
+    }
+    spans
+        .into_iter()
+        .filter_map(|(from, to, text, what)| Some((&records[from..to], text?, what)))
+        .flat_map(|(span, text, what)| {
+            row_misses(span, win, buf, text)
+                .into_iter()
+                .map(move |miss| format!("{what}: {miss}"))
+        })
+        .collect()
 }
 
 // --- W2 ----------------------------------------------------------------------------------------
@@ -1020,7 +1116,9 @@ fn scrolloffs<C: CoreApi>(core: &C, wins: &[i64], probe: &Path) -> Vec<String> {
 }
 
 /// W5's body: with a global `scrolloff` of 3 typed in the listed window, the window's is 0 while
-/// listed and 3 once its pane is plain, and a window split from it takes 3 once plain.
+/// listed and 3 once its pane is plain, and a window split from it takes 3 once plain. Then a
+/// local `scrolloff` of 5 typed in the listed window leaves it 0 while listed, and the window
+/// reads 5 once its pane is plain, over the global 3.
 fn scrolloff_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let _lock = hold_setting();
     let case = start_on(start, FRAMES_DOC, &FRAMES_UNITS);
@@ -1072,6 +1170,26 @@ fn scrolloff_case<C: CoreApi>(start: fn() -> Panes<C>) {
         "a window split from window {win}, which held scrolloff 0 while listed, must read the \
          global 3 once its own pane is plain, while {win} stays listed at 0; left is the split \
          window's {split} and {win}'s effective values"
+    );
+
+    focus_pane_now(core, waiter, case.pane);
+    ex_command(core, "setlocal scrolloff=5");
+    let read = scrolloffs(core, &[win], probe);
+    assert_eq!(
+        read,
+        ["0"],
+        "with :setlocal scrolloff=5 typed in window {win}, which edits in place, its scrolloff \
+         must stay 0; left is its effective value"
+    );
+    flip(core, "from in place to plain after the :setlocal");
+    wait_entry(core, waiter, win, false);
+    let read = scrolloffs(core, &[win], probe);
+    assert_eq!(
+        read,
+        ["5"],
+        "once its pane is plain, window {win} must take back the local scrolloff 5 typed while \
+         listed, beside a global 3; left is its effective value, which reads 3 when the typed \
+         local value was not kept"
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }
@@ -1612,8 +1730,7 @@ fn a_session_clients_snapshot_holds_the_servers_frames() {
 // --- W13 ---------------------------------------------------------------------------------------
 
 /// W13: after a Neovim restart, the window the restarted Neovim shows the document in has a
-/// frame again with no edit, naming its new body's tick. In process alone, for I11's reason in
-/// `edit_in_place_page.rs`.
+/// frame again with no edit, naming its new body's tick.
 #[test]
 fn a_frame_comes_back_after_a_restart_with_no_edit() {
     let _lock = hold_setting();
@@ -1659,6 +1776,62 @@ fn a_frame_comes_back_after_a_restart_with_no_edit() {
         },
     );
     case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W13 through a session server, with a [`Recorder`]: W13's steps, and no published snapshot,
+/// the restart's reset among them, holds a frame for a window whose `in_place` entry is gone or
+/// shows another buffer.
+#[test]
+fn a_frame_comes_back_after_a_restart_with_no_edit_through_server() {
+    let _lock = hold_setting();
+    let Recorded {
+        served,
+        mut recorder,
+        ..
+    } = start_recorded(FRAMES_DOC, &FRAMES_UNITS);
+    let (client, waiter) = (&served.client, &served.waiter);
+
+    self_sigkill(client);
+    poll_until(
+        waiter,
+        "liveness() to become Dead after the SIGKILL",
+        || client.liveness(),
+        |l| *l == Liveness::Dead,
+    );
+    assert!(
+        matches!(client.restart_nvim(), Ok(true)),
+        "premise: restart_nvim from Dead must respawn Neovim"
+    );
+    let w = poll_until(
+        waiter,
+        &format!("premise: the restarted Neovim's active window to have a grid and show {DOC}"),
+        || {
+            let active = client.read_snapshot().active_win;
+            active.filter(|w| window_file(client, *w).as_deref() == Some(DOC))
+        },
+        |w| w.is_some_and(|w| grid_of_win(client, w).is_some()),
+    )
+    .expect("poll_until returned only once the active window showed the document");
+    let b2 =
+        window_bufnr(client, w).expect("the poll returned only once the window showed a buffer");
+
+    poll_synced(
+        client,
+        waiter,
+        &format!(
+            "with no key sent, window {w} in the restarted Neovim to have a frame naming the tick \
+             of buffer {b2}'s body; the last observation is the frame and the body's tick"
+        ),
+        |c| (frame_in(c, w), c.preview_body(b2).map(|body| body.tick)),
+        |(frame, tick)| {
+            frame
+                .as_ref()
+                .zip(tick.as_ref())
+                .is_some_and(|(f, t)| f.tick == *t)
+        },
+    );
+    recorder.assert_no_stale_frame();
+    served.end();
 }
 
 // --- W14 ---------------------------------------------------------------------------------------

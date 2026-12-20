@@ -10,7 +10,7 @@ The markers are stable and each unique to one file. `--wolf-baseline` is base.cs
 
 ## Edge resets skip leading anchors
 
-The text audits cannot catch a declaration that exists, is spelled correctly and still applies to the wrong element. `MarkerInjector` flushes its column-zero `<span class="wolf-src">` anchors as raw HTML before each block's opening tag, and `wl-1-0` sits at byte offset 0, so the body's first child is an anchor rather than the first block.
+The text audits cannot catch a declaration that exists, is spelled correctly and still applies to the wrong element. `MarkerInjector` flushes its column-zero `<span class="wolf-src">` anchors as raw HTML before each block's opening tag, and the body opens with the `.wolf-src` span that declares its [unit key](../../../../specs/markdown-stylesheet.md#the-key), then `wl-1-0`, so the body's first child is a zero-size span rather than the first block.
 
 A naive `body.wolf-markdown > *:first-child { margin-top: 0 }` matches that span and leaves the opening `<h1>` with its full heading margin-top. The body has no padding, so whether that margin collapses through the body's top edge or sits inside it, the heading lands that far below the top edge.
 

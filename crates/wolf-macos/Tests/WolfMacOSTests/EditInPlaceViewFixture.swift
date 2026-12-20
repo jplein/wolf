@@ -261,13 +261,22 @@ final class EditInPlaceViewFixture {
   static let settle: TimeInterval = 1.5
 
   /// The script that answers a page's reading, as JSON. A row's text has its trailing spaces
-  /// trimmed, since a row holds every cell of the grid's width.
+  /// trimmed, since a row holds every cell of the grid's width. It reads an element as tagged
+  /// only when its `data-wolf-unit` carries the key the body's first node declares, as the page
+  /// logic does (specs/markdown-stylesheet.md#the-key), and names it by its unit, `F-L`.
   static let readingScript = """
     const logic = window.__wolfInPlace;
-    const tagged = document.querySelectorAll('[data-wolf-unit]');
-    const hidden = Array.prototype.filter.call(
-      tagged, (e) => getComputedStyle(e).display === 'none'
-    ).map((e) => e.getAttribute('data-wolf-unit'));
+    const first = document.body.firstChild;
+    const key = first && first.nodeType === Node.ELEMENT_NODE
+      ? first.getAttribute('data-wolf-key') : null;
+    const unitOf = (e) => {
+      const m = /^(\\d+-\\d+) (\\S+)$/.exec(e.getAttribute('data-wolf-unit'));
+      return m && m[2] === key ? m[1] : null;
+    };
+    const tagged = Array.prototype.filter.call(
+      document.querySelectorAll('[data-wolf-unit]'), (e) => unitOf(e) !== null
+    );
+    const hidden = tagged.filter((e) => getComputedStyle(e).display === 'none').map(unitOf);
     const slot = document.querySelector('.wolf-slot');
     const rows = slot
       ? Array.prototype.slice.call(slot.querySelectorAll('.wolf-row'))
@@ -287,7 +296,7 @@ final class EditInPlaceViewFixture {
     const units = {};
     for (const e of tagged) {
       const r = e.getBoundingClientRect();
-      units[e.getAttribute('data-wolf-unit')] = { text: e.textContent, top: r.top, bottom: r.bottom };
+      units[unitOf(e)] = { text: e.textContent, top: r.top, bottom: r.bottom };
     }
     return JSON.stringify({
       slot: logic ? logic.slot() : null,
@@ -334,7 +343,7 @@ final class EditInPlaceViewFixture {
     let slot: Box?
     /// The count of `.wolf-slot` elements.
     let slots: Int
-    /// The `data-wolf-unit` of each tagged element whose computed `display` is `none`.
+    /// The unit, `F-L`, of each tagged element whose computed `display` is `none`.
     let hidden: [String]
     /// The text of each `.wolf-row` in the slot, in `data-row` order.
     let rows: [String]
@@ -346,7 +355,7 @@ final class EditInPlaceViewFixture {
     let viewport: Double
     /// The drawn cursor, `nil` for none.
     let cursor: Cursor?
-    /// Each tagged element by its `data-wolf-unit`.
+    /// Each tagged element by its unit, `F-L`.
     let units: [String: Unit]
   }
 

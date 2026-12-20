@@ -159,7 +159,9 @@ pub const PAGE_GRID_JS: &str = "(function () {
 /// The page reading the active-range log carries, a JSON string with these keys:
 ///
 /// - `slot`, what `slot()` answers;
-/// - `hidden`, the `data-wolf-unit` of each element whose computed `display` is `none`;
+/// - `hidden`, the unit, `F-L`, of each tagged element whose computed `display` is `none`, a
+///   tagged element being one whose `data-wolf-unit` names its unit with the key the body's
+///   first node declares (specs/markdown-stylesheet.md#the-key);
 /// - `hiddenText`, for each unit with a hidden element, the `textContent` of its elements in
 ///   document order;
 /// - `scroll`, how far the root's top sits above the viewport's;
@@ -175,8 +177,15 @@ pub const PAGE_GRID_JS: &str = "(function () {
 pub const PAGE_READING_JS: &str = "(function () {
   var logic = window.__wolfInPlace;
   var root = document.documentElement.getBoundingClientRect().top;
-  var tagged = Array.prototype.slice.call(document.querySelectorAll('[data-wolf-unit]'));
-  var unit = function (e) { return e.getAttribute('data-wolf-unit'); };
+  var first = document.body.firstChild;
+  var key = first && first.nodeType === Node.ELEMENT_NODE ? first.getAttribute('data-wolf-key') : null;
+  var named = /^(\\d+-\\d+) (\\S+)$/;
+  var unit = function (e) {
+    var m = named.exec(e.getAttribute('data-wolf-unit'));
+    return m && m[2] === key ? m[1] : null;
+  };
+  var tagged = Array.prototype.slice.call(document.querySelectorAll('[data-wolf-unit]'))
+    .filter(function (e) { return unit(e) !== null; });
   var hidden = tagged.filter(function (e) { return getComputedStyle(e).display === 'none'; })
     .map(unit);
   var hiddenText = {};
@@ -187,7 +196,7 @@ pub const PAGE_READING_JS: &str = "(function () {
   var tops = {};
   tagged.forEach(function (e) {
     var u = unit(e);
-    if (tops.hasOwnProperty(u) || e.classList.contains('wolf-src')) { return; }
+    if (tops.hasOwnProperty(u) || e.tagName === 'SPAN') { return; }
     if (e.getClientRects().length === 0) { return; }
     tops[u] = e.getBoundingClientRect().top - root;
   });

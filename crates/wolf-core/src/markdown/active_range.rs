@@ -43,38 +43,45 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   const OVERSCAN_ROWS = "##,
     overscan_rows!(),
     r##";
-  const UNIT = /^(\d+)-(\d+)$/;
-  const OPENING = /^wolf-unit (\d+-\d+)$/;
-  const lines = (unit) => {
-    const m = UNIT.exec(unit);
-    return m ? [Number(m[1]), Number(m[2])] : null;
+  // A tag counts only with the key the body's first node declares, which a document cannot know.
+  // See specs/markdown-stylesheet.md#the-key
+  const keyOf = () => {
+    const first = document.body.firstChild;
+    return first && first.nodeType === Node.ELEMENT_NODE ? first.getAttribute('data-wolf-key') : null;
   };
-  const tagOf = (node) => {
+  const NAMED = /^(\d+)-(\d+) (\S+)$/;
+  const OPENING = /^wolf-unit (.+)$/;
+  const nameOf = (value, key) => {
+    const m = value === null ? null : NAMED.exec(value);
+    if (!m || m[3] !== key) {
+      return null;
+    }
+    return { unit: m[1] + '-' + m[2], lines: [Number(m[1]), Number(m[2])] };
+  };
+  const tagOf = (node, key) => {
     if (node.nodeType === Node.COMMENT_NODE) {
       const m = OPENING.exec(node.data);
-      return m && lines(m[1]) ? { kind: 'raw', node, unit: m[1], lines: lines(m[1]) } : null;
+      const name = m && nameOf(m[1], key);
+      return name ? { kind: 'raw', node, ...name } : null;
     }
     if (node.nodeType !== Node.ELEMENT_NODE || !node.hasAttribute('data-wolf-unit')) {
       return null;
     }
-    const unit = node.getAttribute('data-wolf-unit');
-    if (!lines(unit)) {
+    const name = nameOf(node.getAttribute('data-wolf-unit'), key);
+    if (!name) {
       return null;
     }
-    const kind = node.classList.contains('wolf-src')
-      ? 'run'
-      : node.tagName === 'LI'
-        ? 'item'
-        : 'element';
-    return { kind, node, unit, lines: lines(unit) };
+    const kind = node.tagName === 'SPAN' ? 'run' : node.tagName === 'LI' ? 'item' : 'element';
+    return { kind, node, ...name };
   };
   const walk = (root, visit) => {
+    const key = keyOf();
     const walker = document.createTreeWalker(
       root,
       NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT,
     );
     for (let node = walker.currentNode; node; node = walker.nextNode()) {
-      const tag = tagOf(node);
+      const tag = tagOf(node, key);
       if (tag && visit(tag) === false) {
         return;
       }
@@ -164,6 +171,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     applied = { slot: null, styled: [], holders: [] };
   };
   const apply = () => {
+    const key = keyOf();
     const shares = (tag) => tag.lines[0] <= range.last && tag.lines[1] >= range.first;
     const active = [];
     walk(document.body, (tag) => {
@@ -209,10 +217,10 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       } else if (tag.kind === 'run') {
         const isEnd = (node) =>
           node.nodeType === Node.ELEMENT_NODE &&
-          node.getAttribute('data-wolf-unit-end') === tag.unit;
+          node.getAttribute('data-wolf-unit-end') === tag.unit + ' ' + key;
         hold(tag.node, tag.unit, isEnd, 'span');
       } else if (tag.kind === 'raw') {
-        const closing = '/wolf-unit ' + tag.unit;
+        const closing = '/wolf-unit ' + tag.unit + ' ' + key;
         const isEnd = (node) => node.nodeType === Node.COMMENT_NODE && node.data === closing;
         hold(tag.node, tag.unit, isEnd, 'div');
       }

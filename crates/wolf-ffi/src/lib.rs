@@ -3662,7 +3662,19 @@ pub fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPr
 
 /// The stylesheet fixtures of wolf-core's `tests/testdata/stylesheet/`, each by its file stem,
 /// which [`wolf_ffi_dom_fixture`] and [`wolf_ffi_dom_check`] serve.
-const DOM_FIXTURES: [(&str, &str); 7] = [
+const DOM_FIXTURES: [(&str, &str); 10] = [
+    (
+        "authored-attribute",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/authored-attribute.markdown"),
+    ),
+    (
+        "authored-comments",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/authored-comments.markdown"),
+    ),
+    (
+        "authored-span",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/authored-span.markdown"),
+    ),
     (
         "headings",
         include_str!("../../wolf-core/tests/testdata/stylesheet/headings.markdown"),
@@ -3775,7 +3787,19 @@ fn dom_fixture(name: &str) -> Option<&'static str> {
 /// The active-range fixtures of wolf-core's `tests/testdata/active-range/`, each by its file
 /// stem, which [`wolf_ffi_active_range_fixture`], [`wolf_ffi_active_range_scenario`] and
 /// [`wolf_ffi_active_range_check`] serve.
-const ACTIVE_RANGE_FIXTURES: [(&str, &str); 7] = [
+const ACTIVE_RANGE_FIXTURES: [(&str, &str); 10] = [
+    (
+        "authored-attribute",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-attribute.markdown"),
+    ),
+    (
+        "authored-comments",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-comments.markdown"),
+    ),
+    (
+        "authored-span",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-span.markdown"),
+    ),
     (
         "cell",
         include_str!("../../wolf-core/tests/testdata/active-range/cell.markdown"),

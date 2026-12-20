@@ -271,9 +271,13 @@
 //! - A unit span is an `Event::Html`, for the reason [`MarkerInjector::emit_marker`] gives,
 //!   with the class `wolf-src` and never an `id`, `data-line` or `data-col`, so no lookup of a
 //!   `wl-` marker can return it.
+//! - Every tag names its unit with [`unit_key`], which the body's first node declares, so that
+//!   no markup a document carries passes for a tag.
 
+use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::hash::BuildHasher;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -592,10 +596,28 @@ pub fn unit_table(source: &str) -> Vec<Unit> {
 }
 
 impl Unit {
-    /// The unit as its tags name it, `F-L` (specs/markdown-stylesheet.md#unit-tags).
+    /// The unit as its tags name it, `F-L K`, with `K` the process's [`unit_key`]
+    /// (specs/markdown-stylesheet.md#unit-tags).
     fn tag_name(&self) -> String {
-        format!("{}-{}", self.first_line, self.last_line)
+        format!("{}-{} {}", self.first_line, self.last_line, unit_key())
     }
+}
+
+/// The key every unit tag of a body this process renders carries, which the body's first node
+/// declares: 16 lowercase hexadecimal digits drawn at random once per process, so that a
+/// document's author cannot know it (specs/markdown-stylesheet.md#the-key).
+#[must_use]
+pub fn unit_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(|| format!("{:016x}", RandomState::new().hash_one(0_u8)))
+}
+
+/// The span that opens every body and declares [`unit_key`].
+fn key_span() -> String {
+    format!(
+        "<span class=\"wolf-src\" data-wolf-key=\"{}\"></span>",
+        unit_key()
+    )
 }
 
 /// A source's unit table with the unit of each of its leaves: [`unit_walk`]'s one parse, from
@@ -969,6 +991,9 @@ pub fn render_html_with_highlights(
 ///
 /// A caller renders text whose final newline ends its last line, as [`unit_table`] counts
 /// lines, so that the tags name the lines of the buffer the text holds.
+///
+/// The body opens with a `.wolf-src` span that declares [`unit_key`], which every unit tag in
+/// it carries (specs/markdown-stylesheet.md#the-key).
 #[must_use]
 pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
     render_body_with_units(source, code_highlights).0
@@ -1006,7 +1031,7 @@ pub fn render_body_with_units(
     );
     let tagged = UnitAttributes::new(classed, &walk);
 
-    let mut body = String::new();
+    let mut body = key_span();
     html::push_html(&mut body, tagged);
     (body, walk.units)
 }
@@ -3245,7 +3270,7 @@ mod tests {
     }
 
     /// `s` without its unit comments and `data-wolf-unit` attributes; [`strip_marker_spans`]
-    /// strips the unit spans with the position markers.
+    /// strips the unit spans and the key's span with the position markers.
     fn strip_unit_tags(s: &str) -> String {
         let mut out = s.to_owned();
         for (open, close) in [
@@ -3282,7 +3307,7 @@ mod tests {
         let body = body_of(&html);
 
         let p_open = body
-            .find(r#"<p data-wolf-unit="1-1">"#)
+            .find(&format!("<p data-wolf-unit=\"1-1 {}\">", unit_key()))
             .unwrap_or_else(|| panic!("the long line must render one <p> tagged 1-1: {body}"));
         let p_close = body
             .find("</p>")
@@ -3380,8 +3405,10 @@ mod tests {
         let body = body_of(&html);
 
         let expected = format!(
-            "{zero}<p data-wolf-unit=\"1-1\">{chunk}{hundred}{chunk}{two_hundred}{chunk}</p>\n",
+            "{key}{zero}<p data-wolf-unit=\"1-1 {k}\">{chunk}{hundred}{chunk}{two_hundred}{chunk}</p>\n",
+            key = key_span(),
             zero = marker_span(1, 0),
+            k = unit_key(),
             hundred = marker_span(1, 100),
             two_hundred = marker_span(1, 200),
         );
@@ -3390,7 +3417,8 @@ mod tests {
             "a 300-character unbroken token has no word boundary within the snap \
              window, so each interior anchor must split the text at its EXACT \
              column offset (100 and 200), leaving three untouched 100-character \
-             runs and the column-zero anchor still ahead of the <p>"
+             runs and the column-zero anchor still ahead of the <p>, after the key's \
+             span that opens every body"
         );
     }
 
@@ -3408,7 +3436,7 @@ mod tests {
         let body = body_of(&html);
 
         let p_open = body
-            .find(r#"<p data-wolf-unit="1-1">"#)
+            .find(&format!("<p data-wolf-unit=\"1-1 {}\">", unit_key()))
             .unwrap_or_else(|| panic!("the long line must render one <p> tagged 1-1: {body}"));
         let p_close = body
             .find("</p>")
@@ -3444,7 +3472,7 @@ mod tests {
         let body = body_of(&html);
 
         let p_open = body
-            .find(r#"<p data-wolf-unit="1-3">"#)
+            .find(&format!("<p data-wolf-unit=\"1-3 {}\">", unit_key()))
             .unwrap_or_else(|| panic!("the three lines must render one <p> tagged 1-3: {body}"));
         for line in 1..=3u32 {
             let id = format!(r#"id="wl-{line}-0""#);

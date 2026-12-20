@@ -24,6 +24,7 @@
 use std::io::Write as _;
 use std::time::{Duration, Instant};
 
+use wolf_core::markdown::unit_key;
 use wolf_core::{
     render_html, render_html_with_highlights, BlockHighlight, HighlightSpan, HighlightStyle,
     PreviewTheme,
@@ -140,13 +141,26 @@ fn image_source(payload: &str) -> String {
     format!("{IMAGE_PREFIX}{payload})")
 }
 
-/// The body [`image_source`]`(payload)` renders to: the line's column-zero marker, the paragraph
-/// holding the image, tagged as the one unit of line 1, and then every stride marker below the
-/// line's character count.
+/// The span that opens every body and declares the process's key
+/// (specs/markdown-stylesheet.md#the-key).
+fn key_span() -> String {
+    format!(
+        "<span class=\"wolf-src\" data-wolf-key=\"{}\"></span>",
+        unit_key()
+    )
+}
+
+/// The body [`image_source`]`(payload)` renders to: the span that declares the key, the line's
+/// column-zero marker, the paragraph holding the image, tagged as the one unit of line 1 with the
+/// key, and then every stride marker below the line's character count.
 fn expected_image_body(payload: &str) -> String {
     let line_chars = IMAGE_PREFIX.chars().count() + payload.chars().count() + 1;
-    let mut body = marker_span(1, 0);
-    body.push_str("<p data-wolf-unit=\"1-1\"><img src=\"data:image/png;base64,");
+    let mut body = key_span();
+    body.push_str(&marker_span(1, 0));
+    body.push_str(&format!(
+        "<p data-wolf-unit=\"1-1 {}\"><img src=\"data:image/png;base64,",
+        unit_key()
+    ));
     body.push_str(payload);
     body.push_str("\" alt=\"x\" />");
     let stride = COLUMN_STRIDE as usize;
@@ -190,9 +204,9 @@ fn an_inline_image_line_renders_its_markers_after_the_image() {
     assert_same_text(
         body_of(&html),
         &expected_image_body(&payload),
-        "the small image line's body must be its column-zero marker, the paragraph with the \
-         image tagged as unit 1-1, and a marker at each multiple of the stride below the line's \
-         length",
+        "the small image line's body must be the span declaring the key, its column-zero marker, \
+         the paragraph with the image tagged as unit 1-1 with the key, and a marker at each \
+         multiple of the stride below the line's length",
     );
 }
 
@@ -247,15 +261,19 @@ fn highlighted_rows_render_exactly() {
         ],
     };
     let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
-    let expected = "<pre data-wolf-unit=\"1-5\"><code class=\"language-text\">\
+    let expected = format!(
+        "<pre data-wolf-unit=\"1-5 {}\"><code class=\"language-text\">\
         <span style=\"color:#111111;\">alpha</span> <span style=\"color:#222222;\">beta</span>\n\
         <span style=\"color:#555555;\">gamma</span>\n\
         <span style=\"color:#777777;\">delta</span> <span style=\"color:#333333;\">epsilon</span>\n\
-        </code></pre>";
+        </code></pre>",
+        unit_key()
+    );
     assert_same_text(
         pre_region(body_of(&html)),
-        expected,
-        "the block's `pre` must carry the tag of its unit, lines 1-5, and its rows must hold \
+        &expected,
+        "the block's `pre` must carry the tag of its unit, lines 1-5 with the key, and its rows \
+         must hold \
          alpha and beta (the #444444 overlap skipped), gamma in the first-listed #555555 (not \
          #666666), delta and the clamped epsilon, and no #888888 or #999999",
     );
@@ -277,8 +295,10 @@ fn a_long_highlighted_block_renders_within_the_bound() {
     let block = BlockHighlight { spans };
 
     let last_line = LARGE_BLOCK_ROWS + 2;
-    let mut expected =
-        format!("<pre data-wolf-unit=\"1-{last_line}\"><code class=\"language-text\">");
+    let mut expected = format!(
+        "<pre data-wolf-unit=\"1-{last_line} {}\"><code class=\"language-text\">",
+        unit_key()
+    );
     for row in 0..LARGE_BLOCK_ROWS {
         if row > 0 {
             expected.push('\n');

@@ -47,7 +47,7 @@ use common::{
     preview_in_another_pane, probe_values, self_sigkill, set_setting, split_by_op, start_panes,
     start_served_panes, sync_settle, type_str, FlushWaiter,
 };
-use wolf_core::markdown::{preview_page, PreviewTheme};
+use wolf_core::markdown::{preview_page, unit_key, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
 use wolf_core::{
     CoreApi, EditMode, InPlaceInfo, InputEvent, Key, Liveness, MarkdownCursor, PaneId, PaneLayout,
@@ -935,8 +935,16 @@ fn images_case<C: CoreApi>(start: fn() -> Panes<C>) {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// The start tag `open`, such as `<p`, closed with the tag of the unit `unit`, `F-L`, carrying
+/// the process's key (specs/markdown-stylesheet.md#unit-tags).
+fn unit_start_tag(open: &str, unit: &str) -> String {
+    format!("{open} data-wolf-unit=\"{unit} {}\">", unit_key())
+}
+
 /// The heading tag of a body rendered from [`DOC_TEXT`], whose heading's unit is lines 1-2.
-const HEADING_TAG: &str = "<h1 id=\"page-heading\" data-wolf-unit=\"1-2\">";
+fn heading_tag() -> String {
+    unit_start_tag("<h1 id=\"page-heading\"", "1-2")
+}
 
 /// Buffer `bufnr`'s body's unit table, as `(first_line, last_line)` pairs, and the body's HTML.
 fn units_of<C: CoreApi>(core: &C, bufnr: i64) -> Option<(Vec<(u32, u32)>, String)> {
@@ -987,9 +995,9 @@ fn unit_table_case<C: CoreApi>(start: fn() -> Panes<C>) {
          line after it, then the paragraph of lines 3-5. Left is the body's table, each pair a \
          unit's (first line, last line); an empty table is a body that carries none"
     );
-    let missing: Vec<&str> = [HEADING_TAG, "<p data-wolf-unit=\"3-5\">"]
+    let missing: Vec<String> = [heading_tag(), unit_start_tag("<p", "3-5")]
         .into_iter()
-        .filter(|tag| !html.contains(tag))
+        .filter(|tag| !html.contains(tag.as_str()))
         .collect();
     assert!(
         missing.is_empty(),
@@ -1011,9 +1019,9 @@ fn unit_table_case<C: CoreApi>(start: fn() -> Panes<C>) {
         },
     )
     .expect("poll_until returned only once the body was there");
-    let missing: Vec<&str> = [HEADING_TAG, "<p data-wolf-unit=\"3-6\">"]
+    let missing: Vec<String> = [heading_tag(), unit_start_tag("<p", "3-6")]
         .into_iter()
-        .filter(|tag| !html.contains(tag))
+        .filter(|tag| !html.contains(tag.as_str()))
         .collect();
     assert!(
         missing.is_empty(),

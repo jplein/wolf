@@ -34,9 +34,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{
-    ex_command, focus_pane_now, interactive_sh, open_session, pane_window, poll_layout, poll_until,
-    self_sigkill, split_by_op, start_core_at, start_panes, sync_settle, wait_first_pane,
-    win_terminal, window_file, FlushWaiter,
+    ex_command, focus_pane_now, interactive_sh, leaf_index, open_session, pane_window, poll_layout,
+    poll_until, self_sigkill, split_by_op, start_core_at, start_panes, sync_settle,
+    wait_first_pane, win_terminal, window_file, written, FlushWaiter, STORE_FLUSH,
 };
 use wolf_core::app_state::{
     Cursor, Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, Sidebar, SidebarMode, Tab,
@@ -46,9 +46,6 @@ use wolf_core::{
     AppStateStore, Liveness, PaneId, PaneLayout, PaneOp, RestorePhase, SplitOrientation, TabId,
     TerminalTarget, WindowCursor, WindowId, WolfCore, DRAWER_SHARE,
 };
-
-/// How long a test waits for the store's writer.
-const STORE_FLUSH: Duration = Duration::from_secs(10);
 
 /// How long a capture that must not happen is given to happen anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
@@ -157,20 +154,6 @@ fn attach_store(core: &WolfCore) -> (AppStateStore, tempfile::TempDir, TabId) {
     (store, state, id)
 }
 
-/// The tab the store wrote for its one window, after a sync and a flush; `None` when no window
-/// was written.
-fn written(core: &WolfCore, store: &AppStateStore) -> Option<Tab> {
-    core.sync_panes();
-    assert!(
-        store.flush(STORE_FLUSH),
-        "flush must return true within {STORE_FLUSH:?}: the writer never attempted the write"
-    );
-    store
-        .window_state()
-        .and_then(|state| state.windows.into_iter().next())
-        .and_then(|window| window.tabs.into_iter().next())
-}
-
 /// Polls [`written`] until `done` accepts the tab, and returns it. Panics with `desc` and the
 /// last tab read, `None` meaning that no window was written.
 fn poll_written(
@@ -218,10 +201,6 @@ fn start_saving() -> Saving {
 }
 
 impl Saving {
-    fn written(&self) -> Option<Tab> {
-        written(&self.core, &self.store)
-    }
-
     fn poll_written(&self, desc: &str, done: impl Fn(&Tab) -> bool) -> Tab {
         poll_written(&self.core, &self.waiter, &self.store, desc, done)
     }
@@ -239,16 +218,6 @@ fn written_pane(tab: &Tab, index: usize) -> Option<Pane> {
         .root
         .as_ref()
         .and_then(|root| root.panes().get(index).map(|&p| p.clone()))
-}
-
-/// The position of `pane` among `layout`'s leaves, depth-first: the index a saved tab names it
-/// by.
-fn leaf_index(layout: &PaneLayout, pane: PaneId) -> usize {
-    layout
-        .leaves()
-        .iter()
-        .position(|&p| p == pane)
-        .unwrap_or_else(|| panic!("pane {pane} is no leaf of {layout:?}"))
 }
 
 /// Reads window `win`'s cursor and top line, panicking when Neovim gives none.
@@ -563,7 +532,7 @@ fn focus_leaving_a_pane_captures_its_cursor() {
         |c| *c == Cursor { line: 150, col: 0 },
     );
     sync_settle(&s.core, &s.waiter, NEGATIVE_SETTLE);
-    let unfocused = s.written();
+    let unfocused = written(&s.core, &s.store);
     let pane_before = unfocused
         .as_ref()
         .and_then(|tab| written_pane(tab, second_index));
@@ -644,7 +613,7 @@ fn a_held_view_is_kept_until_it_is_released() {
     s.core.hold_view(pane, true);
     let moved = move_cursor(&s.core, &s.waiter, win, 150);
     s.core.capture_views();
-    let held = s.written();
+    let held = written(&s.core, &s.store);
     let held_pane = held.as_ref().and_then(|tab| written_pane(tab, 0));
     assert!(
         held.as_ref().is_some_and(|tab| edit_at(tab, 0, kept)),
@@ -906,7 +875,7 @@ fn a_dead_neovim_keeps_the_last_written_tab() {
     s.poll_written("premise: the folder tab to be written with a.md", |tab| {
         tab.content.root == Some(edit(&a))
     });
-    let before = s.written();
+    let before = written(&s.core, &s.store);
 
     self_sigkill(&s.core);
     poll_until(
@@ -917,7 +886,7 @@ fn a_dead_neovim_keeps_the_last_written_tab() {
     );
     s.core.set_has_folder(false);
     sync_settle(&s.core, &s.waiter, NEGATIVE_SETTLE);
-    let after = s.written();
+    let after = written(&s.core, &s.store);
     assert_eq!(
         after, before,
         "a tab whose Neovim is dead must keep writing its last captured tab. An empty tab means \

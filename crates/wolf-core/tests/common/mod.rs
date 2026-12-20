@@ -16,7 +16,8 @@
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
 //! steps from [`start_panes`] to [`sync_settle`], the edit-in-place helpers from [`hold_setting`]
-//! to [`first_pane`], [`feed`], the unit-table hold [`HOLD`] and [`RELEASE`], [`thread_names`] and
+//! to [`first_pane`], [`feed`], the unit-table hold [`HOLD`] and [`RELEASE`], the saved-state
+//! helpers from [`STORE_FLUSH`] to [`leaf_index`], [`thread_names`] and
 //! [`child_labels`], the session helpers from [`Served`]
 //! to [`join_within`], and the session server processes from [`enter_server_base`] to
 //! [`write_marked_init_lua`].
@@ -37,14 +38,16 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use wolf_core::app_state::Tab;
 use wolf_core::session::protocol::{
     Attach, ClientMessage, Hello, HelloReply, ServerMessage, PROTOCOL_VERSION,
 };
 use wolf_core::session::{end_session, identify, registry, wire};
 use wolf_core::{
-    ClientOptions, CoreApi, CoreConfig, EditMode, InputEvent, Key, KeyEvent, PaneId, PaneLayout,
-    PaneOp, ServerOptions, SessionClient, SessionId, SessionServer, SettingsStore, Snapshot,
-    SplitOrientation, TerminalCommand, TerminalFrame, TerminalId, TerminalTarget, WolfCore,
+    AppStateStore, ClientOptions, CoreApi, CoreConfig, EditMode, InputEvent, Key, KeyEvent, PaneId,
+    PaneLayout, PaneOp, ServerOptions, SessionClient, SessionId, SessionServer, SettingsStore,
+    Snapshot, SplitOrientation, TerminalCommand, TerminalFrame, TerminalId, TerminalTarget,
+    WolfCore,
 };
 
 pub use wolf_test_support::{
@@ -1055,6 +1058,10 @@ pub fn window_bufnr<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<i64> {
 
 /// Edits `name` in Neovim's current window, which must be `win`, and polls until `win` shows a
 /// file of that name.
+///
+/// With the edit-in-place setting on, `win` shows the startup buffer, buffer 1, in place before
+/// the edit, with a unit table of one unit and a frame, so a check over the snapshots published
+/// around the edit filters by buffer.
 pub fn edit_in<C: CoreApi + ?Sized>(core: &C, waiter: &FlushWaiter, win: i64, name: &str) {
     ex_command(core, &format!("e {name}"));
     poll_until(
@@ -1244,6 +1251,40 @@ pub const HOLD: &str = "lua _G.wolf_test_take = _G.wolf_test_take or wolf_set_un
 pub const RELEASE: &str = "lua wolf_set_unit_table = _G.wolf_test_take; \
      if _G.wolf_test_held then \
      wolf_set_unit_table((table.unpack or unpack)(_G.wolf_test_held)) end";
+
+// --- The saved state -------------------------------------------------------------
+
+/// How long a case waits for a store's writer.
+pub const STORE_FLUSH: Duration = Duration::from_secs(10);
+
+/// The tab `store` wrote for its one window, after a flush; `None` when no window was written.
+pub fn first_written_tab(store: &AppStateStore) -> Option<Tab> {
+    assert!(
+        store.flush(STORE_FLUSH),
+        "flush must return true within {STORE_FLUSH:?}: the writer never attempted the write"
+    );
+    store
+        .window_state()
+        .and_then(|state| state.windows.into_iter().next())
+        .and_then(|window| window.tabs.into_iter().next())
+}
+
+/// The tab `store` wrote for `core`'s one window, after a sync and a flush; `None` when no
+/// window was written.
+pub fn written<C: CoreApi + ?Sized>(core: &C, store: &AppStateStore) -> Option<Tab> {
+    core.sync_panes();
+    first_written_tab(store)
+}
+
+/// The position of `pane` among `layout`'s leaves, depth-first: the index a saved tab names it
+/// by.
+pub fn leaf_index(layout: &PaneLayout, pane: PaneId) -> usize {
+    layout
+        .leaves()
+        .iter()
+        .position(|&p| p == pane)
+        .unwrap_or_else(|| panic!("pane {pane} is no leaf of {layout:?}"))
+}
 
 // --- The process's own threads ---------------------------------------------------
 

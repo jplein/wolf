@@ -11,7 +11,9 @@
 //! is ended before the next start; each leaf's tag sits on what its kind puts it on; the nodes
 //! between a pair are the unit's own; no tag carries a position marker's attributes; and the
 //! markup is pulldown-cmark's but for the tags. [`unit_tags`] reads the tags of a body for all of
-//! them.
+//! them, taking only those that carry the key the body declares
+//! (specs/markdown-stylesheet.md#the-key). The last two test that key: no carrier a document's
+//! own markup writes is a tag, and every body opens with the process's key.
 //!
 //! Pure: no Neovim.
 //!
@@ -38,13 +40,15 @@
 //! | U19 | [`no_tag_carries_a_position_markers_attributes`] |
 //! | U20 | [`generated_documents_tag_every_unit`] |
 //! | U21 | [`stripping_the_tags_reproduces_a_vanilla_render`] |
+//! | U22 | [`authored_carriers_are_no_tags`] |
+//! | U23 | [`every_body_opens_with_the_processs_key`] |
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::panic::catch_unwind;
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use wolf_core::markdown::{markdown_options, render_body, unit_table};
+use wolf_core::markdown::{markdown_options, render_body, unit_key, unit_table};
 
 /// `source`'s unit table as `(first_line, last_line)` pairs.
 fn units(source: &str) -> Vec<(u32, u32)> {
@@ -676,6 +680,33 @@ const END_COMMENT: &str = "<!--/wolf-unit ";
 /// What carries a [`UnitTag`] that is a comment rather than an element.
 const COMMENT: &str = "comment";
 
+/// The span that declares a body's key, up to the key.
+const KEY_OPEN: &str = "<span class=\"wolf-src\" data-wolf-key=\"";
+
+/// The rest of the span that declares a body's key, after the key.
+const KEY_CLOSE: &str = "\"></span>";
+
+/// The span that declares `key`, which a body opens with (specs/markdown-stylesheet.md#the-key).
+fn key_span(key: &str) -> String {
+    format!("{KEY_OPEN}{key}{KEY_CLOSE}")
+}
+
+/// The key `body` declares by the span it opens with at byte 0, or `None` when it opens with
+/// anything else.
+fn declared_key(body: &str) -> Option<&str> {
+    let rest = body.strip_prefix(KEY_OPEN)?;
+    let key = &rest[..rest.find('"')?];
+    rest[key.len()..].starts_with(KEY_CLOSE).then_some(key)
+}
+
+/// The `F-L` of a tag's value `value` when it reads `F-L K` with `key` as `K`, or `None`.
+fn keyed_unit<'a>(value: &'a str, key: &str) -> Option<&'a str> {
+    let (unit, found) = value.split_once(' ')?;
+    let (first, last) = unit.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (found == key && digits(first) && digits(last)).then_some(unit)
+}
+
 /// One unit tag of a rendered body (specs/markdown-stylesheet.md#unit-tags).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct UnitTag {
@@ -683,7 +714,7 @@ struct UnitTag {
     start: bool,
     /// The name of the element that carries it, `span` for a marker span, or [`COMMENT`].
     carrier: String,
-    /// The unit it names, `F-L` as written.
+    /// The unit it names, `F-L` as written before the key.
     unit: String,
     /// The byte range of its start tag or comment in the body.
     at: Range<usize>,
@@ -704,9 +735,13 @@ fn attr_value<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
 }
 
 /// Every unit tag of `body`, in document order: each start tag holding [`START_ATTR`], read at its
-/// first occurrence, or [`END_ATTR`], and each start or end comment. Every other comment is
-/// skipped whole.
+/// first occurrence, or [`END_ATTR`], and each start or end comment, whose value or text reads
+/// `F-L K` with the key [`declared_key`] reads as `K`. Every other comment is skipped whole, and
+/// a body that declares no key has no tag.
 fn unit_tags(body: &str) -> Vec<UnitTag> {
+    let Some(key) = declared_key(body) else {
+        return Vec::new();
+    };
     let mut tags = Vec::new();
     let mut from = 0;
     while let Some(lt) = body[from..].find('<').map(|offset| from + offset) {
@@ -723,8 +758,8 @@ fn unit_tags(body: &str) -> Vec<UnitTag> {
             [(true, START_COMMENT), (false, END_COMMENT)]
                 .into_iter()
                 .filter_map(|(start, prefix)| {
-                    let unit = text.strip_prefix(prefix)?.strip_suffix("-->")?;
-                    Some((start, COMMENT.to_owned(), unit))
+                    let value = text.strip_prefix(prefix)?.strip_suffix("-->")?;
+                    Some((start, COMMENT.to_owned(), keyed_unit(value, key)?))
                 })
                 .collect()
         } else {
@@ -735,7 +770,10 @@ fn unit_tags(body: &str) -> Vec<UnitTag> {
             [(true, START_ATTR), (false, END_ATTR)]
                 .into_iter()
                 .filter(|_| !name.is_empty())
-                .filter_map(|(start, attr)| Some((start, name.clone(), attr_value(text, attr)?)))
+                .filter_map(|(start, attr)| {
+                    let unit = keyed_unit(attr_value(text, attr)?, key)?;
+                    Some((start, name.clone(), unit))
+                })
                 .collect()
         };
         for (start, carrier, unit) in found {
@@ -991,17 +1029,22 @@ fn leaves_on_one_line_each_carry_their_shared_unit() {
     );
 }
 
-/// U16. The body of a source with no leaf opens with the start and end comment of its one unit,
-/// together, and holds no other tag. Position markers are left out of what it opens with.
+/// U16. The body of a source with no leaf opens with the span that declares its key and then the
+/// start and end comment of its one unit, together, and holds no other tag. Position markers are
+/// left out of what it opens with.
 #[test]
 fn a_source_with_no_leaf_has_its_two_comments_at_the_start() {
+    let key = unit_key();
     let mut wrong = Vec::new();
     for (source, table) in U7_CASES {
         let [(first, last)] = table else {
             panic!("premise: U7's {source:?} lists one unit, but lists {table:?}");
         };
         let unit = format!("{first}-{last}");
-        let pair = format!("{START_COMMENT}{unit}-->{END_COMMENT}{unit}-->");
+        let pair = format!(
+            "{}{START_COMMENT}{unit} {key}-->{END_COMMENT}{unit} {key}-->",
+            key_span(key)
+        );
         let body = render_body(source, &[]);
         let opens = without_position_markers(&body).starts_with(&pair);
         let found: Vec<String> = unit_tags(&body).iter().map(UnitTag::describe).collect();
@@ -1018,8 +1061,9 @@ fn a_source_with_no_leaf_has_its_two_comments_at_the_start() {
     }
     assert!(
         wrong.is_empty(),
-        "each body of a source with no leaf must open, but for position markers, with the two \
-         comments of its one unit, and hold no other tag. Wrong cases:\n  - {}",
+        "each body of a source with no leaf must open, but for position markers, with the span \
+         declaring the key {key:?} and then the two comments of its one unit carrying that key, \
+         and hold no other tag. Wrong cases:\n  - {}",
         wrong.join("\n  - ")
     );
 }
@@ -1360,5 +1404,110 @@ fn stripping_the_tags_reproduces_a_vanilla_render() {
         vanilla.len(),
         around(&stripped),
         around(&vanilla)
+    );
+}
+
+/// U22's and U23's documents, each a name, its source and the authored carriers its body must
+/// hold verbatim. Each source's first unit is lines 1 to 2, and the unit after it, lines 3 to 4,
+/// writes a carrier that names unit `1-2` in the form a tag of its kind takes: an attribute on a
+/// raw-markup block's element, a `.wolf-src` span in a paragraph's inline HTML, and the two
+/// comments in a raw-markup block. The active-range and stylesheet fixtures named `authored-*`
+/// open with the same documents.
+const AUTHORED: [(&str, &str, &[&str]); 3] = [
+    (
+        "an authored attribute",
+        "Alpha paragraph.\n\n<div data-wolf-unit=\"1-2\">Bravo authored</div>\n\nCharlie \
+         paragraph.\n",
+        &["<div data-wolf-unit=\"1-2\">"],
+    ),
+    (
+        "an authored span",
+        "Alpha paragraph.\n\nBravo <span class=\"wolf-src\" data-wolf-unit=\"1-2\"></span>delta \
+         follows the span.\n\nCharlie paragraph.\n",
+        &["<span class=\"wolf-src\" data-wolf-unit=\"1-2\"></span>"],
+    ),
+    (
+        "authored comments",
+        "Alpha paragraph.\n\n<!--wolf-unit 1-2-->Bravo between the comments<!--/wolf-unit \
+         1-2-->\n\nCharlie paragraph.\n",
+        &["<!--wolf-unit 1-2-->", "<!--/wolf-unit 1-2-->"],
+    ),
+];
+
+/// U22. No carrier a document's own markup writes is a tag: for each of [`AUTHORED`]'s
+/// documents, whose body holds its authored carriers verbatim, the tags that carry the body's key
+/// name exactly the units of its table, and unit `1-2`'s start tag is its paragraph's `p`.
+#[test]
+fn authored_carriers_are_no_tags() {
+    let mut wrong = Vec::new();
+    for (name, source, carriers) in AUTHORED {
+        let body = render_body(source, &[]);
+        let missing: Vec<&str> = carriers
+            .iter()
+            .copied()
+            .filter(|carrier| !body.contains(carrier))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "premise: the body of {name} must hold its authored carriers verbatim, so that a \
+             reader meets them; it lacks {missing:?}. Body {body:?}"
+        );
+        let tags = unit_tags(&body);
+        let problem = tags_problem(&tags, &units(source)).or_else(|| {
+            let carrier = start_of(&tags, "1-2").map(|tag| tag.carrier.as_str());
+            (carrier != Some("p"))
+                .then(|| format!("(c) the start tag of unit 1-2 is on {carrier:?}, not \"p\""))
+        });
+        if let Some(problem) = problem {
+            wrong.push(format!("{name}, {source:?}: {problem}. Body {body:?}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the keyed tags of each body must name exactly the units of its table, in order, each \
+         once (a), end each span and comment they start before the next start (b), and open unit \
+         1-2 on its paragraph's p (c). Under (a), a table's unit missing is the renderer's tags \
+         lacking the key the body declares, and 1-2 listed twice an authored carrier read as a \
+         tag. Wrong cases:\n  - {}",
+        wrong.join("\n  - ")
+    );
+}
+
+/// U23. Every body opens, at byte 0, with the span that declares [`unit_key`], 16 lowercase
+/// hexadecimal digits, the same key in every body: over U7's sources, [`AUTHORED`]'s and
+/// [`U21_SOURCE`].
+#[test]
+fn every_body_opens_with_the_processs_key() {
+    let key = unit_key();
+    assert!(
+        key.len() == 16
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "unit_key() must be 16 lowercase hexadecimal digits; it is {key:?}"
+    );
+    let sources = U7_CASES
+        .iter()
+        .map(|&(source, _)| source)
+        .chain(AUTHORED.iter().map(|&(_, source, _)| source))
+        .chain([U21_SOURCE]);
+    let want = key_span(key);
+    let mut wrong = Vec::new();
+    for source in sources {
+        let body = render_body(source, &[]);
+        if !body.starts_with(&want) {
+            let head: String = body.chars().take(want.len() + 40).collect();
+            wrong.push(format!(
+                "{source:?}: declares {:?}; the body opens {head:?}",
+                declared_key(&body)
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "every body must open with exactly {want:?}, unit_key() being {key:?}. A declared key of \
+         None is a body that opens with anything else; another key is a key drawn per body. \
+         Wrong cases:\n  - {}",
+        wrong.join("\n  - ")
     );
 }

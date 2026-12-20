@@ -38,6 +38,9 @@ const EXPECT_CLOSE: &str = "-->";
 /// The expectation-block word that asks the activations to cover every kind of leaf.
 const EVERY_KIND: &str = "every-kind";
 
+/// The expectation-block word that names the words whose display the steps judge.
+const WATCH: &str = "watch";
+
 /// The kinds of tag `every-kind` asks the activations to cover, as [`kind_class`] names them.
 const KINDS: [&str; 8] = ["p", "heading", "pre", "table", "hr", "item", "run", "raw"];
 
@@ -81,10 +84,22 @@ for (const name of ['scrollTop', 'scrollLeft']) {
 "##;
 
 /// The scenario's code after the page logic: `read()` reads the page, and the loop runs each
-/// step of `STEPS`, which [`Fixture::scenario_script`] defines before it.
+/// step of `STEPS`, which [`Fixture::scenario_script`] defines before it with the labels of
+/// `WATCHED`.
 const SCENARIO_TAIL: &str = r##"
-const UNIT = /^\d+-\d+$/;
-const OPENING = /^wolf-unit (\d+-\d+)$/;
+const NAMED = /^(\d+)-(\d+) (\S+)$/;
+const OPENING = /^wolf-unit (.+)$/;
+// Tags are read as the page logic reads them: by the key the body's first node declares.
+// See specs/markdown-stylesheet.md#the-key
+const keyOf = () => {
+  const first = document.body.firstChild;
+  return first && first.nodeType === Node.ELEMENT_NODE ? first.getAttribute('data-wolf-key') : null;
+};
+// The unit, `F-L`, a tag's value names with the page's key, or null.
+const unitOf = (value, key) => {
+  const m = value === null ? null : NAMED.exec(value);
+  return m && m[3] === key ? m[1] + '-' + m[2] : null;
+};
 // The document's origin is the corner of the root's margin box, wherever its margins put the root.
 const origin = () => {
   const root = document.documentElement;
@@ -112,6 +127,7 @@ const rangeBox = (range) => {
   });
 };
 const holdsOther = (node, unit) => {
+  const key = keyOf();
   const walker = document.createTreeWalker(
     node,
     NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT,
@@ -119,8 +135,8 @@ const holdsOther = (node, unit) => {
   for (let n = walker.currentNode; n; n = walker.nextNode()) {
     const m = n.nodeType === Node.COMMENT_NODE ? OPENING.exec(n.data) : null;
     const element = n.nodeType === Node.ELEMENT_NODE;
-    const name = m ? m[1] : element ? n.getAttribute('data-wolf-unit') : null;
-    if (name !== null && UNIT.test(name) && name !== unit) {
+    const name = unitOf(m ? m[1] : element ? n.getAttribute('data-wolf-unit') : null, key);
+    if (name !== null && name !== unit) {
       return true;
     }
   }
@@ -141,31 +157,35 @@ const between = (start, unit, isEnd) => {
   return range;
 };
 const tags = (root) => {
+  const key = keyOf();
   const found = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT);
   for (let node = walker.currentNode; node; node = walker.nextNode()) {
     if (node.nodeType === Node.COMMENT_NODE) {
       const m = OPENING.exec(node.data);
-      if (m) {
-        const closing = '/wolf-unit ' + m[1];
+      const unit = m ? unitOf(m[1], key) : null;
+      if (unit !== null) {
+        const closing = '/wolf-unit ' + unit + ' ' + key;
         const box = rangeBox(
-          between(node, m[1], (n) => n.nodeType === Node.COMMENT_NODE && n.data === closing),
+          between(node, unit, (n) => n.nodeType === Node.COMMENT_NODE && n.data === closing),
         );
-        found.push({ unit: m[1], kind: 'raw', tag: '#comment', displayed: box !== null, rect: box });
+        found.push({ unit, kind: 'raw', tag: '#comment', displayed: box !== null, rect: box });
       }
       continue;
     }
-    const unit = node.getAttribute('data-wolf-unit');
-    if (unit === null || !UNIT.test(unit)) {
+    const unit = unitOf(node.getAttribute('data-wolf-unit'), key);
+    if (unit === null) {
       continue;
     }
     const tag = node.tagName.toLowerCase();
-    if (node.classList.contains('wolf-src')) {
+    if (tag === 'span') {
       const box = rangeBox(
         between(
           node,
           unit,
-          (n) => n.nodeType === Node.ELEMENT_NODE && n.getAttribute('data-wolf-unit-end') === unit,
+          (n) =>
+            n.nodeType === Node.ELEMENT_NODE &&
+            n.getAttribute('data-wolf-unit-end') === unit + ' ' + key,
         ),
       );
       found.push({ unit, kind: 'run', tag, displayed: box !== null, rect: box });
@@ -279,6 +299,32 @@ const mutation = (record) => {
   return 'slot';
 };
 const unquote = (family) => family.trim().replace(/^["']|["']$/g, '');
+// Each watched label's places in the body's text outside the slot, and those a box shows.
+const watchedReading = () =>
+  WATCHED.map((label) => {
+    let shown = 0;
+    let total = 0;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement && node.parentElement.closest('.wolf-slot')) {
+        continue;
+      }
+      const words = /[A-Za-z0-9]+/g;
+      for (let m = words.exec(node.data); m; m = words.exec(node.data)) {
+        if (m[0] !== label) {
+          continue;
+        }
+        total += 1;
+        const range = document.createRange();
+        range.setStart(node, m.index);
+        range.setEnd(node, m.index + m[0].length);
+        if (Array.from(range.getClientRects()).some((r) => r.width > 0 || r.height > 0)) {
+          shown += 1;
+        }
+      }
+    }
+    return { label, shown, total };
+  });
 const read = (mutated, cells, unsettled) => {
   const body = document.body;
   const style = getComputedStyle(body);
@@ -311,6 +357,7 @@ const read = (mutated, cells, unsettled) => {
     reported: window.__wolfInPlace.slot(),
     units: tags(body),
     markers,
+    watched: watchedReading(),
     calls: calls.slice(),
     cell: window.__wolfInPlace.metrics(),
     advance: measured.advance,
@@ -380,7 +427,8 @@ for (const step of STEPS) {
     swapBody();
     logic.present(step.presentation, y);
   } else if (step.op === 'cut') {
-    for (const el of document.querySelectorAll('[data-wolf-unit="' + step.unit + '"]')) {
+    const key = keyOf();
+    for (const el of document.querySelectorAll('[data-wolf-unit="' + step.unit + ' ' + key + '"]')) {
       el.remove();
     }
   } else if (step.op === 'scroll') {
@@ -509,6 +557,8 @@ enum Op {
 pub struct Fixture {
     source: String,
     every_kind: bool,
+    /// Each word `watch` names, with its line's unit as its first and last line.
+    watched: Vec<(String, (u32, u32))>,
     ops: Vec<Op>,
     steps: Vec<String>,
 }
@@ -522,6 +572,9 @@ impl Fixture {
     /// - `every-kind`, at most once, which asks that the activations together share a line
     ///   with a displayed tag of each kind: a paragraph, a heading, a code block, a table, a
     ///   thematic break, an empty item, a tight item's run and a raw-markup block;
+    /// - `watch <label> …`, at most once, whose labels are words the page shows wherever they
+    ///   stand while the unit of the label's line shares no line with the range in force, and
+    ///   nowhere while it does;
     /// - `activate <first>[..<last>] <height> [<premise>]`, the units from the first label's
     ///   unit to the last's behind a slot `<height>` CSS px tall;
     /// - `resize <height> [<premise>]`, the range in force behind a slot of a new height, only
@@ -559,7 +612,8 @@ impl Fixture {
     /// No step, an unknown word, a label on no line or on several, a first label whose unit
     /// comes after the last's, a bad height, `resize` with no range in force, a present option
     /// out of order or out of range, a `row-` premise of a present step with no cursor,
-    /// `every-kind` given twice, a second block or an unclosed one is an error naming it.
+    /// `every-kind` or `watch` given twice, `watch` with no label or with an `@N` one, a second
+    /// block or an unclosed one is an error naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
         let mut outside: Vec<(u32, &str)> = Vec::new();
         let mut block: Vec<&str> = Vec::new();
@@ -608,10 +662,12 @@ impl Fixture {
         let mut fixture = Fixture {
             source: text.to_string(),
             every_kind: false,
+            watched: Vec::new(),
             ops: Vec::new(),
             steps: Vec::new(),
         };
         let mut in_force: Option<(u32, u32)> = None;
+        let mut watching = false;
         for line in block {
             let words: Vec<&str> = line.split_whitespace().collect();
             let Some((&first, rest)) = words.split_first() else {
@@ -623,6 +679,24 @@ impl Fixture {
                         return Err(format!("`{EVERY_KIND}` given twice"));
                     }
                     fixture.every_kind = true;
+                    continue;
+                }
+                (WATCH, words) => {
+                    if watching {
+                        return Err(format!("`{WATCH}` given twice"));
+                    }
+                    if words.is_empty() {
+                        return Err(format!("`{WATCH}` with no label"));
+                    }
+                    watching = true;
+                    for &label in words {
+                        if label.starts_with('@') {
+                            return Err(format!("the watched label `{label}` is not a word"));
+                        }
+                        fixture
+                            .watched
+                            .push((label.to_string(), labels.unit(label)?));
+                    }
                     continue;
                 }
                 ("activate", [range, height, premise @ ..]) if premise.len() <= 1 => {
@@ -715,7 +789,8 @@ impl Fixture {
     /// swaps it in with one `replaceChildren`, then calls `reapply` with the position it read, as
     /// a front-end's own swap does. A `present` calls `present` with the step's presentation, and
     /// a `swap-present` swaps as `swap` does and then calls `present` with the position it read.
-    /// A `cut` removes every element whose `data-wolf-unit` is the step's unit. A `fail-face`
+    /// A `cut` removes every element whose `data-wolf-unit` names the step's unit with the page's
+    /// key. A `fail-face`
     /// appends a style giving code an `@font-face` with `font-display: swap` whose `data:` URL
     /// holds no font, calls `metrics()`, which starts the face's load, asks it again in the same
     /// task, and awaits `document.fonts.ready`. A `scroll` scrolls through the page's own
@@ -731,6 +806,10 @@ impl Fixture {
     /// steps composed up to it, and for the row below its last line, column 0; before any
     /// present step, for row 0, column 0. A `fail-face` step's reading also holds what its second
     /// ask answered, with the code face's load statuses and `document.fonts.status` then.
+    ///
+    /// The script reads tags as the page logic does, by the key the body's first node declares.
+    /// Each reading counts, for each label `watch` names, its matches as a maximal run of ASCII
+    /// letters and digits in the body's text outside the slot, and those a box shows.
     pub fn scenario_script(&self) -> String {
         let asked = self.asked_cells();
         let steps: Vec<Value> = self
@@ -775,9 +854,16 @@ impl Fixture {
                 }
             })
             .collect();
+        let watched: Vec<Value> = self
+            .watched
+            .iter()
+            .map(|(label, _)| Value::from(label.as_str()))
+            .collect();
         format!(
-            "{SCENARIO_HEAD}{ACTIVE_RANGE_SCRIPT}const STEPS = {};\n{SCENARIO_TAIL}",
-            Value::Array(steps)
+            "{SCENARIO_HEAD}{ACTIVE_RANGE_SCRIPT}const STEPS = {};\nconst WATCHED = {};\n\
+             {SCENARIO_TAIL}",
+            Value::Array(steps),
+            Value::Array(watched)
         )
     }
 
@@ -1074,6 +1160,7 @@ struct Reading {
     reported: Option<Reported>,
     units: Vec<Tag>,
     markers: Vec<Marker>,
+    watched: Vec<Watched>,
     calls: Vec<Call>,
     #[serde(deserialize_with = "Option::deserialize")]
     cell: Option<rows::Cell>,
@@ -1171,6 +1258,15 @@ impl Tag {
     fn name(&self) -> String {
         format!("{} {} `{}`", self.kind, self.tag, self.unit)
     }
+}
+
+/// Where a watched label stands in the body's text outside the slot: in `total` places, of which
+/// a box shows `shown`.
+#[derive(Deserialize)]
+struct Watched {
+    label: String,
+    shown: u32,
+    total: u32,
 }
 
 #[derive(Deserialize)]
@@ -1358,6 +1454,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     if fixture.every_kind {
         check_every_kind(&mut judge, fixture);
     }
+    check_watched_premise(&mut judge, fixture);
     rows::check_cell(&mut judge, before);
     rows::check_cells(&mut judge, before, None, &asked_cells(None));
 
@@ -1415,6 +1512,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         let tags_match = !cut && check_tags_match(&mut judge, reading);
         if tags_match {
             check_hidden(&mut judge, reading, range, matches!(op, Op::Deactivate));
+            check_watched(&mut judge, fixture, reading, range);
         }
         let height = in_force
             .filter(|&(first, last, _)| holds(reading, (first, last)))
@@ -1589,6 +1687,61 @@ fn check_hidden(
                 marker.first, marker.shown
             );
             judge.fail(rule, detail);
+        }
+    }
+}
+
+/// `Premise`: before the first step, the page shows each watched label wherever it stands, in at
+/// least one place.
+fn check_watched_premise(judge: &mut Judge, fixture: &Fixture) {
+    for (label, _) in &fixture.watched {
+        let read = judge.before.watched.iter().find(|w| &w.label == label);
+        let detail = match read {
+            Some(w) if w.total >= 1 && w.shown == w.total => continue,
+            Some(w) => format!(
+                "the watched word `{label}` shows in {} of its {} place(s) before the first step, \
+                 wants every place and at least one",
+                w.shown, w.total
+            ),
+            None => format!("the reading before the first step holds no watched word `{label}`"),
+        };
+        judge.fail(Rule::Premise, detail);
+    }
+}
+
+/// `HiddenUnits`: each watched label shows in no place while its line's unit shares a line with
+/// `range`, and in every place otherwise.
+fn check_watched(
+    judge: &mut Judge,
+    fixture: &Fixture,
+    reading: &Reading,
+    range: Option<(u32, u32)>,
+) {
+    for (label, unit) in &fixture.watched {
+        let Some(w) = reading.watched.iter().find(|w| &w.label == label) else {
+            judge.fail(
+                Rule::HiddenUnits,
+                format!("the reading holds no watched word `{label}`"),
+            );
+            continue;
+        };
+        let active = range.is_some_and(|range| shares(Some(*unit), range));
+        let want = if active { 0 } else { w.total };
+        if w.shown != want {
+            let detail = format!(
+                "the watched word `{label}` of unit {}-{} shows in {} of its {} place(s), wants \
+                 {want}{}",
+                unit.0,
+                unit.1,
+                w.shown,
+                w.total,
+                if active {
+                    ", as a word of the active range"
+                } else {
+                    ", as a word outside the active range"
+                }
+            );
+            judge.fail(Rule::HiddenUnits, detail);
         }
     }
 }

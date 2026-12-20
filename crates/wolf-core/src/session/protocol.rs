@@ -35,8 +35,11 @@ use crate::terminal::{
 ///
 /// A change to what a message carries raises it, such as a new [`Command`] variant, which
 /// `commands` carries by its variant name, or a field added to the snapshot `attach` carries: a
-/// client ends its connection at a message it cannot decode.
-pub const PROTOCOL_VERSION: u32 = 17;
+/// client ends its connection at a message it cannot decode. So does a change to the unit tags
+/// of a body a snapshot carries, which a client's page logic reads. A raise also edits the
+/// version `frozen_messages_are_the_contracts_bytes` in
+/// `crates/wolf-core/tests/session_protocol.rs` pins.
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
