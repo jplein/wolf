@@ -470,7 +470,7 @@ The steps still to build change these spec sections, each as the plan section it
 - `specs/edit-in-place.md`, [The refit](../specs/edit-in-place.md#the-refit): the slice request ([An active range taller than the viewport](#an-active-range-taller-than-the-viewport)).
 - `specs/edit-in-place.md`, [Presenting frames](../specs/edit-in-place.md#presenting-frames): a page that follows the cursor ([When Neovim scrolls](#when-neovim-scrolls)).
 - `specs/edit-in-place.md`, a section of its own: the match list and the `incsearch` setting ([Search highlight](#search-highlight), [Incremental search](#incremental-search)).
-- `specs/init-lua-contract.md`, [On-demand helpers](../specs/init-lua-contract.md#on-demand-helpers): a heading for each helper the steps add, linking the new spec's section.
+- `specs/init-lua-contract.md`, [On-demand helpers](../specs/init-lua-contract.md#on-demand-helpers): a heading for each helper the steps add, linking the new spec's section ([An active range taller than the viewport](#an-active-range-taller-than-the-viewport)).
 - `specs/architecture.md`, [decision 5](../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized): a scroll inside an active range taller than the viewport ([Scrolling leaves the active range alone](#scrolling-leaves-the-active-range-alone)).
 - `specs/markdown-stylesheet.md`, [Page rules](../specs/markdown-stylesheet.md#page-rules): a page that follows the cursor ([When Neovim scrolls](#when-neovim-scrolls)).
 - `specs/markdown-stylesheet.md`, [Active range](../specs/markdown-stylesheet.md#active-range): the highlight styles ([Search highlight](#search-highlight)).
