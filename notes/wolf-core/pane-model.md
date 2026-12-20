@@ -78,6 +78,6 @@ A rebuilt leaf holds its saved mode as a split holds the mode it inherits, and t
 
 ## Neovim learns the in-place windows
 
-`init.lua` gates the Markdown notifications and the `in_place` cursor of its `wolf_windows` report on the windows that edit in place, which only the model knows, so core tells it ([`wolf_set_in_place`](../../specs/init-lua-contract.md#wolf_set_in_placewins)). Core compares the list with the one it last sent, so a sync costs Neovim nothing when no mode or window changed.
+`init.lua` gates the Markdown notifications and the `in_place` cursor of its `wolf_windows` report on the windows that edit in place, which only the model knows, so core tells it ([`wolf_set_in_place`](../../specs/edit-in-place.md#which-windows-edit-in-place)). Core compares the list with the one it last sent, so a sync costs Neovim nothing when no mode or window changed.
 
 The restart generation is in the comparison because a fresh Neovim starts with an empty list and reuses the dead one's window handles ([A restart starts the model over](#a-restart-starts-the-model-over)). A pane that binds after a restart on a window with the old handle gives the same list, which must still reach the new process.

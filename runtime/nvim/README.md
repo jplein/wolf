@@ -70,13 +70,13 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 
 **The Markdown cursor and dirty notifications go only to a buffer [a page shows](../../specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent), a preview's or an edit-in-place window's, and once when a page of it opens** ([why](../../notes/runtime-nvim-decisions.md#markdown-notifications)).
 
-**Core gives `init.lua` the windows of the panes that edit in place through [`wolf_set_in_place`](../../specs/init-lua-contract.md#wolf_set_in_placewins), and `init.lua` keeps them as one list that each call replaces.** The list holds windows and never buffers, since two panes on one buffer can differ in mode ([why](../../notes/runtime-nvim-decisions.md#in-place-windows)).
+**Core gives `init.lua` the windows of the panes that edit in place through [`wolf_set_in_place`](../../specs/edit-in-place.md#which-windows-edit-in-place), and `init.lua` keeps them as one list that each call replaces.** The list holds windows and never buffers, since two panes on one buffer can differ in mode ([why](../../notes/runtime-nvim-decisions.md#in-place-windows)).
 
-**A [unit table](../../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units) at another `changedtick` than the buffer's is dropped, never adjusted, and the buffer keeps the marks it has** ([why](../../notes/runtime-nvim-decisions.md#unit-tables)).
+**A [unit table](../../specs/edit-in-place.md#the-unit-marks) at another `changedtick` than the buffer's is dropped, never adjusted, and the buffer keeps the marks it has** ([why](../../notes/runtime-nvim-decisions.md#unit-tables)).
 
 **A buffer's unit marks go at the window scan that finds no in-place window showing it, never at a window event** ([why](../../notes/runtime-nvim-decisions.md#unit-tables)).
 
-**The [refit](../../specs/init-lua-contract.md#wolf_setup_previewchan) pins each listed window to its active range and holds its `scrolloff` at `0` while listed, and one that no redraw follows makes Neovim flush through `nvim__redraw`, since core publishes a frame only at a flush** ([why](../../notes/runtime-nvim-decisions.md#the-refit)). A grid resized through `nvim_ui_try_resize_grid` fires no `WinScrolled`, so `SafeState` refits it.
+**The [refit](../../specs/edit-in-place.md#the-refit) pins each listed window to its active range and holds its `scrolloff` at `0` while listed, and one that no redraw follows makes Neovim flush through `nvim__redraw`, since core publishes a frame only at a flush** ([why](../../notes/runtime-nvim-decisions.md#the-refit)).
 
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 

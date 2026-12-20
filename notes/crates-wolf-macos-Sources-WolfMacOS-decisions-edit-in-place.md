@@ -36,7 +36,7 @@ The page still reports its scroll through `set_preview_scroll`. Core's capture s
 
 ## The active range
 
-An edit-in-place page shows its window's frames ([Active range](../specs/markdown-stylesheet.md#active-range)). `previewWorld` carries core's `ACTIVE_RANGE_SCRIPT` on every page web view, a preview's too, because Preview and Edit keep a window's web view and page when its kind flips. Only an edit-in-place page is presented a frame, and `presentPageFrames` sends a page that turned a preview's after it was presented a deactivation.
+An edit-in-place page shows its window's frames ([Presenting frames](../specs/edit-in-place.md#presenting-frames)). `previewWorld` carries core's `ACTIVE_RANGE_SCRIPT` on every page web view, a preview's too, because Preview and Edit keep a window's web view and page when its kind flips. Only an edit-in-place page is presented a frame, and `presentPageFrames` sends a page that turned a preview's after it was presented a deactivation.
 
 `in_place_frame` reads a frame's presentation and the body it names in one snapshot read, so the rows the page draws are those the frame describes, and the body is the one whose unit tags its range names. Separate reads could straddle a publish.
 
@@ -54,7 +54,7 @@ The page follows no cursor, and `followDirtyPreviewCursors` follows previews alo
 
 ## The page's grid
 
-While the pane shows its edit-in-place page, its grid is sized in the page's cells, so a raw line wraps at the page's content column and the rows Neovim counts are the rows the page draws ([The cell](../specs/markdown-stylesheet.md#the-cell)). `syncGridSizes` skips such a pane: it would size the grid back to its native cells at every wake, and the page's answer, sent only when it differs from the size last sent, would not come again.
+While the pane shows its edit-in-place page, its grid is sized in the page's cells, so a raw line wraps at the page's content column and the rows Neovim counts are the rows the page draws ([The pane's grid](../specs/edit-in-place.md#the-panes-grid)). `syncGridSizes` skips such a pane: it would size the grid back to its native cells at every wake, and the page's answer, sent only when it differs from the size last sent, would not come again.
 
 `askPageGrid(win:)` asks the loaded page through `PagePresentationSeam.metricsJS` when a load finishes, and again when the page's shape changes: its web view's size, or the root style it carries, which holds the column cap and the full-width flag. Measured in an offscreen `WKWebView`, a script evaluated straight after a change of its frame reads the new `innerWidth` and `innerHeight`, so the ask waits for nothing. It awaits only `document.fonts.ready`, when `metrics()` answers `null` while the code face loads, since `requestAnimationFrame` never ran there within 2 s.
 

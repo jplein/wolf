@@ -74,7 +74,7 @@ A pass requests again after its closing `rendered()`, because a request that arr
 
 ## The unit table offer
 
-A pass ends by offering `init.lua` the unit table of each body of a buffer an edit-in-place window shows, through [`wolf_set_unit_table`](../../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units), once per buffer and only when the body's version is not the one last offered. A request starts a pass when an offer is due and no source is, so a pane flipped in place, a buffer switched into one and the rebind after a restart each get the current body's table with no render. A dropped table is not offered again, since the edit that moved the tick brings a new body.
+A pass ends by offering `init.lua` the unit table of each body of a buffer an edit-in-place window shows, through [`wolf_set_unit_table`](../../specs/edit-in-place.md#the-unit-marks), once per buffer and only when the body's version is not the one last offered. A request starts a pass when an offer is due and no source is, so a pane flipped in place, a buffer switched into one and the rebind after a restart each get the current body's table with no render. A dropped table is not offered again, since the edit that moved the tick brings a new body.
 
 Nor is a body rendered again at the tick of the table Neovim holds, which has that table ([why](#a-frame-names-its-body)).
 

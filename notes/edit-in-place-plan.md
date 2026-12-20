@@ -117,7 +117,7 @@ Wrapping each unit in an element would break child selectors in `markdown/base.c
 
 ### Tracking in Neovim
 
-Core offers `init.lua` the unit table of each body it publishes for a buffer an edit-in-place window shows, but one rendered again at the tick of the table Neovim holds, and `init.lua` holds it as one extmark per unit. What `init.lua` takes, how a mark runs, when the marks go and what the lookup `wolf_units_at` answers are in [`wolf_set_unit_table`](../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units). A table travels with the body's tick, which is its text's own `changedtick`, read with the lines it renders ([why](wolf-core/preview.md#the-pushed-body)).
+Core offers `init.lua` the unit table of each body it publishes for a buffer an edit-in-place window shows, but one rendered again at the tick of the table Neovim holds, and `init.lua` holds it as one extmark per unit. What `init.lua` takes, how a mark runs, when the marks go and what the lookup `wolf_units_at` answers are in [`wolf_set_unit_table`](../specs/edit-in-place.md#the-unit-marks). A table travels with the body's tick, which is its text's own `changedtick`, read with the lines it renders ([why](wolf-core/preview.md#the-pushed-body)).
 
 Neovim moves the marks as text is inserted and deleted, so the boundaries stay right between renders. Measured through the lookup on the pinned Neovim, `o` on a unit's last line, `<CR>` inside a paragraph or a table, `dd` inside a unit and `u` after each leave the cursor's unit with its lines as the buffer stands, and its lines in the table unchanged. So `<CR>` inside a table grows that unit's mark at once, and the range the refit reads grows with it.
 
@@ -127,7 +127,7 @@ Meanwhile a page shows the body its window's frame names, the one whose table Ne
 
 ### Retargeting
 
-The [refit](../specs/init-lua-contract.md#wolf_setup_previewchan) looks up the cursor's units on `CursorMoved` and `CursorMovedI` and pins the unit window to them before Neovim draws. The lookup is local and synchronous.
+The [refit](../specs/edit-in-place.md#the-refit) looks up the cursor's units on `CursorMoved` and `CursorMovedI` and pins the unit window to them before Neovim draws. The lookup is local and synchronous.
 
 With leaf units, retargeting is the hot path. Holding `j` down a list changes the active range on every key repeat: one item renders, the next turns raw, and what lies below the item left moves by the difference between its rendered height and its slot's.
 
@@ -167,7 +167,7 @@ The pin needs these, which the measurement found:
 
 The cell is the page's: the width of one character of the face the rows are set in, and one unit of the page's [baseline grid](../specs/markdown-stylesheet.md#baseline-grid) high. Each front-end sizes the pane's grid in those cells from the page logic's `metrics()`, as [The cell](../specs/markdown-stylesheet.md#the-cell) specifies: columns from the content column and rows from the viewport plus core's `OVERSCAN_ROWS`, so width flows from the page to Neovim.
 
-Height flows from Neovim to the page. Neovim wraps the text and is the only side that knows how many rows the active range takes. `init.lua` refits after each change that can move the range, on the events [its contract](../specs/init-lua-contract.md#wolf_setup_previewchan) lists:
+Height flows from Neovim to the page. Neovim wraps the text and is the only side that knows how many rows the active range takes. `init.lua` refits after each change that can move the range, on the events [its contract](../specs/edit-in-place.md#the-refit) lists:
 
 1. it reads the active range from its extmarks;
 2. it asks `nvim_win_text_height` for the range's rows;
@@ -465,11 +465,15 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 
 ## Specs and docs to change
 
-The steps still to build change these:
+The steps still to build change these spec sections, each as the plan section it links states:
 
-- `specs/architecture.md`: decision 5, for a scroll inside an active range taller than the viewport, which moves the cursor within the range; and the preview output section, for a page that follows the cursor.
-- `specs/init-lua-contract.md`: the slice request, the match list and the `incsearch` setting.
-- `specs/markdown-stylesheet.md`: a page that follows the cursor, and the highlight styles.
+- `specs/edit-in-place.md`, [The refit](../specs/edit-in-place.md#the-refit): the slice request ([An active range taller than the viewport](#an-active-range-taller-than-the-viewport)).
+- `specs/edit-in-place.md`, [Presenting frames](../specs/edit-in-place.md#presenting-frames): a page that follows the cursor ([When Neovim scrolls](#when-neovim-scrolls)).
+- `specs/edit-in-place.md`, a section of its own: the match list and the `incsearch` setting ([Search highlight](#search-highlight), [Incremental search](#incremental-search)).
+- `specs/init-lua-contract.md`, [On-demand helpers](../specs/init-lua-contract.md#on-demand-helpers): a heading for each helper the steps add, linking the new spec's section.
+- `specs/architecture.md`, [decision 5](../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized): a scroll inside an active range taller than the viewport ([Scrolling leaves the active range alone](#scrolling-leaves-the-active-range-alone)).
+- `specs/markdown-stylesheet.md`, [Page rules](../specs/markdown-stylesheet.md#page-rules): a page that follows the cursor ([When Neovim scrolls](#when-neovim-scrolls)).
+- `specs/markdown-stylesheet.md`, [Active range](../specs/markdown-stylesheet.md#active-range): the highlight styles ([Search highlight](#search-highlight)).
 
 ## Order
 

@@ -8,7 +8,7 @@ nixpkgs supplies the GTK stack, the runtime assets the package ships (Neovim, ri
 
 nixpkgs also supplies `cargo-nextest`, the Linux gate's test runner, to the Linux shell alone. An update that moves it moves the output format that `gates.sh`'s [failure excerpt](gates.sh.md#failure-output) matches, so check the excerpt against a red nextest log after one.
 
-The single input is deliberate: do not split the runtime assets into an input of their own. An update that moves Neovim owes the full verification gate in `build.md`, because [`runtime/nvim/README.md`](../runtime/nvim/README.md), [`specs/init-lua-contract.md`](../specs/init-lua-contract.md), [the init.lua notes](runtime/nvim/init.lua.md) and the test comments state measured claims per Neovim version.
+The single input is deliberate: do not split the runtime assets into an input of their own. An update that moves Neovim owes the full verification gate in `build.md`, because [`runtime/nvim/README.md`](../runtime/nvim/README.md), [`specs/init-lua-contract.md`](../specs/init-lua-contract.md), [`specs/edit-in-place.md`](../specs/edit-in-place.md), [the init.lua notes](runtime/nvim/init.lua.md) and the test comments state measured claims per Neovim version.
 
 macOS pins its own Neovim and nvim-treesitter under `bazel/`, matched by hand to this lock, so an update that moves either also owes the matching `bazel/nvim` or `bazel/nvim-treesitter` bump and a run of `//bazel/treesitter-parsers:queries_compile_test` on the macOS host.
 

@@ -88,7 +88,7 @@ An edit made while the completion menu is open fires `TextChangedP` alone. Measu
 
 The refit after each `wolf_windows` report runs once the report is sent, because core takes a frame only for a window whose `in_place` entry shows the frame's buffer, and a frame sent before the report that lists the window is dropped. A line no mark covers, as one `ggO` opens above the first unit, widens the range to it: without the widening the refit reported a top line of 2 over a view of line 1.
 
-A line opened with `O` above a unit's first line belongs to the unit above until the next table, by the gravity of [the marks](../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units): `2GOx<Esc>` under a heading gave the heading's unit, its lines 1 to 2.
+A line opened with `O` above a unit's first line belongs to the unit above until the next table, by the gravity of [the marks](../specs/edit-in-place.md#the-unit-marks): `2GOx<Esc>` under a heading gave the heading's unit, its lines 1 to 2.
 
 ## Cursor emit
 

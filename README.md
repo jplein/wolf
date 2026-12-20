@@ -27,3 +27,4 @@ Both front-ends surface it as two toolbar buttons and as Back and Forward items 
 
 - See [Architecture](specs/architecture.md).
 - See [Command lifecycle](specs/command-lifecycle.md) for where a command is configured and how it reaches Neovim.
+- See [Edit in place](specs/edit-in-place.md) for what passes between Neovim, core and a front-end for a pane that edits in place.
