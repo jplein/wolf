@@ -137,8 +137,7 @@ fn wait_for_search_complete(search: &FileSearch, wakes: &FlushWaiter) -> Vec<Fil
     .expect("poll_until returned only once the search was complete")
 }
 
-/// The set of `display` strings of `entries` (traversal order is nondeterministic,
-/// so tests assert on the SET rather than a sequence).
+/// The set of `display` strings of `entries`.
 fn displays(entries: &[FileEntry]) -> HashSet<String> {
     entries.iter().map(|e| e.display.clone()).collect()
 }
