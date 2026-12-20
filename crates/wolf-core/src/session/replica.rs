@@ -146,10 +146,11 @@ impl Replica {
                 source_bufnr,
                 body,
                 kept,
-            } => {
-                snap.preview_bodies.insert(source_bufnr, body);
-                snap.preview_bodies.retain(|bufnr, _| kept.contains(bufnr));
-            }
+            } => snap.push_body(source_bufnr, body, &kept),
+            Published::UnitTable {
+                source_bufnr,
+                version,
+            } => snap.take_unit_table(source_bufnr, version),
         }
     }
 }

@@ -1623,6 +1623,7 @@ pub fn snapshot_differences(a: &Snapshot, b: &Snapshot) -> Vec<&'static str> {
     check("previews", a.previews == b.previews);
     check("in_place", a.in_place == b.in_place);
     check("in_place_frames", a.in_place_frames == b.in_place_frames);
+    check("in_place_bodies", a.in_place_bodies == b.in_place_bodies);
     check("markdown_ticks", a.markdown_ticks == b.markdown_ticks);
     check("markdown_cursors", a.markdown_cursors == b.markdown_cursors);
     check("preview_bodies", a.preview_bodies == b.preview_bodies);

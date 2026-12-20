@@ -40,13 +40,14 @@ use wolf_core::session::protocol::{
 use wolf_core::session::wire;
 use wolf_core::{
     Cell, Cmdline, CmdlineChunk, Command, EditMode, FileEntry, Grid, GridFrame, HlAttr,
-    InPlaceFrame, InPlaceInfo, InputEvent, Key, KeyEvent, LayoutNode, Liveness, MarkdownCursor,
-    Message, MouseAction, MouseButton, MouseEvent, NavHistory, NavTarget, OtherSide, PaneBinding,
-    PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem, RestorePhase, Rgb, ScrollDirection,
-    ScrollEvent, SearchMatch, SearchOptions, SessionId, Snapshot, SplitOrientation, TabFiles,
-    TabId, TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle,
-    TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar,
-    TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor, DRAWER_SHARE,
+    InPlaceBodies, InPlaceFrame, InPlaceInfo, InputEvent, Key, KeyEvent, LayoutNode, Liveness,
+    MarkdownCursor, Message, MouseAction, MouseButton, MouseEvent, NavHistory, NavTarget,
+    OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem,
+    RestorePhase, Rgb, ScrollDirection, ScrollEvent, SearchMatch, SearchOptions, SessionId,
+    Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand,
+    TerminalCursor, TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind,
+    TerminalScrollEvent, TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo,
+    WindowCursor, DRAWER_SHARE,
 };
 
 /// A path with a space and non-ASCII letters.
@@ -630,12 +631,13 @@ fn extreme_frame() -> InPlaceFrame {
         anchor: 3,
         top_line: u32::MAX,
         skipcol: u32::MAX,
+        body_version: u64::MAX,
     }
 }
 
 /// A snapshot holding something in every field a front-end reads: the outer grid and grid 1000
 /// with a wide and a highlighted cell, a window, a highlight, a toast, an active command line, a
-/// visible menu, facets keyed by negative numbers and a preview body.
+/// visible menu, facets keyed by negative numbers, a preview body and the bodies held for frames.
 fn rich_snapshot() -> Snapshot {
     let mut snap = Snapshot::new(80, 24);
     let mut grid = Grid::new(4, 2);
@@ -712,8 +714,15 @@ fn rich_snapshot() -> Snapshot {
     );
     snap.in_place_frames.insert(-7, extreme_frame());
     snap.markdown_ticks.insert(-4, 9);
-    snap.preview_bodies
-        .insert(8, preview_body(3, "<h1>狼</h1>"));
+    let body = preview_body(3, "<h1>狼</h1>");
+    snap.in_place_bodies.insert(
+        8,
+        InPlaceBodies {
+            marks: 3,
+            bodies: vec![body.clone()],
+        },
+    );
+    snap.preview_bodies.insert(8, body);
     snap.tab_cwd = Some(PathBuf::from("/w/ünïcode"));
     snap.open_files = Some(TabFiles {
         active: Some(odd_path()),
@@ -953,12 +962,13 @@ fn every_server_message_round_trips() {
     };
     assert!(
         attach.published.preview_bodies.contains_key(&8)
+            && attach.published.in_place_bodies.contains_key(&8)
             && attach.published.in_place.contains_key(&-7)
             && attach.published.in_place_frames.contains_key(&-7)
             && attach.published.grids.contains_key(&1)
             && attach.published.grids.contains_key(&1000),
-        "premise: the attach's snapshot holds grids 1 and 1000, an in-place entry, its frame and \
-         a preview body"
+        "premise: the attach's snapshot holds grids 1 and 1000, an in-place entry, its frame, a \
+         preview body and the bodies held for frames"
     );
     let raw = EditorRecord {
         event: RecordedEvent::Redraw(raw_redraw_args()),
@@ -1037,6 +1047,10 @@ fn every_server_message_round_trips() {
             source_bufnr: -8,
             body: preview_body(u64::MAX, "<p>ünï</p>"),
             kept: vec![-8, 8],
+        }),
+        ServerMessage::Published(Published::UnitTable {
+            source_bufnr: -8,
+            version: u64::MAX,
         }),
         ServerMessage::State(Box::new(session_state())),
         ServerMessage::Frame(frame_delta()),
@@ -1335,7 +1349,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 16,
+        PROTOCOL_VERSION, 17,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

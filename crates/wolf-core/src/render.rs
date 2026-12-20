@@ -663,6 +663,24 @@ pub struct InPlaceFrame {
     pub top_line: u32,
     /// The screen columns of `top_line` the view skips, `winsaveview().skipcol`.
     pub skipcol: u32,
+    /// The [`PreviewBody::version`] of the body whose unit table `table_first` and `table_last`
+    /// are lines of: the newest body of the buffer at `tick` core holds. A published frame's
+    /// names a body [`Snapshot::in_place_body`] answers; it is `0` in the redraw fold's own state,
+    /// which holds no body.
+    pub body_version: u64,
+}
+
+/// The bodies core holds for one buffer an [`in_place`](Snapshot::in_place) window shows,
+/// beside its newest in [`Snapshot::preview_bodies`], so that a frame's body stays readable
+/// after newer bodies, whose unit tables Neovim dropped, replace it there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InPlaceBodies {
+    /// The [`PreviewBody::version`] of the body whose unit table Neovim took for the buffer, its
+    /// marks' table, or `0` while core knows of none.
+    pub marks: u64,
+    /// Each body an [`InPlaceFrame`] of the buffer names and the `marks` body, each version once,
+    /// in ascending version order.
+    pub bodies: Vec<PreviewBody>,
 }
 
 /// A previewed source's body as core last rendered it: the inner HTML of the preview page's
@@ -1050,8 +1068,15 @@ pub struct Snapshot {
     /// but published with the redraw state, at the `flush` that carries the rows it describes.
     /// The fold takes a frame only for a window whose [`in_place`](Self::in_place) entry shows the
     /// buffer it names, so a window has none until its first refit, and loses it when its entry
-    /// goes or shows another buffer. Defaults to empty.
+    /// goes or shows another buffer. A flush publishes a frame only beside the body it names, and
+    /// a window whose refit has no body at its tick keeps the frame it had. Defaults to empty.
     pub in_place_frames: HashMap<i64, InPlaceFrame>,
+    /// Per buffer an [`in_place`](Self::in_place) entry shows, the bodies the buffer's frames
+    /// name and the body whose unit table Neovim took, keyed by the SOURCE buffer number. A
+    /// flush, a body publish, a table Neovim took and a `wolf_windows` report each write it, so
+    /// that every frame's body stays readable through [`in_place_body`](Self::in_place_body). A
+    /// buffer no `in_place` entry shows has no entry. Defaults to empty.
+    pub in_place_bodies: HashMap<i64, InPlaceBodies>,
     /// Per-source-buffer `changedtick`, keyed by the SOURCE Markdown buffer number
     /// (an `i64`). Updated out-of-band from the redraw stream via the
     /// `wolf_markdown_dirty` notification (see [`crate::redraw`]): each emit upserts
@@ -1243,7 +1268,8 @@ impl Snapshot {
     }
 
     /// Drops each [`in_place_frames`](Self::in_place_frames) entry whose window's
-    /// [`in_place`](Self::in_place) entry is gone or shows another buffer.
+    /// [`in_place`](Self::in_place) entry is gone or shows another buffer, and the held bodies
+    /// of each buffer no `in_place` entry shows.
     pub(crate) fn drop_stale_frames(&mut self) {
         let in_place = &self.in_place;
         self.in_place_frames.retain(|win, frame| {
@@ -1251,6 +1277,162 @@ impl Snapshot {
                 .get(win)
                 .is_some_and(|entry| entry.source_bufnr == frame.source_bufnr)
         });
+        self.hold_in_place_bodies();
+    }
+
+    /// Returns source buffer `source_bufnr`'s body of `version`: one
+    /// [`in_place_bodies`](Self::in_place_bodies) holds, or the newest in
+    /// [`preview_bodies`](Self::preview_bodies). It answers for every version an
+    /// [`InPlaceFrame::body_version`] of the snapshot names.
+    #[must_use]
+    pub fn in_place_body(&self, source_bufnr: i64, version: u64) -> Option<&PreviewBody> {
+        self.in_place_bodies
+            .get(&source_bufnr)
+            .and_then(|held| held.bodies.iter().find(|body| body.version == version))
+            .or_else(|| {
+                self.preview_bodies
+                    .get(&source_bufnr)
+                    .filter(|body| body.version == version)
+            })
+    }
+
+    /// Returns window `win`'s [`in_place_frames`](Self::in_place_frames) entry and the body it
+    /// names, read together, or `None` while the window has no frame.
+    #[must_use]
+    pub fn in_place_frame(&self, win: i64) -> Option<(&InPlaceFrame, &PreviewBody)> {
+        let frame = self.in_place_frames.get(&win)?;
+        let body = self.in_place_body(frame.source_bufnr, frame.body_version)?;
+        Some((frame, body))
+    }
+
+    /// The highest-version body of `source_bufnr` at `tick` among its newest and the bodies held
+    /// for it.
+    fn body_at(&self, source_bufnr: i64, tick: u64) -> Option<&PreviewBody> {
+        let held = self
+            .in_place_bodies
+            .get(&source_bufnr)
+            .map(|held| held.bodies.as_slice())
+            .unwrap_or_default();
+        held.iter()
+            .chain(self.preview_bodies.get(&source_bufnr))
+            .filter(|body| body.tick == tick)
+            .max_by_key(|body| body.version)
+    }
+
+    /// Rebuilds [`in_place_bodies`](Self::in_place_bodies): for each buffer an
+    /// [`in_place`](Self::in_place) entry shows, the `marks` body and each body its frames name,
+    /// taken from the bodies held before or the newest. A `marks` whose body is gone becomes `0`,
+    /// and a buffer left with no body has no entry.
+    fn hold_in_place_bodies(&mut self) {
+        let mut shown: Vec<i64> = self.in_place.values().map(|e| e.source_bufnr).collect();
+        shown.sort_unstable();
+        shown.dedup();
+        let mut held = HashMap::new();
+        for bufnr in shown {
+            let old = self.in_place_bodies.get(&bufnr);
+            let find = |version: u64| {
+                old.and_then(|old| old.bodies.iter().find(|body| body.version == version))
+                    .or_else(|| {
+                        self.preview_bodies
+                            .get(&bufnr)
+                            .filter(|body| body.version == version)
+                    })
+            };
+            let mut versions: Vec<u64> = self
+                .in_place_frames
+                .values()
+                .filter(|frame| frame.source_bufnr == bufnr)
+                .map(|frame| frame.body_version)
+                .collect();
+            let mut marks = old.map_or(0, |old| old.marks);
+            if find(marks).is_some() {
+                versions.push(marks);
+            } else {
+                marks = 0;
+            }
+            versions.sort_unstable();
+            versions.dedup();
+            let bodies: Vec<PreviewBody> = versions
+                .into_iter()
+                .filter_map(|version| find(version).cloned())
+                .collect();
+            if !bodies.is_empty() {
+                held.insert(bufnr, InPlaceBodies { marks, bodies });
+            }
+        }
+        self.in_place_bodies = held;
+    }
+
+    /// Publishes the redraw fold's `frames`, each naming the newest body of its buffer at its
+    /// tick. A frame with no body at its tick is not published: its window keeps the frame
+    /// published before when that one shows the same buffer, and otherwise has none.
+    pub(crate) fn publish_frames(&mut self, frames: HashMap<i64, InPlaceFrame>) {
+        let mut published = HashMap::with_capacity(frames.len());
+        for (win, mut frame) in frames {
+            if let Some(body) = self.body_at(frame.source_bufnr, frame.tick) {
+                frame.body_version = body.version;
+                published.insert(win, frame);
+            } else if let Some(before) = self
+                .in_place_frames
+                .get(&win)
+                .filter(|before| before.source_bufnr == frame.source_bufnr)
+            {
+                published.insert(win, *before);
+            }
+        }
+        self.in_place_frames = published;
+        self.hold_in_place_bodies();
+    }
+
+    /// Publishes `body` as `source_bufnr`'s newest, keeping only the newest bodies of `kept`.
+    /// Every frame of the buffer at the body's tick comes to name it, as does `marks` when its
+    /// body is at that tick, since a body rendered again at one tick has the same unit table.
+    pub(crate) fn push_body(&mut self, source_bufnr: i64, body: PreviewBody, kept: &[i64]) {
+        let (version, tick) = (body.version, body.tick);
+        self.preview_bodies.insert(source_bufnr, body);
+        self.preview_bodies.retain(|bufnr, _| kept.contains(bufnr));
+        for frame in self.in_place_frames.values_mut() {
+            if frame.source_bufnr == source_bufnr && frame.tick == tick {
+                frame.body_version = version;
+            }
+        }
+        let marks_tick = self.in_place_bodies.get(&source_bufnr).and_then(|held| {
+            held.bodies
+                .iter()
+                .find(|body| body.version == held.marks)
+                .map(|body| body.tick)
+        });
+        if marks_tick == Some(tick) {
+            if let Some(held) = self.in_place_bodies.get_mut(&source_bufnr) {
+                held.marks = version;
+            }
+        }
+        self.hold_in_place_bodies();
+    }
+
+    /// Records that Neovim took the unit table of `source_bufnr`'s body `version`, when an
+    /// [`in_place`](Self::in_place) entry shows the buffer and the body is still readable;
+    /// otherwise changes nothing.
+    pub(crate) fn take_unit_table(&mut self, source_bufnr: i64, version: u64) {
+        if !self.takes_unit_table(source_bufnr, version) {
+            return;
+        }
+        let held = self.in_place_bodies.entry(source_bufnr).or_default();
+        held.marks = version;
+        self.hold_in_place_bodies();
+    }
+
+    /// Whether [`take_unit_table`](Self::take_unit_table) of `source_bufnr`'s body `version`
+    /// would change the snapshot.
+    pub(crate) fn takes_unit_table(&self, source_bufnr: i64, version: u64) -> bool {
+        self.in_place
+            .values()
+            .any(|entry| entry.source_bufnr == source_bufnr)
+            && self.in_place_body(source_bufnr, version).is_some()
+            && self
+                .in_place_bodies
+                .get(&source_bufnr)
+                .is_none_or(|held| held.marks != version)
     }
 
     /// Returns the editor cursor a preview of source buffer `source_bufnr` follows: its

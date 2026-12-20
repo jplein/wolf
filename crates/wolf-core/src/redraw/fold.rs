@@ -40,7 +40,8 @@ pub enum Facet {
     /// `current_file`, `current_filetype`, `current_is_preview` and `current_is_full_width`.
     CurrentFile,
     /// `buffers`, `win_buffers`, `full_width`, `previews` and `in_place`; its publish also drops
-    /// each `in_place_frames` entry whose window's `in_place` entry went or shows another buffer.
+    /// each `in_place_frames` entry whose window's `in_place` entry went or shows another buffer,
+    /// and the held bodies of each buffer no `in_place` entry shows.
     Windows,
     /// `active_win`.
     ActiveWin,

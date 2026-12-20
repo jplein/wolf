@@ -15,9 +15,10 @@ use rmpv::Value;
 use wolf_core::redraw::{
     publish, redraw_events, Event, FoldOutcome, RedrawFold, WindowReport, WindowShows,
 };
+use wolf_core::session::wire;
 use wolf_core::{
-    GridFrame, InPlaceFrame, MarkdownCursor, Rgb, SharedSnapshot, ThemeColors, ThemeGroup,
-    WinBuffer,
+    GridFrame, InPlaceFrame, MarkdownCursor, PreviewBody, Rgb, SharedSnapshot, ThemeColors,
+    ThemeGroup, WinBuffer,
 };
 
 /// The outer grid's width, which [`SharedSnapshot::new`] creates grid 1 at.
@@ -36,6 +37,8 @@ const GRID_COLS: u64 = 10;
 const GRID_ROWS: u64 = 4;
 /// The window handle `win_pos` binds to [`GRID_A`].
 const WIN_A: i64 = 1000;
+/// The window handle `win_pos` binds to [`GRID_B`].
+const WIN_B: i64 = 1001;
 /// A source buffer number the Markdown tick facet is set for.
 const TICK_BUFNR: i64 = 7;
 /// The `changedtick` the Markdown tick facet holds for [`TICK_BUFNR`].
@@ -593,11 +596,11 @@ fn a_flush_keeps_the_out_of_band_facets() {
 /// The Markdown buffer [`WIN_A`] shows in place.
 const IN_PLACE_BUFNR: i64 = 8;
 
-/// A `wolf_windows` report of [`WIN_A`] listed in place on [`IN_PLACE_BUFNR`], a named Markdown
-/// buffer.
-fn in_place_report() -> Event {
-    Event::Windows(vec![WindowReport {
-        win: WIN_A,
+/// A `wolf_windows` report's entry listing `win` in place on [`IN_PLACE_BUFNR`], a named
+/// Markdown buffer.
+fn in_place_entry(win: i64) -> WindowReport {
+    WindowReport {
+        win,
         full_width: false,
         shows: WindowShows::Buffer(WinBuffer {
             bufnr: IN_PLACE_BUFNR,
@@ -607,7 +610,12 @@ fn in_place_report() -> Event {
         }),
         filetype: "markdown".to_owned(),
         in_place: Some(MarkdownCursor { line: 1, col: 0 }),
-    }])
+    }
+}
+
+/// A `wolf_windows` report of [`WIN_A`] listed in place on [`IN_PLACE_BUFNR`].
+fn in_place_report() -> Event {
+    Event::Windows(vec![in_place_entry(WIN_A)])
 }
 
 /// The frame P1 sends for [`WIN_A`].
@@ -623,6 +631,43 @@ fn a_frame() -> InPlaceFrame {
         anchor: 0,
         top_line: 1,
         skipcol: 0,
+        body_version: 0,
+    }
+}
+
+/// The version of the body [`seeded_body`] builds.
+const SEEDED_VERSION: u64 = 11;
+
+/// A body of [`IN_PLACE_BUFNR`] at [`a_frame`]'s tick, version [`SEEDED_VERSION`], whose table
+/// holds that frame's unit, built through `wire::from_value` because its highlight epoch is
+/// core's own.
+fn seeded_body() -> PreviewBody {
+    let unit = Value::Map(vec![
+        (Value::from("first_line"), Value::from(1)),
+        (Value::from("last_line"), Value::from(2)),
+    ]);
+    let fields = Value::Map(vec![
+        (Value::from("version"), Value::from(SEEDED_VERSION)),
+        (Value::from("tick"), Value::from(a_frame().tick)),
+        (Value::from("body"), Value::from("<p>seeded</p>")),
+        (Value::from("epoch"), Value::from(0)),
+        (Value::from("units"), Value::Array(vec![unit])),
+    ]);
+    let body: PreviewBody = wire::from_value(fields)
+        .unwrap_or_else(|e| panic!("the seeded body's field map did not convert: {e:?}"));
+    assert!(
+        body.version == SEEDED_VERSION && body.tick == a_frame().tick && body.units.len() == 1,
+        "premise: wire::from_value builds the body its field map names, its unit included; got \
+         {body:?}"
+    );
+    body
+}
+
+/// [`a_frame`] as published beside [`seeded_body`], naming it.
+fn named_frame() -> InPlaceFrame {
+    InPlaceFrame {
+        body_version: SEEDED_VERSION,
+        ..a_frame()
     }
 }
 
@@ -631,9 +676,9 @@ fn published_frame(fold: &Fold) -> Option<InPlaceFrame> {
     fold.shared.read().in_place_frames.get(&WIN_A).copied()
 }
 
-/// P1's steps up to its flush: [`WIN_A`] bound to [`GRID_A`] and reported in place, then its
-/// refit, then a batch drawing [`GRID_A`]'s row 0 as `framed` and flushing. Returns the published
-/// frame after the refit, before the flush.
+/// P1's steps up to its flush: [`WIN_A`] bound to [`GRID_A`] and reported in place, the buffer's
+/// [`seeded_body`] published, then the refit, then a batch drawing [`GRID_A`]'s row 0 as
+/// `framed` and flushing. Returns the published frame after the refit, before the flush.
 fn refit_then_flush(fold: &mut Fold) -> Option<InPlaceFrame> {
     fold.flush(vec![
         grid_resize(GRID_A, GRID_COLS, GRID_ROWS),
@@ -644,6 +689,10 @@ fn refit_then_flush(fold: &mut Fold) -> Option<InPlaceFrame> {
         fold.shared.read().in_place.contains_key(&WIN_A),
         "premise: the report publishes {WIN_A}'s in-place entry"
     );
+    fold.shared
+        .write()
+        .preview_bodies
+        .insert(IN_PLACE_BUFNR, seeded_body());
     fold.event(Event::Refit {
         win: WIN_A,
         frame: a_frame(),
@@ -653,7 +702,8 @@ fn refit_then_flush(fold: &mut Fold) -> Option<InPlaceFrame> {
     before
 }
 
-/// P1: a refit is published at the next flush, with the rows that flush carries, and not before.
+/// P1: a refit is published at the next flush, with the rows that flush carries and naming the
+/// body at its tick, and not before.
 #[test]
 fn a_refit_is_published_at_the_next_flush() {
     let mut fold = Fold::new();
@@ -671,9 +721,9 @@ fn a_refit_is_published_at_the_next_flush() {
     drop(snap);
     assert_eq!(
         (frame, row.as_deref().map(str::trim_end)),
-        (Some(a_frame()), Some("framed")),
-        "the flush after the refit must publish {WIN_A}'s frame and grid {GRID_A}'s row 0 \
-         together; left is the published frame and row"
+        (Some(named_frame()), Some("framed")),
+        "the flush after the refit must publish {WIN_A}'s frame, naming the body {SEEDED_VERSION} \
+         at its tick, and grid {GRID_A}'s row 0 together; left is the published frame and row"
     );
 }
 
@@ -685,7 +735,7 @@ fn a_windows_report_drops_a_published_frame_at_once() {
     refit_then_flush(&mut fold);
     assert_eq!(
         published_frame(&fold),
-        Some(a_frame()),
+        Some(named_frame()),
         "premise: P1's flush publishes {WIN_A}'s frame"
     );
     let seq = fold.seq();
@@ -705,5 +755,66 @@ fn a_windows_report_drops_a_published_frame_at_once() {
         "a report without {WIN_A} must drop its in-place entry and its published frame in the \
          report's own publish, with no flush between; left is whether the entry stands, the \
          published frame and seq, right seq before the report"
+    );
+}
+
+/// [`a_frame`] at a tick no published body has.
+fn bodiless_frame() -> InPlaceFrame {
+    InPlaceFrame {
+        tick: a_frame().tick + 1,
+        ..a_frame()
+    }
+}
+
+/// P3: a refit at a tick no body has is not published: the window keeps the frame published
+/// before it, and a window with none before has none.
+#[test]
+fn a_refit_naming_no_held_body_keeps_the_frame_before_it() {
+    let mut fold = Fold::new();
+    refit_then_flush(&mut fold);
+    assert_eq!(
+        published_frame(&fold),
+        Some(named_frame()),
+        "premise: P1's flush publishes {WIN_A}'s frame naming the seeded body"
+    );
+
+    fold.event(Event::Refit {
+        win: WIN_A,
+        frame: bodiless_frame(),
+    });
+    fold.flush(vec![grid_line(GRID_A, 1, 0, "later")]);
+    assert_eq!(
+        published_frame(&fold),
+        Some(named_frame()),
+        "a refit of {WIN_A} at tick {}, which no body has, must leave the frame published before \
+         it, naming the body {SEEDED_VERSION} at tick {}; left is {WIN_A}'s published frame",
+        bodiless_frame().tick,
+        a_frame().tick
+    );
+
+    fold.flush(vec![
+        grid_resize(GRID_B, GRID_COLS, GRID_ROWS),
+        win_pos(GRID_B, WIN_B, GRID_COLS, GRID_ROWS),
+    ]);
+    fold.event(Event::Windows(vec![
+        in_place_entry(WIN_A),
+        in_place_entry(WIN_B),
+    ]));
+    assert!(
+        fold.shared.read().in_place.contains_key(&WIN_B),
+        "premise: the report publishes {WIN_B}'s in-place entry"
+    );
+    fold.event(Event::Refit {
+        win: WIN_B,
+        frame: bodiless_frame(),
+    });
+    fold.flush(vec![grid_line(GRID_B, 0, 0, "framed")]);
+    let frame = fold.shared.read().in_place_frames.get(&WIN_B).copied();
+    assert_eq!(
+        frame,
+        None,
+        "a refit of {WIN_B}, which had no frame, at tick {}, which no body has, must publish no \
+         frame for it; left is its published frame",
+        bodiless_frame().tick
     );
 }

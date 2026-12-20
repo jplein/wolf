@@ -745,6 +745,7 @@ fn refit(args: &[Value]) -> Option<Event> {
             top_line: count(8)?,
             skipcol: count(9)?,
             anchor: count(10)?,
+            body_version: 0,
         },
     })
 }

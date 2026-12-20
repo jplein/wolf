@@ -177,7 +177,7 @@ impl RedrawFields {
         snap.mode_infos = self.mode_infos;
         snap.cmdline = self.cmdline;
         snap.pum = self.pum;
-        snap.in_place_frames = self.in_place_frames;
+        snap.publish_frames(self.in_place_frames);
         snap.toast = state.toast.clone();
         snap.seq = state.seq;
     }

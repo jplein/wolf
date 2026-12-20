@@ -7,8 +7,9 @@
 //! [`coalescer`] keeps, and publishes it as [`Snapshot::preview_bodies`]. A front-end swaps a
 //! pushed body into its loaded page, and for a full load asks [`crate::WolfCore::preview_page`] for
 //! the page around it. Core offers `init.lua` the unit table of each body of a buffer an
-//! edit-in-place window shows, which Neovim holds as extmarks
-//! (specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units).
+//! edit-in-place window shows, but one rendered again at the tick of the table Neovim holds, and
+//! Neovim holds it as extmarks (specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units).
+//! A table Neovim took is recorded in [`Snapshot::in_place_bodies`].
 
 pub mod asset;
 pub mod coalescer;
@@ -84,7 +85,10 @@ struct Inner {
 struct UnitOffer {
     /// The [`PreviewBody::version`] of the body whose unit table core last offered.
     offered: u64,
-    /// The version of the body whose table the marks came from, while Neovim holds one.
+    /// The version of the body whose table the marks came from, while Neovim holds one. With
+    /// [`InPlaceBodies::marks`](crate::render::InPlaceBodies::marks), it decides that a body
+    /// rendered again at the marks' tick is not offered; it goes with the offer at the windows
+    /// report that forgets the buffer, so a take recorded in the snapshot after it never does.
     held: Option<u64>,
 }
 
@@ -217,7 +221,7 @@ impl PreviewRenderer {
                     }
                 }
             }
-            self.offer_tables(&nvim).await;
+            self.offer_tables(&nvim, generation).await;
         }
         self.inner.coalescer.lock().rendered(Instant::now());
         drop(guard);
@@ -225,8 +229,10 @@ impl PreviewRenderer {
     }
 
     /// Offers `nvim` the unit table of each body [`due_offers`] names, recording each offer before
-    /// it is sent and, once Neovim takes a table, the body its marks came from.
-    async fn offer_tables(&self, nvim: &crate::input::Nvim) {
+    /// it is sent and, once Neovim takes a table, the body its marks came from, in the renderer and,
+    /// unless a restart has happened since restart `generation`, in the snapshot, where the take is
+    /// tapped as [`Published::UnitTable`].
+    async fn offer_tables(&self, nvim: &crate::input::Nvim, generation: u64) {
         let due = {
             let mut offers = self.inner.unit_offers.lock();
             let snap = self.inner.snapshot.read();
@@ -249,24 +255,48 @@ impl PreviewRenderer {
                     false
                 }
             };
-            let mut offers = self.inner.unit_offers.lock();
-            let Some(offer) = offers
-                .get_mut(&bufnr)
-                .filter(|offer| offer.offered == body.version)
-            else {
-                continue;
-            };
-            if taken {
+            {
+                let mut offers = self.inner.unit_offers.lock();
+                let Some(offer) = offers
+                    .get_mut(&bufnr)
+                    .filter(|offer| offer.offered == body.version)
+                else {
+                    continue;
+                };
+                if !taken {
+                    tracing::debug!(
+                        "Neovim dropped buffer {bufnr}'s unit table of body {}, keeping the marks \
+                         of body {:?}",
+                        body.version,
+                        offer.held
+                    );
+                    continue;
+                }
                 offer.held = Some(body.version);
-            } else {
-                tracing::debug!(
-                    "Neovim dropped buffer {bufnr}'s unit table of body {}, keeping the marks of \
-                     body {:?}",
-                    body.version,
-                    offer.held
-                );
             }
+            self.record_take(generation, bufnr, body.version).await;
         }
+    }
+
+    /// Records in the snapshot that Neovim took the unit table of `bufnr`'s body `version`, and
+    /// taps it, unless a restart has happened since restart `generation` or the take would change
+    /// nothing. It fires no wake: a take changes no frame, and the refits it causes bring their own
+    /// flush.
+    async fn record_take(&self, generation: u64, bufnr: i64, version: u64) {
+        if self.target().map(|(_, current)| current) != Some(generation)
+            || !self.inner.snapshot.read().takes_unit_table(bufnr, version)
+        {
+            return;
+        }
+        let mut snap = self.inner.snapshot.write_async().await;
+        if !snap.takes_unit_table(bufnr, version) {
+            return;
+        }
+        snap.take_unit_table(bufnr, version);
+        self.inner.snapshot.tap_published(|| Published::UnitTable {
+            source_bufnr: bufnr,
+            version,
+        });
     }
 
     /// Publishes `rendered`, the body rendered for `source` under restart `generation` at
@@ -298,8 +328,7 @@ impl PreviewRenderer {
                 epoch,
                 units: Arc::new(rendered.units),
             };
-            snap.preview_bodies.insert(source_bufnr, body.clone());
-            snap.preview_bodies.retain(|bufnr, _| shown.contains(bufnr));
+            snap.push_body(source_bufnr, body.clone(), &shown);
             self.inner
                 .snapshot
                 .tap_published(|| Published::PreviewBody {
@@ -345,6 +374,10 @@ fn due_sources(
 
 /// The bodies whose unit table Neovim is due: the body of each buffer an edit-in-place window of
 /// `snap` shows, once and in buffer order, whose version `offers` does not record as offered.
+///
+/// A body whose version is the buffer's [`InPlaceBodies::marks`](crate::render::InPlaceBodies)
+/// while `offers` records a take is left out: [`Snapshot::push_body`] moved the marks to it, so
+/// it was rendered again at the tick of the table Neovim holds, and has that table.
 fn due_offers(snap: &Snapshot, offers: &HashMap<i64, UnitOffer>) -> Vec<(i64, PreviewBody)> {
     let mut shown: Vec<i64> = snap
         .in_place
@@ -357,8 +390,12 @@ fn due_offers(snap: &Snapshot, offers: &HashMap<i64, UnitOffer>) -> Vec<(i64, Pr
         .into_iter()
         .filter_map(|bufnr| {
             let body = snap.preview_bodies.get(&bufnr)?;
-            let offered = offers.get(&bufnr).map(|offer| offer.offered);
-            (offered != Some(body.version)).then(|| (bufnr, body.clone()))
+            let offer = offers.get(&bufnr);
+            let offered = offer.map(|offer| offer.offered);
+            let marks = snap.in_place_bodies.get(&bufnr).map(|held| held.marks);
+            let held = offer.is_some_and(|offer| offer.held.is_some());
+            let has_table = held && marks == Some(body.version);
+            (offered != Some(body.version) && !has_table).then(|| (bufnr, body.clone()))
         })
         .collect()
 }

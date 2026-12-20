@@ -36,7 +36,7 @@ use crate::terminal::{
 /// A change to what a message carries raises it, such as a new [`Command`] variant, which
 /// `commands` carries by its variant name, or a field added to the snapshot `attach` carries: a
 /// client ends its connection at a message it cannot decode.
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -685,6 +685,13 @@ pub enum Published {
         body: PreviewBody,
         /// The sources whose bodies stay.
         kept: Vec<i64>,
+    },
+    /// Neovim took the unit table of `source_bufnr`'s body `version`.
+    UnitTable {
+        /// The source buffer.
+        source_bufnr: i64,
+        /// The [`PreviewBody::version`] of the body whose table Neovim took.
+        version: u64,
     },
 }
 
