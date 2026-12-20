@@ -117,11 +117,13 @@ Wrapping each unit in an element would break child selectors in `markdown/base.c
 
 ### Tracking in Neovim
 
-Core offers `init.lua` the unit table of each body it publishes for a buffer an edit-in-place window shows, which holds it as one extmark per unit. What `init.lua` takes, how a mark runs, when the marks go and what the lookup `wolf_units_at` answers are in [`wolf_set_unit_table`](../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units). A table travels with the body's tick, which is its text's own `changedtick`, read with the lines it renders ([why](wolf-core/preview.md#the-pushed-body)).
+Core offers `init.lua` the unit table of each body it publishes for a buffer an edit-in-place window shows, but one rendered again at the tick of the table Neovim holds, and `init.lua` holds it as one extmark per unit. What `init.lua` takes, how a mark runs, when the marks go and what the lookup `wolf_units_at` answers are in [`wolf_set_unit_table`](../specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units). A table travels with the body's tick, which is its text's own `changedtick`, read with the lines it renders ([why](wolf-core/preview.md#the-pushed-body)).
 
 Neovim moves the marks as text is inserted and deleted, so the boundaries stay right between renders. Measured through the lookup on the pinned Neovim, `o` on a unit's last line, `<CR>` inside a paragraph or a table, `dd` inside a unit and `u` after each leave the cursor's unit with its lines as the buffer stands, and its lines in the table unchanged. So `<CR>` inside a table grows that unit's mark at once, and the range the refit reads grows with it.
 
 During fast typing a table whose tick is not the buffer's is dropped, and the marks carry on until one matches ([why](runtime-nvim-decisions.md#unit-tables)). `crates/wolf-core/tests/edit_in_place_marks.rs` holds those measurements as tests.
+
+Meanwhile a page shows the body its window's frame names, the one whose table Neovim last took, with the frame's range active. The newest body waits until a table is taken, and the next frame names that table's body ([why](wolf-core/preview.md#a-frame-names-its-body)). A preview of the buffer shows the newest body throughout.
 
 ### Retargeting
 

@@ -13,7 +13,9 @@ The rationale for the conventions below is in [the decisions of wolf-core's test
 
 Each file's `//!` doc says what it covers.
 
-Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; commands, Ex interception, the layout intents and core's pane model, with each edit pane's mode, which its saved tab keeps, Toggle Edit in Place, and the page core publishes for an edit pane that edits in place, the unit marks Neovim keeps for its buffer and the frame of its window's active range; the name lists of the `init.lua` contract; and liveness, restart and saving.
+Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; commands, Ex interception, the layout intents and core's pane model, with each edit pane's mode, which its saved tab keeps, and Toggle Edit in Place; the name lists of the `init.lua` contract; and liveness, restart and saving.
+
+For an edit pane that edits in place, they cover the page core publishes, the unit marks Neovim keeps for its buffer, and the frame of its window's active range and the body each frame names.
 
 Further, they cover the captive runtime's behaviour, such as autoread, modelines, spell and the user's runtime and parsers; the file search, content search and terminal sessions; the state on disk, with the tabs and recent folders of another machine, its migration and several processes writing it, the edit-in-place setting, and each core's saved tab; the Markdown preview, its links and images; and opening files and the `wolf` command.
 
