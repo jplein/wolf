@@ -20,9 +20,15 @@
 //!   vendored siblings are absent from a checkout too.
 //! - A terminal's shell inherits its server's environment but what the launch record names, as
 //!   `terminal_env.rs` measures for the app's.
+//! - On macOS, making a hard link to a file moves the change time that each of its links reports,
+//!   which the per-version copy's fingerprint reads: on the macOS worker, `printf x > a && stat -f
+//!   %Fc a && ln a b && stat -f %Fc a` printed two times. A clone `cp -c` makes has an inode of its
+//!   own: `cp -c a c && stat -f '%i %l' a c` then printed two inodes, `c`'s with one link.
 
 mod common;
 
+#[cfg(target_os = "macos")]
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::PermissionsExt as _;
@@ -815,13 +821,14 @@ fn version_copies(state: &Path) -> Vec<PathBuf> {
     copies
 }
 
-/// Writes a fake bundle's `Contents/Resources` at `resources`: a copy of `wolf`, a copy of
+/// Writes a fake bundle's `Contents/Resources` at `resources`: a clone of `wolf`, a copy of
 /// `init.lua` whose marker is `init_marker`, and a Neovim that is `nvim_body`, or else `exec`s the
 /// pinned one. The marker lies outside the bundle, since a file a run adds there would change the
-/// bundle a later server copies.
+/// bundle a later server copies. The `wolf` is a clone and not a link to the shared copy, since
+/// any process's link to that copy changes the state of each of its links.
 #[cfg(target_os = "macos")]
 fn write_bundle(resources: &Path, init_marker: &Path, nvim_body: Option<&str>) {
-    link_wolf_copy(&resources.join("bin").join("wolf"));
+    wolf_test_support::clone_executable(&resources.join("bin").join("wolf"), &wolf_bin());
     write_marked_init_lua(&resources.join("init.lua"), init_marker);
     let nvim = resources.join("nvim").join("bin").join("nvim");
     match nvim_body {
@@ -832,6 +839,109 @@ fn write_bundle(resources: &Path, init_marker: &Path, nvim_body: Option<&str>) {
             common::write_executable(&nvim, body.as_bytes());
         }
     }
+}
+
+/// What the per-version copy's fingerprint (`crates/wolf-core/src/bin/wolf/versions.rs`) reads of
+/// an entry, and its link count, which it does not read: its kind as `l`, `d` or `f`, its size, its
+/// inode, and its modification and change times, each in seconds and nanoseconds.
+#[cfg(target_os = "macos")]
+#[derive(Debug, PartialEq)]
+struct EntryState {
+    kind: char,
+    size: u64,
+    ino: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+    nlink: u64,
+}
+
+/// The [`EntryState`] of every entry under `root`, by its path relative to `root`, symlinks not
+/// followed.
+#[cfg(target_os = "macos")]
+fn bundle_entries(root: &Path) -> BTreeMap<PathBuf, EntryState> {
+    let mut entries = BTreeMap::new();
+    add_entries(root, Path::new(""), &mut entries);
+    entries
+}
+
+/// Adds the entries under `root`'s `relative` to `entries`, depth first.
+#[cfg(target_os = "macos")]
+fn add_entries(root: &Path, relative: &Path, entries: &mut BTreeMap<PathBuf, EntryState>) {
+    use std::os::unix::fs::MetadataExt as _;
+    let dir = root.join(relative);
+    let listing =
+        std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("failed to list {}: {e}", dir.display()));
+    for entry in listing {
+        let entry = entry.unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()));
+        let path = relative.join(entry.file_name());
+        let meta = std::fs::symlink_metadata(entry.path())
+            .unwrap_or_else(|e| panic!("failed to stat {}: {e}", path.display()));
+        let kind = if meta.file_type().is_symlink() {
+            'l'
+        } else if meta.is_dir() {
+            'd'
+        } else {
+            'f'
+        };
+        if kind == 'd' {
+            add_entries(root, &path, entries);
+        }
+        let state = EntryState {
+            kind,
+            size: meta.size(),
+            ino: meta.ino(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+            nlink: meta.nlink(),
+        };
+        entries.insert(path, state);
+    }
+}
+
+/// Each path whose state differs between `before` and `after`, with both states, `None` where the
+/// path is missing.
+#[cfg(target_os = "macos")]
+fn changed_entries(
+    before: &BTreeMap<PathBuf, EntryState>,
+    after: &BTreeMap<PathBuf, EntryState>,
+) -> Vec<String> {
+    let paths: BTreeSet<&PathBuf> = before.keys().chain(after.keys()).collect();
+    paths
+        .into_iter()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .map(|path| {
+            let (was, is) = (before.get(path), after.get(path));
+            format!("{}: {was:?} then {is:?}", path.display())
+        })
+        .collect()
+}
+
+/// A foreground server from the bundle's `wolf` in `dir` under `state`, with no runtime variable
+/// set, so that it finds its runtime beside the copy it runs from.
+#[cfg(target_os = "macos")]
+fn start_bundled(wolf: &Path, state: &Path, dir: &Path) -> ServerChild {
+    let mut cmd = internal_server(wolf, state, dir, None);
+    for var in RUNTIME_VARS {
+        cmd.env_remove(var);
+    }
+    ServerChild::start(cmd, state)
+}
+
+/// The one copy under `state`'s `versions/` that the servers started from the bundle at
+/// `resources` run from. When there is not one, the failure lists each entry of the bundle whose
+/// state differs from `before`, read before the first of them started.
+#[cfg(target_os = "macos")]
+fn sole_copy(state: &Path, resources: &Path, before: &BTreeMap<PathBuf, EntryState>) -> PathBuf {
+    let copies = version_copies(state);
+    assert_eq!(
+        copies.len(),
+        1,
+        "two servers from one bundle must run from one copy under versions/; it holds {copies:?}, \
+         and the bundle's entries whose state differs from before the first start, each as its \
+         path, its state then and its state now, are {:?}",
+        changed_entries(before, &bundle_entries(resources))
+    );
+    copies.into_iter().next().expect("the one copy")
 }
 
 /// V12. Servers started from a bundle run from one copy of its resources, which outlives the
@@ -847,23 +957,11 @@ fn a_bundled_server_runs_from_a_copy_that_outlives_its_replaced_bundle() {
     let resources = app.join("Contents").join("Resources");
     write_bundle(&resources, &case.join("init-ran"), None);
     let wolf = resources.join("bin").join("wolf");
-    let start = || {
-        let mut cmd = internal_server(&wolf, &state, &dir, None);
-        for var in RUNTIME_VARS {
-            cmd.env_remove(var);
-        }
-        ServerChild::start(cmd, &state)
-    };
-    let first = start();
-    let second = start();
+    let before = bundle_entries(&resources);
+    let first = start_bundled(&wolf, &state, &dir);
+    let second = start_bundled(&wolf, &state, &dir);
 
-    let copies = version_copies(&state);
-    assert_eq!(
-        copies.len(),
-        1,
-        "two servers from one bundle must run from one copy under versions/; it holds {copies:?}"
-    );
-    let copy = &copies[0];
+    let copy = &sole_copy(&state, &resources, &before);
 
     std::fs::remove_dir_all(&app).expect("failed to remove the bundle");
     write_bundle(
@@ -899,6 +997,29 @@ fn a_bundled_server_runs_from_a_copy_that_outlives_its_replaced_bundle() {
         "the copy {} must go once the last server running from it ends",
         copy.display()
     );
+}
+
+/// V17. A link to the shared `wolf` made between two starts from a bundle, as any test's
+/// `link_wolf_copy` can make one, changes nothing the bundle's fingerprint reads, so the second
+/// start runs from the first's copy.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_made_to_the_shared_wolf_between_two_bundled_starts_leaves_one_copy() {
+    enter_server_base();
+    let state = server_state_dir();
+    let dir = server_cwd();
+    let case = server_cwd();
+    let resources = case.join("W.app").join("Contents").join("Resources");
+    write_bundle(&resources, &case.join("init-ran"), None);
+    let wolf = resources.join("bin").join("wolf");
+    let before = bundle_entries(&resources);
+    let first = start_bundled(&wolf, &state, &dir);
+    link_wolf_copy(&case.join("elsewhere").join("wolf"));
+    let second = start_bundled(&wolf, &state, &dir);
+
+    sole_copy(&state, &resources, &before);
+    first.end();
+    second.end();
 }
 
 /// V13. A directory's session is the one a client attached to last, by its socket's time.

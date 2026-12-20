@@ -19,6 +19,11 @@
 //!
 //! - A signal sent to a process group reaches every process still in it, and a process that has
 //!   called `setsid` is in a group of its own.
+//! - On macOS, `kill` of a process group whose every member is a zombie not yet reaped fails with
+//!   `EPERM`, and on Linux it succeeds, and `ps` shows a zombie's state as `Z` on both: `perl -e
+//!   'my $p = fork; if (!$p) { setpgrp; exit } sleep 1; system("ps", "-o", "stat=", "-p", $p);
+//!   kill(TERM => -$p) or print "$!\n"'` printed `Z` and `Operation not permitted` on the macOS
+//!   worker, and `Z` alone on the Linux one.
 //! - A server's Neovim inherits the server's environment whole, launch record included: only a
 //!   terminal's shell has the record undone, so what Neovim reads of a recorded variable is what
 //!   the server was started with.
@@ -157,8 +162,33 @@ fn force_end(session: SessionId) {
     );
 }
 
+/// The members of process group `pgid`, each as `ps -A -o pid=,pgid=,stat=` lists its pid, group
+/// and state, or why `ps` could not run.
+fn group_members(pgid: i32) -> Result<Vec<String>, String> {
+    let out = Command::new("ps")
+        .args(["-A", "-o", "pid=,pgid=,stat="])
+        .output()
+        .map_err(|e| format!("failed to run ps: {e}"))?;
+    let pgid = pgid.to_string();
+    let members = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| line.split_whitespace().nth(1) == Some(pgid.as_str()))
+        .map(|line| line.trim().to_owned())
+        .collect();
+    Ok(members)
+}
+
+/// Whether `member`, a line of [`group_members`], is a zombie's: its state starts with `Z`.
+fn is_zombie(member: &str) -> bool {
+    member
+        .split_whitespace()
+        .nth(2)
+        .is_some_and(|state| state.starts_with('Z'))
+}
+
 /// V9. A daemon goes on serving after its starter exits and its starter's process group is sent
-/// SIGHUP, SIGTERM and SIGKILL.
+/// SIGHUP, SIGTERM and SIGKILL. A signal that fails with `EPERM` while every member of the group
+/// is a zombie counts as sent: that is how macOS answers a group already dead (see the premises).
 #[test]
 fn a_daemon_outlives_its_starter_and_a_signal_to_its_process_group() {
     daemon_env();
@@ -197,14 +227,22 @@ fn a_daemon_outlives_its_starter_and_a_signal_to_its_process_group() {
         .unwrap_or_else(|| panic!("the starter's ID line {line:?} names no session ID"));
     ends.sessions.push(session);
 
-    let group = -i32::try_from(shell.id()).expect("a pid fits an i32");
+    let pgid = i32::try_from(shell.id()).expect("a pid fits an i32");
+    let group = -pgid;
     for signal in [libc::SIGHUP, libc::SIGTERM, libc::SIGKILL] {
         // SAFETY: kill takes no pointer; a negative pid names the shell's process group.
-        let rc = unsafe { libc::kill(group, signal) };
+        if unsafe { libc::kill(group, signal) } == 0 {
+            continue;
+        }
+        let error = std::io::Error::last_os_error();
+        let members = group_members(pgid);
+        let dead = members
+            .as_ref()
+            .is_ok_and(|lines| !lines.is_empty() && lines.iter().all(|line| is_zombie(line)));
         assert!(
-            rc == 0,
-            "kill({group}, {signal}) failed: {}",
-            std::io::Error::last_os_error()
+            error.raw_os_error() == Some(libc::EPERM) && dead,
+            "kill({group}, {signal}) failed: {error}; the group's members, each as `ps` lists its \
+             pid, group and state, are {members:?}"
         );
     }
     shell.wait().expect("failed to reap the starter's shell");

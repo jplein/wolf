@@ -60,6 +60,9 @@ const SHARED_DIR: &str = "wolf-shared-executables";
 /// - [`std::env::current_exe`] reports the path a program was started by, so a program started
 ///   by `path` sees what is beside `path`, as it would beside a copy of its own.
 /// - The copy is shared, so never write through `path`: remove it and put another file there.
+/// - Its metadata is shared too: each link any process makes or removes moves the change time
+///   every link reports. A test whose subject is that metadata clones the binary through
+///   `clone_executable` instead.
 /// - Where `path` is on another filesystem than the temp dir, it writes a copy of its own there.
 pub fn link_executable(path: &Path, built: &Path) {
     let dir = std::env::temp_dir().join(SHARED_DIR);
@@ -82,6 +85,37 @@ pub fn link_executable(path: &Path, built: &Path) {
             dir.display()
         ),
     }
+}
+
+/// Puts at `path` a copy-on-write clone of the executable `built`, a file with an inode of its
+/// own, creating `path`'s directory. Panics naming the step that failed.
+///
+/// A test whose subject is the metadata of a binary it runs from a path of its own puts it there
+/// this way, never through [`link_executable`], whose links share the metadata of one inode: the
+/// change time of each moves whenever any process sharing the temp dir links or unlinks the
+/// shared copy. The bundle whose metadata names wolf-core's per-version copy
+/// (`specs/sessions.md#the-per-version-copy`) is such a subject.
+///
+/// `cp -c` makes the clone, so this process never opens `path` for writing, as for
+/// [`write_executable`]. Where the filesystem cannot clone, `cp` writes a whole copy.
+#[cfg(target_os = "macos")]
+pub fn clone_executable(path: &Path, built: &Path) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .unwrap_or_else(|e| panic!("failed to create {}: {e}", parent.display()));
+    }
+    let status = Command::new("cp")
+        .arg("-c")
+        .arg(built)
+        .arg(path)
+        .status()
+        .unwrap_or_else(|e| panic!("failed to start cp -c for {}: {e}", path.display()));
+    assert!(
+        status.success(),
+        "cp -c {} {} exited {status}",
+        built.display(),
+        path.display()
+    );
 }
 
 /// The name of `built`'s shared copy, from its file name, device, inode, length and
