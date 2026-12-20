@@ -302,7 +302,9 @@ Two costs follow. Matches inside the active range's grid are not highlighted whi
 
 ## Measurements
 
-All of these but [the commands typed in a float](#commands-typed-in-a-focused-float) ran against Neovim 0.12.6, the version `bazel/nvim` pins, started with `--clean --embed --headless` and driven through a msgpack-rpc client attached as an `ext_multigrid` and `ext_linegrid` UI. That is stock Neovim with its bundled parsers and queries, not Wolf's runtime with its vendored nvim-treesitter. The host of all but [Three candidate windows](#three-candidate-windows) was a shared Linux container, so the absolute times are indicative and the ratios are the finding.
+All of these but [the commands typed in a float](#commands-typed-in-a-focused-float) and [Visual mode across two units](#visual-mode-across-two-units) ran against Neovim 0.12.6, the version `bazel/nvim` pins, started with `--clean --embed --headless` and driven through a msgpack-rpc client attached as an `ext_multigrid` and `ext_linegrid` UI. That is stock Neovim with its bundled parsers and queries, not Wolf's runtime with its vendored nvim-treesitter.
+
+The host of all but [Three candidate windows](#three-candidate-windows) and [Visual mode across two units](#visual-mode-across-two-units) was a shared Linux container, so the absolute times are indicative and the ratios are the finding.
 
 ### A grid taller than the editor
 
@@ -378,7 +380,50 @@ A flush counts as wrong when a front-end painting it would show the wrong thing:
 - With the cursor on the first cell of a view that starts inside a wrapped line, Neovim drops `skipcol` to 0 and the view jumps to the line's start.
 - With a window's grid resized to 500 rows, `winheight()` reported 500 and `nvim_win_get_height` the layout's 40.
 
-Not measured: Wolf's own runtime with its vendored queries and `ext_messages`, Visual mode across several units, folds, a second pane on the same buffer, and any front-end.
+Not measured here: Wolf's own runtime with its vendored queries and `ext_messages`, Visual mode across several units, folds, a second pane on the same buffer, and any front-end. [Visual mode across two units](#visual-mode-across-two-units) measures the first two with the probe's UI mode.
+
+### Visual mode across two units
+
+This ran through `tools/nvim-probe.sh` on macOS and on the Linux worker, which printed the same lines. The probe started Neovim with Wolf's runtime as core starts it, and attached a UI with core's options. Its one window, listed through `wolf_set_in_place`, showed a Markdown buffer whose unit table holds lines 1 to 3 and lines 4 to 5, and the cursor went to line 3, the first unit's last line, before `v` and `j`:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --hl \
+  --only wolf_refit,wolf_markdown_cursor,grid_scroll,grid_line,win_viewport,mode_change,flush \
+  --ex 'edit units.md' \
+  --ex 'call setline(1, ["First unit,", "two lines.", "", "Second unit,", "its end."])' \
+  --ex 'lua wolf_set_in_place({ vim.api.nvim_get_current_win() })' \
+  --eval 'luaeval("wolf_set_unit_table(vim.api.nvim_get_current_buf(), vim.b.changedtick, {{1, 3}, {4, 5}})")' \
+  --keys 3G --eval '"v"' --keys v --eval '"j"' --keys j
+```
+
+From the `true` that `wolf_set_unit_table` answered on, it printed:
+
+```text
+true
+wolf_markdown_cursor [2,3,0,1000]
+wolf_refit [1000,2,4,1,3,1,3,3,1,0,0]
+win_viewport [2,1000,0,6,2,0,5,0]
+flush
+"v"
+win_viewport [2,1000,0,6,2,0,5,0]
+mode_change ["visual",1]
+flush
+"j"
+wolf_markdown_cursor [2,4,0,1000]
+wolf_refit [1000,2,4,4,5,4,5,2,4,0,0]
+wolf_refit [1000,2,4,4,5,4,5,2,4,0,0]
+grid_line 2 0 0 [["Second unit,",0]]
+grid_line 2 1 0 [["its end.  ",0]]
+grid_line 2 2 0 [["~                                       ",18]]
+grid_line 2 3 0 [["~                                       ",18]]
+grid_line 2 4 0 [["~                                       ",18]]
+win_viewport [2,1000,3,6,3,0,5,3]
+flush
+```
+
+- `v` sends one flush with the mode change and no refit, since the cursor stays on line 3.
+- `j` sends one flush that carries the cursor, the refit and the rows, with the refit twice and the same arguments both times.
+- The refit names lines 4 to 5, the second unit alone, and pins the view's top line to line 4, so line 3, where the selection starts, leaves the view. In Visual mode the runtime makes the cursor's unit the active range, where [Visual mode](#visual-mode) makes it every unit from the selection's start to the cursor.
 
 ### Search matches
 

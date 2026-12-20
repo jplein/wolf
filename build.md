@@ -296,10 +296,16 @@ The Linux dev shell exports the pinned binary as `WOLF_NVIM_BIN` ([Activating th
 nvim=$(nix develop --command sh -c 'bazel build --symlink_prefix=/ //bazel/nvim:nvim_tree && echo "$(bazel info execution_root)/$(bazel cquery --output=files //bazel/nvim:nvim_tree)/nvim/bin/nvim"')
 ```
 
-[`tools/nvim-probe.sh`](tools/README.md#the-neovim-probe) asks that Neovim a question on either platform. It starts it headless and clean in a scratch directory, runs the steps it is given in order, and prints one line per read. This prints `42`, `"i"` and `["hello"]`, one to a line:
+[`tools/nvim-probe.sh`](tools/README.md#the-neovim-probe) asks that Neovim a question on either platform. It starts it in a scratch directory, runs the steps it is given in order, and prints one line per read. This prints `42`, `"i"` and `["hello"]`, one to a line:
 
 ```sh
 nix develop --command tools/nvim-probe.sh --keys ':let g:x = 6 * 7<CR>ihello' --eval g:x --mode --lines
+```
+
+With `--ui` it attaches a UI as core does, and prints the redraw events and notifications Neovim sends, in order. This prints the rows the attach draws and a `flush`, then the typed row, the status line's change and a second `flush`:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x4 --only grid_line,flush --keys ihello
 ```
 
 ## Reading a crate's source

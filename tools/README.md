@@ -10,7 +10,7 @@ The scripts here have no Bazel target, and no gate runs the smokes among them. `
 
 ## The Neovim probe
 
-`nvim-probe.sh STEP...` asks the pinned Neovim a question on either platform, in the dev shell, as [`build.md`](../build.md#running-the-pinned-neovim) shows. It runs the steps in order against one `nvim --embed --headless --clean`, started in a scratch directory under `TMPDIR` that holds Neovim's state, temporary files and socket, and that it removes:
+`nvim-probe.sh [OPTION...] STEP...` asks the pinned Neovim a question on either platform, in the dev shell, as [`build.md`](../build.md#running-the-pinned-neovim) shows. It runs the steps in order against one embedded Neovim, `nvim --embed --headless --clean` unless an option below says otherwise, started in a scratch directory under `TMPDIR` that holds Neovim's state, temporary files and socket, and that it removes:
 
 - `--lua FILE` runs the file and prints its return value, unless that is nil. A relative `FILE` resolves against the caller's directory.
 - `--ex CMD` runs an Ex command.
@@ -18,16 +18,31 @@ The scripts here have no Bazel target, and no gate runs the smokes among them. `
 - `--eval EXPR` prints a Vimscript expression's value.
 - `--mode` prints `mode(1)`.
 - `--lines` prints the current buffer's lines.
+- `--resize GRID COLSxROWS` resizes a window's grid through `nvim_ui_try_resize_grid`, as a front-end does. A window's grid is the first argument of its `win_pos`.
 
-Each read prints one line of JSON. It exits 0 when every step ran; 1 when Neovim answers a step with an error, does not answer within `STEP_TIMEOUT_MS`, or `nvim_input` takes fewer bytes than given; and 2 on a usage or setup error, such as a run outside the dev shell, no executable Neovim or a Bazel failure.
+Each read prints one line of JSON. It exits 0 when every step ran; 1 when Neovim answers a request with an error, exits before it answers, or does not answer within `STEP_TIMEOUT_MS`, or `nvim_input` takes fewer bytes than given; and 2 on a usage or setup error, such as a run outside the dev shell, no executable Neovim, a Bazel failure or an option that needs `--ui` without it.
 
-It takes Linux's `WOLF_NVIM_BIN`, and on macOS always builds `//bazel/nvim:nvim_tree`, never reading an exported `WOLF_NVIM_BIN`. It writes nothing in the checkout. Its client, `nvim-probe.lua`, is Lua that the pinned Neovim runs as `nvim --clean -l`, and every read, `--mode` included, is a request Neovim answers only after the keys fed before it, so no step sleeps ([why](../notes/tools-decisions.md#the-neovim-probe)). [`lint/nvim_probe_test.sh`](lint/nvim_probe_test.sh) tests it in both platforms' gates.
+The options apply to the whole run, wherever they stand. Each but `--ui` needs `--ui`, as `--resize` does:
+
+- `--ui COLSxROWS` attaches a UI of that size with the options `ui_attach` in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) passes, and starts Neovim without `--headless`, so that it starts only once the UI is attached, as core's does.
+- `--wolf` starts Neovim with [Wolf's runtime](../runtime/nvim/README.md), the arguments `spawn` in `nvim.rs` passes and the environment it always sets, each directory in the scratch one, then runs the `wolf_setup_*` helpers core's `set_up` runs, in its order. `wolf_setup_commands` takes an empty list, so no Wolf command is defined. On macOS it builds the vendored treesitter trees, which Linux's dev shell exports.
+- `--only NAMES` prints only the events its comma-separated list names, and `--hide NAMES` none of those its list names, even ones `--only` names. `--only ''` prints the reads alone.
+- `--hl` prints each `grid_line` row as runs of cells that share a highlight id, each `[text, id]`.
+
+With `--ui` the probe also prints, in arrival order among the reads, each redraw event, notification and request Neovim sends: its name, then its arguments as JSON, one line per call of a redraw event. A `grid_line` prints as `grid_line GRID ROW COL "TEXT"`, the cells it carries from its column on, a `flush` as `flush`, and a buffer, window or tabpage handle as its number. It answers each of Neovim's requests, such as `init.lua`'s `wolf_barrier`, with nil.
+
+After the attach and its setup, and after each step, it has Neovim flush what it drew and waits for the answer, so a step's events print before the next step runs and a read prints after the events of the steps before it ([why](../notes/tools-decisions.md#the-neovim-probe)).
+
+It takes Linux's `WOLF_NVIM_BIN`, and on macOS always builds `//bazel/nvim:nvim_tree`, never reading an exported `WOLF_NVIM_BIN`. It writes nothing in the checkout. Its client, `nvim-probe.lua`, is Lua that the pinned Neovim runs as `nvim --clean -l`, and every read, `--mode` included, is a request Neovim answers only after the keys fed before it, so no step sleeps ([why](../notes/tools-decisions.md#the-neovim-probe)).
+
+[`lint/nvim_probe_test.sh`](lint/nvim_probe_test.sh) tests it in both platforms' gates, and fails when the probe's copies of `ui_attach`'s options, `spawn`'s arguments and environment, or `set_up`'s helpers differ from `nvim.rs`.
 
 What a probe cannot show:
 
-- No UI is attached, so a behavior that rests on core's `ext_messages` UI can differ.
-- A key that waits for another, such as a lone `g`, leaves the next read unanswered until the step timeout.
+- Without `--ui` no UI is attached, so a behavior that rests on core's `ext_messages` UI can differ.
+- A key that waits for another, such as a lone `g`, leaves the next read unanswered until the step timeout, and with `--ui` the flush after its own step.
 - A fed command that itself takes events, such as `:sleep`, lets a read be answered before the keys after it.
+- What Neovim sends after the flush that ends a step, as from a timer, prints among a later step's events, or not at all after the last step.
 
 ## The plan diff
 
