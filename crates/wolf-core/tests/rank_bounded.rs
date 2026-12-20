@@ -63,8 +63,7 @@ const LARGE_N: usize = 200;
 const LARGE_PKG_MOD: usize = 64;
 
 /// Builds a [`FileEntry`] from a `display` string (the path is synthesized from
-/// it, since ranking only reads `display`). Mirrors the `entry` helper in
-/// `rank.rs`'s in-module tests.
+/// it, since ranking only reads `display`).
 fn entry(display: &str) -> FileEntry {
     FileEntry {
         path: PathBuf::from(display),
@@ -73,7 +72,7 @@ fn entry(display: &str) -> FileEntry {
 }
 
 /// Builds the entries and their ranks from `(display, rank)` rows, each rank keyed
-/// by its row's index.
+/// by its row's index. Mirrors the `ranked` helper in `rank.rs`'s in-module tests.
 fn ranked_set(rows: &[(&str, Option<u32>)]) -> (Vec<FileEntry>, MruRanks) {
     let entries = rows.iter().map(|(display, _)| entry(display)).collect();
     let ranks = MruRanks::new(
