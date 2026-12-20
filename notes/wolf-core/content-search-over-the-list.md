@@ -4,7 +4,7 @@ Last verified at commit `14b2581c898a58ddc364628bb88535ebfcb8394a`.
 
 A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md), beside [Search](search.md#what-a-project-contains).
 
-When the root lies in a git working tree whose repository opens, a content search lists the project through `files::list_files`, the listing a file search makes, on a thread of its own, and runs the pinned `rg` over the listed files it reads. The paths go to `rg` relative to the root, with the root as its working directory, in batches of at most `RG_BATCH_BYTES` of arguments, one `rg` at a time. Elsewhere one `rg` walks the root, as [above](search.md#the-walk-and-content-search).
+When the root lies in a git working tree whose repository opens, a content search lists the project through `files::list_files`, the listing a file search makes, on a thread of its own, and runs the pinned `rg` over the listed files it reads. The paths go to `rg` relative to the root, with the root as its working directory, in batches of at most `RG_BATCH_BYTES` of arguments, one `rg` at a time. Elsewhere one `rg` walks the root, as [the walk and content search](search.md#the-walk-and-content-search) says.
 
 The mechanism was chosen on the repository `file_list_probe` generates, 251,204 listable files, where each of 250,000 `.ts` files holds `return` on two of its eight lines and every thousandth also holds `zebrafish`. A search for `return` stops at the cap, so its "complete" is the match past `SEARCH_MAX_MATCHES`, and `zebrafish` makes every mechanism read every file. "Batches" ran the pinned `rg` 15.2.0 through `xargs` over `git ls-files`, the index first, as `git_listing::list` emits it. Each figure is the range of three runs on a warm cache.
 
@@ -41,7 +41,7 @@ Through core, `content_search_probe` gave these medians of three warm runs, each
 
 Why this mechanism:
 
-- **Not `git grep`.** It needs a `git`, which a Mac may lack ([above](search.md#reading-a-repository-with-gix)). Git 2.55.0 refuses `--untracked` with `--recurse-submodules`, so it cannot search a submodule's untracked files. Its output carries no `--json` submatch ranges, and it was the slowest to a first result on both platforms, because it reads the untracked files before it prints.
+- **Not `git grep`.** It needs a `git`, which a Mac may lack ([reading a repository with gix](search.md#reading-a-repository-with-gix)). Git 2.55.0 refuses `--untracked` with `--recurse-submodules`, so it cannot search a submodule's untracked files. Its output carries no `--json` submatch ranges, and it was the slowest to a first result on both platforms, because it reads the untracked files before it prints.
 - **The common word stays fast.** A listing emits the index first, so batches reach a first result and the cap within tens of milliseconds of the walk.
 - **One `rg` at a time.** On Linux a full read waits on core's listing, which `file_list_probe` [measured](search.md#no-cap-on-a-git-listing) at 1,553 ms with its tree index, so two or four `rg` at a time cut only `rg`'s share; on macOS two at a time stayed within the noise. One at a time keeps the single child slot a cancel kills.
 - **Batches of 256 KiB of relative paths.** A path costs its length plus 9 bytes, for its terminating zero byte and its argument pointer. 256 KiB leaves room under macOS's `ARG_MAX` of 1 MiB for the environment and the fixed arguments, and on Linux 1 MB batches saved only 0.15 s of a full read. Absolute paths were slower, 0.62–0.63 s against 0.57–0.60 s, and fit fewer to a batch.
