@@ -7,7 +7,7 @@ These targets need Bazel and Xcode, neither of which the Linux devShell has. Lin
 ## Toolchains and binaries
 
 - clippy comes from the toolchain `rules_rust` downloads, at the Rust version `MODULE.bazel` pins, which [`rust_version_check.sh`](rust_version_check.sh) keeps equal to the Linux devShell's. rustfmt comes from its separate toolchain, the nightly that `MODULE.bazel`'s `rustfmt_version` pins.
-- `:fix` and `:rustfmt_files.fix` run that rustfmt toolchain's binary ([why](../../notes/tools/lint/BUILD.bazel.md#which-rustfmt)). Linux's `fmt` gate runs the devShell's stable rustfmt instead, and is the judge of wolf-gnome's formatting. `:rustfmt_files.fix -- --check` over every tracked `crates/wolf-gnome/*.rs` file exits 0, so the two agree on the tree as it stands. `testdata/rustfmt_files/formatted.rs` is the output of both, since its test runs under each.
+- `:fix` and `:rustfmt_files.fix` run that rustfmt toolchain's binary ([why](../../notes/tools/lint/BUILD.bazel.md#which-rustfmt)). Linux's `fmt` gate runs the devShell's stable rustfmt instead, and macOS's `fmt-gnome` gate step runs `:rustfmt_files.fix -- --check` over every `.rs` file under `crates/wolf-gnome/`, so wolf-gnome's formatting must satisfy both. `testdata/rustfmt_files/formatted.rs` is the output of both, since its test runs under each.
 - swift-format is the host Xcode binary, resolved at runtime by `find_swift_format` in `swift_format_lib.sh`.
 
 ## How each target works

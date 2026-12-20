@@ -52,9 +52,9 @@ Width is counted in chars, the marker included and trailing whitespace excluded,
 
 ### Workflow references
 
-The patterns are `note to coder`, `note to the coder`, `the coder`, `the coders`, `test-writer`, `test writer`, `test-writers`, `test writers`, `architect plan`, `the architect`, `per plan`, `per the plan`, `from the plan`, `feature plan`, `fix plan`, `plan §`, `plan section`, and `OD` or `OQ` followed by digits or by `-` and ASCII letters or digits.
+The patterns are `note to coder`, `note to the coder`, `the coder`, `the coders`, `test-writer`, `test writer`, `test-writers`, `test writers`, `architect plan`, `the architect`, `per plan`, `per the plan`, `from the plan`, `feature plan`, `fix plan`, `plan §`, `plan section`, `base code` and `base run`; `plan` or `review` then one space and digits; `task` then one space, an ASCII letter and two digits; and `OD` or `OQ` followed by digits or by `-` and ASCII letters or digits.
 
-Matching ignores ASCII case, and a match end that is alphanumeric or `_` must not touch another such char. An id's digits or letters are taken greedily before that check, so `OD2.` and `method-OQ-1` match while `COD2`, `OD2B` and `the architecture` do not.
+Matching ignores ASCII case, and a match end that is alphanumeric or `_` must not touch another such char. An id's digits or letters are taken greedily before that check, so `OD2.` and `method-OQ-1` match while `COD2`, `OD2B`, `task w034`, `floorplan 3` and `the architecture` do not.
 
 Bare `the plan`, `§`, and ids such as `D4` or `O2` are deliberately not patterns.
 
@@ -143,14 +143,13 @@ The walk still reads `.claude/skills/regina/`, `.claude/agents/` and `.claude/co
 On Linux, from the repository root inside the devShell:
 
 ```sh
-cargo build --manifest-path tools/doc-lint/Cargo.toml
 cargo test --manifest-path tools/doc-lint/Cargo.toml
 cargo clippy --manifest-path tools/doc-lint/Cargo.toml --all-targets -- -D warnings
 cargo fmt --manifest-path tools/doc-lint/Cargo.toml -- --check
 cargo run --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root .
 ```
 
-On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:comments` runs `doc-lint --files` over every package's `comment_srcs`; no Bazel test runs `--root`. [`gates.sh`](../../gates.sh) gates on all of these on both platforms; see [`build.md`](../../build.md#the-verification-gate).
+On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:comments` runs `doc-lint --files` over every package's `comment_srcs`; no Bazel test runs `--root`. [`gates.sh`](../../gates.sh) gates on all of these on both platforms.
 
 ## Decisions
 

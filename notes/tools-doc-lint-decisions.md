@@ -32,7 +32,7 @@ The strings of files under `tools/doc-lint/` are never read for references, beca
 
 ## What is not a pattern
 
-The code uses bare `the plan`, `§`, and ids such as `D4`, `O2`, `H1` or `S1` as domain terms: restore plans, `CSS 2.1 §10.8`, `-O2`, file-local heights and labels.
+The code uses bare `the plan`, `§`, and ids such as `D4`, `O2`, `H1` or `S1` as domain terms: restore plans, `CSS 2.1 §10.8`, `-O2`, file-local heights and labels. So `plan`, `review` and `task` are patterns only before the number or id a regina run gives its plans, reviews and tasks, since bare they name a restore plan, a code review or an async runtime task.
 
 Most hits of these are not counts of code: `first` mostly gives run order, `one` without `the` nearly always means "a single", the nouns `block`, `sibling` and `body` mostly name Markdown blocks, sibling files and HTML bodies, and digits appear as in `§7 smokes` or `row 13 tests`.
 
