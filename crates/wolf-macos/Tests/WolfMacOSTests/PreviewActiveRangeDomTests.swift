@@ -23,9 +23,14 @@ import XCTest
 /// edge is judged in the document's coordinates rather than the root's. A page whose content
 /// column starts within the root's padding fails as a premise.
 ///
+/// The `cell` fixture also runs on a full-width preview, whose content column starts at the
+/// root's padding, so the cell's columns are judged against the widest column. There a content
+/// column that starts past the root's padding and 1 pt fails as a premise.
+///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
 /// | AM1 | `testEveryActiveRangeFixtureHoldsInThePreview` | each the bridge names |
+/// | AM2 | `testTheCellFixtureHoldsOnAFullWidthPreview` | `cell`, full width |
 @MainActor
 final class PreviewActiveRangeDomTests: XCTestCase {
 
@@ -45,12 +50,20 @@ final class PreviewActiveRangeDomTests: XCTestCase {
     }
   }
 
+  /// AM2. The `cell` fixture, previewed alone on a full-width root, keeps the active range's
+  /// rules at every step, the cell's among them, so the columns `metrics()` answers are judged on
+  /// a content column that starts at the root's padding as well as on AM1's capped one.
+  func testTheCellFixtureHoldsOnAFullWidthPreview() {
+    assertFixtureHolds("cell", fullWidth: true)
+  }
+
   // MARK: - Helpers
 
-  /// Previews the active-range fixture `name` alone in a pane, runs its scenario in the loaded
-  /// page and asserts that the check answers no line for the readings.
+  /// Previews the active-range fixture `name` alone in a pane, capped or with `fullWidth` full
+  /// width, runs its scenario in the loaded page and asserts that the check answers no line for
+  /// the readings.
   private func assertFixtureHolds(
-    _ name: String, file: StaticString = #filePath, line: UInt = #line
+    _ name: String, fullWidth: Bool = false, file: StaticString = #filePath, line: UInt = #line
   ) {
     let source = wolf_ffi_active_range_fixture(name).toString()
     let scenario = wolf_ffi_active_range_scenario(name).toString()
@@ -65,6 +78,17 @@ final class PreviewActiveRangeDomTests: XCTestCase {
     guard let fixture = PreviewViewFixture(split: false, source: source, file: file, line: line)
     else { return }
     defer { fixture.shutdown() }
+    if fullWidth {
+      fixture.handle.toggle_full_width()
+      guard fixture.base.wake(until: { sourceFullWidth(fixture) }) else {
+        XCTFail(
+          "premise: toggle_full_width() must make \(name).markdown's preview source full width",
+          file: file, line: line)
+        return
+      }
+      // The wake that saw the flag may have synced before it landed.
+      fixture.container.onRenderWake()
+    }
     guard fixture.waitForPage(file: file, line: line),
       let readings = fixture.evaluateInPage(scenario, file: file, line: line)
     else { return }
@@ -79,20 +103,37 @@ final class PreviewActiveRangeDomTests: XCTestCase {
 
     let lines = wolf_ffi_active_range_check(name, readings).map { $0.as_str().toString() }
     print(
-      "PreviewActiveRangeDomTests \(name) readings: viewport \(before["innerHeight"] ?? "?") tall;"
-        + " column left \(column); scrollY before \(before["scrollY"] ?? "?") and after each step"
-        + " \(scrolls); \(lines.count) line(s)")
-    XCTAssertGreaterThanOrEqual(
-      columnLeft ?? -1, EditorInset.padding + 1,
-      "premise: \(name).markdown's content column's left edge reads \(column) in the document,"
-        + " within the root's \(EditorInset.padding)-pt padding and 1 pt, so the preview's capped"
-        + " root carries no left margin and the page cannot tell a document coordinate from one"
-        + " read against the root", file: file, line: line)
+      "PreviewActiveRangeDomTests \(name) readings, full width \(fullWidth): viewport"
+        + " \(before["innerHeight"] ?? "?") tall; column left \(column); scrollY before"
+        + " \(before["scrollY"] ?? "?") and after each step \(scrolls); \(lines.count) line(s)")
+    if fullWidth {
+      XCTAssertLessThan(
+        columnLeft ?? .infinity, EditorInset.padding + 1,
+        "premise: \(name).markdown's content column's left edge reads \(column) in the document"
+          + " on a full-width preview, wants it within the root's \(EditorInset.padding)-pt"
+          + " padding and 1 pt", file: file, line: line)
+    } else {
+      XCTAssertGreaterThanOrEqual(
+        columnLeft ?? -1, EditorInset.padding + 1,
+        "premise: \(name).markdown's content column's left edge reads \(column) in the document,"
+          + " within the root's \(EditorInset.padding)-pt padding and 1 pt, so the preview's"
+          + " capped root carries no left margin and the page cannot tell a document coordinate"
+          + " from one read against the root", file: file, line: line)
+    }
     XCTAssertTrue(
       lines.isEmpty,
       "WebKit's page of \(name).markdown in the preview breaks the active range's rules. Each"
         + " line is a rule's anchor, the step and what it read against what the rule wants, or"
         + " why the check judged nothing:\n\(lines.joined(separator: "\n"))", file: file,
       line: line)
+  }
+
+  /// Whether the preview's source buffer is full width, from core's `previews()`.
+  private func sourceFullWidth(_ fixture: PreviewViewFixture) -> Bool {
+    var full = false
+    for preview in fixture.handle.previews() where preview.win() == fixture.previewWin {
+      full = preview.source_full_width()
+    }
+    return full
   }
 }

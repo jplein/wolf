@@ -2972,8 +2972,9 @@ function _G.wolf_setup_preview(chan)
 			refit(vim.api.nvim_get_current_win())
 		end,
 	})
-	-- An edit moves the lines of every window on the buffer, the current one or not.
-	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+	-- An edit moves the lines of every window on the buffer, the current one or not. One made
+	-- while the completion menu is open fires TextChangedP, and neither of the others.
+	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
 		group = group,
 		callback = function(ev)
 			for _, win in ipairs(vim.fn.win_findbuf(ev.buf)) do

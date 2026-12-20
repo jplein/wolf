@@ -6,13 +6,20 @@
 //! front-ends' tests', which run these fixtures' scenarios and judge the readings with `check`
 //! against specs/markdown-stylesheet.md#active-range.
 //!
+//! A fixture's present steps draw sample rows the checker composes. Source Code Pro has no glyph
+//! for `ა` (U+10D0), which a CoreText probe of
+//! `crates/wolf-core/src/markdown/assets/source-code-pro-upright.woff2` found, so a run of it is
+//! drawn from a fallback face.
+//!
 //! | ID | Test |
 //! | --- | --- |
 //! | AR1 | [`every_fixture_parses_with_steps`] |
 //! | AR2 | [`readings_of_other_steps_are_judged_by_no_rule`] |
+//! | AR3 | [`the_present_steps_carry_a_wide_a_lacking_and_a_tab_row`] |
 
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
 use wolf_core::markdown::active_range_metrics::{check, CheckError, Fixture};
 
 /// The variable Bazel names the active-range fixtures' runfiles in, separated by spaces.
@@ -64,9 +71,13 @@ fn fixtures() -> Vec<(String, String)> {
     found
 }
 
-/// A reading of a page with no unit, no list item and no slot, in the shape of the scenario
-/// script's reading.
-const EMPTY_READING: &str = r#"{"scrollX":0,"scrollY":0,"innerHeight":600,"scrollMax":0,"column":{"left":0,"right":800},"background":"rgb(27, 27, 27)","slots":[],"reported":null,"units":[],"markers":[],"calls":[]}"#;
+/// A reading of a page with no unit, no list item, no slot and no rows, in the shape of the
+/// scenario script's reading.
+const EMPTY_READING: &str = r#"{"scrollX":0,"scrollY":0,"innerHeight":600,"scrollMax":0,"column":{"left":0,"right":800},"background":"rgb(27, 27, 27)","slots":[],"reported":null,"units":[],"markers":[],"calls":[],"cell":null,"advance":8.4,"baseline":24,"bodyTop":0,"bodyColor":"rgb(212, 212, 212)","codeFace":{"family":"Source Code Pro, monospace","size":"14px"},"rows":null,"mutated":[]}"#;
+
+/// The spaces a tab takes at the default `tabstop`, which a sample row of the present steps holds
+/// in one run.
+const TAB_SPACES: &str = "        ";
 
 /// AR1: every fixture parses, keeps its whole text as its source, and declares a step, so the
 /// front-ends' tests run a scenario on each.
@@ -110,5 +121,46 @@ fn readings_of_other_steps_are_judged_by_no_rule() {
          Err(Steps) reading no step: Ok(_) means a page that ran no step passes every rule, and \
          another error means the readings were refused before their steps were compared.",
         fixture.steps()
+    );
+}
+
+/// AR3: some line of the fixtures' present steps holds a wide character's run of two cells, a
+/// run of a character the code face lacks and a run holding a tab's worth of spaces, so the
+/// front-ends' tests judge a run's column past each on one row.
+#[test]
+fn the_present_steps_carry_a_wide_a_lacking_and_a_tab_row() {
+    let mut presented = 0;
+    let mut holding: Vec<String> = Vec::new();
+    for (name, text) in fixtures() {
+        let fixture = Fixture::parse(&text)
+            .unwrap_or_else(|e| panic!("fixture {name}.markdown must parse, but parse said: {e}"));
+        for p in fixture.presentations() {
+            presented += 1;
+            let p = serde_json::to_value(p).unwrap_or_else(|e| {
+                panic!("a presentation of {name}.markdown does not serialize: {e}")
+            });
+            let lines = p["lines"].as_array().cloned().unwrap_or_default();
+            for line in &lines {
+                let runs = line.as_array().cloned().unwrap_or_default();
+                let has = |want: &dyn Fn(&str, &Value) -> bool| {
+                    runs.iter()
+                        .any(|run| want(run["text"].as_str().unwrap_or_default(), run))
+                };
+                if has(&|text, run| text == "漢" && run["cells"] == 2)
+                    && has(&|text, _| text == "ა")
+                    && has(&|text, _| text.contains(TAB_SPACES))
+                {
+                    holding.push(format!("{name}.markdown: {line}"));
+                }
+            }
+        }
+    }
+    assert!(
+        !holding.is_empty(),
+        "no line of the {presented} presentation(s) the fixtures' present steps compose holds, \
+         together, a run `漢` of 2 cells, a run `ა` and a run holding {} spaces in a row, so no \
+         front-end's test judges a run's column past a wide character, a fallback glyph and a \
+         tab on one row",
+        TAB_SPACES.len()
     );
 }

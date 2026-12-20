@@ -4,7 +4,8 @@
 //! rows it describes, after an edit, a move, a scroll and a grid resize; the window's
 //! `scrolloff`; the range of a join and of a line opened above a unit; the frame of a window that
 //! is not current after an edit in another; the table a frame names; the windows that have no
-//! frame; a session client's frame; a restart; and a restored view.
+//! frame; a session client's frame; a restart; a restored view; and an edit while the completion
+//! menu is open.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its fixture into the cwd as [`DOC`], edits it in the first pane's window,
@@ -15,7 +16,9 @@
 //!
 //! A case whose assertions hold for any client takes any `CoreApi` and runs twice: `<name>` on a
 //! `WolfCore` in process, and `<name>_through_server` on a `SessionClient` through a session
-//! server. W13 runs in process alone, for the reason `edit_in_place_page.rs`'s I11 gives.
+//! server. W13 runs in process alone, for the reason `edit_in_place_page.rs`'s I11 gives, and W15
+//! in process alone, since what it asserts is Neovim's refit, which a session client relays as
+//! W12 covers.
 //!
 //! ## The recorder
 //!
@@ -59,6 +62,12 @@
 //! - P8, with `tools/nvim-probe.sh`: `:set scrolloff=3` sets the global value and leaves the
 //!   current window none of its own, and a split copies the local value of the window it splits
 //!   into the new window (W5). W5 asserts the global value.
+//! - P9, with a msgpack UI client in Lua over `vim.mpack.Session`, run by `nvim --clean -l`, which
+//!   spawned `nvim --embed --clean -u runtime/nvim/init.lua -i NONE` and attached at 40 by 20, on
+//!   a first line of 30 columns, with `completeopt=menu,menuone,noinsert`: after `A`, ` s` and
+//!   `<C-n>`, each key typed fires `TextChangedP` alone of the refit's events, with `pumvisible()`
+//!   1 and mode `ic`, and the key that takes the line past 40 columns makes `nvim_win_text_height`
+//!   of the line's unit read 3 rows (W15). W15 asserts the menu open.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -76,6 +85,7 @@
 //! | W12 | [`a_session_clients_snapshot_holds_the_servers_frames`] |
 //! | W13 | [`a_frame_comes_back_after_a_restart_with_no_edit`] |
 //! | W14 | [`a_restored_view_ends_pinned_in_a_window_not_current`] |
+//! | W15 | [`a_frame_keeps_its_rows_while_the_completion_menu_is_open`] |
 
 mod common;
 
@@ -141,6 +151,42 @@ fn tall_doc() -> String {
 /// last line.
 fn wide_doc() -> String {
     format!("# Wide\n\n{}\n\nend\n", "words ".repeat(25))
+}
+
+/// The unit table of [`completion_doc`].
+const COMPLETION_UNITS: [(u32, u32); 2] = [(1, 2), (3, 3)];
+
+/// The words [`completion_doc`] builds its first line from, none starting with the `s` W15
+/// completes.
+const LINE_WORDS: [&str; 8] = [
+    "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",
+];
+
+/// The word W15 completes, the last line of [`completion_doc`].
+const LONG_WORD: &str = "supercalifragilisticexpialidociousxyzzyplughtwisty";
+
+/// How many columns short of a window's width [`completion_doc`]'s first line is.
+const FIRST_LINE_SHORT: usize = 6;
+
+/// A first line of [`LINE_WORDS`] [`FIRST_LINE_SHORT`] columns short of `width`, a blank line
+/// and [`LONG_WORD`].
+fn completion_doc(width: usize) -> String {
+    let target = width.saturating_sub(FIRST_LINE_SHORT);
+    let mut line = String::new();
+    for word in LINE_WORDS.iter().cycle() {
+        let gap = usize::from(!line.is_empty());
+        if line.len() + gap + word.len() > target {
+            break;
+        }
+        if gap == 1 {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    while line.len() < target {
+        line.push('x');
+    }
+    format!("{line}\n\n{LONG_WORD}\n")
 }
 
 /// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
@@ -255,11 +301,22 @@ struct Case<C> {
 /// body carries `units`, and waits for the window's first frame. The caller holds
 /// [`hold_setting`]'s lock.
 fn start_on<C: CoreApi>(start: fn() -> Panes<C>, text: &str, units: &[(u32, u32)]) -> Case<C> {
+    start_on_made(start, |_, _| text.to_owned(), units).0
+}
+
+/// [`start_on`] with the document `text` makes from the core and the first pane's window before
+/// the window edits it, which it returns beside the case.
+fn start_on_made<C: CoreApi>(
+    start: fn() -> Panes<C>,
+    text: impl FnOnce(&C, i64) -> String,
+    units: &[(u32, u32)],
+) -> (Case<C>, String) {
     set_setting(true);
     let (core, waiter, cwd, layout) = start();
-    std::fs::write(cwd.join(DOC), text).expect("failed to write the case's document");
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
+    let text = text(&core, win);
+    std::fs::write(cwd.join(DOC), &text).expect("failed to write the case's document");
     let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
     assert_eq!(
         mode,
@@ -272,7 +329,7 @@ fn start_on<C: CoreApi>(start: fn() -> Panes<C>, text: &str, units: &[(u32, u32)
     wait_frame(&core, &waiter, win, "to come", |_| true);
     let probe_dir = tempfile::tempdir().expect("failed to create the probe dir");
     let probe = probe_dir.path().join("probe.txt");
-    Case {
+    let case = Case {
         core,
         waiter,
         pane,
@@ -280,7 +337,8 @@ fn start_on<C: CoreApi>(start: fn() -> Panes<C>, text: &str, units: &[(u32, u32)
         buf,
         _probe_dir: probe_dir,
         probe,
-    }
+    };
+    (case, text)
 }
 
 /// Splits the case's pane, and waits for the new pane's window, in place on [`DOC`], to have a
@@ -1653,5 +1711,89 @@ fn restored_view_case<C: CoreApi>(start: fn() -> Panes<C>) {
             frame.is_some_and(|f| spans(&f).0 == (7, 10) && f.top_line == 7) && *top == Some(6)
         },
     );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W15 ---------------------------------------------------------------------------------------
+
+/// W15: with the completion menu open in Insert mode, the keys that take the range's line past
+/// the window's width publish a frame that counts the wrapped row while the menu is still open,
+/// by premise P9. In process alone, as the module doc says.
+///
+/// A timeout that reads the menu open beside the frame's unwrapped row count means no frame
+/// published after the wrap counted its row.
+#[test]
+fn a_frame_keeps_its_rows_while_the_completion_menu_is_open() {
+    let _lock = hold_setting();
+    let (case, text) = start_on_made(
+        start_panes,
+        |core, win| {
+            let (_, width, _) = window_grid(core, win);
+            completion_doc(width)
+        },
+        &COMPLETION_UNITS,
+    );
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let first = text.lines().next().map_or(0, str::len);
+    let (_, width, _) = window_grid(core, win);
+    assert!(
+        first + 2 < width,
+        "premise: window {win}, {width} columns wide, fits the first line, {first} columns, \
+         with the ` s` typed after it"
+    );
+    let letters = width - first - 1;
+    assert!(
+        letters < LONG_WORD.len(),
+        "premise: the {letters} letter(s) after `s` that take the first line past {width} \
+         columns are a prefix of {LONG_WORD:?}"
+    );
+    let before = wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} to name buffer lines 1-2"),
+        |f| f.source_bufnr == buf && spans(f).1 == (1, 2),
+    );
+    assert_eq!(
+        before.rows, 2,
+        "premise: the first line and the blank line after it take a row each before the \
+         completion; left is the frame's rows. The frame is {before:?}"
+    );
+
+    ex_command(core, "set completeopt=menu,menuone,noinsert");
+    feed(core, "A s");
+    core.send_input(ctrl(Key::Char('n')));
+    poll_until(
+        waiter,
+        "premise: the completion menu to open after <C-n>; the last observation is \
+         Snapshot.pum.visible",
+        || core.read_snapshot().pum.visible,
+        |visible| *visible,
+    );
+
+    let typed = &LONG_WORD[1..=letters];
+    feed(core, typed);
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "Snapshot.pum.visible and a frame of buffer {buf} in window {win} counting {} rows, \
+             once `{typed}` takes the first line to {} columns in a window {width} wide; the \
+             last observation is Snapshot.pum.visible and that frame's rows",
+            before.rows + 1,
+            width + 1
+        ),
+        |c| {
+            let snap = c.read_snapshot();
+            let rows = snap
+                .in_place_frames
+                .get(&win)
+                .filter(|f| f.source_bufnr == buf)
+                .map(|f| f.rows);
+            (snap.pum.visible, rows)
+        },
+        |(visible, rows)| *visible && *rows == Some(before.rows + 1),
+    );
+    feed(core, "<Esc><Esc>");
     case.core.shutdown().expect("shutdown should be Ok");
 }

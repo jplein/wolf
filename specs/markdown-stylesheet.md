@@ -119,9 +119,13 @@ The page of an edit pane that edits in place hides the units under the cursor, t
 - `activate(first, last, height)` makes the units that share a line with the 1-based source lines `first` to `last` the active range, behind one slot `height` CSS pixels tall. It releases the range active before, and given the active range again it changes only the slot's height.
 - `deactivate()` releases the active range.
 - `reapply(y)` applies the active range to the body as it stands and holds the scroll position `y`, or `window.scrollY` when `y` is no number. A front-end that swaps a pushed body into the page calls it with the `window.scrollY` it read before the swap, in the same JavaScript task as the swap, so no frame shows the new body with nothing active. The position is read first because the body without its slot can leave the page too short for it, and the engine then clamps the scroll.
+- `present(presentation, y)` makes the range of a [presentation](#the-presentation) active behind a slot of its rows, as `activate` does, and draws the rows in the slot, as [The rows](#the-rows) says, in one JavaScript task. Given the active range again, it changes only what differs. It holds `y` as `reapply` does, so a front-end that swaps a pushed body in before it presents passes the position it read before the swap.
+- `metrics()` answers [the cell](#the-cell) and the grid that fits the page.
 - `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
 
-A caller passes whole units, as the [unit table](#unit-tags) gives them. A range that shares a line with no unit hides nothing and places no slot.
+A caller passes whole units, as the [unit table](#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
+
+Each front-end chooses the active range of an edit-in-place page: the unit that holds the line of the window's own `InPlaceInfo.cursor` in the unit table of the body the page shows, as core's `markdown::unit_at_line` finds it. It activates that unit whenever the unit changes and after every body swap, behind a slot whose height in CSS pixels is the unit's count of source lines times the height of one editor cell. It deactivates the range when its pane stops showing the page, so a preview's page never has one, and its page scrolls only as [Page rules](#page-rules) says, following no cursor.
 
 ### Hidden units
 
@@ -135,17 +139,54 @@ Releasing a range restores every node and style it changed, so after `deactivate
 
 ### The slot
 
-While a range is active one slot stands in its place: an empty `div` of the class `wolf-slot`, before the first tag of the range's first unit, or inside the empty item when that unit is one. Its height is the caller's, and it has no margin above or below, so the blocks around it keep their own.
+While a range is active one slot stands in its place: a `div` of the class `wolf-slot`, before the first tag of the range's first unit, or inside the empty item when that unit is one. Its height is the caller's, or a presentation's `rows` times [the cell](#the-cell)'s height, and it has no margin above or below, so the blocks around it keep their own.
 
-Its left edge and width are the content column's, the body's content box, whatever containers hold the unit, through negative side margins. The raw source it will hold starts at the source's first column, so the slot is never indented like the unit's siblings. The theme paints it in the body's background colour, so it shows the page's background inside any container.
+A slot that `activate()` made stays empty. One that `present()` made holds the presentation's rows, which `reapply()` keeps in the slot it places and `activate()` and `deactivate()` drop. A presented slot is a whole number of baseline units tall, so every block below it stays on the [baseline grid](#baseline-grid).
+
+Its left edge and width are the content column's, the body's content box, whatever containers hold the unit, through negative side margins. The raw source it holds starts at the source's first column, so the slot is never indented like the unit's siblings. The theme paints it in the body's background colour, so it shows the page's background inside any container.
+
+### The presentation
+
+Core's [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs) builds what `present()` takes from one snapshot, an edit-in-place window and whether its pane is focused, which the caller gives. It answers one JSON string, which a front-end writes into its script as the argument unchanged, since JSON is a JavaScript expression, and reads no cell itself. A window with no frame or no grid has none. The object holds:
+
+- `frame`: the window's frame ([Output: render state](architecture.md#output-render-state-core--front-end)) as `version`, the version of the body it names, `first` and `last`, the range's first and last line in that body's table, `rows`, the range's rows, and `anchor`, how many of them lie above the window's first row.
+- `lines`: row `k` of the window's grid for each `k` from `0` while `anchor + k` is below `rows` and the grid holds row `k`, so no row below the range. A row is a list of runs, each with `col`, the column it starts at, `cells`, the cells it covers, its `text`, its colours `fg`, `bg` and `sp`, and its `bold`, `italic`, `underline`, `undercurl` and `strikethrough`.
+- `cursor`: while `Snapshot.cursor` is on the window's grid and on a row of `lines`, its `row` and `col`, its `shape`, `Block`, `Vertical` or `Horizontal`, the `percentage` of the cell a bar takes, the cell's `text`, `bold` and `italic`, and the `fill` and `glyph` colours a front-end's own cursor takes there; `null` otherwise.
+- `focused`, as the caller gives it.
+
+A run is cells of one highlight, and its colours are that highlight's as `HighlightTable::resolve` gives them, each `#rrggbb`, or `null` where the editor's defaults leave a colour unknown. `bg` is `null` for the default background too. A cell whose grapheme is not printable ASCII is a run of its own, which also covers the cell after it when that cell is empty, as a wide character's second is, so the page never counts characters to place a run.
+
+A presentation carries every row of its range that the grid holds, never only the rows that changed, so the rows a page draws never depend on a presentation it missed.
+
+### The rows
+
+The rows are set in the face and at the size of a code block's text, as `base.css` sets `pre`, with no ligatures and no kerning and with white space kept, and each row is one unit of the baseline grid, `--wolf-baseline`, tall. The page's own text selection does not select them, since a selection in raw source is Neovim's Visual mode.
+
+The slot holds one `div.wolf-rows`, and it holds a `div.wolf-row` for each row of `lines`, row `k` at `anchor + k` cells below the slot's top, with a `span` for each run. A row of the range that `lines` does not hold, as when the range is taller than the window, is left empty, and so is each row above `anchor`.
+
+Each run is pinned to its column, `col` times the cell's width from the slot's left edge, and is `cells` cells wide, so a glyph from a fallback font, or a wide character, moves nothing after it. Its colours are the presentation's, verbatim: a run with no `bg` paints none, so the slot's own background shows, and one with no `fg` takes the body's text colour.
+
+A run is bold or italic as the presentation says, underlined for `underline`, underlined with a wave for `undercurl`, which wins over a plain underline, and struck through for `strikethrough`. Its decorations are drawn in its `sp` colour when it is underlined and has one, and in its text colour otherwise.
+
+A `div.wolf-cursor` among the rows draws the cursor at its cell: a block one cell wide, filled with `fill`, with the cell's text in `glyph`; a `Vertical` bar `percentage` of the cell wide at its left edge; or a `Horizontal` bar `percentage` of the cell tall at its bottom. In a pane that is not focused it is a hollow block, a border in `fill` around the cell. A `fill` that is `null` is the body's text colour, and a `glyph` that is `null` its background colour.
+
+### The cell
+
+The cell is the page's own: its width is the advance of one character of the rows' face, measured in the page and possibly fractional, and its height is `--wolf-baseline`. No front-end's native cell size enters it.
+
+`metrics()` answers `{width, height, columns, rows}`: the cell's size in CSS pixels, the whole cells that fit the content column, and the rows of cells that cover `window.innerHeight` plus core's `OVERSCAN_ROWS`. It answers `null` while the code face has not loaded, since the cell would then measure a fallback face, and asking starts the load, so a caller asks again once `document.fonts.ready` settles. `present()` measures the cell as `metrics()` does.
 
 ### Page rules
 
-`activate()`, `deactivate()` and `reapply()` each hold the scroll position across their change of the page, scrolling back to it when the engine's scroll anchoring or clamping moved it. So the change scrolls nothing: everything above the range it changes, on a retarget above the upper of the range left and the range entered, keeps its place on screen, and a slot whose height changes grows or shrinks downward. Going down, a retarget's new slot therefore stands lower or higher than its rendered form stood, by the difference between the left range's rendered height and its slot's height.
+Each function that changes the page holds the scroll position across its change, scrolling back to it when the engine's scroll anchoring or clamping moved it. So the change scrolls nothing: everything above the range it changes, on a retarget above the upper of the range left and the range entered, keeps its place on screen, and a slot whose height changes grows or shrinks downward. Going down, a retarget's new slot therefore stands lower or higher than its rendered form stood, by the difference between the left range's rendered height and its slot's height.
 
-`activate()` then scrolls only when the slot is not wholly inside the viewport, `window.innerHeight` tall, and by the least whole number of pixels that shows it, with its top and bottom in the document's coordinates: to `ceil(bottom - innerHeight)` when it is below, and to `floor(top)` when it is above. A slot that no whole scroll position shows whole is shown from its top, at `floor(top)`. Scrolling never changes the active range, and a slot scrolled out of view keeps its height.
+`activate()`, and `present()` given a cursor, then scroll only when the slot is not wholly inside the viewport, `window.innerHeight` tall, and by the least whole number of pixels that shows it, with its top and bottom in the document's coordinates: to `ceil(bottom - innerHeight)` when it is below, and to `floor(top)` when it is above. Scrolling never changes the active range, and a slot scrolled out of view keeps its height.
+
+A slot that no whole scroll position shows whole, as one taller than the viewport, is scrolled by the least whole number of pixels that shows the cursor's row whole, and not at all while that row is in view; for `activate()`, which has no cursor, that row is the slot's first, one cell tall. A presentation with no cursor, which is a pane the user is not typing in, scrolls nothing, whatever the slot's size, so an edit in another pane never moves this pane's page.
 
 Every scroll the page makes is `window.scrollTo` with a whole number of CSS pixels, never `window.scrollBy` and never a fraction. After a fractional scroll, WebKitGTK's compositor paints at an offset that keeps the fraction while `window.scrollY` drops it, as the presentation prototype measured from captured frames. The difference adds up over calls, 2 px after six retargets, and lasts until the next wheel scroll, so a grid placed from `slot()` would sit that far off the slot.
+
+A position in the document's coordinates is measured from the corner of the root's margin box. Each front-end's root style, [`root_style`](../crates/wolf-gnome/src/preview/preview_width.rs) and [`PreviewWidthSeam.rootStyle`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewWidthSeam.swift), may give `html` padding and auto side margins, so `documentElement`'s box is not the document's origin.
 
 ## Colours
 
@@ -178,4 +219,6 @@ Each front-end runs every fixture in its own preview web view: wolf-gnome's [`pr
 
 The [active range](#active-range)'s tests run its page logic in the same web views. For a fixture of `crates/wolf-core/tests/testdata/active-range/`, `scenario_script` in [`active_range_metrics.rs`](../crates/wolf-core/src/markdown/active_range_metrics.rs) composes one script that installs `ACTIVE_RANGE_SCRIPT`, runs the fixture's steps and reads the page after each, and `check` there judges the readings against the section's rules, each violation naming its subsection.
 
-wolf-gnome's [`preview_active_range.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_active_range.rs) and wolf-macos's [`PreviewActiveRangeDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run every such fixture. The stylesheet's DOM tests measure each of their pages with the page logic installed and nothing active.
+It judges the units each step hides, the slot, its height and the grid below a presented one, the rows, their runs and the cursor against the presentation, which rows a presentation of one changed row touched, the cell and the grid `metrics()` answers at every reading, and the scroll each step leaves.
+
+wolf-gnome's [`preview_active_range.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_active_range.rs) and wolf-macos's [`PreviewActiveRangeDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run every such fixture on a capped root, and `cell.markdown` on a full-width root too. The stylesheet's DOM tests measure each of their pages with the page logic installed and nothing active.

@@ -7,8 +7,12 @@
 //! script's promise, and passes the string it returns to `check`. The rules are written here
 //! once, for both front-ends; a front-end's test asserts that `check` finds no violation.
 //!
-//! A step may declare a premise about where its slot lies against the viewport, which `check`
-//! judges too, so a viewport that does not set up the step's case fails rather than passing it.
+//! A present step composes a [`Presentation`] from sample rows, and `check` judges the rows,
+//! runs and cursor the page draws against it, and the cell `metrics()` answers at every reading.
+//!
+//! A step may declare a premise about where its slot, or the cursor's row in it, lies against
+//! the viewport, which `check` judges too, so a viewport that does not set up the step's case
+//! fails rather than passing it.
 
 use std::fmt;
 
@@ -16,7 +20,10 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::active_range::ACTIVE_RANGE_SCRIPT;
+use super::presentation::Presentation;
 use super::unit_table;
+
+mod rows;
 
 /// How far apart two positions may read and still be equal: below WebKit's 1/64 px layout
 /// unit, as the stylesheet check's.
@@ -184,10 +191,98 @@ const tags = (root) => {
   }
   return found;
 };
-const read = () => {
+// A code block's face and advance, measured as the page logic measures its cell.
+const probe = () => {
+  const holder = document.createElement('div');
+  holder.className = 'wolf-src';
+  holder.setAttribute('style', 'position: absolute; top: 0; left: 0');
+  const pre = document.createElement('pre');
+  const code = document.createElement('code');
+  const span = document.createElement('span');
+  span.textContent = '0'.repeat(100);
+  code.appendChild(span);
+  pre.appendChild(code);
+  holder.appendChild(pre);
+  document.body.appendChild(holder);
+  const style = getComputedStyle(code);
+  const read = {
+    advance: span.getBoundingClientRect().width / 100,
+    codeFace: { family: style.fontFamily, size: style.fontSize },
+  };
+  holder.remove();
+  return read;
+};
+const rowsReading = () => {
+  const container = document.querySelector('.wolf-rows');
+  if (!container) {
+    return null;
+  }
+  const cs = getComputedStyle(container);
+  const lines = Array.from(container.querySelectorAll('.wolf-row'), (row) => ({
+    row: Number(row.getAttribute('data-row')),
+    rect: toDoc(row.getBoundingClientRect()),
+    runs: Array.from(row.children, (span) => {
+      const s = getComputedStyle(span);
+      return {
+        rect: toDoc(span.getBoundingClientRect()),
+        text: span.textContent,
+        color: s.color,
+        background: s.backgroundColor,
+        weight: s.fontWeight,
+        style: s.fontStyle,
+        decoration: s.textDecorationLine,
+        decorationStyle: s.textDecorationStyle,
+        decorationColor: s.textDecorationColor,
+      };
+    }),
+  })).sort((a, b) => a.row - b.row);
+  const box = container.querySelector('.wolf-cursor');
+  const s = box ? getComputedStyle(box) : null;
+  return {
+    family: cs.fontFamily,
+    size: cs.fontSize,
+    lineHeight: cs.lineHeight,
+    ligatures: cs.fontVariantLigatures,
+    kerning: cs.fontKerning,
+    whiteSpace: cs.whiteSpace,
+    userSelect: cs.userSelect || cs.webkitUserSelect,
+    lines,
+    cursor: box
+      ? {
+          rect: toDoc(box.getBoundingClientRect()),
+          background: s.backgroundColor,
+          borderColor: s.borderTopColor,
+          borderWidth: s.borderTopWidth,
+          text: box.textContent,
+          color: s.color,
+        }
+      : null,
+  };
+};
+// What a mutation of the slot's subtree touched: a row by its index, the cursor, the rows'
+// container or the slot itself.
+const mutation = (record) => {
+  const nodes = [record.target, ...record.addedNodes, ...record.removedNodes];
+  const element = (n) => (n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement);
+  for (const [selector, name] of [
+    ['.wolf-row', (el) => 'row ' + el.getAttribute('data-row')],
+    ['.wolf-cursor', () => 'cursor'],
+    ['.wolf-rows', () => 'rows'],
+  ]) {
+    for (const node of nodes) {
+      const found = element(node) && element(node).closest(selector);
+      if (found) {
+        return name(found);
+      }
+    }
+  }
+  return 'slot';
+};
+const read = (mutated) => {
   const body = document.body;
   const style = getComputedStyle(body);
   const outer = toDoc(body.getBoundingClientRect());
+  const measured = probe();
   const slots = Array.from(document.querySelectorAll('.wolf-slot'), (slot) => ({
     ...toDoc(slot.getBoundingClientRect()),
     background: getComputedStyle(slot).backgroundColor,
@@ -215,26 +310,56 @@ const read = () => {
     units: tags(body),
     markers,
     calls: calls.slice(),
+    cell: window.__wolfInPlace.metrics(),
+    advance: measured.advance,
+    baseline: parseFloat(style.getPropertyValue('--wolf-baseline')),
+    bodyTop: outer.top,
+    bodyColor: style.color,
+    codeFace: measured.codeFace,
+    rows: rowsReading(),
+    mutated,
   };
 };
+const swapBody = () => {
+  const parsed = new DOMParser().parseFromString('<body>' + pushed, 'text/html');
+  const frag = document.createDocumentFragment();
+  while (parsed.body.firstChild) {
+    frag.appendChild(parsed.body.firstChild);
+  }
+  document.body.replaceChildren(frag);
+};
 const logic = window.__wolfInPlace;
-const before = read();
+// The first measurement starts the code face's load, which `fonts.ready` then awaits.
+logic.metrics();
+await document.fonts.ready;
+const before = read([]);
 const readings = [];
 for (const step of STEPS) {
   calls.length = 0;
+  const standing = document.querySelector('.wolf-slot');
+  const observer = standing ? new MutationObserver(() => {}) : null;
+  if (observer) {
+    observer.observe(standing, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+  }
   if (step.op === 'activate') {
     logic.activate(step.first, step.last, step.height);
   } else if (step.op === 'deactivate') {
     logic.deactivate();
   } else if (step.op === 'swap') {
     const y = window.scrollY;
-    const parsed = new DOMParser().parseFromString('<body>' + pushed, 'text/html');
-    const frag = document.createDocumentFragment();
-    while (parsed.body.firstChild) {
-      frag.appendChild(parsed.body.firstChild);
-    }
-    document.body.replaceChildren(frag);
+    swapBody();
     logic.reapply(y);
+  } else if (step.op === 'present') {
+    logic.present(step.presentation);
+  } else if (step.op === 'swap-present') {
+    const y = window.scrollY;
+    swapBody();
+    logic.present(step.presentation, y);
   } else if (step.op === 'scroll') {
     let y = 0;
     if (step.unit !== null) {
@@ -244,7 +369,12 @@ for (const step of STEPS) {
     rawScrollTo(window.scrollX, y);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  readings.push({ step: step.text, reading: read() });
+  const records = observer ? observer.takeRecords() : [];
+  if (observer) {
+    observer.disconnect();
+  }
+  const presented = step.op === 'present' || step.op === 'swap-present';
+  readings.push({ step: step.text, reading: read(presented ? records.map(mutation) : []) });
 }
 return JSON.stringify({ before, steps: readings });
 "##;
@@ -261,6 +391,13 @@ enum Premise {
     Above,
     /// Taller than any whole scroll position can show.
     Taller,
+    /// Taller than any whole scroll position can show, with the cursor's row, or for `activate`
+    /// the slot's first, wholly inside the viewport.
+    RowInView,
+    /// As [`Premise::RowInView`], with that row below the viewport's bottom.
+    RowBelow,
+    /// As [`Premise::RowInView`], with that row above the viewport's top.
+    RowAbove,
 }
 
 impl Premise {
@@ -270,6 +407,9 @@ impl Premise {
             "below" => Premise::Below,
             "above" => Premise::Above,
             "taller" => Premise::Taller,
+            "row-in-view" => Premise::RowInView,
+            "row-below" => Premise::RowBelow,
+            "row-above" => Premise::RowAbove,
             _ => return None,
         })
     }
@@ -280,7 +420,18 @@ impl Premise {
             Premise::Below => "below",
             Premise::Above => "above",
             Premise::Taller => "taller",
+            Premise::RowInView => "row-in-view",
+            Premise::RowBelow => "row-below",
+            Premise::RowAbove => "row-above",
         }
+    }
+
+    /// Whether the premise is about a row of the slot rather than the slot.
+    fn is_row(self) -> bool {
+        matches!(
+            self,
+            Premise::RowInView | Premise::RowBelow | Premise::RowAbove
+        )
     }
 }
 
@@ -300,6 +451,14 @@ enum Op {
     Swap,
     /// `deactivate()`.
     Deactivate,
+    /// `present` of the presentation the step composes, or with `swap` a body swap first and
+    /// then `present` with the scroll position read before it.
+    Present {
+        swap: bool,
+        presentation: Presentation,
+        change: Option<usize>,
+        premise: Option<Premise>,
+    },
 }
 
 /// An active-range fixture: Markdown that a front-end's test renders whole, and the scenario of
@@ -324,7 +483,16 @@ impl Fixture {
     /// - `activate <first>[..<last>] <height> [<premise>]`, the units from the first label's
     ///   unit to the last's behind a slot `<height>` CSS px tall;
     /// - `resize <height> [<premise>]`, the range in force behind a slot of a new height, only
-    ///   while an `activate` is in force;
+    ///   while an `activate`, `present` or `swap-present` is in force;
+    /// - `present <range> <rows> [anchor <a>] [lines <n>] [cursor <row> <col> <shape>
+    ///   [<percent>]] [unfocused] [change <k>] [<premise>]`, the options in that order, which
+    ///   presents the range as `activate` takes it, `<rows>` rows tall with `<a>` of them above
+    ///   the window, drawing `<n>` lines of sample rows, with the cursor at that line and column,
+    ///   of the shape `block`, `vertical` or `horizontal` and a bar `<percent>` of the cell,
+    ///   in a pane that is not focused with `unfocused`, and with line `<k>` changed from the
+    ///   same step without it;
+    /// - `swap-present`, with `present`'s words, which swaps the pushed body into the page and
+    ///   presents with the scroll position read before the swap;
     /// - `scroll top`, or `scroll <label>` to the top of the label's unit;
     /// - `swap`, which swaps the pushed body into the page and reapplies the range;
     /// - `deactivate`.
@@ -333,11 +501,18 @@ impl Fixture {
     /// line of the text outside the block, compared case-sensitively, or `@N` for line `N`. It
     /// names the unit of [`unit_table`] holding that line. A height is a finite number above 0.
     /// A premise is `in-view`, `below`, `above` or `taller`, where the slot lies against the
-    /// viewport at the scroll position before the step.
+    /// viewport at the scroll position before the step, or `row-in-view`, `row-below` or
+    /// `row-above`, where a slot no whole position shows whole has the cursor's row, or for
+    /// `activate` and `resize` its first row.
+    ///
+    /// `<rows>` is at least 1, `<a>` defaults to 0 and is below `<rows>`, `<n>` defaults to
+    /// `<rows>` less `<a>` and is at most that, `<percent>` defaults to 25 and is 1 to 100, and
+    /// the cursor's row and `<k>` are below `<n>`.
     ///
     /// No step, an unknown word, a label on no line or on several, a first label whose unit
-    /// comes after the last's, a bad height, `resize` with no range in force, `every-kind` given
-    /// twice, a second block or an unclosed one is an error naming it.
+    /// comes after the last's, a bad height, `resize` with no range in force, a present option
+    /// out of order or out of range, a `row-` premise of a present step with no cursor,
+    /// `every-kind` given twice, a second block or an unclosed one is an error naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
         let mut outside: Vec<(u32, &str)> = Vec::new();
         let mut block: Vec<&str> = Vec::new();
@@ -404,20 +579,7 @@ impl Fixture {
                     continue;
                 }
                 ("activate", [range, height, premise @ ..]) if premise.len() <= 1 => {
-                    let (first, last) = match range.split_once("..") {
-                        Some((from, to)) => {
-                            let from = labels.unit(from)?;
-                            let to = labels.unit(to)?;
-                            if from.0 > to.0 {
-                                return Err(format!(
-                                    "the range `{range}` runs from unit {}-{} back to unit {}-{}",
-                                    from.0, from.1, to.0, to.1
-                                ));
-                            }
-                            (from.0, to.1)
-                        }
-                        None => labels.unit(range)?,
-                    };
+                    let (first, last) = labels.range(range)?;
                     in_force = Some((first, last));
                     Op::Activate {
                         first,
@@ -435,6 +597,18 @@ impl Fixture {
                         last,
                         height: parse_height(height)?,
                         premise: parse_premise(premise.first().copied())?,
+                    }
+                }
+                ("present" | "swap-present", [range, words @ ..]) => {
+                    let swap = first == "swap-present";
+                    let (from, to) = labels.range(range)?;
+                    in_force = Some((from, to));
+                    let present = rows::parse_present(from, to, words, line)?;
+                    Op::Present {
+                        swap,
+                        presentation: present.presentation,
+                        change: present.change,
+                        premise: present.premise,
                     }
                 }
                 ("scroll", ["top"]) => Op::Scroll(None),
@@ -462,21 +636,43 @@ impl Fixture {
 
     /// Each step's canonical text, in order: `activate F-L H[ premise]` for an `activate` or a
     /// `resize`, `F-L` the range's first and last line and `H` the height in Rust's `{}` form,
+    /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ change K][ premise]`
+    /// for a `present`, every option written out, the same after `swap-present` for one,
     /// `scroll top`, `scroll F-L`, `swap` or `deactivate`. The scenario's readings name their
     /// steps by these texts.
     pub fn steps(&self) -> &[String] {
         &self.steps
     }
 
+    /// The presentations the fixture's `present` and `swap-present` steps compose, in step
+    /// order.
+    pub fn presentations(&self) -> Vec<&Presentation> {
+        self.ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Present { presentation, .. } => Some(presentation),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The script a front-end runs in the fixture's loaded preview page, as the body of an async
     /// function: it awaits `document.fonts.ready`, records the page's scroll calls, installs
-    /// [`ACTIVE_RANGE_SCRIPT`], reads the page, then runs each step and reads the page after it,
-    /// and returns the readings as a JSON string for [`check`].
+    /// [`ACTIVE_RANGE_SCRIPT`], calls `metrics()` once and awaits `document.fonts.ready` again,
+    /// since measuring starts the code face's load, reads the page, then runs each step and reads
+    /// the page after it, and returns the readings as a JSON string for [`check`].
     ///
     /// A `swap` reads `window.scrollY`, parses the body the page held before the first step and
     /// swaps it in with one `replaceChildren`, then calls `reapply` with the position it read, as
-    /// a front-end's own swap does. A `scroll` scrolls through the page's own `scrollTo` and
-    /// waits 100 ms, never an animation frame; every other step runs and is read in one task.
+    /// a front-end's own swap does. A `present` calls `present` with the step's presentation, and
+    /// a `swap-present` swaps as `swap` does and then calls `present` with the position it read.
+    /// A `scroll` scrolls through the page's own `scrollTo` and waits 100 ms, never an animation
+    /// frame; every other step runs and is read in one task.
+    ///
+    /// Each reading also holds `metrics()`'s answer, a code block's advance and face measured by
+    /// a probe of the scenario's own, the baseline unit, the body's top and text colour, the rows
+    /// the page draws, and for a present step the mutations, row by row, that a
+    /// `MutationObserver` on the slot standing before the step recorded.
     pub fn scenario_script(&self) -> String {
         let steps: Vec<Value> = self
             .ops
@@ -498,6 +694,13 @@ impl Fixture {
                 }),
                 Op::Swap => serde_json::json!({ "text": text, "op": "swap" }),
                 Op::Deactivate => serde_json::json!({ "text": text, "op": "deactivate" }),
+                Op::Present {
+                    swap, presentation, ..
+                } => serde_json::json!({
+                    "text": text,
+                    "op": if *swap { "swap-present" } else { "present" },
+                    "presentation": presentation,
+                }),
             })
             .collect();
         format!(
@@ -516,6 +719,24 @@ struct Labels<'a> {
 }
 
 impl Labels<'_> {
+    /// The range `range` names, `<label>` or `<first>..<last>`, as its first and last line.
+    fn range(&self, range: &str) -> Result<(u32, u32), String> {
+        match range.split_once("..") {
+            Some((from, to)) => {
+                let from = self.unit(from)?;
+                let to = self.unit(to)?;
+                if from.0 > to.0 {
+                    return Err(format!(
+                        "the range `{range}` runs from unit {}-{} back to unit {}-{}",
+                        from.0, from.1, to.0, to.1
+                    ));
+                }
+                Ok((from.0, to.1))
+            }
+            None => self.unit(range),
+        }
+    }
+
     /// The unit, as its first and last line, of the line `label` names.
     fn unit(&self, label: &str) -> Result<(u32, u32), String> {
         let line = match label.strip_prefix('@') {
@@ -600,6 +821,17 @@ fn step_text(op: &Op) -> String {
         Op::Scroll(Some((first, last))) => format!("scroll {first}-{last}"),
         Op::Swap => "swap".to_string(),
         Op::Deactivate => "deactivate".to_string(),
+        Op::Present {
+            swap,
+            presentation,
+            change,
+            premise,
+        } => {
+            let words = rows::present_text(presentation, *change, *premise);
+            let frame = &presentation.frame;
+            let op = if *swap { "swap-present" } else { "present" };
+            format!("{op} {}-{} {words}", frame.first, frame.last)
+        }
     }
 }
 
@@ -610,9 +842,15 @@ pub enum Rule {
     /// § Hidden units: the active units' nodes lay out no box, every other unit stays as it was,
     /// a list item's bullet goes with its first unit, and releasing restores every box.
     HiddenUnits,
-    /// § The slot: one empty slot of the caller's height across the content column, in the
-    /// body's colour, whose box `slot()` reports.
+    /// § The slot: one slot of the caller's height, or a presentation's rows, across the content
+    /// column, in the body's colour, whose box `slot()` reports, empty unless a presentation is
+    /// in force, with every block below a presented one on the baseline grid.
     Slot,
+    /// § The rows: a presentation's rows in the slot, each run at its column in its colours and
+    /// attributes, the cursor at its cell, and a changed row the only one a presentation touches.
+    Rows,
+    /// § The cell: what `metrics()` answers.
+    Cell,
     /// § Page rules: what stays where across a change, the least whole scroll, and every scroll
     /// a whole-pixel `scrollTo`.
     PageRules,
@@ -626,6 +864,8 @@ impl Rule {
         match self {
             Rule::HiddenUnits => "specs/markdown-stylesheet.md#hidden-units",
             Rule::Slot => "specs/markdown-stylesheet.md#the-slot",
+            Rule::Rows => "specs/markdown-stylesheet.md#the-rows",
+            Rule::Cell => "specs/markdown-stylesheet.md#the-cell",
             Rule::PageRules => "specs/markdown-stylesheet.md#page-rules",
             Rule::Premise => "premise",
         }
@@ -731,6 +971,16 @@ struct Reading {
     units: Vec<Tag>,
     markers: Vec<Marker>,
     calls: Vec<Call>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    cell: Option<rows::Cell>,
+    advance: f64,
+    baseline: f64,
+    body_top: f64,
+    body_color: String,
+    code_face: rows::Face,
+    #[serde(deserialize_with = "Option::deserialize")]
+    rows: Option<rows::Rows>,
+    mutated: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -835,17 +1085,82 @@ fn kind_class(tag: &Tag) -> &str {
     }
 }
 
-/// The scroll position `activate` scrolls to from `y` for a slot from `top` to `bottom` in a
-/// viewport `height` tall, and the bounds `lo` and `hi` of the whole positions that show it.
-fn target(y: f64, top: f64, bottom: f64, height: f64) -> (f64, f64, f64) {
+/// The scroll position `activate`, or `present` with a cursor, scrolls to from `y` for a slot
+/// from `top` to `bottom` in a viewport `height` tall, whose row from `row.0` to `row.1` below
+/// its top it shows when no whole position shows the slot whole, and the bounds `lo` and `hi` of
+/// the whole positions that show the slot.
+fn target(y: f64, top: f64, bottom: f64, height: f64, row: (f64, f64)) -> (f64, f64, f64) {
     let lo = (bottom - height).ceil();
     let hi = top.floor();
-    if y <= top && bottom <= y + height {
-        (y, lo, hi)
-    } else if lo > hi || top < y {
-        (hi, lo, hi)
+    let (rt, rb) = (top + row.0, top + row.1);
+    let want = if y <= top && bottom <= y + height {
+        y
+    } else if lo <= hi {
+        if top < y {
+            hi
+        } else {
+            lo
+        }
+    } else if y <= rt && rb <= y + height {
+        y
+    } else if rt < y {
+        rt.floor()
     } else {
-        (lo, lo, hi)
+        (rb - height).ceil()
+    };
+    (want, lo, hi)
+}
+
+/// The slot's height a step leaves in force: CSS pixels, or a presentation's rows.
+#[derive(Clone, Copy)]
+enum Height {
+    Px(f64),
+    Rows(u32),
+}
+
+impl Height {
+    fn px(self, baseline: f64) -> f64 {
+        match self {
+            Height::Px(px) => px,
+            Height::Rows(rows) => f64::from(rows) * baseline,
+        }
+    }
+}
+
+/// `Premise`: the slot from `rect`, whose shown row is `row` below its top and whose whole
+/// showing positions are `lo..=hi`, lies against the viewport from `s0`, `height` tall, as
+/// `premise` says.
+fn check_premise(
+    judge: &mut Judge,
+    premise: Premise,
+    s0: f64,
+    height: f64,
+    rect: Rect,
+    row: (f64, f64),
+    (lo, hi): (f64, f64),
+) {
+    let (rt, rb) = (rect.top + row.0, rect.top + row.1);
+    let holds = match premise {
+        Premise::InView => s0 <= rect.top && rect.bottom <= s0 + height,
+        Premise::Below => rect.bottom > s0 + height && lo <= hi,
+        Premise::Above => rect.top < s0 && lo <= hi,
+        Premise::Taller => lo > hi,
+        Premise::RowInView => lo > hi && s0 <= rt && rb <= s0 + height,
+        Premise::RowBelow => lo > hi && rb > s0 + height,
+        Premise::RowAbove => lo > hi && rt < s0,
+    };
+    if !holds {
+        judge.fail(
+            Rule::Premise,
+            format!(
+                "the slot reads {}..{}, its shown row {rt}..{rb}, against the viewport \
+                 {s0}..{} before the step, which is not `{}`",
+                rect.top,
+                rect.bottom,
+                s0 + height,
+                premise.word()
+            ),
+        );
     }
 }
 
@@ -903,22 +1218,41 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     if fixture.every_kind {
         check_every_kind(&mut judge, fixture);
     }
+    rows::check_cell(&mut judge, before);
 
-    let mut in_force: Option<(u32, u32, f64)> = None;
+    let mut in_force: Option<(u32, u32, Height)> = None;
+    let mut presented: Option<&Presentation> = None;
     let mut previous = before;
     for (index, (op, step)) in fixture.ops.iter().zip(&readings.steps).enumerate() {
         judge.step = Some(index);
         judge.step_text = Some(step.step.clone());
         let reading = &step.reading;
-        let left = in_force;
+        let left = in_force.map(|(first, last, _)| (first, last));
+        let mut change = None;
         match op {
             Op::Activate {
                 first,
                 last,
                 height,
                 ..
-            } => in_force = Some((*first, *last, *height)),
-            Op::Deactivate => in_force = None,
+            } => {
+                in_force = Some((*first, *last, Height::Px(*height)));
+                presented = None;
+            }
+            Op::Deactivate => {
+                in_force = None;
+                presented = None;
+            }
+            Op::Present {
+                presentation,
+                change: changed,
+                ..
+            } => {
+                let frame = &presentation.frame;
+                in_force = Some((frame.first, frame.last, Height::Rows(frame.rows)));
+                presented = Some(presentation);
+                change = *changed;
+            }
             Op::Scroll(_) | Op::Swap => {}
         }
         let range = in_force.map(|(first, last, _)| (first, last));
@@ -926,7 +1260,15 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         if tags_match {
             check_hidden(&mut judge, reading, range, matches!(op, Op::Deactivate));
         }
-        check_slot(&mut judge, reading, in_force.map(|(_, _, height)| height));
+        let height = in_force.map(|(_, _, height)| height.px(reading.baseline));
+        check_slot(&mut judge, reading, height, presented.is_some());
+        if let (Op::Present { .. }, [slot]) = (op, reading.slots.as_slice()) {
+            rows::check_grid_below(&mut judge, reading, slot.rect);
+        }
+        rows::check_cell(&mut judge, reading);
+        if let Some(presentation) = presented {
+            rows::check_rows(&mut judge, reading, presentation, change);
+        }
         let tags_kept = tags_match && same_tags(previous, reading);
         check_page(&mut judge, op, left, previous, reading, tags_kept);
         previous = reading;
@@ -941,6 +1283,9 @@ fn check_every_kind(judge: &mut Judge, fixture: &Fixture) {
         .iter()
         .filter_map(|op| match op {
             Op::Activate { first, last, .. } => Some((*first, *last)),
+            Op::Present { presentation, .. } => {
+                Some((presentation.frame.first, presentation.frame.last))
+            }
             _ => None,
         })
         .collect();
@@ -1043,8 +1388,9 @@ fn check_hidden(
 }
 
 /// `Slot`: one slot while a range is in force and none otherwise, of the height in force across
-/// the content column, empty and in the body's colour, and `slot()` reports its box.
-fn check_slot(judge: &mut Judge, reading: &Reading, height: Option<f64>) {
+/// the content column, in the body's colour, holding the rows exactly while `presented`, and
+/// `slot()` reports its box.
+fn check_slot(judge: &mut Judge, reading: &Reading, height: Option<f64>, presented: bool) {
     let rule = Rule::Slot;
     let want = usize::from(height.is_some());
     if reading.slots.len() != want {
@@ -1083,8 +1429,13 @@ fn check_slot(judge: &mut Judge, reading: &Reading, height: Option<f64>) {
             );
         }
     }
-    if !slot.empty {
-        judge.fail(rule, "the slot reads a child node, wants none".to_string());
+    if slot.empty == presented {
+        let detail = if presented {
+            "the slot reads no child node, wants the presentation's rows"
+        } else {
+            "the slot reads a child node, wants none, as no presentation is in force"
+        };
+        judge.fail(rule, detail.to_string());
     }
     if slot.background != reading.background {
         judge.fail(
@@ -1122,7 +1473,7 @@ fn check_slot(judge: &mut Judge, reading: &Reading, height: Option<f64>) {
 fn check_page(
     judge: &mut Judge,
     op: &Op,
-    left: Option<(u32, u32, f64)>,
+    left: Option<(u32, u32)>,
     previous: &Reading,
     reading: &Reading,
     tags_kept: bool,
@@ -1135,7 +1486,11 @@ fn check_page(
     };
 
     let kept_above: Option<u32> = match op {
-        Op::Activate { first, .. } => Some(left.map_or(*first, |(was, _, _)| was.min(*first))),
+        Op::Activate { first, .. } => Some(left.map_or(*first, |(was, _)| was.min(*first))),
+        Op::Present { presentation, .. } => {
+            let first = presentation.frame.first;
+            Some(left.map_or(first, |(was, _)| was.min(first)))
+        }
         Op::Swap | Op::Scroll(_) => Some(u32::MAX),
         Op::Deactivate => None,
     };
@@ -1155,34 +1510,41 @@ fn check_page(
     }
 
     let height = reading.inner_height;
-    let want = match (op, slot) {
-        (Op::Activate { premise, .. }, Some(rect)) => {
-            let (want, lo, hi) = target(s0, rect.top, rect.bottom, height);
-            if let Some(premise) = premise {
-                let holds = match premise {
-                    Premise::InView => s0 <= rect.top && rect.bottom <= s0 + height,
-                    Premise::Below => rect.bottom > s0 + height && lo <= hi,
-                    Premise::Above => rect.top < s0 && lo <= hi,
-                    Premise::Taller => lo > hi,
-                };
-                if !holds {
-                    judge.fail(
-                        Rule::Premise,
-                        format!(
-                            "the slot reads {}..{} against the viewport {s0}..{} before the \
-                             step, which is not `{}`",
-                            rect.top,
-                            rect.bottom,
-                            s0 + height,
-                            premise.word()
-                        ),
-                    );
-                }
-            }
-            Some(want.min(reading.scroll_max).max(0.0))
+    let base = reading.baseline;
+    // The row a taller slot shows: the cursor's for a present step, the first for activate.
+    let shown = match op {
+        Op::Activate { premise, .. } => Some((*premise, (0.0, base))),
+        Op::Present {
+            presentation,
+            premise,
+            ..
+        } => {
+            let row = presentation.cursor.as_ref().map(|cursor| {
+                let top = f64::from(presentation.frame.anchor) + cursor.row as f64;
+                (top * base, (top + 1.0) * base)
+            });
+            Some((*premise, row.unwrap_or((0.0, base))))
         }
-        (Op::Swap, _) => Some(s0),
-        (Op::Deactivate, _) => Some(s0.min(reading.scroll_max).max(0.0)),
+        _ => None,
+    };
+    let held = s0.min(reading.scroll_max).max(0.0);
+    let want = match (op, shown, slot) {
+        (_, Some((premise, row)), Some(rect)) => {
+            let (want, lo, hi) = target(s0, rect.top, rect.bottom, height, row);
+            if let Some(premise) = premise {
+                check_premise(judge, premise, s0, height, rect, row, (lo, hi));
+            }
+            let still =
+                matches!(op, Op::Present { presentation, .. } if presentation.cursor.is_none());
+            Some(if still {
+                held
+            } else {
+                want.min(reading.scroll_max).max(0.0)
+            })
+        }
+        (Op::Present { .. }, _, None) => Some(held),
+        (Op::Swap, _, _) => Some(s0),
+        (Op::Deactivate, _, _) => Some(held),
         _ => None,
     };
     if let Some(want) = want {

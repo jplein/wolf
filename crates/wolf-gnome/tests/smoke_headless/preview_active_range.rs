@@ -15,12 +15,17 @@
 //! and `slot()`'s left edge is judged in the document's coordinates rather than the root's. A
 //! page whose content column starts within the root's padding fails as a premise.
 //!
+//! [`CELL_FIXTURE`] also runs on a full-width root, whose content column starts at the root's
+//! padding, so the cell's columns are judged against a column as wide as the cage allows. There a
+//! content column that starts past the root's padding and 1 px fails as a premise.
+//!
 //! No app runs. Each fixture runs in a cage of its own, through the stylesheet DOM tests'
 //! payload, `preview_dom::measure_page_payload`. Nothing is captured or OCRed.
 //!
 //! | ID | Test |
 //! | --- | --- |
 //! | AG1 | [`active_range_fixtures_hold_in_the_dom_under_cage`] |
+//! | AG2 | [`in_place_cell_metrics_hold_full_width_under_cage`] |
 
 use wolf_core::markdown::active_range_metrics::{check, Fixture};
 use wolf_gnome::editor_inset::{column_cap, EDITOR_PADDING_PX};
@@ -32,17 +37,26 @@ use super::*;
 /// root narrower than the cage's viewport.
 const CAPPED_CELL_W: f64 = 8.0;
 
+/// The stem of the fixture whose steps judge the cell, run on a full-width root too.
+const CELL_FIXTURE: &str = "cell";
+
 /// wolf-core's active-range fixtures, the directory every fixture is read from.
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../wolf-core/tests/testdata/active-range")
 }
 
-/// Runs `fixture`'s scenario in its own cage and returns why `check` does not pass the readings,
-/// if it does not: its violations, or the error that left it judging nothing, with the readings.
-fn fixture_failure(test: &str, fixture: &str) -> Option<String> {
+/// Runs `fixture`'s scenario in its own cage, on a capped root or with `full_width` on a
+/// full-width one, and returns why `check` does not pass the readings, if it does not: its
+/// violations, or the error that left it judging nothing, with the readings, or the premise on
+/// where the content column starts that the root breaks.
+fn fixture_failure(test: &str, fixture: &str, full_width: bool) -> Option<String> {
     let source_path = fixture_dir().join(format!("{fixture}.markdown"));
-    let (text, page, base) =
-        fixture_page(test, &source_path, column_cap(false, CAPPED_CELL_W), None);
+    let (text, page, base) = fixture_page(
+        test,
+        &source_path,
+        column_cap(full_width, CAPPED_CELL_W),
+        None,
+    );
     let parsed = Fixture::parse(&text)
         .unwrap_or_else(|e| panic!("{test}: {fixture}.markdown does not parse: {e}"));
     let readings = cage_reading(
@@ -74,13 +88,20 @@ fn fixture_failure(test: &str, fixture: &str) -> Option<String> {
         .unwrap_or_default();
     let column_left = read["before"]["column"]["left"].as_f64();
     eprintln!(
-        "{test} {fixture} readings: viewport {} tall; column left {column_left:?}; scrollY before \
-         {} and after each step {scrolls:?}; {} violation(s)",
+        "{test} {fixture} readings, full width {full_width}: viewport {} tall; column left \
+         {column_left:?}; scrollY before {} and after each step {scrolls:?}; {} violation(s)",
         read["before"]["innerHeight"],
         read["before"]["scrollY"],
         violations.len()
     );
-    if column_left.is_none_or(|left| left < EDITOR_PADDING_PX + 1.0) {
+    if full_width && column_left.is_none_or(|left| left >= EDITOR_PADDING_PX + 1.0) {
+        return Some(format!(
+            "{fixture}.markdown: premise: the content column's left edge reads {column_left:?} in \
+             the document on a full-width root, wants it within the root's {EDITOR_PADDING_PX} px \
+             padding and 1 px"
+        ));
+    }
+    if !full_width && column_left.is_none_or(|left| left < EDITOR_PADDING_PX + 1.0) {
         return Some(format!(
             "{fixture}.markdown: premise: the content column's left edge reads {column_left:?} in \
              the document, within the root's {EDITOR_PADDING_PX} px padding and 1 px, so the \
@@ -131,7 +152,7 @@ fn active_range_fixtures_hold_in_the_dom_under_cage() {
 
     let failures: Vec<String> = stems
         .iter()
-        .filter_map(|stem| fixture_failure(TEST, stem))
+        .filter_map(|stem| fixture_failure(TEST, stem, false))
         .collect();
     assert!(
         failures.is_empty(),
@@ -139,5 +160,19 @@ fn active_range_fixtures_hold_in_the_dom_under_cage() {
         failures.len(),
         stems.len(),
         failures.join("\n\n")
+    );
+}
+
+/// AG2. [`CELL_FIXTURE`] on a full-width root keeps every rule of the active range at every
+/// step, the cell's among them, so the columns `metrics()` answers are judged on a content column
+/// that starts at the root's padding as well as on AG1's capped one.
+#[test]
+fn in_place_cell_metrics_hold_full_width_under_cage() {
+    const TEST: &str = "in_place_cell_metrics_hold_full_width_under_cage";
+    let failure = fixture_failure(TEST, CELL_FIXTURE, true);
+    assert!(
+        failure.is_none(),
+        "{TEST}: {CELL_FIXTURE}.markdown fails in WebKitGTK on a full-width root:\n\n{}",
+        failure.unwrap_or_default()
     );
 }

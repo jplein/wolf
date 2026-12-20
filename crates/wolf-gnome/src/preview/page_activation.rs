@@ -4,7 +4,7 @@
 //!
 //! The unit is the one that holds the pane's own cursor line in the unit table of the body the
 //! page shows, which core's [`unit_at_line`] finds, and its slot is as tall as the unit's source
-//! lines in editor cells (`specs/architecture.md#output-preview-core--front-end`).
+//! lines in editor cells (`specs/markdown-stylesheet.md#active-range`).
 //!
 //! Data in, data out, so it runs in the fast unit suite. Whether WebKitGTK shows what the scripts
 //! ask is the active-range smoke's question, which reads the log [`ACTIVE_RANGE_LOG_ENV`] turns
