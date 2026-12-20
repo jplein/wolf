@@ -100,7 +100,7 @@ const PT_EXTENT_MIN_RUN_PX: usize = 48;
 /// The fewest pixels of the page's body text, `Normal`'s [`PREVIEW_DARK_FG`], the pane below its
 /// strip must carry for PT3: the document's paragraphs, drawn.
 ///
-/// An acceptance criterion, set well under the base code's reading. The away page draws no
+/// An acceptance criterion, set well under the document's reading. The away page draws no
 /// text, and neither does a blank pane, whose background is the editor's own `Normal` and so
 /// tells it from the document no better than the document's background does.
 const PT_MIN_TEXT_INK_PX: usize = 200;

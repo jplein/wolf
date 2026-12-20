@@ -32,10 +32,9 @@
 //!   * `WolfCore::may_auto_restart(&self) -> bool` — whether core restarts its dead nvim
 //!     by itself: one answer per death, and `false` once `wolf_core::AUTO_RESTART_LIMIT`
 //!     restarts began within `wolf_core::AUTO_RESTART_WINDOW`. `restart_nvim` never asks it.
-//!   * Evidence tests, green on the base code: every death mode (SIGKILL with a
-//!     surviving child, SIGTERM, a scripted `qa!`, `:cq`) is seen and restarted on
-//!     one core; a death releases a call waiting on nvim; a restart leaves a
-//!     sibling core alone.
+//!   * Evidence tests: every death mode (SIGKILL with a surviving child, SIGTERM, a
+//!     scripted `qa!`, `:cq`) is seen and restarted on one core; a death releases a
+//!     call waiting on nvim; a restart leaves a sibling core alone.
 //!
 //! ## Conventions (mirroring `tabpages.rs`)
 //!
@@ -1088,8 +1087,8 @@ fn restart_drops_the_dead_nvims_layout_intents_and_history() {
 /// Every way the captive nvim can end is seen as `Dead`, and a restart recovers from each,
 /// several times in a row on one core.
 ///
-/// An evidence test, green on the base code. Each death closes the stdout the supervisor
-/// watches; round 1's child job shows that a process outliving nvim cannot hold it open.
+/// An evidence test. Each death closes the stdout the supervisor watches; round 1's child job
+/// shows that a process outliving nvim cannot hold it open.
 /// Each restart gets its own supervisor on the shared liveness cell, which the later rounds
 /// show by being seen at all. A round that never reaches `Dead` is a finding about that mode.
 #[test]
@@ -1194,9 +1193,9 @@ fn repeated_crashes_stop_automatic_restarts_at_the_limit() {
 /// wedged returns once nvim dies, well inside its own budget, and the input pump, waiting on
 /// a key sent into the wedge, delivers typing to the fresh nvim after the restart.
 ///
-/// An evidence test, green on the base code, with the default 5 s RPC budget. The release
-/// at EOF is nvim-rs 0.9.2's (`send_error_to_callers`), which no edit in this repository
-/// removes, so the timing half records evidence rather than guarding code here.
+/// An evidence test, run with the default 5 s RPC budget. The release at EOF is nvim-rs
+/// 0.9.2's (`send_error_to_callers`), which no edit in this repository removes, so the timing
+/// half records evidence rather than guarding code here.
 #[test]
 fn a_death_while_requests_wait_on_nvim_releases_them() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
@@ -1249,7 +1248,7 @@ fn a_death_while_requests_wait_on_nvim_releases_them() {
 /// Each core owns its liveness, its restart and its nvim: killing and restarting one leaves
 /// a sibling core alive and untouched.
 ///
-/// An evidence test, green on the base code.
+/// An evidence test.
 #[test]
 fn a_restart_leaves_a_sibling_core_alone() {
     let (core_a, waiter_a) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);

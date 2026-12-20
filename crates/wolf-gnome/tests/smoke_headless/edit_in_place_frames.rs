@@ -953,12 +953,12 @@ fn fb_preview_band() -> SampleRect {
 /// ## Premises
 ///
 /// - `:WolfPreviewInOtherPane` leaves the keys in the source's pane and shows the preview in the
-///   pane area's right half. Measured on the base code: W1's current window was W0's, and the
-///   band read the preview's strip, while Neovim's `winnr('l')` named no window right of the
-///   source's, so the preview's window is found by its buffer's name. The preconditions check
-///   both on every run.
+///   pane area's right half: W1's current window is W0's, and the band reads the preview's
+///   strip, which the preconditions check on every run. Measured by a run of this smoke,
+///   Neovim's `winnr('l')` names no window right of the source's, so the preview's window is
+///   found by its buffer's name.
 /// - A pane's `resize` reaches its page: the narrowed pane's page reports its grid with no ask.
-/// - OCR reads [`FB_OCR_TYPED`] in the preview's `h1`: the same base run's band read it.
+/// - OCR reads [`FB_OCR_TYPED`] in the preview's `h1`, measured on the band in a run of this smoke.
 #[test]
 fn edit_in_place_grid_follows_the_pane_width_and_a_preview_beside_it_under_cage() {
     const SMOKE: &str =

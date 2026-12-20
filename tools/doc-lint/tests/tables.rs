@@ -1,4 +1,5 @@
-//! Entry-by-entry tests of the word tables behind `code-count` and `history-word`.
+//! Entry-by-entry tests of the word tables behind `workflow-ref`, `code-count` and
+//! `history-word`.
 //!
 //! Each test spells its own word lists as literals, so a table edit that drops or misspells an
 //! entry fails here: a list read back from the table under test would change along with it.
@@ -36,34 +37,84 @@ const HISTORY_PHRASES: [&str; 7] = [
     "previously",
 ];
 
-/// The findings of the rule `rule_id` for a one-line Rust comment holding `words`, then ` x`.
-fn findings_for(words: &str, rule_id: &str) -> Vec<Finding> {
-    let text = format!("// {words} x\nfn a() {{}}\n");
+/// One spelling of each `workflow-ref` pattern, with a number or an id where it takes one.
+const WORKFLOW_REFS: [&str; 26] = [
+    "note to coder",
+    "note to the coder",
+    "the coder",
+    "the coders",
+    "test-writer",
+    "test writer",
+    "test-writers",
+    "test writers",
+    "architect plan",
+    "the architect",
+    "per plan",
+    "per the plan",
+    "from the plan",
+    "feature plan",
+    "fix plan",
+    "plan §",
+    "plan section",
+    "plan 1",
+    "review 12",
+    "task w03",
+    "base code",
+    "base run",
+    "OD2",
+    "OQ-1",
+    "od-a",
+    "oq3",
+];
+
+/// Spellings in capitals of the patterns that take a number or an id, and of the `base` ones.
+const WORKFLOW_REFS_IN_CAPITALS: [&str; 5] =
+    ["Plan 1", "REVIEW 2", "Task W03", "Base Code", "BASE RUN"];
+
+/// Text that holds a pattern's words only inside a longer word or beside the wrong tail.
+const WORKFLOW_LOOKALIKES: [&str; 10] = [
+    "floorplan 3",
+    "planned 3",
+    "a review of 3 files",
+    "database code",
+    "codebase run",
+    "plan 3a",
+    "task w034",
+    "task w3",
+    "task 034",
+    "base runs",
+];
+
+/// The findings of the rule `rule_id` for a one-line Rust comment that opens with `marker` and
+/// holds `words`, then ` x`.
+fn findings_for(marker: &str, words: &str, rule_id: &str) -> Vec<Finding> {
+    let text = format!("{marker} {words} x\nfn a() {{}}\n");
     lint_source("t.rs", &text, Language::Rust)
         .into_iter()
         .filter(|f| f.rule.id() == rule_id)
         .collect()
 }
 
-/// `None` when `words` gives exactly one `rule_id` finding whose message starts with `prefix`,
-/// else a line naming the case and what it gave.
-fn one_finding(words: &str, rule_id: &str, prefix: &str) -> Option<String> {
-    let findings = findings_for(words, rule_id);
+/// `None` when `words` after `marker` gives exactly one `rule_id` finding whose message starts
+/// with `prefix`, else a line naming the case and what it gave.
+fn one_finding(marker: &str, words: &str, rule_id: &str, prefix: &str) -> Option<String> {
+    let findings = findings_for(marker, words, rule_id);
     match findings.as_slice() {
         [f] if f.message.starts_with(prefix) => None,
         _ => Some(format!(
-            "{words:?}: want one {rule_id} finding starting {prefix:?}, got {:?}",
+            "{marker} {words:?}: want one {rule_id} finding starting {prefix:?}, got {:?}",
             findings.iter().map(|f| &f.message).collect::<Vec<_>>()
         )),
     }
 }
 
-/// `None` when `words` gives no `rule_id` finding, else a line naming the case and its findings.
-fn no_finding(words: &str, rule_id: &str) -> Option<String> {
-    let findings = findings_for(words, rule_id);
+/// `None` when `words` after `marker` gives no `rule_id` finding, else a line naming the case
+/// and its findings.
+fn no_finding(marker: &str, words: &str, rule_id: &str) -> Option<String> {
+    let findings = findings_for(marker, words, rule_id);
     (!findings.is_empty()).then(|| {
         format!(
-            "{words:?}: want no {rule_id} finding, got {:?}",
+            "{marker} {words:?}: want no {rule_id} finding, got {:?}",
             findings.iter().map(|f| &f.message).collect::<Vec<_>>()
         )
     })
@@ -85,7 +136,7 @@ fn every_number_word_before_every_plural_noun_is_a_count() {
         for noun in PLURALS {
             let words = format!("{number} {noun}");
             let prefix = format!("count \"{words}\"");
-            failures.extend(one_finding(&words, "code-count", &prefix));
+            failures.extend(one_finding("//", &words, "code-count", &prefix));
         }
     }
     assert_no_failures(
@@ -103,7 +154,7 @@ fn every_ordinal_before_every_singular_noun_is_a_count() {
         for noun in SINGULARS {
             let words = format!("{ordinal} {noun}");
             let prefix = format!("count \"{words}\"");
-            failures.extend(one_finding(&words, "code-count", &prefix));
+            failures.extend(one_finding("//", &words, "code-count", &prefix));
         }
     }
     assert_no_failures(
@@ -120,7 +171,7 @@ fn the_one_before_every_singular_noun_is_a_count() {
     for noun in SINGULARS {
         let words = format!("the one {noun}");
         let prefix = format!("count \"{words}\"");
-        failures.extend(one_finding(&words, "code-count", &prefix));
+        failures.extend(one_finding("//", &words, "code-count", &prefix));
     }
     assert_no_failures(
         failures,
@@ -136,6 +187,7 @@ fn a_an_or_no_before_an_ordinal_is_no_count() {
     for article in ["a", "an", "no"] {
         for ordinal in ORDINALS {
             failures.extend(no_finding(
+                "//",
                 &format!("{article} {ordinal} test"),
                 "code-count",
             ));
@@ -159,7 +211,7 @@ fn words_outside_the_tables_are_no_count() {
         "second tests",
         "both test",
     ] {
-        failures.extend(no_finding(words, "code-count"));
+        failures.extend(no_finding("//", words, "code-count"));
     }
     assert_no_failures(
         failures,
@@ -174,7 +226,7 @@ fn every_history_phrase_is_reported() {
     let mut failures = Vec::new();
     for phrase in HISTORY_PHRASES {
         let prefix = format!("history word \"{phrase}\"");
-        failures.extend(one_finding(phrase, "history-word", &prefix));
+        failures.extend(one_finding("//", phrase, "history-word", &prefix));
     }
     assert_no_failures(
         failures,
@@ -188,11 +240,49 @@ fn every_history_phrase_is_reported() {
 fn previously_after_the_a_an_or_no_is_not_history() {
     let mut failures = Vec::new();
     for article in ["the", "a", "an", "no"] {
-        failures.extend(no_finding(&format!("{article} previously"), "history-word"));
+        failures.extend(no_finding(
+            "//",
+            &format!("{article} previously"),
+            "history-word",
+        ));
     }
     assert_no_failures(
         failures,
         "the adverb after the, a, an or no describes a runtime state, not a change to the code: \
          a history-word finding means that word is missing from the exception table",
+    );
+}
+
+#[test]
+fn every_workflow_pattern_is_reported_in_a_line_and_a_doc_comment() {
+    let mut failures = Vec::new();
+    for marker in ["//", "///"] {
+        for words in WORKFLOW_REFS.iter().chain(&WORKFLOW_REFS_IN_CAPITALS) {
+            let prefix = format!("workflow reference \"{words}\"");
+            failures.extend(one_finding(marker, words, "workflow-ref", &prefix));
+        }
+    }
+    assert_no_failures(
+        failures,
+        "each workflow pattern alone in a line or doc comment must give one workflow-ref quoting \
+         it as written: a case failing under one marker alone means that kind of comment is not \
+         read, a case failing only in capitals means the match is not case-blind, and one case \
+         failing means that pattern is missing from or misspelled in its table",
+    );
+}
+
+#[test]
+fn workflow_lookalikes_are_no_reference() {
+    let mut failures = Vec::new();
+    for marker in ["//", "///"] {
+        for words in WORKFLOW_LOOKALIKES {
+            failures.extend(no_finding(marker, words, "workflow-ref"));
+        }
+    }
+    assert_no_failures(
+        failures,
+        "these hold a pattern's words inside a longer word, before another word char, or with an \
+         id of the wrong shape: a workflow-ref finding means a match boundary is not checked, or \
+         an id tail takes a shape the README does not list",
     );
 }

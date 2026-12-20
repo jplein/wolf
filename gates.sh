@@ -178,6 +178,18 @@ core_deps_bazel() {
     | ./tools/lint/wolf_core_deps_check.sh
 }
 
+# macOS builds no wolf-gnome, so it names the crate's .rs files to rules_rust's rustfmt, tracked or
+# untracked, but for any deleted from the worktree. See notes/gates.sh.md#macos-gates
+fmt_gnome() {
+  local files=() f
+  while IFS= read -r f; do
+    if [ -f "$f" ]; then
+      files+=("$f")
+    fi
+  done < <(git ls-files --cached --others --exclude-standard -- 'crates/wolf-gnome/*.rs')
+  bazel run "$@" //tools/lint:rustfmt_files.fix -- --check ${files[@]+"${files[@]}"}
+}
+
 # Every doc-lint rule, or all but doc-anchor under WOLF_GATES_DOCS_PENDING=1.
 # See notes/gates.sh.md#doc-anchor
 doc_lint_scope=(--root "$PWD" $(./tools/lint/doc_lint_scope.sh))
@@ -265,6 +277,7 @@ else
     run markdown bazel test "${bazel_flags[@]}" "${test_flags[@]}" //tools/lint:markdown
   fi
   run markdown-size ./tools/lint/markdown_size_check.sh
+  run fmt-gnome fmt_gnome "${bazel_flags[@]}"
   run doc-lint bazel run --lockfile_mode=error --color=no --curses=no //tools/doc-lint:doc_lint \
     -- "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_bazel

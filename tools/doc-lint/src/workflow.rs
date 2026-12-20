@@ -12,11 +12,13 @@ enum Tail {
     Digits,
     /// One or more ASCII letters or digits, taken greedily.
     Alphanumeric,
+    /// One ASCII letter, then exactly two ASCII digits.
+    LetterTwoDigits,
 }
 
 /// The banned phrases and id prefixes, lowercase. The README's Workflow references section
 /// lists them.
-const PATTERNS: [(&str, Tail); 21] = [
+const PATTERNS: [(&str, Tail); 26] = [
     ("note to coder", Tail::Exact),
     ("note to the coder", Tail::Exact),
     ("the coder", Tail::Exact),
@@ -34,6 +36,11 @@ const PATTERNS: [(&str, Tail); 21] = [
     ("fix plan", Tail::Exact),
     ("plan §", Tail::Exact),
     ("plan section", Tail::Exact),
+    ("plan ", Tail::Digits),
+    ("review ", Tail::Digits),
+    ("task ", Tail::LetterTwoDigits),
+    ("base code", Tail::Exact),
+    ("base run", Tail::Exact),
     ("od", Tail::Digits),
     ("oq", Tail::Digits),
     ("od-", Tail::Alphanumeric),
@@ -91,7 +98,7 @@ fn match_at(lower: &str, start: usize, pattern: &str, tail: Tail) -> Option<usiz
     }
     let mut end = start + pattern.len();
     let accepts: Option<fn(&u8) -> bool> = match tail {
-        Tail::Exact => None,
+        Tail::Exact | Tail::LetterTwoDigits => None,
         Tail::Digits => Some(u8::is_ascii_digit),
         Tail::Alphanumeric => Some(u8::is_ascii_alphanumeric),
     };
@@ -101,6 +108,14 @@ fn match_at(lower: &str, start: usize, pattern: &str, tail: Tail) -> Option<usiz
             return None;
         }
         end += run;
+    }
+    if tail == Tail::LetterTwoDigits {
+        let id = lower.as_bytes().get(end..end + 3)?;
+        if id[0].is_ascii_alphabetic() && id[1..].iter().all(u8::is_ascii_digit) {
+            end += 3;
+        } else {
+            return None;
+        }
     }
     let matched = &lower[start..end];
     if matched.starts_with(is_word) && lower[..start].chars().next_back().is_some_and(is_word) {

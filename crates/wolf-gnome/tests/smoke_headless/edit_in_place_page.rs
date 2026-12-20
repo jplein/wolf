@@ -231,8 +231,8 @@ exit 0
 ///
 /// - OCR reads [`EP_OCR_HEAD`] in the page and in the grid, [`EP_OCR_SOURCE`] and
 ///   [`EP_OCR_NOTE`] in the grid and [`EP_OCR_TYPED`] in the page, and the page renders the
-///   comment as nothing. Measured on the base code through a preview of the same fixture in the
-///   same lone pane, which shares the page's hosting, root style and stylesheet.
+///   comment as nothing. Measured through a preview of the same fixture in the same lone pane,
+///   which shares the page's hosting, root style and stylesheet.
 /// - `:WolfToggleEditInPlace` typed in the real window flips the active pane's mode. A pane
 ///   that stayed plain shows the grid in I1, and EP2 reads [`EP_OCR_SOURCE`] there.
 /// - `'hidden'` is on, as the pinned Neovim's default, which `init.lua` keeps, measured with
@@ -522,15 +522,15 @@ const EP_FAR_PARAGRAPHS: usize = 160;
 
 /// How many wheel detents each wheel leg sends.
 ///
-/// Set from a run on the base code, a preview of [`EP_FROM_FILE`] in the same pane: half as
-/// many took [`EP_OCR_TOP`] off the page, and this many scrolled some two dozen paragraphs, tens
-/// of px a detent, so the page stops hundreds of paragraphs short of [`EP_FAR_HEADING`].
+/// Set from a preview of [`EP_FROM_FILE`] in the same pane: half as many take [`EP_OCR_TOP`] off
+/// the page, and this many scroll some two dozen paragraphs, tens of px a detent, so the page
+/// stops hundreds of paragraphs short of [`EP_FAR_HEADING`].
 const EP_WHEEL_DETENTS: usize = 10;
 
 /// x of the link click, in absolute output pixels: the centroid of the link's ink in the right
-/// pane, set from a run on the base code, which read a cluster some two hundred px wide and a
-/// dozen rows tall through a preview of [`EP_FROM_FILE`] in the same pane. The calibration
-/// re-derives the cluster from each run's capture B4.
+/// pane, set from a preview of [`EP_FROM_FILE`] in the same pane, whose link ink reads as a
+/// cluster some two hundred px wide and a dozen rows tall. The calibration re-derives the cluster
+/// from each run's capture B4.
 const EP_LINK_CLICK_X: i64 = 897;
 
 /// y of the link click. See [`EP_LINK_CLICK_X`].
@@ -730,15 +730,15 @@ const EP_LINK_REFUSAL: &str = "Link not followed: an edit pane's page opens no l
 ///
 /// ## Premises
 ///
-/// - Measured on the base code, through a preview of [`EP_FROM_FILE`] in the same right pane:
+/// - Measured through a preview of [`EP_FROM_FILE`] in the same right pane:
 ///   OCR reads [`EP_OCR_TOP`] and [`EP_OCR_FAR`] in the page and not [`EP_OCR_HIDDEN`];
 ///   [`EP_WHEEL_DETENTS`] scroll [`EP_OCR_TOP`] off and stop far short of [`ep_far_line`]; the
 ///   link's ink is where [`EP_LINK_CLICK_X`] says.
-/// - Measured on the base code over a plain pane: three detents over its strip moved its top
-///   line from 1 to 10, and a press there moved its cursor from line 150 to its top line, 145.
-///   So the strip is the drawing area's, and EP14 and EP17 see what it forwards.
-/// - `:vsplit <file>` opens the new window to the right of the current one, as the base run
-///   measured.
+/// - Measured over a plain pane: three detents over its strip move its top line from 1 to 10,
+///   and a press there moves its cursor from line 150 to its top line, 145. So the strip is the
+///   drawing area's, and EP14 and EP17 see what it forwards.
+/// - `:vsplit <file>` opens the new window to the right of the current one, as a run of this
+///   smoke measures.
 /// - A heading's unit owns the blank line under it, as wolf-core's `edit_in_place_frames.rs`
 ///   asserts of its own fixture's heading, so with R3's cursor there the refit pins the top line
 ///   to the heading. Measured on this code with the cursor on the far heading itself: R3 read the
@@ -1027,7 +1027,7 @@ fn edit_in_place_page_pointer_and_cursor_under_cage() {
 // --- S-C: the page's width and colours --------------------------------------------------------
 
 /// The height of the `pre` box of `preview_margins`'s fixture: four 24 px lines and 24 px of
-/// padding above and below, exact from the stylesheet, as a run on the base code read it.
+/// padding above and below, exact from the stylesheet, as a preview of that fixture reads it.
 const EP_PRE_HEIGHT_PX: usize = 144;
 
 /// How far the `pre` extent's height may sit from [`EP_PRE_HEIGHT_PX`]: WebKit snaps each edge
@@ -1091,10 +1091,10 @@ exit 0
 ///
 /// ## Premises
 ///
-/// - The page, not the grid, is on screen when the `pre` probe differs from the margin. On the
-///   base code at this font, the plain grid of the fixture read `Normal`'s background at both
-///   probes and drew no row of the seeded `pre` colour, while a preview of it read the seeded
-///   colour in a box [`EP_PRE_HEIGHT_PX`] tall on the capped columns.
+/// - The page, not the grid, is on screen when the `pre` probe differs from the margin. At this
+///   font, the plain grid of the fixture reads `Normal`'s background at both probes and draws no
+///   row of the seeded `pre` colour, while a preview of it reads the seeded colour in a box
+///   [`EP_PRE_HEIGHT_PX`] tall on the capped columns.
 #[test]
 fn edit_in_place_page_width_and_colours_under_cage() {
     const SMOKE: &str = "edit_in_place_page_width_and_colours_under_cage";

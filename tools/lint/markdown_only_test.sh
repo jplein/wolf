@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs tools/lint/markdown_only.sh, and gates.sh with its tools stubbed, on a scratch repository,
-# and asserts which changes count as Markdown alone and which steps each one runs; bash 3.2 safe.
+# and asserts each change's verdict and steps, and the files fmt-gnome checks; bash 3.2 safe.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -401,6 +401,83 @@ for branch in Linux Darwin; do
   want_calls "G3 ${branch}" yes build "${build_re}" "build 0 must come from the build command"
   done_run
 done
+
+# ---- G4–G5: macOS's fmt-gnome step ----
+
+# gnome_tree: .rs files under crates/wolf-gnome/ at each depth, tracked and untracked, beside a
+# deleted one, an ignored one, another crate's and a README, which the step must not name.
+gnome_tree() {
+  local f
+  for f in build.rs src/lib.rs src/pane/view.rs tests/smoke/main.rs src/gone.rs README.md; do
+    mkdir -p "$(dirname "${repo}/crates/wolf-gnome/${f}")"
+    printf 'fn a() {}\n' >"${repo}/crates/wolf-gnome/${f}"
+  done
+  mkdir -p "${repo}/crates/other/src"
+  printf 'fn a() {}\n' >"${repo}/crates/other/src/lib.rs"
+  git -C "${repo}" add -A
+  git -C "${repo}" commit -q -m "wolf-gnome after the base"
+  rm "${repo}/crates/wolf-gnome/src/gone.rs"
+  printf 'fn a() {}\n' >"${repo}/crates/wolf-gnome/src/new.rs"
+  mkdir -p "${repo}/crates/wolf-gnome/target"
+  printf 'fn a() {}\n' >"${repo}/crates/wolf-gnome/target/out.rs"
+}
+
+fmt_re='^bazel run .*//tools/lint:rustfmt_files\.fix -- --check( |$)'
+
+fresh
+gnome_tree
+gates_run "G4 Darwin: fmt-gnome" Darwin
+want_status "G4" 0 "every step is a stub that exits 0"
+want_out_line "G4" "fmt-gnome 0" "the macOS branch must run fmt-gnome as a step of its own"
+checks=$((checks + 1))
+grep -E -e "${fmt_re}" "${calls}" >"${root}/fmt.calls" || true
+if [[ "$(wc -l <"${root}/fmt.calls" | tr -d ' ')" -ne 1 ]]; then
+  fail "G4: the call log holds $(wc -l <"${root}/fmt.calls" | tr -d ' ') rustfmt_files.fix" \
+    "--check command(s), want 1, so fmt-gnome did not run the check, or ran it without --check"
+else
+  checks=$((checks + 1))
+  if ! grep -qF -e '--lockfile_mode=error' "${root}/fmt.calls"; then
+    fail "G4: the rustfmt_files.fix command lacks --lockfile_mode=error, which every Bazel" \
+      "command of a gate passes"
+  fi
+  sed -e 's/.* -- --check//' "${root}/fmt.calls" | tr ' ' '\n' | sed -e '/^$/d' | sort \
+    >"${root}/fmt.files"
+  printf '%s\n' crates/wolf-gnome/build.rs crates/wolf-gnome/src/lib.rs \
+    crates/wolf-gnome/src/new.rs crates/wolf-gnome/src/pane/view.rs \
+    crates/wolf-gnome/tests/smoke/main.rs | sort >"${root}/fmt.want"
+  checks=$((checks + 1))
+  if ! cmp -s "${root}/fmt.want" "${root}/fmt.files"; then
+    fail "G4: fmt-gnome names $(tr '\n' ' ' <"${root}/fmt.files")but must name exactly" \
+      "$(tr '\n' ' ' <"${root}/fmt.want")(every .rs file under crates/wolf-gnome/ at any depth," \
+      "tracked or untracked, and no deleted, ignored, other crate's or non-.rs file)"
+  fi
+fi
+done_run
+
+# A bazel that fails rustfmt_files.fix with a diff, as rustfmt --check does, and passes the rest.
+cat >"${bin}/bazel" <<EOF
+#!/bin/sh
+printf '%s\n' "bazel \$*" >>"${calls}"
+case "\$*" in
+  *rustfmt_files.fix*)
+    echo "Diff in crates/wolf-gnome/src/lib.rs:1:"
+    exit 1
+    ;;
+esac
+EOF
+fresh
+gnome_tree
+gates_run "G5 Darwin: fmt-gnome fails" Darwin
+want_status "G5" 1 "fmt-gnome's check failed, so the gate must fail"
+want_out_line "G5" "fmt-gnome 1" "the step must report the check's exit status"
+checks=$((checks + 1))
+if ! sed -n '/^--- fmt-gnome (exit 1): /,/^--- end fmt-gnome ---$/p' "${out}" |
+  grep -qxF 'Diff in crates/wolf-gnome/src/lib.rs:1:'; then
+  fail "G5: stdout's fmt-gnome failure block does not hold the check's diff line, so a red" \
+    "fmt-gnome would not show what rustfmt would change"
+fi
+done_run
+stub "${bin}/bazel" bazel
 
 if [[ "${failures}" -gt 0 ]]; then
   echo "markdown_only_test: ${failures} failure(s) across ${checks} assertion(s)" >&2
