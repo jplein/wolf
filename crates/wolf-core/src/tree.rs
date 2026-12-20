@@ -338,7 +338,7 @@ impl TreeIndex {
         }
     }
 
-    /// Removes `removed` from the index, given `entries`, the list without them, in
+    /// Removes `removed` from the index, given `entries`, the list after the change, in
     /// [`crate::files::entry_order`]: each path a removed entry touched shows what `entries`
     /// show there.
     pub(crate) fn remove(&mut self, entries: &[FileEntry], removed: &[FileEntry]) {
