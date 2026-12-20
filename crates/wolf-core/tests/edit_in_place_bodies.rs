@@ -37,7 +37,7 @@
 //! | B3 | [`a_preview_reads_the_newest_body_while_the_frame_names_an_earlier`] |
 //! | B4 | [`a_colour_change_names_the_newer_body_with_no_refit`] |
 //! | B5 | [`two_windows_name_one_body_held_once`] |
-//! | B6 | [`a_session_client_holds_the_servers_frames_and_bodies`] |
+//! | B6 | [`a_session_clients_snapshot_holds_the_servers_frames_and_bodies`] |
 //! | B7 | [`the_frame_and_its_body_go_when_the_pane_flips_plain_and_come_back`] |
 //! | B8 | [`the_frame_and_its_body_come_back_after_a_restart`] |
 //! | B9 | [`no_read_sees_a_frame_without_its_body_while_typing`] |
