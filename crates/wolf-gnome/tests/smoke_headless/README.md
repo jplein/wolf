@@ -65,6 +65,7 @@ Each page's root is capped narrower than the cage's viewport, as an edit-in-plac
 - A terminal marker sits on a row of its own, ending its line as `; echo` does.
 - A colour claim is read from pixels, never OCR. Its sample band is derived from the pane-area constants and paired with a control band in the counterpart pane.
 - A smoke that tells the preview's pixels from the editor's by a seeded colour keeps that element out of every editor pane it samples.
+- A smoke that OCRs a term on an edit-in-place page keeps the cursor out of that term's unit, because the page's slot shows the cursor's unit as raw source in the code face.
 - A message smoke presses no key after the one that produced the message, which [dismisses a toast](../../../../specs/architecture.md#input-events-front-end--core), and the completion popup closes on the next key too.
 
 ### Evidence
@@ -102,7 +103,7 @@ A failing smoke keeps its runtime directory, with its captures and `cage.log`, a
 
 **`WOLF_GEOMETRY_LOG=1`** in the test's environment reaches every cage's app, and each smoke then prints its cage log's `wolf-geometry:` lines as it ends in [`window.rs`](../../src/window.rs)'s format.
 
-**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write a `wolf-active-range:` line to its cage log for each script that changes an edit-in-place page's active range, with the page's reading after it, in [`page_presentation.rs`](../../src/preview/page_presentation.rs)'s format. `edit_in_place_active.rs` sets it on its own command and prints the lines it reads as readings.
+**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write a `wolf-active-range:` line to its cage log for each script that changes an edit-in-place page's active range, with the page's reading after it, in [`page_presentation.rs`](../../src/preview/page_presentation.rs)'s format. `edit_in_place_frames.rs` sets it on its own commands and prints the lines it reads as readings.
 
 **`capture_row_hits`** reads a kept capture through the pixel smokes' own `decode_capture` and prints a colour's per-row hits, run as its doc in `capture.rs` says.
 

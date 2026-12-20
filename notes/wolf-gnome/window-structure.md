@@ -28,7 +28,7 @@ Closing and reopening the drawer, a tab switch and a Neovim restart keep the sha
 
 The zoom is core's and touches neither the weights nor the drawer's share, so the unzoom is an ordinary rebuild whose fresh paneds re-derive every position from them, dragged dividers included. No paned is held aside across the zoom, because a `gtk::Paned` disposed after its children are re-parented unparents them. With nothing zoomed the rebuild is unchanged, so `PANE_ORIGIN_Y_EXPECTED` holds.
 
-Everything else treats the drawer as an ordinary pane, with no drawer branch anywhere: its status line, its `full_width_for_win` cap, its own `resize_grid` and its paint. Its grid is sized from its own allocation like every other pane's, because Neovim re-divides only the grids the front-end has not sized. The focus bridge between the tree and the drawer is core's ([Focus](../../specs/pane-model.md#focus)), and the drawer divider's arithmetic is [`drawer.rs`](../../crates/wolf-gnome/src/drawer.rs)'s.
+Everything else treats the drawer as an ordinary pane, with no drawer branch anywhere: its status line, its `full_width_for_win` cap, its own `resize_grid` and its paint. Its grid is sized from its own allocation like every pane's but one that shows an edit-in-place page, because Neovim re-divides only the grids the front-end has not sized. The focus bridge between the tree and the drawer is core's ([Focus](../../specs/pane-model.md#focus)), and the drawer divider's arithmetic is [`drawer.rs`](../../crates/wolf-gnome/src/drawer.rs)'s.
 
 Each pane leaf is a host `gtk::Overlay` whose main child is a `gtk::DrawingArea` and whose only overlay child is a `webkit6::WebView`, added when the pane comes to host a rendered Markdown page, a preview's or that of an edit pane that edits in place, and removed when it stops.
 
@@ -108,7 +108,7 @@ What the context claims arrives instead as a `commit` string, and becomes core i
 
 Pointer input is per pane, on each drawing area, except over a page, gutters and side margins included. Over an edit-in-place pane the area forwards Neovim no press, drag or wheel from the strip it still covers, and a press there only focuses the pane ([why](../crates-wolf-gnome-src-preview-decisions.md#one-hosting-for-both-kinds-of-page)).
 
-Resize flows per pane through the geometry seam into `resize_grid` and then resizes the outer grid; the authoritative sizes come back from core. A terminal pane also sends its pointer to its session and sizes the session itself ([Terminal panes](terminal-panes.md)).
+Resize flows per pane through the geometry seam into `resize_grid` and then resizes the outer grid, but for a pane that shows an edit-in-place page, whose grid takes the page's answer ([The page's grid](../crates-wolf-gnome-src-preview-decisions.md#the-pages-grid)); the authoritative sizes come back from core. A terminal pane also sends its pointer to its session and sizes the session itself ([Terminal panes](terminal-panes.md)).
 
 **A press on a page is the web view's, and the area's gesture never sees it.** GTK picks the view, which is the area's sibling in the host overlay rather than its child. So the view carries a primary-button `gtk::GestureClick` of its own, whose press runs the same focus path as a press on the strip. It sits on the view and not on the host overlay, where it would also see every strip press and handle it twice.
 

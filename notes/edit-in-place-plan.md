@@ -123,7 +123,7 @@ Neovim moves the marks as text is inserted and deleted, so the boundaries stay r
 
 During fast typing a table whose tick is not the buffer's is dropped, and the marks carry on until one matches ([why](runtime-nvim-decisions.md#unit-tables)). `crates/wolf-core/tests/edit_in_place_marks.rs` holds those measurements as tests.
 
-Meanwhile a macOS page shows the body its window's frame names, the one whose table Neovim last took, with the frame's range active. The newest body waits until a table is taken, and the next frame names that table's body ([why](wolf-core/preview.md#a-frame-names-its-body)). A preview of the buffer shows the newest body throughout.
+Meanwhile a page shows the body its window's frame names, the one whose table Neovim last took, with the frame's range active. The newest body waits until a table is taken, and the next frame names that table's body ([why](wolf-core/preview.md#a-frame-names-its-body)). A preview of the buffer shows the newest body throughout.
 
 ### Retargeting
 
@@ -165,7 +165,7 @@ The pin needs these, which the measurement found:
 
 ### Height and width
 
-The cell is the page's: the width of one character of the face the rows are set in, and one unit of the page's [baseline grid](../specs/markdown-stylesheet.md#baseline-grid) high. macOS sizes the pane's grid in those cells from the page logic's `metrics()`, as [The cell](../specs/markdown-stylesheet.md#the-cell) specifies: columns from the content column and rows from the viewport plus core's `OVERSCAN_ROWS`, so width flows from the page to Neovim.
+The cell is the page's: the width of one character of the face the rows are set in, and one unit of the page's [baseline grid](../specs/markdown-stylesheet.md#baseline-grid) high. Each front-end sizes the pane's grid in those cells from the page logic's `metrics()`, as [The cell](../specs/markdown-stylesheet.md#the-cell) specifies: columns from the content column and rows from the viewport plus core's `OVERSCAN_ROWS`, so width flows from the page to Neovim.
 
 Height flows from Neovim to the page. Neovim wraps the text and is the only side that knows how many rows the active range takes. `init.lua` refits after each change that can move the range, on the events [its contract](../specs/init-lua-contract.md#wolf_setup_previewchan) lists:
 
@@ -175,8 +175,6 @@ Height flows from Neovim to the page. Neovim wraps the text and is the only side
 4. it notifies core with the range, by its table's tick and lines and as the buffer stands, the row count, the top line, `skipcol` and the anchor.
 
 Core publishes the notification as the window's frame at the flush that carries the rows it describes. The window keeps its height, so the page learns the range's rows from the frame alone. It sets the slot to the row count times the cell height when it presents that frame, and [the window measurement](#three-candidate-windows) shows that the notification, the new top line and the changed rows arrive in one flush.
-
-GNOME, which reads no frames, sizes the slot as the unit's count of source lines times the height of one editor cell, as [Active range](../specs/markdown-stylesheet.md#active-range) says, and the slot stays empty.
 
 `nvim_win_text_height` is linear in the range's lines. A very large active range should cache its total and measure only the lines that changed.
 
@@ -423,14 +421,13 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 
 The steps still to build change these:
 
-- `specs/architecture.md`: decision 5, for a scroll inside an active range taller than the viewport, which moves the cursor within the range, and for GNOME's grid sized in the page's cells; and the preview output section, for a page that follows the cursor.
+- `specs/architecture.md`: decision 5, for a scroll inside an active range taller than the viewport, which moves the cursor within the range; and the preview output section, for a page that follows the cursor.
 - `specs/init-lua-contract.md`: the slice request, the match list and the `incsearch` setting.
-- `specs/markdown-stylesheet.md`: a page that follows the cursor, the highlight styles, and the opening of [Active range](../specs/markdown-stylesheet.md#active-range) once GNOME presents frames.
-- `specs/pane-model.md`: the raw source in the slot of an edit pane that edits in place on GNOME.
+- `specs/markdown-stylesheet.md`: a page that follows the cursor, and the highlight styles.
 
 ## Order
 
-Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](#three-candidate-windows), and steps 2 to 4 in the tree. Step 5 is built on macOS, where the page draws each frame's rows and the pane's grid is sized in the page's cells, and GNOME's page hides the cursor's unit behind an empty slot. The steps after it wait on nothing but their order.
+Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](#three-candidate-windows), and steps 2 to 4 in the tree. Step 5 is built on both front-ends, where the page draws each frame's rows and the pane's grid is sized in the page's cells. The steps after it wait on nothing but their order.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.

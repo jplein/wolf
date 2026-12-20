@@ -180,6 +180,8 @@ A present step's reading holds the records of a `MutationObserver` that stood on
 
 The reading measures every position against the corner of the root's margin box, from the root's box and its used margins, never with the logic's origin, so the check compares `slot()` with the slot's box in the document rather than in a frame the two share. `getComputedStyle` reads an `auto` margin as its used length: 100 px for the 760 px root in a 960 px `WKWebView` ([The scroll hold](#the-scroll-hold)).
 
+A `present()` whose range the body lacks places no slot, and it drops the rows it drew, because a later `reapply()` would otherwise put the rows of an earlier presentation in the slot it places. Every front-end presents after swapping to the body a frame names, and a fixture's `swap` brings back its own pushed body, so no other step leaves the page lacking a range. The `cut` step removes a unit's elements from the page so a fixture can present a range the page lacks.
+
 ## Accepted residuals
 
 A table followed by a block whose `margin-top` exceeds 23px collapses against it and re-exposes that 1px, a constant error that does not accumulate. Images and display MathML have intrinsic heights that no CSS-only rule can snap to the grid, and no JavaScript re-snapping runs in the document. `check` does not excuse the table residual, so no stylesheet fixture puts such a block after a table.
