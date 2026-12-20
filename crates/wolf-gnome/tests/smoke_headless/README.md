@@ -103,7 +103,7 @@ A failing smoke keeps its runtime directory, with its captures and `cage.log`, a
 
 **`WOLF_GEOMETRY_LOG=1`** in the test's environment reaches every cage's app, and each smoke then prints its cage log's `wolf-geometry:` lines as it ends in [`window.rs`](../../src/window.rs)'s format.
 
-**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write a `wolf-active-range:` line to its cage log for each script that changes an edit-in-place page's active range, with the page's reading after it, in [`page_presentation.rs`](../../src/preview/page_presentation.rs)'s format. `edit_in_place_frames.rs` sets it on its own commands and prints the lines it reads as readings.
+**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write a `wolf-active-range:` line to its cage log for each script that changes an edit-in-place page's active range, with the page's reading after it, in [`page_presentation.rs`](../../src/preview/page_presentation.rs)'s format. It also writes a `wolf-menu:` line, in the same file's format, for each placement of a completion popup anchored to a grid cell. `edit_in_place_frames.rs` and `edit_in_place_menu.rs` set it on their own commands and print the lines they read as readings.
 
 **`capture_row_hits`** reads a kept capture through the pixel smokes' own `decode_capture` and prints a colour's per-row hits, run as its doc in `capture.rs` says.
 

@@ -427,13 +427,13 @@ The steps still to build change these:
 
 ## Order
 
-Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](#three-candidate-windows), and steps 2 to 4 in the tree. Step 5 is built on both front-ends, where the page draws each frame's rows and the pane's grid is sized in the page's cells. The steps after it wait on nothing but their order.
+Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](#three-candidate-windows), and steps 2 to 4 in the tree. Step 5 is built on both front-ends, where the page draws each frame's rows, the pane's grid is sized in the page's cells, and a menu anchored to a cell of that grid opens at the box the page answers for the cell. The steps after it wait on nothing but their order.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.
 3. The pane kind, the setting and the Toggle Edit in Place command, showing the rendered page with no unit raw.
 4. Unit markers in the page and activation by line range, with each front-end activating the cursor's unit behind a slot of its lines in editor cells.
-5. The unit window: extmark tracking, retargeting, the refit, and the range's rows drawn in the page.
+5. The unit window: extmark tracking, retargeting, the refit, the range's rows drawn in the page, and what is anchored to a cell placed at the page's box of that cell.
 6. Page-owned scrolling, the slice and the remapped scroll commands.
 7. Visual mode's active range.
 8. Projection, then search highlight and the tentative match.

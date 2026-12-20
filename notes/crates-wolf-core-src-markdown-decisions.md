@@ -1,6 +1,6 @@
 # wolf-core/src/markdown decisions
 
-Last verified at commit `3f9c5b449e2bc6cc32f6bba767cc1f9868e7565f`.
+Last verified at commit `673b149116aa9ede8b1ef2fe3ba575f2af837a55`.
 
 The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md).
 
@@ -164,15 +164,27 @@ So width flows from the page to Neovim: a front-end sizes the pane's grid from `
 
 ## Measuring the cell
 
-The code face loads lazily in WebKit. Measured with an offscreen `WKWebView`, a page whose `@font-face` "Source Code Pro" was a `data:` woff2 that nothing used read `unloaded` after `document.fonts.ready`. A `pre > code` probe then measured 8.654 px, a fallback face, and after `await document.fonts.ready` it measured 8.40000732 px, where CoreText gives the face 8.4 px at 14 px. So `metrics()` answers `null` while a `normal` face of the probe's first family is not `loaded`, and measuring starts its load.
+The code face loads lazily in WebKit. Measured with an offscreen `WKWebView`, a page whose `@font-face` "Source Code Pro" was a `data:` woff2 that nothing used read `unloaded` after `document.fonts.ready`. A `pre > code` probe then measured 8.654 px, a fallback face, and after `await document.fonts.ready` it measured 8.40000732 px, where CoreText gives the face 8.4 px at 14 px.
+
+So `metrics()` answers `null` while a `normal` face of the probe's first family reads `unloaded` or `loading`, or reads `error` while `document.fonts.status` reads `loading`, and measuring starts its load. A face whose load failed has settled, since a `null` for good would leave a pane no grid size, and the engine then draws the rows in a fallback face, which the probe measures.
+
+`error` alone is no failure: WebKit's `FontFace::status()` reads it for `CSSFontFace::Status::TimedOut`, the end of a face's block period, while its load goes on, and `font-display: swap`, which `TEXT_FONT_FACES` gives every text face, makes that period zero. So the code face reads `error` from the moment its load starts until it loads. Such a face keeps `CSSFontFaceSet`'s count of active loads above zero, which only a success or a failure lowers, so the set reads `loading` until it ends.
+
+Measured in an offscreen `WKWebView`, a `swap` face read `error` with the set `loading` while its load was in progress, and a failed one read `error` with the set `loaded` after `document.fonts.ready`. A face's own `load()` promise is no signal: after `document.fonts.ready`, most failed faces' rejection handlers had not yet run. Counting every `error` as settled let a pane's grid take the fallback face's cell, 93 columns where the page answered 96.
 
 The probe is a `pre > code` holding a hundred characters, so the width is a code block's advance to a hundredth, and its computed face and size are the rows', so the script never names a face. It is out of flow and under a `.wolf-src` holder, whose zero size extends nothing and which both [edge rules](#the-edge-selectors) pass over, and it is removed in the same call. Measured in the same view, `documentElement.scrollHeight` read 600 with the probe and without it.
+
+## A cell's box
+
+`cell()` answers in the viewport's coordinates because a front-end places a native widget over its web view, whose origin is the viewport's, so it adds that origin alone. The document's coordinates would need the page's scroll too, which reaches a front-end only by a later report.
+
+The box is where `draw()` pins the cell's run, in the cell it last drew with, whatever glyph is there. A row the page did not draw has nothing to anchor to, so it answers `null`.
 
 ## Checking the active range
 
 `active_range_metrics` follows [Checking the stylesheet from the DOM](#checking-the-stylesheet-from-the-dom): a script reads the page after each step, and `check`, pure and in core, judges the readings once for both front-ends. Because `scrollY` drops a fraction, a whole `scrollY` cannot fail in WebKit, so the scenario wraps every scroll API before it installs the logic and records each call, and `check` judges the calls: only that record shows a fractional or `scrollBy` scroll.
 
-The steps run in one script, and every step but `scroll` is synchronous, so no other task runs between a change and its reading, as none may run between a swap and its `reapply`. Measured in the macOS tests' offscreen window, `requestAnimationFrame` never ran within 2 s and `scrollTo` fired no `scroll` event within 100 ms, so no step awaits a frame and a `scroll` step waits on a timer. A `scroll` event does reach the page under `cage` within that wait, so only the GNOME test can show the effect of a scroll listener.
+The steps run in one script, and every step but `scroll` and `fail-face` runs and is read in one task, so no other task runs between a change and its reading, as none may run between a swap and its `reapply`. Measured in the macOS tests' offscreen window, `requestAnimationFrame` never ran within 2 s and `scrollTo` fired no `scroll` event within 100 ms, so no step awaits a frame and a `scroll` step waits on a timer. A `scroll` event does reach the page under `cage` within that wait, so only the GNOME test can show the effect of a scroll listener.
 
 Each front-end's viewport has its own height, so a step that is meant to place its slot below the viewport may not on another. A step's premise says where its slot lies before the step, and `check` judges it, so a viewport that does not set up the case fails rather than passing the step unjudged.
 
@@ -181,6 +193,10 @@ A present step's reading holds the records of a `MutationObserver` that stood on
 The reading measures every position against the corner of the root's margin box, from the root's box and its used margins, never with the logic's origin, so the check compares `slot()` with the slot's box in the document rather than in a frame the two share. `getComputedStyle` reads an `auto` margin as its used length: 100 px for the 760 px root in a 960 px `WKWebView` ([The scroll hold](#the-scroll-hold)).
 
 A `present()` whose range the body lacks places no slot, and it drops the rows it drew, because a later `reapply()` would otherwise put the rows of an earlier presentation in the slot it places. Every front-end presents after swapping to the body a frame names, and a fixture's `swap` brings back its own pushed body, so no other step leaves the page lacking a range. The `cut` step removes a unit's elements from the page so a fixture can present a range the page lacks.
+
+Every reading asks `cell()` for the first cell of each run of the latest presentation composed, and for the row below its last, and records the document's origin. The check moves each answer into the document's coordinates and compares it with the run element's box, cut to that cell. A step that leaves no presentation drawn, such as an `activate`, asks the same cells and wants `null`.
+
+The `fail-face` step's face has `font-display: swap`, as the page's own faces do. The step asks `metrics()` again in the task that started the load, where its premise is a face reading `error` with `document.fonts.status` reading `loading`, and the check wants `null` there. After `document.fonts.ready` the premise is a face reading `error`, and the check wants the cell.
 
 ## Accepted residuals
 

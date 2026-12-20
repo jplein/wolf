@@ -1,6 +1,6 @@
 # wolf-gnome/src/preview decisions
 
-Last verified at commit `ef9ecdcab898d41c66b6c5d0ee3e64b4cc17f863`.
+Last verified at commit `673b149116aa9ede8b1ef2fe3ba575f2af837a55`.
 
 The rationale behind the decisions of [`crates/wolf-gnome/src/preview/README.md`](../crates/wolf-gnome/src/preview/README.md). [Following a link in the preview](wolf-gnome/following-a-link-in-the-preview.md) is a part of it. Those of `src/` itself are in [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions.md).
 
@@ -30,7 +30,7 @@ The page reports its scroll to core as a preview's does, and core keeps it, but 
 
 ## The active range
 
-An edit-in-place page shares the page logic with macOS, and core builds what it draws, so `page_presentation.rs` holds only when a page is presented and the scripts. A frame's lines number the units of the body it names ([A frame names its body](wolf-core/preview.md#a-frame-names-its-body)), so once a window has a frame its page takes no other body: the newest body's tags could hide the wrong blocks under the frame's range.
+An edit-in-place page shares the page logic with macOS, and core builds what it draws, so `page_presentation.rs` holds only when a page is presented, the scripts, and the rules of a menu anchored to a cell of the page ([A cell of the page](crates-wolf-gnome-src-pane_view-decisions.md#a-cell-of-the-page)). A frame's lines number the units of the body it names ([A frame names its body](wolf-core/preview.md#a-frame-names-its-body)), so once a window has a frame its page takes no other body: the newest body's tags could hide the wrong blocks under the frame's range.
 
 A page shows another body than the frame names, or is presented, in one script that reads the scroll, swaps, then presents with that position, all in one JavaScript task. No frame of the web view then shows the old body under the new range or the new body with nothing active, and the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions.md#the-scroll-hold) measures does not move the page.
 
@@ -54,7 +54,9 @@ No GNOME page follows the cursor. A preview keeps its own scroll ([Present limit
 
 ## The active-range log
 
-No GNOME test can read a live page's DOM, and the cage log is an observable the smokes already accept. So with `WOLF_ACTIVE_RANGE_LOG` set, read once with `WOLF_GEOMETRY_LOG`'s grammar, each script that changes a page's active range also answers a reading of the page, and the pane writes it to stderr, tagged with what sent it: `present`, `swap-present`, `swap` or `deactivate`. The edit-in-place frame smokes read those lines. With it unset, nothing is read and the scripts are the bare ones.
+No GNOME test can read a live page's DOM, and the cage log is an observable the smokes already accept. So with `WOLF_ACTIVE_RANGE_LOG` set, read once with `WOLF_GEOMETRY_LOG`'s grammar, each script that changes a page's active range also answers a reading of the page, and the pane writes it to stderr, tagged with what sent it: `present`, `swap-present`, `swap` or `deactivate`. The edit-in-place frame smokes read those lines.
+
+Each placement of a completion popup anchored to a grid cell writes a `wolf-menu:` line too, holding where the popup went, where the grid's own cells put its cell, the view's bounds and the page's last answer with a reading, which `edit_in_place_menu.rs` reads. With the log unset, nothing is read and the scripts are the bare ones.
 
 ## A clicked local file in an edit-in-place page
 

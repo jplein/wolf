@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS decisions: the edit-in-place page
 
-Last verified at commit `22fc7b7d4c4d6f496603cab9524f76a656453206`.
+Last verified at commit `673b149116aa9ede8b1ef2fe3ba575f2af837a55`.
 
 A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.md), the rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md) that concern the page of an edit pane that edits in place. [Edit in place](../specs/pane-model.md#edit-in-place) owns what the pane shows and when, and [the plan](edit-in-place-plan.md) the design still to come.
 
@@ -64,13 +64,22 @@ A window's record of its page's grid, `pageGridSizes`, goes when its page stops 
 
 The pane's grid is skipped while the page covers it, proved as a preview's is: `isGridOccluded` samples `previewOccluder(forWin:)`, which reads `previewWebViews[win]`, and `PaneOcclusion` decides with its tolerance of zero ([why](crates/wolf-macos/Sources/WolfKeyMap/PaneOcclusion.swift.md#why-the-tolerance-is-zero)). The proof samples the web view whatever page it holds, so it needs nothing of its own for this kind.
 
+## A cell of the page
+
+The page draws the pane's rows in its own cells, `anchor + row` page cells below the slot's top, so a place computed from the native cells and the pane's grid origin can be pages away from the cell the user sees. So a completion popup anchored to a cell of such a pane's grid asks the page for the cell's box, through `PagePresentationSeam.cellJS` in `previewWorld`, where the page logic lives, and adds the web view's frame origin. The popup draws above the page, which sits below `overlayFloor`.
+
+The answer is asynchronous. Until it arrives, the popup stays where the last answer for the same cell put it, so typing that keeps the anchor, as filtering the menu does, moves nothing. With no answer yet for a new cell it is hidden rather than placed at a guess, and a failed ask counts as no answer.
+
+Each ask raises a token and only the latest ask's answer is taken, because an earlier answer may name a cell of a frame the page has since replaced. A web view runs scripts in the order given, so an ask sent after a present reads the page that present drew. A cell's box moves only when its anchor changes or the page is presented a frame or scrolled, so those are the asks, and a `null` answer sets off no other.
+
+A box scrolled out of the view places the popup as under a cell on the view's nearest row, clamping only the vertical axis, since a page does not scroll sideways. A popup anchored to a cell of a plain grid keeps its place above the command line at the editor's left edge, by `pumAnchorX`.
+
 ## Present limitations
 
 - A Visual selection shows only where it lies inside the active range, which is the cursor's unit.
 - A wheel over a unit taller than the viewport scrolls the page and not Neovim's view, so the slot's rows beyond the window's stay empty until the cursor moves there.
 - A click in the slot does not place the cursor.
 - Copy takes the page's rendered drag selection when it holds one, as in a preview, and otherwise Neovim's Visual selection. Rendered text is copied, not source.
-- Insert-mode completion is grid-anchored, so its popup sits above the command line at the editor's left edge, as over any grid, and points at no cursor. It draws above the page, which sits below `overlayFloor`.
 - An input method does not compose, as in every editor pane ([Text input](crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)), and `firstRect(forCharacterRange:)` answers `.zero` outside a terminal pane, so a candidate window anchors nowhere.
 - A scroll over the page dismisses no message toast, since it sends Neovim nothing.
 - A link's fragment into another file is dropped.
