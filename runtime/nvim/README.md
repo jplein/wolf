@@ -24,6 +24,8 @@ A buffer whose full or resolved path is too long for `SWAP_NAME_MAX` gets `noswa
 
 **Neovim's built-in EditorConfig plugin stays on, and a project's `.editorconfig` applies each property as EditorConfig defines it, with two exceptions.** `trim_trailing_whitespace` spares Markdown, where two trailing spaces are a hard break, and `spelling_language` wins over the `en` that `WolfSpell` sets ([mechanism](../../notes/captive-nvim-options.md#editorconfig-overrides)).
 
+**`wildoptions` carries `pum`, so command-line completion arrives as a vertical popup** in `ext_popupmenu`, never the horizontal wildmenu.
+
 **`autoread` alone re-reads only on some triggers**, so the `WolfAutoRead` augroup drives `:checktime` on focus regain, buffer entry and idle.
 
 **A colorscheme on `runtimepath` does nothing on its own**, unlike a plugin, so the lighthouse block both prepends its directory and runs `:colorscheme`.

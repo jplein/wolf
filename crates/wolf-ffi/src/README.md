@@ -25,7 +25,7 @@ The rationale for these conventions is in [the bridge's decisions](../../../note
 
 The `wolf_ffi_set_*wake` registrations are `extern "C"` functions declared in the hand-written `generated/wolf_ffi_wake.h`, outside `mod ffi`, so the rlib links with no Swift runtime. An unregistered wake is a no-op ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift)).
 
-Each per-core wake carries its core's token, minted by the function that made the handle. Tokens start at 1, leaving 0 as the front-end's "no core", and the process-wide open wake carries 0.
+One process-global callback per channel serves every tab's core, so each per-core wake carries its core's token, minted by the function that made the handle, and the front-end resolves the token to the owning tab. Tokens start at 1, leaving 0 as the front-end's "no core", and the process-wide open wake carries 0.
 
 A wake fires on whichever thread made the change, the caller's own inside a core call included. So a registered callback defers to the main queue and touches no handle.
 

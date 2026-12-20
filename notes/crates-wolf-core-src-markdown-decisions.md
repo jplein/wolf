@@ -146,6 +146,28 @@ A top is read against the root's box, which no front-end gives a vertical margin
 
 A slot with no background shows its container's, such as a block quote's, so the theme paints it in the body's colour. That is a rule of the theme rather than a colour the script reads and sets inline, because the colours ride the root style ([The page colours](#the-page-colours)), and a colour read once would go stale when a colorscheme change restyles the page.
 
+## Every row each time
+
+A presentation carries every row of its range the grid holds, though the grid frame's `row_versions` could say which changed. A delta would need a contract for which presentation it follows, and a page that missed one would draw a stale row until the next change to it. The page already keeps what it drew, so it compares each row with the row it drew and writes only what differs, and a presentation holds no more rows than the window's grid, which `metrics()` sizes to the viewport and its overscan.
+
+## Pinned runs
+
+The page's character advance is its own, not the host's cell: the presentation prototype's page measured about 7.8 px a character against the Linux host's 8.0 px cell ([Presentation](edit-in-place-plan.md#presentation)), so text left to flow drifted off its cells along a row. Each run therefore sits at its column times the page's cell width and is as wide as its cells, so nothing a run draws moves the run after it.
+
+A glyph the code face lacks is drawn from a fallback face, at that face's advance. Core cannot know which glyphs a face covers: a CoreText probe of `source-code-pro-upright.woff2` found no glyph for `ა` (U+10D0), `漢`, `☃`, `ก`, `א`, braille or emoji, and found glyphs for `╭`, `█`, U+E0B0, `→`, Cyrillic and Greek. So every grapheme that is not printable ASCII is a run of its own, pinned to its column, and a wide character's run covers its empty second cell.
+
+## The page's cell
+
+The rows are drawn in the page, in the page's code face, so the cell is the page's: its width is that face's advance as the page measures it, and its height the baseline grid's unit, so a slot of whole rows keeps every block below it on the grid. A front-end's native cell would place runs at the native face's advance, off the page's glyphs, and a native line height would take the blocks below the slot off the grid.
+
+So width flows from the page to Neovim: a front-end sizes the pane's grid from `metrics()`, in the page's cells. The overscan rows are core's `OVERSCAN_ROWS`, which `ACTIVE_RANGE_SCRIPT` writes into its source through `concat!` and a macro, so the script and the check that judges `metrics()` read one value. It is declared inside the script's function, because a second evaluation in one realm would redeclare a top-level `const`.
+
+## Measuring the cell
+
+The code face loads lazily in WebKit. Measured with an offscreen `WKWebView`, a page whose `@font-face` "Source Code Pro" was a `data:` woff2 that nothing used read `unloaded` after `document.fonts.ready`. A `pre > code` probe then measured 8.654 px, a fallback face, and after `await document.fonts.ready` it measured 8.40000732 px, where CoreText gives the face 8.4 px at 14 px. So `metrics()` answers `null` while a `normal` face of the probe's first family is not `loaded`, and measuring starts its load.
+
+The probe is a `pre > code` holding a hundred characters, so the width is a code block's advance to a hundredth, and its computed face and size are the rows', so the script never names a face. It is out of flow and under a `.wolf-src` holder, whose zero size extends nothing and which both [edge rules](#the-edge-selectors) pass over, and it is removed in the same call. Measured in the same view, `documentElement.scrollHeight` read 600 with the probe and without it.
+
 ## Checking the active range
 
 `active_range_metrics` follows [Checking the stylesheet from the DOM](#checking-the-stylesheet-from-the-dom): a script reads the page after each step, and `check`, pure and in core, judges the readings once for both front-ends. Because `scrollY` drops a fraction, a whole `scrollY` cannot fail in WebKit, so the scenario wraps every scroll API before it installs the logic and records each call, and `check` judges the calls: only that record shows a fractional or `scrollBy` scroll.
@@ -153,6 +175,8 @@ A slot with no background shows its container's, such as a block quote's, so the
 The steps run in one script, and every step but `scroll` is synchronous, so no other task runs between a change and its reading, as none may run between a swap and its `reapply`. Measured in the macOS tests' offscreen window, `requestAnimationFrame` never ran within 2 s and `scrollTo` fired no `scroll` event within 100 ms, so no step awaits a frame and a `scroll` step waits on a timer. A `scroll` event does reach the page under `cage` within that wait, so only the GNOME test can show the effect of a scroll listener.
 
 Each front-end's viewport has its own height, so a step that is meant to place its slot below the viewport may not on another. A step's premise says where its slot lies before the step, and `check` judges it, so a viewport that does not set up the case fails rather than passing the step unjudged.
+
+A present step's reading holds the records of a `MutationObserver` that stood on the slot before the call, so the check sees which rows a presentation of one changed row rewrote. That shows a rewrite even when it leaves the page alike: measured in an offscreen `WKWebView`, a style write of the same value made no record, and a changed one made one `attributes` record.
 
 The reading measures every position against the corner of the root's margin box, from the root's box and its used margins, never with the logic's origin, so the check compares `slot()` with the slot's box in the document rather than in a frame the two share. `getComputedStyle` reads an `auto` margin as its used length: 100 px for the 760 px root in a 960 px `WKWebView` ([The scroll hold](#the-scroll-hold)).
 

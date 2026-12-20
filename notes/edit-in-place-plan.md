@@ -165,7 +165,7 @@ The pin needs these, which the measurement found:
 
 ### Height and width
 
-The cell is the page's: the width of one character of the face the rows are set in, and one unit of the page's [baseline grid](../specs/markdown-stylesheet.md#baseline-grid) high. Wolf sizes the pane's grid in those cells, columns from the content column and rows from the viewport plus overscan, so width flows from the page to Neovim.
+The cell is the page's: the width of one character of the face the rows are set in, and one unit of the page's [baseline grid](../specs/markdown-stylesheet.md#baseline-grid) high. Wolf sizes the pane's grid in those cells from the page logic's `metrics()`, as [The cell](../specs/markdown-stylesheet.md#the-cell) specifies: columns from the content column and rows from the viewport plus core's `OVERSCAN_ROWS`, so width flows from the page to Neovim.
 
 Height flows from Neovim to the page. Neovim wraps the text and is the only side that knows how many rows the active range takes. `init.lua` refits after each change that can move the range, on the events [its contract](../specs/init-lua-contract.md#wolf_setup_previewchan) lists:
 
@@ -176,13 +176,15 @@ Height flows from Neovim to the page. Neovim wraps the text and is the only side
 
 Core publishes the notification as the window's frame at the flush that carries the rows it describes. The window keeps its height, so the page learns the range's rows from the frame alone. It sets the slot to the row count times the cell height when it presents that frame, and [the window measurement](#three-candidate-windows) shows that the notification, the new top line and the changed rows arrive in one flush.
 
-Until a front-end reads frames, it sizes the slot as the unit's count of source lines times the height of one editor cell, as [Output: preview](../specs/architecture.md#output-preview-core--front-end) says, and the slot stays empty.
+Until a front-end reads frames, it sizes the slot as the unit's count of source lines times the height of one editor cell, as [Active range](../specs/markdown-stylesheet.md#active-range) says, and the slot stays empty.
 
 `nvim_win_text_height` is linear in the range's lines. A very large active range should cache its total and measure only the lines that changed.
 
 ### Page rules
 
-[Page rules](../specs/markdown-stylesheet.md#page-rules) holds the rules of decisions 4 and 5 as built, with the reason for whole pixels, and core's page logic applies them. The user chose a retarget that scrolls nothing over one that keeps the entered range's top edge still, which moves everything above that edge on each `j`.
+[Page rules](../specs/markdown-stylesheet.md#page-rules) holds the rules of decisions 4 and 5 as built, with the reason for whole pixels, and core's page logic applies them. A slot taller than the viewport is scrolled by the least that shows the cursor's row whole, and not at all while that row is in view. A presentation with no cursor, a pane the user is not typing in, scrolls nothing, so an edit in another pane never moves this pane's page.
+
+The user chose a retarget that scrolls nothing over one that keeps the entered range's top edge still, which moves everything above that edge on each `j`.
 
 ## Presentation
 
@@ -211,7 +213,7 @@ The same prototype found the fractional-scroll drift behind decision 5, which [P
 What the choice costs:
 
 - The page is a second renderer of grid cells. Each run of cells has to be pinned to its column, because the page's character advance is its own: the prototype's page measured about 7.8 px a character against the Linux host's 8.0 px cell.
-- What the native painters do beyond text needs a counterpart in the page: the cursor's shapes, the hollow cursor of an unfocused pane, font fallback and the [cells drawn from code](../specs/architecture.md#cells-drawn-from-code).
+- What the native painters do beyond text has a counterpart in the page, as [The rows](../specs/markdown-stylesheet.md#the-rows) specifies: it draws the cursor's shapes and the hollow cursor of an unfocused pane, pins each run so a glyph from a fallback face moves nothing after it, and draws the [cells drawn from code](../specs/architecture.md#cells-drawn-from-code) from the font's glyphs, since it draws runs.
 - An active range that fills the viewport redraws a screenful of rows per frame while it scrolls. That is unmeasured, and belongs with the scrolling step of [Order](#order).
 
 ## Scrolling
@@ -302,7 +304,7 @@ Two costs follow. Matches inside the active range's grid are not highlighted whi
 
 ## Measurements
 
-All of these but [the commands typed in a float](#commands-typed-in-a-focused-float) ran against Neovim 0.12.6, the version `bazel/nvim` pins, started with `--clean --embed --headless` and driven through a msgpack-rpc client attached as an `ext_multigrid` and `ext_linegrid` UI. That is stock Neovim with its bundled parsers and queries, not Wolf's runtime with its vendored nvim-treesitter. The host was a shared Linux container, so the absolute times are indicative and the ratios are the finding.
+All of these but [the commands typed in a float](#commands-typed-in-a-focused-float) ran against Neovim 0.12.6, the version `bazel/nvim` pins, started with `--clean --embed --headless` and driven through a msgpack-rpc client attached as an `ext_multigrid` and `ext_linegrid` UI. That is stock Neovim with its bundled parsers and queries, not Wolf's runtime with its vendored nvim-treesitter. The host of all but [Three candidate windows](#three-candidate-windows) was a shared Linux container, so the absolute times are indicative and the ratios are the finding.
 
 ### A grid taller than the editor
 
@@ -351,6 +353,8 @@ In every case the `win_viewport` top line stayed on the unit's first line. Neovi
 `nvim_win_text_height` over wrapped lines took 4.6 ms for 2,000 lines and 40 ms for 20,000.
 
 ### Three candidate windows
+
+The probe ran on macOS on Apple silicon, against the `nvim-macos-arm64` release `bazel/nvim` pins.
 
 The window was 60 columns wide, the viewport 40 rows and the document 326 lines of Markdown, and the client cut the redraw events into frames at each `flush`. Units were tracked by one extmark each, whose end has right gravity, and the refit ran from `CursorMoved`, `CursorMovedI`, `TextChanged` and `TextChangedI`.
 
@@ -419,9 +423,9 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 
 The steps still to build change these:
 
-- `specs/architecture.md`: decision 2 and its cells drawn from code, for the cells the page paints; decision 5, for a grid sized in the page's cells and for a scroll inside an active range taller than the viewport, which moves the cursor within the range; and the preview output section, for the slot's height in the notified rows times the page's cell, the raw rows, the frame and its anchor, and a page that follows the cursor.
+- `specs/architecture.md`: decision 5, for a grid sized in the page's cells and for a scroll inside an active range taller than the viewport, which moves the cursor within the range; and the preview output section, for a page that follows the cursor.
 - `specs/init-lua-contract.md`: the slice request, the match list and the `incsearch` setting.
-- `specs/markdown-stylesheet.md`: the rows in the slot, a page that follows the cursor, and the highlight styles.
+- `specs/markdown-stylesheet.md`: a page that follows the cursor, and the highlight styles.
 - `specs/pane-model.md`: the raw source in the slot of an edit pane that edits in place.
 
 ## Order

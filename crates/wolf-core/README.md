@@ -37,6 +37,12 @@ For its panes it calls `sync_panes` on each wake, reads the published `PaneLayou
 
 `OpenListener` and `OpenClient` are the `wolf` command's channel. `SessionDaemon` serves a session on its socket for `wolf internal-server`, and `session::registry` lists, finds and starts the session servers. `session::remote::Remote` reaches the sessions of another machine through `ssh` ([Remote](../../specs/sessions.md#remote)).
 
+A file-search session re-walks on what its watcher and the captive Neovim report, and a change the watcher cannot see waits for the next event that re-walks it ([`wolf-core/search.md`](../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
+
+A `truncated` session lacks files by design, so a new file, from a `:w` or made on disk, starts no re-walk, which would reproduce the same truncated list. The file appears at the next re-walk that a forced event starts, such as a delete, a rename or the app regaining focus ([which events force](../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
+
+A pane's new history entry for a preview takes the scroll of its newest earlier entry at or below the history's cursor that has one, so Neovim's own `<C-o>` back into a preview, which core records as a new navigation, finds its scroll too.
+
 `cell_shapes` defines the shapes both front-ends draw in place of the font for [the characters drawn from code](../../specs/architecture.md#cells-drawn-from-code).
 
 ## Building and testing
