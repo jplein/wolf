@@ -121,7 +121,7 @@ The saved tab the reference's session holds:
 
 A pane is one leaf of a tab's tree. `kind` is exactly one of `edit`, `preview` or `terminal`, and `path` means something different for each:
 
-- `edit` — the buffer's absolute file path, or `""` for a buffer that is not a file, such as an unnamed buffer, help or quickfix. It carries `cursor`, with `line` 1-based and `col` a 0-based byte column as `nvim_win_get_cursor` reports them, and `top_line`, the 1-based first visible line, the active range's first while [the refit](init-lua-contract.md#wolf_setup_previewchan) pins the window of a pane that edits in place. Its `in_place` is `true` for a pane that edits in place and omitted otherwise ([Edit in place](pane-model.md#edit-in-place)).
+- `edit` — the buffer's absolute file path, or `""` for a buffer that is not a file, such as an unnamed buffer, help or quickfix. It carries `cursor`, with `line` 1-based and `col` a 0-based byte column as `nvim_win_get_cursor` reports them, and `top_line`, the 1-based first visible line, the active range's first while [the refit](edit-in-place.md#the-refit) pins the window of a pane that edits in place. Its `in_place` is `true` for a pane that edits in place and omitted otherwise ([Edit in place](pane-model.md#edit-in-place)).
 - `preview` — the absolute path of the Markdown source. It carries `scroll`, the fraction of the page's scrollable height above the viewport, from `0` to `1`.
 - `terminal` — the directory the shell starts in, the terminal's `number`, and the `name` a person gave it, which is absent while it has its default name ([terminal-panes.md](terminal-panes.md#terminal-names)). A shell process cannot be restored, so it carries nothing else.
 

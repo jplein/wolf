@@ -51,7 +51,7 @@ The corollary is itself a contract: what to paint is a front-end decision and is
 
 A skip has to be provably invisible. Both front-ends skip the text grid of a pane that an opaque web view covers with a rendered Markdown page, a preview's or that of an edit pane that edits in place, and each proves it its own way: [macOS](../crates/wolf-macos/Sources/WolfKeyMap/README.md#previews) with a containment seam, [GTK](../notes/wolf-gnome/window-structure.md) by its structure.
 
-The raw source on the page of an edit pane that edits in place is drawn by the page itself, as DOM rows from the presentation core builds of its window ([Output: preview](#output-preview-core--front-end)), and never by a native grid over or under the page.
+The raw source on the page of an edit pane that edits in place is drawn by the page itself, as DOM rows from the presentation core builds of its window ([Edit in place](edit-in-place.md#presenting-frames)), and never by a native grid over or under the page.
 
 A shared portable canvas such as Skia or wgpu is rejected: it would force surface handles across the FFI and give up native text quality. The render-state model sits behind a clean interface, so a shared renderer could still be introduced later without touching core's logic.
 
@@ -75,7 +75,7 @@ The grid is sized to the visible viewport only, resized through `nvim_ui_try_res
 
 A scrollbar is therefore a projection, not a control. Its position and range come from the `win_viewport` event (`topline`, `botline`, `curline`, `linecount` — 0-based buffer line indices, with `botline` one past the last visible line). Whether a front-end draws one at all is its own decision, per decision 2.
 
-An edit pane that edits in place is the exception while it shows its page ([Edit in place](pane-model.md#edit-in-place)): no scroll gesture over it reaches Neovim, one over the page scrolls it, and Neovim's refit pins its window's view to the active range. Its grid is then sized in the page's cells, the columns and rows `metrics()` answers ([The cell](markdown-stylesheet.md#the-cell)), so a raw line wraps at the page's content column, and it is sized in the native cells again once the pane shows its plain grid.
+An edit pane that edits in place is the exception while it shows its page ([Edit in place](pane-model.md#edit-in-place)): no scroll gesture over it reaches Neovim, one over the page scrolls it, and Neovim's refit pins its window's view to the active range. Its grid is then sized in the page's cells ([The pane's grid](edit-in-place.md#the-panes-grid)).
 
 ### 6. Syntax highlighting is whatever Neovim produces
 
@@ -217,19 +217,11 @@ An edit pane that edits in place ([Edit in place](pane-model.md#edit-in-place)) 
 
 Each field but `cursor` is read from the buffer the window shows, as a `PreviewInfo`'s is from a preview's source. Its entry goes when the pane flips to plain, becomes a preview or a terminal, or closes, and when the window shows a buffer that is not Markdown, and it comes back with a Markdown buffer. A nameless buffer gets no entry and no body, as a preview of one is no preview pane.
 
-Core renders an entry's buffer as it renders a previewed source, on the same triggers, into the same `preview_bodies` entry, which a preview shows and `preview_body` and `preview_page` answer for. A page shows a frame with the body it names, so a buffer both show has two bodies while a frame names an older one. A body goes once neither shows its buffer: a `wolf_windows` report that changes the windows drops the bodies of buffers no page shows, as each publish does.
+Core renders an entry's buffer as it renders a previewed source, on the same triggers, into the same `preview_bodies` entry, which a preview shows and `preview_body` and `preview_page` answer for. A body goes once neither shows its buffer: a `wolf_windows` report that changes the windows drops the bodies of buffers no page shows, as each publish does.
 
-For a buffer an `in_place` window shows, core gives Neovim the unit table of each body it publishes, unless Neovim holds that tick's table, and the current body's when a window first shows it in place, through [`wolf_set_unit_table`](init-lua-contract.md#wolf_set_unit_tablebuf-tick-units). Neovim holds it as extmarks, and its [refit](init-lua-contract.md#wolf_setup_previewchan) reports each window's frame from them, naming the active range by a body's `tick` and the lines its unit tags give it.
-
-A frame names by `body_version` the newest body at its tick, whose table numbers its lines, which core holds while a frame names it.
+[Edit in place](edit-in-place.md) specifies the rest of the contract of an `in_place` window, from its unit marks to its frames.
 
 A front-end joins a preview's `previews` entry to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load loads core's page around the body it read, composed by `markdown::preview_page` with `root_style` on its `<html>` tag. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
-
-The page logic of an edit pane that edits in place is core's `ACTIVE_RANGE_SCRIPT`, which both front-ends evaluate in the page and neither copies; [Active range](markdown-stylesheet.md#active-range) specifies it and how a front-end presents a window's frames. Core also builds what the page draws of a window's frame: [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs) turns the frame, the grid rows its range takes, the cursor on that grid and whether the pane is focused into one string, which a front-end passes to the page logic unchanged and reads no cell for.
-
-The page of an `in_place` window takes the body its window's frame names, and the frame chooses its active range, whose rows give the slot's height, as [Active range](markdown-stylesheet.md#active-range) says. Each front-end presents the frame of each such window whose page it shows, and again whenever the presentation changes, reading the presentation and the body the frame names in one snapshot read, which macOS makes through wolf-ffi's `in_place_frame`.
-
-When the page shows another body, one script swaps the named body in and presents, in one JavaScript task. Before the window's first frame its page joins `preview_bodies` as a preview's does, with nothing active.
 
 What a previewed document may do — the content security policy in that head, page script off in both web views, the cancelling of every navigation a front-end did not issue, core's classification of a clicked link, and the `wolf-preview:` URL scheme through which core serves a page's images under its guard — is specified in [Preview trust](preview-trust.md).
 

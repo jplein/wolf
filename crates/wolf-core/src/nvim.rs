@@ -733,7 +733,7 @@ impl NvimProcess {
     ///
     /// The helper also sets up the refit, which sends `wolf_refit` for each window
     /// `_G.wolf_set_in_place` lists whose buffer took a unit table
-    /// (`specs/init-lua-contract.md#wolf_setup_previewchan`).
+    /// (`specs/edit-in-place.md#the-refit`).
     ///
     /// Both Markdown notifications are gated on a page showing the buffer: a window on any
     /// tabpage shows its preview scratch, or a window `_G.wolf_set_in_place` last listed shows
@@ -1567,7 +1567,7 @@ pub(crate) async fn render_source_body(
 
 /// Offers `init.lua`'s `wolf_set_unit_table` buffer `bufnr`'s unit table `units`, computed from
 /// its text at `changedtick` `tick`, and answers whether Neovim took it, which it does only at
-/// the buffer's own tick (specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units).
+/// the buffer's own tick (specs/edit-in-place.md#the-unit-marks).
 pub(crate) async fn offer_unit_table(
     nvim: &Nvim,
     bufnr: i64,

@@ -4,7 +4,7 @@ import Foundation
 
 /// How the page of an edit pane that edits in place shows its window's frames, and how the pane's
 /// grid is sized in the page's cells while the pane shows its page
-/// (`specs/markdown-stylesheet.md#active-range`, `specs/markdown-stylesheet.md#the-cell`).
+/// (`specs/edit-in-place.md#presenting-frames`, `specs/edit-in-place.md#the-panes-grid`).
 ///
 /// Core builds each presentation, as `FfiInPlaceFrame.presentation()` answers it, and the page
 /// logic, core's `ACTIVE_RANGE_SCRIPT`, draws it; this seam decides when a page is given one and

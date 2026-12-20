@@ -114,7 +114,7 @@ const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 
 /// Name of the out-of-band notification `init.lua`'s refit sends for a window
 /// `wolf_set_in_place` last listed whose buffer took a unit table, after each change that can
-/// move the window's active range (`specs/init-lua-contract.md#wolf_setup_previewchan`). The
+/// move the window's active range (`specs/edit-in-place.md#the-refit`). The
 /// payload is flat scalars, `[win, buf, tick, table_first, table_last, first_line, last_line,
 /// rows, top_line, skipcol, anchor]`, which the fold keeps as the window's
 /// [`InPlaceFrame`](crate::render::InPlaceFrame).

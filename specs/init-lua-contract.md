@@ -1,6 +1,6 @@
 # The `init.lua` contract
 
-This spec owns the `_G.wolf_*` functions of [`runtime/nvim/init.lua`](../runtime/nvim/init.lua) and the wolf-core call sites that invoke them, in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) and [`input.rs`](../crates/wolf-core/src/input.rs). A difference between this file and either side is a bug in one of the two. How `init.lua` is launched and resolved, and the Decisions and Limitations its entries cite, are in [`runtime/nvim/README.md`](../runtime/nvim/README.md).
+This spec owns the `_G.wolf_*` functions of [`runtime/nvim/init.lua`](../runtime/nvim/init.lua) and the wolf-core call sites that invoke them, in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) and [`input.rs`](../crates/wolf-core/src/input.rs), but for those of a window that edits in place, whose headings here link [Edit in place](edit-in-place.md). A difference between this file and either side is a bug in one of the two. How `init.lua` is launched and resolved, and the Decisions and Limitations its entries cite, are in [`runtime/nvim/README.md`](../runtime/nvim/README.md).
 
 ## The `_G.wolf_*` contract
 
@@ -24,7 +24,7 @@ Reports what every window shows, so the front-end can draw each pane and core ca
 
 `terminal_id` is the buffer's `b:wolf_terminal_id`, the core terminal session a placeholder shows, or `0`. `is_drawer` is the drawer window's tag `w:wolf_drawer`, set by `wolf_toggle_terminal`, and `full_width` is `vim.b[buf].wolf_full_width == true`. `preview` is `false` unless the buffer carries `b:wolf_preview_source`, and is otherwise `{ source_bufnr, source_abs_path, source_full_width }`: `source_bufnr` is `-1` when the source is unknown, and `source_full_width` is the source buffer's flag, which decides whether the preview renders capped or full-width.
 
-`filetype` is the buffer's `'filetype'`, which the `FileType` event keeps current, since a `:set filetype` fires none of the others. `in_place` is `false` unless the window is one that [`wolf_set_in_place`](#wolf_set_in_placewins) last listed, and is otherwise `{ line, char_col }`, the window's cursor as `wolf_markdown_cursor` reads one.
+`filetype` is the buffer's `'filetype'`, which the `FileType` event keeps current, since a `:set filetype` fires none of the others. `in_place` is `false` unless the window is one that [`wolf_set_in_place`](edit-in-place.md#which-windows-edit-in-place) last listed, and is otherwise `{ line, char_col }`, the window's cursor as `wolf_markdown_cursor` reads one.
 
 Core applies the list whole, replacing `Snapshot.buffers`, `win_buffers`, `full_width`, `previews` and `in_place` together, so a closed window leaves them all at once. A window whose `preview` is `false` enters `win_buffers`, with `path = nil` when unnamed, and `buffers` when named. A preview window enters `previews` and neither buffer map, which keeps the two disjoint for the history fold. Every window enters `full_width`, where a preview's own flag is unused, since the front-end caps a preview by `source_full_width`.
 
@@ -114,17 +114,11 @@ Core upserts the cursor into `Snapshot.markdown_cursors`, and gives it to the `S
 
 Exposes `_G.wolf_emit_markdown_cursor`.
 
-The helper also refits each window [`wolf_set_in_place`](#wolf_set_in_placewins) lists whose buffer took a [unit table](#wolf_set_unit_tablebuf-tick-units). The window's active range is every unit whose mark covers its cursor's line, widened to that line when the lookup falls back on a unit that does not cover it, so it is one range of whole lines. `nvim_win_text_height` gives the range's rows in the window. When they fit the window's height, the view's top line is the range's first line with no `skipcol`; otherwise Neovim's own view stands, but never starts above that line.
-
-A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](markdown-stylesheet.md#unit-tags) name, and as the buffer stands, its rows, the view's `winsaveview()` `topline` and `skipcol`, and `anchor`, the count of the range's rows above the window's first row, `0` while the view is pinned.
-
-Core keeps it as the window's frame ([Output: render state](architecture.md#output-render-state-core--front-end)). The helper refits the current window on `CursorMoved` and `CursorMovedI`, each listed window showing the buffer on `TextChanged`, `TextChangedI` and `TextChangedP`, each window `WinScrolled` names, and on `SafeState` each listed window whose grid changed size since its last refit, since a resize through `nvim_ui_try_resize_grid` fires no `WinScrolled`. Each of these runs before Neovim draws the change that fired it, but `SafeState`'s.
-
-It also refits every listed window after each `wolf_windows` report, each one showing a buffer that [`wolf_set_unit_table`](#wolf_set_unit_tablebuf-tick-units) takes a table for, and the window [`wolf_set_window_cursor`](#wolf_set_window_cursorwin-line-col-top_line) moves. Those refits, and `SafeState`'s, end with `nvim__redraw` flushing a refitted window, since a notification sent with nothing to redraw is followed by no `flush`, and core publishes a frame only at one.
+The helper also sets up [the refit](edit-in-place.md#the-refit) of each window that edits in place.
 
 #### When `wolf_markdown_dirty` and `wolf_markdown_cursor` are sent
 
-Only for a buffer a page shows: one a window on any tabpage shows the preview scratch of, and one a window that [`wolf_set_in_place`](#wolf_set_in_placewins) last listed shows, named and with the `filetype` `markdown`, as the window scan of [`wolf_setup_window_tracking`](#wolf_setup_window_trackingchan) finds them. The autocmds send neither for any other buffer, so typing in a Markdown buffer that neither a preview nor an edit-in-place window shows sends nothing.
+Only for a buffer a page shows: one a window on any tabpage shows the preview scratch of, and one a window that [`wolf_set_in_place`](edit-in-place.md#which-windows-edit-in-place) last listed shows, named and with the `filetype` `markdown`, as the window scan of [`wolf_setup_window_tracking`](#wolf_setup_window_trackingchan) finds them. The autocmds send neither for any other buffer, so typing in a Markdown buffer that neither a preview nor an edit-in-place window shows sends nothing.
 
 When the window scan finds such a buffer that the scan before it did not, it sends that buffer's `wolf_markdown_dirty`, and its `wolf_markdown_cursor` from a normal window showing it if one does, before the `wolf_windows` that reports the page, so the page starts current. `wolf_emit_markdown_cursor(buf)` sends whether or not a page shows `buf`, because its callers call it for a buffer a preview is about to show.
 
@@ -184,31 +178,17 @@ It ends with `_G.wolf_sync_windows`, so core reports every returned window befor
 
 #### `wolf_set_window_cursor(win, line, col, top_line)`
 
-Applies a saved view to `win` inside `nvim_win_call`, so `win` need not be current and the current window is left alone, then [refits](#wolf_setup_previewchan) `win`; an invalid `win` does nothing. Core's `WolfCore::set_window_cursor` calls it.
+Applies a saved view to `win` inside `nvim_win_call`, so `win` need not be current and the current window is left alone, then [refits](edit-in-place.md#the-refit) `win`; an invalid `win` does nothing. Core's `WolfCore::set_window_cursor` calls it.
 
 It shares one local function with `wolf_rebuild_layout`'s edit leaves, so their clamps cannot drift apart. The line is clamped to the buffer, the column goes as given, and `top_line` is clamped to `[1, line_count]`.
 
 #### `wolf_set_in_place(wins)`
 
-Records `wins`, a list of window handles, as the windows of the panes that edit in place ([Edit in place](pane-model.md#edit-in-place)), replacing the list it held, then re-emits `wolf_windows`. The list decides what [`wolf_windows`](#wolf_setup_window_trackingchan) reports as `in_place`, which buffers [the Markdown notifications](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) are sent for, which hold [unit marks](#wolf_set_unit_tablebuf-tick-units), and which windows [the refit](#wolf_setup_previewchan) pins to their active range.
-
-A listed window's local `scrolloff` is `0`, and it takes back its own when it leaves the list: the local value it had when listed, one typed with `:set` or `:setlocal` while listed, or for a window split from a listed one, that window's own.
-
-Each time core brings its pane layout up to date, it sends the whole list on its input channel when the list, or the restart generation the model last synced under, differs from what it last sent, whether or not the layout changed. A fresh Neovim starts with an empty list and numbers its windows as the dead one did, so the generation makes core send the list again after a restart, even when the windows it names keep their handles.
+Records the windows of the panes that edit in place, as [Which windows edit in place](edit-in-place.md#which-windows-edit-in-place) says.
 
 #### `wolf_set_unit_table(buf, tick, units)`
 
-Holds `units`, the unit table core computed from buffer `buf`'s text at `changedtick` `tick`, as one extmark per unit in the namespace `wolf_units`, replacing the buffer's marks as a whole, [refits](#wolf_setup_previewchan) each listed window showing `buf`, and returns `true`. `units` lists each unit's `{ first_line, last_line }`, 1-based and inclusive, the lines [Unit tags](markdown-stylesheet.md#unit-tags) names a unit by.
-
-It takes nothing and returns `false` when `tick` is not the buffer's `changedtick` at that moment, which leaves the marks the buffer has ([why](../runtime/nvim/README.md#decisions)), or when the last window scan of [`wolf_setup_window_tracking`](#wolf_setup_window_trackingchan) found no window that [`wolf_set_in_place`](#wolf_set_in_placewins) listed showing `buf`, named and with the `filetype` `markdown`.
-
-Core calls it with the table of each body it publishes for a buffer such a window shows, unless the buffer's marks came from a table at that body's tick, and with the current body's when a window first shows such a buffer, as [Output: preview](architecture.md#output-preview-core--front-end) says. The `tick` is the body's, the `changedtick` read with the lines the body renders, and the answer tells core whether the marks came from that table.
-
-A unit's mark runs from the start of its first line to the start of the next unit's first line, or for the last unit to the end of the buffer, and its end has right gravity, so `o` on a unit's last line and `<CR>` inside it grow the unit at once. Each mark keeps its unit's first and last line in the table, and the table's tick. The window scan that finds no such window showing a buffer clears its marks, so a buffer two of them show has one set, and one that none shows has none.
-
-`init.lua` also defines `_G.wolf_units_at(buf, line)`, the lookup, which core never calls. It answers the units whose marks cover 1-based `line` of buffer `buf`, in buffer order, each `{ first, last, table_first, table_last, tick }`: its first and last line as the buffer stands, and its first and last line in the table its mark came from, with that table's tick.
-
-A mark that ends at a line's start ends its unit on the line above, so a mark whose lines were all deleted covers no line and is never answered, and one that `J` left inside a line covers that line, which the next unit's mark covers too. A line no mark covers, as one opened above the first unit's first line, takes the nearest unit above it, or the first unit when none is above. With no table taken for `buf` the lookup answers an empty list.
+Holds a buffer's unit table as extmarks, which the lookup `_G.wolf_units_at` reads, as [The unit marks](edit-in-place.md#the-unit-marks) says.
 
 #### `wolf_close_tab()`
 

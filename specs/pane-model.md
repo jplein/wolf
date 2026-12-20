@@ -71,7 +71,7 @@ A Neovim restart unzooms, because it rebuilds no saved leaf, as [After a Neovim 
 
 ## Edit in place
 
-An edit pane is a tree pane whose window is neither a preview window nor a terminal, whatever file or buffer it shows. Each edit pane has a mode: it edits in place, or it shows the plain character grid. The mode is pane-model state, which the pane's binding carries as `edit_mode`, and Neovim learns only which windows edit in place, through [`wolf_set_in_place`](init-lua-contract.md#wolf_set_in_placewins). A preview pane, a terminal pane and the drawer have no mode, and neither does a pane whose window no report has named yet.
+An edit pane is a tree pane whose window is neither a preview window nor a terminal, whatever file or buffer it shows. Each edit pane has a mode: it edits in place, or it shows the plain character grid. The mode is pane-model state, which the pane's binding carries as `edit_mode`, and Neovim learns only which windows edit in place, through [`wolf_set_in_place`](edit-in-place.md#which-windows-edit-in-place). A preview pane, a terminal pane and the drawer have no mode, and neither does a pane whose window no report has named yet.
 
 A pane takes its mode when the model first finds it an edit pane. A pane made by a split of an edit pane, through the split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` or `:new`, takes that pane's mode, whatever the setting, unless its window first shows a preview or a terminal. A restored tab's edit leaf takes the mode it was saved in, whatever the setting, as [Restoring a saved tab](#restoring-a-saved-tab) says. Every other pane takes the edit-in-place setting, read from `wolf.sqlite` at that moment ([application-state.md §1](application-state.md#1-storage)):
 

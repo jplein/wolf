@@ -1,5 +1,5 @@
 //! Integration tests of the unit marks Neovim keeps for a buffer an edit pane edits in place, by
-//! specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units, against a real, hermetic Neovim:
+//! specs/edit-in-place.md#the-unit-marks, against a real, hermetic Neovim:
 //! the table core offers with each body it publishes but one rendered again at the tick of the
 //! table Neovim holds, taken only at the buffer's `changedtick`; the lookup `wolf_units_at` as the
 //! user edits between two tables; the marks going with the last in-place window and coming back

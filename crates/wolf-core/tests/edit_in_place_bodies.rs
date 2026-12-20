@@ -1,5 +1,5 @@
 //! Integration tests of the body each frame of an edit pane that edits in place names, by
-//! specs/architecture.md#output-preview-core--front-end, against a real, hermetic Neovim: the
+//! specs/edit-in-place.md#the-frame, against a real, hermetic Neovim: the
 //! body published with the table Neovim took, read beside its frame in one read; that body kept
 //! named while the tables of newer bodies are dropped, and let go at the next take; the newest
 //! body a preview reads meanwhile; a colour change naming the body rendered again, with no

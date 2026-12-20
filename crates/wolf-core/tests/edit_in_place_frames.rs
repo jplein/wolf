@@ -1,5 +1,5 @@
 //! Integration tests of the frame Neovim's refit reports for each window of an edit pane that
-//! edits in place, by specs/init-lua-contract.md#wolf_setup_previewchan, against a real, hermetic
+//! edits in place, by specs/edit-in-place.md#the-refit, against a real, hermetic
 //! Neovim: the window's view pinned to its active range and the frame published with the grid
 //! rows it describes, after an edit, a move, a scroll and a grid resize; the window's
 //! `scrolloff`; the range of a join and of a line opened above a unit; the frame of a window that

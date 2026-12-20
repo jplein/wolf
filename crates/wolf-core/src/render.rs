@@ -637,7 +637,7 @@ pub struct InPlaceInfo {
 
 /// What `init.lua`'s refit last reported of the active range of a window of
 /// [`Snapshot::in_place`]: which units are raw, how many rows they take and where the window's
-/// view starts (`specs/init-lua-contract.md#wolf_setup_previewchan`).
+/// view starts (`specs/edit-in-place.md#the-refit`).
 ///
 /// Keyed in [`Snapshot::in_place_frames`] by the WINDOW handle. Every line is 1-based.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

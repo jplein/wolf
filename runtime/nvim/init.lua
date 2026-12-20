@@ -451,7 +451,7 @@ function _G.wolf_setup_current_file_tracking(chan)
 end
 
 -- The windows of the panes that edit in place, as a set; core replaces it whole.
--- See specs/init-lua-contract.md#wolf_set_in_placewins.
+-- See specs/edit-in-place.md#which-windows-edit-in-place.
 local in_place_wins = {}
 -- The local 'scrolloff' each listed window had before the list held it at 0, -1 for none.
 local own_scrolloff = {}
@@ -510,7 +510,7 @@ local function sweep()
 end
 
 -- One extmark per unit of the table each buffer last took.
--- See specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units
+-- See specs/edit-in-place.md#the-unit-marks
 local units_ns = vim.api.nvim_create_namespace("wolf_units")
 -- Per buffer, the table its marks came from: its tick, and each mark's unit lines by mark id.
 local unit_tables = {}
@@ -525,7 +525,7 @@ local function clear_units(buf)
 end
 
 -- The channel the refit notifies core on, which wolf_setup_preview sets.
--- See specs/init-lua-contract.md#wolf_setup_previewchan
+-- See specs/edit-in-place.md#the-refit
 local refit_chan = nil
 -- Each window's grid size at its last refit, which a change of size refits again.
 local refit_sizes = {}

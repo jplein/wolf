@@ -8,7 +8,7 @@
 //! pushed body into its loaded page, and for a full load asks [`crate::WolfCore::preview_page`] for
 //! the page around it. Core offers `init.lua` the unit table of each body of a buffer an
 //! edit-in-place window shows, but one rendered again at the tick of the table Neovim holds, and
-//! Neovim holds it as extmarks (specs/init-lua-contract.md#wolf_set_unit_tablebuf-tick-units).
+//! Neovim holds it as extmarks (specs/edit-in-place.md#the-unit-marks).
 //! A table Neovim took is recorded in [`Snapshot::in_place_bodies`].
 
 pub mod asset;

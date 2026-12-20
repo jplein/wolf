@@ -8,7 +8,7 @@ import XCTest
 
 /// What the page of an edit pane that edits in place shows of its window's frames
 /// (`specs/markdown-stylesheet.md#active-range`), and the pane's grid sized in the page's cells
-/// while it shows the page (`specs/markdown-stylesheet.md#the-cell`): the slot holds the frame's
+/// while it shows the page (`specs/edit-in-place.md#the-panes-grid`): the slot holds the frame's
 /// rows, typing reaches them, a wrap grows the slot, a retarget moves nothing above, the grid
 /// follows the page's answer and leaves it with the page, a table taken after an edit keeps the
 /// slot, another window's page follows its own frame, the cursor hollows out of focus, and a

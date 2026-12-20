@@ -134,9 +134,7 @@ The page of an edit pane that edits in place shows the units under the cursor, t
 
 A caller passes whole units, as the [unit table](#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
 
-The window's frame chooses the active range of an edit-in-place page: each front-end presents each frame with `present()`, so the slot holds the frame's rows and is as tall as they are. Before the window's first frame its page has nothing active, and once it has a frame the front-end swaps no body into the page but one a frame names, in the task that presents that frame.
-
-Each front-end deactivates the range when its pane stops showing the page, so a preview's page never has one, and its page scrolls only as [Page rules](#page-rules) says, following no cursor.
+How each front-end presents a window's frames to its page, and when it deactivates the range, is in [Presenting frames](edit-in-place.md#presenting-frames).
 
 ### Hidden units
 
@@ -160,7 +158,7 @@ Its left edge and width are the content column's, the body's content box, whatev
 
 Core's [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs) builds what `present()` takes from one snapshot, an edit-in-place window and whether its pane is focused, which the caller gives. It answers one JSON string, which a front-end writes into its script as the argument unchanged, since JSON is a JavaScript expression, and reads no cell itself. A window with no frame or no grid has none. The object holds:
 
-- `frame`: the window's frame ([Output: render state](architecture.md#output-render-state-core--front-end)) as `version`, the version of the body it names, `first` and `last`, the range's first and last line in that body's table, `rows`, the range's rows, and `anchor`, how many of them lie above the window's first row.
+- `frame`: the window's frame ([The frame](edit-in-place.md#the-frame)) as `version`, the version of the body it names, `first` and `last`, the range's first and last line in that body's table, `rows`, the range's rows, and `anchor`, how many of them lie above the window's first row.
 - `lines`: row `k` of the window's grid for each `k` from `0` while `anchor + k` is below `rows` and the grid holds row `k`, so no row below the range. A row is a list of runs, each with `col`, the column it starts at, `cells`, the cells it covers, its `text`, its colours `fg`, `bg` and `sp`, and its `bold`, `italic`, `underline`, `undercurl` and `strikethrough`.
 - `cursor`: while `Snapshot.cursor` is on the window's grid and on a row of `lines`, its `row` and `col`, its `shape`, `Block`, `Vertical` or `Horizontal`, the `percentage` of the cell a bar takes, the cell's `text`, `bold` and `italic`, and the `fill` and `glyph` colours a front-end's own cursor takes there; `null` otherwise.
 - `focused`, as the caller gives it.
