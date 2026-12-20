@@ -39,6 +39,8 @@ A test writes each script or binary that it, or the code under test, runs throug
 
 A built binary that a test runs from a path of its own, such as wolf-core's tests' `wolf`, is put there with `link_executable`, never copied per process. Every process sharing the temp dir links one copy of it, and a test never writes through the link ([why](../../notes/crates-wolf-test-support-decisions.md#shared-copies-of-a-built-binary)).
 
+A test whose subject is such a binary's metadata, as wolf-core's `session_server.rs` bundle is, puts it there with macOS's `clone_executable` instead, a clone with an inode of its own, since a link shares its change time with every other link ([why](../../notes/crates-wolf-test-support-decisions.md#a-clone-where-a-test-reads-the-metadata)).
+
 ## A stand-in for ssh
 
 `ssh_stand_in` writes the text of a stand-in for `ssh` that wolf-core's, wolf-ffi's and wolf-gnome's tests point `WOLF_SSH_BIN` at. It parses the arguments `wolf_core::session::remote`'s `channel` passes, so a change to them is made once, and each consumer supplies what a call does.

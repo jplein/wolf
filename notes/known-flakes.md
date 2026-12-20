@@ -1,6 +1,6 @@
 # Known flakes
 
-Last verified at commit `832ce9bd249f5e317aa5bb053690e4f51fe61b10`.
+Last verified at commit `a8f203f8f152b0bde6dc446e215af21921ed9bf9`.
 
 The tests that still fail intermittently, with what is known of each; an entry leaves this file when its flake is fixed.
 
@@ -63,7 +63,7 @@ The tests that still fail intermittently, with what is known of each; an entry l
 ## `close_tab`: `a_drained_close_tab_closes_the_tab_that_queued_it_under_cage`
 
 - Target: `cargo test -p wolf-gnome --test smoke_headless`, Linux.
-- Signature: the assertion at `close_tab.rs:652` that the cage Close Tab batch scenario did not exit with one of its own codes fails; which code it exited with was not recorded.
+- Signature: the test's assertion that the cage Close Tab batch scenario did not exit with one of its own codes fails; which code it exited with was not recorded.
 - Rate: it failed once under a whole `cargo test --locked -p wolf-gnome --no-fail-fast` in version-restart task 3 on 2026-12-12, a task whose change reaches the scenario only through cell painting, which none of its assertions reads. It then passed 3 of 3 runs alone, and the Linux gate's `test` step after it.
 - Cause: unknown. A guess, not measured: the whole crate's load delayed the scenario's timer-driven tab-bar clicks, as for `commands` above.
 
@@ -75,7 +75,9 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Tally: it failed in tasks from 2026-12-13 to 2026-12-20, none of which touched the tests or the file search, alone as well as under a gate's `bazel test //...`, and on the host outside any worker. The longest stall seen lasted about 40 minutes, on 2026-12-16.
 - Latest: it failed in the coder's runs of the macOS implementation gate in edit-in-place tasks 6, 10 and 11 and unit-window tasks 4, 6, 8 and 10, from 2026-12-18 to 2026-12-20, and Bazel's retry passed it each time. Tasks 6 and 10 and unit-window tasks 4 and 6 failed at `file_search_rescan.rs:265`, task 10 and unit-window tasks 4 and 6 four watcher cases at once, each with the control's verdict naming an FSEvents stall.
 - Unit-window task 10 also saw it in a coder's `bazel test` of `//crates/wolf-core/...` on 2026-12-20: `external_create_appears`, `external_delete_disappears`, `gitignore_edit_refilters_listing` and `external_modify_of_listed_file_leaves_version_unchanged` failed at `file_search_rescan.rs:265`, and Bazel's retry passed it.
-- Unrecorded messages: edit-in-place task 11 failed `external_create_appears`, `gitignore_edit_refilters_listing` and `ignored_churn_leaves_version_unchanged`, and unit-window task 8 `external_create_appears`, `external_delete_disappears` and `gitignore_edit_refilters_listing`. Unit-window task 10 recorded no case for its gate run, and no control's verdict for its `bazel test`.
+- In-place-rest task 2 saw it on 2026-12-20 in a coder's `bazel test //crates/wolf-core/...` runs with `session_server` run 10 times, and Bazel's retry passed it each time: `external_create_appears`, `external_delete_disappears`, `gitignore_edit_refilters_listing` and `external_modify_of_listed_file_leaves_version_unchanged` failed at `file_search_rescan.rs:265`, with the control's verdict naming an FSEvents stall.
+- It also failed in that task's coder's run of the macOS implementation gate, with `external_create_appears`, `external_delete_disappears`, `external_modify_of_listed_file_leaves_version_unchanged` and `ignored_churn_leaves_version_unchanged`, and Bazel's retry passed it.
+- Unrecorded messages: edit-in-place task 11 failed `external_create_appears`, `gitignore_edit_refilters_listing` and `ignored_churn_leaves_version_unchanged`, and unit-window task 8 `external_create_appears`, `external_delete_disappears` and `gitignore_edit_refilters_listing`. Unit-window task 10 recorded no case for its gate run, and no control's verdict for its `bazel test`; in-place-rest task 2 no verdict for its gate run.
 - Cause, measured on the macOS worker on 2026-12-16 by Swift programs with no wolf code, which create the stream notify 8.2.0 creates, with latency `0.0` and `kFSEventStreamCreateFlagNoDefer`:
   - FSEvents delivers in batches across the host. While another process wrote 2,000-file trees elsewhere, it held single events for up to 18.8 s, out of order; with no added load, a create took up to 8.8 s to arrive.
   - While another process created and deleted files in a loop elsewhere on the volume, a stream started before the loop got no event for any file written during it, not even a minute after the loop ended, and no `MustScanSubDirs` or dropped flag. A latency of `1.0` s without `kFSEventStreamCreateFlagNoDefer` fared the same, but for the loop's last write.
@@ -83,23 +85,9 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - In wolf's watcher: in a run of `external_create_appears` under such a loop, no event at all reached it before the poll timed out, and the control's verdict named an FSEvents stall. Run alone, the create's events reached it within about 2 s and the case passed.
 - Not the cause: the temp root, since a directory under `TMPDIR` and one under Bazel's output base lagged alike, and notify's `FSEventsPurgeEventsForDeviceUpToEventId` on a stream's stop, which returns false for a user other than root. No wait covers a dropped event, and notify's kqueue backend would hold an open descriptor for each watched file and directory.
 
-## `session_server`: `a_bundled_server_runs_from_a_copy_that_outlives_its_replaced_bundle`
-
-- Target: `//crates/wolf-core:session_server`, macOS.
-- Signature: the assertion at `session_server.rs:861` that two servers from one bundle run from one copy fails, with two copies under `versions/`, as `["s3/versions/525591950ba3fc2f", "s3/versions/d338f60efca6f70b"]`.
-- Rate: it failed in the coder's runs of the macOS implementation gate in edit-in-place task 2 on 2026-12-18 and unit-window tasks 4, 6 and 8 on 2026-12-19, tasks that touched neither the test nor `crates/wolf-core/src/bin/`, and passed in the gate's next run each time.
-- Cause: unknown. A guess, not measured: each server names its copy by `fingerprint` in `crates/wolf-core/src/bin/wolf/versions.rs`, which hashes the size, inode and times of each entry under the bundle's resources, so an entry there changed between the two servers' starts.
-
 ## `close_waiting`: `close_checks_wait_at_the_overwrite_prompt_through_server`
 
 - Target: `//crates/wolf-core:close_waiting`, macOS.
 - Signature: `assert_checks_wait`'s assertion at `close_waiting.rs:108` fails, `window_cursor(1000)` answering `Cursor { line: 1, col: 22 }` while `:write`'s overwrite prompt waits, where the cursor read before the wait was column 23.
 - Rate: it failed once in the coder's run of the macOS implementation gate in edit-in-place task 3 on 2026-12-18, a task that touched neither the test nor the cursor reads, `:write` or the session server's snapshot, then passed 10 of 10 runs alone, with `--runs_per_test=10`, and the gate's next run.
 - Cause: unknown. A guess, not measured: through a session client, `window_cursor` reads the client's replica, and `flushed_view` read it before a redraw that moved the cursor a column had folded there.
-
-## `session_daemon`: `a_daemon_outlives_its_starter_and_a_signal_to_its_process_group`
-
-- Target: `//crates/wolf-core:session_daemon`, macOS.
-- Signature: the test's `kill` of the starter's process group fails at `session_daemon.rs:204` with `kill(-50644, 15) failed: Operation not permitted (os error 1)`, the `SIGTERM` that follows the `SIGHUP`.
-- Rate: it failed once in the coder's first run of the macOS implementation gate in edit-in-place task 5 on 2026-12-18, a task that touched neither the test nor the session daemon, then passed 8 of 8 runs alone, with `--runs_per_test=8 --nocache_test_results`, and the gate's next run.
-- Cause: unknown. A guess, not measured: after the `SIGHUP`, every member of the group was an unreaped zombie, and macOS `kill` on such a group answers `EPERM` rather than `ESRCH`.
