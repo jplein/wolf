@@ -1468,6 +1468,9 @@ mod ffi {
         // A free fn needing no live core, which the app does not call: a line per violation of
         // fixture `fixture` that `check` finds in `readings`, or one saying why it judged nothing.
         fn wolf_ffi_active_range_check(fixture: String, readings: String) -> Vec<String>;
+        // A free fn needing no live core, which the app does not call: the page core composes for
+        // Markdown `source` under `root_style`, which tools/webview-probe.sh loads on macOS.
+        fn wolf_ffi_markdown_page(source: String, root_style: String) -> String;
         // A free fn needing no live core: the lowest code point `wolf_ffi_cell_shapes` draws,
         // `wolf_core::FIRST_SHAPED_CHAR`.
         fn wolf_ffi_cell_shapes_first() -> u32;
@@ -3921,6 +3924,23 @@ fn active_range_fixture(name: &str) -> Option<&'static str> {
         .iter()
         .find(|&&(fixture, _)| fixture == name)
         .map(|&(_, text)| text)
+}
+
+/// Returns the page core composes for the Markdown `source` under the root style `root_style`:
+/// [`wolf_core::markdown::preview_page`] around [`wolf_core::markdown::render_body`] of `source`,
+/// with every code block plain.
+///
+/// A free FFI fn (no live core required), which the macOS program of `tools/webview-probe.sh`
+/// loads; the app does not call it.
+#[must_use]
+pub fn wolf_ffi_markdown_page(source: String, root_style: String) -> String {
+    guarded(None, String::new(), || {
+        wolf_core::markdown::preview_page(
+            wolf_core::markdown::PreviewTheme::Default,
+            &wolf_core::markdown::render_body(&source, &[]),
+            &root_style,
+        )
+    })
 }
 
 /// Returns [`wolf_core::FIRST_SHAPED_CHAR`], below which [`wolf_ffi_cell_shapes`] draws nothing,
