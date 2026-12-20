@@ -66,7 +66,9 @@ The server splits an update by an upper bound of its msgpack bytes, the constant
 
 A part takes whole changes while they fit. A change too large for one is cut into consecutive changes, its removals first, each run's positions lowered by the positions the runs before it remove, then its additions, so the parts are changes that `ListChange::apply` takes in order like any others. Every part but the last is marked `more`, and the client holds their changes until the last, so its version, tree and wake move once per update and no reader sees a re-list's removals without its additions.
 
-An update with no change keeps the client's tree index, so one that carries only ranks clones no index of the whole list. One that only adds extends the client's `TreeIndexBuilder` and applies the changes in place under the write lock. One that removes applies them to a clone of the entries read under the read lock, rebuilds the index from the result and swaps both in, since the builder cannot remove a file.
+An update with no change keeps the client's tree index and its `Arc`. One that changes the list adds its entries to the mirror's index before the write lock, since `TreeIndex::add` needs no list, and applies its changes in place under it.
+
+A removal's positions name entries only in the list the update's earlier changes leave, so the client clones the entries at a change's positions just before it applies that change, and calls `TreeIndex::remove` against the final list before the lock drops, so no reader sees entries and an index of different versions. After a change that does not apply, it builds the index from the list instead, so the index matches the list ([how the index shares its directories](wolf-core/search.md#publishing-a-file-search)).
 
 The sender encodes every part before it pushes any, and when one does not encode it warns and pushes none, so the client never holds `more` parts whose end never comes. A file whose path is not UTF-8 fails its update's encode, which drops the update and leaves the client's list behind the server's, a present limitation.
 

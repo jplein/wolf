@@ -9,6 +9,7 @@ The parts under `notes/wolf-core/` hold the rest:
 - [Threading](wolf-core/threading.md): liveness and restart, and threading and locking.
 - [Terminal sessions](wolf-core/terminal-sessions.md): the decisions behind core's half of the terminal-pane contract.
 - [Search](wolf-core/search.md): the content-search ceiling, the file-search rescan and the repository-state poll, publishing a file search, and what a project contains: reading a repository with gix, nested repositories, the fall to the walk, the uncapped git listing, the walk's rules that `rg` shares, and content search over the list.
+- [What a large list costs](wolf-core/large-lists.md): the cost of a file search of hundreds of thousands of files through a session server, by `file_list_session_probe`, and the changes those figures weigh.
 - [Preview](wolf-core/preview.md): the preview position-marker contract, the licence notices in the document head, the code-block highlight cache, the pushed body and its render's budget, link classification, and the image root and its guard.
 - [Layout and state](wolf-core/layout-and-state.md): the rebuild-layout wire format, saved views, the persisted zoom mark, the application-state store, the recency stores' connection and their records' transaction, and the heal guard.
 - [Opening files](wolf-core/opening-files.md): the decisions behind the `wolf` command line and core's half of the channel and of opening files.
