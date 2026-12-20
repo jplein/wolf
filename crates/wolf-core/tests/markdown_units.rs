@@ -12,7 +12,7 @@
 //! between a pair are the unit's own; no tag carries a position marker's attributes; and the
 //! markup is pulldown-cmark's but for the tags. [`unit_tags`] reads the tags of a body for all of
 //! them, taking only those that carry the key the body declares
-//! (specs/markdown-stylesheet.md#the-key). The last two test that key: no carrier a document's
+//! (specs/markdown-stylesheet.md#the-key). U22 and U23 test that key: no carrier a document's
 //! own markup writes is a tag, and every body opens with the process's key.
 //!
 //! Pure: no Neovim.
