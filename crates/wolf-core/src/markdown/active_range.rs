@@ -26,7 +26,7 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// - `activate(first, last, height)` makes the units that share a line with the 1-based source
 ///   lines `first` to `last` the active range, behind one empty slot `height` CSS pixels tall,
 ///   releasing the range active before and dropping any drawn rows. Given the active range
-///   again, it changes only the slot's height.
+///   again, it changes only the slot's height and drops any rows drawn in it.
 /// - `deactivate()` releases the active range and drops the rows.
 /// - `reapply(y)` applies the active range to the body as it stands, after a front-end swapped a
 ///   pushed body into the page, in the same JavaScript task as the swap, and moves the drawn rows
