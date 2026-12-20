@@ -56,6 +56,10 @@ A search starts with an operation, so opening a picker or the tree never waits o
 
 One sender per served search, under its own lock, builds and queues every update, so updates reach the client in order and the client applies each with no merge rule. An update carries what is new since the last one sent. A rescan swaps the listing and bumps the state's `listing`, so the next update carries the whole listing marked `reset`: entries past the count sent say nothing of a swapped listing's earlier ones.
 
+A file search's ranks travel as positions in the list, not as paths. The client's entries mirror the server's exactly, since `Mirrors::apply_file` applies the same appends and resets in the same order, so a position names the same file on both sides. The client then applies the ranks by assignment, with no pass over its list on the reader thread that also carries the redraws, and ranking a keystroke hashes no path.
+
+The ranks travel only when they differ from those last sent, a reset's included: a swap puts the seed's files at the head of the list in rank order, so equal ranks still rank the files the reset sends. An update with no entries and no reset keeps the client's tree index, so one that carries only ranks clones no index of the whole list.
+
 The wake a served search hands its core's search holds a `Weak`: a strong one would make a cycle through the core's search registry, and dropping the server's entry would leave the listing or `rg` running. A handle's end hook decides whether it has run by a swap of its own, not the cancel flag, which the listing shares. `end` and `kill` drop every served search before they take the core down, since dropping the core's runtime waits for its blocking tasks, and a listing or `rg` still running would hold the shutdown up.
 
 ## Images as a binary
