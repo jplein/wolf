@@ -9,7 +9,7 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 Core holds every content-search match and projects them into the rows both front-ends draw, so core bounds the work:
 
 - **The match cap.** Core counts matches across every `rg` run of a search, and at the `end` event of a file whose matches would take the search past `SEARCH_MAX_MATCHES` it keeps the matches up to the cap, kills the running `rg` and sets `SearchState::truncated`. That stop records no error, and a search of exactly the cap is not truncated. Core counts, rather than passing rg `--max-count`, because that flag caps each file and not the search. Which matches survive follows the order of the runs and rg's emission order within one, which is not sorted across files.
-- **A file's matches wait for its `end`.** A search of the list drops a binary file's matches at its `end` event ([below](#content-search-over-the-list)), so each file's matches are held until then and published together, in a walk too. The held matches stop growing one past the room the cap leaves, so a file with more matches than that costs no memory past it, though `rg` reads the rest of the file before the stop.
+- **A file's matches wait for its `end`.** A search of the list drops a binary file's matches at its `end` event ([content search over the list](content-search-over-the-list.md)), so each file's matches are held until then and published together, in a walk too. The held matches stop growing one past the room the cap leaves, so a file with more matches than that costs no memory past it, though `rg` reads the rest of the file before the stop.
 - **The file-size limit.** A walk's rg gets `--max-filesize SEARCH_MAX_FILESIZE`, and a search of the list skips a listed file longer than the limit, by the length its listing read, since rg applies no limit to a path it is given. The picker's list has no limit to share. An `rg --json` event carries the whole matched line, so the limit bounds the longest line core reads, and it keeps a large generated file from filling the cap ahead of the files a person wrote. A skipped file does not set `truncated`, as depth pruning does not set `FileSearchState::truncated`.
 - **The line window.** Each `SearchMatch` stores at most `SEARCH_LINE_CONTEXT` characters each side of its first match, which is itself cut to that many. The size comes from the sidebar: the widest macOS budget, at `EditorSplitViewController.maxThickness`, measured 102 characters, and GNOME's paned sets no maximum. For any budget below `SEARCH_LINE_CONTEXT`, `context_window` gives the same over the stored window as over the whole line, unless the first match is longer than that.
 - **The range clamp.** `match_from_event` clamps every rg range to the stripped line and drops the empty ones: rg's range on a CRLF line can end past the stripped text, as `world.*` takes the `\r`, and a pattern like `^` reports an empty range. This runs before `line_window`, whose own clamp to its window does not replace it: a range with no text in the line, as a leading `^` or a CRLF line's `\r` gives, would otherwise place the window. A match left with no range is stored as the line's head.
@@ -21,7 +21,19 @@ Core holds every content-search match and projects them into the rows both front
 
 A live `FileSearch` session rescans on a `notify` filesystem watcher, which is the immediate path for any change on disk, on the `wolf_fs_changed` notification from nvim, and on a core terminal pane losing focus. Each feeds `SearchRegistry::notify_fs_changed`, and the registry is the seam the watcher plugs into without touching the sessions. Its targeted invalidation spares the rescan both a refocus-edge dependency and a listing per refocus.
 
-The watcher watches a root recursively while a live registry entry has it. The watched set is re-derived from the live entries on every register and every prune rather than counted separately, for the same reason the registry has no unregister handshake (below). When a root's watch goes live it forwards that root once, because the session's listing may have started before the watch existed and a change in that gap would be lost.
+The watcher watches a root recursively while a live registry entry has it. The watched set is re-derived from the live entries on every register and every prune rather than counted separately, for the same reason the registry has no unregister handshake (below).
+
+A watched session's first listing passes a `WatchGate` before it reads the file system. On macOS the gate holds it until its root's watch is live, for at most `FS_WATCH_WAIT_DEFAULT`, so a change during the listing arrives as an event. On Linux it lists at once, as a recursive inotify watch walks the whole tree before it is live ([measured](large-lists.md#one-listing-per-search)). The watcher thread opens the gate once the watch is live, has failed or will not be made.
+
+A listing that passed its gate before the watch went live gets a catch-up once it is: when the listing is `complete`, it is listed again, unless `catch_up_skipped` says the gap needs none. That skips a truncated walk, whose re-walk reproduces its list (below), and off macOS a git listing, whose stamps the repository-state poll compares (below). A walk outside a git working tree keeps its catch-up, as does a macOS listing whose watch outlasted the wait.
+
+So on Linux, in a git working tree, a file created or removed in that gap, with no change to the repository's state, shows at the next event or re-list ([a present limitation](../crates-wolf-core-src-decisions.md#present-limitations)). An existence check of every listed file would cover it at about half a re-list's cost, and on macOS an FSEvents replay from an event ID taken before the listing does not cover the gap ([both measured](large-lists.md#one-listing-per-search)).
+
+On Linux, notify 8.2.0's recursive add watches each directory with `IN_OPEN` in its mask and then opens it, while nothing reads the inotify queue, so on a tree of more than half `max_queued_events` directories the queue overflows before the watch is live.
+
+`Watching::on_overflow` takes the first overflow after a reconcile pass that made a watch live for that pass's own when it comes within `OWN_OVERFLOW_GRACE` (`own_overflow`). It re-lists no session the pass gave a catch-up, which covers what the queue dropped, and re-lists every other session at once, as another root's watch shares the queue. Any other overflow, and every one FSEvents reports, forces every session.
+
+No event tells the add's overflow from another, so the callback stamps each event as it gets it, and the grace is judged by that stamp, not by when the watcher thread reaches the event behind those queued ahead of it ([measured](large-lists.md#one-listing-per-search)). An unrelated overflow in the grace after an add that did not overflow is taken for the add's own, and a change it drops shows at the next event or re-list. notify 9.0's `Config::with_event_kinds` can leave `IN_OPEN` out, which would stop the overflow at its source.
 
 A watcher remove or rename forces a rescan, since it may take a listed file away. A create or modify relies on `needs_rescan`'s `seen` check in an untruncated session, and a `.gitignore` edit forces, since it changes what either rule lists.
 
@@ -108,7 +120,7 @@ The peak memory grows with the entries listed, by the same ratio on both platfor
 
 ### The walk and content search
 
-Outside a git working tree, the walk and content search's `rg` follow one set of ignore rules, `files::PROJECT_IGNORE`, so the two agree on the ignore files; [§6](../../specs/project-files.md#6-content-search) names where they still differ. In a git working tree the search reads the list itself ([below](#content-search-over-the-list)). The Markdown-only search takes its extensions from `markdown::MARKDOWN_EXTENSIONS`.
+Outside a git working tree, the walk and content search's `rg` follow one set of ignore rules, `files::PROJECT_IGNORE`, so the two agree on the ignore files; [§6](../../specs/project-files.md#6-content-search) names where they still differ. In a git working tree the search reads the list itself ([content search over the list](content-search-over-the-list.md)). The Markdown-only search takes its extensions from `markdown::MARKDOWN_EXTENSIONS`.
 
 `rg` follows the walk, not the other way round. The walk reads `.gitignore` outside a repository too (`require_git(false)`), and `WatchFilter`'s replay of [the gitignore chain](../crates/wolf-core/src/files.rs.md#the-gitignore-chain), the rescan tests that prime through `.git/info/exclude` in a directory that is not a repository, and the non-repository fixtures all rest on that. Moving `rg` takes only `--no-require-git` and `--no-ignore-dot`.
 
@@ -117,62 +129,3 @@ Measured on the pinned ripgrep 15.2.0, outside any repository: by default `rg` r
 The extensions are the ones the pinned Neovim's filetype detection names `markdown`. It names none in upper case, but the Markdown-only search matches them case-insensitively, so a `README.MD` is searched. `mkdown` and `mdx` get no filetype and `rmd` gets `rmd`, so none of them is Markdown here.
 
 A walk's Markdown-only search passes one `--iglob` per extension, so an upper-case extension is searched as the preview renders it. `rg` applies every `--iglob` after every `--glob` (ripgrep's `crates/core/flags/hiargs.rs`, `fn globs`), so the `EXCLUDED_DIR_NAMES` exclusions do not come last; they still prune, because each matches the directory itself and `rg` never descends into it. The exclusions stay case-sensitive `--glob`s, as the walk's `EXCLUDED_DIR_NAMES` comparison is.
-
-### Content search over the list
-
-When the root lies in a git working tree whose repository opens, a content search lists the project through `files::list_files`, the listing a file search makes, on a thread of its own, and runs the pinned `rg` over the listed files it reads. The paths go to `rg` relative to the root, with the root as its working directory, in batches of at most `RG_BATCH_BYTES` of arguments, one `rg` at a time. Elsewhere one `rg` walks the root, as [above](#the-walk-and-content-search).
-
-The mechanism was chosen on the repository `file_list_probe` generates, 251,204 listable files, where each of 250,000 `.ts` files holds `return` on two of its eight lines and every thousandth also holds `zebrafish`. A search for `return` stops at the cap, so its "complete" is the match past `SEARCH_MAX_MATCHES`, and `zebrafish` makes every mechanism read every file. "Batches" ran the pinned `rg` 15.2.0 through `xargs` over `git ls-files`, the index first, as `git_listing::list` emits it. Each figure is the range of three runs on a warm cache.
-
-macOS, 12 CPUs, under Seatbelt:
-
-| Mechanism                                                           | `return`: first / complete | `zebrafish`: complete                              |
-| ------------------------------------------------------------------- | -------------------------- | -------------------------------------------------- |
-| One `rg` walk                                                       | 4–31 ms / 29–89 ms         | 5.3–7.0 s; 8.2–8.7 s in a later session            |
-| Batches of 64 KiB, one at a time                                    | 25–32 ms / 49–61 ms        | —                                                  |
-| Batches of 256 KiB, one at a time                                   | 29–73 ms / 53–100 ms       | 7.7–8.0 s (the later session)                      |
-| Batches of 256 KiB in `git ls-files -co` order, 1 / 2 / 4 at a time | —                          | 9.5–10.0 / 8.2–9.1 / 8.5–8.8 s (the first session) |
-| `git grep --untracked --exclude-standard -I -n --column`            | 799–933 ms / 825–962 ms    | 7.7–7.9 s                                          |
-
-Linux, 32 CPUs:
-
-| Mechanism                                       | `return`: first / complete | `zebrafish`: complete               |
-| ----------------------------------------------- | -------------------------- | ----------------------------------- |
-| One `rg` walk                                   | 1–2 ms / 3–4 ms            | 160–161 ms                          |
-| Batches of 64 KiB, one at a time                | 19–22 ms / 21–24 ms        | 1.33–1.35 s                         |
-| Batches of 128 KiB, 1 / 2 / 4 at a time         | —                          | 1.06–1.09 / 0.65–0.67 / 0.45 s      |
-| Batches of 256 KiB, 1 / 2 / 4 at a time         | 33–34 ms / 35–36 ms        | 0.93–0.98 / 0.57–0.60 / 0.40–0.42 s |
-| Batches of 1 MB, 1 / 2 / 4 at a time            | —                          | 0.78–0.79 / 0.52–0.54 / 0.39–0.41 s |
-| Batches of 256 KiB, 2 at a time, absolute paths | —                          | 0.62–0.63 s                         |
-| `git grep`, as on macOS                         | 248–283 ms / 252–290 ms    | 0.66–0.92 s                         |
-
-Through core, `content_search_probe` gave these medians of three warm runs, each a literal, case-insensitive search over all files:
-
-| Platform | Word        | One `rg` walk: first / complete                        | Batches over the list: first / complete |
-| -------- | ----------- | ------------------------------------------------------ | --------------------------------------- |
-| Linux    | `return`    | 1 / 5 ms                                               | 23 / 30 ms                              |
-| Linux    | `zebrafish` | 5 / 157 ms                                             | 23 / 930 ms                             |
-| macOS    | `return`    | 2 / 36 ms, and 2 / 28 ms later in the session          | 17 / 48 ms                              |
-| macOS    | `zebrafish` | 68 / 5,742 ms, and 155 / 7,055 ms later in the session | 33 / 7,366 ms                           |
-
-Why this mechanism:
-
-- **Not `git grep`.** It needs a `git`, which a Mac may lack ([above](#reading-a-repository-with-gix)). Git 2.55.0 refuses `--untracked` with `--recurse-submodules`, so it cannot search a submodule's untracked files. Its output carries no `--json` submatch ranges, and it was the slowest to a first result on both platforms, because it reads the untracked files before it prints.
-- **The common word stays fast.** A listing emits the index first, so batches reach a first result and the cap within tens of milliseconds of the walk.
-- **One `rg` at a time.** On Linux a full read waits on core's listing, which `file_list_probe` [measured](#no-cap-on-a-git-listing) at 1,553 ms with its tree index, so two or four `rg` at a time cut only `rg`'s share; on macOS two at a time stayed within the noise. One at a time keeps the single child slot a cancel kills.
-- **Batches of 256 KiB of relative paths.** A path costs its length plus 9 bytes, for its terminating zero byte and its argument pointer. 256 KiB leaves room under macOS's `ARG_MAX` of 1 MiB for the environment and the fixed arguments, and on Linux 1 MB batches saved only 0.15 s of a full read. Absolute paths were slower, 0.62–0.63 s against 0.57–0.60 s, and fit fewer to a batch.
-- **No timer.** The worker blocks for the first path, then takes what is queued, up to the budget. So the first batch holds the few paths the lister has sent, which gives the fast first result, and later batches fill while the previous `rg` runs.
-
-What the pinned `rg` does with a path it is given, measured on macOS and, for binary files, links and errors, on Linux too:
-
-- It applies no `--max-filesize`, `--glob`, `--iglob` or ignore file, and it does not quit on a binary file: ripgrep's `crates/core/flags/hiargs.rs` (15.1.0) builds `BinaryDetection::convert` for a haystack it is given and `quit` for one a walk finds. So core applies the size limit, by the length the listing read, and the Markdown-only filter, `is_markdown_name`, which matches a name as `--iglob '*.md'` does: in any case, `.md` itself included, and not `y.markdown.txt`.
-- A walk skips a symbolic link to a file, while a given one is searched under its own path, so a search of the list searches the links the list holds.
-- It prints a relative path as given, and `match_from_event` joins it to the root.
-
-**The binary rule.** A search of the list drops every match of a file whose `end` event carries a `binary_offset`. A walk shows nothing of `\0head\nneedle after nul\n` or of `needle\n\0\n`, while given, `rg` prints their matches with the offsets 0 and 7, so the rule keeps the walk's result for a file whose zero byte lies in the first buffer `rg` reads. Keeping the matches before the offset instead would show `needle\n\0\n`'s line 1, which the walk never shows.
-
-For a file whose first zero byte lies past 64 KiB, the parallel walk printed the match before it and `rg -j1` printed nothing, so the walk's result there depends on which thread's buffer `rg` grew; the list shows nothing. A given binary file is read up to its first match after the zero byte, or to its end: 500 files of 1 MiB, each with a zero byte first, took 20 ms given against 14–17 ms walked, warm, on macOS.
-
-**The error rule.** A run that exits with code 2 or more records its message, and the first such message is the search's error. A run that printed its `summary` searched its batch, so the error is a file's, such as an unreadable one, and the next batch runs, as a walk searches on past an unreadable file. A run that printed none, as for an invalid regex or a failed spawn, failed before searching, so the search stops. The pinned `rg` printed its `summary` after an unreadable given file on both platforms.
-
-**The cost.** Through core, the first result comes about 20 ms later than the walk's on both platforms. On macOS reading the files dominates a full read, and the list lies within one session's noise of the walk. On Linux a full read takes 930 ms against the walk's 157 ms ([a present limitation](../crates-wolf-core-src-decisions.md#present-limitations)).
