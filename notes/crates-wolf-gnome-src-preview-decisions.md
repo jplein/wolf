@@ -30,7 +30,7 @@ The page reports its scroll to core as a preview's does, and core keeps it, but 
 
 ## The active range
 
-An edit-in-place page shows its cursor's unit as its active range, as macOS's does, and the two front-ends share the lookup, core's `markdown::unit_at_line`, and the page logic, so `page_activation.rs` holds only the slot's height and the scripts. The page follows no cursor: the cursor's line marker sits inside the hidden unit, whose box reads all zeros, so a follow scrolls the page away from the slot. On macOS, a follow put back for this kind scrolled the page to its top. It scrolls only as [Page rules](../specs/markdown-stylesheet.md#page-rules) says.
+An edit-in-place page shows its cursor's unit as its active range, which core's `markdown::unit_at_line` finds, and shares the page logic with macOS, so `page_activation.rs` holds only the slot's height and the scripts. The page follows no cursor: the cursor's line marker sits inside the hidden unit, whose box reads all zeros, so a follow scrolls the page away from the slot. On macOS, a follow put back for this kind scrolled the page to its top. It scrolls only as [Page rules](../specs/markdown-stylesheet.md#page-rules) says.
 
 The unit is looked up in the table of the body the view's page shows, kept per view as each body is swapped in or loaded, never in the latest body core published. The page's tags are that body's, and a cursor line from newer text, looked up in a newer table, would name a range the page's tags do not match until the body arrives, such as one that spans two of its units.
 

@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS decisions: the edit-in-place page
 
-Last verified at commit `d916548931831f6174a902563e16a85fbded48b2`.
+Last verified at commit `22fc7b7d4c4d6f496603cab9524f76a656453206`.
 
 A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.md), the rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md) that concern the page of an edit pane that edits in place. [Edit in place](../specs/pane-model.md#edit-in-place) owns what the pane shows and when, and [the plan](edit-in-place-plan.md) the design still to come.
 
@@ -36,17 +36,29 @@ The page still reports its scroll through `set_preview_scroll`. Core's capture s
 
 ## The active range
 
-An edit-in-place page shows its cursor's unit as its active range ([Active range](../specs/markdown-stylesheet.md#active-range)). `previewWorld` carries core's `ACTIVE_RANGE_SCRIPT` on every page web view, a preview's too, because Preview and Edit keep a window's web view and page when its kind flips. Only an edit-in-place page is activated, and `activatePageUnit` sends a page that becomes a preview's a deactivation.
+An edit-in-place page shows its window's frames ([Active range](../specs/markdown-stylesheet.md#active-range)). `previewWorld` carries core's `ACTIVE_RANGE_SCRIPT` on every page web view, a preview's too, because Preview and Edit keep a window's web view and page when its kind flips. Only an edit-in-place page is presented a frame, and `presentPageFrames` sends a page that turned a preview's after it was presented a deactivation.
 
-The unit is found in the table of the body the page was last handed, `shownBodies`, never in the latest body core published. The page's tags are that body's, and a cursor line from newer text, looked up in a newer table, would name a range the tags do not match until the body arrives, such as one spanning two of the page's units. `pushed_body` reads the body's HTML, its page and its unit lookup in one snapshot read, so all three come from one body; separate reads could straddle a push.
+`in_place_frame` reads a frame's presentation and the body it names in one snapshot read, so the rows the page draws are those the frame describes, and the body is the one whose unit tags its range names. Separate reads could straddle a publish.
 
-`appliedActivations` holds what each page was last sent, and `activatePageUnit` sends only a change. `activate` scrolls whenever the slot is not wholly in view, so sending the same unit again, as on a move within it, would pull the page back to the slot after the user scrolled away, and scrolling never changes the active range.
+When the page shows another body than the frame names, `PagePresentationSeam.swapAndPresentJS` swaps the named body in and presents in one `callAsyncJavaScript` task. So no frame of the web view shows the new body with nothing active, or the old body with the new range, whose lines can name other units of the old body. It reads the scroll position before the swap and passes it to `present`, or the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions.md#the-scroll-hold) measures moves the page.
 
-A full load records the activation its finish applies, so no wake sends it to the page being replaced, and `previewDidFinishLoad` sends it unconditionally, since no wake may follow the finish. That finish drops any saved scroll and restore: an edit-in-place pane's saved view is its cursor and top line.
+Once a window has a frame, `reloadDirtyPreviews` swaps no body into its page, so a swap brings in only a body a frame names, in the task that presents that frame. A full load, as after a source switch or a failed swap, loads the newest body, and its finish swaps the named one back in as it presents.
+
+`lastPreviewLoads` holds the load the page holds, the present pass's swaps included, so a page that turns a preview's while it shows an older body than the newest loads the newest. Before the window's first frame the page takes the newest body through `PagePresentationSeam.swapJS`, with nothing active.
+
+A wake presents a frame only when its presentation differs from the one the page was last given, `presentedFrames`, which covers a change of the frame, of the rows its range takes, of the cursor and of the pane's focus. `present()` given a cursor scrolls whenever the slot is not wholly in view, so presenting the same frame again would pull the page back to the slot after the user scrolled away. A full load drops the record, and its finish presents unconditionally, since no wake may follow the finish.
+
+A pane is focused for its presentation when it is the active pane of a key window, by `PagePresentationSeam.isFocused`, the test that hollows a terminal pane's cursor, which the front-end decides for the reason [Terminal panes](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal.md#terminal-panes) gives. A change of the window's key state brings no wake, so `WolfWindowController`'s key handlers call `presentPageFrames()`.
 
 The page follows no cursor, and `followDirtyPreviewCursors` follows previews alone. The cursor's line marker sits inside the hidden unit, whose box reads all zeros, and with the follow put back for this kind, a move within a unit scrolled the page to its top.
 
-`PageActivationSeam.swapJS()` swaps through the page's own `__wolfUpdate` with the cursor-unknown line `0`, so the swap resolves no anchor and follows nothing, and `__wolfUpdate` and `PreviewScrollSeam` stay a preview's. It reads the scroll first and then calls `reapply` with it and `activate`, all in the swap's task, so no frame shows the new body with nothing active and the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions.md#the-scroll-hold) measures does not move the page.
+## The page's grid
+
+While the pane shows its edit-in-place page, its grid is sized in the page's cells, so a raw line wraps at the page's content column and the rows Neovim counts are the rows the page draws ([The cell](../specs/markdown-stylesheet.md#the-cell)). `syncGridSizes` skips such a pane: it would size the grid back to its native cells at every wake, and the page's answer, sent only when it differs from the size last sent, would not come again.
+
+`askPageGrid(win:)` asks the loaded page through `PagePresentationSeam.metricsJS` when a load finishes, and again when the page's shape changes: its web view's size, or the root style it carries, which holds the column cap and the full-width flag. Measured in an offscreen `WKWebView`, a script evaluated straight after a change of its frame reads the new `innerWidth` and `innerHeight`, so the ask waits for nothing. It awaits only `document.fonts.ready`, when `metrics()` answers `null` while the code face loads, since `requestAnimationFrame` never ran there within 2 s.
+
+A window's record of its page's grid, `pageGridSizes`, goes when its page stops being an edit-in-place page, by its removal or by turning a preview's, so a page that comes back sends its answer again although it equals the one sent before. The pass that drops it ends with `syncGridSizes()`, which gives the pane its native size in the same wake.
 
 ## The skipped grid
 
@@ -54,7 +66,9 @@ The pane's grid is skipped while the page covers it, proved as a preview's is: `
 
 ## Present limitations
 
-- The page shows no cursor, no selection and no raw source, so a Visual selection is invisible, and the cursor's unit is hidden behind an empty slot, so the pane shows no text for the unit being edited. The unit window is a later request's.
+- A Visual selection shows only where it lies inside the active range, which is the cursor's unit.
+- A wheel over a unit taller than the viewport scrolls the page and not Neovim's view, so the slot's rows beyond the window's stay empty until the cursor moves there.
+- A click in the slot does not place the cursor.
 - Copy takes the page's rendered drag selection when it holds one, as in a preview, and otherwise Neovim's Visual selection. Rendered text is copied, not source.
 - Insert-mode completion is grid-anchored, so its popup sits above the command line at the editor's left edge, as over any grid, and points at no cursor. It draws above the page, which sits below `overlayFloor`.
 - An input method does not compose, as in every editor pane ([Text input](crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)), and `firstRect(forCharacterRange:)` answers `.zero` outside a terminal pane, so a candidate window anchors nowhere.
