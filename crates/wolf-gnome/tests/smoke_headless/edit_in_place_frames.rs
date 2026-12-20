@@ -505,9 +505,9 @@ exit 0
 ///   column, so a run of `x`, which holds no space, wraps at the window's width and every row
 ///   of the window is text.
 /// - `48-49` through `61` fit the viewport together, so the move to 49 after 61 scrolls nothing
-///   and `j` needs no scroll. Measured with this document in a lone pane on the base code, which
-///   hid the cursor's unit behind a slot of editor cells: the viewport was over 500 px tall and a
-///   filler unit some two dozen px. The premise row above checks it on every run.
+///   and `j` needs no scroll. Measured with this document in a lone pane at the default font:
+///   the viewport was over 500 px tall and a filler unit some two dozen px. The premise row above
+///   checks it on every run.
 /// - `:WolfPreview` over the pane keeps its window and its web view: the same run logged the
 ///   preview's `deactivate` under the window of the page's arrival.
 /// - WebKitGTK lays a box out within 1/64 px of the length asked.
