@@ -34,8 +34,8 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 ///   `window.scrollY` when it is no number.
 /// - `present(presentation, y)` makes the range of a presentation, which
 ///   [`super::presentation::build`] answers, active behind a slot of its rows, as `activate`
-///   does, and draws the rows in the slot. Given the active range again, it changes only what
-///   differs. It holds `y` as `reapply` does.
+///   does, and draws the rows in the slot, and placing no slot, it drops the rows. Given the
+///   active range again, it changes only what differs. It holds `y` as `reapply` does.
 /// - `metrics()` answers the page's cell and the grid that fits the page, `{width, height,
 ///   columns, rows}`, or `null` while the code face has not loaded.
 /// - `slot()` answers the slot's box in the document's coordinates, `{top, left, width, height}`,
@@ -531,6 +531,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         release();
         range = { first, last, height };
         apply();
+        if (applied.slot === null) {
+          dropRows();
+        }
       }
       draw(p, cell);
       const row = p.cursor

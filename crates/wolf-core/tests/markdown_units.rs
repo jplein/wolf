@@ -13,10 +13,6 @@
 //! markup is pulldown-cmark's but for the tags. [`unit_tags`] reads the tags of a body for all of
 //! them.
 //!
-//! The last test the lookup `unit_at_line` makes from a cursor's line to its unit: a unit's first
-//! and last line, a line among its trailing blank lines, a line past the table's end, the one line
-//! of an empty buffer, and line `0`.
-//!
 //! Pure: no Neovim.
 //!
 //! | ID | Test |
@@ -42,18 +38,13 @@
 //! | U19 | [`no_tag_carries_a_position_markers_attributes`] |
 //! | U20 | [`generated_documents_tag_every_unit`] |
 //! | U21 | [`stripping_the_tags_reproduces_a_vanilla_render`] |
-//! | U22 | [`a_units_first_and_last_line_find_it`] |
-//! | U23 | [`a_line_among_a_units_trailing_blank_lines_finds_it`] |
-//! | U24 | [`a_line_past_the_tables_end_finds_the_last_unit`] |
-//! | U25 | [`the_one_line_of_an_empty_buffer_finds_its_unit`] |
-//! | U26 | [`line_zero_and_an_empty_table_find_no_unit`] |
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::panic::catch_unwind;
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use wolf_core::markdown::{markdown_options, render_body, unit_at_line, unit_table};
+use wolf_core::markdown::{markdown_options, render_body, unit_table};
 
 /// `source`'s unit table as `(first_line, last_line)` pairs.
 fn units(source: &str) -> Vec<(u32, u32)> {
@@ -1369,100 +1360,5 @@ fn stripping_the_tags_reproduces_a_vanilla_render() {
         vanilla.len(),
         around(&stripped),
         around(&vanilla)
-    );
-}
-
-/// The source the lookup's tests read: a heading, a paragraph of two lines with two blank lines
-/// after it, and a last paragraph, ending in a newline.
-const LOOKUP_SOURCE: &str = "# Alpha heading\n\nBravo one\nbravo two\n\n\nCharlie\n";
-
-/// [`LOOKUP_SOURCE`]'s units, written out: the heading's, the paragraph's with its blank lines,
-/// and the last paragraph's.
-const LOOKUP_UNITS: [(u32, u32); 3] = [(1, 2), (3, 6), (7, 7)];
-
-/// The unit `unit_at_line` finds for `line` in `source`'s table, as its first and last line.
-fn lookup(source: &str, line: u32) -> Option<(u32, u32)> {
-    unit_at_line(&unit_table(source), line).map(|unit| (unit.first_line, unit.last_line))
-}
-
-/// Panics as a premise when [`LOOKUP_SOURCE`] does not give [`LOOKUP_UNITS`].
-fn assert_lookup_units() {
-    assert_eq!(
-        units(LOOKUP_SOURCE),
-        LOOKUP_UNITS,
-        "premise: {LOOKUP_SOURCE:?} must give the units the lookup's tests name"
-    );
-}
-
-/// U22. A unit's first and last line each find that unit.
-#[test]
-fn a_units_first_and_last_line_find_it() {
-    assert_lookup_units();
-    for (first, last) in LOOKUP_UNITS {
-        for line in [first, last] {
-            assert_eq!(
-                lookup(LOOKUP_SOURCE, line),
-                Some((first, last)),
-                "line {line} is an edge of the unit {first}-{last}, so the lookup must find that \
-                 unit; another unit means an edge is read as the next unit's or the last's"
-            );
-        }
-    }
-}
-
-/// U23. A blank line a unit owns after its leaf finds that unit, not the next.
-#[test]
-fn a_line_among_a_units_trailing_blank_lines_finds_it() {
-    assert_lookup_units();
-    assert_eq!(
-        lookup(LOOKUP_SOURCE, 5),
-        Some((3, 6)),
-        "line 5 is a blank line the paragraph's unit 3-6 owns, so the lookup must find that unit"
-    );
-}
-
-/// U24. A line past the table's last line finds the last unit, as a cursor that has outrun the
-/// body does.
-#[test]
-fn a_line_past_the_tables_end_finds_the_last_unit() {
-    assert_lookup_units();
-    for line in [8, 100, u32::MAX] {
-        assert_eq!(
-            lookup(LOOKUP_SOURCE, line),
-            Some((7, 7)),
-            "line {line} is past the table's last line 7, so the lookup must find the last unit \
-             7-7; None leaves a cursor that has outrun the body with no unit"
-        );
-    }
-}
-
-/// U25. The one line of an empty buffer, which a caller renders as `"\n"`, finds its unit.
-#[test]
-fn the_one_line_of_an_empty_buffer_finds_its_unit() {
-    assert_eq!(
-        units("\n"),
-        [(1, 1)],
-        "premise: an empty buffer's text must be one unit on line 1"
-    );
-    assert_eq!(
-        lookup("\n", 1),
-        Some((1, 1)),
-        "the one line of an empty buffer must find its unit 1-1"
-    );
-}
-
-/// U26. Line 0, the cursor-unknown sentinel, finds no unit, and nor does an empty table.
-#[test]
-fn line_zero_and_an_empty_table_find_no_unit() {
-    assert_eq!(
-        lookup(LOOKUP_SOURCE, 0),
-        None,
-        "line 0 is the cursor-unknown sentinel, so the lookup must find no unit, or a page with no \
-         reported cursor shows a unit raw"
-    );
-    assert_eq!(
-        unit_at_line(&[], 1),
-        None,
-        "an empty table holds no unit for the lookup to find"
     );
 }

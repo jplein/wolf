@@ -360,6 +360,10 @@ for (const step of STEPS) {
     const y = window.scrollY;
     swapBody();
     logic.present(step.presentation, y);
+  } else if (step.op === 'cut') {
+    for (const el of document.querySelectorAll('[data-wolf-unit="' + step.unit + '"]')) {
+      el.remove();
+    }
   } else if (step.op === 'scroll') {
     let y = 0;
     if (step.unit !== null) {
@@ -451,6 +455,8 @@ enum Op {
     Swap,
     /// `deactivate()`.
     Deactivate,
+    /// `cut <label>`: every element tagged with the unit, `first..=last`, removed from the page.
+    Cut((u32, u32)),
     /// `present` of the presentation the step composes, or with `swap` a body swap first and
     /// then `present` with the scroll position read before it.
     Present {
@@ -495,6 +501,9 @@ impl Fixture {
     ///   presents with the scroll position read before the swap;
     /// - `scroll top`, or `scroll <label>` to the top of the label's unit;
     /// - `swap`, which swaps the pushed body into the page and reapplies the range;
+    /// - `cut <label>`, which removes from the page every element whose `data-wolf-unit` is the
+    ///   label's unit, as a body that lacks the unit, until a `swap` or `swap-present` swaps the
+    ///   pushed body in again;
     /// - `deactivate`.
     ///
     /// A label is a word, a maximal run of ASCII letters and digits, that occurs on exactly one
@@ -614,6 +623,7 @@ impl Fixture {
                 ("scroll", ["top"]) => Op::Scroll(None),
                 ("scroll", [label]) => Op::Scroll(Some(labels.unit(label)?)),
                 ("swap", []) => Op::Swap,
+                ("cut", [label]) => Op::Cut(labels.unit(label)?),
                 ("deactivate", []) => {
                     in_force = None;
                     Op::Deactivate
@@ -638,8 +648,8 @@ impl Fixture {
     /// `resize`, `F-L` the range's first and last line and `H` the height in Rust's `{}` form,
     /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ change K][ premise]`
     /// for a `present`, every option written out, the same after `swap-present` for one,
-    /// `scroll top`, `scroll F-L`, `swap` or `deactivate`. The scenario's readings name their
-    /// steps by these texts.
+    /// `scroll top`, `scroll F-L`, `swap`, `cut F-L` or `deactivate`. The scenario's readings name
+    /// their steps by these texts.
     pub fn steps(&self) -> &[String] {
         &self.steps
     }
@@ -666,6 +676,7 @@ impl Fixture {
     /// swaps it in with one `replaceChildren`, then calls `reapply` with the position it read, as
     /// a front-end's own swap does. A `present` calls `present` with the step's presentation, and
     /// a `swap-present` swaps as `swap` does and then calls `present` with the position it read.
+    /// A `cut` removes every element whose `data-wolf-unit` is the step's unit.
     /// A `scroll` scrolls through the page's own `scrollTo` and waits 100 ms, never an animation
     /// frame; every other step runs and is read in one task.
     ///
@@ -694,6 +705,9 @@ impl Fixture {
                 }),
                 Op::Swap => serde_json::json!({ "text": text, "op": "swap" }),
                 Op::Deactivate => serde_json::json!({ "text": text, "op": "deactivate" }),
+                Op::Cut((first, last)) => serde_json::json!({
+                    "text": text, "op": "cut", "unit": format!("{first}-{last}"),
+                }),
                 Op::Present {
                     swap, presentation, ..
                 } => serde_json::json!({
@@ -821,6 +835,7 @@ fn step_text(op: &Op) -> String {
         Op::Scroll(Some((first, last))) => format!("scroll {first}-{last}"),
         Op::Swap => "swap".to_string(),
         Op::Deactivate => "deactivate".to_string(),
+        Op::Cut((first, last)) => format!("cut {first}-{last}"),
         Op::Present {
             swap,
             presentation,
@@ -842,9 +857,10 @@ pub enum Rule {
     /// § Hidden units: the active units' nodes lay out no box, every other unit stays as it was,
     /// a list item's bullet goes with its first unit, and releasing restores every box.
     HiddenUnits,
-    /// § The slot: one slot of the caller's height, or a presentation's rows, across the content
-    /// column, in the body's colour, whose box `slot()` reports, empty unless a presentation is
-    /// in force, with every block below a presented one on the baseline grid.
+    /// § The slot: one slot of the caller's height, or a presentation's rows, while a range the
+    /// page holds is in force, across the content column, in the body's colour, whose box
+    /// `slot()` reports, empty unless a presentation is in force, with every block below a
+    /// presented one on the baseline grid.
     Slot,
     /// § The rows: a presentation's rows in the slot, each run at its column in its colours and
     /// attributes, the cursor at its cell, and a changed row the only one a presentation touches.
@@ -1222,6 +1238,8 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
 
     let mut in_force: Option<(u32, u32, Height)> = None;
     let mut presented: Option<&Presentation> = None;
+    // A cut leaves the page without a unit's tags, so they are not judged against `before`.
+    let mut cut = false;
     let mut previous = before;
     for (index, (op, step)) in fixture.ops.iter().zip(&readings.steps).enumerate() {
         judge.step = Some(index);
@@ -1244,23 +1262,30 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 presented = None;
             }
             Op::Present {
+                swap,
                 presentation,
                 change: changed,
                 ..
             } => {
                 let frame = &presentation.frame;
                 in_force = Some((frame.first, frame.last, Height::Rows(frame.rows)));
-                presented = Some(presentation);
-                change = *changed;
+                cut &= !*swap;
+                let held = holds(reading, (frame.first, frame.last));
+                presented = held.then_some(presentation);
+                change = changed.filter(|_| held);
             }
-            Op::Scroll(_) | Op::Swap => {}
+            Op::Swap => cut = false,
+            Op::Cut(_) => cut = true,
+            Op::Scroll(_) => {}
         }
         let range = in_force.map(|(first, last, _)| (first, last));
-        let tags_match = check_tags_match(&mut judge, reading);
+        let tags_match = !cut && check_tags_match(&mut judge, reading);
         if tags_match {
             check_hidden(&mut judge, reading, range, matches!(op, Op::Deactivate));
         }
-        let height = in_force.map(|(_, _, height)| height.px(reading.baseline));
+        let height = in_force
+            .filter(|&(first, last, _)| holds(reading, (first, last)))
+            .map(|(_, _, height)| height.px(reading.baseline));
         check_slot(&mut judge, reading, height, presented.is_some());
         if let (Op::Present { .. }, [slot]) = (op, reading.slots.as_slice()) {
             rows::check_grid_below(&mut judge, reading, slot.rect);
@@ -1305,6 +1330,11 @@ fn check_every_kind(judge: &mut Judge, fixture: &Fixture) {
             );
         }
     }
+}
+
+/// Whether some tag of `reading` shares a line with `range`, so the page places a slot for it.
+fn holds(reading: &Reading, range: (u32, u32)) -> bool {
+    reading.units.iter().any(|tag| shares(tag.lines(), range))
 }
 
 /// Whether two readings hold the same tags, tag for tag, and the same list items.
@@ -1387,9 +1417,9 @@ fn check_hidden(
     }
 }
 
-/// `Slot`: one slot while a range is in force and none otherwise, of the height in force across
-/// the content column, in the body's colour, holding the rows exactly while `presented`, and
-/// `slot()` reports its box.
+/// `Slot`: one slot while a range the page holds is in force and none otherwise, of the height
+/// in force across the content column, in the body's colour, holding the rows exactly while
+/// `presented`, and `slot()` reports its box.
 fn check_slot(judge: &mut Judge, reading: &Reading, height: Option<f64>, presented: bool) {
     let rule = Rule::Slot;
     let want = usize::from(height.is_some());
@@ -1492,7 +1522,7 @@ fn check_page(
             Some(left.map_or(first, |(was, _)| was.min(first)))
         }
         Op::Swap | Op::Scroll(_) => Some(u32::MAX),
-        Op::Deactivate => None,
+        Op::Deactivate | Op::Cut(_) => None,
     };
     if let (Some(upper), true) = (kept_above, tags_kept) {
         for (tag, was) in reading.units.iter().zip(&previous.units) {

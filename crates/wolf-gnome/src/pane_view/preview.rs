@@ -1,7 +1,7 @@
 //! A page's web view, a preview's or that of an edit pane that edits in place: created on the
 //! pane's host when the pane comes to host a page and dropped when it stops, framed below the
-//! strip, filled with the body core pushes, and, for an edit-in-place page, showing its cursor's
-//! unit as its active range.
+//! strip, filled with the body core pushes, and, for an edit-in-place page, presented its
+//! window's frames.
 //!
 //! Its pure seams are `preview_swap_payload` and `preview_swap_script`.
 //!
@@ -10,8 +10,9 @@
 //! A pane's page is [`crate::page_host::hosted_page`]'s, and every step here serves both kinds
 //! (`specs/pane-model.md#edit-in-place`). What differs by kind is a
 //! [`crate::page_host::PageKind`] answer, read where it applies, as a clicked local file is in
-//! [`PaneInner::on_preview_link`]. Only an edit-in-place page carries a cursor, whose unit it
-//! shows as its active range ([`PaneInner::activate_page_units`]).
+//! [`PaneInner::on_preview_link`]. Only an edit-in-place page is presented its window's frames,
+//! and once its window has one it takes only the body a frame names
+//! ([`PaneInner::present_page_frames`]).
 //!
 //! ## A press on the page
 //!
@@ -36,6 +37,7 @@
 //! (`specs/preview-trust.md#5-the-image-url-scheme`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, OnceLock};
@@ -47,23 +49,23 @@ use gtk::{gio, glib};
 use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
-use wolf_core::markdown::{preview_page, PreviewTheme};
+use wolf_core::markdown::{presentation, preview_page, PreviewTheme};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
-use wolf_core::{MarkdownCursor, Rgb};
+use wolf_core::Rgb;
 
 use crate::editor_inset::EDITOR_PADDING_PX;
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
-use crate::page_activation::{self, Activation};
 use crate::page_host::PageKind;
+use crate::page_presentation::{self, GridSize, Step};
 use crate::preview_link;
 use crate::preview_ui::{self, AppLoads, DocumentUpdate, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
 use crate::refusal;
 
-use super::{launch_uri, px, PaneInner, PaneWidgets};
+use super::{launch_uri, px, PaneInner};
 
 /// One live preview view, the pane view it belongs to and its pane, as
 /// [`serve_preview_asset`] looks a request's view up.
@@ -90,8 +92,9 @@ fn register_preview_scheme() {
 }
 
 /// Builds a preview web view: [`PREVIEW_SCHEME`] registered, a `webkit6::UserContentManager`
-/// running [`preview_ui::SCROLL_REPORT_JS`] with its handler registered and core's
-/// [`ACTIVE_RANGE_SCRIPT`], the page logic of an edit-in-place page, the settings of
+/// running [`preview_ui::SCROLL_REPORT_JS`] with its handler registered, core's
+/// [`ACTIVE_RANGE_SCRIPT`], the page logic of an edit-in-place page, and
+/// [`page_presentation::PAGE_GRID_JS`] with its handler registered, the settings of
 /// [`preview_ui::preview_settings`], and no focus. Every preview view comes from here, the
 /// stylesheet's DOM tests' view included, so they load a page as a pane does.
 ///
@@ -114,8 +117,18 @@ pub fn new_preview_view() -> webkit6::WebView {
         &[],
         &[],
     ));
+    content.add_script(&webkit6::UserScript::new(
+        page_presentation::PAGE_GRID_JS,
+        webkit6::UserContentInjectedFrames::TopFrame,
+        webkit6::UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    ));
     if !content.register_script_message_handler(preview_ui::SCROLL_REPORT_HANDLER, None) {
         stderr_line!("wolf-gnome: the preview scroll report handler could not be registered");
+    }
+    if !content.register_script_message_handler(page_presentation::PAGE_GRID_HANDLER, None) {
+        stderr_line!("wolf-gnome: the page grid report handler could not be registered");
     }
     let view = webkit6::WebView::builder()
         .user_content_manager(&content)
@@ -182,8 +195,6 @@ struct DueRender {
     /// Whether this load brings the view a document it did not hold ([`preview_ui::arrives`]),
     /// which restores the scroll the pane's history recorded for the preview.
     arrives: bool,
-    /// The cursor whose unit an edit-in-place page shows.
-    cursor: MarkdownCursor,
     /// The kind of page the pane hosts.
     kind: PageKind,
 }
@@ -191,8 +202,8 @@ struct DueRender {
 impl PaneInner {
     /// Brings every pane's web view into line with its page: creates or removes the view
     /// and frames it on this wake, loads the bodies core pushed since each view's last load
-    /// through [`Self::apply_pushed_bodies`], then tells each page whose active range changed
-    /// through [`Self::activate_page_units`].
+    /// through [`Self::apply_pushed_bodies`], then presents each edit-in-place page its window's
+    /// frame through [`Self::present_page_frames`].
     ///
     /// Called from [`Self::on_render_wake`] AFTER [`Self::refresh_pane_state`], which
     /// is what fills `page` and `current_load`, and BEFORE [`Self::sync_pane_grids`].
@@ -208,7 +219,7 @@ impl PaneInner {
             self.apply_preview_frame(*id);
         }
         self.apply_pushed_bodies();
-        self.activate_page_units();
+        self.present_page_frames();
     }
 
     /// Loads each due pane's pushed body into that pane's web view.
@@ -216,7 +227,21 @@ impl PaneInner {
     /// A pane is due when the body core pushed for its source is not the one its view
     /// holds. Reading a body is a snapshot read and loading it hands WebKit a string, so
     /// this runs on every wake with no gate: core rendered the body on its own runtime.
+    ///
+    /// An edit-in-place page whose window has a frame is never due for a swap: it takes only the
+    /// body a frame names, in the task that presents the frame ([`Self::present_page_frame`]).
     fn apply_pushed_bodies(&self) {
+        let framed: HashSet<i64> = self
+            .core
+            .borrow()
+            .as_ref()
+            .map_or_else(HashSet::new, |core| {
+                core.read_snapshot()
+                    .in_place_frames
+                    .keys()
+                    .copied()
+                    .collect()
+            });
         // Every field is read in this one borrow, at one instant: `update` depends on `loaded` and a
         // pending fragment.
         let due: Vec<DueRender> = {
@@ -231,21 +256,27 @@ impl PaneInner {
                     }
                     // Each `RefCell` read is its own statement, so no borrow outlives
                     // the value it produces.
-                    let (source, cursor, kind) = p
+                    let (source, kind) = p
                         .page
                         .borrow()
                         .as_ref()
-                        .map(|page| (page.source_path.clone(), page.cursor, page.kind))
-                        .unwrap_or((PathBuf::new(), MarkdownCursor::default(), PageKind::Preview));
+                        .map(|page| (page.source_path.clone(), page.kind))
+                        .unwrap_or((PathBuf::new(), PageKind::Preview));
                     let fragment_pending = p.pending_fragment.borrow().is_some();
+                    let update = preview_ui::document_update(current, loaded, fragment_pending);
+                    if kind == PageKind::EditInPlace
+                        && framed.contains(&p.win)
+                        && update == DocumentUpdate::InPlaceEligible
+                    {
+                        return None;
+                    }
                     Some(DueRender {
                         id: *id,
                         win: p.win,
                         load: current,
                         source,
-                        update: preview_ui::document_update(current, loaded, fragment_pending),
+                        update,
                         arrives: preview_ui::arrives(current, loaded, fragment_pending),
-                        cursor,
                         kind,
                     })
                 })
@@ -258,7 +289,6 @@ impl PaneInner {
             source,
             update,
             arrives,
-            cursor,
             kind,
         } in due
         {
@@ -285,15 +315,10 @@ impl PaneInner {
             if let (Some(scroll), Some(p)) = (recorded, self.panes.borrow().get(&id)) {
                 p.pending_scroll.set(Some(scroll));
             }
-            let activation = match kind {
-                PageKind::EditInPlace => {
-                    page_activation::activation(&body.units, cursor, self.metrics.cell_h)
-                }
-                PageKind::Preview => None,
-            };
             let load_start = frame_metrics::begin();
             let source = source.to_string_lossy();
-            self.load_preview_document(id, &body.body, &source, update, activation);
+            let in_place = kind == PageKind::EditInPlace;
+            self.load_preview_document(id, &body.body, &source, update, in_place);
             frame_metrics::end(Bucket::PrevLoad, load_start);
             // Recorded even on the load's no-view return; sound only because every due pane has a view.
             // See notes/crates/wolf-gnome/src/pane_view/preview.rs.md#every-due-pane-has-a-view
@@ -302,9 +327,6 @@ impl PaneInner {
                     source_bufnr: load.source_bufnr,
                     body_version: body.version,
                 }));
-                *p.shown_units.borrow_mut() = Some(Arc::clone(&body.units));
-                // A full load applies it once it finishes, so no wake sends it to the page it replaces.
-                p.active.set(activation);
             }
         }
     }
@@ -369,6 +391,15 @@ impl PaneInner {
                     move |_content, value| {
                         if let Some(inner) = weak.upgrade() {
                             inner.on_scroll_report(pane_id, value.to_double());
+                        }
+                    },
+                );
+                let weak = Rc::downgrade(self);
+                content.connect_script_message_received(
+                    Some(page_presentation::PAGE_GRID_HANDLER),
+                    move |_content, value| {
+                        if let Some(inner) = weak.upgrade() {
+                            inner.on_page_grid(pane_id, &value.to_str());
                         }
                     },
                 );
@@ -475,8 +506,9 @@ impl PaneInner {
                 *p.app_loads.borrow_mut() = AppLoads::default();
                 *p.pending_fragment.borrow_mut() = None;
                 p.pending_scroll.set(None);
-                p.active.set(None);
-                *p.shown_units.borrow_mut() = None;
+                *p.presented.borrow_mut() = None;
+                p.full_load_pending.set(false);
+                p.grid_asked.set(false);
             }
         }
     }
@@ -584,11 +616,12 @@ impl PaneInner {
     }
 
     /// Sends the pane's root style again, then applies a waiting cross-file fragment, else, for an
-    /// edit-in-place page, its cursor's unit as its active range ([`Self::activate_page_unit`]),
-    /// else a waiting saved scroll, a restored pane's or the one its history recorded for the
-    /// preview it arrived at, once pane `pane_id`'s new document has finished loading.
+    /// edit-in-place page, its window's frame ([`Self::present_page_frame`]) and an ask of its
+    /// grid, else a waiting saved scroll, a restored pane's or the one its history recorded for
+    /// the preview it arrived at, once pane `pane_id`'s new document has finished loading.
     ///
-    /// An edit-in-place page takes no saved scroll: it scrolls only by the page logic's rules
+    /// The load's finish ends the full load in flight, of either kind of page. An edit-in-place
+    /// page takes no saved scroll: it scrolls only by the page logic's rules
     /// (`specs/markdown-stylesheet.md#page-rules`).
     ///
     /// The style goes first, because one changed while the load was in flight is not in
@@ -604,6 +637,9 @@ impl PaneInner {
     /// Each slot is TAKEN in a statement of its own, so the scroll runs once and a
     /// later unrelated load — the next edit's re-render — does not repeat it.
     fn on_preview_load_finished(&self, pane_id: PaneId) {
+        if let Some(p) = self.panes.borrow().get(&pane_id) {
+            p.full_load_pending.set(false);
+        }
         let restyle = self.panes.borrow().get(&pane_id).and_then(|p| {
             let style = p.root_style.borrow();
             if style.is_empty() {
@@ -637,8 +673,10 @@ impl PaneInner {
         if in_place {
             if let Some(p) = self.panes.borrow().get(&pane_id) {
                 p.pending_scroll.set(None);
+                *p.presented.borrow_mut() = None;
             }
-            self.activate_page_unit(pane_id, true);
+            self.present_page_frame(pane_id);
+            self.ask_page_grid(pane_id);
             return;
         }
         let pending = self
@@ -657,60 +695,158 @@ impl PaneInner {
         });
     }
 
-    /// Tells each page that holds a load whose active range changed
-    /// ([`Self::activate_page_unit`]). A view whose full load is in flight was recorded as owing
-    /// what that load applies once it finishes ([`Self::on_preview_load_finished`]).
-    fn activate_page_units(&self) {
-        let due: Vec<PaneId> = self
+    /// Presents each edit-in-place page that holds a load, and no full load in flight, its
+    /// window's frame ([`Self::present_page_frame`]) and asks it its grid once, and releases the
+    /// active range of a preview's page that was presented one, as an edit-in-place page that
+    /// became a preview's was.
+    ///
+    /// Nothing is presented to a page whose full load is in flight, so `presented` is what the
+    /// page holds: the load's finish presents it ([`Self::on_preview_load_finished`]).
+    pub(super) fn present_page_frames(&self) {
+        let due: Vec<(PaneId, PageKind)> = self
             .panes
             .borrow()
             .iter()
-            .filter(|(_, p)| p.loaded.get().is_some())
-            .map(|(id, _)| *id)
+            .filter(|(_, p)| p.loaded.get().is_some() && !p.full_load_pending.get())
+            .filter_map(|(id, p)| Some((*id, p.page.borrow().as_ref()?.kind)))
             .collect();
-        for id in due {
-            self.activate_page_unit(id, false);
+        for (id, kind) in due {
+            match kind {
+                PageKind::Preview => {
+                    let release = self.panes.borrow().get(&id).and_then(|p| {
+                        p.grid_asked.set(false);
+                        p.presented.borrow_mut().take()?;
+                        Some((p.web.borrow().clone()?, p.win))
+                    });
+                    if let Some((view, win)) = release {
+                        evaluate_active_range(
+                            &view,
+                            win,
+                            "deactivate",
+                            page_presentation::DEACTIVATE_JS,
+                        );
+                    }
+                }
+                PageKind::EditInPlace => {
+                    self.present_page_frame(id);
+                    let asked = self
+                        .panes
+                        .borrow()
+                        .get(&id)
+                        .is_none_or(|p| p.grid_asked.get());
+                    if !asked {
+                        self.ask_page_grid(id);
+                    }
+                }
+            }
         }
     }
 
-    /// The active range pane `p`'s page owes: for an edit-in-place page, the unit of the table of
-    /// the body it shows that holds its cursor's line ([`page_activation::activation`]); `None`
-    /// for a preview, or with no table or unit.
-    fn owed_activation(&self, p: &PaneWidgets) -> Option<Activation> {
-        let page = p.page.borrow();
-        let page = page
-            .as_ref()
-            .filter(|page| page.kind == PageKind::EditInPlace)?;
-        let units = p.shown_units.borrow();
-        page_activation::activation(units.as_deref()?, page.cursor, self.metrics.cell_h)
-    }
-
-    /// Sends pane `pane_id`'s page the active range it owes ([`Self::owed_activation`]), or a
-    /// deactivation when it owes none, when that differs from the one it was last sent or when
-    /// `force`, as at a load's finish, and records it as sent.
-    fn activate_page_unit(&self, pane_id: PaneId, force: bool) {
-        let send = self.panes.borrow().get(&pane_id).and_then(|p| {
+    /// Presents pane `pane_id`'s page its window's frame, as [`page_presentation::step`] decides
+    /// from the body the page shows and the presentation it was last given: the presentation
+    /// alone, or the body the frame names swapped in and then the presentation, in one task.
+    ///
+    /// The frame, its body and the presentation, built by [`presentation::build`] for the
+    /// pane's focus ([`page_presentation::is_focused`]), come from one snapshot read. Nothing is
+    /// sent while the window has no frame.
+    fn present_page_frame(&self, pane_id: PaneId) {
+        let focused =
+            page_presentation::is_focused(self.tab_focused.get(), pane_id, self.active_pane());
+        let target = self.panes.borrow().get(&pane_id).and_then(|p| {
             let view = p.web.borrow().clone()?;
-            let wanted = self.owed_activation(p);
-            if !force && wanted == p.active.get() {
-                return None;
-            }
-            p.active.set(wanted);
-            Some((view, p.win, wanted))
+            let presented = p.presented.borrow().clone();
+            Some((view, p.win, p.loaded.get(), presented))
         });
-        let Some((view, win, wanted)) = send else {
+        let Some((view, win, loaded, presented)) = target else {
             return;
         };
-        let call = match (force, wanted) {
-            (true, _) => "load",
-            (false, Some(_)) => "move",
-            (false, None) => "deactivate",
+        let read = self.core.borrow().as_ref().and_then(|core| {
+            let snap = core.read_snapshot();
+            let (frame, body) = snap.in_place_frame(win)?;
+            let named = PreviewLoad {
+                source_bufnr: frame.source_bufnr,
+                body_version: frame.body_version,
+            };
+            let html = Arc::clone(&body.body);
+            Some((named, html, presentation::build(&snap, win, focused)?))
+        });
+        let Some((named, html, p)) = read else {
+            return;
         };
-        let script = match wanted {
-            Some(activation) => page_activation::activate_js(activation),
-            None => page_activation::DEACTIVATE_JS.to_owned(),
-        };
-        evaluate_active_range(&view, win, call, &script);
+        let shown = loaded.map(|load| load.body_version);
+        match page_presentation::step(shown, presented.as_deref(), named.body_version, &p) {
+            Step::None => {}
+            Step::Present => {
+                let script = page_presentation::present_js(&p);
+                if let Some(widgets) = self.panes.borrow().get(&pane_id) {
+                    *widgets.presented.borrow_mut() = Some(p);
+                }
+                evaluate_active_range(&view, win, "present", &script);
+            }
+            Step::SwapAndPresent => match preview_swap_payload(&html) {
+                Ok(literal) => {
+                    let script =
+                        page_presentation::swap_and_present_js(&preview_swap_script(&literal), &p);
+                    if let Some(widgets) = self.panes.borrow().get(&pane_id) {
+                        *widgets.presented.borrow_mut() = Some(p);
+                        widgets.loaded.set(Some(named));
+                    }
+                    evaluate_active_range(&view, win, "swap-present", &script);
+                }
+                Err(err) => stderr_line!(
+                    "wolf-gnome: the body of window {win}'s frame could not be encoded ({err}); \
+                     nothing presented"
+                ),
+            },
+        }
+    }
+
+    /// Asks pane `pane_id`'s page its grid ([`page_presentation::ASK_GRID_JS`]), which it posts
+    /// to [`Self::on_page_grid`], and records it as asked.
+    fn ask_page_grid(&self, pane_id: PaneId) {
+        let view = self.panes.borrow().get(&pane_id).and_then(|p| {
+            p.grid_asked.set(true);
+            p.web.borrow().clone()
+        });
+        if let Some(view) = view {
+            view.evaluate_javascript(
+                page_presentation::ASK_GRID_JS,
+                None,
+                None,
+                gio::Cancellable::NONE,
+                |result| {
+                    if let Err(err) = result {
+                        stderr_line!("wolf-gnome: page grid ask failed: {err}");
+                    }
+                },
+            );
+        }
+    }
+
+    /// Sends the grid pane `pane_id`'s page answered, `answer`, as the pane's grid size, when the
+    /// pane shows an edit-in-place page and the answer differs from the size it last sent
+    /// ([`page_presentation::resize`]), and records it as sent. Until the page answers, the grid
+    /// keeps the size it had.
+    fn on_page_grid(&self, pane_id: PaneId, answer: &str) {
+        let send = self.panes.borrow().get(&pane_id).and_then(|p| {
+            let kind = p.page.borrow().as_ref().map(|page| page.kind);
+            if kind != Some(PageKind::EditInPlace) {
+                return None;
+            }
+            let grid = p.grid.get()?;
+            let last = p
+                .requested_grid
+                .get()
+                .map(|(cols, rows)| GridSize { cols, rows });
+            let size = page_presentation::resize(page_presentation::grid_size(answer), last)?;
+            p.requested_grid.set(Some((size.cols, size.rows)));
+            Some((grid, size))
+        });
+        if let Some((grid, size)) = send {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.resize_grid(grid, size.cols, size.rows);
+            }
+        }
     }
 
     /// Hands core the scroll fraction pane `pane_id`'s page reported, when
@@ -778,7 +914,9 @@ impl PaneInner {
 
     /// Frames pane `pane_id`'s web view to the whole pane below its statusbar strip, by
     /// margins on the overlay child, and sends its page the root style that caps the
-    /// content and carries the page's colours when that style changed.
+    /// content and carries the page's colours when that style changed, then, to an edit-in-place
+    /// page that holds a load and no full load in flight, an ask of its grid, which the style
+    /// can change.
     ///
     /// The view spans the gutters and side margins so the page's scrollbar sits at the
     /// pane's edge and the margins scroll and click as the page. The cap is the page's,
@@ -830,6 +968,13 @@ impl PaneInner {
                 stderr_line!("wolf-gnome: preview root style failed: {err}");
             }
         });
+        let in_place =
+            p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::EditInPlace);
+        let ask = in_place && p.loaded.get().is_some() && !p.full_load_pending.get();
+        drop(panes);
+        if ask {
+            self.ask_page_grid(pane_id);
+        }
     }
 
     /// Puts `body`, a body core pushed, on screen in pane `pane_id`'s web view: IN PLACE by
@@ -837,8 +982,9 @@ impl PaneInner {
     /// `load_html` of core's page around it ([`preview_page`]), which carries the pane's root
     /// style in its `<html>` tag, so it never paints uncapped.
     ///
-    /// A swap with an `activation`, an edit-in-place page's, applies it in the swap's own
-    /// JavaScript task ([`page_activation::swap_js`]); a full load leaves it to the load's finish.
+    /// An edit-in-place page's swap, with `in_place`, reapplies its active range in the swap's
+    /// own JavaScript task ([`page_presentation::swap_js`]). A full load drops what its page was
+    /// presented, and nothing is presented to it until the load's finish.
     ///
     /// ## The scroll measurement — do NOT simplify this back to `load_html`
     ///
@@ -917,7 +1063,7 @@ impl PaneInner {
         body: &str,
         source_path: &str,
         update: DocumentUpdate,
-        activation: Option<Activation>,
+        in_place: bool,
     ) {
         let Some((view, win, root_style)) = ({
             let panes = self.panes.borrow();
@@ -933,8 +1079,8 @@ impl PaneInner {
             match preview_swap_payload(body) {
                 Ok(literal) => {
                     let script = preview_swap_script(&literal);
-                    if let Some(activation) = activation {
-                        let script = page_activation::swap_js(&script, activation);
+                    if in_place {
+                        let script = page_presentation::swap_js(&script);
                         evaluate_active_range(&view, win, "swap", &script);
                         return;
                     }
@@ -965,6 +1111,8 @@ impl PaneInner {
         // Recorded before the load, so the `decide-policy` it raises finds it pending.
         if let Some(p) = self.panes.borrow().get(&pane_id) {
             p.app_loads.borrow_mut().issue(base.as_deref());
+            p.full_load_pending.set(true);
+            *p.presented.borrow_mut() = None;
         }
         view.load_html(
             &preview_page(PreviewTheme::Default, body, &root_style),
@@ -973,18 +1121,18 @@ impl PaneInner {
     }
 }
 
-/// Whether the active-range log of [`page_activation::ACTIVE_RANGE_LOG_ENV`] is on, read once.
+/// Whether the active-range log of [`page_presentation::ACTIVE_RANGE_LOG_ENV`] is on, read once.
 fn active_range_log() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let raw = std::env::var(page_activation::ACTIVE_RANGE_LOG_ENV).ok();
+        let raw = std::env::var(page_presentation::ACTIVE_RANGE_LOG_ENV).ok();
         crate::frame_stats::is_enabled(raw.as_deref())
     })
 }
 
 /// Evaluates `script`, one that changes window `win`'s page's active range, in `view`. With the
-/// active-range log on, the page also answers its reading ([`page_activation::with_reading`]),
-/// which goes to stderr as a [`page_activation::log_line`] of `call`.
+/// active-range log on, the page also answers its reading ([`page_presentation::with_reading`]),
+/// which goes to stderr as a [`page_presentation::log_line`] of `call`.
 fn evaluate_active_range(view: &webkit6::WebView, win: i64, call: &'static str, script: &str) {
     if !active_range_log() {
         view.evaluate_javascript(script, None, None, gio::Cancellable::NONE, |result| {
@@ -994,7 +1142,7 @@ fn evaluate_active_range(view: &webkit6::WebView, win: i64, call: &'static str, 
         });
         return;
     }
-    let script = page_activation::with_reading(script);
+    let script = page_presentation::with_reading(script);
     view.evaluate_javascript(
         &script,
         None,
@@ -1003,7 +1151,7 @@ fn evaluate_active_range(view: &webkit6::WebView, win: i64, call: &'static str, 
         move |result| match result {
             Ok(reading) => {
                 let reading = reading.to_str();
-                stderr_line!("{}", page_activation::log_line(win, call, &reading));
+                stderr_line!("{}", page_presentation::log_line(win, call, &reading));
             }
             Err(err) => stderr_line!("wolf-gnome: page active range failed: {err}"),
         },

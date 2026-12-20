@@ -118,7 +118,6 @@ use crate::frame_stats::Bucket;
 use crate::grid_canvas::GridCanvas;
 use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
-use crate::page_activation;
 use crate::page_host::{self, HostedPage, PageKind};
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
@@ -275,13 +274,17 @@ struct PaneWidgets {
     /// waits, no scroll is reported to core, which keeps the saved one rather than the
     /// top-of-page scroll the page reports at load.
     pending_scroll: Cell<Option<f64>>,
-    /// The active range the view's page was last sent, or that the full load in flight applies
-    /// once it finishes ([`PaneInner::activate_page_unit`]). It belongs to the view and is cleared
-    /// with it.
-    active: Cell<Option<page_activation::Activation>>,
-    /// The unit table of the body the view's page shows, set as a body is swapped in or loaded,
-    /// in which its active range is found. It belongs to the view and is cleared with it.
-    shown_units: RefCell<Option<Arc<Vec<wolf_core::markdown::Unit>>>>,
+    /// The presentation the view's page was last given ([`PaneInner::present_page_frame`]), so
+    /// what the page holds. It belongs to the view and is cleared with it and at a full load.
+    presented: RefCell<Option<String>>,
+    /// Whether a full load of the view is in flight, from its `load_html` to its
+    /// `LoadEvent::Finished`, during which nothing is presented to its page. It belongs to the
+    /// view and is cleared with it.
+    full_load_pending: Cell<bool>,
+    /// Whether the page was asked its grid ([`crate::page_presentation::ASK_GRID_JS`]) since it
+    /// last became an edit-in-place page or the pane's grid changed. It belongs to the view and is
+    /// cleared with it.
+    grid_asked: Cell<bool>,
     /// A restored edit pane's saved view, waiting for its tab's shown grids to settle
     /// ([`PaneInner::apply_pending_views`]). While it waits, core holds the pane's view
     /// (`WolfCore::hold_view`), so a capture keeps the seed rather than the top line Neovim
@@ -341,8 +344,9 @@ impl PaneWidgets {
             app_loads: RefCell::new(AppLoads::default()),
             pending_fragment: RefCell::new(None),
             pending_scroll: Cell::new(None),
-            active: Cell::new(None),
-            shown_units: RefCell::new(None),
+            presented: RefCell::new(None),
+            full_load_pending: Cell::new(false),
+            grid_asked: Cell::new(false),
             pending_view: Cell::new(None),
             terminal: Cell::new(None),
             canvas: RefCell::new(None),
@@ -643,6 +647,7 @@ impl PaneInner {
                 if let Some(p) = panes.get(&binding.id) {
                     if p.grid.replace(binding.grid) != binding.grid {
                         p.requested_grid.set(None);
+                        p.grid_asked.set(false);
                     }
                 }
             }
@@ -1016,7 +1021,8 @@ impl PaneInner {
     }
 
     /// The `(grid, cols, rows)` pane `pane_id` owes Neovim, or `None` when the size
-    /// it last asked for is still current.
+    /// it last asked for is still current or the pane shows an edit-in-place page, whose grid
+    /// takes the page's answer instead ([`PaneInner::on_page_grid`]).
     ///
     /// **It RECORDS the returned size as requested**, so a caller that drops the
     /// answer cannot cause the same request to be produced again on the next wake.
@@ -1031,6 +1037,9 @@ impl PaneInner {
         let panes = self.panes.borrow();
         let p = panes.get(&pane_id)?;
         let grid = p.grid.get()?;
+        if p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::EditInPlace) {
+            return None;
+        }
         let size = self.pane_grid_size(width, height, self.pane_cap(p.full_width.get()));
         if p.requested_grid.get() == Some(size) {
             return None;
@@ -1039,7 +1048,8 @@ impl PaneInner {
         Some((grid, size.0, size.1))
     }
 
-    /// Re-requests every bound pane's grid size.
+    /// Re-requests every bound pane's grid size, but that of a pane showing an edit-in-place
+    /// page, which [`Self::pending_resize`] leaves to the page's answer.
     ///
     /// **This is what makes the full-width toggle take effect.** Lifting the cap
     /// changes a pane's COLUMN COUNT while its widget allocation holds still, so
@@ -1498,6 +1508,7 @@ impl PaneHandle {
     /// Reports terminal focus through `terminal_focus`: the active pane's session holds it
     /// while `focused`, and a change reports the loss before the gain. The same focus picks
     /// which terminal pane paints its cursor in the frame's style; every other one is hollow.
+    /// It also decides whether an edit-in-place page is presented as focused.
     pub fn sync_terminal_focus(&self, focused: bool) {
         self.inner.sync_terminal_focus(focused);
     }

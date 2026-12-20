@@ -4,11 +4,10 @@
 //!
 //! A fixture's page is the app's, loaded as the stylesheet's DOM tests load theirs, and the
 //! script run in it is the fixture's `scenario_script`: it installs `ACTIVE_RANGE_SCRIPT`, runs
-//! the fixture's steps, activating, resizing, scrolling, swapping the body and deactivating, and
-//! reads the page before the first and after each. `check` judges each reading against the
-//! hidden units, the slot and the page rules for the steps the fixture declares, and each step's
-//! premise against the viewport, so a viewport that does not set up a step's case fails rather
-//! than passing it unjudged.
+//! the fixture's steps and reads the page before the first and after each. `check` judges each
+//! reading against the hidden units, the slot and the page rules for the steps the fixture
+//! declares, and each step's premise against the viewport, so a viewport that does not set up a
+//! step's case fails rather than passing it unjudged.
 //!
 //! The page's root is capped narrower than the cage's viewport, as an edit-in-place page's root
 //! is by default, so its auto side margins put the content column right of the root's padding,

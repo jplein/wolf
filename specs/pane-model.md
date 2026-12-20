@@ -85,7 +85,7 @@ A mode, once taken, stays with the pane, unless a restore gives the pane its sav
 
 An edit pane shows the page core publishes for its window in `Snapshot.in_place` ([Output: preview](architecture.md#output-preview-core--front-end)) in place of its grid while that entry is there, which is while the pane edits in place and its window shows a named Markdown buffer, and the plain grid otherwise. It moves between the two as the entry comes and goes, with no change of focus. Either way it is an edit pane: its keys go to Neovim, and its command gates, saved view and navigation history are an edit pane's.
 
-On that page the unit under the window's cursor is shown as raw source on macOS, the rows of the window's grid drawn in its place, which typing changes. On GNOME it is replaced by an empty slot, so the pane shows no text for the unit being edited. [Active range](markdown-stylesheet.md#active-range) specifies both.
+On that page the unit under the window's cursor is shown as raw source, the rows of the window's grid drawn in its place, which typing changes, as [Active range](markdown-stylesheet.md#active-range) specifies.
 
 ### Toggle Edit in Place
 

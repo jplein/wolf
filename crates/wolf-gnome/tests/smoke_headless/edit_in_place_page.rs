@@ -1,12 +1,13 @@
 //! The edit-in-place page smokes: an edit pane that edits in place shows its Markdown buffer's
 //! rendered page and stays an edit pane; the page takes the wheel and a click; and its root
-//! carries a preview's width and colours. Which unit the page hides behind its slot is
-//! `edit_in_place_active`'s question.
+//! carries a preview's width and colours. What the page shows of its cursor's unit, as raw
+//! source in its slot, is `edit_in_place_frames`'s question.
 //!
 //! The observables are OCR of captures, readbacks the captive Neovim writes, a saved file and
 //! raw pixels. A page is shown with `:WolfToggleEditInPlace` on the active edit pane, whose
-//! setting lands in the smoke's own state directory. The page hides the unit that holds the
-//! cursor, so each capture that reads a term has the cursor in another unit.
+//! setting lands in the smoke's own state directory. The page shows the unit that holds the
+//! cursor as raw source in its slot, so each capture that reads a term has the cursor in another
+//! unit.
 
 use super::config::FULLWIDTH_SMOKE_FONT_PT;
 use super::extras::{Evidence, EXTRAS_HELPERS};
@@ -160,7 +161,7 @@ sleep "$SETTLE"
 wtype -- gg
 nvim_ex "WolfToggleEditInPlace"
 grim "$EP_P1"
-# Out of the heading's unit, which the page hides.
+# Out of the heading's unit, which the page shows as raw source.
 wtype -- G
 nvim_ex "WolfToggleEditInPlace"
 sleep "$EP_PAGE_SETTLE"
@@ -200,7 +201,7 @@ exit 0
 /// then runs `:WolfEdit` and `:WolfPreview` on the pane. The fixture's HTML comment holds
 /// [`EP_SOURCE_LINE`], which the grid draws and the page does not, so each capture says which of
 /// the two is on screen. The cursor is parked off every asserted row of a grid capture, and out of
-/// the unit of every heading a page capture reads, which the page hides.
+/// the unit of every heading a page capture reads, which the page shows as raw source.
 ///
 /// The flip to plain that P1 captures is made with the cursor on line 1, since a pane flipped to
 /// plain keeps the view `init.lua`'s refit pinned to the first line of the cursor's unit.
@@ -699,9 +700,9 @@ const EP_LINK_REFUSAL: &str = "Link not followed: an edit pane's page opens no l
 /// [`ep_far_line`], toggles the pane plain and back, presses the strip from the left pane, and
 /// clicks the page's link from the left pane, reading the right window's lines back between the
 /// legs. Points come from [`preview_theme_pane_area`] and the strip's derived height. The page
-/// hides the unit that holds the cursor, so before B4 reads the link's ink the cursor moves out
-/// of the link's unit to [`EP_TOP_HEADING`]'s line, and the two toggles bring the page back at
-/// its top.
+/// shows the unit that holds the cursor as raw source, so before B4 reads the link's ink the
+/// cursor moves out of the link's unit to [`EP_TOP_HEADING`]'s line, and the two toggles bring the
+/// page back at its top.
 ///
 /// `init.lua`'s refit pins the right window's top line to the first line of a cursor's unit that
 /// fits the window. So R3's cursor is on the blank line the far heading's unit owns, a line below
@@ -738,10 +739,10 @@ const EP_LINK_REFUSAL: &str = "Link not followed: an edit pane's page opens no l
 ///   So the strip is the drawing area's, and EP14 and EP17 see what it forwards.
 /// - `:vsplit <file>` opens the new window to the right of the current one, as the base run
 ///   measured.
-/// - A heading's unit owns the blank line under it, as `edit_in_place_frames.rs` asserts of its
-///   own fixture's heading, so with R3's cursor there the refit pins the top line to the heading.
-///   Measured on this code with the cursor on the far heading itself: R3 read the heading's line
-///   as both its line and its top line.
+/// - A heading's unit owns the blank line under it, as wolf-core's `edit_in_place_frames.rs`
+///   asserts of its own fixture's heading, so with R3's cursor there the refit pins the top line
+///   to the heading. Measured on this code with the cursor on the far heading itself: R3 read the
+///   heading's line as both its line and its top line.
 #[test]
 fn edit_in_place_page_pointer_and_cursor_under_cage() {
     const SMOKE: &str = "edit_in_place_page_pointer_and_cursor_under_cage";
@@ -1069,7 +1070,8 @@ exit 0
 ///
 /// `preview_margins_frame_and_scroll_the_page_under_cage`'s fixture, font and code-block seed, with
 /// the page shown by `:WolfToggleEditInPlace` in place of `:WolfPreview` and the cursor on the
-/// first paragraph, so the code block the probes sample is not the unit the page hides.
+/// first paragraph, so the code block the probes sample is not the unit the page shows as raw
+/// source.
 /// [`EP_C_BODY`] captures A capped and C after `:WolfFullWidth`. The geometry and the `pre` extents
 /// are [`PmGeometry`]'s and `preview_margins`'s helpers', each capture's `pre` colour read from
 /// that capture at [`PmGeometry::pre_probe`].

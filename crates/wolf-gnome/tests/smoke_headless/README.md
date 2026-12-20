@@ -102,7 +102,7 @@ A failing smoke keeps its runtime directory, with its captures and `cage.log`, a
 
 **`WOLF_GEOMETRY_LOG=1`** in the test's environment reaches every cage's app, and each smoke then prints its cage log's `wolf-geometry:` lines as it ends in [`window.rs`](../../src/window.rs)'s format.
 
-**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write a `wolf-active-range:` line to its cage log for each script that changes an edit-in-place page's active range, with the page's reading after it, in [`page_activation.rs`](../../src/preview/page_activation.rs)'s format. `edit_in_place_active.rs` sets it on its own command and prints the lines it reads as readings.
+**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write a `wolf-active-range:` line to its cage log for each script that changes an edit-in-place page's active range, with the page's reading after it, in [`page_presentation.rs`](../../src/preview/page_presentation.rs)'s format. `edit_in_place_active.rs` sets it on its own command and prints the lines it reads as readings.
 
 **`capture_row_hits`** reads a kept capture through the pixel smokes' own `decode_capture` and prints a colour's per-row hits, run as its doc in `capture.rs` says.
 

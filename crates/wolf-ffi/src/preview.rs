@@ -178,7 +178,9 @@ impl FfiInPlace {
     }
 
     /// The [`version`](wolf_core::PreviewBody::version) of the body core last pushed for the
-    /// buffer, `0` until one is pushed. The front-end reloads the web view when it changes.
+    /// buffer, `0` until one is pushed. A front-end reloads the page of a window with no frame
+    /// when it changes; a framed window's page takes the body its frame names
+    /// ([`FfiInPlaceFrame::body_version`]).
     #[must_use]
     pub fn body_version(&self) -> u64 {
         guarded(None, 0, || self.body_version)

@@ -29,5 +29,8 @@ swap-present Delta 2 cursor 0 0 block in-view
 swap
 resize 51.75
 present Delta 2 in-view
+cut Bravo
+present Bravo 3
+swap
 deactivate
 -->

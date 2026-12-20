@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 
-use wolf_core::{InPlaceInfo, MarkdownCursor, PreviewInfo};
+use wolf_core::{InPlaceInfo, PreviewInfo};
 
 /// The kind of page a pane hosts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,9 +52,6 @@ pub struct HostedPage {
     pub source_path: PathBuf,
     /// Whether the buffer is in full-width mode, which lifts the page's column cap.
     pub full_width: bool,
-    /// The cursor whose unit an edit-in-place page shows as its active range, the window's own;
-    /// the cursor-unknown sentinel for a preview, whose page has none.
-    pub cursor: MarkdownCursor,
 }
 
 /// The page a window hosts: a preview page of `preview`, its entry in `Snapshot::previews`, when
@@ -71,7 +68,6 @@ pub fn hosted_page(
             source_bufnr: info.source_bufnr,
             source_path: info.source_path.clone(),
             full_width: info.source_full_width,
-            cursor: MarkdownCursor::default(),
         });
     }
     in_place.map(|entry| HostedPage {
@@ -79,6 +75,5 @@ pub fn hosted_page(
         source_bufnr: entry.source_bufnr,
         source_path: entry.source_path.clone(),
         full_width: entry.source_full_width,
-        cursor: entry.cursor,
     })
 }

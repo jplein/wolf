@@ -14,6 +14,7 @@
 
 use wolf_core::MARKDOWN_EXTENSIONS;
 
+use super::edit_in_place_frames::{FB_OCR_TYPED, FB_W0_NAME, FB_W1_NAME, FR_DOC_FILE};
 use super::edit_in_place_page::{
     EP_DOC_FILE, EP_FROM_FILE, EP_INTO_FILE, EP_LEFT_FILE, EP_LINK_DIR, EP_NOTE_FILE, EP_OCR_FAR,
     EP_OCR_HEAD, EP_OCR_HIDDEN, EP_OCR_NOTE, EP_OCR_SOURCE, EP_OCR_STATUS, EP_OCR_TOP,
@@ -350,8 +351,11 @@ use super::*;
 ///   its observables are colour extents and a frozen state's scroll.
 /// * `edit_in_place_page_width_and_colours_under_cage` captures two PNGs and OCRs none: its
 ///   observables are colour extents and probes.
-/// * `edit_in_place_page_hides_the_cursors_unit_under_cage` captures nothing: its observable
-///   is the active-range log the app writes to the cage log, the page's own readings.
+/// * `edit_in_place_page_presents_the_cursors_unit_under_cage` captures nothing: its
+///   observables are the active-range log the app writes to the cage log, the page's own
+///   readings, and readbacks of its window's size.
+/// * `edit_in_place_pages_of_two_panes_and_of_an_unfocused_window_under_cage` captures nothing
+///   either: its observables are the same log and readbacks of its windows' handles and buffer.
 /// * The New Tab smokes in `new_tab.rs` assert on [`EMPTY_STATE_OCR`] and
 ///   [`TG_OCR_TREE_ROW`], covered through their owners' rows, and on the empty tab's title,
 ///   `new_tab::NT_OCR_TITLE`, which has no row: [`TEMP_CWD_PREFIX`] spells it, so the
@@ -945,6 +949,16 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
         "EP_OCR_HIDDEN",
         "edit_in_place_page_pointer_and_cursor_under_cage",
     ),
+    (
+        FB_OCR_TYPED,
+        "FB_OCR_TYPED",
+        "edit_in_place_grid_follows_the_pane_width_and_a_preview_beside_it_under_cage",
+    ),
+    (
+        EP_OCR_STATUS,
+        "EP_OCR_STATUS",
+        "edit_in_place_grid_follows_the_pane_width_and_a_preview_beside_it_under_cage",
+    ),
 ];
 
 /// Turns `"owner" => [CONST, …]` groups into `(CONST, stringify!(CONST), "owner")` rows, so a
@@ -1141,6 +1155,12 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
         EP_R3_NAME,
         EP_R4_NAME,
         EP_R5_NAME,
+    ],
+    // The readbacks live under XDG_RUNTIME_DIR, but are typed on screen before the capture.
+    "edit_in_place_grid_follows_the_pane_width_and_a_preview_beside_it_under_cage" => [
+        FR_DOC_FILE,
+        FB_W0_NAME,
+        FB_W1_NAME,
     ],
 };
 

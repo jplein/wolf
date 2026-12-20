@@ -114,7 +114,7 @@ The tags move nothing. No unit is wrapped in an element, an attribute or a comme
 
 ## Active range
 
-The page of an edit pane that edits in place hides the units under the cursor, the active range, behind an empty slot, and shows the rest of the document rendered. The page logic is core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), one source that each front-end evaluates in the page as it does its own page functions. It defines `window.__wolfInPlace` with these functions:
+The page of an edit pane that edits in place shows the units under the cursor, the active range, as raw source in a slot that stands in their place, and the rest of the document rendered. The page logic is core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), one source that each front-end evaluates in the page as it does its own page functions. It defines `window.__wolfInPlace` with these functions:
 
 - `activate(first, last, height)` makes the units that share a line with the 1-based source lines `first` to `last` the active range, behind one slot `height` CSS pixels tall. It releases the range active before, and given the active range again it changes only the slot's height and drops any rows drawn in it.
 - `deactivate()` releases the active range.
@@ -125,9 +125,7 @@ The page of an edit pane that edits in place hides the units under the cursor, t
 
 A caller passes whole units, as the [unit table](#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
 
-Each front-end chooses the active range of an edit-in-place page. On macOS the window's frame chooses it: the front-end presents each frame with `present()`, so the slot holds the frame's rows and is as tall as they are. Before the window's first frame its page has nothing active, and once it has a frame the front-end swaps no body into the page but one a frame names, in the task that presents that frame.
-
-On GNOME it is the unit that holds the line of the window's own `InPlaceInfo.cursor` in the unit table of the body the page shows, as core's `markdown::unit_at_line` finds it. The front-end activates that unit whenever the unit changes and after every body swap, behind a slot whose height in CSS pixels is the unit's count of source lines times the height of one editor cell.
+The window's frame chooses the active range of an edit-in-place page: each front-end presents each frame with `present()`, so the slot holds the frame's rows and is as tall as they are. Before the window's first frame its page has nothing active, and once it has a frame the front-end swaps no body into the page but one a frame names, in the task that presents that frame.
 
 Each front-end deactivates the range when its pane stops showing the page, so a preview's page never has one, and its page scrolls only as [Page rules](#page-rules) says, following no cursor.
 
@@ -145,7 +143,7 @@ Releasing a range restores every node and style it changed, so after `deactivate
 
 While a range is active one slot stands in its place: a `div` of the class `wolf-slot`, before the first tag of the range's first unit, or inside the empty item when that unit is one. Its height is the caller's, or a presentation's `rows` times [the cell](#the-cell)'s height, and it has no margin above or below, so the blocks around it keep their own.
 
-A slot that `activate()` made stays empty. One that `present()` made holds the presentation's rows, which `reapply()` keeps in the slot it places and `activate()` and `deactivate()` drop. A presented slot is a whole number of baseline units tall, so every block below it stays on the [baseline grid](#baseline-grid).
+A slot that `activate()` made stays empty. One that `present()` made holds the presentation's rows, which `reapply()` keeps in the slot it places, and `activate()`, `deactivate()` and a `present()` that places no slot drop. A presented slot is a whole number of baseline units tall, so every block below it stays on the [baseline grid](#baseline-grid).
 
 Its left edge and width are the content column's, the body's content box, whatever containers hold the unit, through negative side margins. The raw source it holds starts at the source's first column, so the slot is never indented like the unit's siblings. The theme paints it in the body's background colour, so it shows the page's background inside any container.
 
