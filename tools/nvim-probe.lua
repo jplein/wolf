@@ -9,7 +9,7 @@ local USAGE = "usage: nvim-probe.sh [--ui COLSxROWS [--wolf] [--only NAMES] [--h
 local STEP_TIMEOUT_MS = 10000
 
 -- Core's options, as ui_attach in crates/wolf-core/src/nvim.rs passes them. nvim_probe_test.sh
--- fails when the two differ.
+-- fails when ui_attach passes an option this table lacks, or sets one to another value.
 local UI_OPTIONS = {
 	ext_linegrid = true,
 	ext_multigrid = true,
@@ -138,8 +138,8 @@ local hide = names(given["--hide"] or "")
 local argv = { "--embed", "--headless", "--clean" }
 local env
 if given["--wolf"] then
-	-- spawn's arguments and environment in nvim.rs, its directories inside the scratch one.
-	-- nvim_probe_test.sh fails when the two differ.
+	-- spawn's arguments and environment in nvim.rs, directories in the scratch one. nvim_probe_test.sh
+	-- fails when these arguments differ from spawn's, or spawn sets a variable left unset here.
 	local root = vim.fn.fnamemodify(arg[0], ":p:h:h")
 	local init_lua = vim.uv.fs_realpath(root .. "/runtime/nvim/init.lua")
 	argv = { "--embed", "--clean", "-u", init_lua, "-i", "NONE" }
