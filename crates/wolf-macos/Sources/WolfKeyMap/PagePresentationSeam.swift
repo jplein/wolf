@@ -1,4 +1,4 @@
-// Pure rules of an edit-in-place page's presented frames and its pane's grid, and their scripts.
+// Pure rules of an edit-in-place page's frames, its pane's grid and its view, and their scripts.
 
 import Foundation
 
@@ -9,7 +9,8 @@ import Foundation
 /// Core builds each presentation, as `FfiInPlaceFrame.presentation()` answers it, and the page
 /// logic, core's `ACTIVE_RANGE_SCRIPT`, draws it; this seam decides when a page is given one and
 /// with which body, and reads no cell. It also decides where a menu anchored to a cell of the
-/// presented grid opens and which of the page's answers for that cell it holds.
+/// presented grid opens and which of the page's answers for that cell it holds, and which of the
+/// page's answers for its view goes to core (`specs/edit-in-place.md#the-slice`).
 public enum PagePresentationSeam {
   /// A grid's size in cells.
   public struct GridSize: Equatable {
@@ -165,6 +166,25 @@ public enum PagePresentationSeam {
     "if (!window.__wolfInPlace) { return 'null'; }\n"
     + "return JSON.stringify(window.__wolfInPlace.cell(\(rowArgumentName), \(colArgumentName)));"
 
+  /// The `WKScriptMessageHandler` name ``scrollScriptJS`` posts to. It differs from every other
+  /// handler name on a page's content controller, where a duplicate replaces the other handler.
+  public static let scrollHandlerName = "wolfPageScrolled"
+
+  /// The document-start script that posts to ``scrollHandlerName`` at each `scroll` event of the
+  /// page, at once rather than in an animation frame, which a window never shown never runs.
+  public static let scrollScriptJS =
+    "window.addEventListener('scroll', function () {\n"
+    + "  var h = window.webkit && window.webkit.messageHandlers"
+    + " && window.webkit.messageHandlers.\(scrollHandlerName);\n"
+    + "  if (h) { h.postMessage(0); }\n"
+    + "}, { passive: true });"
+
+  /// The `callAsyncJavaScript` function body that answers the page's view, the string `view()`
+  /// answers, or `null` without the page logic and while it answers none.
+  public static let viewJS =
+    "if (!window.__wolfInPlace) { return null; }\n"
+    + "return window.__wolfInPlace.view();"
+
   /// The box of a cell of the presented grid, as the page's `cell()` answers it: CSS pixels in
   /// the page's viewport, which are its web view's points.
   public struct CellBox: Equatable {
@@ -254,6 +274,47 @@ public enum PagePresentationSeam {
     /// superseded.
     public mutating func clear() {
       self = CellAnchor(asked: asked)
+    }
+  }
+
+  /// What a container holds of its asks for one edit-in-place page's view (``viewJS``): whether
+  /// an ask is out, whether the page may answer otherwise since it went, and the answer last
+  /// forwarded to core, with how many asks went and answers were forwarded, which a test counts.
+  public struct ViewAsks: Equatable {
+    public private(set) var asking = false
+    public private(set) var stale = false
+    public private(set) var forwarded: String?
+    public private(set) var asks = 0
+    public private(set) var forwards = 0
+
+    public init() {}
+
+    /// The page scrolled, was presented a frame or changed size: answers whether to send an ask
+    /// now, which is when none is out.
+    public mutating func want() -> Bool {
+      guard !asking else {
+        stale = true
+        return false
+      }
+      asking = true
+      asks += 1
+      return true
+    }
+
+    /// Takes `answer` to the ask that was out, a view or `nil` for none: answers the view to
+    /// forward, none for `nil` or for the answer last forwarded, and whether to ask again, since
+    /// the page may answer otherwise.
+    public mutating func answered(_ answer: String?) -> (forward: String?, again: Bool) {
+      asking = false
+      var forward: String?
+      if let answer, answer != forwarded {
+        forwarded = answer
+        forwards += 1
+        forward = answer
+      }
+      let again = stale
+      stale = false
+      return (forward, again)
     }
   }
 }

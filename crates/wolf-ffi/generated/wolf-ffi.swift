@@ -1632,6 +1632,10 @@ extension WolfCoreHandleRef {
         FfiInPlaceFrame(ptr: __swift_bridge__$WolfCoreHandle$in_place_frame(ptr, win, focused))
     }
 
+    public func page_view<GenericIntoRustString: IntoRustString>(_ win: Int64, _ view: GenericIntoRustString) {
+        __swift_bridge__$WolfCoreHandle$page_view(ptr, win, { let rustString = view.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+    }
+
     public func history_can_back(_ win: Int64) -> Bool {
         __swift_bridge__$WolfCoreHandle$history_can_back(ptr, win)
     }

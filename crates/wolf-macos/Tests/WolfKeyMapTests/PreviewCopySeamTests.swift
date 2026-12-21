@@ -45,7 +45,7 @@ final class PreviewCopySeamTests: XCTestCase {
       "the selection message handler must be named `wolfPreviewSelection`")
   }
 
-  // MARK: - all THREE preview channels ride one WKUserContentController
+  // MARK: - the preview channels ride one WKUserContentController
 
   func testSelectionHandlerNameDiffersFromTheOtherPreviewChannels() {
     XCTAssertNotEqual(

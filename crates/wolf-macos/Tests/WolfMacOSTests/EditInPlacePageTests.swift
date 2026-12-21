@@ -11,7 +11,11 @@ import XCTest
 /// makes the lone pane such a pane on a Markdown file through `EditInPlaceViewFixture`, which
 /// puts back the edit-in-place setting it found, and drives the container over a real core and
 /// Neovim. The page is hosted as a preview's is, so a test reads it through the same
-/// `previewWebViews`, `previewLoadedWins` and `previewWorld` a preview's tests read.
+/// `previewWebViews`, `previewLoadedWins` and `previewWorld` a preview's tests read. Its tests
+/// also assert the rules of `specs/markdown-stylesheet.md#colours`,
+/// `specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized`,
+/// `specs/preview-trust.md#4-following-a-clicked-link` and
+/// `specs/markdown-stylesheet.md#page-rules`.
 ///
 /// A loaded page is `container.previewLoadedWins.contains(win)`. AppKit routes no event
 /// offscreen, so a click's focus message, a wheel and a clicked link are the container's methods
@@ -27,6 +31,9 @@ import XCTest
 /// | IP6 | `testTheGatesReadThePaneAsAnEditPane` |
 /// | IP7 | `testAClickOrAWakeGivesTheKeyboardBackToTheContainer` |
 /// | IP8 | `testAClickedLocalLinkOpensTheFileInThePaneInPlace` |
+/// | IP9 | `testMovingTheCursorFarDownScrollsThePageToIt` |
+/// | IP10 | `testTheSyntheticScrollbarIsHiddenBesideThePage` |
+/// | IP11 | `testThePanesPaintKeyCarriesWhetherItHostsAPage` |
 @MainActor
 final class EditInPlacePageTests: XCTestCase {
 
@@ -115,6 +122,12 @@ final class EditInPlacePageTests: XCTestCase {
     }
     return event
   }
+
+  /// IP5's source: a heading and 200 lines, so Neovim's window shows a part of the buffer and
+  /// the synthetic scrollbar has a thumb to draw.
+  private let longLines =
+    "# Probe\n\n" + (1...200).map { "Line \($0) of a long document." }.joined(separator: "\n")
+    + "\n"
 
   // MARK: - IP1
 
@@ -339,10 +352,7 @@ final class EditInPlacePageTests: XCTestCase {
   /// where they were. The same wheel over the pane once plain scrolls Neovim, which shows the
   /// event reaches it whenever the container forwards it.
   func testAScrollOverThePageReachesNoNeovimInput() {
-    let source =
-      "# Probe\n\n" + (1...200).map { "Line \($0) of a long document." }.joined(separator: "\n")
-      + "\n"
-    guard let fixture = loadedFixture(source: source) else { return }
+    guard let fixture = loadedFixture(source: longLines) else { return }
     defer { fixture.shutdown() }
     let container = fixture.container
     let handle = fixture.handle
@@ -521,5 +531,122 @@ final class EditInPlacePageTests: XCTestCase {
       inPlace,
       "the pane must still edit in place on other.md, so window \(win) carries its page; in_place()"
         + " holds \(rows)")
+  }
+
+  // MARK: - IP9
+
+  /// IP9. Moving the cursor far down the document scrolls the page down to it.
+  func testMovingTheCursorFarDownScrollsThePageToIt() {
+    let source =
+      "# Probe\n\n" + (1...200).map { "Paragraph \($0) of a long document.\n\n" }.joined()
+    guard let fixture = loadedFixture(source: source) else { return }
+    defer { fixture.shutdown() }
+    let scrollY = "return String(window.scrollY);"
+    guard let before = fixture.evaluateInPage(scrollY).flatMap(Double.init) else {
+      XCTFail("premise: the page must answer its scrollY before the move")
+      return
+    }
+
+    fixture.base.typeEx("call cursor(150, 1)")
+    guard fixture.waitForCursorLine(150) else { return }
+    let after = fixture.answer(scrollY) { (Double($0) ?? before) > before }
+    XCTAssertGreaterThan(
+      Double(after) ?? before, before,
+      "after `:call cursor(150, 1)` the page must scroll down to the cursor's unit; its scrollY"
+        + " was \(before) before the move and reads \(after.debugDescription) at the last of the"
+        + " wakes. The same value means the page never followed the cursor")
+  }
+
+  // MARK: - IP10
+
+  /// IP10. The container draws no synthetic scrollbar over a pane that hosts a page, though
+  /// Neovim's window shows a part of the buffer.
+  ///
+  /// The capture is taken with the page's web view hidden, so it holds what the container itself
+  /// drew. A thumb pixel is one in the thumb's rect that stands apart from the pane's background,
+  /// read in the gutter right of the bar; the scrollbars are drawn always under `.legacy`.
+  func testTheSyntheticScrollbarIsHiddenBesideThePage() {
+    guard let fixture = loadedFixture(source: longLines) else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+    let win = fixture.win
+    let style = container.scrollerStyle
+    container.scrollerStyle = .legacy
+    defer { container.scrollerStyle = style }
+    container.onRenderWake()
+    guard let pane = activePane(container), let web = fixture.web else {
+      XCTFail("premise: the active pane must be bound to a grid and host its page")
+      return
+    }
+    web.isHidden = true
+    let viewport = fixture.handle.grid_viewport(pane.grid)
+    guard
+      let bar = ScrollbarGeometry(
+        paneRect: container.rect(from: pane.rect),
+        gridRect: container.rect(from: container.gridRect(ofPane: pane.rect)),
+        topline: viewport.topline, botline: viewport.botline, linecount: viewport.linecount)
+    else {
+      XCTFail(
+        "premise: Neovim's window must show a part of the buffer, so a scrollbar has a thumb; the"
+          + " viewport reads top \(viewport.topline), bottom \(viewport.botline) of"
+          + " \(viewport.linecount) lines")
+      return
+    }
+    let thumb = NSRect(x: bar.thumb.x, y: bar.thumb.y, width: bar.thumb.w, height: bar.thumb.h)
+    let gutter = NSPoint(x: pane.rect.maxX - 1, y: thumb.midY)
+    let thumbPixels: (RenderedView) -> Int = { capture in
+      let background = capture.color(at: gutter, in: container)
+      return capture.colors(in: thumb, of: container).filter {
+        colorDistance($0, background) > 0.1
+      }.count
+    }
+
+    let kind = container.pageKinds[win]
+    container.pageKinds[win] = nil
+    let unhosted = thumbPixels(OffscreenRenderer.capture(container))
+    container.pageKinds[win] = kind
+    guard Double(unhosted) >= thumb.width * thumb.height / 2 else {
+      XCTFail(
+        "premise: with window \(win) recorded as hosting no page, the capture must draw the thumb"
+          + " in \(thumb); \(unhosted) of its pixels stand apart from the gutter's colour, so a"
+          + " capture with none proves nothing")
+      return
+    }
+    let hosted = thumbPixels(OffscreenRenderer.capture(container))
+    XCTAssertEqual(
+      hosted, 0,
+      "the container must draw no synthetic scrollbar over the pane hosting window \(win)'s page;"
+        + " left is the thumb pixels in \(thumb), \(unhosted) with the page unrecorded")
+  }
+
+  // MARK: - IP11
+
+  /// IP11. The pane's paint key says whether its window hosts a page, so hosting one or leaving
+  /// it repaints the pane whole.
+  func testThePanesPaintKeyCarriesWhetherItHostsAPage() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+    let win = fixture.win
+    container.onRenderWake()
+    guard let pane = container.activePaneId else {
+      XCTFail("premise: the container must have an active pane")
+      return
+    }
+    XCTAssertEqual(
+      container.paintedView?.panes[pane]?.key.hostsPage, true,
+      "the paint key of the pane hosting window \(win)'s page must read hostsPage true; nil means"
+        + " no wake sampled the pane")
+
+    container.toggleEditInPlace()
+    guard fixture.base.wake(until: { container.previewWebViews[win] == nil }) else {
+      XCTFail("premise: the pane turned plain must leave its page")
+      return
+    }
+    container.onRenderWake()
+    XCTAssertEqual(
+      container.paintedView?.panes[pane]?.key.hostsPage, false,
+      "the paint key of the pane turned plain must read hostsPage false; nil means no wake"
+        + " sampled the pane")
   }
 }

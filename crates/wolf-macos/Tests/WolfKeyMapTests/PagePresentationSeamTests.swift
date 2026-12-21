@@ -1,5 +1,5 @@
-// When an edit-in-place page is presented a frame or asked its grid, the scripts that do it, and
-// where a menu anchored to a cell of the presented grid opens.
+// When an edit-in-place page is presented a frame or asked its grid or its view, the scripts that
+// do it, and where a menu anchored to a cell of the presented grid opens.
 
 import Foundation
 import XCTest
@@ -9,8 +9,10 @@ import XCTest
 /// `PagePresentationSeam`: the step a wake takes for a page whose window has a frame, the focus a
 /// presentation carries, when a page is asked its grid and what is sent of its answer, the scripts
 /// that tell the page, the box a page's answer for a cell decodes to, and where a menu anchored
-/// to a cell of the presented grid opens and which of the page's answers it holds. Whether the
-/// page draws what it is given is the question of `EditInPlaceFrameTests` in `WolfMacOSTests`.
+/// to a cell of the presented grid opens and which of the page's answers it holds, and when a
+/// page is asked its view and which answer goes to core. Whether the page draws what it is given
+/// is the question of `EditInPlaceFrameTests` in `WolfMacOSTests`, and what core does with a view
+/// that of `EditInPlaceScrollTests`.
 ///
 /// | ID | Test |
 /// | --- | --- |
@@ -24,6 +26,9 @@ import XCTest
 /// | PP8 | `testAMenuOpensUnderItsCellOrACellAtTheViewsNearestEdge` |
 /// | PP9 | `testOnlyTheLatestAskForTheMenusCellIsTaken` |
 /// | PP10 | `testACellAnswerDecodesOnlyToAFiniteBoxWithASize` |
+/// | PP11 | `testAPageIsAskedItsViewOnceAtATime` |
+/// | PP12 | `testAViewIsForwardedUnlessNoneOrTheLastForwarded` |
+/// | PP13 | `testThePageScrollChannelPostsUnderAnUnsharedName` |
 final class PagePresentationSeamTests: XCTestCase {
 
   /// The shape the grid cases start from.
@@ -381,5 +386,81 @@ final class PagePresentationSeamTests: XCTestCase {
         "an answer of \(c.what), \(String(describing: c.answer)), must decode to no box, which"
           + " hides the menu rather than placing it at a box the page never drew")
     }
+  }
+
+  // MARK: - PP11
+
+  /// PP11. A page is asked its view only while no ask of it is out, and once that ask is
+  /// answered it is asked again only when another was wanted meanwhile.
+  func testAPageIsAskedItsViewOnceAtATime() {
+    var asks = PagePresentationSeam.ViewAsks()
+    XCTAssertTrue(
+      asks.want(), "a page with no ask out must be asked; false means a scroll is never answered")
+    XCTAssertFalse(
+      asks.want(),
+      "a page with an ask out must not be asked again; true sends an ask per scroll event, an"
+        + " unbounded stream")
+    XCTAssertTrue(
+      asks.answered("a").again,
+      "an answer after an ask was wanted meanwhile must ask again, since the page may answer"
+        + " otherwise; false leaves core the view from before the last scroll")
+    XCTAssertTrue(asks.want(), "premise: the ask that follows must go, none being out")
+    XCTAssertFalse(
+      asks.answered("a").again,
+      "an answer with no ask wanted meanwhile must not ask again; true asks for ever")
+    XCTAssertEqual(
+      asks.asks, 2,
+      "two asks went, the second want() refused; left is the asks counted")
+  }
+
+  // MARK: - PP12
+
+  /// PP12. An answer is forwarded to core unless it is `nil` or the answer last forwarded.
+  func testAViewIsForwardedUnlessNoneOrTheLastForwarded() {
+    var asks = PagePresentationSeam.ViewAsks()
+    let cases: [(answer: String?, forward: String?, what: String)] = [
+      ("a", "a", "a first answer"),
+      ("a", nil, "a repeat of the answer last forwarded"),
+      ("b", "b", "another answer"),
+      (nil, nil, "no answer"),
+      ("b", nil, "the answer last forwarded, after no answer"),
+    ]
+    for c in cases {
+      XCTAssertTrue(asks.want(), "premise: an ask must go before \(c.what), none being out")
+      XCTAssertEqual(
+        asks.answered(c.answer).forward, c.forward,
+        "\(c.what), \(String(describing: c.answer)), must forward"
+          + " \(String(describing: c.forward)), nil meaning nothing: a repeat forwarded sends"
+          + " core a stream with no end, and a change dropped leaves the slice where it was")
+    }
+    XCTAssertEqual(
+      asks.forwarded, "b",
+      "no answer must leave the answer last forwarded as it was; left is the one held")
+    XCTAssertEqual(asks.forwards, 2, "two answers were forwarded; left is the count")
+  }
+
+  // MARK: - PP13
+
+  /// PP13. The page's scroll posts under a name of its own on the content controller every page
+  /// handler shares, and the scripts post to it and ask the page logic's `view()`.
+  func testThePageScrollChannelPostsUnderAnUnsharedName() {
+    let name = PagePresentationSeam.scrollHandlerName
+    for other in [
+      PreviewSeam.clickFocusHandlerName, PreviewScrollSeam.stateHandlerName,
+      PreviewCopySeam.selectionHandlerName,
+    ] {
+      XCTAssertNotEqual(
+        name, other,
+        "the page's scroll channel shares one WKUserContentController with \(other), where a"
+          + " duplicate name replaces the other handler and kills a channel with no error")
+    }
+    XCTAssertTrue(
+      PagePresentationSeam.scrollScriptJS.contains("window.webkit.messageHandlers.\(name)"),
+      "the scroll script must post to window.webkit.messageHandlers.\(name); it reads"
+        + " \(PagePresentationSeam.scrollScriptJS.debugDescription)")
+    XCTAssertTrue(
+      PagePresentationSeam.viewJS.contains("window.__wolfInPlace.view()"),
+      "the view ask must answer the page logic's view(); it reads"
+        + " \(PagePresentationSeam.viewJS.debugDescription)")
   }
 }

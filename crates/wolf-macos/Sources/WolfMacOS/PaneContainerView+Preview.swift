@@ -460,7 +460,7 @@ extension PaneContainerView {
         forMainFrameOnly: true, in: Self.previewWorld))
 
     // The scroll-state channel, on the same content controller under its own name; its cache is
-    // the race-free source for the pre-reload capture. `removePreviewWebView` removes all three.
+    // the race-free source for the pre-reload capture. `removePreviewWebView` removes them all.
     let scrollProxy = PreviewScrollStateHandler(win: win, container: self)
     previewScrollHandlers[win] = scrollProxy
     config.userContentController.add(
@@ -471,7 +471,7 @@ extension PaneContainerView {
         injectionTime: .atDocumentStart,
         forMainFrameOnly: true, in: Self.previewWorld))
 
-    // The selection channel, the third on this controller under its own name. A push, because
+    // The selection channel, on this controller under its own name. A push, because
     // `validateMenuItem` is synchronous and cannot await `evaluateJavaScript`.
     let selectionProxy = PreviewSelectionHandler(win: win, container: self)
     previewSelectionHandlers[win] = selectionProxy
@@ -480,6 +480,17 @@ extension PaneContainerView {
     config.userContentController.addUserScript(
       WKUserScript(
         source: PreviewCopySeam.selectionScriptJS(),
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true, in: Self.previewWorld))
+
+    // The page's scroll, posted at once, which asks an edit-in-place page its view and a
+    // preview's nothing (`askPageView(win:)`).
+    config.userContentController.add(
+      PageScrollHandler(win: win, container: self), contentWorld: Self.previewWorld,
+      name: PagePresentationSeam.scrollHandlerName)
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: PagePresentationSeam.scrollScriptJS,
         injectionTime: .atDocumentStart,
         forMainFrameOnly: true, in: Self.previewWorld))
 
@@ -631,7 +642,8 @@ extension PaneContainerView {
   }
 
   /// Presents window `win`'s frame, with `focused` its pane's focus, to its loaded `web` showing
-  /// `page`, unless the page shows it already. Does nothing while the window has no frame.
+  /// `page`, unless the page shows it already, then asks the page its view
+  /// (`askPageView(win:)`). Does nothing while the window has no frame.
   private func presentPageFrame(
     win: Int64, page: PageHostSeam.Page, focused: Bool, in web: WKWebView
   ) {
@@ -662,6 +674,7 @@ extension PaneContainerView {
         in: nil, in: Self.previewWorld, completionHandler: inPlaceUpdateSettled(win: win))
       askMenuCellAgain(win: win)
     }
+    askPageView(win: win)
   }
 
   /// Asks window `win`'s page the box of the completion popup's cell (`PagePresentationSeam.cellJS`)
@@ -698,7 +711,9 @@ extension PaneContainerView {
   /// Asks window `win`'s loaded edit-in-place page, with no full load in flight, the grid that
   /// fits it, when its shape differs from the one it was last asked at (`pageShapesAsked`), and
   /// resizes its pane's grid to the answer when that differs from the size last sent
-  /// (`pageGridSizes`). Until the page answers, the grid keeps the size it had.
+  /// (`pageGridSizes`). Until the page answers, the grid keeps the size it had. A grid that keeps
+  /// its size has the page asked its view (`askPageView(win:)`) once the answer is in; a resized
+  /// one has it asked by the present of the frame the resize brings.
   func askPageGrid(win: Int64) {
     guard let web = previewWebViews[win], previewLoadedWins.contains(win),
       (previewLoadsInFlight[win] ?? 0) == 0
@@ -713,11 +728,20 @@ extension PaneContainerView {
     ) { [weak self, weak web] result in
       // The answer is stale once the web view went or its page stopped being an edit-in-place one.
       guard let self, let web, self.previewWebViews[win] === web,
-        self.pageKinds[win] == .editInPlace, case .success(let answer) = result,
+        self.pageKinds[win] == .editInPlace
+      else { return }
+      var answer: Any?
+      if case .success(let value) = result { answer = value }
+      // Core may read a view sent with a resize before Neovim reports the resized grid.
+      // See notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-view
+      guard
         let size = PagePresentationSeam.resize(
           answer: PagePresentationSeam.gridSize(answer: answer), lastSent: self.pageGridSizes[win]),
         let pane = self.paneForWin(win), let grid = self.panes[pane]?.boundGrid
-      else { return }
+      else {
+        self.askPageView(win: win)
+        return
+      }
       self.pageGridSizes[win] = size
       self.handle.resize_grid(grid, size.cols, size.rows)
     }
@@ -767,6 +791,7 @@ extension PaneContainerView {
     // A page that comes back sends its answer again, though it equals the size last sent.
     pageGridSizes[win] = nil
     pageShapesAsked[win] = nil
+    pageViews[win] = nil
     if cellAnchor.cell?.win == win {
       cellAnchor.clear()
     }

@@ -801,6 +801,7 @@ void* __swift_bridge__$WolfCoreHandle$terminal_session_id(void* self);
 void* __swift_bridge__$WolfCoreHandle$previews(void* self);
 void* __swift_bridge__$WolfCoreHandle$in_place(void* self);
 void* __swift_bridge__$WolfCoreHandle$in_place_frame(void* self, int64_t win, bool focused);
+void __swift_bridge__$WolfCoreHandle$page_view(void* self, int64_t win, void* view);
 bool __swift_bridge__$WolfCoreHandle$history_can_back(void* self, int64_t win);
 bool __swift_bridge__$WolfCoreHandle$history_can_forward(void* self, int64_t win);
 void __swift_bridge__$WolfCoreHandle$history_back(void* self, int64_t win);

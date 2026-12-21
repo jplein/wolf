@@ -1814,6 +1814,17 @@ impl WolfCoreHandle {
         })
     }
 
+    /// Hands core `view`, what window `win`'s edit-in-place page answered to `view()`, unread as
+    /// [`InputEvent::PageView`], as specs/edit-in-place.md#the-slice says. A no-op once the core
+    /// is shut down.
+    pub fn page_view(&self, win: i64, view: String) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.send_input(InputEvent::PageView { win, view });
+            }
+        })
+    }
+
     /// Whether pane `win` has an older entry to go Back to in its per-pane
     /// navigation history.
     ///

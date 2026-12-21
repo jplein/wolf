@@ -24,7 +24,7 @@ public enum PageHostSeam {
 
     /// Whether a wheel over the pane that reaches the container goes on to Neovim. Over a preview
     /// pane it scrolls its scratch grid; over an edit-in-place pane none does, its page owning
-    /// scrolling, so a wheel never moves its cursor
+    /// scrolling, so a wheel reaches Neovim only through the page's view
     /// (`specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized`).
     public var forwardsScroll: Bool { self == .preview }
 

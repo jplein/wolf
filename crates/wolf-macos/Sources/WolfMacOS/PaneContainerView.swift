@@ -130,6 +130,9 @@ final class PaneContainerView: NSView {
   var pageGridSizes: [Int64: PagePresentationSeam.GridSize] = [:]
   /// The shape each edit-in-place page was last asked its grid at, which its load's finish drops.
   var pageShapesAsked: [Int64: PagePresentationSeam.PageShape] = [:]
+  /// The asks of each edit-in-place page's view and the answer last forwarded to core, kept
+  /// while its web view stands.
+  var pageViews: [Int64: PagePresentationSeam.ViewAsks] = [:]
   /// The completion popup's anchor to a cell of an edit-in-place page's grid and the page's
   /// answers for it, anchored nowhere while the popup is hidden or placed above the command line.
   var cellAnchor = PagePresentationSeam.CellAnchor()
@@ -154,15 +157,14 @@ final class PaneContainerView: NSView {
   var previewFocusHandlers: [Int64: PreviewClickFocusHandler] = [:]
   /// The scroll-state script-message handler for each preview web view — retained
   /// for the same reason as `previewFocusHandlers` (the `WKUserContentController`
-  /// holds it STRONGLY; the proxy holds this container WEAKLY). All three preview
-  /// handlers are registered on the SAME content controller under DIFFERENT names,
-  /// and every one must be removed in `removePreviewWebView` or the controller leaks
-  /// the proxy.
+  /// holds it STRONGLY; the proxy holds this container WEAKLY). Every page handler is
+  /// registered on the SAME content controller under a DIFFERENT name, and every one
+  /// must be removed in `removePreviewWebView` or the controller leaks the proxy.
   var previewScrollHandlers: [Int64: PreviewScrollStateHandler] = [:]
   /// The SELECTION script-message handler for each preview web view — retained for
   /// the same reason as `previewScrollHandlers` (the `WKUserContentController` holds
-  /// it STRONGLY; the proxy holds this container WEAKLY). It is the THIRD handler on
-  /// that one content controller, so its name must differ from the other two and it
+  /// it STRONGLY; the proxy holds this container WEAKLY). It shares that one content
+  /// controller with the other handlers, so its name must differ from theirs and it
   /// must be removed in `removePreviewWebView` or the controller leaks the proxy.
   var previewSelectionHandlers: [Int64: PreviewSelectionHandler] = [:]
   /// The last cursor a `PreviewScrollSeam.followJS` was evaluated for, per preview

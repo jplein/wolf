@@ -380,7 +380,7 @@ extension PaneContainerView {
 
   /// Forwards trackpad / wheel scrolling to the pane under the pointer. A pane whose page owns
   /// scrolling (`PageHostSeam.Kind.forwardsScroll` is false) takes nothing to Neovim, anywhere
-  /// in the pane, so a wheel never moves its cursor.
+  /// in the pane.
   ///
   /// Hit-tests from the whole PANE rect (so scrolling in a future side margin
   /// still scrolls the pane), accumulates the fractional delta into whole-cell

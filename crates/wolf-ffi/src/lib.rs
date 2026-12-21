@@ -637,6 +637,9 @@ mod ffi {
         // Window `win`'s frame, the body it names and its presentation with `focused` its pane's
         // focus, from one snapshot read; empty while it has no frame or when the core is gone.
         fn in_place_frame(&self, win: i64, focused: bool) -> FfiInPlaceFrame;
+        // Hands core `view`, what window `win`'s edit-in-place page answered to `view()`, unread;
+        // a no-op when the core is gone.
+        fn page_view(&self, win: i64, view: String);
         // Whether pane `win` can go Back in its navigation history; a snapshot read with no RPC.
         // False for an unknown window, a never-navigated pane, the terminal drawer, or a gone core.
         fn history_can_back(&self, win: i64) -> bool;
