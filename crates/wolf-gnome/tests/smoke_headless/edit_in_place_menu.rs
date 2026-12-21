@@ -420,14 +420,13 @@ impl EmLog {
 /// | — | the last page line to M3 has its reading's cursor wholly above the view | premise |
 /// | GM3 | that line is `placed` at the view's origin plus the cursor's left and its height | discriminator |
 /// | — | the cage log holds a failed ask for the menu's cell from M3 to M4, and another from M4 to M5 | premise |
-/// | GM5 | no page line from M4 to M5 | discriminator |
+/// | GM5 | no line of the window from M4 to M5 | discriminator |
 /// | GM4 | the last line to M6 has no view and no page, and is `placed` at `native` | discriminator |
 ///
 /// Reading a failure: a GM1 line with no page placed the popup by the native cells; one placed
 /// off by its `view`'s origin placed the page's box as if in the container's coordinates; a GM2
-/// with no line of a moved cursor took no answer after the scroll; a GM5 page line placed the
-/// popup by a box held from before a failed ask; a GM4 with no plain line hid a plain grid's
-/// popup.
+/// with no line of a moved cursor took no answer after the scroll; a GM5 line placed the popup by
+/// a box held from before a failed ask; a GM4 with no plain line hid a plain grid's popup.
 ///
 /// ## Premises
 ///
@@ -658,14 +657,15 @@ fn edit_in_place_menu_opens_under_the_cursors_cell_under_cage() {
     let placed: Vec<&str> = log
         .segment(win, 5)
         .into_iter()
-        .filter(|line| line.of_page())
         .map(|line| line.text.as_str())
         .collect();
     pt_check(&mut failures, "GM5", placed.is_empty(), || {
         format!(
             "once an ask for the menu's cell has failed, the popup must stay hidden until an ask \
-             answers a box, so no page line may come from M4 to M5; these did: [{}]. A line at \
-             GM3's place means the failed ask left the last box held",
+             answers a box, and a hidden popup writes no menu line, so no line of window {win} \
+             may come from M4 to M5; these did: [{}]. A line at GM3's place means the failed ask \
+             left the last box held: one with a page took no failure as an answer, and one with \
+             `page=none` took it and kept the box",
             placed.join("; ")
         )
     });

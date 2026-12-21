@@ -19,6 +19,7 @@
 //! | PP8 | [`only_the_latest_ask_for_the_menus_cell_is_taken`] | menu |
 //! | PP9 | [`a_cell_answer_is_a_box_of_finite_numbers_and_some_size`] | menu |
 //! | PP10 | [`the_cell_ask_asks_the_page_logic_for_the_cell`] | script |
+//! | PP11 | [`an_answer_of_none_to_the_latest_ask_drops_the_held_box`] | menu |
 
 use wolf_gnome::layout::PaneId;
 use wolf_gnome::page_presentation::{
@@ -375,5 +376,43 @@ fn the_cell_ask_asks_the_page_logic_for_the_cell() {
          logic.cell(3, 14) : null); })()",
         "the cell's ask must answer the page logic's cell(row, col), row first, as JSON, and null \
          without the page logic. Another order asks the page for another cell"
+    );
+}
+
+#[test]
+fn an_answer_of_none_to_the_latest_ask_drops_the_held_box() {
+    let boxed = cell_at(100.0);
+    let mut anchor = CellAnchor::default();
+    let first = anchor.place(WIN, 3, 4).unwrap();
+    assert!(
+        anchor.answered(first, Some(boxed)),
+        "the answer to the only ask {first} must be taken"
+    );
+    let again = anchor.again(WIN).unwrap();
+    assert_eq!(
+        anchor.held(),
+        Some(boxed),
+        "a present or scroll of the anchored window's page must keep the box held until its ask \
+         is answered, so typing that keeps the anchor moves nothing; with none held, the answer \
+         of none below has no box to drop"
+    );
+    assert!(
+        anchor.answered(again, None),
+        "an answer of none to the latest ask {again}, as a failed ask gives, must be taken; \
+         refusing it keeps the menu at the box held from before the ask"
+    );
+    assert_eq!(
+        (anchor.held(), anchor.cell()),
+        (None, Some((WIN, 3, 4))),
+        "an answer of none to the latest ask must drop the held box and keep the cell, so the \
+         menu hides until a later ask answers a box; a box held places it at a cell of a frame \
+         the page has since replaced. Left is (held, cell)"
+    );
+    let later = anchor.again(WIN).unwrap();
+    assert!(
+        anchor.answered(later, Some(boxed)) && anchor.held() == Some(boxed),
+        "after an answer of none, the answer to a later ask {later} must be taken and held, so \
+         the menu shows again; held is {:?}",
+        anchor.held()
     );
 }

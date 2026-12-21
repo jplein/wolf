@@ -18,4 +18,8 @@ impl Probe {
 
 use wolf_test_support::poll_frame;
 
-pub use wolf_test_support::{deescape, fresh_cwd, ScratchDir, DEFAULT_COLS};
+#[rustfmt::skip]
+pub use wolf_test_support::{
+    deescape, fresh_cwd,
+    DEFAULT_COLS, ScratchDir,
+};
