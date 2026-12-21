@@ -42,8 +42,8 @@ use wolf_core::{
     Cell, Cmdline, CmdlineChunk, Command, EditMode, FileEntry, Grid, GridFrame, HlAttr,
     InPlaceBodies, InPlaceFrame, InPlaceInfo, InputEvent, Key, KeyEvent, LayoutNode, Liveness,
     MarkdownCursor, Message, MouseAction, MouseButton, MouseEvent, NavHistory, NavTarget,
-    OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem,
-    RestorePhase, Rgb, ScrollDirection, ScrollEvent, SearchMatch, SearchOptions, SessionId,
+    OtherSide, PageScroll, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem,
+    RestorePhase, Rgb, RowAt, ScrollDirection, ScrollEvent, SearchMatch, SearchOptions, SessionId,
     Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand,
     TerminalCursor, TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind,
     TerminalScrollEvent, TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo,
@@ -633,6 +633,12 @@ fn extreme_frame() -> InPlaceFrame {
         skipcol: u32::MAX,
         act: u64::MAX,
         body_version: u64::MAX,
+        scroll: PageScroll {
+            seq: u64::MAX,
+            cells: i64::MIN,
+            align: u64::MAX,
+            to: Some(RowAt::Bottom),
+        },
     }
 }
 
@@ -1350,7 +1356,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 19,
+        PROTOCOL_VERSION, 20,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

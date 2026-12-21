@@ -28,10 +28,20 @@ impl ViewedFrame {
     }
 }
 
+/// What the page draws at one cell row of a [`PageView`]'s `shows`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shown {
+    /// A unit outside the slot, by its first line in the body's unit table.
+    Line(u32),
+    /// The slot, by the range row it draws there.
+    Row(u32),
+}
+
 /// Where the page is scrolled against the slot of the frame it presents, as `view()` answers it.
 ///
 /// A reader ignores a member it does not know, so members can be added.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PageView {
     /// The frame the view was computed against.
     pub frame: ViewedFrame,
@@ -39,6 +49,15 @@ pub struct PageView {
     pub top: f64,
     /// The viewport's height, in cells of the page.
     pub height: f64,
+    /// What the page shows at each cell row from one viewport above the viewport to one below
+    /// it, `None` past either end of the document, which Neovim's remapped scroll commands read
+    /// (specs/edit-in-place.md#vims-scroll-commands).
+    #[serde(default)]
+    pub shows: Vec<Option<Shown>>,
+    /// How many cells taller the slot stands than the range's rendered form, negative when it is
+    /// shorter.
+    #[serde(default)]
+    pub grown: f64,
 }
 
 /// The slice of window `win`'s active range core asks `_G.wolf_show_slice` for.
@@ -58,6 +77,14 @@ pub(crate) struct SliceRequest {
     pub(crate) low: u32,
     /// The last range row the viewport covers whole, never above `low`.
     pub(crate) high: u32,
+}
+
+/// The [`InPlaceFrame::tick`] of window `win`'s frame in `snapshot` when `view`, a [`PageView`]
+/// as JSON, parses and names that frame, which core then gives Neovim with the view.
+pub(crate) fn frame_tick(snapshot: &Snapshot, win: i64, view: &str) -> Option<u64> {
+    let view: PageView = serde_json::from_str(view).ok()?;
+    let frame = snapshot.in_place_frames.get(&win)?;
+    view.frame.names(frame).then_some(frame.tick)
 }
 
 /// The slice window `win` of `snapshot` is to show for `view`, a [`PageView`] as JSON, or `None`

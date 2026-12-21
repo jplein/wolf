@@ -6,7 +6,7 @@ This spec owns the `_G.wolf_*` functions of [`runtime/nvim/init.lua`](../runtime
 
 ### Setup helpers
 
-wolf-core invokes these once after `ui_attach`, in the order [`api.rs`](../crates/wolf-core/src/api.rs) gives. Each takes core's own RPC channel id, creates a `clear = true` augroup so re-invoking is idempotent, and emits once immediately so startup state is reflected without an event.
+wolf-core invokes these once after `ui_attach`, in the order `set_up` in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) gives. Each takes core's own RPC channel id, creates a `clear = true` augroup so re-invoking is idempotent, and emits once immediately so startup state is reflected without an event.
 
 None of the notifications below is a redraw frame, so none bumps the snapshot `seq`. Which of them wake the front-end is the condition in [the core↔front-end contract](architecture.md#the-corefront-end-contract). [`redraw/decode.rs`](../crates/wolf-core/src/redraw/decode.rs) holds the decoding rules.
 
@@ -193,6 +193,10 @@ Holds a buffer's unit table as extmarks, which the lookup `_G.wolf_units_at` rea
 #### `wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)`
 
 Moves a window's view to the slice of its active range that the page's viewport covers, the cursor with it, as [The slice](edit-in-place.md#the-slice) says.
+
+#### `wolf_set_page_view(win, tick, view)`
+
+Holds the page's view of a window that edits in place, which the remapped scroll commands read, as [Vim's scroll commands](edit-in-place.md#vims-scroll-commands) says.
 
 #### `wolf_close_tab()`
 

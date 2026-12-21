@@ -455,11 +455,21 @@ end
 local in_place_wins = {}
 -- The local 'scrolloff' each listed window had before the list held it at 0, -1 for none.
 local own_scrolloff = {}
+-- Each listed window's latest page view and its running counts of the remapped scroll commands.
+-- See specs/edit-in-place.md#vims-scroll-commands
+local page_views = {}
+local page_scrolls = {}
 
 function _G.wolf_set_in_place(wins)
 	local set = {}
 	for _, win in ipairs(wins or {}) do
 		set[win] = true
+	end
+	for win in pairs(in_place_wins) do
+		if not set[win] then
+			page_views[win] = nil
+			page_scrolls[win] = nil
+		end
 	end
 	-- Each write fires the OptionSet handler, which records a window own_scrolloff holds: so a
 	-- window is out of own_scrolloff while its value is written.
@@ -596,6 +606,7 @@ local function refit(win, can_act)
 		end_vcol = view.skipcol,
 	}).all
 	refit_sizes[win] = { vim.fn.winwidth(win), vim.fn.winheight(win) }
+	local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
 	vim.rpcnotify(
 		refit_chan,
 		"wolf_refit",
@@ -610,7 +621,11 @@ local function refit(win, can_act)
 		view.topline,
 		view.skipcol,
 		anchor,
-		refit_acts[win] or 0
+		refit_acts[win] or 0,
+		scroll.seq,
+		scroll.cells,
+		scroll.align,
+		scroll.to
 	)
 	return true
 end
@@ -673,6 +688,261 @@ function _G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, hig
 	end)
 	local sliced = { win }
 	refit_and_flush(sliced)
+end
+
+-- Holds the page's view of a listed window, which names the window's frame at `tick`.
+-- See specs/edit-in-place.md#vims-scroll-commands
+function _G.wolf_set_page_view(win, tick, view)
+	if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+		return
+	end
+	local ok, decoded = pcall(vim.json.decode, view)
+	if not ok or type(decoded) ~= "table" or type(decoded.shows) ~= "table" or #decoded.shows == 0 then
+		return
+	end
+	page_views[win] = { buf = vim.api.nvim_win_get_buf(win), tick = tick, view = decoded }
+end
+
+-- Whether `win` shows its page: the only windows whose scroll keys act on the page.
+local function shows_page(win)
+	return in_place_wins[win] == true and unit_tables[vim.api.nvim_win_get_buf(win)] ~= nil
+end
+
+-- The page view `win` holds for the buffer it shows, or nil.
+local function held_view(win)
+	local viewed = page_views[win]
+	if viewed == nil or viewed.buf ~= vim.api.nvim_win_get_buf(win) then
+		return nil
+	end
+	return viewed
+end
+
+-- The buffer's units as their lines stand, each by its lines in the table its marks came from,
+-- when that table is the one at `tick`, or nil.
+local function units_at_tick(buf, tick)
+	local held = unit_tables[buf]
+	if held ~= nil and held.tick == tick then
+		local units = {}
+		for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, units_ns, 0, -1, { details = true })) do
+			local bottom = mark[4].end_col == 0 and mark[4].end_row or mark[4].end_row + 1
+			if mark[2] + 1 <= bottom then
+				local lines = held.lines[mark[1]]
+				units[#units + 1] = { first = mark[2] + 1, last = bottom, table_first = lines[1], table_last = lines[2] }
+			end
+		end
+		return units
+	end
+	return nil
+end
+
+-- The buffer line the entry `index` of the held view `viewed` names in `win`.
+-- See specs/edit-in-place.md#vims-scroll-commands
+local function shown_line(win, viewed, index)
+	local buf = vim.api.nvim_win_get_buf(win)
+	local count = vim.api.nvim_buf_line_count(buf)
+	local shows = viewed.view.shows
+	local entry = shows[index]
+	if entry == nil or entry == vim.NIL then
+		local below = false
+		for i = 1, index - 1 do
+			below = below or shows[i] ~= vim.NIL
+		end
+		return below and vim.api.nvim_buf_line_count(buf) or 1
+	end
+	local units = units_at_tick(buf, viewed.tick)
+	if entry.line ~= nil then
+		for _, unit in ipairs(units or {}) do
+			if unit.table_first == entry.line then
+				return unit.first
+			end
+		end
+		return math.min(math.max(entry.line, 1), count)
+	end
+	local frame = viewed.view.frame
+	local first, last = frame.first, frame.last
+	if units ~= nil then
+		local within = {}
+		for _, unit in ipairs(units) do
+			if unit.table_first >= frame.first and unit.table_last <= frame.last then
+				within[#within + 1] = unit
+			end
+		end
+		if #within > 0 then
+			first, last = within[1].first, within[#within].last
+		end
+	end
+	first, last = math.min(math.max(first, 1), count), math.min(math.max(last, 1), count)
+	local row = entry.row or 0
+	local line, above = first, 0
+	while line < last do
+		local height = vim.api.nvim_win_text_height(win, { start_row = line - 1, end_row = line - 1 }).all
+		if above + height > row then
+			break
+		end
+		above = above + height
+		line = line + 1
+	end
+	return line
+end
+
+-- The 1-based byte column of the first non-blank of the current buffer's line `line`.
+local function first_nonblank(line)
+	local text = vim.api.nvim_buf_get_lines(0, line - 1, line, false)[1] or ""
+	return text:find("%S") or math.max(#text, 1)
+end
+
+-- The row H, M or L picks among `rows`, the viewport's rows that are not null.
+local function pick_row(key, rows, count)
+	if key == "H" then
+		return rows[math.min(count, #rows)]
+	elseif key == "M" then
+		return rows[math.floor((#rows - 1) / 2) + 1]
+	end
+	return rows[math.max(#rows - count + 1, 1)]
+end
+
+-- The keys H, M or L types in the current window: a jump to the first non-blank of the line the
+-- held view shows at the row the key picks, or the key itself where the page does not decide.
+local function hml_keys(key)
+	local win = vim.api.nvim_get_current_win()
+	local viewed = shows_page(win) and held_view(win) or nil
+	if viewed == nil then
+		return key
+	end
+	local shows = viewed.view.shows
+	local n = math.floor(#shows / 3)
+	local rows = {}
+	for k = 0, n - 1 do
+		if shows[n + k + 1] ~= vim.NIL then
+			rows[#rows + 1] = n + k + 1
+		end
+	end
+	if #rows == 0 then
+		return key
+	end
+	local line = shown_line(win, viewed, pick_row(key, rows, vim.v.count1))
+	local col = first_nonblank(line)
+	return "<Cmd>call cursor(" .. line .. ", " .. col .. ")<CR>"
+end
+
+-- The line <C-d>, <C-u>, <C-f> or <C-b> moves the cursor to in `win`, and its signed step.
+-- See specs/edit-in-place.md#vims-scroll-commands
+local function step_target(win, viewed, lhs)
+	local buf = vim.api.nvim_win_get_buf(win)
+	local shows = viewed.view.shows
+	local n = math.floor(#shows / 3)
+	local half = math.floor(n / 2)
+	local page = math.max(n - 2, 1)
+	local step = ({ ["<C-d>"] = half, ["<C-u>"] = -half, ["<C-f>"] = page, ["<C-b>"] = -page })[lhs]
+	local line = vim.fn.line(".")
+	local frame = viewed.view.frame
+	local range = active_range(win, buf)
+	local mine = range ~= nil
+		and range.tick == viewed.tick
+		and range.table_first == frame.first
+		and range.table_last == frame.last
+	local named = nil
+	if mine then
+		local row = vim.api.nvim_win_text_height(win, {
+			start_row = range.first - 1,
+			end_row = line - 1,
+			end_vcol = vim.fn.virtcol(".", 1)[1],
+		}).all - 1
+		named = function(entry)
+			return entry.row == row
+		end
+	else
+		local units = _G.wolf_units_at(buf, line)
+		local unit = units[1] and units[1].table_first
+		named = function(entry)
+			return entry.line ~= nil and entry.line == unit
+		end
+	end
+	local at = nil
+	local slot_end = nil
+	for i, entry in ipairs(shows) do
+		if entry ~= vim.NIL then
+			if at == nil and named(entry) then
+				at = i
+			end
+			if entry.row ~= nil then
+				slot_end = i
+			end
+		end
+	end
+	if at == nil then
+		at = line < shown_line(win, viewed, n + 1) and n + 1 or 2 * n
+	end
+	at = math.min(math.max(at, n + 1), 2 * n)
+	local target = at + step
+	-- The retarget renders the range left, so a unit below the slot moves up by what the slot grew.
+	local grown = type(viewed.view.grown) == "number" and math.floor(viewed.view.grown + 0.5) or 0
+	if slot_end ~= nil and target > slot_end then
+		target = math.max(target + grown, slot_end + 1)
+	end
+	target = math.min(math.max(target, 1), #shows)
+	return shown_line(win, viewed, target), step
+end
+
+-- H, M and L against the page's viewport, linewise after an operator.
+for _, key in ipairs({ "H", "M", "L" }) do
+	vim.keymap.set({ "n", "x" }, key, function()
+		return hml_keys(key)
+	end, { expr = true })
+	vim.keymap.set("o", key, function()
+		local keys = hml_keys(key)
+		if keys == key then
+			return key
+		end
+		return "V" .. keys
+	end, { expr = true })
+end
+
+local ALIGNS = { zt = "top", ["z<CR>"] = "top", zz = "middle", ["z."] = "middle", zb = "bottom", ["z-"] = "bottom" }
+local FIRST_NONBLANK = { ["z<CR>"] = true, ["z."] = true, ["z-"] = true }
+local STEPS = { ["<C-d>"] = true, ["<C-u>"] = true, ["<C-f>"] = true, ["<C-b>"] = true }
+
+-- The scroll keys raise the window's counts, which the refit reports, and flush though nothing
+-- on screen changed. Elsewhere, or with no view a key needs, each is Neovim's own.
+for _, lhs in ipairs({ "<C-e>", "<C-y>", "zt", "zz", "zb", "z<CR>", "z.", "z-", "<C-d>", "<C-u>", "<C-f>", "<C-b>" }) do
+	vim.keymap.set({ "n", "x" }, lhs, function()
+		local win = vim.api.nvim_get_current_win()
+		local viewed = STEPS[lhs] and held_view(win) or nil
+		if not shows_page(win) or (STEPS[lhs] and viewed == nil) then
+			vim.cmd("normal! " .. (vim.v.count > 0 and vim.v.count or "") .. vim.keycode(lhs))
+			return
+		end
+		local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
+		page_scrolls[win] = scroll
+		scroll.seq = scroll.seq + 1
+		if lhs == "<C-e>" then
+			scroll.cells = scroll.cells + vim.v.count1
+		elseif lhs == "<C-y>" then
+			scroll.cells = scroll.cells - vim.v.count1
+		elseif ALIGNS[lhs] then
+			if ALIGNS[lhs] and vim.v.count > 0 then
+				vim.fn.cursor(math.min(vim.v.count, vim.api.nvim_buf_line_count(0)), vim.fn.col("."))
+			end
+			if FIRST_NONBLANK[lhs] then
+				local line = vim.fn.line(".")
+				vim.fn.cursor(line, first_nonblank(line))
+			end
+			scroll.cells = 0
+			scroll.align = scroll.seq
+			scroll.to = ALIGNS[lhs]
+		else
+			local line, step = step_target(win, viewed, lhs)
+			local from = vim.fn.line(".")
+			if line > from then
+				vim.cmd("normal! " .. (line - from) .. "j")
+			elseif line < from then
+				vim.cmd("normal! " .. (from - line) .. "k")
+			end
+			scroll.cells = scroll.cells + step
+		end
+		refit(win, true)
+		vim.api.nvim__redraw({ win = win, valid = true, flush = true })
+	end)
 end
 
 -- The windows the list holds, for refit_and_flush.
@@ -3042,7 +3312,7 @@ function _G.wolf_setup_preview(chan)
 			end
 		end,
 	})
-	-- A scroll that moves no cursor, as <C-e> does.
+	-- A scroll that moves no cursor, as Neovim's own <C-e> does.
 	vim.api.nvim_create_autocmd("WinScrolled", {
 		group = group,
 		callback = function()

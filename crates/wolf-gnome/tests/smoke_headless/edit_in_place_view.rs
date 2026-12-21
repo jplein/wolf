@@ -1,8 +1,9 @@
 //! The edit-in-place view smokes: an edit pane that edits in place hands its page's view to core,
 //! so a scroll through an active range taller than the viewport shows the range's rows, scrolls
 //! nothing in answer and settles, a unit that fits takes no slice, and the wheel scrolls the page
-//! with no Neovim input; and a relaunch restores such a pane with its cursor's unit raw and in
-//! view (`specs/edit-in-place.md#the-slice`).
+//! with no Neovim input; a relaunch restores such a pane with its cursor's unit raw and in view
+//! (`specs/edit-in-place.md#the-slice`); and Vim's scroll commands act against the page's
+//! viewport (`specs/edit-in-place.md#vims-scroll-commands`).
 //!
 //! The observables are the cage log's lines and readbacks the captive Neovim writes. With
 //! `page_presentation::ACTIVE_RANGE_LOG_ENV` set, the app writes a reading of the page after each
@@ -1149,6 +1150,437 @@ fn a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage() {
         "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
         failures.len(),
         log.path.display(),
+        failures.join("\n")
+    );
+}
+
+// --- GK: Vim's scroll commands -----------------------------------------------------------------
+
+/// The Markdown buffer [`the_scroll_commands_scroll_the_page_under_cage`] edits in place. Its
+/// name carries no asserted term.
+const GK_DOC_FILE: &str = "gkdoc.md";
+
+/// How many paragraphs [`gk_body`] holds.
+const GK_PARAGRAPHS: u32 = 80;
+
+/// The line of paragraph 10, where the scenario puts the cursor.
+const GK_START_LINE: u32 = 19;
+
+/// The code [`SL_HELPERS`]' `page_script` exits with when a page script did not run, which
+/// [`SLA_EXITS`] holds.
+const GK_PAGE_SCRIPT_EXIT: i32 = 16;
+
+/// The text of [`GK_DOC_FILE`]: [`GK_PARAGRAPHS`] one-line paragraphs, each followed by a blank
+/// line but the last, so paragraph `k` stands on line `2k - 1`.
+fn gk_body() -> String {
+    let paragraphs: Vec<String> = (1..=GK_PARAGRAPHS)
+        .map(|k| format!("Scroll paragraph {k:02}."))
+        .collect();
+    paragraphs.join("\n\n")
+}
+
+/// The unit of the paragraph on `line` of [`gk_body`], as the readings name it.
+fn gk_unit(line: u32) -> String {
+    format!("{line}-{}", line + 1)
+}
+
+/// Panics as a premise of `smoke` unless [`gk_body`]'s units are each paragraph's line and the
+/// blank line after it, and the last paragraph's line alone, which [`gk_unit`] names.
+fn assert_gk_units(smoke: &str) {
+    let table: Vec<(u32, u32)> = unit_table(&format!("{}\n", gk_body()))
+        .iter()
+        .map(|unit| (unit.first_line, unit.last_line))
+        .collect();
+    let mut units: Vec<(u32, u32)> = (1..GK_PARAGRAPHS).map(|k| (2 * k - 1, 2 * k)).collect();
+    units.push((2 * GK_PARAGRAPHS - 1, 2 * GK_PARAGRAPHS - 1));
+    assert_eq!(
+        table, units,
+        "{smoke}: premise: {GK_DOC_FILE}'s unit table must be the units the assertions name"
+    );
+}
+
+/// The page script of the reading `@LABEL@`, which answers as one JSON string `metrics()`'s cell
+/// height, `innerHeight`, `scrollY`, the root's `scrollHeight`, the hidden units, the slot's and
+/// the drawn cursor's tops in the viewport, and the units the page shows at the middle of the
+/// viewport's last whole row and of the row two above it. A height names the unit whose box, or
+/// the slot, has the least top of those whose bottom lies below it, the rule the page's view
+/// names a row by (`specs/markdown-stylesheet.md#the-view`).
+const GK_SCRIPT_TEMPLATE: &str = r#"(function () {
+  var logic = window.__wolfInPlace;
+  var m = logic ? logic.metrics() : null;
+  var first = document.body.firstChild;
+  var key = first && first.nodeType === Node.ELEMENT_NODE
+    ? first.getAttribute('data-wolf-key') : null;
+  var unitOf = function (e) {
+    var r = /^(\d+-\d+) (\S+)$/.exec(e.getAttribute('data-wolf-unit'));
+    return r && r[2] === key ? r[1] : null;
+  };
+  var tagged = Array.prototype.filter.call(
+    document.querySelectorAll('[data-wolf-unit]'), function (e) { return unitOf(e) !== null; });
+  var hidden = tagged.filter(function (e) {
+    return getComputedStyle(e).display === 'none';
+  }).map(unitOf);
+  var boxes = tagged.filter(function (e) {
+    return getComputedStyle(e).display !== 'none';
+  }).map(function (e) {
+    var r = e.getBoundingClientRect();
+    return { unit: unitOf(e), top: r.top, bottom: r.bottom };
+  });
+  var slot = document.querySelector('.wolf-slot');
+  var slotBox = slot ? slot.getBoundingClientRect() : null;
+  if (slotBox && hidden.length === 1) {
+    boxes.push({ unit: hidden[0], top: slotBox.top, bottom: slotBox.bottom });
+  }
+  var shownAt = function (y) {
+    var best = null;
+    boxes.forEach(function (b) {
+      if (b.bottom > y && (best === null || b.top < best.top)) { best = b; }
+    });
+    return best ? best.unit : null;
+  };
+  var cursor = slot ? slot.querySelector('.wolf-cursor') : null;
+  var n = m ? Math.max(1, Math.floor(window.innerHeight / m.height)) : 0;
+  var reading = m ? {
+    cell: m.height,
+    viewport: window.innerHeight,
+    scrollY: window.scrollY,
+    scrollHeight: document.documentElement.scrollHeight,
+    hidden: hidden,
+    slotTop: slotBox ? slotBox.top : null,
+    cursorTop: cursor ? cursor.getBoundingClientRect().top : null,
+    bottom: shownAt((n - 0.5) * m.height),
+    higher: shownAt((n - 2.5) * m.height)
+  } : null;
+  return JSON.stringify({ label: '@LABEL@', target: null, reading: reading });
+})()"#;
+
+/// One reading a [`GK_SCRIPT_TEMPLATE`] script answered.
+#[derive(Debug)]
+struct GkReading {
+    /// `metrics()`'s cell height.
+    cell: f64,
+    /// `innerHeight`.
+    viewport: f64,
+    /// `scrollY`.
+    scroll_y: f64,
+    /// The root's `scrollHeight`.
+    scroll_height: f64,
+    /// The hidden units, each `F-L`.
+    hidden: Vec<String>,
+    /// The slot's top in the viewport, `None` with no slot.
+    slot_top: Option<f64>,
+    /// The drawn cursor's top in the viewport, `None` with no cursor.
+    cursor_top: Option<f64>,
+    /// The unit shown at the middle of the viewport's last whole row.
+    bottom: Option<String>,
+    /// The unit shown two rows above that.
+    higher: Option<String>,
+}
+
+impl GkReading {
+    /// Parses the reading of a page-script answer's raw JSON, `None` for `null` or anything else
+    /// that is no reading.
+    fn parse(raw: &str) -> Option<Self> {
+        let value: Value = serde_json::from_str(raw).ok()?;
+        let r = &value["reading"];
+        let number = |key: &str| r[key].as_f64();
+        let unit = |key: &str| r[key].as_str().map(str::to_owned);
+        Some(Self {
+            cell: number("cell")?,
+            viewport: number("viewport")?,
+            scroll_y: number("scrollY")?,
+            scroll_height: number("scrollHeight")?,
+            hidden: r["hidden"]
+                .as_array()?
+                .iter()
+                .map(|u| u.as_str().map(str::to_owned))
+                .collect::<Option<_>>()?,
+            slot_top: number("slotTop"),
+            cursor_top: number("cursorTop"),
+            bottom: unit("bottom"),
+            higher: unit("higher"),
+        })
+    }
+
+    /// The page's maximum scroll.
+    fn scroll_max(&self) -> f64 {
+        self.scroll_height - self.viewport
+    }
+}
+
+/// The readings [`GK_BODY`] has the page answer, in order.
+const GK_READINGS: [&str; 4] = ["R1", "R2", "R3", "R4"];
+
+/// The markers [`GK_BODY`] writes to stderr, in order; each splits the cage log.
+const GK_MARKERS: [&str; 4] = ["GK_M1_ARRIVED", "GK_M2_ZT", "GK_M3_CTRL_D", "GK_M4_L"];
+
+/// What each of [`GK_BODY`]'s exit codes means, for failure messages.
+const GK_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH, its \
+     org.gtk.Actions.Activate of the page-script action exited non-zero, or the app logged no \
+     further answer line, so the action is not installed or WOLF_SMOKE_PAGE_SCRIPT did not arm \
+     it.";
+
+/// Body of [`the_scroll_commands_scroll_the_page_under_cage`], appended to [`POINTER_PREAMBLE`],
+/// [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
+///
+/// Open [`GK_DOC_FILE`] on [`GK_START_LINE`] and toggle it in place; R1, M1. Type `zt`; R2, M2.
+/// Type Ctrl+D; R3, M3. Type `L`; R4, M4. Each reading follows a settle, which also lets the view
+/// the page answers after it presents reach Neovim before the next key.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// | code | meaning |
+/// | --- | --- |
+/// | `16` | a page script did not run, as [`SL_HELPERS`]' `page_script` exits |
+const GK_BODY: &str = r#"
+if ! command -v gdbus >/dev/null 2>&1; then
+    echo "wolf-gnome scroll-command smoke: gdbus is not on PATH; the dev shell's pkgs.glib installs it." >&2
+    exit 16
+fi
+
+nvim_ex "e $GK_DOC"
+nvim_ex "call cursor($GK_START, 1)"
+nvim_ex "WolfToggleEditInPlace"
+sleep "$FR_PAGE_SETTLE"
+page_script "$GK_R1"
+echo "$GK_M1" >&2
+
+wtype -- zt
+sleep "$EXCHANGE_SETTLE"
+page_script "$GK_R2"
+echo "$GK_M2" >&2
+
+wtype -M ctrl -k d -m ctrl
+sleep "$EXCHANGE_SETTLE"
+page_script "$GK_R3"
+echo "$GK_M3" >&2
+
+wtype -- L
+sleep "$EXCHANGE_SETTLE"
+page_script "$GK_R4"
+echo "$GK_M4" >&2
+
+hsend quit
+exit 0
+"#;
+
+/// **Vim's scroll commands in an edit-in-place page: `zt` scrolls the cursor's row to the
+/// viewport's top, Ctrl+D scrolls the page about half its viewport and moves the cursor into a
+/// later unit, which turns raw, and `L` moves the cursor into the unit the page shows at its
+/// viewport's bottom (`specs/edit-in-place.md#vims-scroll-commands`).**
+///
+/// ## The scenario
+///
+/// One launch in a lone pane at the default font, with `ACTIVE_RANGE_LOG_ENV` and
+/// [`SMOKE_PAGE_SCRIPT_ENV`] set. [`GK_BODY`] walks [`GK_DOC_FILE`] through its keys, the page
+/// answering [`GK_READINGS`] in turn and [`GK_MARKERS`] splitting the cage log. The window is the
+/// one R1's answer names. "Unit `u` at height `y`" is the unit [`GK_SCRIPT_TEMPLATE`] names
+/// there; "the last row's unit" is the one at the middle of the viewport's last whole row.
+///
+/// ## Assertions
+///
+/// Preconditions panic first. The assertions are each evaluated and collected, and the test fails
+/// at the end listing every failed one by its ID.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | [`gk_body`]'s unit table is the paragraphs' units; the scenario ran; each marker is one whole line of the cage log, in order; every page-script line parses; each reading has one answer, all from one window, and each answer holds a reading | precondition |
+/// | — | R1 hides paragraph 10's unit, its drawn cursor's top lies at least a cell below the viewport's top, and the page can scroll that row to its top | premise |
+/// | GK1 | R2's drawn cursor's top lies in `[0, 1)` px of the viewport's top | discriminator |
+/// | — | R2's page has a viewport of room below its scroll | premise |
+/// | GK2 | R3's `scrollY` lies at least half the viewport less a cell below R2's, and R3 hides one unit, later than R2's, with a drawn cursor | discriminator |
+/// | — | R3's last row's unit is neither R3's hidden unit nor the unit two rows higher | premise |
+/// | GK3 | R4 hides exactly R3's last row's unit, with the drawn cursor on its first row | discriminator |
+///
+/// ## Premises
+///
+/// - Those of the module's doc.
+/// - The page can scroll paragraph 10's row to its top and has room below for Ctrl+D: R1's and
+///   R2's premise rows check it on every run.
+#[test]
+fn the_scroll_commands_scroll_the_page_under_cage() {
+    const SMOKE: &str = "the_scroll_commands_scroll_the_page_under_cage";
+
+    assert_gk_units(SMOKE);
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    write_relaunch_fixtures(SMOKE, &cwd, &[(GK_DOC_FILE, &gk_body())]);
+    let out_png = runtime_dir.join("wolf_gnome_gk_unused.png");
+    let scripts: Vec<(&str, PathBuf)> = GK_READINGS
+        .iter()
+        .map(|&label| {
+            let path = runtime_dir.join(format!("wolf_gnome_gk_{label}.js"));
+            std::fs::write(&path, GK_SCRIPT_TEMPLATE.replace("@LABEL@", label)).unwrap_or_else(
+                |e| {
+                    panic!(
+                        "{SMOKE}: failed to write the script {}: {e}",
+                        path.display()
+                    )
+                },
+            );
+            (label, path)
+        })
+        .collect();
+
+    let script = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{SL_HELPERS}\n{GK_BODY}");
+    let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &out_png);
+    cmd.env(ACTIVE_RANGE_LOG_ENV, "1")
+        .env(SMOKE_PAGE_SCRIPT_ENV, "1")
+        .env("SL_APP_ID", TM_APP_ID)
+        .env("SL_APP_PATH", TM_APP_PATH)
+        .env("SL_ACTION", SMOKE_PAGE_SCRIPT_ACTION)
+        .env("SL_PREFIX", SL_SCRIPT_PREFIX)
+        .env("SL_LOG", runtime_dir.join(CAGE_LOG_NAME))
+        .env("GK_DOC", GK_DOC_FILE)
+        .env("FR_PAGE_SETTLE", FR_PAGE_SETTLE)
+        .env("GK_START", GK_START_LINE.to_string());
+    for (label, path) in &scripts {
+        cmd.env(format!("GK_{label}"), path);
+    }
+    for (n, marker) in GK_MARKERS.iter().enumerate() {
+        cmd.env(format!("GK_M{}", n + 1), marker);
+    }
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless scroll-command scenario");
+    if status.code() != Some(GK_PAGE_SCRIPT_EXIT) {
+        assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
+    }
+    assert!(
+        status.success(),
+        "{SMOKE}: the scenario exited {status}. {GK_CODES}"
+    );
+
+    // --- Preconditions ----------------------------------------------------------------
+    let log = SlLog::read(SMOKE, &runtime_dir, &GK_MARKERS);
+    log.print(SMOKE);
+    let r = |label: &str| log.answer(SMOKE, label);
+    let win = r("R1").win;
+    let others: Vec<(&str, i64)> = log
+        .answers
+        .iter()
+        .filter(|a| a.win != win)
+        .map(|a| (a.label.as_str(), a.win))
+        .collect();
+    assert!(
+        others.is_empty(),
+        "{SMOKE}: precondition: every page script must run in window {win}'s page, R1's, in a \
+         lone pane; these ran elsewhere: {others:?}"
+    );
+    let reading = |label: &str| {
+        GkReading::parse(&r(label).raw).unwrap_or_else(|| {
+            panic!(
+                "{SMOKE}: precondition: {label} must hold a reading, the page logic answering its \
+                 cell; it answered {}",
+                r(label).raw
+            )
+        })
+    };
+    let [r1, r2, r3, r4] = GK_READINGS.map(reading);
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+
+    let start = gk_unit(GK_START_LINE);
+    pt_check(
+        &mut failures,
+        "GK1",
+        r1.hidden == [start.as_str()]
+            && r1.cursor_top.is_some_and(|top| {
+                top >= r1.cell && r1.scroll_y + top <= r1.scroll_max() + FR_TOLERANCE_PX
+            }),
+        || {
+            format!(
+                "premise: R1 must hide {start}, the cursor's unit, its drawn cursor's top lying \
+                 at least a cell below the viewport's top and within the page's maximum scroll \
+                 {} of it; R1 is {r1:?}",
+                r1.scroll_max()
+            )
+        },
+    );
+    pt_check(
+        &mut failures,
+        "GK1",
+        r2.cursor_top.is_some_and(|top| (0.0..1.0).contains(&top)),
+        || {
+            format!(
+                "after zt, R2's drawn cursor's top must lie in [0, 1) px of the viewport's top; \
+                 it is {:?}, and R1's was {:?}. A top unchanged is a zt that scrolled no page; R2 \
+                 is {r2:?}",
+                r2.cursor_top, r1.cursor_top
+            )
+        },
+    );
+
+    let rise = r2.viewport / 2.0 - r2.cell;
+    pt_check(
+        &mut failures,
+        "GK2",
+        r2.scroll_y + r2.viewport <= r2.scroll_max(),
+        || {
+            format!(
+                "premise: R2's page must have a viewport of room below its scroll, so Ctrl+D's \
+                 scroll is not clamped; R2 is {r2:?}"
+            )
+        },
+    );
+    let first_line = |unit: &str| unit.split('-').next().and_then(|f| f.parse::<u32>().ok());
+    let later = r3.hidden.len() == 1
+        && first_line(&r3.hidden[0]).is_some_and(|f| f > GK_START_LINE)
+        && r3.cursor_top.is_some();
+    pt_check(
+        &mut failures,
+        "GK2",
+        r3.scroll_y - r2.scroll_y >= rise && later,
+        || {
+            format!(
+                "after Ctrl+D, R3's scrollY must lie at least half the viewport less a cell, \
+                 {rise} px, below R2's {}, and R3 must hide one unit later than {start}, with a \
+                 drawn cursor; R3 scrolled {} px and hides {:?}. 0 px is a Ctrl+D that moved no \
+                 page; R3 is {r3:?}",
+                r2.scroll_y,
+                r3.scroll_y - r2.scroll_y,
+                r3.hidden
+            )
+        },
+    );
+
+    let bottom = r3.bottom.clone();
+    pt_check(
+        &mut failures,
+        "GK3",
+        bottom.is_some() && bottom != r3.higher && r3.hidden.first() != bottom.as_ref(),
+        || {
+            format!(
+                "premise: R3's last row's unit must be neither its hidden unit nor the unit two \
+                 rows higher, so an L two rows short lands elsewhere; R3 is {r3:?}"
+            )
+        },
+    );
+    let on_first_row = r4
+        .cursor_top
+        .zip(r4.slot_top)
+        .is_some_and(|(cursor, slot)| near(cursor, slot));
+    pt_check(
+        &mut failures,
+        "GK3",
+        bottom.as_ref().is_some_and(|b| r4.hidden == [b.as_str()]) && on_first_row,
+        || {
+            format!(
+                "after L, R4 must hide {bottom:?}, the unit R3 showed at its viewport's last \
+                 whole row, with the drawn cursor on its first row, the slot's top; R4 hides {:?} \
+                 with the cursor's top {:?} and the slot's {:?}. {:?} is the unit two rows \
+                 higher; R4 is {r4:?}",
+                r4.hidden, r4.cursor_top, r4.slot_top, r3.higher
+            )
+        },
+    );
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
+        failures.len(),
+        log.fr.path.display(),
         failures.join("\n")
     );
 }

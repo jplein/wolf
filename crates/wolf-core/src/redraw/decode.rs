@@ -14,8 +14,8 @@ use crate::command::Command;
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::render::{
     Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, InPlaceFrame, MarkdownCursor,
-    ModeInfo, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, TabFiles, ThemeColors, ThemeGroup,
-    Viewport, WinBuffer,
+    ModeInfo, PageScroll, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, RowAt, TabFiles,
+    ThemeColors, ThemeGroup, Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -116,7 +116,8 @@ const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 /// `wolf_set_in_place` last listed whose buffer took a unit table, after each change that can
 /// move the window's active range (`specs/edit-in-place.md#the-refit`). The
 /// payload is flat scalars, `[win, buf, tick, table_first, table_last, first_line, last_line,
-/// rows, top_line, skipcol, anchor, act]`, which the fold keeps as the window's
+/// rows, top_line, skipcol, anchor, act, seq, cells, align, to]`, the last four the window's
+/// [`PageScroll`], which the fold keeps as the window's
 /// [`InPlaceFrame`](crate::render::InPlaceFrame).
 const REFIT_EVENT: &str = "wolf_refit";
 
@@ -724,8 +725,10 @@ fn current_file(args: &[Value]) -> CurrentFile {
     }
 }
 
-/// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle or another
-/// argument is no unsigned integer. Each line and count saturates at `u32::MAX`.
+/// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle, `cells` no
+/// integer, `to` no string or another argument no unsigned integer. Each line and count
+/// saturates at `u32::MAX`. `to` maps `"top"`, `"middle"` and `"bottom"`, and any other string to
+/// `None`.
 fn refit(args: &[Value]) -> Option<Event> {
     let count = |at: usize| {
         args.get(at)
@@ -747,6 +750,17 @@ fn refit(args: &[Value]) -> Option<Event> {
             anchor: count(10)?,
             act: args.get(11).and_then(Value::as_u64)?,
             body_version: 0,
+            scroll: PageScroll {
+                seq: args.get(12).and_then(Value::as_u64)?,
+                cells: args.get(13).and_then(Value::as_i64)?,
+                align: args.get(14).and_then(Value::as_u64)?,
+                to: match args.get(15).and_then(Value::as_str)? {
+                    "top" => Some(RowAt::Top),
+                    "middle" => Some(RowAt::Middle),
+                    "bottom" => Some(RowAt::Bottom),
+                    _ => None,
+                },
+            },
         },
     })
 }

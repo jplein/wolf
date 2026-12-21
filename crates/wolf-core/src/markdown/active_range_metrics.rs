@@ -21,8 +21,9 @@ use serde_json::Value;
 
 use super::active_range::ACTIVE_RANGE_SCRIPT;
 use super::presentation::Presentation;
-use super::slice::{PageView, ViewedFrame};
+use super::slice::{PageView, Shown, ViewedFrame};
 use super::{render_body, unit_table};
+use crate::render::RowAt;
 
 mod rows;
 
@@ -626,14 +627,16 @@ impl Fixture {
     /// - `resize <height> [<premise>]`, the range in force behind a slot of a new height, only
     ///   while an `activate`, `present` or `swap-present` is in force;
     /// - `present <range> <rows> [anchor <a>] [lines <n>] [cursor <row> <col> <shape>
-    ///   [<percent>]] [unfocused] [scrolled] [change <k>] [<premise>]`, the options in that
-    ///   order, which presents the range as `activate` takes it, `<rows>` rows tall with `<a>` of
-    ///   them above the window, drawing `<n>` lines of sample rows, with the cursor at that line
-    ///   and column, of the shape `block`, `vertical` or `horizontal` and a bar `<percent>` of the
-    ///   cell, in a pane that is not focused with `unfocused`, answering a scroll with
-    ///   `scrolled`, and with line `<k>` changed from the same step without it. Its frame's `act`
-    ///   is one more than the largest a step composed before it, or with `scrolled` the latest
-    ///   present step's, `0` when there is none;
+    ///   [<percent>]] [unfocused] [scrolled] [change <k>] [commands <seq> <cells> [<align>
+    ///   <to>]] [<premise>]`, the options in that order, which presents the range as `activate`
+    ///   takes it, `<rows>` rows tall with `<a>` of them above the window, drawing `<n>` lines of
+    ///   sample rows, with the cursor at that line and column, of the shape `block`, `vertical` or
+    ///   `horizontal` and a bar `<percent>` of the cell, in a pane that is not focused with
+    ///   `unfocused`, answering a scroll with `scrolled`, with line `<k>` changed from the same
+    ///   step without it, and with the frame's scroll counts `commands` gives, `<cells>` a signed
+    ///   whole number and `<to>` `top`, `middle` or `bottom`, all `0` without it. Its frame's
+    ///   `act` is one more than the largest a step composed before it, or with `scrolled` the
+    ///   latest present step's, `0` when there is none;
     /// - `swap-present`, with `present`'s words, which swaps the pushed body into the page and
     ///   presents with the scroll position read before the swap;
     /// - `scroll top`, or `scroll <label>` to the top of the label's unit;
@@ -834,8 +837,9 @@ impl Fixture {
     /// Each step's canonical text, in order: `activate F-L H[ premise]` for an `activate` or a
     /// `resize`, `F-L` the range's first and last line and `H` the height in Rust's `{}` form,
     /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ scrolled][ change
-    /// K][ premise]` for a `present`, every option written out, the same after `swap-present` for
-    /// one, `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
+    /// K][ commands SEQ CELLS[ ALIGN TO]][ premise]` for a `present`, every option written out
+    /// but `commands`, which is written only with a `SEQ` above `0`, the same after
+    /// `swap-present` for one, `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
     /// `fail-face` or `deactivate`. The scenario's readings name their steps by these texts.
     pub fn steps(&self) -> &[String] {
         &self.steps
@@ -1127,10 +1131,12 @@ pub enum Rule {
     Rows,
     /// § The cell: what `metrics()` and `cell()` answer.
     Cell,
-    /// § Page rules: what stays where across a change, the least whole scroll, and every scroll
-    /// a whole-pixel `scrollTo`.
+    /// § Page rules: what stays where across a change, the least whole scroll, the scroll a
+    /// presentation's commands leave, and every scroll a whole-pixel `scrollTo`.
     PageRules,
-    /// § The view: what `view()` answers.
+    /// § The view: what `view()` answers, what its `shows` names at each row around the viewport,
+    /// and its `grown` against how far the first unit below the slot moved since the latest
+    /// reading with no slot.
     View,
     /// A fixture's premise: the page sets up the case a step or `every-kind` declares.
     Premise,
@@ -1514,6 +1520,9 @@ impl Judge<'_> {
 /// `fixture`, and returns one violation per failed comparison, in step order.
 ///
 /// Positions are in the document's coordinates and compared to within a hundredth of a pixel.
+/// A view's `grown` is judged against the latest earlier reading in which no slot stands, the one
+/// before the first step included, unless a `swap`, `swap-present`, `cut` or `fail-face` step
+/// came after it, and is not judged without one.
 /// Readings whose steps are not the fixture's are [`CheckError::Steps`], judged by no rule;
 /// readings missing a key the script writes are [`CheckError::Readings`].
 pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckError> {
@@ -1555,6 +1564,8 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     // A cut leaves the page without a unit's tags, so they are not judged against `before`.
     let mut cut = false;
     let mut previous = before;
+    // The latest reading with no slot that no swap, cut or failed face came after: `grown`'s.
+    let mut unslotted = before.slots.is_empty().then_some(before);
     let asked = fixture.asked_cells();
     for (index, ((op, step), asked)) in fixture
         .ops
@@ -1620,17 +1631,27 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         }
         rows::check_cells(&mut judge, reading, presented, asked);
         if let Op::View(premise) = op {
-            check_view(&mut judge, reading, presented, *premise);
+            check_view(&mut judge, reading, presented, *premise, unslotted);
+        }
+        if matches!(
+            op,
+            Op::Swap | Op::Present { swap: true, .. } | Op::Cut(_) | Op::FailFace
+        ) {
+            unslotted = None;
+        }
+        if reading.slots.is_empty() {
+            unslotted = Some(reading);
         }
         let tags_kept = tags_match && same_tags(previous, reading);
-        // A present acts when the presentation the page drew before is of another act, or none.
-        let acted = match op {
-            Op::Present { presentation, .. } => {
-                was_presented.is_none_or(|was| was.frame.act != presentation.frame.act)
-            }
-            _ => false,
-        };
-        check_page(&mut judge, op, left, previous, reading, tags_kept, acted);
+        check_page(
+            &mut judge,
+            op,
+            left,
+            previous,
+            reading,
+            tags_kept,
+            was_presented,
+        );
         previous = reading;
     }
     Ok(judge.found)
@@ -1938,13 +1959,15 @@ fn check_slot(judge: &mut Judge, reading: &Reading, height: Option<f64>, present
 
 /// `View` and the step's `Premise`: with `presented` in force and one slot, both answers are one
 /// string that parses as a [`PageView`] of the presentation's frame, whose `top` and `height` are
-/// the scroll position less the slot's top and the viewport's height in baseline units; with none
-/// in force both are `null`.
+/// the scroll position less the slot's top and the viewport's height in baseline units, whose
+/// `shows` names what [`check_shows`] wants at each row, and whose `grown` [`check_grown`] judges
+/// against `reference`; with none in force both are `null`.
 fn check_view(
     judge: &mut Judge,
     reading: &Reading,
     presented: Option<&Presentation>,
     premise: Option<ViewPremise>,
+    reference: Option<&Reading>,
 ) {
     let slot = match reading.slots.as_slice() {
         [slot] => Some(slot.rect),
@@ -2041,12 +2064,173 @@ fn check_view(
                 ),
             );
         }
+        check_shows(judge, reading, rect, frame.rows, &view.shows);
+        if let Some(reference) = reference {
+            check_grown(judge, reading, reference, rect, view.grown);
+        }
     }
+}
+
+/// `View`: `shows` names, for each of the `3n` rows from a viewport above the viewport to one
+/// below, `n` the viewport's whole baseline units and at least 1, what the page draws at the
+/// row's middle: `null` above the document's top or at or below its end, and otherwise the box
+/// whose top is least among the slot's and each displayed unit's whose bottom lies below it, or
+/// with none the box whose top is greatest. A unit's box is the union of its tags' rects and is
+/// named by its first line; the slot is named by the range row it draws there, its first above
+/// it and its last below it. A row whose middle lies within [`TOLERANCE_PX`] of an edge it is
+/// decided by is skipped.
+fn check_shows(
+    judge: &mut Judge,
+    reading: &Reading,
+    slot: Rect,
+    rows: u32,
+    shows: &[Option<Shown>],
+) {
+    let base = reading.baseline;
+    let n = ((reading.inner_height / base).floor() as usize).max(1);
+    if shows.len() != 3 * n {
+        judge.fail(
+            Rule::View,
+            format!(
+                "view()'s shows holds {} rows, wants 3 × {n}, a viewport's whole rows above it, \
+                 its own and as many below",
+                shows.len()
+            ),
+        );
+        return;
+    }
+    let end = reading.scroll_max + reading.inner_height;
+    let mut boxes: Vec<(f64, f64, Option<u32>)> = vec![(slot.top, slot.bottom, None)];
+    for tag in &reading.units {
+        let (Some(rect), Some((first, _))) = (tag.rect, tag.lines()) else {
+            continue;
+        };
+        match boxes.iter_mut().find(|(.., line)| *line == Some(first)) {
+            Some(unit) => {
+                unit.0 = unit.0.min(rect.top);
+                unit.1 = unit.1.max(rect.bottom);
+            }
+            None => boxes.push((rect.top, rect.bottom, Some(first))),
+        }
+    }
+    let rows_edges = (0..=rows).map(|k| slot.top + f64::from(k) * base);
+    let edges: Vec<f64> = [0.0, end]
+        .into_iter()
+        .chain(boxes.iter().flat_map(|&(top, bottom, _)| [top, bottom]))
+        .chain(rows_edges)
+        .collect();
+    for (index, read) in shows.iter().enumerate() {
+        let at = reading.scroll_y + (index as f64 - n as f64 + 0.5) * base;
+        if edges.iter().any(|&edge| (at - edge).abs() <= TOLERANCE_PX) {
+            continue;
+        }
+        let want = if at < 0.0 || at >= end {
+            None
+        } else {
+            let best = boxes
+                .iter()
+                .filter(|&&(_, bottom, _)| bottom > at)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .or_else(|| boxes.iter().reduce(|a, b| if b.0 > a.0 { b } else { a }));
+            best.map(|&(_, _, line)| match line {
+                Some(line) => Shown::Line(line),
+                None if at < slot.top => Shown::Row(0),
+                None if at >= slot.bottom => Shown::Row(rows.saturating_sub(1)),
+                None => Shown::Row(((at - slot.top) / base).floor() as u32),
+            })
+        };
+        if *read != want {
+            judge.fail(
+                Rule::View,
+                format!(
+                    "view()'s shows reads {read:?} at row {index}, the height {at}, wants {want:?}"
+                ),
+            );
+        }
+    }
+}
+
+/// `View`: `grown` in baseline units is how far the first unit displayed at or below the slot's
+/// bottom moved since `reference`, the latest reading with no slot, judged when that unit was
+/// displayed there too.
+fn check_grown(judge: &mut Judge, reading: &Reading, reference: &Reading, slot: Rect, grown: f64) {
+    let below = reading
+        .units
+        .iter()
+        .zip(&reference.units)
+        .find_map(|(tag, was)| match (tag.rect, was.rect) {
+            (Some(now), Some(then))
+                if tag.unit == was.unit && now.top >= slot.bottom - TOLERANCE_PX =>
+            {
+                Some((tag, now.top, then.top))
+            }
+            _ => None,
+        });
+    let Some((tag, now, then)) = below else {
+        return;
+    };
+    if !eq(grown * reading.baseline, now - then) {
+        judge.fail(
+            Rule::View,
+            format!(
+                "view() reads the grown {grown}, and {} below the slot stands at {now}, from \
+                 {then} with no slot, wants {} cells",
+                tag.name(),
+                (now - then) / reading.baseline
+            ),
+        );
+    }
+}
+
+/// Where a present step of `p` scrolls from `s0` by its frame's scroll commands, against
+/// `before`, the presentation the page drew before, with `slot` the slot after the step, and
+/// whether it aligned the cursor's row. Nothing runs without `before` or with a `seq` not above
+/// its; an alignment that rose scrolls the cursor's row to the top, middle or bottom first, and
+/// then the cells since it, and otherwise the cells since `before`, each step clamped to the
+/// page.
+fn commanded(
+    p: &Presentation,
+    before: Option<&Presentation>,
+    s0: f64,
+    slot: Option<Rect>,
+    reading: &Reading,
+) -> (f64, bool) {
+    let (now, Some(was)) = (&p.frame.scroll, before.map(|b| &b.frame.scroll)) else {
+        return (s0, false);
+    };
+    if now.seq <= was.seq {
+        return (s0, false);
+    }
+    // Math.round's half rounds up, where f64::round's rounds away from zero.
+    let round = |v: f64| (v + 0.5).floor();
+    let clamp = |v: f64| v.min(reading.scroll_max).max(0.0);
+    let base = reading.baseline;
+    let realigned = now.align > was.align;
+    let mut from = s0;
+    let mut aligned = false;
+    if let (true, Some(cursor), Some(rect), Some(to)) = (realigned, &p.cursor, slot, now.to) {
+        let row = rect.top + (f64::from(p.frame.anchor) + cursor.row as f64) * base;
+        let placed = match to {
+            RowAt::Top => row.floor(),
+            RowAt::Middle => round(row + base / 2.0 - reading.inner_height / 2.0),
+            RowAt::Bottom => (row + base - reading.inner_height).ceil(),
+        };
+        from = clamp(placed);
+        aligned = true;
+    }
+    let cells = if realigned {
+        now.cells
+    } else {
+        now.cells - was.cells
+    };
+    (clamp(round(from + cells as f64 * base)), aligned)
 }
 
 /// `PageRules` and the step's `Premise`: what keeps its box across the step, the scroll position
 /// after it, a whole `scrollY`, and every scroll call a whole-pixel `scrollTo`. A present step
-/// with a cursor follows it only when `acted`, and otherwise holds.
+/// first runs its frame's scroll commands against `before`, the presentation the page drew
+/// before, as [`commanded`] gives, and with a cursor then follows it only when it acted, its
+/// `act` differing from `before`'s or with none, and no alignment ran; otherwise it holds.
 fn check_page(
     judge: &mut Judge,
     op: &Op,
@@ -2054,13 +2238,21 @@ fn check_page(
     previous: &Reading,
     reading: &Reading,
     tags_kept: bool,
-    acted: bool,
+    before: Option<&Presentation>,
 ) {
     let rule = Rule::PageRules;
     let s0 = previous.scroll_y;
     let slot = match reading.slots.as_slice() {
         [slot] => Some(slot.rect),
         _ => None,
+    };
+    let (from, aligned, acted) = match op {
+        Op::Present { presentation, .. } => {
+            let (from, aligned) = commanded(presentation, before, s0, slot, reading);
+            let acted = before.is_none_or(|was| was.frame.act != presentation.frame.act);
+            (from, aligned, acted)
+        }
+        _ => (s0, false, false),
     };
 
     let kept_above: Option<u32> = match op {
@@ -2105,16 +2297,17 @@ fn check_page(
         }
         _ => None,
     };
-    let held = s0.min(reading.scroll_max).max(0.0);
+    let held = from.min(reading.scroll_max).max(0.0);
     let want = match (op, shown, slot) {
         (_, Some((premise, row)), Some(rect)) => {
-            let (want, lo, hi) = target(s0, rect.top, rect.bottom, height, row);
+            let (want, lo, hi) = target(from, rect.top, rect.bottom, height, row);
             if let Some(premise) = premise {
                 check_premise(judge, premise, s0, height, rect, row, (lo, hi));
             }
             let still = matches!(
                 op,
-                Op::Present { presentation, .. } if presentation.cursor.is_none() || !acted
+                Op::Present { presentation, .. }
+                    if presentation.cursor.is_none() || !acted || aligned
             );
             Some(if still {
                 held
@@ -2132,7 +2325,7 @@ fn check_page(
             judge.fail(
                 rule,
                 format!(
-                    "scrollY reads {}, wants {want}, from {s0}",
+                    "scrollY reads {}, wants {want}, from {s0}, {from} after the scroll commands",
                     reading.scroll_y
                 ),
             );

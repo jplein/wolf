@@ -5,7 +5,7 @@
 //! Neither front-end reads a cell to build it: each passes the string `build` answers to the
 //! page unchanged.
 
-use crate::render::{CursorShape, Grid, Rgb, Snapshot};
+use crate::render::{CursorShape, Grid, PageScroll, Rgb, Snapshot};
 
 /// The share of the cell a bar cursor takes, in percent, when its mode gives none: the default
 /// both front-ends' own cursors use.
@@ -43,6 +43,9 @@ pub struct PresentedFrame {
     /// The frame's [`InPlaceFrame::act`](crate::InPlaceFrame::act), which `present()` compares
     /// with that of the presentation it drew before.
     pub act: u64,
+    /// The frame's [`InPlaceFrame::scroll`](crate::InPlaceFrame::scroll), whose commands
+    /// `present()` runs once each.
+    pub scroll: PageScroll,
 }
 
 /// Cells of one row that the page draws as one element, pinned to the column it starts at.
@@ -136,6 +139,7 @@ fn presentation(snapshot: &Snapshot, win: i64, focused: bool) -> Option<Presenta
             rows: frame.rows,
             anchor: frame.anchor,
             act: frame.act,
+            scroll: frame.scroll,
         },
         lines,
         cursor: on_grid.then(|| cursor(snapshot, grid)),

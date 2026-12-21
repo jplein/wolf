@@ -1,6 +1,6 @@
 # Edit in place
 
-This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, and the slice of a tall range that the page's view asks for. A difference between this file and the code is a bug in one of the two.
+This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, the slice of a tall range that the page's view asks for, and Vim's scroll commands remapped against the page's viewport. A difference between this file and the code is a bug in one of the two.
 
 It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its unit tags, slot, rows, cell and page rules, is in [Active range](markdown-stylesheet.md#active-range). The snapshot fields of an `in_place` window are in [Output: preview](architecture.md#output-preview-core--front-end), and [the `init.lua` contract](init-lua-contract.md) lists every `_G.wolf_*` helper.
 
@@ -34,13 +34,15 @@ A mark that ends at a line's start ends its unit on the line above, so a mark wh
 
 The window's active range is every unit whose mark covers its cursor's line, widened to that line when the lookup falls back on a unit that does not cover it, so it is one range of whole lines. `nvim_win_text_height` gives the range's rows in the window. When they fit the window's height, the view's top line is the range's first line with no `skipcol`; otherwise Neovim's own view stands, but never starts above that line.
 
-A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor, act)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](markdown-stylesheet.md#unit-tags) name, and as the buffer stands, its rows, the view's `winsaveview()` `topline` and `skipcol`, and `anchor`, the count of the range's rows above the window's first row, `0` while the view is pinned.
+A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor, act, seq, cells, align, to)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](markdown-stylesheet.md#unit-tags) name, and as the buffer stands, its rows, the view's `winsaveview()` `topline` and `skipcol`, and `anchor`, the count of the range's rows above the window's first row, `0` while the view is pinned.
 
-The last scalar, `act`, is how many times a refit of the window has found the user acting in it. A refit counts an act when `CursorMoved` or `CursorMovedI` ran it, or `TextChanged`, `TextChangedI` or `TextChangedP` ran it for the current window, and the window's buffer, cursor or `changedtick` differ from what its previous refit found. Every refit records what it found, so a cursor move [the slice](#the-slice) makes, a change of focus, a table taken and an edit made in another window count none.
+The scalar `act` is how many times a refit of the window has found the user acting in it. A refit counts an act when `CursorMoved`, `CursorMovedI` or a [remapped scroll command](#vims-scroll-commands) ran it, or `TextChanged`, `TextChangedI` or `TextChangedP` ran it for the current window, and the window's buffer, cursor or `changedtick` differ from what its previous refit found. Every refit records what it found, so a cursor move [the slice](#the-slice) makes, a change of focus, a table taken and an edit made in another window count none.
+
+The last four scalars, `seq`, `cells`, `align` and `to`, are the window's running counts of the [remapped scroll commands](#the-page-commands).
 
 The helper refits the current window on `CursorMoved` and `CursorMovedI`, each listed window showing the buffer on `TextChanged`, `TextChangedI` and `TextChangedP`, each window `WinScrolled` names, and on `SafeState` each listed window whose grid changed size since its last refit, since a resize through `nvim_ui_try_resize_grid` fires no `WinScrolled`. Each of these runs before Neovim draws the change that fired it, but `SafeState`'s.
 
-It also refits every listed window after each `wolf_windows` report, each one showing a buffer that [`wolf_set_unit_table`](#the-unit-marks) takes a table for, the window [`wolf_set_window_cursor`](init-lua-contract.md#wolf_set_window_cursorwin-line-col-top_line) moves, and the window [`wolf_show_slice`](#the-slice) moves. Those refits, and `SafeState`'s, end with `nvim__redraw` flushing a refitted window, since a notification sent with nothing to redraw is followed by no `flush`, and core publishes a frame only at one.
+It also refits every listed window after each `wolf_windows` report, each one showing a buffer that [`wolf_set_unit_table`](#the-unit-marks) takes a table for, the window [`wolf_set_window_cursor`](init-lua-contract.md#wolf_set_window_cursorwin-line-col-top_line) moves, the window [`wolf_show_slice`](#the-slice) moves, and the window a remapped scroll command runs in. Those refits, and `SafeState`'s, end with `nvim__redraw` flushing a refitted window, since a notification sent with nothing to redraw is followed by no `flush`, and core publishes a frame only at one.
 
 ## The frame
 
@@ -71,6 +73,56 @@ The viewport covers the range rows from `floor(top)` to `ceil(top + height) - 1`
 `_G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)` does nothing for a window [`wolf_set_in_place`](#which-windows-edit-in-place) does not list, or whose active range is not the one the frame named, since keys queued ahead of the view can move the cursor first. Otherwise it moves the cursor by the least screen rows onto a range row from `low` to `high`, the rows the viewport covers whole, so it never leaves the range. It then sets the window's `topline` and `skipcol` so its first row shows range row `anchor`, and refits and flushes.
 
 The frame that follows reports where the view landed, as when Neovim drops `skipcol` to `0` with the cursor on the first cell of a view that starts inside a wrapped line, and the page draws its rows there.
+
+## Vim's scroll commands
+
+Neovim's own scroll commands act on the window, whose top line is pinned to the active range and not to the page's viewport. So in a window the refit reports, one that [`wolf_set_in_place`](#which-windows-edit-in-place) lists whose buffer took a [unit table](#the-unit-marks), `init.lua` remaps them against the page's viewport:
+
+| Commands                                                  | Meaning here                                            | Can change the active range |
+| --------------------------------------------------------- | ------------------------------------------------------- | --------------------------- |
+| `Ctrl-E`, `Ctrl-Y`, `zt`, `zz`, `zb`, `z<CR>`, `z.`, `z-` | scroll the page                                         | no                          |
+| `Ctrl-D`, `Ctrl-U`, `Ctrl-F`, `Ctrl-B`                    | move the cursor by a viewport-sized step                | yes                         |
+| `H`, `M`, `L`                                             | move the cursor to the viewport's top, middle or bottom | yes                         |
+
+Each is mapped in Normal and Visual mode, where a cursor move extends the selection, and `H`, `M` and `L` in Operator-pending mode too, where each is a linewise motion. Insert mode keeps Neovim's own keys. The mappings are global and decide by the current window when the key is typed, since Neovim maps a key globally or for a buffer, and one buffer can show in place in one window and plain in another. In any other window, and for a key that needs a view while none is held, each key is Neovim's own, with the count typed.
+
+`init.lua` defines them as it loads, before `init_user.lua`, so a user's own mapping of one of these keys replaces Wolf's in every window.
+
+### The page commands
+
+Neovim keeps four running counts for each listed window, which every [refit](#the-refit) reports after `act`: `seq`, the remapped scroll commands typed in the window; `cells`, the cells the scroll commands typed since the last alignment scroll the page by, down positive; `align`, the `seq` of the last `zt`, `zz`, `zb`, `z<CR>`, `z.` or `z-`, `0` before any; and `to`, that alignment's `"top"`, `"middle"` or `"bottom"`, `""` before any.
+
+They run rather than name one command, because a front-end can skip a presentation, and several keys in one input can flush more than once. Core carries them in the frame and its [presentation](markdown-stylesheet.md#the-presentation), and the page runs each command once ([Page rules](markdown-stylesheet.md#page-rules)). Each remapped scroll command refits its window and flushes it, so a key that changes nothing on screen still reaches a frame.
+
+`Ctrl-E` and `Ctrl-Y` move `cells` by their count, one without, down and up, and move no cursor. `zt`, `zz` and `zb` name the top, the middle and the bottom, and set `cells` to `0`; with a count they first move the cursor to line `count`, clamped, keeping its column. `z<CR>`, `z.` and `z-` do as `zt`, `zz` and `zb` do and end on the line's first non-blank.
+
+### What Neovim holds of the viewport
+
+`_G.wolf_set_page_view(win, tick, view)` holds `view`, the page's [view](markdown-stylesheet.md#the-view) as the string it answered, for window `win`, with `tick` the frame's tick, replacing the view it held. It ignores a window the list does not hold and a view that does not decode to an object with a non-empty `shows`, and Neovim drops a window's view and counts when the window leaves the list. A view held for another buffer than the window shows counts as none.
+
+When the input pump reaches a view that names its window's frame, by body version and table lines, core calls it with the frame's tick before it asks for [the slice](#the-slice), so a key queued after the view reads it.
+
+An entry of `shows` names a buffer line. `{line: f}` names the first line, as the buffer stands, of the unit whose table first line is `f` when the buffer's marks came from the table at the view's tick, and otherwise `f`, clamped to the buffer, so a line the page names lands on its text after an edit the body has not caught up with.
+
+`{row: r}` names the line whose screen rows in the window hold row `r` of the range the view's frame names, that range's lines taken through the marks, or as the table gave them when the marks came from another table, and at most its last line. `null` names line 1 when no entry before it is non-null, and the buffer's last line otherwise.
+
+### `H`, `M` and `L`
+
+They pick among the viewport's rows, the middle third of `shows`, those whose entry is not `null`, in order. `{count}H` takes the count-th from the top, one without a count, `{count}L` the count-th from the bottom, and `M` the middle one, index `floor((k - 1) / 2)` of `k`, Vim's rule for the used lines, each clamped into the list. The cursor goes to the first non-blank of that row's line, and with no such row the key is Neovim's own. They add no jump.
+
+### `Ctrl-D`, `Ctrl-U`, `Ctrl-F` and `Ctrl-B`
+
+The step is `floor(n / 2)` rows for `Ctrl-D` and `Ctrl-U`, and `max(n - 2, 1)` for `Ctrl-F` and `Ctrl-B`, with `n` the viewport's rows, Vim's half window and window less two. None takes a count.
+
+The cursor's row is the first entry of `shows` naming the cursor's place: `{row: R}` when the view's frame is the cursor's active range, by tick and table lines, with `R` the cursor's range row, and otherwise the first `{line: f}` whose `f` is the table first line of the cursor's unit. It is clamped into the viewport's rows. When no entry names the place, it is the viewport's first row if the cursor's line is above that row's line, and its last row otherwise.
+
+The target is that row plus or minus the step. A target below the last entry naming a range row moves down by the view's `grown`, rounded, and stays below that entry: the retarget renders the range left, so the unit entered stands at the cursor's row once the page has scrolled by the step. The target is clamped into `shows`, the cursor moves to its line keeping its column, and `cells` moves by the signed step.
+
+At the document's end the target falls on `null` rows, so the cursor goes on to the buffer's last line and stays there while the page stops scrolling, as Neovim's own `Ctrl-D` does.
+
+### When the view lags
+
+Neovim holds the page's last answer, which comes back only once a present or a scroll has run in the page. So a key typed after a scroll command and before that answer, as in one typed run or a macro, reads the view from before the scroll: `dH` then deletes to the line that stood at the viewport's top before it.
 
 ## The pane's grid
 

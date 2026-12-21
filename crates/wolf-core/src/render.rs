@@ -671,6 +671,37 @@ pub struct InPlaceFrame {
     /// names a body [`Snapshot::in_place_body`] answers; it is `0` in the redraw fold's own state,
     /// which holds no body.
     pub body_version: u64,
+    /// The window's running counts of Vim's scroll commands, which the page runs
+    /// (`specs/edit-in-place.md#vims-scroll-commands`).
+    pub scroll: PageScroll,
+}
+
+/// Where an alignment of the z family puts the cursor's row in the page's viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RowAt {
+    /// At the viewport's top: `zt`, `z<CR>`.
+    Top,
+    /// At the viewport's middle: `zz`, `z.`.
+    Middle,
+    /// At the viewport's bottom: `zb`, `z-`.
+    Bottom,
+}
+
+/// A window's running counts of the remapped scroll commands typed in it, which every refit
+/// reports, so the page runs each command once though it skips a presentation
+/// (`specs/edit-in-place.md#vims-scroll-commands`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageScroll {
+    /// How many remapped scroll commands have been typed in the window.
+    pub seq: u64,
+    /// The cells the scroll commands typed since the last alignment scroll the page by, down
+    /// positive.
+    pub cells: i64,
+    /// The `seq` of the last alignment, `0` before any.
+    pub align: u64,
+    /// Where that alignment puts the cursor's row, `None` before any.
+    pub to: Option<RowAt>,
 }
 
 /// The bodies core holds for one buffer an [`in_place`](Snapshot::in_place) window shows,

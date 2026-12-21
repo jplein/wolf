@@ -27,12 +27,13 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// - `deactivate()` releases the active range.
 /// - `reapply(y)` applies the active range to a body a front-end swapped in.
 /// - `present(presentation, y)` makes a presentation's range active and draws its rows, for a
-///   presentation [`super::presentation::build`] answers.
+///   presentation [`super::presentation::build`] answers, and runs its frame's scroll commands.
 /// - `metrics()` answers the page's cell and the grid that fits the page.
 /// - `slot()` answers the slot's box in the document's coordinates.
 /// - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's
 ///   coordinates.
-/// - `view()` answers where the page is scrolled against the presented slot, as one string.
+/// - `view()` answers where the page is scrolled against the presented slot, and what it shows at
+///   each row around the viewport, as one string.
 ///
 /// It is a whole script and also valid as statements inside an async function body, so a test
 /// may run it in one script before another, as the DOM tests run it before `MEASURE_SCRIPT`.
@@ -147,6 +148,65 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     start.parentNode.insertBefore(holder, end);
     applied.holders.push(holder);
   };
+  // Whether a node ends the rendered form of a run's or a raw-markup block's tag.
+  const formEnd = (tag, key) =>
+    tag.kind === 'run'
+      ? (node) =>
+          node.nodeType === Node.ELEMENT_NODE &&
+          node.getAttribute('data-wolf-unit-end') === tag.unit + ' ' + key
+      : (node) => node.nodeType === Node.COMMENT_NODE && node.data === '/wolf-unit ' + tag.unit + ' ' + key;
+  // Each unit outside the range that lays out a box, as `{top, bottom, line}`, `line` its first.
+  // See specs/markdown-stylesheet.md#the-view
+  const unitBoxes = () => {
+    const key = keyOf();
+    const origin = docTop().top;
+    const units = new Map();
+    walk(document.body, (tag) => {
+      if (range !== null && tag.lines[0] <= range.last && tag.lines[1] >= range.first) {
+        return;
+      }
+      let box = null;
+      if (tag.kind === 'run' || tag.kind === 'raw') {
+        const form = document.createRange();
+        form.setStartAfter(tag.node);
+        const isEnd = formEnd(tag, key);
+        let end = tag.node.nextSibling;
+        while (end && !isEnd(end) && !holdsOther(end, tag.unit)) {
+          end = end.nextSibling;
+        }
+        if (end) {
+          form.setEndBefore(end);
+        } else {
+          form.setEnd(tag.node.parentNode, tag.node.parentNode.childNodes.length);
+        }
+        const rects = Array.from(form.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
+        if (rects.length > 0) {
+          box = {
+            top: Math.min(...rects.map((r) => r.top)),
+            bottom: Math.max(...rects.map((r) => r.bottom)),
+          };
+        }
+      } else {
+        const shown =
+          tag.kind === 'item'
+            ? getComputedStyle(tag.node).listStyleType !== 'none'
+            : tag.node.getClientRects().length > 0;
+        if (shown) {
+          box = tag.node.getBoundingClientRect();
+        }
+      }
+      if (box === null) {
+        return;
+      }
+      const was = units.get(tag.unit);
+      units.set(tag.unit, {
+        top: Math.min(box.top - origin, was ? was.top : Infinity),
+        bottom: Math.max(box.bottom - origin, was ? was.bottom : -Infinity),
+        line: tag.lines[0],
+      });
+    });
+    return Array.from(units.values());
+  };
   const release = () => {
     if (applied.slot && applied.slot.isConnected) {
       applied.slot.remove();
@@ -183,6 +243,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     if (active.length === 0) {
       return;
     }
+    const bodyBottom = docBox(document.body).bottom;
     const markers = [];
     for (const li of document.body.querySelectorAll('li')) {
       let first = null;
@@ -216,14 +277,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       if (tag.kind === 'element') {
         restyle(tag.node, 'display', 'none');
       } else if (tag.kind === 'run') {
-        const isEnd = (node) =>
-          node.nodeType === Node.ELEMENT_NODE &&
-          node.getAttribute('data-wolf-unit-end') === tag.unit + ' ' + key;
-        hold(tag.node, tag.unit, isEnd, 'span');
+        hold(tag.node, tag.unit, formEnd(tag, key), 'span');
       } else if (tag.kind === 'raw') {
-        const closing = '/wolf-unit ' + tag.unit + ' ' + key;
-        const isEnd = (node) => node.nodeType === Node.COMMENT_NODE && node.data === closing;
-        hold(tag.node, tag.unit, isEnd, 'div');
+        hold(tag.node, tag.unit, formEnd(tag, key), 'div');
       }
     }
     for (const li of markers) {
@@ -237,6 +293,8 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     const box = docBox(slot);
     slot.style.setProperty('margin-left', left - box.left + 'px');
     slot.style.setProperty('margin-right', box.right - right + 'px');
+    // A hidden form lays out no box, so its height is read as the change the slot made to the body.
+    range.rendered = range.height - (docBox(document.body).bottom - bodyBottom);
     if (presented !== null && drawn.container !== null) {
       slot.appendChild(drawn.container);
     }
@@ -272,6 +330,8 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     }
   };
 
+  const scrollMax = () =>
+    Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   const baseline = () =>
     parseFloat(getComputedStyle(document.body).getPropertyValue('--wolf-baseline'));
   const unquote = (family) => family.trim().replace(/^["']|["']$/g, '');
@@ -519,8 +579,8 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
       settle(y, null);
     },
-    present(p, before) {
-      const y = Math.round(Number.isFinite(before) ? before : window.scrollY);
+    present(p, at) {
+      const y = Math.round(Number.isFinite(at) ? at : window.scrollY);
       const cell = measure();
       const { first, last } = p.frame;
       const height = p.frame.rows * cell.height;
@@ -531,6 +591,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         applied.slot !== null &&
         applied.slot.isConnected;
       const acted = presented === null || presented.frame.act !== p.frame.act;
+      const before = presented;
       presented = p;
       if (same) {
         if (range.height !== height) {
@@ -546,12 +607,35 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         }
       }
       draw(p, cell);
-      // Only a presentation that says the user acted follows the cursor.
+      // The scroll commands run from running counts, each once, though a presentation is skipped.
       // See specs/markdown-stylesheet.md#page-rules
-      const row = p.cursor && acted
+      const ran = before !== null && p.frame.scroll.seq > before.frame.scroll.seq;
+      let target = y;
+      let aligned = false;
+      if (ran) {
+        const realigned = ran && p.frame.scroll.align > before.frame.scroll.align;
+        const cells = realigned ? p.frame.scroll.cells : p.frame.scroll.cells - before.frame.scroll.cells;
+        const clamp = (v) => Math.min(Math.max(v, 0), scrollMax());
+        if (realigned && p.cursor && applied.slot) {
+          const rowTop = docBox(applied.slot).top + (p.frame.anchor + p.cursor.row) * cell.height;
+          const placed = {
+            top: Math.floor(rowTop),
+            middle: Math.round(rowTop + cell.height / 2 - window.innerHeight / 2),
+            bottom: Math.ceil(rowTop + cell.height - window.innerHeight),
+          }[p.frame.scroll.to];
+          if (placed !== undefined) {
+            target = clamp(placed);
+            aligned = true;
+          }
+        }
+        target = clamp(Math.round(target + cells * cell.height));
+      }
+      // Only a presentation that says the user acted follows the cursor, and not after an alignment.
+      const follows = acted && !aligned;
+      const row = p.cursor && follows
         ? (p.frame.anchor + p.cursor.row) * cell.height
         : null;
-      settle(y, row === null ? null : { top: row, bottom: row + cell.height });
+      settle(target, row === null ? null : { top: row, bottom: row + cell.height });
     },
     metrics() {
       const cell = measure();
@@ -607,8 +691,44 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
       const h = drawn.cell.height;
       const { version, first, last } = presented.frame;
-      const top = (-docTop().top - docBox(applied.slot).top) / h;
-      return JSON.stringify({ frame: { version, first, last }, top, height: window.innerHeight / h });
+      const scrolled = -docTop().top;
+      const slot = docBox(applied.slot);
+      const n = Math.max(1, Math.floor(window.innerHeight / h));
+      const end = document.documentElement.scrollHeight;
+      const boxes = [{ top: slot.top, bottom: slot.bottom, line: null }, ...unitBoxes()];
+      const shows = [];
+      for (let i = 0; i < 3 * n; i++) {
+        const at = scrolled + (i - n + 0.5) * h;
+        if (at < 0 || at >= end) {
+          shows.push(null);
+          continue;
+        }
+        let best = null;
+        for (const box of boxes) {
+          if (box.bottom > at && (best === null || box.top < best.top)) {
+            best = box;
+          }
+        }
+        if (best === null) {
+          best = boxes.reduce((a, b) => (b.top > a.top ? b : a));
+        }
+        if (best.line !== null) {
+          shows.push({ line: best.line });
+        } else if (at < slot.top) {
+          shows.push({ row: 0 });
+        } else if (at >= slot.bottom) {
+          shows.push({ row: presented.frame.rows - 1 });
+        } else {
+          shows.push({ row: Math.floor((at - slot.top) / h) });
+        }
+      }
+      return JSON.stringify({
+        frame: { version, first, last },
+        top: (scrolled - slot.top) / h,
+        height: window.innerHeight / h,
+        shows,
+        grown: (range.height - range.rendered) / h,
+      });
     },
   };
 })();

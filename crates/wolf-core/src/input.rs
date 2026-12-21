@@ -412,9 +412,10 @@ pub enum InputEvent {
         wins: Vec<i64>,
     },
     /// The view the page of edit-in-place window `win` answers, which a front-end forwards
-    /// unread. Core asks Neovim for the slice it covers when the input pump reaches it, and a run
+    /// unread. When the input pump reaches it, core gives Neovim a view that names the window's
+    /// frame, for the remapped scroll commands, and asks it for the slice the view covers; a run
     /// of them for one window reaches Neovim as its last, as specs/edit-in-place.md#the-slice
-    /// says; [`crate::markdown::slice`] reads it.
+    /// says. [`crate::markdown::slice`] reads it.
     PageView {
         /// The window the page edits in place.
         win: i64,
@@ -740,7 +741,16 @@ pub(crate) async fn apply(
         InputEvent::Echo { message } => echo(nvim, vec![Value::from(message.as_str())]).await,
         InputEvent::SetInPlace { wins } => set_in_place(nvim, wins).await,
         InputEvent::PageView { win, view } => {
-            let request = slice::request(&snapshot.read(), *win, view);
+            let (held, request) = {
+                let snapshot = snapshot.read();
+                (
+                    slice::frame_tick(&snapshot, *win, view),
+                    slice::request(&snapshot, *win, view),
+                )
+            };
+            if let Some(tick) = held {
+                set_page_view(nvim, *win, tick, view).await?;
+            }
             match request {
                 Some(request) => show_slice(nvim, &request).await,
                 None => Ok(()),
@@ -853,6 +863,25 @@ async fn set_in_place(nvim: &mut impl Rpc, wins: &[i64]) -> Result<(), Box<CallE
             Value::Array(vec![Value::Array(
                 wins.iter().map(|&w| Value::from(w)).collect(),
             )]),
+        ],
+    )
+    .await
+}
+
+/// Gives Neovim `view`, the page's view of window `win`, which names the window's frame at
+/// `tick`, through the init.lua `wolf_set_page_view` helper.
+async fn set_page_view(
+    nvim: &mut impl Rpc,
+    win: i64,
+    tick: u64,
+    view: &str,
+) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::SetPageView.call()),
+            Value::Array(vec![Value::from(win), Value::from(tick), Value::from(view)]),
         ],
     )
     .await

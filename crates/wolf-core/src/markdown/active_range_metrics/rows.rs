@@ -7,7 +7,7 @@ use serde::Deserialize;
 use super::{eq, Judge, Premise, Reading, Rect, Rule, TOLERANCE_PX};
 use crate::markdown::active_range::OVERSCAN_ROWS;
 use crate::markdown::presentation::{Presentation, PresentedCursor, PresentedFrame, Run};
-use crate::render::CursorShape;
+use crate::render::{CursorShape, PageScroll, RowAt};
 
 /// How far apart a run's x position or width, or any edge of the cursor's box, may read from the
 /// cell's multiple and still be equal: the cell's width and a bar's share of it are fractional,
@@ -15,13 +15,14 @@ use crate::render::CursorShape;
 const RUN_TOLERANCE_PX: f64 = 0.1;
 
 /// A present step's options, in the order a step must give them.
-const OPTIONS: [&str; 6] = [
+const OPTIONS: [&str; 7] = [
     "anchor",
     "lines",
     "cursor",
     "unfocused",
     "scrolled",
     "change",
+    "commands",
 ];
 
 /// The share of the cell a bar cursor takes when a step gives none, in percent.
@@ -50,7 +51,8 @@ pub(super) struct Present {
 
 /// Parses the words of a `present` or `swap-present` step after its range: `<rows> [anchor <a>]
 /// [lines <n>] [cursor <row> <col> <shape> [<percent>]] [unfocused] [scrolled] [change <k>]
-/// [<premise>]`, the options in that order. `line` is the step's whole text, which an error quotes.
+/// [commands <seq> <cells> [<align> <to>]] [<premise>]`, the options in that order. `line` is the
+/// step's whole text, which an error quotes.
 pub(super) fn parse_present(
     first: u32,
     last: u32,
@@ -75,6 +77,7 @@ pub(super) fn parse_present(
     let mut focused = true;
     let mut scrolled = false;
     let mut change: Option<u32> = None;
+    let mut scroll = PageScroll::default();
     let mut premise: Option<Premise> = None;
     while let Some((&word, after)) = rest.split_first() {
         rest = after;
@@ -128,7 +131,8 @@ pub(super) fn parse_present(
             }
             "unfocused" => focused = false,
             "scrolled" => scrolled = true,
-            _ => change = Some(whole(&mut rest, word, line)?),
+            "change" => change = Some(whole(&mut rest, word, line)?),
+            _ => scroll = commands(&mut rest, line)?,
         }
     }
     if anchor >= rows {
@@ -189,6 +193,7 @@ pub(super) fn parse_present(
                 rows,
                 anchor,
                 act: 0,
+                scroll,
             },
             lines,
             cursor,
@@ -198,6 +203,43 @@ pub(super) fn parse_present(
         scrolled,
         premise,
     })
+}
+
+/// Takes the words of the option `commands` from `rest`: `<seq> <cells>`, then `<align> <to>`
+/// when the next word is a whole number, `<cells>` signed and `<to>` `top`, `middle` or
+/// `bottom`.
+fn commands(rest: &mut &[&str], line: &str) -> Result<PageScroll, String> {
+    let seq = whole(rest, "commands", line)?;
+    let Some((word, after)) = rest.split_first() else {
+        return Err(format!("the option `commands` of `{line}` gives no cells"));
+    };
+    let cells: i64 = word
+        .parse()
+        .map_err(|_| format!("the cells `{word}` of `{line}` are not a whole number"))?;
+    *rest = after;
+    let mut scroll = PageScroll {
+        seq: u64::from(seq),
+        cells,
+        align: 0,
+        to: None,
+    };
+    if let Some(align) = rest.first().and_then(|word| word.parse::<u32>().ok()) {
+        *rest = &rest[1..];
+        let to = match rest.split_first() {
+            Some((&"top", after)) => (RowAt::Top, after),
+            Some((&"middle", after)) => (RowAt::Middle, after),
+            Some((&"bottom", after)) => (RowAt::Bottom, after),
+            _ => {
+                return Err(format!(
+                    "the alignment of `{line}` gives no `top`, `middle` or `bottom`"
+                ))
+            }
+        };
+        *rest = to.1;
+        scroll.align = u64::from(align);
+        scroll.to = Some(to.0);
+    }
+    Ok(scroll)
 }
 
 /// Takes the whole number that follows the option `option` from `rest`.
@@ -245,6 +287,18 @@ pub(super) fn present_text(
     }
     if let Some(k) = change {
         text.push_str(&format!(" change {k}"));
+    }
+    let scroll = &p.frame.scroll;
+    if scroll.seq > 0 {
+        text.push_str(&format!(" commands {} {}", scroll.seq, scroll.cells));
+        if let Some(to) = scroll.to {
+            let to = match to {
+                RowAt::Top => "top",
+                RowAt::Middle => "middle",
+                RowAt::Bottom => "bottom",
+            };
+            text.push_str(&format!(" {} {to}", scroll.align));
+        }
     }
     if let Some(premise) = premise {
         text.push(' ');

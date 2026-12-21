@@ -723,6 +723,8 @@ fn send_view(core: &WolfCore, win: i64, frame: &InPlaceFrame, top: f64, height: 
         },
         top,
         height,
+        shows: Vec::new(),
+        grown: 0.0,
     };
     let view = serde_json::to_string(&view).expect("a page view serializes");
     core.send_input(InputEvent::PageView { win, view });

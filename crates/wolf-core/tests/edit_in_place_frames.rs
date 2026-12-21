@@ -48,8 +48,9 @@
 //!   over the lines, that its row gives, and each edit's rows are its lines', but the wrapped
 //!   line's. `init.lua` sets `linebreak`, so the wrapped line 3 breaks at its space and its first
 //!   row reads `alpha` (W1).
-//! - P2: `<C-e>` on a unit's second line scrolls the window and moves no cursor, and a flush
-//!   follows it (W3). `session_replica.rs` records that `<C-e>` scrolls a window whose text fits.
+//! - P2: Neovim's own `<C-e>`, run through `:normal!`, on a unit's second line scrolls the window
+//!   and moves no cursor, and a flush follows it (W3). `session_replica.rs` records that `<C-e>`
+//!   scrolls a window whose text fits.
 //! - P3: with [`tall_doc`]'s cursor moved from line 1 to line 3, Neovim's own view keeps line 1
 //!   at the top, and moved on to line 30, it starts at line 7 (W4).
 //! - P4: at 40 columns, [`wide_doc`]'s third line wraps into more rows than at the default width
@@ -277,10 +278,9 @@ fn assert_units<C: CoreApi>(core: &C, waiter: &FlushWaiter, buf: i64, units: &[(
     );
 }
 
-/// Sends `keys` as [`feed`] does, or `<C-e>` and `<C-o>` as Ctrl keys.
+/// Sends `keys` as [`feed`] does, or `<C-o>` as a Ctrl key.
 fn send_keys<C: CoreApi>(core: &C, keys: &str) {
     match keys {
-        "<C-e>" => core.send_input(ctrl(Key::Char('e'))),
         "<C-o>" => core.send_input(ctrl(Key::Char('o'))),
         _ => feed(core, keys),
     }
@@ -927,8 +927,9 @@ fn a_move_publishes_the_entered_units_frame_with_its_rows() {
 
 // --- W3 ----------------------------------------------------------------------------------------
 
-/// W3: `<C-e>` on a unit's second line, which scrolls the view and moves no cursor, publishes no
-/// snapshot whose grid starts anywhere but the range's first line.
+/// W3: Neovim's own `<C-e>`, run through `:normal!`, on a unit's second line, which scrolls the
+/// view and moves no cursor, publishes no snapshot whose grid starts anywhere but the range's
+/// first line.
 #[test]
 fn a_scroll_that_moves_no_cursor_is_pinned_back_in_its_flush() {
     let _lock = hold_setting();
@@ -955,11 +956,11 @@ fn a_scroll_that_moves_no_cursor_is_pinned_back_in_its_flush() {
 
     let from = recorder.mark();
     let seq = recorder.records[from - 1].seq;
-    send_keys(client, "<C-e>");
+    ex_command(client, r#"execute "normal! \<C-e>""#);
     recorder.wait(
         waiter,
         from,
-        &format!("premise P2: a flush after <C-e>, past seq {seq}"),
+        &format!("premise P2: a flush after Neovim's own <C-e>, past seq {seq}"),
         |r| r.seq > seq,
     );
     settle_for(waiter, NEGATIVE_SETTLE);
@@ -975,9 +976,9 @@ fn a_scroll_that_moves_no_cursor_is_pinned_back_in_its_flush() {
         .collect();
     assert!(
         scrolled.is_empty(),
-        "after <C-e> on line 4, no published snapshot may show window {win}'s view anywhere but \
-         on line 3, `alpha one`; the seq, 0-based top line and row 0 of those that do: \
-         {scrolled:?}"
+        "after Neovim's own <C-e> on line 4, no published snapshot may show window {win}'s view \
+         anywhere but on line 3, `alpha one`; the seq, 0-based top line and row 0 of those that \
+         do: {scrolled:?}"
     );
 
     let probe_dir = tempfile::tempdir().expect("failed to create the probe dir");
@@ -985,7 +986,7 @@ fn a_scroll_that_moves_no_cursor_is_pinned_back_in_its_flush() {
     assert_eq!(
         top,
         ["3"],
-        "after <C-e>, Neovim's own view of window {win} must start on line 3 again; left is \
+        "after Neovim's own <C-e>, its view of window {win} must start on line 3 again; left is \
          line('w0')"
     );
     recorder.assert_no_stale_frame();
@@ -2031,6 +2032,8 @@ fn send_view<C: CoreApi>(core: &C, win: i64, frame: &InPlaceFrame, top: f64, hei
         },
         top,
         height,
+        shows: Vec::new(),
+        grown: 0.0,
     };
     let view = serde_json::to_string(&view).expect("a page view serializes");
     core.send_input(InputEvent::PageView { win, view });

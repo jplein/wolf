@@ -39,7 +39,7 @@ use crate::terminal::{
 /// of a body a snapshot carries, which a client's page logic reads. A raise also edits the
 /// version `frozen_messages_are_the_contracts_bytes` in
 /// `crates/wolf-core/tests/session_protocol.rs` pins.
-pub const PROTOCOL_VERSION: u32 = 19;
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
