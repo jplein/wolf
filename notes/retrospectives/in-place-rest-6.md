@@ -1,0 +1,44 @@
+# Retrospective: the unit-window follow-ups for wolf-core's tests and GNOME (in-place-rest task 6)
+
+Last verified at commit `fa8f8b5a70ae6f0d43be96fb647d3e904aa49f19`.
+
+The task closed ten small review notes from the `unit-window` request. Among them: a failed cell ask on GNOME answers none, `poll_states_match` fails on a diverged client, one `Panes<C>` alias with `shared_helpers_check.sh` reading `pub type`, and a measurement of whether WebKitGTK reports a superseded load's finish.
+
+It took three plans and two reviews: the test writer rejected plan 1 once, and review 1 sent the work back once. The twelve invocations cost $57.51 together, and `architect-1` alone cost $29.05 (230 turns, 47 minutes). All four gate runs, two implementation and two documentation, exited 0 on both workers the first time.
+
+## What went well
+
+- **Drafted diffs that apply.** Plan 1 drafted every owner's edits as diff blocks, which `tools/plan-diff.sh extract <plan> <agent> | git apply` applied cleanly for `test-writer-1`, `coder-1` and `technical-writer-1`. Review 1 rebuilt the tree from the drafts and found 36 of the 42 changed files byte-identical to `HEAD`, and review 2 found all six files of its round byte-identical. That kept every agent after the architect cheap: `coder-1` $3.08, `technical-writer-1` $1.86, `test-writer-3` $0.71, `coder-2` $1.09 and `technical-writer-2` $0.60.
+- **A premise checked on the base code before any code was written.** Plan 1's order had the test writer run FL1 and FL2 on Linux on the base code, and return `rejected` if a sequence differed from M1. `test-writer-1` ($2.30, 6 minutes) found FL2's extra `load-failed` there, so the wrong premise cost a short plan 2 and no coder round. The request's standing rule "Run the GNOME smokes on Linux before the gate" and the snapshot stub of `MENU_ASK_FAILED_PREFIX` made that run possible.
+- **The measurement is now a command.** Item 9's measurement lives in the tree as the `preview_loads::` smokes in `crates/wolf-gnome/tests/smoke_headless/preview_loads.rs`, which `notes/crates-wolf-gnome-src-preview-decisions.md` cites with its command. A later change to `FullLoad` has a premise it can rerun, which the scratch program behind M1 never gave.
+
+## What did not go well
+
+**Round trip 1: M1 measured the wrong page.** Plan 1's M1 measured WebKitGTK with a scratch C program loading plain HTML, and found no `load-failed` for a load superseded at its `Started`. In the app's own view, `test-writer-1` read `hand, started, hand, failed, finished, …`. Plan 2's M7 measured the cause: core's page carries `data:` font faces, and with them the superseded load is cancelled with `NetworkError::Cancelled`. The round cost `architect-2` $4.42 and `test-writer-2` $0.90.
+
+What in the repository invited it, measured: `tools/webview-probe.sh` loads core's page with `--markdown`, but it loads one page and cannot hand a second load, so the architect wrote its own harness and picked plain pages. `architect-1`'s system prompt names no `webview-probe` (0 hits), as [in-place-rest-4](in-place-rest-4.md) recommendation 1 asked. Both architects shipped their C program to Linux as base64 arguments (`architect-1`'s three `regina on linux` calls all carry `base64`), which is [in-place-rest-4](in-place-rest-4.md) recommendation 4 come up again.
+
+**Round trip 2: review 1's three findings.** The round cost `architect-3` $4.19, `test-writer-3` $0.71, `coder-2` $1.09, `technical-writer-2` $0.60 and `reviewer-2` $3.13, $9.72 in all, with a second run of both gates. Each finding had its own cause:
+
+- **A, a formatter rewrote a test input (measured).** `test-writer-1` ran `rustfmt_files.fix` over every Rust file it touched, as its definition says, and that included the three `tools/lint/testdata/shared_helpers/*/crates/alpha/tests/common/mod.rs` fixtures. rustfmt collapsed their multi-line `pub use`, the only input that reaches the `inuse` branch of `rust_names` in `tools/lint/shared_helpers_check.sh`. The fixer takes any `.rs` path, though the gate's `fmt` steps never format `testdata/`, and the test writer's `git apply --reverse --check` cannot see a change outside the diff's hunks.
+- **B, a filter copied from neighbouring cases (cause a guess).** GM5's discriminator kept only `of_page()` lines, as GM1 to GM4 in `edit_in_place_menu.rs` do. But `on_menu_cell` clears `menu_page` in the same call that hands `None` to `CellAnchor::answered`, so a popup left at a stale box logs `page=none` and the filter dropped it. The guess is that the base file's idiom invited the copy; plan 3 dropped the filter and added PP11.
+- **C, an accepted gap went unrecorded (measured).** Plan 1's test plan accepted that no smoke tells `FullLoad::hand()`'s call from its absence, but its Documentation section did not list `notes/crates/wolf-gnome/tests/what-is-still-unproven-preview.md`. The rule that such a gap is recorded is only in `crates/wolf-gnome/tests/README.md`; the architect's, technical writer's and reviewer's system prompts never say "unproven". Review 1 caught it by reading that README.
+
+**The plan carried half the task's cost.** `architect-1` ran 212 `Bash` calls drafting every edit on a scratch tree, with rustfmt, doc-lint and the drafted lint run there, and wrote a 150,292-byte plan. That is what made the later agents cheap, so it is not waste in itself. But its falsifier reds were left to the coder, as [in-place-rest-3](in-place-rest-3.md) recommendation 5 wants, and no shared driver exists yet.
+
+**A flake paragraph per task, again.** `coder-1`'s gate run saw `file_search_rescan` flake, and `notes/known-flakes.md` gained one more per-task bullet. That is [in-place-rest-2](in-place-rest-2.md) recommendation 3, to fold those lines into one tally, come up again.
+
+**Review notes left open.** Review 2 approved with no notes pass, so no `check-implementation-notes`, `check-implementation-notes-last` or `check-documentation-notes` ran, and no notes pass cost anything. Its three notes repeat review 1's and stand unfixed:
+
+- agents still format every touched `.rs` file, and `#[rustfmt::skip]` guards only the one fixture;
+- the preview decisions note's sentence "A scratch page without core's `data:` fonts is not cancelled" rests on a scratch C program with no in-tree command, against the request's rule "Probes are commands";
+- `rust_scan`'s `type` pattern in `shared_helpers_check.sh` matches at any indent, so it would also flag an associated type of a covered name inside an `impl`.
+
+## Recommendations
+
+1. **Have `tools/lint/rustfmt_files.sh` refuse a path under `testdata/`.** Print the path and skip it, or fail, and add the case to `tools/lint/rustfmt_files_test.sh`. Review 1's finding A, and both reviews' first note, show an agent following its definition and breaking a fixture's layout; this would have removed one of the three causes of round trip 2's $9.72. It also makes the `#[rustfmt::skip]` lines in the three `shared_helpers` fixtures unnecessary.
+2. **Let `tools/webview-probe.sh` hand a second load and log load events.** A step such as `--reload-at started` that hands core's page again and prints each `load-changed` and `load-failed` would have let `architect-1` measure M1 on core's page with a command, and saved plan 2 ($5.32). Then re-measure the plain-page sentence in `notes/crates-wolf-gnome-src-preview-decisions.md` with it, or cut that sentence. Name the probe in `.claude/skills/regina/agents/architect.md`, which is [in-place-rest-4](in-place-rest-4.md) recommendation 1 come up again.
+3. **Name the unproven-gap rule where the architect plans documentation.** In `.claude/skills/regina/agents/architect.md`, say that a gap the test plan accepts is listed in the Documentation section, for the note `crates/wolf-gnome/tests/README.md` links, or the equivalent for another suite. It would have closed review 1's finding C in plan 1.
+4. **Make a format check see the whole file.** In the test writer's and coder's definitions, after a format run, compare `git diff --numstat` with the plan's expected counts, as plan 3 did, instead of `git apply --reverse --check`. That is review 2's first note; recommendation 1 covers fixtures, and this covers any file the plan meant to leave untouched.
+5. **Anchor `rust_scan`'s `type` pattern at column 0 or at `pub`.** Review 1's and review 2's third note, in `tools/lint/shared_helpers_check.sh`, with a fixture of an associated `type` of a covered name inside an `impl` in `tools/lint/testdata/shared_helpers/clean/`. No run failed on it; it is a false positive waiting for a `pub type` named like an associated type.
+6. **Ship a scratch directory to the Linux worker, and fold the flake tally.** [in-place-rest-4](in-place-rest-4.md) recommendation 4 and [in-place-rest-2](in-place-rest-2.md) recommendation 3 came up again here, as described above; nothing new is added to either.
