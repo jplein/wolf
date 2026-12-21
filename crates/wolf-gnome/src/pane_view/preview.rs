@@ -52,14 +52,14 @@ use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::{presentation, preview_page, PreviewTheme};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
-use wolf_core::Rgb;
+use wolf_core::{InputEvent, Rgb};
 
 use crate::editor_inset::EDITOR_PADDING_PX;
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
 use crate::page_host::PageKind;
-use crate::page_presentation::{self, GridSize, Step};
+use crate::page_presentation::{self, GridSize, Step, ViewAsks};
 use crate::preview_link;
 use crate::preview_ui::{self, AppLoads, DocumentUpdate, FullLoad, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
@@ -511,6 +511,7 @@ impl PaneInner {
                 *p.presented.borrow_mut() = None;
                 p.full_load.set(FullLoad::Idle);
                 p.grid_asked.set(false);
+                *p.view_asks.borrow_mut() = ViewAsks::default();
             }
         }
     }
@@ -767,7 +768,8 @@ impl PaneInner {
     ///
     /// The frame, its body and the presentation, built by [`presentation::build`] for the
     /// pane's focus ([`page_presentation::is_focused`]), come from one snapshot read. Nothing is
-    /// sent while the window has no frame.
+    /// sent while the window has no frame. After either, the page is asked its view
+    /// ([`Self::ask_page_view`]).
     fn present_page_frame(&self, pane_id: PaneId) {
         let focused =
             page_presentation::is_focused(self.tab_focused.get(), pane_id, self.active_pane());
@@ -793,7 +795,8 @@ impl PaneInner {
             return;
         };
         let shown = loaded.map(|load| load.body_version);
-        match page_presentation::step(shown, presented.as_deref(), named.body_version, &p) {
+        let step = page_presentation::step(shown, presented.as_deref(), named.body_version, &p);
+        match step {
             Step::None => {}
             Step::Present => {
                 let script = page_presentation::present_js(&p);
@@ -819,6 +822,9 @@ impl PaneInner {
                      nothing presented"
                 ),
             },
+        }
+        if step != Step::None {
+            self.ask_page_view(pane_id);
         }
     }
 
@@ -848,6 +854,10 @@ impl PaneInner {
     /// pane shows an edit-in-place page and the answer differs from the size it last sent
     /// ([`page_presentation::resize`]), and records it as sent. Until the page answers, the grid
     /// keeps the size it had.
+    ///
+    /// An answer that sends no resize has the page asked its view ([`Self::ask_page_view`]). A
+    /// resize asks nothing, since core can read a view sent with a resize against the grid from
+    /// before it; each present after it asks.
     fn on_page_grid(&self, pane_id: PaneId, answer: &str) {
         let send = self.panes.borrow().get(&pane_id).and_then(|p| {
             let kind = p.page.borrow().as_ref().map(|page| page.kind);
@@ -863,16 +873,19 @@ impl PaneInner {
             p.requested_grid.set(Some((size.cols, size.rows)));
             Some((grid, size))
         });
-        if let Some((grid, size)) = send {
-            if let Some(core) = self.core.borrow().as_ref() {
-                core.resize_grid(grid, size.cols, size.rows);
-            }
+        let Some((grid, size)) = send else {
+            self.ask_page_view(pane_id);
+            return;
+        };
+        if let Some(core) = self.core.borrow().as_ref() {
+            core.resize_grid(grid, size.cols, size.rows);
         }
     }
 
-    /// Hands core the scroll fraction pane `pane_id`'s page reported, when
-    /// [`preview_ui::reported_scroll`] accepts it and no restored scroll waits to apply, which
-    /// core's next capture of the pane takes (`WolfCore::set_preview_scroll`).
+    /// Asks an edit-in-place page its view ([`Self::ask_page_view`]), and hands core the scroll
+    /// fraction pane `pane_id`'s page reported, when [`preview_ui::reported_scroll`] accepts it and
+    /// no restored scroll waits to apply, which core's next capture of the pane takes
+    /// (`WolfCore::set_preview_scroll`).
     fn on_scroll_report(&self, pane_id: PaneId, value: f64) {
         let target = self
             .panes
@@ -882,6 +895,7 @@ impl PaneInner {
         if let Some((win, view)) = target {
             self.ask_menu_cell_again(win, &view);
         }
+        self.ask_page_view(pane_id);
         let Some(scroll) = preview_ui::reported_scroll(value) else {
             return;
         };
@@ -900,6 +914,109 @@ impl PaneInner {
         }
     }
 
+    /// Asks pane `pane_id`'s edit-in-place page its view ([`page_presentation::VIEW_JS`]) when it
+    /// holds a load, no full load is in flight and no ask of it is out
+    /// ([`page_presentation::ViewAsks`]). The answer reaches [`Self::on_page_view`], a failed
+    /// ask's as none. A preview's page is asked nothing.
+    fn ask_page_view(&self, pane_id: PaneId) {
+        let target = self.panes.borrow().get(&pane_id).and_then(|p| {
+            let in_place =
+                p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::EditInPlace);
+            let ready = in_place && p.loaded.get().is_some() && !p.full_load.get().in_flight();
+            let view = p.web.borrow().clone()?;
+            let inner = registered_pane(&view)?;
+            (ready && p.view_asks.borrow_mut().want()).then_some((view, inner))
+        });
+        let Some((view, inner)) = target else {
+            return;
+        };
+        let asked = view.downgrade();
+        view.evaluate_javascript(
+            page_presentation::VIEW_JS,
+            None,
+            None,
+            gio::Cancellable::NONE,
+            move |result| {
+                let answer = match result {
+                    Ok(answer) if answer.is_string() => Some(answer.to_str().to_string()),
+                    Ok(_) => None,
+                    Err(err) => {
+                        stderr_line!("wolf-gnome: page view ask failed: {err}");
+                        None
+                    }
+                };
+                if let Some(inner) = inner.upgrade() {
+                    inner.on_page_view(pane_id, &asked, answer.as_deref());
+                }
+            },
+        );
+    }
+
+    /// Takes `answer`, pane `pane_id`'s page's answer to the ask of its view made in `asked`, or
+    /// `None` for none, unless `asked` is no longer the pane's view. Hands core the view
+    /// [`page_presentation::ViewAsks`] forwards, unread, as an `InputEvent::PageView`
+    /// (`specs/edit-in-place.md#the-slice`), and asks again when another ask was wanted
+    /// meanwhile. A page that is no longer an edit-in-place one forwards nothing.
+    fn on_page_view(
+        &self,
+        pane_id: PaneId,
+        asked: &glib::WeakRef<webkit6::WebView>,
+        answer: Option<&str>,
+    ) {
+        let outcome = self.panes.borrow().get(&pane_id).and_then(|p| {
+            let view = p.web.borrow().clone()?;
+            if asked.upgrade().as_ref() != Some(&view) {
+                return None;
+            }
+            let in_place =
+                p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::EditInPlace);
+            let (forward, again) = p
+                .view_asks
+                .borrow_mut()
+                .answered(answer.filter(|_| in_place));
+            Some((p.win, forward, again))
+        });
+        let Some((win, forward, again)) = outcome else {
+            return;
+        };
+        if let Some(view) = forward {
+            if let Some(core) = self.core.borrow().as_ref() {
+                if active_range_log() {
+                    stderr_line!("{}", page_presentation::view_log_line(win, &view));
+                }
+                core.send_input(InputEvent::PageView { win, view });
+            }
+        }
+        if again {
+            self.ask_page_view(pane_id);
+        }
+    }
+
+    /// Runs `script` in the page of this tab's active pane for the test-only
+    /// [`crate::coordinator::SMOKE_PAGE_SCRIPT_ACTION`], and writes one
+    /// [`crate::coordinator::SMOKE_PAGE_SCRIPT_PREFIX`] line to stderr: `win=<win>
+    /// answer=<answer>`, the script's value as a string, once it has run, `win=<win>
+    /// failed=<error>` when it throws, or `none` when the pane hosts no page.
+    pub(super) fn run_smoke_page_script(&self, script: &str) {
+        let prefix = crate::coordinator::SMOKE_PAGE_SCRIPT_PREFIX;
+        let target = self.active_pane().and_then(|id| {
+            let panes = self.panes.borrow();
+            let p = panes.get(&id)?;
+            let view = p.web.borrow().clone()?;
+            Some((p.win, view))
+        });
+        let Some((win, view)) = target else {
+            stderr_line!("{prefix}none");
+            return;
+        };
+        view.evaluate_javascript(script, None, None, gio::Cancellable::NONE, move |result| {
+            match result {
+                Ok(answer) => stderr_line!("{prefix}win={win} answer={}", answer.to_str()),
+                Err(err) => stderr_line!("{prefix}win={win} failed={err}"),
+            }
+        });
+    }
+
     /// Asks the page in `view` the box of the completion popup's cell, row `row` and column `col`
     /// of its grid, as the ask `token` (`page_presentation::CellAnchor`), whose answer reaches
     /// [`Self::on_menu_cell`]. A failed ask reaches it as an answer of none, which hides the popup
@@ -911,14 +1028,7 @@ impl PaneInner {
         } else {
             page_presentation::cell_js(row, col)
         };
-        let weak = PREVIEW_VIEWS.with(|views| {
-            views
-                .borrow()
-                .iter()
-                .find(|(weak, _, _)| weak.upgrade().as_ref() == Some(view))
-                .map(|(_, inner, _)| inner.clone())
-        });
-        let Some(weak) = weak else {
+        let Some(weak) = registered_pane(view) else {
             return;
         };
         view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, move |result| {
@@ -1232,6 +1342,18 @@ impl PaneInner {
             base.as_deref(),
         );
     }
+}
+
+/// The pane view `view` belongs to, from the registry [`PaneInner::sync_preview_view`] keeps, so
+/// that an answer `view` gives reaches it without the view holding it.
+fn registered_pane(view: &webkit6::WebView) -> Option<Weak<PaneInner>> {
+    PREVIEW_VIEWS.with(|views| {
+        views
+            .borrow()
+            .iter()
+            .find(|(weak, _, _)| weak.upgrade().as_ref() == Some(view))
+            .map(|(_, inner, _)| inner.clone())
+    })
 }
 
 /// Whether the active-range log of [`page_presentation::ACTIVE_RANGE_LOG_ENV`] is on, read once.

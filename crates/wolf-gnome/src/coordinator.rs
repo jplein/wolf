@@ -137,6 +137,19 @@ pub const SMOKE_TAB_MOVE_TO_NEW: &str = "new";
 /// `moved <target>` or `refused <target>`, where `<target>` is its parameter.
 pub const SMOKE_TAB_MOVE_PREFIX: &str = "wolf-smoke-tab-move: ";
 
+/// The test-only environment variable that, set and non-empty, installs the
+/// [`SMOKE_PAGE_SCRIPT_ACTION`] action ([`Coordinator::install_smoke_page_script`]).
+pub const SMOKE_PAGE_SCRIPT_ENV: &str = "WOLF_SMOKE_PAGE_SCRIPT";
+
+/// The `app.` action that runs a script in the page of the active pane of the frontmost window's
+/// selected tab, taking one string parameter: the path of a file holding the script.
+pub const SMOKE_PAGE_SCRIPT_ACTION: &str = "smoke-page-script";
+
+/// The start of the stderr line [`SMOKE_PAGE_SCRIPT_ACTION`] writes, followed by `win=<win>
+/// answer=<answer>`, the script's value as a string running to the end of the line, once it has
+/// run, `win=<win> failed=<error>` when it throws, or `none` when no page or file could run it.
+pub const SMOKE_PAGE_SCRIPT_PREFIX: &str = "wolf-smoke-page-script: ";
+
 /// What a launch window that is no longer registered contributes to the readiness
 /// predicate: no core, so [`ready_seam::Blocker::CoreNotAlive`].
 const MISSING_WINDOW: WindowReadiness = WindowReadiness {
@@ -533,6 +546,42 @@ impl Coordinator {
         let verdict = if moved { "moved" } else { "refused" };
         let line = format!("{SMOKE_TAB_MOVE_PREFIX}{verdict} {target}\n");
         let _ = std::io::stderr().write_all(line.as_bytes());
+    }
+
+    /// Installs the test-only [`SMOKE_PAGE_SCRIPT_ACTION`] on the application, which
+    /// [`crate::app`] calls only when [`SMOKE_PAGE_SCRIPT_ENV`] arms it. It has no accelerator
+    /// and no menu row.
+    ///
+    /// The action reads the script from the file its parameter names and runs it in the page of
+    /// the active pane of the frontmost window's selected tab
+    /// ([`crate::pane_view::PaneHandle::run_smoke_page_script`]), which writes one
+    /// [`SMOKE_PAGE_SCRIPT_PREFIX`] line to stderr.
+    pub fn install_smoke_page_script(&self, app: &adw::Application) {
+        let action =
+            gio::SimpleAction::new(SMOKE_PAGE_SCRIPT_ACTION, Some(glib::VariantTy::STRING));
+        // The application's action map owns this closure, as in `install_app_actions`.
+        let coordinator = self.clone();
+        action.connect_activate(move |_action, parameter| {
+            let path = parameter.and_then(|p| p.str()).unwrap_or_default();
+            coordinator.smoke_page_script(path);
+        });
+        app.add_action(&action);
+    }
+
+    /// Carries out one [`SMOKE_PAGE_SCRIPT_ACTION`]; see
+    /// [`Coordinator::install_smoke_page_script`].
+    fn smoke_page_script(&self, path: &str) {
+        let handles = self.handles();
+        let ids: Vec<WindowId> = handles.iter().map(WindowHandle::id).collect();
+        let order = self.inner.stacking.borrow().order(&ids);
+        let tab = order
+            .first()
+            .and_then(|id| handles.iter().find(|handle| handle.id() == *id))
+            .and_then(WindowHandle::selected_tab);
+        match (tab, std::fs::read_to_string(path)) {
+            (Some(tab), Ok(script)) => tab.panes().run_smoke_page_script(&script),
+            _ => stderr_line!("{SMOKE_PAGE_SCRIPT_PREFIX}none"),
+        }
     }
 
     /// Restores the whole saved SESSION: every saved window, or exactly one

@@ -361,6 +361,9 @@ use super::*;
 ///   log and a readback of its window's size.
 /// * `edit_in_place_menu_opens_under_the_cursors_cell_under_cage` captures nothing either: its
 ///   observables are the menu lines the app writes to the cage log and a readback of its window.
+/// * The smokes of `edit_in_place_view.rs` capture nothing: their observables are the
+///   active-range and view lines the app writes to the cage log, the answers of the page scripts
+///   it runs, and readbacks of the cursor, the top line and the window's size.
 /// * The New Tab smokes in `new_tab.rs` assert on [`EMPTY_STATE_OCR`] and
 ///   [`TG_OCR_TREE_ROW`], covered through their owners' rows, and on the empty tab's title,
 ///   `new_tab::NT_OCR_TITLE`, which has no row: [`TEMP_CWD_PREFIX`] spells it, so the

@@ -1,8 +1,9 @@
 //! The page of an edit pane that edits in place: when it is presented its window's frame, whether
 //! its pane counts as focused, the grid its pane takes from the page's answer, the scripts that
 //! tell the page, through `ACTIVE_RANGE_SCRIPT`'s `window.__wolfInPlace`
-//! (`specs/markdown-stylesheet.md#active-range`), and where a menu anchored to a cell of the
-//! presented grid opens and which of the page's answers for that cell it holds.
+//! (`specs/markdown-stylesheet.md#active-range`), where a menu anchored to a cell of the presented
+//! grid opens and which of the page's answers for that cell it holds, and which of the page's
+//! answers for its view go to core (`specs/edit-in-place.md#the-slice`).
 //!
 //! Data in, data out, so it runs in the fast unit suite. Whether WebKitGTK shows what the scripts
 //! ask, and where the menu opens over it, are the edit-in-place smokes' questions, which read the
@@ -15,6 +16,7 @@ use crate::layout::PaneId;
 /// that changes its page's active range answers [`PAGE_READING_JS`], and the pane writes a
 /// [`log_line`] of the answer to stderr. Each placement of a completion popup anchored to a grid
 /// cell writes a [`menu_log_line`] too, and the ask for that cell's box is [`cell_reading_js`].
+/// Each view a pane forwards to core writes a [`view_log_line`].
 pub const ACTIVE_RANGE_LOG_ENV: &str = "WOLF_ACTIVE_RANGE_LOG";
 
 /// The start of every active-range log line, which [`log_line`] writes.
@@ -407,4 +409,63 @@ pub fn menu_log_line(
         native.1,
         page.unwrap_or("none")
     )
+}
+
+/// The script that answers the page's view, the JSON string `view()` answers
+/// (`specs/markdown-stylesheet.md#the-view`), or `null` without the page logic and while it
+/// answers none.
+pub const VIEW_JS: &str =
+    "(function () { var logic = window.__wolfInPlace; return logic ? logic.view() : null; })()";
+
+/// The start of every view log line, which [`view_log_line`] writes.
+pub const VIEW_LOG_PREFIX: &str = "wolf-page-view:";
+
+/// One view log line, with no newline: [`VIEW_LOG_PREFIX`], then `win=<win> view=<view>`, where
+/// `view` is the answer a pane forwarded to core, running to the end of the line.
+#[must_use]
+pub fn view_log_line(win: i64, view: &str) -> String {
+    format!("{VIEW_LOG_PREFIX} win={win} view={view}")
+}
+
+/// What a pane holds of its asks for its edit-in-place page's view ([`VIEW_JS`]): whether an ask
+/// is out, whether another was wanted since it went, and the answer last forwarded to core.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ViewAsks {
+    asking: bool,
+    stale: bool,
+    forwarded: Option<String>,
+}
+
+impl ViewAsks {
+    /// The page scrolled, was presented a frame or answered a grid that sends no resize: answers
+    /// whether to send an ask now, which is when none is out.
+    pub fn want(&mut self) -> bool {
+        if self.asking {
+            self.stale = true;
+            return false;
+        }
+        self.asking = true;
+        true
+    }
+
+    /// Takes `answer` to the ask that was out, a view or `None` for none: answers the view to
+    /// forward, none for `None` or for the answer last forwarded, and whether to ask again, which
+    /// is when another ask was wanted meanwhile, since the page may answer otherwise.
+    pub fn answered(&mut self, answer: Option<&str>) -> (Option<String>, bool) {
+        self.asking = false;
+        let again = std::mem::take(&mut self.stale);
+        let forward = answer
+            .filter(|answer| self.forwarded.as_deref() != Some(*answer))
+            .map(str::to_owned);
+        if forward.is_some() {
+            self.forwarded.clone_from(&forward);
+        }
+        (forward, again)
+    }
+
+    /// The answer last forwarded to core, `None` before the first.
+    #[must_use]
+    pub fn forwarded(&self) -> Option<&str> {
+        self.forwarded.as_deref()
+    }
 }

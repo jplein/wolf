@@ -184,6 +184,7 @@ mod drawer_divider;
 mod edit_in_place_frames;
 mod edit_in_place_menu;
 mod edit_in_place_page;
+mod edit_in_place_view;
 mod editor;
 mod extras;
 mod file_open;
@@ -756,6 +757,15 @@ exit_bands! {
     FD_EXITS = 169..=169;
     /// The exit code `edit_in_place_menu::EM_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
     EM_EXITS = 29..=29;
+    /// The exit codes `edit_in_place_view::SLA_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
+    /// up to its F1 readback; the rest are [`SLA_LATE_EXITS`].
+    SLA_EXITS = 16..=20;
+    /// The exit codes of `edit_in_place_view::SLA_BODY` from its W0 readback on, below
+    /// [`WC_EXITS`], since [`SLA_EXITS`] fills the codes between the preamble's and [`NT_EXITS`].
+    SLA_LATE_EXITS = 30..=31;
+    /// The exit code `edit_in_place_view::SLB_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40 and
+    /// `quit_app`'s 241 and 242.
+    SLB_EXITS = 32..=32;
 }
 
 /// No two scenario exit bands share a code, so an exit code names one scenario's leg.

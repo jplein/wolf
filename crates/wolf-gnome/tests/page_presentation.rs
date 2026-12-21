@@ -1,7 +1,8 @@
 //! Tests for `wolf_gnome::page_presentation`: when the page of an edit pane that edits in place is
 //! presented its window's frame, whether its pane counts as focused, the grid its pane takes from
-//! the page's answer, the scripts that tell the page, and where a menu anchored to a cell of the
-//! presented grid opens and which of the page's answers it holds.
+//! the page's answer, the scripts that tell the page, where a menu anchored to a cell of the
+//! presented grid opens and which of the page's answers it holds, and which of the page's answers
+//! for its view go to core.
 //!
 //! Pure: no display, no Neovim and no compositor. Whether WebKitGTK shows what the scripts ask,
 //! and whether the pane's grid takes the answer, are the questions of
@@ -20,11 +21,14 @@
 //! | PP9 | [`a_cell_answer_is_a_box_of_finite_numbers_and_some_size`] | menu |
 //! | PP10 | [`the_cell_ask_asks_the_page_logic_for_the_cell`] | script |
 //! | PP11 | [`an_answer_of_none_to_the_latest_ask_drops_the_held_box`] | menu |
+//! | PP12 | [`a_page_is_asked_its_view_once_at_a_time`] | view |
+//! | PP13 | [`a_view_is_forwarded_unless_none_or_the_last_forwarded`] | view |
 
 use wolf_gnome::layout::PaneId;
 use wolf_gnome::page_presentation::{
     cell_box, cell_js, grid_size, is_focused, menu_origin, present_js, resize, step,
-    swap_and_present_js, swap_js, CellAnchor, CellBox, GridSize, Step, ASK_GRID_JS, DEACTIVATE_JS,
+    swap_and_present_js, swap_js, CellAnchor, CellBox, GridSize, Step, ViewAsks, ASK_GRID_JS,
+    DEACTIVATE_JS,
 };
 
 /// The version of the body a frame names in the step tests.
@@ -414,5 +418,66 @@ fn an_answer_of_none_to_the_latest_ask_drops_the_held_box() {
         "after an answer of none, the answer to a later ask {later} must be taken and held, so \
          the menu shows again; held is {:?}",
         anchor.held()
+    );
+}
+
+#[test]
+fn a_page_is_asked_its_view_once_at_a_time() {
+    let mut asks = ViewAsks::default();
+    assert!(
+        asks.want(),
+        "a page with no ask out must be asked; false means a scroll is never answered"
+    );
+    assert!(
+        !asks.want(),
+        "a page with an ask out must not be asked again; true sends an ask per scroll report, an \
+         unbounded stream"
+    );
+    assert!(
+        asks.answered(Some("a")).1,
+        "an answer after an ask was wanted meanwhile must ask again, since the page may answer \
+         otherwise; false leaves core the view from before the last scroll"
+    );
+    assert!(
+        asks.want(),
+        "premise: the ask that follows must go, none being out"
+    );
+    assert!(
+        !asks.answered(Some("a")).1,
+        "an answer with no ask wanted meanwhile must not ask again; true asks for ever"
+    );
+}
+
+#[test]
+fn a_view_is_forwarded_unless_none_or_the_last_forwarded() {
+    let mut asks = ViewAsks::default();
+    let cases: [(Option<&str>, Option<&str>, &str); 5] = [
+        (Some("a"), Some("a"), "a first answer"),
+        (Some("a"), None, "a repeat of the answer last forwarded"),
+        (Some("b"), Some("b"), "another answer"),
+        (None, None, "no answer"),
+        (
+            Some("b"),
+            None,
+            "the answer last forwarded, after no answer",
+        ),
+    ];
+    for (answer, forward, what) in cases {
+        assert!(
+            asks.want(),
+            "premise: an ask must go before {what}, none being out"
+        );
+        assert_eq!(
+            asks.answered(answer).0.as_deref(),
+            forward,
+            "{what}, {answer:?}, must forward {forward:?}, None meaning nothing: a repeat \
+             forwarded sends core a stream with no end, and a change dropped leaves the slice \
+             where it was"
+        );
+    }
+    assert_eq!(
+        asks.forwarded(),
+        Some("b"),
+        "no answer must leave the answer last forwarded as it was; left is the one held"
     );
 }

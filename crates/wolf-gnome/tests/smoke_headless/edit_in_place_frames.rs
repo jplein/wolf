@@ -29,11 +29,11 @@ pub(crate) const FR_DOC_FILE: &str = "frdoc.md";
 
 /// A cold page's budget from a toggle or a split: the wake, the web view's WebProcess spawn,
 /// core's render and the full load, as `edit_in_place_page`'s is.
-const FR_PAGE_SETTLE: &str = "3.0";
+pub(crate) const FR_PAGE_SETTLE: &str = "3.0";
 
 /// How far two lengths the page lays out may sit apart and still be equal, in CSS pixels: WebKit
 /// lays a box out in 1/64 px units.
-const FR_TOLERANCE_PX: f64 = 1.0 / 32.0;
+pub(crate) const FR_TOLERANCE_PX: f64 = 1.0 / 32.0;
 
 /// The computed `backgroundColor` of an element that paints no background.
 const FR_TRANSPARENT: &str = "rgba(0, 0, 0, 0)";
@@ -97,7 +97,7 @@ fn x_rows(count: usize, cols: usize) -> Vec<String> {
 }
 
 /// Whether `a` and `b` are equal within [`FR_TOLERANCE_PX`].
-fn near(a: f64, b: f64) -> bool {
+pub(crate) fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= FR_TOLERANCE_PX
 }
 
@@ -105,7 +105,7 @@ fn near(a: f64, b: f64) -> bool {
 ///
 /// `read_back <file> <list> <code>` has the captive Neovim write the Vimscript list `<list>` to
 /// `<file>`, one item a line, and exits with `<code>` when the file never lands.
-const FR_HELPERS: &str = r#"
+pub(crate) const FR_HELPERS: &str = r#"
 # A move's wake and the page's script; an edit's flushes, core's render and the body swap.
 MOVE_SETTLE=1.5
 EDIT_SETTLE=2.0
@@ -121,11 +121,11 @@ read_back() {
 /// One active-range log line: the window whose page the script went to, the call that sent it,
 /// and the page's reading after it.
 #[derive(Debug)]
-struct FrLine {
+pub(crate) struct FrLine {
     /// The `win=` field, the Neovim window handle.
-    win: i64,
+    pub(crate) win: i64,
     /// The `call=` field.
-    call: String,
+    pub(crate) call: String,
     /// The `page=` field, the page's reading.
     page: Value,
 }
@@ -141,7 +141,7 @@ impl FrLine {
     }
 
     /// The reading's `hidden` units.
-    fn hidden(&self) -> Option<Vec<&str>> {
+    pub(crate) fn hidden(&self) -> Option<Vec<&str>> {
         self.strings("hidden")
     }
 
@@ -151,17 +151,17 @@ impl FrLine {
     }
 
     /// The reading's number at `key`.
-    fn number(&self, key: &str) -> Option<f64> {
+    pub(crate) fn number(&self, key: &str) -> Option<f64> {
         self.page[key].as_f64()
     }
 
     /// The slot's number at `key`, `None` when there is no slot.
-    fn slot(&self, key: &str) -> Option<f64> {
+    pub(crate) fn slot(&self, key: &str) -> Option<f64> {
         self.page["slot"][key].as_f64()
     }
 
     /// The page's cell's number at `key`, `None` when `metrics()` answered none.
-    fn cell(&self, key: &str) -> Option<f64> {
+    pub(crate) fn cell(&self, key: &str) -> Option<f64> {
         self.page["cell"][key].as_f64()
     }
 
@@ -176,7 +176,7 @@ impl FrLine {
     }
 
     /// The page's grid answer, `[cell.columns, cell.rows]`, as whole numbers.
-    fn grid(&self) -> Option<[i64; 2]> {
+    pub(crate) fn grid(&self) -> Option<[i64; 2]> {
         Some([
             self.page["cell"]["columns"].as_i64()?,
             self.page["cell"]["rows"].as_i64()?,
@@ -184,7 +184,7 @@ impl FrLine {
     }
 
     /// Whether the reading presents `unit` with `rows`, as the module's doc defines it.
-    fn presents(&self, unit: &str, rows: &[&str]) -> bool {
+    pub(crate) fn presents(&self, unit: &str, rows: &[&str]) -> bool {
         let Some(cell_h) = self.cell("height") else {
             return false;
         };
@@ -237,13 +237,13 @@ impl FrLine {
     }
 
     /// The line as the readings print it.
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         format!("win={} call={} page={}", self.win, self.call, self.page)
     }
 }
 
 /// The readings `lines`, joined for a failure message, or `none`.
-fn fr_text(lines: &[&FrLine]) -> String {
+pub(crate) fn fr_text(lines: &[&FrLine]) -> String {
     if lines.is_empty() {
         return "none".to_owned();
     }
@@ -256,7 +256,7 @@ fn fr_text(lines: &[&FrLine]) -> String {
 
 /// Parses a cage-log line that starts with [`ACTIVE_RANGE_LOG_PREFIX`]: `win=<win> call=<call>
 /// page=<JSON>`.
-fn parse_fr_line(line: &str) -> Result<FrLine, String> {
+pub(crate) fn parse_fr_line(line: &str) -> Result<FrLine, String> {
     let body = line
         .strip_prefix(ACTIVE_RANGE_LOG_PREFIX)
         .ok_or_else(|| format!("it does not start with {ACTIVE_RANGE_LOG_PREFIX:?}"))?;
@@ -277,9 +277,9 @@ fn parse_fr_line(line: &str) -> Result<FrLine, String> {
 }
 
 /// A smoke's active-range log, split at the markers its scenario wrote to stderr.
-struct FrLog {
+pub(crate) struct FrLog {
     /// The cage log's path.
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     /// Every active-range line of the log, in order.
     lines: Vec<FrLine>,
     /// For marker `k`, 1-based, at `k - 1`: how many of `lines` come before it.
@@ -289,7 +289,7 @@ struct FrLog {
 impl FrLog {
     /// Reads `smoke`'s cage log in `runtime_dir`. Panics as a precondition unless each of
     /// `markers` is one whole line of it, once and in order, and every active-range line parses.
-    fn read(smoke: &str, runtime_dir: &Path, markers: &[&str]) -> Self {
+    pub(crate) fn read(smoke: &str, runtime_dir: &Path, markers: &[&str]) -> Self {
         let path = runtime_dir.join(CAGE_LOG_NAME);
         let log = std::fs::read_to_string(&path).unwrap_or_else(|e| {
             panic!(
@@ -324,7 +324,7 @@ impl FrLog {
     }
 
     /// Window `win`'s lines between marker `k - 1`, or the log's start for `k` 1, and marker `k`.
-    fn segment(&self, win: i64, k: usize) -> Vec<&FrLine> {
+    pub(crate) fn segment(&self, win: i64, k: usize) -> Vec<&FrLine> {
         let start = if k == 1 { 0 } else { self.ends[k - 2] };
         self.lines[start..self.ends[k - 1]]
             .iter()
@@ -333,7 +333,7 @@ impl FrLog {
     }
 
     /// Window `win`'s last line before marker `k`.
-    fn last_before(&self, win: i64, k: usize) -> Option<&FrLine> {
+    pub(crate) fn last_before(&self, win: i64, k: usize) -> Option<&FrLine> {
         self.lines[..self.ends[k - 1]]
             .iter()
             .rev()
@@ -341,7 +341,7 @@ impl FrLog {
     }
 
     /// Prints every line on a `<smoke> readings:` line, with the marker it comes before.
-    fn print(&self, smoke: &str) {
+    pub(crate) fn print(&self, smoke: &str) {
         for (n, line) in self.lines.iter().enumerate() {
             let k = self.ends.iter().position(|&end| n < end);
             let at = k.map_or_else(

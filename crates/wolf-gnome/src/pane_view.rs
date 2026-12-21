@@ -119,7 +119,7 @@ use crate::grid_canvas::GridCanvas;
 use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
 use crate::page_host::{self, HostedPage, PageKind};
-use crate::page_presentation::CellAnchor;
+use crate::page_presentation::{CellAnchor, ViewAsks};
 use crate::preview_ui::{self, AppLoads, FullLoad, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
@@ -286,6 +286,9 @@ struct PaneWidgets {
     /// last became an edit-in-place page or the pane's grid changed. It belongs to the view and is
     /// cleared with it.
     grid_asked: Cell<bool>,
+    /// The asks of the page's view and the answer last forwarded to core
+    /// ([`PaneInner::ask_page_view`]). It belongs to the view and is cleared with it.
+    view_asks: RefCell<ViewAsks>,
     /// A restored edit pane's saved view, waiting for its tab's shown grids to settle
     /// ([`PaneInner::apply_pending_views`]). While it waits, core holds the pane's view
     /// (`WolfCore::hold_view`), so a capture keeps the seed rather than the top line Neovim
@@ -348,6 +351,7 @@ impl PaneWidgets {
             presented: RefCell::new(None),
             full_load: Cell::new(FullLoad::Idle),
             grid_asked: Cell::new(false),
+            view_asks: RefCell::new(ViewAsks::default()),
             pending_view: Cell::new(None),
             terminal: Cell::new(None),
             canvas: RefCell::new(None),
@@ -1581,6 +1585,13 @@ impl PaneHandle {
     /// the drawer.
     pub fn toggle_terminal(&self) {
         self.inner.pane_op(PaneOp::ToggleDrawer);
+    }
+
+    /// Runs `script` in the page of this tab's active pane and writes its answer to stderr, for the
+    /// test-only [`crate::coordinator::SMOKE_PAGE_SCRIPT_ACTION`]
+    /// ([`PaneInner::run_smoke_page_script`]).
+    pub fn run_smoke_page_script(&self, script: &str) {
+        self.inner.run_smoke_page_script(script);
     }
 
     /// Toggle Edit in Place on this tab's core, as the free `toggle_edit_in_place` runs it, then

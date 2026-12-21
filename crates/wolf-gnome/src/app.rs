@@ -111,6 +111,9 @@ fn activate(app: &adw::Application, cell: &Rc<RefCell<Option<Coordinator>>>) {
     if smoke_tab_move_armed() {
         coordinator.install_smoke_tab_move(app);
     }
+    if smoke_page_script_armed() {
+        coordinator.install_smoke_page_script(app);
+    }
     // Before the restore, which still runs first for any request; `Coordinator::listen` says why.
     coordinator.listen(app);
     coordinator.restore_session(app);
@@ -224,6 +227,15 @@ pub(crate) fn ready_file_path() -> Option<PathBuf> {
 #[must_use]
 pub(crate) fn smoke_tab_move_armed() -> bool {
     std::env::var_os(coordinator::SMOKE_TAB_MOVE_ENV).is_some_and(|raw| !raw.is_empty())
+}
+
+/// Whether the test-only [`coordinator::SMOKE_PAGE_SCRIPT_ENV`] is set and non-empty, which
+/// installs the page-script action ([`coordinator::Coordinator::install_smoke_page_script`]).
+///
+/// GLUE only, shaped like [`ready_file_path`]. Called once per process, in `activate`.
+#[must_use]
+pub(crate) fn smoke_page_script_armed() -> bool {
+    std::env::var_os(coordinator::SMOKE_PAGE_SCRIPT_ENV).is_some_and(|raw| !raw.is_empty())
 }
 
 /// The program the test-only [`terminal::SMOKE_TERMINAL_ENV`] asks each window's first pane

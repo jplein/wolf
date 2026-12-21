@@ -54,10 +54,10 @@ use wolf_gnome::coordinator::{
 };
 
 /// The app's `GApplication` id, `app.rs`'s `APP_ID`, which is its name on the session bus.
-const TM_APP_ID: &str = "org.wolf.Wolf";
+pub(crate) const TM_APP_ID: &str = "org.wolf.Wolf";
 
 /// The object path GIO exports the app's actions at, derived from [`TM_APP_ID`].
-const TM_APP_PATH: &str = "/org/wolf/Wolf";
+pub(crate) const TM_APP_PATH: &str = "/org/wolf/Wolf";
 
 /// Window F's first tab's directory, F0's, a directory under `HOME`.
 const TM_F0_DIR: &str = "tmalder";
