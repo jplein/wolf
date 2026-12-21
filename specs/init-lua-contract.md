@@ -190,6 +190,10 @@ Records the windows of the panes that edit in place, as [Which windows edit in p
 
 Holds a buffer's unit table as extmarks, which the lookup `_G.wolf_units_at` reads, as [The unit marks](edit-in-place.md#the-unit-marks) says.
 
+#### `wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)`
+
+Moves a window's view to the slice of its active range that the page's viewport covers, the cursor with it, as [The slice](edit-in-place.md#the-slice) says.
+
 #### `wolf_close_tab()`
 
 Close Tab's check, [`wolf_refuse_unsaved`](#wolf_refuse_unsaved), which `:qa` runs too. It returns `false` when the check refused with E37 or E162, and otherwise notifies `close_tab` and returns `true`. It ends no wait, so it must not reuse `do_quit`: Close Tab closes no window, so the shutdown's `1` answers each wait, as [§6](cli-and-file-open.md#6-waiting) gives, and `EDITOR="wolf --wait"` sees a failed editor.

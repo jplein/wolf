@@ -116,7 +116,7 @@ const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 /// `wolf_set_in_place` last listed whose buffer took a unit table, after each change that can
 /// move the window's active range (`specs/edit-in-place.md#the-refit`). The
 /// payload is flat scalars, `[win, buf, tick, table_first, table_last, first_line, last_line,
-/// rows, top_line, skipcol, anchor]`, which the fold keeps as the window's
+/// rows, top_line, skipcol, anchor, act]`, which the fold keeps as the window's
 /// [`InPlaceFrame`](crate::render::InPlaceFrame).
 const REFIT_EVENT: &str = "wolf_refit";
 
@@ -745,6 +745,7 @@ fn refit(args: &[Value]) -> Option<Event> {
             top_line: count(8)?,
             skipcol: count(9)?,
             anchor: count(10)?,
+            act: args.get(11).and_then(Value::as_u64)?,
             body_version: 0,
         },
     })

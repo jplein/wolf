@@ -32,6 +32,7 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// - `slot()` answers the slot's box in the document's coordinates.
 /// - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's
 ///   coordinates.
+/// - `view()` answers where the page is scrolled against the presented slot, as one string.
 ///
 /// It is a whole script and also valid as statements inside an async function body, so a test
 /// may run it in one script before another, as the DOM tests run it before `MEASURE_SCRIPT`.
@@ -529,6 +530,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         range.last === last &&
         applied.slot !== null &&
         applied.slot.isConnected;
+      const acted = presented === null || presented.frame.act !== p.frame.act;
       presented = p;
       if (same) {
         if (range.height !== height) {
@@ -544,7 +546,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         }
       }
       draw(p, cell);
-      const row = p.cursor
+      // Only a presentation that says the user acted follows the cursor.
+      // See specs/markdown-stylesheet.md#page-rules
+      const row = p.cursor && acted
         ? (p.frame.anchor + p.cursor.row) * cell.height
         : null;
       settle(y, row === null ? null : { top: row, bottom: row + cell.height });
@@ -595,6 +599,16 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         width: drawn.cell.width,
         height: drawn.cell.height,
       };
+    },
+    view() {
+      const standing = applied.slot !== null && applied.slot.isConnected && presented !== null;
+      if (!standing || drawn.cell === null) {
+        return null;
+      }
+      const h = drawn.cell.height;
+      const { version, first, last } = presented.frame;
+      const top = (-docTop().top - docBox(applied.slot).top) / h;
+      return JSON.stringify({ frame: { version, first, last }, top, height: window.innerHeight / h });
     },
   };
 })();

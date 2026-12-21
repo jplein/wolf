@@ -529,6 +529,10 @@ end
 local refit_chan = nil
 -- Each window's grid size at its last refit, which a change of size refits again.
 local refit_sizes = {}
+-- Each window's buffer, cursor and changedtick at its last refit, and the acts it counted.
+-- See specs/edit-in-place.md#the-refit
+local refit_seen = {}
+local refit_acts = {}
 
 -- The active range of `win`, which shows `buf`: the units whose marks cover the cursor's line,
 -- widened to that line when the lookup falls back on a unit that does not cover it.
@@ -556,7 +560,7 @@ end
 
 -- Pins a listed window's view to its active range and notifies core of the range, returning
 -- whether it notified. A window whose buffer took no table sends nothing.
-local function refit(win)
+local function refit(win, can_act)
 	if refit_chan == nil or not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
 		return false
 	end
@@ -565,6 +569,14 @@ local function refit(win)
 	if range == nil then
 		return false
 	end
+	local cursor = vim.api.nvim_win_get_cursor(win)
+	local seen = { buf, cursor[1], cursor[2], vim.api.nvim_buf_get_changedtick(buf) }
+	local was = refit_seen[win]
+	local changed = was == nil or not vim.deep_equal(was, seen)
+	if can_act and changed then
+		refit_acts[win] = (refit_acts[win] or 0) + 1
+	end
+	refit_seen[win] = seen
 	local first, last = range.first - 1, range.last - 1
 	local rows = vim.api.nvim_win_text_height(win, { start_row = first, end_row = last }).all
 	local view = vim.api.nvim_win_call(win, function()
@@ -597,7 +609,8 @@ local function refit(win)
 		rows,
 		view.topline,
 		view.skipcol,
-		anchor
+		anchor,
+		refit_acts[win] or 0
 	)
 	return true
 end
@@ -607,13 +620,59 @@ end
 local function refit_and_flush(wins)
 	local notified = nil
 	for _, win in ipairs(wins) do
-		if refit(win) then
+		if refit(win, false) then
 			notified = win
 		end
 	end
 	if notified ~= nil then
 		vim.api.nvim__redraw({ win = notified, valid = true, flush = true })
 	end
+end
+
+-- Moves a listed window's view to a slice of its active range, the cursor first.
+-- See specs/edit-in-place.md#the-slice
+function _G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)
+	if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+		return
+	end
+	local range = active_range(win, vim.api.nvim_win_get_buf(win))
+	local stale = range == nil
+		or range.tick ~= tick
+		or range.table_first ~= table_first
+		or range.table_last ~= table_last
+	if stale then
+		return
+	end
+	vim.api.nvim_win_call(win, function()
+		local line = vim.fn.line(".")
+		local row = vim.api.nvim_win_text_height(win, {
+			start_row = range.first - 1,
+			end_row = line - 1,
+			end_vcol = vim.fn.virtcol(".", 1)[1],
+		}).all - 1
+		local target = math.min(math.max(row, low), high)
+		-- The cursor moves before the view: a gj from outside the view scrolls it.
+		if target > row then
+			vim.cmd("normal! " .. (target - row) .. "gj")
+		elseif target < row then
+			vim.cmd("normal! " .. (row - target) .. "gk")
+		end
+		local topline, above = range.first, 0
+		while topline < range.last do
+			local span = { start_row = topline - 1, end_row = topline - 1 }
+			local height = vim.api.nvim_win_text_height(win, span).all
+			if above + height > anchor then
+				break
+			end
+			above = above + height
+			topline = topline + 1
+		end
+		local info = vim.fn.getwininfo(win)[1]
+		local skipcol = (anchor - above) * (info.width - info.textoff)
+		vim.fn.winrestview({ topline = topline, skipcol = skipcol })
+	end)
+	local sliced = { win }
+	refit_and_flush(sliced)
 end
 
 -- The windows the list holds, for refit_and_flush.
@@ -2969,7 +3028,7 @@ function _G.wolf_setup_preview(chan)
 	vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
 		group = group,
 		callback = function()
-			refit(vim.api.nvim_get_current_win())
+			refit(vim.api.nvim_get_current_win(), true)
 		end,
 	})
 	-- An edit moves the lines of every window on the buffer, the current one or not. One made
@@ -2977,8 +3036,9 @@ function _G.wolf_setup_preview(chan)
 	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
 		group = group,
 		callback = function(ev)
+			local current = vim.api.nvim_get_current_win()
 			for _, win in ipairs(vim.fn.win_findbuf(ev.buf)) do
-				refit(win)
+				refit(win, win == current)
 			end
 		end,
 	})
@@ -2989,7 +3049,7 @@ function _G.wolf_setup_preview(chan)
 			for key in pairs(vim.v.event) do
 				local win = tonumber(key)
 				if win ~= nil then
-					refit(win)
+					refit(win, false)
 				end
 			end
 		end,

@@ -17,7 +17,9 @@ pub struct Presentation {
     /// The window's frame.
     pub frame: PresentedFrame,
     /// Row `k` of the window's grid for each `k` from `0` while `anchor + k` is below the frame's
-    /// `rows` and the grid holds row `k`, each as its runs in column order.
+    /// `rows` and the grid holds row `k`, each as its runs in column order. The window's first
+    /// row has no runs while `anchor` is above `0`, and its last none while rows of the range lie
+    /// below the window: those are the rows Neovim marks with `<<<` and `@@@`.
     pub lines: Vec<Vec<Run>>,
     /// The cursor, while `Snapshot.cursor` is on the window's grid and on a row of `lines`.
     pub cursor: Option<PresentedCursor>,
@@ -38,6 +40,9 @@ pub struct PresentedFrame {
     pub rows: u32,
     /// How many of those rows lie above the window's first row.
     pub anchor: u32,
+    /// The frame's [`InPlaceFrame::act`](crate::InPlaceFrame::act), which `present()` compares
+    /// with that of the presentation it drew before.
+    pub act: u64,
 }
 
 /// Cells of one row that the page draws as one element, pinned to the column it starts at.
@@ -108,10 +113,20 @@ fn presentation(snapshot: &Snapshot, win: i64, focused: bool) -> Option<Presenta
     let (frame, _) = snapshot.in_place_frame(win)?;
     let grid_id = snapshot.grid_for_win(win)?;
     let grid = snapshot.grid(grid_id)?;
-    let count = usize::try_from(frame.rows.saturating_sub(frame.anchor))
-        .unwrap_or(usize::MAX)
-        .min(grid.rows);
-    let lines: Vec<Vec<Run>> = (0..count).map(|row| runs(snapshot, grid, row)).collect();
+    let below = usize::try_from(frame.rows.saturating_sub(frame.anchor)).unwrap_or(usize::MAX);
+    let count = below.min(grid.rows);
+    let marked_above = frame.anchor > 0;
+    let marked_below = count < below;
+    let lines: Vec<Vec<Run>> = (0..count)
+        .map(|row| {
+            let marked = (row == 0 && marked_above) || (row + 1 == count && marked_below);
+            if marked {
+                Vec::new()
+            } else {
+                runs(snapshot, grid, row)
+            }
+        })
+        .collect();
     let on_grid = snapshot.cursor.grid == grid_id && snapshot.cursor.row < lines.len();
     Some(Presentation {
         frame: PresentedFrame {
@@ -120,6 +135,7 @@ fn presentation(snapshot: &Snapshot, win: i64, focused: bool) -> Option<Presenta
             last: frame.table_last,
             rows: frame.rows,
             anchor: frame.anchor,
+            act: frame.act,
         },
         lines,
         cursor: on_grid.then(|| cursor(snapshot, grid)),

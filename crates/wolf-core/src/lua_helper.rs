@@ -104,6 +104,7 @@ declare_helpers! {
     SetupThemeTracking => "wolf_setup_theme_tracking",
     SetupViewTracking => "wolf_setup_view_tracking",
     SetupWindowTracking => "wolf_setup_window_tracking",
+    ShowSlice => "wolf_show_slice",
     SplitPane => "wolf_split_pane",
     SwitchBuffer => "wolf_switch_buffer",
     SyncWindows => "wolf_sync_windows",

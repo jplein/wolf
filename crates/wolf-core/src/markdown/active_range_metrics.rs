@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use super::active_range::ACTIVE_RANGE_SCRIPT;
 use super::presentation::Presentation;
+use super::slice::{PageView, ViewedFrame};
 use super::{render_body, unit_table};
 
 mod rows;
@@ -324,7 +325,7 @@ const watchedReading = () =>
     }
     return { label, shown, total };
   });
-const read = (mutated, cells, unsettled) => {
+const read = (mutated, cells, unsettled, views) => {
   const body = document.body;
   const style = getComputedStyle(body);
   const outer = toDoc(body.getBoundingClientRect());
@@ -372,6 +373,7 @@ const read = (mutated, cells, unsettled) => {
       .filter((f) => unquote(f.family) === face && f.style === 'normal')
       .map((f) => f.status),
     unsettled,
+    views,
   };
 };
 const swapBody = () => {
@@ -396,11 +398,12 @@ const logic = window.__wolfInPlace;
 // The first measurement starts the code face's load, which `fonts.ready` then awaits.
 logic.metrics();
 await document.fonts.ready;
-const before = read([], [[0, 0]], null);
+const before = read([], [[0, 0]], null, null);
 const readings = [];
 for (const step of STEPS) {
   calls.length = 0;
   let unsettled = null;
+  let views = null;
   const standing = document.querySelector('.wolf-slot');
   const observer = standing ? new MutationObserver(() => {}) : null;
   if (observer) {
@@ -438,6 +441,14 @@ for (const step of STEPS) {
     }
     rawScrollTo(window.scrollX, y);
     await new Promise((resolve) => setTimeout(resolve, 100));
+  } else if (step.op === 'scroll-slot') {
+    const slot = logic.slot();
+    const cell = logic.metrics();
+    const y = slot && cell ? Math.floor(slot.top + step.rows * cell.height) : 0;
+    rawScrollTo(window.scrollX, y);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } else if (step.op === 'view') {
+    views = [logic.view(), logic.view()];
   } else if (step.op === 'fail-face') {
     const style = document.createElement('style');
     style.textContent = FAIL_FACE_CSS;
@@ -459,7 +470,7 @@ for (const step of STEPS) {
   }
   const presented = step.op === 'present' || step.op === 'swap-present';
   const mutated = presented ? records.map(mutation) : [];
-  readings.push({ step: step.text, reading: read(mutated, step.cells, unsettled) });
+  readings.push({ step: step.text, reading: read(mutated, step.cells, unsettled, views) });
 }
 return JSON.stringify({ before, steps: readings });
 "##;
@@ -520,6 +531,36 @@ impl Premise {
     }
 }
 
+/// Where a `view` step's premise says the viewport's top lies against the slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewPremise {
+    /// Above the slot's top.
+    Above,
+    /// From the slot's top to its bottom.
+    Inside,
+    /// Below the slot's bottom.
+    Below,
+}
+
+impl ViewPremise {
+    fn parse(word: &str) -> Option<ViewPremise> {
+        Some(match word {
+            "above-slot" => ViewPremise::Above,
+            "in-slot" => ViewPremise::Inside,
+            "below-slot" => ViewPremise::Below,
+            _ => return None,
+        })
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            ViewPremise::Above => "above-slot",
+            ViewPremise::Inside => "in-slot",
+            ViewPremise::Below => "below-slot",
+        }
+    }
+}
+
 /// One step of a fixture's scenario.
 #[derive(Clone, Debug)]
 enum Op {
@@ -532,6 +573,10 @@ enum Op {
     },
     /// `scroll top` (`None`) or `scroll <label>`, to the unit's first displayed tag.
     Scroll(Option<(u32, u32)>),
+    /// `scroll slot <n>`, to `n` cells below the slot's top.
+    ScrollSlot(i64),
+    /// `view()`, asked twice in one task.
+    View(Option<ViewPremise>),
     /// A body swap, then `reapply` with the scroll position read before it.
     Swap,
     /// `deactivate()`.
@@ -544,6 +589,7 @@ enum Op {
         swap: bool,
         presentation: Presentation,
         change: Option<usize>,
+        scrolled: bool,
         premise: Option<Premise>,
     },
     /// `fail-face`: the code blocks' face becomes one whose load fails.
@@ -580,15 +626,20 @@ impl Fixture {
     /// - `resize <height> [<premise>]`, the range in force behind a slot of a new height, only
     ///   while an `activate`, `present` or `swap-present` is in force;
     /// - `present <range> <rows> [anchor <a>] [lines <n>] [cursor <row> <col> <shape>
-    ///   [<percent>]] [unfocused] [change <k>] [<premise>]`, the options in that order, which
-    ///   presents the range as `activate` takes it, `<rows>` rows tall with `<a>` of them above
-    ///   the window, drawing `<n>` lines of sample rows, with the cursor at that line and column,
-    ///   of the shape `block`, `vertical` or `horizontal` and a bar `<percent>` of the cell,
-    ///   in a pane that is not focused with `unfocused`, and with line `<k>` changed from the
-    ///   same step without it;
+    ///   [<percent>]] [unfocused] [scrolled] [change <k>] [<premise>]`, the options in that
+    ///   order, which presents the range as `activate` takes it, `<rows>` rows tall with `<a>` of
+    ///   them above the window, drawing `<n>` lines of sample rows, with the cursor at that line
+    ///   and column, of the shape `block`, `vertical` or `horizontal` and a bar `<percent>` of the
+    ///   cell, in a pane that is not focused with `unfocused`, answering a scroll with
+    ///   `scrolled`, and with line `<k>` changed from the same step without it. Its frame's `act`
+    ///   is one more than the largest a step composed before it, or with `scrolled` the latest
+    ///   present step's, `0` when there is none;
     /// - `swap-present`, with `present`'s words, which swaps the pushed body into the page and
     ///   presents with the scroll position read before the swap;
     /// - `scroll top`, or `scroll <label>` to the top of the label's unit;
+    /// - `scroll slot <n>`, `<n>` a whole number, possibly negative, to `<n>` cells below the
+    ///   slot's top, rounded down to a whole pixel, or to the top with no slot;
+    /// - `view [<view premise>]`, which asks `view()` twice in one task;
     /// - `swap`, which swaps the pushed body into the page and reapplies the range;
     /// - `cut <label>`, which removes from the page every element whose `data-wolf-unit` is the
     ///   label's unit, as a body that lacks the unit, until a `swap` or `swap-present` swaps the
@@ -603,7 +654,9 @@ impl Fixture {
     /// A premise is `in-view`, `below`, `above` or `taller`, where the slot lies against the
     /// viewport at the scroll position before the step, or `row-in-view`, `row-below` or
     /// `row-above`, where a slot no whole position shows whole has the cursor's row, or for
-    /// `activate` and `resize` its first row.
+    /// `activate` and `resize` its first row. A view premise is `above-slot`, `in-slot` or
+    /// `below-slot`: the viewport's top above the slot's top, from its top to its bottom, or
+    /// below its bottom.
     ///
     /// `<rows>` is at least 1, `<a>` defaults to 0 and is below `<rows>`, `<n>` defaults to
     /// `<rows>` less `<a>` and is at most that, `<percent>` defaults to 25 and is 1 to 100, and
@@ -668,6 +721,8 @@ impl Fixture {
         };
         let mut in_force: Option<(u32, u32)> = None;
         let mut watching = false;
+        let mut latest_act: Option<u64> = None;
+        let mut largest_act: u64 = 0;
         for line in block {
             let words: Vec<&str> = line.split_whitespace().collect();
             let Some((&first, rest)) = words.split_first() else {
@@ -724,15 +779,34 @@ impl Fixture {
                     let swap = first == "swap-present";
                     let (from, to) = labels.range(range)?;
                     in_force = Some((from, to));
-                    let present = rows::parse_present(from, to, words, line)?;
+                    let mut present = rows::parse_present(from, to, words, line)?;
+                    let act = if present.scrolled {
+                        latest_act.unwrap_or(0)
+                    } else {
+                        largest_act + 1
+                    };
+                    present.presentation.frame.act = act;
+                    latest_act = Some(act);
+                    largest_act = largest_act.max(act);
                     Op::Present {
                         swap,
                         presentation: present.presentation,
                         change: present.change,
+                        scrolled: present.scrolled,
                         premise: present.premise,
                     }
                 }
                 ("scroll", ["top"]) => Op::Scroll(None),
+                ("scroll", ["slot", rows]) => Op::ScrollSlot(rows.parse().map_err(|_| {
+                    format!("the rows `{rows}` of `{line}` are not a whole number")
+                })?),
+                ("view", premise) if premise.len() <= 1 => match premise.first() {
+                    None => Op::View(None),
+                    Some(word) => Op::View(Some(
+                        ViewPremise::parse(word)
+                            .ok_or_else(|| format!("the unknown view premise `{word}`"))?,
+                    )),
+                },
                 ("scroll", [label]) => Op::Scroll(Some(labels.unit(label)?)),
                 ("swap", []) => Op::Swap,
                 ("cut", [label]) => Op::Cut(labels.unit(label)?),
@@ -759,10 +833,10 @@ impl Fixture {
 
     /// Each step's canonical text, in order: `activate F-L H[ premise]` for an `activate` or a
     /// `resize`, `F-L` the range's first and last line and `H` the height in Rust's `{}` form,
-    /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ change K][ premise]`
-    /// for a `present`, every option written out, the same after `swap-present` for one,
-    /// `scroll top`, `scroll F-L`, `swap`, `cut F-L`, `fail-face` or `deactivate`. The scenario's
-    /// readings name their steps by these texts.
+    /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ scrolled][ change
+    /// K][ premise]` for a `present`, every option written out, the same after `swap-present` for
+    /// one, `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
+    /// `fail-face` or `deactivate`. The scenario's readings name their steps by these texts.
     pub fn steps(&self) -> &[String] {
         &self.steps
     }
@@ -795,9 +869,10 @@ impl Fixture {
     /// key. A `fail-face`
     /// appends a style giving code an `@font-face` with `font-display: swap` whose `data:` URL
     /// holds no font, calls `metrics()`, which starts the face's load, asks it again in the same
-    /// task, and awaits `document.fonts.ready`. A `scroll` scrolls through the page's own
-    /// `scrollTo` and waits 100 ms, never an animation frame; every other step runs and is read
-    /// in one task.
+    /// task, and awaits `document.fonts.ready`. A `scroll` or a `scroll slot` scrolls through the
+    /// page's own `scrollTo` and waits 100 ms, never an animation frame; every other step runs
+    /// and is read in one task. A `scroll slot` reads the slot's top from `slot()` and the cell's
+    /// height from `metrics()`, and a `view` asks `view()` twice, whose answers its reading holds.
     ///
     /// Each reading also holds `metrics()`'s answer, a code block's advance and face measured by
     /// a probe of the scenario's own, the statuses of the loaded faces of that face's first
@@ -836,6 +911,10 @@ impl Fixture {
                     "unit": unit.map(|(first, last)| format!("{first}-{last}")),
                     "cells": cells,
                 }),
+                Op::ScrollSlot(rows) => serde_json::json!({
+                    "text": text, "op": "scroll-slot", "rows": rows, "cells": cells,
+                }),
+                Op::View(_) => serde_json::json!({ "text": text, "op": "view", "cells": cells }),
                 Op::Swap => serde_json::json!({ "text": text, "op": "swap", "cells": cells }),
                 Op::Deactivate => {
                     serde_json::json!({ "text": text, "op": "deactivate", "cells": cells })
@@ -1009,6 +1088,9 @@ fn step_text(op: &Op) -> String {
         }
         Op::Scroll(None) => "scroll top".to_string(),
         Op::Scroll(Some((first, last))) => format!("scroll {first}-{last}"),
+        Op::ScrollSlot(rows) => format!("scroll slot {rows}"),
+        Op::View(None) => "view".to_string(),
+        Op::View(Some(premise)) => format!("view {}", premise.word()),
         Op::Swap => "swap".to_string(),
         Op::Deactivate => "deactivate".to_string(),
         Op::Cut((first, last)) => format!("cut {first}-{last}"),
@@ -1017,9 +1099,10 @@ fn step_text(op: &Op) -> String {
             swap,
             presentation,
             change,
+            scrolled,
             premise,
         } => {
-            let words = rows::present_text(presentation, *change, *premise);
+            let words = rows::present_text(presentation, *change, *scrolled, *premise);
             let frame = &presentation.frame;
             let op = if *swap { "swap-present" } else { "present" };
             format!("{op} {}-{} {words}", frame.first, frame.last)
@@ -1047,6 +1130,8 @@ pub enum Rule {
     /// § Page rules: what stays where across a change, the least whole scroll, and every scroll
     /// a whole-pixel `scrollTo`.
     PageRules,
+    /// § The view: what `view()` answers.
+    View,
     /// A fixture's premise: the page sets up the case a step or `every-kind` declares.
     Premise,
 }
@@ -1060,6 +1145,7 @@ impl Rule {
             Rule::Rows => "specs/markdown-stylesheet.md#the-rows",
             Rule::Cell => "specs/markdown-stylesheet.md#the-cell",
             Rule::PageRules => "specs/markdown-stylesheet.md#page-rules",
+            Rule::View => "specs/markdown-stylesheet.md#the-view",
             Rule::Premise => "premise",
         }
     }
@@ -1180,6 +1266,9 @@ struct Reading {
     code_faces: Vec<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     unsettled: Option<Unsettled>,
+    /// A `view` step's two answers, each `null` or a string; `null` at any other step.
+    #[serde(default)]
+    views: Option<Vec<Option<String>>>,
 }
 
 /// What a `fail-face` step read when it asked `metrics()` again in the task that started the
@@ -1478,6 +1567,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         judge.step_text = Some(step.step.clone());
         let reading = &step.reading;
         let left = in_force.map(|(first, last, _)| (first, last));
+        let was_presented = presented;
         let mut change = None;
         match op {
             Op::Activate {
@@ -1508,7 +1598,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             }
             Op::Swap => cut = false,
             Op::Cut(_) => cut = true,
-            Op::Scroll(_) => {}
+            Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) => {}
             Op::FailFace => check_failed_face(&mut judge, reading),
         }
         let range = in_force.map(|(first, last, _)| (first, last));
@@ -1529,8 +1619,18 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             rows::check_rows(&mut judge, reading, presentation, change);
         }
         rows::check_cells(&mut judge, reading, presented, asked);
+        if let Op::View(premise) = op {
+            check_view(&mut judge, reading, presented, *premise);
+        }
         let tags_kept = tags_match && same_tags(previous, reading);
-        check_page(&mut judge, op, left, previous, reading, tags_kept);
+        // A present acts when the presentation the page drew before is of another act, or none.
+        let acted = match op {
+            Op::Present { presentation, .. } => {
+                was_presented.is_none_or(|was| was.frame.act != presentation.frame.act)
+            }
+            _ => false,
+        };
+        check_page(&mut judge, op, left, previous, reading, tags_kept, acted);
         previous = reading;
     }
     Ok(judge.found)
@@ -1836,8 +1936,117 @@ fn check_slot(judge: &mut Judge, reading: &Reading, height: Option<f64>, present
     }
 }
 
+/// `View` and the step's `Premise`: with `presented` in force and one slot, both answers are one
+/// string that parses as a [`PageView`] of the presentation's frame, whose `top` and `height` are
+/// the scroll position less the slot's top and the viewport's height in baseline units; with none
+/// in force both are `null`.
+fn check_view(
+    judge: &mut Judge,
+    reading: &Reading,
+    presented: Option<&Presentation>,
+    premise: Option<ViewPremise>,
+) {
+    let slot = match reading.slots.as_slice() {
+        [slot] => Some(slot.rect),
+        _ => None,
+    };
+    if let Some(premise) = premise {
+        let y = reading.scroll_y;
+        let holds = slot.is_some_and(|rect| match premise {
+            ViewPremise::Above => y < rect.top,
+            ViewPremise::Inside => rect.top <= y && y <= rect.bottom,
+            ViewPremise::Below => y > rect.bottom,
+        });
+        if !holds {
+            judge.fail(
+                Rule::Premise,
+                format!(
+                    "the viewport's top reads {y} against the slot {:?}, which is not `{}`",
+                    slot.map(|rect| (rect.top, rect.bottom)),
+                    premise.word()
+                ),
+            );
+        }
+    }
+    let rule = Rule::View;
+    let Some(views) = &reading.views else {
+        judge.fail(rule, "the step read no answer of view()".to_string());
+        return;
+    };
+    let [first, second] = views.as_slice() else {
+        judge.fail(
+            rule,
+            format!("the step read {} answer(s) of view(), wants 2", views.len()),
+        );
+        return;
+    };
+    if first != second {
+        judge.fail(
+            rule,
+            format!("view() answers {first:?} and then {second:?}, wants one answer twice"),
+        );
+    }
+    let (Some(p), Some(rect)) = (presented, slot) else {
+        if presented.is_none() && (first.is_some() || second.is_some()) {
+            judge.fail(
+                rule,
+                format!("view() answers {first:?}, wants null, as no presentation is in force"),
+            );
+        }
+        return;
+    };
+    let Some(answer) = first else {
+        judge.fail(
+            rule,
+            "view() answers null, wants the view of the presentation in force".to_string(),
+        );
+        return;
+    };
+    let view: PageView = match serde_json::from_str(answer) {
+        Ok(view) => view,
+        Err(e) => {
+            judge.fail(
+                rule,
+                format!("view() answers {answer:?}, which is no page view: {e}"),
+            );
+            return;
+        }
+    };
+    let frame = &p.frame;
+    let named = ViewedFrame {
+        version: frame.version,
+        first: frame.first,
+        last: frame.last,
+    };
+    if view.frame != named {
+        judge.fail(
+            rule,
+            format!(
+                "view() names the frame {:?}, wants the presentation's {named:?}",
+                view.frame
+            ),
+        );
+    }
+    let base = reading.baseline;
+    if base > 0.0 {
+        let near = |a: f64, b: f64| (a - b).abs() <= TOLERANCE_PX / base;
+        let top = (reading.scroll_y - rect.top) / base;
+        let height = reading.inner_height / base;
+        if !near(view.top, top) || !near(view.height, height) {
+            judge.fail(
+                rule,
+                format!(
+                    "view() reads the top {} and the height {}, wants {top} and {height}",
+                    view.top, view.height
+                ),
+            );
+        }
+    }
+}
+
 /// `PageRules` and the step's `Premise`: what keeps its box across the step, the scroll position
-/// after it, a whole `scrollY`, and every scroll call a whole-pixel `scrollTo`.
+/// after it, a whole `scrollY`, and every scroll call a whole-pixel `scrollTo`. A present step
+/// with a cursor follows it only when `acted`, and otherwise holds.
 fn check_page(
     judge: &mut Judge,
     op: &Op,
@@ -1845,6 +2054,7 @@ fn check_page(
     previous: &Reading,
     reading: &Reading,
     tags_kept: bool,
+    acted: bool,
 ) {
     let rule = Rule::PageRules;
     let s0 = previous.scroll_y;
@@ -1859,7 +2069,7 @@ fn check_page(
             let first = presentation.frame.first;
             Some(left.map_or(first, |(was, _)| was.min(first)))
         }
-        Op::Swap | Op::Scroll(_) => Some(u32::MAX),
+        Op::Swap | Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) => Some(u32::MAX),
         Op::Deactivate | Op::Cut(_) | Op::FailFace => None,
     };
     if let (Some(upper), true) = (kept_above, tags_kept) {
@@ -1902,8 +2112,10 @@ fn check_page(
             if let Some(premise) = premise {
                 check_premise(judge, premise, s0, height, rect, row, (lo, hi));
             }
-            let still =
-                matches!(op, Op::Present { presentation, .. } if presentation.cursor.is_none());
+            let still = matches!(
+                op,
+                Op::Present { presentation, .. } if presentation.cursor.is_none() || !acted
+            );
             Some(if still {
                 held
             } else {
@@ -1911,7 +2123,7 @@ fn check_page(
             })
         }
         (Op::Present { .. }, _, None) => Some(held),
-        (Op::Swap, _, _) => Some(s0),
+        (Op::Swap | Op::View(_), _, _) => Some(s0),
         (Op::Deactivate, _, _) => Some(held),
         _ => None,
     };
@@ -1933,12 +2145,15 @@ fn check_page(
         );
     }
 
-    if matches!(op, Op::Scroll(_)) {
+    if matches!(op, Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_)) {
         if !reading.calls.is_empty() {
             let names: Vec<&str> = reading.calls.iter().map(|c| c.name.as_str()).collect();
             judge.fail(
                 rule,
-                format!("the page logic made the scroll call(s) {names:?} on a scroll, wants none"),
+                format!(
+                    "the page logic made the scroll call(s) {names:?} on a scroll or a view, \
+                     wants none"
+                ),
             );
         }
         return;

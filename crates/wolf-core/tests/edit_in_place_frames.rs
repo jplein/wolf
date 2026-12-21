@@ -4,8 +4,10 @@
 //! rows it describes, after an edit, a move, a scroll and a grid resize; the window's
 //! `scrolloff`; the range of a join and of a line opened above a unit; the frame of a window that
 //! is not current after an edit in another; the table a frame names; the windows that have no
-//! frame; a session client's frame; a restart; a restored view; and an edit while the completion
-//! menu is open.
+//! frame; a session client's frame; a restart; a restored view; an edit while the completion
+//! menu is open; and the page's view of a range taller than the window, which asks Neovim for the
+//! slice the viewport covers and moves the cursor into the viewport, and the views that ask for
+//! none.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its fixture into the cwd as [`DOC`], edits it in the first pane's window,
@@ -18,7 +20,8 @@
 //! `WolfCore` in process, and `<name>_through_server` on a `SessionClient` through a session
 //! server. W13 also runs through a server with a [`Recorder`], so that the publish of the
 //! restart's reset is judged with the rest, and W15 runs in process alone, since what it asserts
-//! is Neovim's refit, which a session client relays as W12 covers.
+//! is Neovim's refit, which a session client relays as W12 covers. So do W17 to W21, whose views
+//! reach a session server as W16's does.
 //!
 //! ## The recorder
 //!
@@ -71,6 +74,9 @@
 //!   `<C-n>`, each key typed fires `TextChangedP` alone of the refit's events, with `pumvisible()`
 //!   1 and mode `ic`, and the key that takes the line past 40 columns makes `nvim_win_text_height`
 //!   of the line's unit read 3 rows (W15). W15 asserts the menu open.
+//! - P10: after `3G` on [`slice_doc`], the code block's frame is pinned and takes a row per line,
+//!   several times the window's rows, so range row `r` shows line `first_line + r` (W16 to W21).
+//!   Each case asserts it, and W17 that the window has fewer than 35 rows.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -89,6 +95,12 @@
 //! | W13 | [`a_frame_comes_back_after_a_restart_with_no_edit`] |
 //! | W14 | [`a_restored_view_ends_pinned_in_a_window_not_current`] |
 //! | W15 | [`a_frame_keeps_its_rows_while_the_completion_menu_is_open`] |
+//! | W16 | [`a_view_below_the_window_frames_the_slice_that_covers_it`] |
+//! | W17 | [`the_cursor_rides_inside_the_viewport_to_the_ranges_last_line`] |
+//! | W18 | [`a_view_of_a_range_that_fits_sends_neovim_nothing`] |
+//! | W19 | [`a_view_of_a_range_the_window_left_does_nothing`] |
+//! | W20 | [`a_slice_asked_for_a_range_the_window_left_does_nothing`] |
+//! | W21 | [`a_run_of_views_reaches_neovim_as_its_last`] |
 
 mod common;
 
@@ -105,10 +117,13 @@ use common::{
     DEFAULT_ROWS, HOLD,
 };
 use wolf_core::app_state::Cursor;
+use wolf_core::markdown::active_range::OVERSCAN_ROWS;
+use wolf_core::markdown::presentation::{build, Presentation};
+use wolf_core::markdown::slice::{PageView, ViewedFrame};
 use wolf_core::session::Replica;
 use wolf_core::{
-    CoreApi, EditMode, InPlaceFrame, Key, Liveness, PaneId, ServerOptions, SessionServer, Snapshot,
-    SplitOrientation, WindowCursor,
+    CoreApi, EditMode, InPlaceFrame, InputEvent, Key, Liveness, PaneId, ServerOptions,
+    SessionServer, Snapshot, SplitOrientation, WindowCursor,
 };
 
 /// How long a change that must not happen is given to happen anyway.
@@ -1958,5 +1973,424 @@ fn a_frame_keeps_its_rows_while_the_completion_menu_is_open() {
         |(visible, rows)| *visible && *rows == Some(before.rows + 1),
     );
     feed(core, "<Esc><Esc>");
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W16 to W21: the slice ---------------------------------------------------------------------
+
+/// W16 to W21's document: a heading, a fenced code block of the lines `code 001` to `code 120`,
+/// several times taller than the window, and a last line, whose units are [`SLICE_UNITS`]. No
+/// line wraps at the default width.
+fn slice_doc() -> String {
+    let lines: String = (1..=120).map(|n| format!("code {n:03}\n")).collect();
+    format!("# Slice heading\n\n```text\n{lines}```\n\nend\n")
+}
+
+/// The unit table of [`slice_doc`].
+const SLICE_UNITS: [(u32, u32); 3] = [(1, 2), (3, 125), (126, 126)];
+
+/// The table lines of [`slice_doc`]'s code block, the unit the slice cases scroll in.
+const BLOCK: (u32, u32) = (3, 125);
+
+/// The `:lua` line that records every call core makes of `init.lua`'s slice helper from here on:
+/// it keeps the helper as `_G.wolf_test_slice`, empties `_G.wolf_test_slices`, and a wrapper in
+/// its place appends each call's arguments to that list and calls the kept helper. Core looks the
+/// helper up by its global name at each call, as [`HOLD`]'s wrapper relies on.
+const SLICES: &str = "lua _G.wolf_test_slice = _G.wolf_test_slice or wolf_show_slice; \
+     _G.wolf_test_slices = {}; \
+     wolf_show_slice = function(...) table.insert(_G.wolf_test_slices, { ... }); \
+     return _G.wolf_test_slice(...) end";
+
+/// The expression [`probe_values`] reads the calls [`SLICES`] recorded through: each call's
+/// arguments joined by `,`, the calls joined by a space.
+const SLICE_CALLS: &str = "luaeval(\"table.concat(vim.tbl_map(function(c) \
+     return table.concat(c, ',') end, _G.wolf_test_slices), ' ')\")";
+
+/// The anchor, the helper's fifth argument, of each call in `calls`, a [`SLICE_CALLS`] reading.
+fn slice_anchors(calls: &str) -> Vec<String> {
+    calls
+        .split_whitespace()
+        .map(|call| call.split(',').nth(4).unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// The viewport's height in cells, as the page reports it, over a window grid of `rows` rows:
+/// the grid less core's overscan.
+fn viewport(rows: usize) -> f64 {
+    (rows - OVERSCAN_ROWS as usize) as f64
+}
+
+/// Sends the view the page of window `win` answers when its viewport's top lies `top` cells
+/// below the top of the slot of `frame`'s range and is `height` cells tall.
+fn send_view<C: CoreApi>(core: &C, win: i64, frame: &InPlaceFrame, top: f64, height: f64) {
+    let view = PageView {
+        frame: ViewedFrame {
+            version: frame.body_version,
+            first: frame.table_first,
+            last: frame.table_last,
+        },
+        top,
+        height,
+    };
+    let view = serde_json::to_string(&view).expect("a page view serializes");
+    core.send_input(InputEvent::PageView { win, view });
+}
+
+/// Polls until window `win` has a frame of buffer `buf` naming [`BLOCK`], and returns it.
+fn wait_block<C: CoreApi>(core: &C, waiter: &FlushWaiter, win: i64, buf: i64) -> InPlaceFrame {
+    wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} to name the code block's table lines {BLOCK:?}"),
+        |f| f.source_bufnr == buf && spans(f).0 == BLOCK,
+    )
+}
+
+/// Starts a case on [`slice_doc`] from `start`, moves the cursor to the code block's first line
+/// and waits for its frame. Asserts as premises that the frame is pinned, anchor `0`, and that
+/// the block takes a row per line, so that range row `r` shows line `first_line + r`. Returns the
+/// case, that frame and the window grid's rows.
+fn start_slice<C: CoreApi>(start: fn() -> Panes<C>) -> (Case<C>, InPlaceFrame, usize) {
+    let case = start_on(start, &slice_doc(), &SLICE_UNITS);
+    feed(&case.core, "3G");
+    let frame = wait_block(&case.core, &case.waiter, case.win, case.buf);
+    let (_, _, rows) = window_grid(&case.core, case.win);
+    assert_eq!(
+        (frame.anchor, frame.rows),
+        (0, frame.last_line - frame.first_line + 1),
+        "premise: after 3G the code block's frame is pinned and no line of it wraps; left is its \
+         (anchor, rows), right (0, its line count). The frame is {frame:?}"
+    );
+    assert!(
+        rows + 10 < frame.rows as usize,
+        "premise: the code block, {} rows, is several times taller than window {}'s {rows}-row \
+         grid",
+        frame.rows,
+        case.win
+    );
+    (case, frame, rows)
+}
+
+/// Sends window `win`'s view at `top`, waits for a frame of buffer `buf` other than `before`,
+/// and lets Neovim settle. Returns the frame then and the cursor's range row, the frame's anchor
+/// plus the cursor's row on the window's grid, `None` while the cursor is on another grid.
+fn view_and_settle<C: CoreApi>(
+    case: &Case<C>,
+    before: &InPlaceFrame,
+    top: f64,
+    height: f64,
+) -> (InPlaceFrame, Option<usize>) {
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    send_view(core, win, before, top, height);
+    wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} to change from {before:?} after a view at top {top}"),
+        |f| f.source_bufnr == buf && f != before,
+    );
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let snap = core.read_snapshot();
+    let frame = snap
+        .in_place_frames
+        .get(&win)
+        .copied()
+        .unwrap_or_else(|| panic!("window {win}'s frame must stand after the settle"));
+    let row = (Some(snap.cursor.grid) == snap.grid_for_win(win))
+        .then(|| frame.anchor as usize + snap.cursor.row);
+    (frame, row)
+}
+
+/// Window `win`'s presentation in `core`'s snapshot, focused, with its frame. Panics when `build`
+/// answers none.
+fn presented<C: CoreApi>(core: &C, win: i64) -> (Presentation, Option<InPlaceFrame>) {
+    let snap = core.read_snapshot();
+    let json = build(&snap, win, true)
+        .unwrap_or_else(|| panic!("build answered no presentation for window {win}"));
+    let presentation = serde_json::from_str(&json)
+        .unwrap_or_else(|e| panic!("build's presentation does not parse: {e}\n{json}"));
+    (presentation, snap.in_place_frames.get(&win).copied())
+}
+
+/// Each line of `p`, its runs' text joined and trimmed at the end, or `None` for a line of no
+/// runs.
+fn line_texts(p: &Presentation) -> Vec<Option<String>> {
+    p.lines
+        .iter()
+        .map(|runs| {
+            (!runs.is_empty()).then(|| {
+                runs.iter()
+                    .map(|run| run.text.as_str())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+        })
+        .collect()
+}
+
+/// W16.
+#[test]
+fn a_view_below_the_window_frames_the_slice_that_covers_it() {
+    let _lock = hold_setting();
+    let case = view_below_case(start_panes);
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W16 through a session server: W16's steps, and the client's replica never diverged from the
+/// server's.
+#[test]
+fn a_view_below_the_window_frames_the_slice_that_covers_it_through_server() {
+    let _lock = hold_setting();
+    let case = view_below_case(start_served_panes);
+    let divergences = case.core.divergences();
+    assert_eq!(
+        divergences, 0,
+        "the client's replica must fold the view's frame as the server published it, with no \
+         resync; left is how many digests disagreed with it"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W16's body: with the code block's frame pinned, a view whose viewport covers rows below the
+/// window's gives a frame whose anchor puts the overscan half above and half below the viewport,
+/// with the view's top line on the range row of that anchor, and a presentation whose rows are
+/// the block's lines from there, but the window's first and last, which can hold Neovim's markers
+/// and hold no runs. Returns the case.
+fn view_below_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
+    let (case, frame, rows) = start_slice(start);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let text = slice_doc();
+    let lines: Vec<&str> = text.lines().collect();
+    send_view(core, win, &frame, 50.0, viewport(rows));
+    let sliced = wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} to leave anchor 0 after a view at top 50"),
+        |f| f.source_bufnr == buf && f.anchor != frame.anchor,
+    );
+    let anchor = 50 - OVERSCAN_ROWS / 2;
+    assert_eq!(
+        (
+            spans(&sliced).0,
+            sliced.anchor,
+            sliced.top_line,
+            sliced.skipcol
+        ),
+        (BLOCK, anchor, frame.first_line + anchor, 0),
+        "a view at top 50 must give a frame of the code block whose anchor is 50 less half the \
+         overscan of {OVERSCAN_ROWS} rows, its view starting on that row's line with no column \
+         skipped; left is its (table lines, anchor, top_line, skipcol). An anchor of 50 means \
+         the overscan went below the viewport alone. The frame is {sliced:?}"
+    );
+
+    let (p, at) = presented(core, win);
+    let wanted: Vec<Option<String>> = (0..rows)
+        .map(|k| {
+            let line = (frame.first_line + anchor) as usize + k;
+            (k != 0 && k + 1 != rows).then(|| lines[line - 1].to_owned())
+        })
+        .collect();
+    assert_eq!(
+        (p.frame.anchor, line_texts(&p)),
+        (anchor, wanted),
+        "the presentation after a view at top 50 must hold, for each row k from 1 to {}, the \
+         text of line first_line + anchor + k, and no run in rows 0 and {}, which can hold \
+         Neovim's markers; left is its anchor and each line's text, None for no run, right what \
+         the slice at anchor {anchor} holds. The snapshot's frame is {at:?}",
+        rows - 2,
+        rows - 1
+    );
+    case
+}
+
+/// W17: views at top 50, 20 and 200 each leave the cursor on the nearest range row the viewport
+/// shows whole, the least move Vim makes when a window scrolls under its cursor, and past the
+/// range's end on the range's last line, with the slice ending on the range's last row. In
+/// process alone, since what it asserts is Neovim's refit, which a session client relays as W16
+/// covers.
+#[test]
+fn the_cursor_rides_inside_the_viewport_to_the_ranges_last_line() {
+    let _lock = hold_setting();
+    let (case, frame, rows) = start_slice(start_panes);
+    let height = viewport(rows);
+    let shown = rows - OVERSCAN_ROWS as usize;
+    assert!(
+        rows < 35,
+        "premise: window {}'s {rows}-row grid puts range row 50 below the viewport's last row at \
+         top 20, so the second view moves the cursor up",
+        case.win
+    );
+
+    let (at_50, row) = view_and_settle(&case, &frame, 50.0, height);
+    assert_eq!(
+        row,
+        Some(50),
+        "after a view at top 50, whose viewport shows range rows 50 to {}, the cursor must move \
+         from range row 0 to row 50, the nearest it shows; left is the cursor's range row, the \
+         frame's anchor plus its grid row, None when it is on another grid. A row below 50 is an \
+         overscan row, outside the viewport. The frame is {at_50:?}",
+        50 + shown - 1
+    );
+
+    let (at_20, row) = view_and_settle(&case, &at_50, 20.0, height);
+    let last_shown = 20 + shown - 1;
+    assert_eq!(
+        row,
+        Some(last_shown),
+        "after a view at top 20, whose viewport shows range rows 20 to {last_shown}, the cursor \
+         must move up from row 50 to row {last_shown}, the nearest it shows; left is the \
+         cursor's range row, None when it is on another grid. A row above {last_shown} is a \
+         move past the least, one below it an overscan row. The frame is {at_20:?}"
+    );
+
+    let (at_200, _) = view_and_settle(&case, &at_20, 200.0, height);
+    let line = probe_values(&case.core, &["line('.')"], &case.probe);
+    assert_eq!(
+        (
+            spans(&at_200).0,
+            at_200.anchor as usize + rows,
+            line.first().map(String::as_str)
+        ),
+        (BLOCK, at_200.rows as usize, Some("125")),
+        "after a view at top 200, past the code block's {} rows, the frame must still name the \
+         block, its window ending on the block's last row, and the cursor must stand on the \
+         block's last line, 125; left is the frame's table lines, its anchor plus the grid's \
+         {rows} rows and the cursor's line. A line past 125 means the cursor left the range. \
+         The frame is {at_200:?}",
+        at_200.rows
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W18: a view of a range that fits the window, past the range's rows, calls no slice helper,
+/// moves no cursor and publishes no other frame.
+#[test]
+fn a_view_of_a_range_that_fits_sends_neovim_nothing() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, &slice_doc(), &SLICE_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let before = wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} to name the heading's unit, lines 1-2"),
+        |f| f.source_bufnr == buf && spans(f).0 == (1, 2),
+    );
+    let (_, _, rows) = window_grid(core, win);
+    ex_command(core, SLICES);
+    send_view(core, win, &before, 10.0, viewport(rows));
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let after = frame_in(core, win);
+    let read = probe_values(core, &["line('.')", SLICE_CALLS], &case.probe);
+    assert_eq!(
+        (after, read),
+        (Some(before), vec!["1".to_owned(), String::new()]),
+        "a view at top 10 of the heading's unit, whose 2 rows the window shows whole, must leave \
+         its frame as it was, the cursor on line 1 and the slice helper uncalled; left is the \
+         frame, the cursor's line and each call's arguments"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W19: a view naming a frame the window has left, as when the cursor moved to another unit
+/// after the page computed it, calls no slice helper and leaves the window's view pinned.
+#[test]
+fn a_view_of_a_range_the_window_left_does_nothing() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, &slice_doc(), &SLICE_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let left = wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} to name the heading's unit, lines 1-2"),
+        |f| f.source_bufnr == buf && spans(f).0 == (1, 2),
+    );
+    feed(core, "3G");
+    let block = wait_block(core, waiter, win, buf);
+    let (_, _, rows) = window_grid(core, win);
+    ex_command(core, SLICES);
+    send_view(core, win, &left, 50.0, viewport(rows));
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let after = frame_in(core, win);
+    let read = probe_values(core, &["line('.')", SLICE_CALLS], &case.probe);
+    assert_eq!(
+        (after.map(|f| (spans(&f).0, f.anchor)), read),
+        (Some((BLOCK, 0)), vec!["3".to_owned(), String::new()]),
+        "a view at top 50 naming the heading's frame, which the window left for the code block, \
+         must leave the block's frame pinned at anchor 0, the cursor on line 3 and the slice \
+         helper uncalled; left is the frame's table lines and anchor, the cursor's line and each \
+         call's arguments. The frame before the view was {block:?}, after it {after:?}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W20: the slice helper, asked for a range other than the window's active range, moves neither
+/// the view nor the cursor.
+#[test]
+fn a_slice_asked_for_a_range_the_window_left_does_nothing() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, &slice_doc(), &SLICE_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    feed(core, "3G");
+    let block = wait_block(core, waiter, win, buf);
+    ex_command(
+        core,
+        &format!(
+            "lua wolf_show_slice({win}, {}, 1, 2, 10, 20, 30)",
+            block.tick
+        ),
+    );
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let after = frame_in(core, win);
+    let line = probe_values(core, &["line('.')"], &case.probe);
+    assert_eq!(
+        (after.map(|f| (spans(&f).0, f.anchor)), line),
+        (Some((BLOCK, 0)), vec!["3".to_owned()]),
+        "wolf_show_slice for table lines 1-2 at the block's tick {}, while the window's range is \
+         the code block, must leave the block's frame pinned at anchor 0 and the cursor on line \
+         3; left is the frame's table lines and anchor and the cursor's line. Anchor 10 means \
+         the helper sliced the window's own range. The frame is {after:?}",
+        block.tick
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W21: views sent back to back for one window reach Neovim as the last of them alone.
+#[test]
+fn a_run_of_views_reaches_neovim_as_its_last() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, &slice_doc(), &SLICE_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    feed(core, "3G");
+    let block = wait_block(core, waiter, win, buf);
+    let (_, _, rows) = window_grid(core, win);
+    ex_command(core, SLICES);
+    for top in [20.0, 50.0, 80.0] {
+        send_view(core, win, &block, top, viewport(rows));
+    }
+    let last = 80 - OVERSCAN_ROWS / 2;
+    wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} to have the last view's anchor, {last}"),
+        |f| f.source_bufnr == buf && f.anchor == last,
+    );
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let read = probe_values(core, &[SLICE_CALLS], &case.probe);
+    let calls = read.first().map_or("", String::as_str);
+    assert_eq!(
+        slice_anchors(calls),
+        [last.to_string()],
+        "views at top 20, 50 and 80 sent back to back must reach Neovim as the last alone, one \
+         slice helper call at anchor {last}; left is each call's anchor, from the calls {calls:?}. \
+         Anchors {} and {} before it mean the earlier views reached Neovim too",
+        20 - OVERSCAN_ROWS / 2,
+        50 - OVERSCAN_ROWS / 2
+    );
     case.core.shutdown().expect("shutdown should be Ok");
 }

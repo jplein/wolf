@@ -663,6 +663,9 @@ pub struct InPlaceFrame {
     pub top_line: u32,
     /// The screen columns of `top_line` the view skips, `winsaveview().skipcol`.
     pub skipcol: u32,
+    /// How many times the window's refit has found the user acting in it, as the refit counts
+    /// (`specs/edit-in-place.md#the-refit`).
+    pub act: u64,
     /// The [`PreviewBody::version`] of the body whose unit table `table_first` and `table_last`
     /// are lines of: the newest body of the buffer at `tick` core holds. A published frame's
     /// names a body [`Snapshot::in_place_body`] answers; it is `0` in the redraw fold's own state,

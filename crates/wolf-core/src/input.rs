@@ -17,7 +17,9 @@ use tokio::process::ChildStdin;
 
 use crate::layout::SplitOrientation;
 use crate::lua_helper::LuaHelper;
+use crate::markdown::slice::{self, SliceRequest};
 use crate::nav_history::NavTarget;
+use crate::render::SharedSnapshot;
 use crate::terminal::{TerminalId, TerminalTarget};
 
 /// The Neovim handle type used throughout core (generic untyped RPC only).
@@ -409,6 +411,16 @@ pub enum InputEvent {
         /// The windows' handles.
         wins: Vec<i64>,
     },
+    /// The view the page of edit-in-place window `win` answers, which a front-end forwards
+    /// unread. Core asks Neovim for the slice it covers when the input pump reaches it, and a run
+    /// of them for one window reaches Neovim as its last, as specs/edit-in-place.md#the-slice
+    /// says; [`crate::markdown::slice`] reads it.
+    PageView {
+        /// The window the page edits in place.
+        win: i64,
+        /// The page's view, as `view()` answered it.
+        view: String,
+    },
 }
 
 impl InputEvent {
@@ -470,7 +482,8 @@ impl InputEvent {
             | InputEvent::RegisterWait { .. }
             | InputEvent::EchoError { .. }
             | InputEvent::Echo { .. }
-            | InputEvent::SetInPlace { .. } => false,
+            | InputEvent::SetInPlace { .. }
+            | InputEvent::PageView { .. } => false,
         }
     }
 
@@ -508,7 +521,8 @@ impl InputEvent {
             | InputEvent::RegisterWait { .. }
             | InputEvent::EchoError { .. }
             | InputEvent::Echo { .. }
-            | InputEvent::SetInPlace { .. } => false,
+            | InputEvent::SetInPlace { .. }
+            | InputEvent::PageView { .. } => false,
         }
     }
 }
@@ -579,7 +593,11 @@ pub fn key_to_notation(ev: &KeyEvent) -> String {
 /// answered. Only a transport failure (`SendError`, `InternalReceiveError`, `DecodeError`) is an
 /// `Err`. It also returns whether Neovim took the batch's [`FocusWin`](InputEvent::FocusWin),
 /// when it holds one.
-pub(crate) async fn apply_batch(nvim: &mut impl Rpc, events: &[InputEvent]) -> BatchOutcome {
+pub(crate) async fn apply_batch(
+    nvim: &mut impl Rpc,
+    snapshot: &SharedSnapshot,
+    events: &[InputEvent],
+) -> BatchOutcome {
     let mut pending_keys = String::new();
     let mut outcome = BatchOutcome {
         answered: true,
@@ -614,7 +632,7 @@ pub(crate) async fn apply_batch(nvim: &mut impl Rpc, events: &[InputEvent]) -> B
             }
             other => {
                 outcome.answered &= flush_keys(nvim, &mut pending_keys).await;
-                if let Err(e) = apply(nvim, other).await {
+                if let Err(e) = apply(nvim, snapshot, other).await {
                     tracing::warn!("input apply failed: {e}");
                     outcome.answered = false;
                 }
@@ -656,8 +674,13 @@ async fn set_current_win(nvim: &mut impl Rpc, win: i64) -> Result<bool, Box<Call
 /// All calls go through untyped RPC ([`Rpc::request`]) so we are insulated from
 /// nvim-rs's older typed wrappers. Resize is forwarded via `nvim_ui_try_resize`;
 /// the authoritative grid size is whatever the resulting `grid_resize` carries,
-/// so we never resize the local grid here.
-pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(), Box<CallError>> {
+/// so we never resize the local grid here. A [`PageView`](InputEvent::PageView) is resolved
+/// against `snapshot` as it stands when the event is applied.
+pub(crate) async fn apply(
+    nvim: &mut impl Rpc,
+    snapshot: &SharedSnapshot,
+    event: &InputEvent,
+) -> Result<(), Box<CallError>> {
     match event {
         // Key translation lives in exactly one place — `nvim_input` — shared with
         // the batched live input path (`apply_batch`/`flush_keys`).
@@ -716,6 +739,13 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
         InputEvent::EchoError { message } => echo_error(nvim, message).await,
         InputEvent::Echo { message } => echo(nvim, vec![Value::from(message.as_str())]).await,
         InputEvent::SetInPlace { wins } => set_in_place(nvim, wins).await,
+        InputEvent::PageView { win, view } => {
+            let request = slice::request(&snapshot.read(), *win, view);
+            match request {
+                Some(request) => show_slice(nvim, &request).await,
+                None => Ok(()),
+            }
+        }
     }
 }
 
@@ -823,6 +853,27 @@ async fn set_in_place(nvim: &mut impl Rpc, wins: &[i64]) -> Result<(), Box<CallE
             Value::Array(vec![Value::Array(
                 wins.iter().map(|&w| Value::from(w)).collect(),
             )]),
+        ],
+    )
+    .await
+}
+
+/// Asks Neovim for the slice `request` names through the init.lua `wolf_show_slice` helper.
+async fn show_slice(nvim: &mut impl Rpc, request: &SliceRequest) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::ShowSlice.call()),
+            Value::Array(vec![
+                Value::from(request.win),
+                Value::from(request.tick),
+                Value::from(request.table_first),
+                Value::from(request.table_last),
+                Value::from(request.anchor),
+                Value::from(request.low),
+                Value::from(request.high),
+            ]),
         ],
     )
     .await

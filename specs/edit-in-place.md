@@ -1,6 +1,6 @@
 # Edit in place
 
-This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, and how a front-end presents frames and sizes the pane's grid. A difference between this file and the code is a bug in one of the two.
+This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, and the slice of a tall range that the page's view asks for. A difference between this file and the code is a bug in one of the two.
 
 It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its unit tags, slot, rows, cell and page rules, is in [Active range](markdown-stylesheet.md#active-range). The snapshot fields of an `in_place` window are in [Output: preview](architecture.md#output-preview-core--front-end), and [the `init.lua` contract](init-lua-contract.md) lists every `_G.wolf_*` helper.
 
@@ -34,11 +34,13 @@ A mark that ends at a line's start ends its unit on the line above, so a mark wh
 
 The window's active range is every unit whose mark covers its cursor's line, widened to that line when the lookup falls back on a unit that does not cover it, so it is one range of whole lines. `nvim_win_text_height` gives the range's rows in the window. When they fit the window's height, the view's top line is the range's first line with no `skipcol`; otherwise Neovim's own view stands, but never starts above that line.
 
-A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](markdown-stylesheet.md#unit-tags) name, and as the buffer stands, its rows, the view's `winsaveview()` `topline` and `skipcol`, and `anchor`, the count of the range's rows above the window's first row, `0` while the view is pinned.
+A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor, act)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](markdown-stylesheet.md#unit-tags) name, and as the buffer stands, its rows, the view's `winsaveview()` `topline` and `skipcol`, and `anchor`, the count of the range's rows above the window's first row, `0` while the view is pinned.
+
+The last scalar, `act`, is how many times a refit of the window has found the user acting in it. A refit counts an act when `CursorMoved` or `CursorMovedI` ran it, or `TextChanged`, `TextChangedI` or `TextChangedP` ran it for the current window, and the window's buffer, cursor or `changedtick` differ from what its previous refit found. Every refit records what it found, so a cursor move [the slice](#the-slice) makes, a change of focus, a table taken and an edit made in another window count none.
 
 The helper refits the current window on `CursorMoved` and `CursorMovedI`, each listed window showing the buffer on `TextChanged`, `TextChangedI` and `TextChangedP`, each window `WinScrolled` names, and on `SafeState` each listed window whose grid changed size since its last refit, since a resize through `nvim_ui_try_resize_grid` fires no `WinScrolled`. Each of these runs before Neovim draws the change that fired it, but `SafeState`'s.
 
-It also refits every listed window after each `wolf_windows` report, each one showing a buffer that [`wolf_set_unit_table`](#the-unit-marks) takes a table for, and the window [`wolf_set_window_cursor`](init-lua-contract.md#wolf_set_window_cursorwin-line-col-top_line) moves. Those refits, and `SafeState`'s, end with `nvim__redraw` flushing a refitted window, since a notification sent with nothing to redraw is followed by no `flush`, and core publishes a frame only at one.
+It also refits every listed window after each `wolf_windows` report, each one showing a buffer that [`wolf_set_unit_table`](#the-unit-marks) takes a table for, the window [`wolf_set_window_cursor`](init-lua-contract.md#wolf_set_window_cursorwin-line-col-top_line) moves, and the window [`wolf_show_slice`](#the-slice) moves. Those refits, and `SafeState`'s, end with `nvim__redraw` flushing a refitted window, since a notification sent with nothing to redraw is followed by no `flush`, and core publishes a frame only at one.
 
 ## The frame
 
@@ -50,9 +52,23 @@ The page logic that presents a frame is core's `ACTIVE_RANGE_SCRIPT`, and what i
 
 The page of an `in_place` window takes the body its window's frame names, and the frame chooses its active range. Each front-end presents the frame of each such window whose page it shows with `present()`, and again whenever the presentation changes, so the slot holds the frame's rows and is as tall as they are. It reads the presentation and the body the frame names in one snapshot read, which macOS makes through wolf-ffi's `in_place_frame`.
 
+A presentation says the user acted when its frame's `act` differs from that of the presentation the page drew before, and `present()` follows the cursor only then ([Page rules](markdown-stylesheet.md#page-rules)).
+
 Before the window's first frame its page joins `preview_bodies` as a preview's does ([Output: preview](architecture.md#output-preview-core--front-end)), with nothing active. Once it has a frame, the front-end swaps no body into the page but one a frame names: when the page shows another body, one script swaps the named body in and presents, in one JavaScript task.
 
 Each front-end deactivates the range when its pane stops showing the page, so a preview's page never has one, and the page scrolls only as [Page rules](markdown-stylesheet.md#page-rules) says, following no cursor.
+
+## The slice
+
+When the active range is taller than the window, the window shows the slice of it that covers the page's viewport. The page's `view()` ([The view](markdown-stylesheet.md#the-view)) answers where the page is scrolled, and a front-end forwards that string unread as `InputEvent::PageView { win, view }` on the input channel, so it is ordered with the input around it and reaches a session server as an operation. The input pump fuses a run of queued views of one window into the last.
+
+When the pump reaches a view, it reads the window's frame and grid from the published snapshot, with [`markdown::slice::request`](../crates/wolf-core/src/markdown/slice.rs). It asks nothing for a view that does not name the frame's body version and table lines, or whose covered rows the page already paints: those from the anchor to the window's last row, less the window's first row while the anchor is above `0` and its last while range rows lie below it. A range that fits the window paints every row, so it is never asked.
+
+The viewport covers the range rows from `floor(top)` to `ceil(top + height) - 1`, and covers whole those from `ceil(top)` to `floor(top + height) - 1`, each clamped into the range. Core asks for the anchor that puts the covered rows in the middle of the window's rows, the spare rows split with the smaller half above, clamped so the window never starts above the range's first row nor ends below its last.
+
+`_G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)` does nothing for a window [`wolf_set_in_place`](#which-windows-edit-in-place) does not list, or whose active range is not the one the frame named, since keys queued ahead of the view can move the cursor first. Otherwise it moves the cursor by the least screen rows onto a range row from `low` to `high`, the rows the viewport covers whole, so it never leaves the range. It then sets the window's `topline` and `skipcol` so its first row shows range row `anchor`, and refits and flushes.
+
+The frame that follows reports where the view landed, as when Neovim drops `skipcol` to `0` with the cursor on the first cell of a view that starts inside a wrapped line, and the page draws its rows there.
 
 ## The pane's grid
 

@@ -133,6 +133,7 @@ The page of an edit pane that edits in place shows the units under the cursor, t
 - `metrics()` answers [the cell](#the-cell) and the grid that fits the page.
 - `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
 - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's coordinates, as [The cell](#the-cell) says.
+- `view()` answers where the page is scrolled against the presented slot, as [The view](#the-view) says.
 
 A caller passes whole units, as the [unit table](#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
 
@@ -160,8 +161,8 @@ Its left edge and width are the content column's, the body's content box, whatev
 
 Core's [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs) builds what `present()` takes from one snapshot, an edit-in-place window and whether its pane is focused, which the caller gives. It answers one JSON string, which a front-end writes into its script as the argument unchanged, since JSON is a JavaScript expression, and reads no cell itself. A window with no frame or no grid has none. The object holds:
 
-- `frame`: the window's frame ([The frame](edit-in-place.md#the-frame)) as `version`, the version of the body it names, `first` and `last`, the range's first and last line in that body's table, `rows`, the range's rows, and `anchor`, how many of them lie above the window's first row.
-- `lines`: row `k` of the window's grid for each `k` from `0` while `anchor + k` is below `rows` and the grid holds row `k`, so no row below the range. A row is a list of runs, each with `col`, the column it starts at, `cells`, the cells it covers, its `text`, its colours `fg`, `bg` and `sp`, and its `bold`, `italic`, `underline`, `undercurl` and `strikethrough`.
+- `frame`: the window's frame ([The frame](edit-in-place.md#the-frame)) as `version`, the version of the body it names, `first` and `last`, the range's first and last line in that body's table, `rows`, the range's rows, `anchor`, how many of them lie above the window's first row, and `act`, the frame's count of the user's acts ([The refit](edit-in-place.md#the-refit)).
+- `lines`: row `k` of the window's grid for each `k` from `0` while `anchor + k` is below `rows` and the grid holds row `k`, so no row below the range. Row `0` has no runs while `anchor` is above `0`, and the last row none while rows of the range lie below the window, since Neovim marks those rows with `<<<` and `@@@`. A row is a list of runs, each with `col`, the column it starts at, `cells`, the cells it covers, its `text`, its colours `fg`, `bg` and `sp`, and its `bold`, `italic`, `underline`, `undercurl` and `strikethrough`.
 - `cursor`: while `Snapshot.cursor` is on the window's grid and on a row of `lines`, its `row` and `col`, its `shape`, `Block`, `Vertical` or `Horizontal`, the `percentage` of the cell a bar takes, the cell's `text`, `bold` and `italic`, and the `fill` and `glyph` colours a front-end's own cursor takes there; `null` otherwise.
 - `focused`, as the caller gives it.
 
@@ -191,13 +192,21 @@ A code face whose load failed has settled, and the cell is then that of the face
 
 `cell(row, col)` answers where the page draws the cell at row `row` and column `col` of the window's grid, as `{left, top, width, height}` in CSS pixels: one cell wide and tall, `col` cells right of the slot's left edge and `anchor + row` cells below its top, as [The rows](#the-rows) places a run. Its coordinates are the viewport's, so a cell scrolled out of the viewport answers a box outside it. It answers `null` when no slot stands or the page drew no row `row`, as for every row after `activate()` and for a row below the last of `lines`.
 
+### The view
+
+`view()` answers where the page is scrolled against the slot of the presentation it drew, as one JSON string of `{frame: {version, first, last}, top, height}`. `frame` is that presentation's `version`, `first` and `last`; `top` is the scroll position less the slot's top, both in the document's coordinates, in cells of the page; and `height` is `window.innerHeight` in cells. It answers `null` while no slot that `present()` made stands.
+
+It names the range and not its anchor or `act`, so it answers the same string while the scroll position, the viewport and the presented range stand, and a caller can drop a repeat without reading it. A reader ignores a member it does not know, so members can be added. What core does with it is in [The slice](edit-in-place.md#the-slice).
+
 ### Page rules
 
 Each function that changes the page holds the scroll position across its change, scrolling back to it when the engine's scroll anchoring or clamping moved it. So the change scrolls nothing: everything above the range it changes, on a retarget above the upper of the range left and the range entered, keeps its place on screen, and a slot whose height changes grows or shrinks downward. Going down, a retarget's new slot therefore stands lower or higher than its rendered form stood, by the difference between the left range's rendered height and its slot's height.
 
-`activate()`, and `present()` given a cursor, then scroll only when the slot is not wholly inside the viewport, `window.innerHeight` tall, and by the least whole number of pixels that shows it, with its top and bottom in the document's coordinates: to `ceil(bottom - innerHeight)` when it is below, and to `floor(top)` when it is above. Scrolling never changes the active range, and a slot scrolled out of view keeps its height.
+`activate()`, and `present()` given a cursor in a presentation that says the user acted, then scroll only when the slot is not wholly inside the viewport, `window.innerHeight` tall, and by the least whole number of pixels that shows it, with its top and bottom in the document's coordinates: to `ceil(bottom - innerHeight)` when it is below, and to `floor(top)` when it is above. Scrolling never changes the active range, and a slot scrolled out of view keeps its height.
 
 A slot that no whole scroll position shows whole, as one taller than the viewport, is scrolled by the least whole number of pixels that shows the cursor's row whole, and not at all while that row is in view; for `activate()`, which has no cursor, that row is the slot's first, one cell tall. A presentation with no cursor, which is a pane the user is not typing in, scrolls nothing, whatever the slot's size, so an edit in another pane never moves this pane's page.
+
+A presentation says the user acted when its frame's `act` differs from that of the presentation `present()` drew before, or when it drew none since the last `activate()` or `deactivate()`. One that answers a scroll, a body rendered again, a change of focus, a late highlight or an edit in another pane carries the `act` of the one before, so it scrolls nothing, as one with no cursor does.
 
 Every scroll the page makes is `window.scrollTo` with a whole number of CSS pixels, never `window.scrollBy` and never a fraction. After a fractional scroll, WebKitGTK's compositor paints at an offset that keeps the fraction while `window.scrollY` drops it, as the presentation prototype measured from captured frames. The difference adds up over calls, 2 px after six retargets, and lasts until the next wheel scroll, so a grid placed from `slot()` would sit that far off the slot.
 

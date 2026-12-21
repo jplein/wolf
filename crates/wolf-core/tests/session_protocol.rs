@@ -631,6 +631,7 @@ fn extreme_frame() -> InPlaceFrame {
         anchor: 3,
         top_line: u32::MAX,
         skipcol: u32::MAX,
+        act: u64::MAX,
         body_version: u64::MAX,
     }
 }
@@ -1349,7 +1350,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 18,
+        PROTOCOL_VERSION, 19,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

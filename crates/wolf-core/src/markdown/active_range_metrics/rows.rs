@@ -15,7 +15,14 @@ use crate::render::CursorShape;
 const RUN_TOLERANCE_PX: f64 = 0.1;
 
 /// A present step's options, in the order a step must give them.
-const OPTIONS: [&str; 5] = ["anchor", "lines", "cursor", "unfocused", "change"];
+const OPTIONS: [&str; 6] = [
+    "anchor",
+    "lines",
+    "cursor",
+    "unfocused",
+    "scrolled",
+    "change",
+];
 
 /// The share of the cell a bar cursor takes when a step gives none, in percent.
 const DEFAULT_PERCENT: u32 = 25;
@@ -32,17 +39,18 @@ const CURSOR_GLYPH: &str = "#1b1b1b";
 /// What a computed background reads where nothing paints one.
 const TRANSPARENT: &str = "rgba(0, 0, 0, 0)";
 
-/// A present step's parsed words: the presentation it composes, the line its `change` alters,
-/// and its premise.
+/// A present step's parsed words: the presentation it composes, whose `act` the caller sets, the
+/// line its `change` alters, whether it answers a scroll, and its premise.
 pub(super) struct Present {
     pub(super) presentation: Presentation,
     pub(super) change: Option<usize>,
+    pub(super) scrolled: bool,
     pub(super) premise: Option<Premise>,
 }
 
 /// Parses the words of a `present` or `swap-present` step after its range: `<rows> [anchor <a>]
-/// [lines <n>] [cursor <row> <col> <shape> [<percent>]] [unfocused] [change <k>] [<premise>]`,
-/// the options in that order. `line` is the step's whole text, which an error quotes.
+/// [lines <n>] [cursor <row> <col> <shape> [<percent>]] [unfocused] [scrolled] [change <k>]
+/// [<premise>]`, the options in that order. `line` is the step's whole text, which an error quotes.
 pub(super) fn parse_present(
     first: u32,
     last: u32,
@@ -65,6 +73,7 @@ pub(super) fn parse_present(
     let mut lines: Option<u32> = None;
     let mut cursor: Option<(usize, usize, CursorShape, u32)> = None;
     let mut focused = true;
+    let mut scrolled = false;
     let mut change: Option<u32> = None;
     let mut premise: Option<Premise> = None;
     while let Some((&word, after)) = rest.split_first() {
@@ -118,6 +127,7 @@ pub(super) fn parse_present(
                 cursor = Some((row as usize, col as usize, shape.0, percent));
             }
             "unfocused" => focused = false,
+            "scrolled" => scrolled = true,
             _ => change = Some(whole(&mut rest, word, line)?),
         }
     }
@@ -178,12 +188,14 @@ pub(super) fn parse_present(
                 last,
                 rows,
                 anchor,
+                act: 0,
             },
             lines,
             cursor,
             focused,
         },
         change,
+        scrolled,
         premise,
     })
 }
@@ -205,6 +217,7 @@ fn whole(rest: &mut &[&str], option: &str, line: &str) -> Result<u32, String> {
 pub(super) fn present_text(
     p: &Presentation,
     change: Option<usize>,
+    scrolled: bool,
     premise: Option<Premise>,
 ) -> String {
     let mut text = format!(
@@ -226,6 +239,9 @@ pub(super) fn present_text(
     }
     if !p.focused {
         text.push_str(" unfocused");
+    }
+    if scrolled {
+        text.push_str(" scrolled");
     }
     if let Some(k) = change {
         text.push_str(&format!(" change {k}"));

@@ -1,8 +1,10 @@
 //! Integration tests of the presentation core builds of a window of an edit pane that edits in
 //! place, `markdown::presentation::build`, by specs/markdown-stylesheet.md#the-presentation,
 //! against a real, hermetic Neovim: the grid rows its range takes and none below, a wide
-//! character's run at its own column, the cursor only on its own window's grid, and each run's
-//! colours and attributes those of its highlight, on every cell it covers.
+//! character's run at its own column, the cursor only on its own window's grid, each run's
+//! colours and attributes those of its highlight, on every cell it covers, no run in a row that
+//! holds Neovim's marker of a cut line, and the count of acts that tells the page to follow the
+//! cursor.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its document into the cwd as [`DOC`], edits it in the first pane's
@@ -26,6 +28,20 @@
 //! - P2: with that client spawned at 60 by 20 and `:e doc.md` of [`STYLED_DOC`], the treesitter
 //!   highlighter active, grid row 2, the styled line, changes `hl_id` at columns 0, 5, 6, 16, 17,
 //!   26, 27, 37, 38 and 44 (PR5). PR5 checks that the line's cells resolve to more than one style.
+//! - P3: [`wrap_doc`]'s long lines, of no space, each wrap into [`LONG_ROWS`] rows of the window's
+//!   columns; a view that starts inside one begins its first row with `<<<`, and one whose last
+//!   row cuts one ends that row with `@@@` (PR6). PR6 asserts the rows and both markers.
+//! - P4: a change of focus between two windows in place runs a refit of the entered window from
+//!   its `CursorMoved`, with its cursor unmoved (PR7), as `nix develop --command
+//!   tools/nvim-probe.sh --ui 40x12 --wolf --only wolf_refit,wolf_markdown_cursor,flush --ex
+//!   'edit p.md' --ex 'call setline(1, ["# H", "", "a1", "a2", "", "b1", "b2"])' --ex 'split'
+//!   --ex 'lua wolf_set_in_place(vim.api.nvim_list_wins())' --eval
+//!   'luaeval("wolf_set_unit_table(vim.api.nvim_get_current_buf(), vim.b.changedtick, {{1, 2},
+//!   {3, 5}, {6, 7}})")' --keys 4G --ex 'wincmd w' --ex 'wincmd w'` printed, after the first
+//!   `wincmd w`, a flush of both windows' `wolf_refit`, then one of `wolf_markdown_cursor` and
+//!   the entered window's `wolf_refit` alone, its cursor line where it was.
+//! - P5: `:doautocmd ColorScheme` renders the body again at its tick, and the frame comes to name
+//!   the newer body with no refit, as `edit_in_place_bodies.rs`' B4 asserts (PR7).
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -34,17 +50,28 @@
 //! | PR3 | [`the_cursor_is_presented_only_on_its_windows_grid`] |
 //! | PR4 | [`a_runs_colours_are_its_highlights_with_the_default_background_as_none`] |
 //! | PR5 | [`every_cell_of_a_run_has_the_runs_highlight`] |
+//! | PR6 | [`a_slice_in_a_wrapped_line_presents_no_marker_row`] |
+//! | PR7 | [`only_an_act_asks_the_page_to_follow`] |
 
 mod common;
+
+use std::time::Duration;
 
 use serde_json::Value;
 
 use common::{
-    edit_in, feed, first_pane, hold_setting, pane_window, poll_until, set_setting, split_by_op,
-    start_panes, wait_edit_mode, window_bufnr, FlushWaiter,
+    edit_in, ex_command, feed, first_pane, focus_pane_now, hold_setting, pane_window, poll_until,
+    set_setting, split_by_op, start_panes, sync_settle, wait_edit_mode, window_bufnr, FlushWaiter,
 };
+use wolf_core::markdown::active_range::OVERSCAN_ROWS;
 use wolf_core::markdown::presentation::build;
-use wolf_core::{EditMode, InPlaceFrame, Rgb, Snapshot, SplitOrientation, WolfCore};
+use wolf_core::markdown::slice::{PageView, ViewedFrame};
+use wolf_core::{
+    EditMode, InPlaceFrame, InputEvent, PaneId, Rgb, Snapshot, SplitOrientation, WolfCore,
+};
+
+/// How long a change that must not happen is given to happen anyway.
+const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
 
 /// The name every case's document is written under.
 const DOC: &str = "doc.md";
@@ -72,11 +99,12 @@ const STYLED_DOC: &str =
 /// The unit table of [`WIDE_DOC`] and [`STYLED_DOC`].
 const ONE_LINE_UNITS: [(u32, u32); 3] = [(1, 2), (3, 4), (5, 5)];
 
-/// A started case: its core and waiter, the first pane's window, which edits [`DOC`] in place,
-/// and the document's buffer.
+/// A started case: its core and waiter, the first pane and its window, which edits [`DOC`] in
+/// place, and the document's buffer.
 struct Case {
     core: WolfCore,
     waiter: FlushWaiter,
+    pane: PaneId,
     win: i64,
     buf: i64,
 }
@@ -85,11 +113,17 @@ struct Case {
 /// first pane's window, which must be in place, and asserts as a premise that its body carries
 /// `units`. The caller holds [`hold_setting`]'s lock.
 fn start_case(text: &str, units: &[(u32, u32)]) -> Case {
+    start_case_made(|_, _| text.to_owned(), units)
+}
+
+/// [`start_case`] with the document `text` makes from the core and the first pane's window before
+/// the window edits it.
+fn start_case_made(text: impl FnOnce(&WolfCore, i64) -> String, units: &[(u32, u32)]) -> Case {
     set_setting(true);
     let (core, waiter, cwd, layout) = start_panes();
-    std::fs::write(cwd.join(DOC), text).expect("failed to write the case's document");
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
+    std::fs::write(cwd.join(DOC), text(&core, win)).expect("failed to write the case's document");
     let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
     assert_eq!(
         mode,
@@ -117,6 +151,7 @@ fn start_case(text: &str, units: &[(u32, u32)]) -> Case {
     Case {
         core,
         waiter,
+        pane,
         win,
         buf,
     }
@@ -613,6 +648,361 @@ fn every_cell_of_a_run_has_the_runs_highlight() {
         "every cell a run covers must resolve to the run's colours and attributes; of {judged} \
          cells judged, those that differ:\n{}\nThe presentation is {p}",
         misses.join("\n")
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- PR6 and PR7: the slice ---------------------------------------------------------------------
+
+/// How many `code NN` lines stand before each long line of [`wrap_doc`].
+const GROUP_CODE: usize = 3;
+
+/// How many rows each long line of [`wrap_doc`] wraps into.
+const LONG_ROWS: usize = 5;
+
+/// How many groups of lines [`wrap_doc`]'s block holds.
+const GROUPS: usize = 12;
+
+/// The unit table of [`wrap_doc`]: its heading, its fenced block and its last line.
+const WRAP_UNITS: [(u32, u32); 3] = [(1, 2), (3, 53), (54, 54)];
+
+/// PR6's document: a heading, then a fenced block of [`GROUPS`] groups, each [`GROUP_CODE`] lines
+/// `code NN` then a line of [`LONG_ROWS`] times `width` `x`, which `linebreak` has no space to
+/// break at, then a last line.
+fn wrap_doc(width: usize) -> String {
+    let mut block = String::new();
+    for group in 0..GROUPS {
+        for k in 1..=GROUP_CODE {
+            block += &format!("code {:02}\n", group * GROUP_CODE + k);
+        }
+        block += &"x".repeat(LONG_ROWS * width);
+        block.push('\n');
+    }
+    format!("# Wrap heading\n\n```text\n{block}```\n\nend\n")
+}
+
+/// Each row of [`wrap_doc`]'s block unit by premise P3, in order: the index of its line in the
+/// unit, the rows of that line above it, and that line's rows.
+fn wrap_rows() -> Vec<(usize, usize, usize)> {
+    let mut heights = vec![1];
+    for _ in 0..GROUPS {
+        heights.extend([1; GROUP_CODE]);
+        heights.push(LONG_ROWS);
+    }
+    heights.extend([1, 1]);
+    heights
+        .iter()
+        .enumerate()
+        .flat_map(|(line, &rows)| (0..rows).map(move |above| (line, above, rows)))
+        .collect()
+}
+
+/// PR7's document: a heading, a fenced code block of the lines `code 001` to `code 120`, several
+/// times taller than the window, and a last line, whose units are [`TALL_UNITS`].
+fn tall_doc() -> String {
+    let lines: String = (1..=120).map(|n| format!("code {n:03}\n")).collect();
+    format!("# Tall heading\n\n```text\n{lines}```\n\nend\n")
+}
+
+/// The unit table of [`tall_doc`].
+const TALL_UNITS: [(u32, u32); 3] = [(1, 2), (3, 125), (126, 126)];
+
+/// Window `win`'s grid columns in `core`'s snapshot. Panics when it has no grid.
+fn grid_cols(core: &WolfCore, win: i64) -> usize {
+    grid_in(&core.read_snapshot(), win).cols
+}
+
+/// Sends the view the page of window `win` answers when its viewport's top lies `top` cells
+/// below the top of the slot of `frame`'s range and is `height` cells tall.
+fn send_view(core: &WolfCore, win: i64, frame: &InPlaceFrame, top: f64, height: f64) {
+    let view = PageView {
+        frame: ViewedFrame {
+            version: frame.body_version,
+            first: frame.table_first,
+            last: frame.table_last,
+        },
+        top,
+        height,
+    };
+    let view = serde_json::to_string(&view).expect("a page view serializes");
+    core.send_input(InputEvent::PageView { win, view });
+}
+
+/// The viewport's height in cells, as the page reports it, over a window grid of `rows` rows:
+/// the grid less core's overscan.
+fn viewport(rows: usize) -> f64 {
+    (rows - OVERSCAN_ROWS as usize) as f64
+}
+
+/// Polls until the case window's frame of the case's buffer satisfies `done`, and returns the
+/// snapshot that holds it.
+fn frame_where(case: &Case, desc: &str, done: impl Fn(&InPlaceFrame) -> bool) -> Snapshot {
+    snapshot_where(
+        &case.core,
+        &case.waiter,
+        &format!(
+            "window {}'s frame of buffer {} {desc}; the last observation is its frame",
+            case.win, case.buf
+        ),
+        |snap| frame_of_buf(snap, case.win, case.buf),
+        |frame| frame.as_ref().is_some_and(&done),
+    )
+}
+
+/// Each line of `p`, its runs' text joined and trimmed at the end, or `None` for a line of no
+/// runs.
+fn line_texts(p: &Value) -> Vec<Option<String>> {
+    lines_of(p)
+        .iter()
+        .map(|runs| {
+            (!runs.is_empty()).then(|| {
+                runs.iter()
+                    .map(|run| run["text"].as_str().unwrap_or_default())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+        })
+        .collect()
+}
+
+/// Sends the case window's view for anchor `anchor`, its top the overscan's upper half below
+/// it, against `before`, waits for a frame with another anchor, and asserts as a premise that
+/// the view landed at `anchor`. Returns the snapshot that holds that frame, the frame and the
+/// window's grid rows.
+fn slice_at(case: &Case, before: &InPlaceFrame, anchor: usize) -> (Snapshot, InPlaceFrame, usize) {
+    let rows = grid_in(&case.core.read_snapshot(), case.win).rows;
+    let top = anchor + (OVERSCAN_ROWS / 2) as usize;
+    send_view(&case.core, case.win, before, top as f64, viewport(rows));
+    let snap = frame_where(
+        case,
+        &format!(
+            "to leave anchor {} after a view at top {top}",
+            before.anchor
+        ),
+        |f| f.anchor != before.anchor,
+    );
+    let frame = frame_of_buf(&snap, case.win, case.buf).expect("frame_where returned its frame");
+    assert_eq!(
+        frame.anchor as usize, anchor,
+        "premise: a view at top {top} lands the window's view at anchor {anchor}, as asked, \
+         since its cursor goes to a line below the view's first; left is the frame's anchor. \
+         The frame is {frame:?}"
+    );
+    (snap, frame, rows)
+}
+
+/// PR6: a slice starting inside a wrapped line, whose first row Neovim marks `<<<`, presents
+/// that row with no run, and one whose last row cuts a wrapped line, which Neovim marks `@@@`,
+/// presents that row with no run, each with the rows between as the grid holds them.
+#[test]
+fn a_slice_in_a_wrapped_line_presents_no_marker_row() {
+    let _lock = hold_setting();
+    let case = start_case_made(|core, win| wrap_doc(grid_cols(core, win)), &WRAP_UNITS);
+    feed(&case.core, "3G");
+    let snap = pinned_on(&case, case.win, (3, 53));
+    let frame = frame_of_buf(&snap, case.win, case.buf).expect("pinned_on returned its frame");
+    let rows = grid_in(&snap, case.win).rows;
+    let map = wrap_rows();
+    assert_eq!(
+        frame.rows as usize,
+        map.len(),
+        "premise P3: each long line wraps into {LONG_ROWS} rows of window {}'s columns and every \
+         other line of the block takes one; left is the block's rows. The frame is {frame:?}",
+        case.win
+    );
+    // A view's cursor goes two rows below its first, which must lie on a later line.
+    let cursor_below = |r: usize| map[r].1 + 2 >= map[r].2;
+    let inside = (1..map.len())
+        .find(|&r| map[r].1 > 0 && cursor_below(r))
+        .expect("the block holds a long line");
+    let cut = (inside + 2..map.len().saturating_sub(rows))
+        .find(|&r| cursor_below(r) && map[r + rows - 1].1 + 1 < map[r + rows - 1].2)
+        .unwrap_or_else(|| panic!("premise: a window of {rows} rows can end inside a long line"));
+    assert!(
+        cut + rows + 2 * (GROUP_CODE + LONG_ROWS) <= map.len(),
+        "premise: two groups of the block lie below the window anchored at {cut}, so neither \
+         view is clamped to the block's end; the block takes {} rows",
+        map.len()
+    );
+
+    let (snap, sliced, _) = slice_at(&case, &frame, inside);
+    let grid = grid_in(&snap, case.win);
+    assert!(
+        sliced.skipcol > 0 && grid.row_text(0).starts_with("<<<"),
+        "premise P3: a view anchored at row {inside}, inside a long line, skips that line's \
+         first columns and Neovim marks its first row `<<<`; the frame is {sliced:?} and row 0 \
+         reads {:?}",
+        grid.row_text(0)
+    );
+    let p = presentation(&snap, case.win, true);
+    let texts = line_texts(&p);
+    let wanted: Vec<Option<String>> = (0..rows - 1)
+        .map(|k| (k > 0).then(|| grid.row_text(k).trim_end().to_owned()))
+        .collect();
+    assert_eq!(
+        (p["frame"]["anchor"].as_u64(), texts.get(..rows - 1)),
+        (Some(u64::from(sliced.anchor)), Some(&wanted[..])),
+        "a presentation of a view starting inside a wrapped line must carry the frame's anchor, \
+         present row 0, which Neovim marks `<<<`, with no run, and rows 1 to {} as the grid \
+         holds them; left is its anchor and lines 0 to {}, None for no run, right the frame's \
+         anchor and the grid's rows",
+        rows - 2,
+        rows - 2
+    );
+    let marked: Vec<&String> = texts
+        .iter()
+        .flatten()
+        .filter(|t| t.contains("<<<"))
+        .collect();
+    assert!(
+        marked.is_empty(),
+        "no presented line may hold Neovim's `<<<`; the lines that do: {marked:?}"
+    );
+
+    let (snap, sliced, _) = slice_at(&case, &sliced, cut);
+    let grid = grid_in(&snap, case.win);
+    let foot = grid.row_text(rows - 1);
+    assert!(
+        foot.trim_end().ends_with("@@@"),
+        "premise P3: a view anchored at row {cut} cuts a long line in its last row, which Neovim \
+         ends with `@@@`; the frame is {sliced:?} and row {} reads {foot:?}",
+        rows - 1
+    );
+    let p = presentation(&snap, case.win, true);
+    let texts = line_texts(&p);
+    let wanted: Vec<Option<String>> = (1..rows)
+        .map(|k| (k + 1 < rows).then(|| grid.row_text(k).trim_end().to_owned()))
+        .collect();
+    assert_eq!(
+        (p["frame"]["anchor"].as_u64(), texts.get(1..)),
+        (Some(u64::from(sliced.anchor)), Some(&wanted[..])),
+        "a presentation of a view whose last row cuts a wrapped line must carry the frame's \
+         anchor, present rows 1 to {} as the grid holds them and row {}, which Neovim marks \
+         `@@@`, with no run; left is its anchor and lines 1 on, None for no run, right the \
+         frame's anchor and the grid's rows",
+        rows - 2,
+        rows - 1
+    );
+    let marked: Vec<&String> = texts
+        .iter()
+        .flatten()
+        .filter(|t| t.contains("@@@"))
+        .collect();
+    assert!(
+        marked.is_empty(),
+        "no presented line may hold Neovim's `@@@`; the lines that do: {marked:?}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// The case window's presentation's `frame.act`, read once Neovim has settled, and the
+/// presentation.
+fn settled_act(case: &Case) -> (u64, Value) {
+    sync_settle(&case.core, &case.waiter, NEGATIVE_SETTLE);
+    let snap: Snapshot = (*case.core.read_snapshot()).clone();
+    let p = presentation(&snap, case.win, true);
+    let act = p["frame"]["act"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("the presentation's frame holds no whole-number `act`: {p}"));
+    (act, p)
+}
+
+/// PR7: the presentation's `frame.act` stays as it was across a change of focus, a view's slice,
+/// a colour change and an edit in another pane, none of them the user acting in the case's
+/// window, and changes once a typed `l` moves its cursor.
+///
+/// Each step reads `act` after a settle, so that the refits its event runs have landed: a focus
+/// move's from its `CursorMoved`, by premise P4.
+#[test]
+fn only_an_act_asks_the_page_to_follow() {
+    let _lock = hold_setting();
+    let case = start_case(&tall_doc(), &TALL_UNITS);
+    let (core, waiter, win) = (&case.core, &case.waiter, case.win);
+    feed(core, "3G");
+    let snap = pinned_on(&case, win, (3, 125));
+    let rows = grid_in(&snap, win).rows;
+    let (split, _) = split_by_op(core, waiter, SplitOrientation::Vertical);
+    focus_pane_now(core, waiter, case.pane);
+    let (act, _) = settled_act(&case);
+
+    focus_pane_now(core, waiter, split);
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    focus_pane_now(core, waiter, case.pane);
+    let (after, p) = settled_act(&case);
+    assert_eq!(
+        after, act,
+        "(1) a focus move to the split pane and back, which refits window {win} and moves \
+         nothing in it, must leave its frame.act as it was; left is the act after, right \
+         before. The presentation is {p}"
+    );
+
+    let frame = frame_of_buf(&core.read_snapshot(), win, case.buf)
+        .unwrap_or_else(|| panic!("window {win}'s frame must stand after the focus moves"));
+    let anchor = 50 - OVERSCAN_ROWS / 2;
+    send_view(core, win, &frame, 50.0, viewport(rows));
+    frame_where(
+        &case,
+        &format!("to have anchor {anchor} after a view at top 50"),
+        |f| f.anchor == anchor,
+    );
+    let (after, p) = settled_act(&case);
+    assert_eq!(
+        after, act,
+        "(2) a view at top 50, whose slice moves window {win}'s cursor into the viewport, must \
+         leave its frame.act as it was; left is the act after, right before. The presentation \
+         is {p}"
+    );
+
+    let version = p["frame"]["version"].as_u64().unwrap_or_default();
+    ex_command(core, "doautocmd ColorScheme");
+    frame_where(
+        &case,
+        &format!("to name a body newer than {version} after the colour change, by premise P5"),
+        |f| f.body_version > version,
+    );
+    let (after, p) = settled_act(&case);
+    assert_eq!(
+        after, act,
+        "(3) a colour change, which renders the body again, must leave window {win}'s frame.act \
+         as it was; left is the act after, right before. The presentation is {p}"
+    );
+
+    let version = p["frame"]["version"].as_u64().unwrap_or_default();
+    focus_pane_now(core, waiter, split);
+    feed(core, "Gix<Esc>");
+    focus_pane_now(core, waiter, case.pane);
+    frame_where(
+        &case,
+        &format!("to name a body newer than {version} after the edit in the split pane"),
+        |f| f.body_version > version,
+    );
+    let (after, p) = settled_act(&case);
+    assert_eq!(
+        after, act,
+        "(4) an edit of the last line in the split pane, then a focus move back, must leave \
+         window {win}'s frame.act as it was; left is the act after, right before. The \
+         presentation is {p}"
+    );
+
+    let col = core.read_snapshot().cursor.col;
+    feed(core, "l");
+    snapshot_where(
+        core,
+        waiter,
+        &format!(
+            "the cursor to stand at column {} of window {win}'s grid after l; the last \
+             observation is the cursor and that grid",
+            col + 1
+        ),
+        |snap| (snap.cursor, snap.grid_for_win(win)),
+        |(cursor, grid)| Some(cursor.grid) == *grid && cursor.col == col + 1,
+    );
+    let (after, p) = settled_act(&case);
+    assert_ne!(
+        after, act,
+        "(5) a typed l, which moves window {win}'s cursor, must change its frame.act; left is \
+         the act after, right before. The presentation is {p}"
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }

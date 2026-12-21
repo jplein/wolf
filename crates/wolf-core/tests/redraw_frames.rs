@@ -631,6 +631,7 @@ fn a_frame() -> InPlaceFrame {
         anchor: 0,
         top_line: 1,
         skipcol: 0,
+        act: 0,
         body_version: 0,
     }
 }

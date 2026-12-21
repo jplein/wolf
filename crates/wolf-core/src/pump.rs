@@ -37,7 +37,8 @@ use crate::shared::{NavHistoryCell, SharedFocusLedger, TrackedCwd, WakeFn};
 
 /// How long the input pump waits after the first event of a burst for siblings
 /// to enqueue, so a synchronous run of `send_input` calls coalesces into one
-/// applied batch (one RPC for fused keys, hence one redraw flush).
+/// applied batch (one RPC for fused keys, hence one redraw flush), and a run of one window's
+/// [`PageView`](InputEvent::PageView)s fuses into its last.
 ///
 /// A [`Queued::Turn`] that arrives first is not delayed: its caller is blocked on it, and
 /// `WolfCore` is used from one thread, so nothing can follow it in the same burst.
@@ -157,6 +158,7 @@ impl Pump {
             while let Ok(ev) = self.rx.try_recv() {
                 queue.push_back(ev);
             }
+            fuse_views(&mut queue);
 
             let fast_run = queue.iter().take_while(|q| q.event.is_fast_input()).count();
             let take = (fast_run + 1).min(queue.len());
@@ -239,7 +241,7 @@ impl Pump {
             wake: &self.wake,
             rpc_timeout: self.rpc_timeout,
         };
-        let outcome = input::apply_batch(&mut driver, batch).await;
+        let outcome = input::apply_batch(&mut driver, &self.snapshot, batch).await;
         if outcome.answered && self.shared_handle.read().generation == target.generation {
             liveness::clear_not_responding(&self.liveness, &self.wake);
         }
@@ -309,6 +311,30 @@ impl Pump {
         if !landed && self.shared_handle.read().generation == target.generation {
             self.nav_history.lock().revert(win, mv.to, mv.from);
         }
+    }
+}
+
+/// Drops every queued [`PageView`](InputEvent::PageView) whose next queued item is a `PageView`
+/// of the same window, so a run of one window's views reaches Neovim as its last.
+fn fuse_views(queue: &mut VecDeque<QueuedInput>) {
+    let mut i = 0;
+    while i + 1 < queue.len() {
+        if same_page(&queue[i], &queue[i + 1]) {
+            queue.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Whether `a` and `b` are both a [`PageView`](InputEvent::PageView) of one window.
+fn same_page(a: &QueuedInput, b: &QueuedInput) -> bool {
+    match (&a.event, &b.event) {
+        (
+            Queued::Input(InputEvent::PageView { win: a, .. }),
+            Queued::Input(InputEvent::PageView { win: b, .. }),
+        ) => a == b,
+        _ => false,
     }
 }
 
@@ -409,7 +435,7 @@ impl Driver<'_> {
             if event.is_toast_dismissing() {
                 snapshot.clear_dismissable_toast().await;
             }
-            if let Err(e) = input::apply(&mut nvim, &event).await {
+            if let Err(e) = input::apply(&mut nvim, &snapshot, &event).await {
                 tracing::warn!("released input apply failed: {e}");
             }
         }))

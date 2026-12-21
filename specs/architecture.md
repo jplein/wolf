@@ -75,7 +75,7 @@ The grid is sized to the visible viewport only, resized through `nvim_ui_try_res
 
 A scrollbar is therefore a projection, not a control. Its position and range come from the `win_viewport` event (`topline`, `botline`, `curline`, `linecount` — 0-based buffer line indices, with `botline` one past the last visible line). Whether a front-end draws one at all is its own decision, per decision 2.
 
-An edit pane that edits in place is the exception while it shows its page ([Edit in place](pane-model.md#edit-in-place)): no scroll gesture over it reaches Neovim, one over the page scrolls it, and Neovim's refit pins its window's view to the active range. Its grid is then sized in the page's cells ([The pane's grid](edit-in-place.md#the-panes-grid)).
+An edit pane that edits in place is the exception while it shows its page ([Edit in place](pane-model.md#edit-in-place)): no scroll gesture over it reaches Neovim as a scroll, one over the page scrolls it, and Neovim's refit pins its window's view to the active range. For a range taller than the viewport the page tells core where it is scrolled, and core moves Neovim's view to the slice the viewport covers, the cursor with it inside the range ([The slice](edit-in-place.md#the-slice)). Its grid is then sized in the page's cells ([The pane's grid](edit-in-place.md#the-panes-grid)).
 
 ### 6. Syntax highlighting is whatever Neovim produces
 
@@ -269,6 +269,7 @@ The front-end pushes `InputEvent`s onto an ordered FIFO channel that a single co
 - Directory — `Chdir { path }`, which applies `:tcd`. Every tab runs its own Neovim, which holds one tabpage, so `:tcd` moves that tab alone.
 - Toggles — `SetBackground { dark }`, `ToggleTerminal { id }`, `ToggleFullWidth`, `SetUiFocus { gained }`.
 - Terminals — `BindTerminal { id, target }`, which shows a running session in a window behind the input queued before it.
+- Pages — `PageView { win, view }`, the view of an edit-in-place window's page, forwarded unread; a run of one window's is fused into the last ([The slice](edit-in-place.md#the-slice)).
 
 Key translation happens in core, not the front-end: `key_to_notation` is the single source of Neovim notation, and a front-end delivers the already-shifted glyph for a printable character.
 

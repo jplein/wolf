@@ -661,6 +661,7 @@ fn frame_of(bufnr: i64) -> InPlaceFrame {
         anchor: 0,
         top_line: 4,
         skipcol: 0,
+        act: 0,
         body_version: 0,
     }
 }
