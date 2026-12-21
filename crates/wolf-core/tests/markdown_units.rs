@@ -683,8 +683,9 @@ const COMMENT: &str = "comment";
 /// The span that declares a body's key, up to the key.
 const KEY_OPEN: &str = "<span class=\"wolf-src\" data-wolf-key=\"";
 
-/// The rest of the span that declares a body's key, after the key.
-const KEY_CLOSE: &str = "\"></span>";
+/// The rest of the span that declares a body's key, after the key: the `wbr` it holds, then its
+/// end tag.
+const KEY_CLOSE: &str = "\"><wbr /></span>";
 
 /// The span that declares `key`, which a body opens with (specs/markdown-stylesheet.md#the-key).
 fn key_span(key: &str) -> String {

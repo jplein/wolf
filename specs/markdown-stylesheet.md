@@ -114,7 +114,9 @@ The tags move nothing. No unit is wrapped in an element, an attribute or a comme
 
 ### The key
 
-The key `K` is 16 lowercase hexadecimal digits that core draws at random once per process, so a document's author cannot know it. The body's first node declares it, `<span class="wolf-src" data-wolf-key="K"></span>`, ahead of everything else in the body, where no markup a document carries can stand, and a front-end that swaps a body into a page keeps the body's nodes in their order, so the span stays first. It has no `id`, `data-line` or `data-col`, and the marker rule makes it a zero-size inline box, which the edge rules and `MEASURE_SCRIPT` pass over as they pass over a position marker.
+The key `K` is 16 lowercase hexadecimal digits that core draws at random once per process, so a document's author cannot know it. The body's first node declares it, `<span class="wolf-src" data-wolf-key="K"><wbr /></span>`, ahead of everything else in the body, where no markup a document carries can stand. It has no `id`, `data-line` or `data-col`, and the marker rule makes it a zero-size inline box, which the edge rules and `MEASURE_SCRIPT` pass over as they pass over a position marker.
+
+A front-end that swaps a body into a page keeps the body's nodes in their order, so the span stays first. The swap parses the body with no `<body>` tag before it. There the `wbr` sets the HTML parser's frameset-ok flag to "not ok", as a full load's `<body>` tag does, so a `<frameset>` that opens a document's markup is ignored rather than taking the body's place ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-key-in-each-tag)).
 
 A node is a tag only when it carries the key the body's first node declares: an element whose `data-wolf-unit` or `data-wolf-unit-end` reads `F-L K`, or a comment that reads `wolf-unit F-L K` or `/wolf-unit F-L K`. The page logic, and every other script that reads a tag, takes no other node for one, and tells a start span from an element by the element's name, never its class, which a heading's own attributes can set.
 

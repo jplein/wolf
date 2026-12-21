@@ -11,8 +11,9 @@ import XCTest
 /// while it shows the page (`specs/edit-in-place.md#the-panes-grid`): the slot holds the frame's
 /// rows, typing reaches them, a wrap grows the slot, a retarget moves nothing above, the grid
 /// follows the page's answer and leaves it with the page, a table taken after an edit keeps the
-/// slot, another window's page follows its own frame, the cursor hollows out of focus, and a
-/// preview is presented nothing.
+/// slot, another window's page follows its own frame, the cursor hollows out of focus, on a wake
+/// and on a key change, a preview is presented nothing, and a reload pass reads no body for a
+/// framed page and keeps its selection.
 ///
 /// Each test builds an `EditInPlaceViewFixture` over `EditInPlaceActiveRangeTests.source`, waits
 /// for its page, and polls `EditInPlaceViewFixture.PageRead`s with render wakes, which run the
@@ -45,6 +46,8 @@ import XCTest
 /// | EF9 | `testTypingInOnePaneMovesTheOthersRangeAndScrollsNothingThere` |
 /// | EF10 | `testAPaneNotFocusedShowsAHollowCursorAndAFocusedOneTheModesShape` |
 /// | EF11 | `testAPreviewBesideThePaneIsPresentedNothingAndFollowsTheCursor` |
+/// | EF12 | `testAReloadPassOverAFramedPageReadsNoBodyAndKeepsTheSelection` |
+/// | EF13 | `testAKeyChangePresentsTheCursorHollowAndBackWithNoWake` |
 @MainActor
 final class EditInPlaceFrameTests: XCTestCase {
 
@@ -129,6 +132,19 @@ final class EditInPlaceFrameTests: XCTestCase {
       return false
     }
     return strays
+  }
+
+  /// Reads window `win`'s page, the pane's own when `nil`, with no render wake, until `done`
+  /// holds of a reading or `PreviewViewFixture.pageTimeout` passes, and answers the last read.
+  private func readWithNoWake(
+    _ fixture: Fixture, _ win: Int64? = nil, until done: (Fixture.PageReading) -> Bool
+  ) -> Fixture.PageRead {
+    var last = Fixture.PageRead(reading: nil, raw: "(no read)")
+    _ = fixture.base.live.waitFor(timeout: PreviewViewFixture.pageTimeout) {
+      last = fixture.readOnce(win)
+      return last.reading.map(done) ?? false
+    }
+    return last
   }
 
   // MARK: - EF1
@@ -732,5 +748,136 @@ final class EditInPlaceFrameTests: XCTestCase {
     XCTAssertEqual(
       active, [],
       "the preview's page must hide no unit and hold no slot at any wake; these readings do")
+  }
+
+  // MARK: - EF12
+
+  /// EF12. While the newest body leads the one the window's frame names, a coalesced reload pass
+  /// reads no body across the bridge and leaves the selection cached for the page, which Copy
+  /// reads.
+  ///
+  /// Neovim is made to refuse every unit table core offers from then on, as it refuses one whose
+  /// tick has passed, so the frame keeps naming its body while an edit publishes a newer one.
+  /// The pass runs with no wake and no turn of the run loop between the selection's caching and
+  /// the reads, so no message from the page can change the cache.
+  func testAReloadPassOverAFramedPageReadsNoBodyAndKeepsTheSelection() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+    let handle = fixture.handle
+    let win = fixture.win
+    guard fixture.moveCursor(to: 3),
+      awaitPresented(
+        fixture, unit: "3-5", rows: ["Bravo paragraph one", "bravo paragraph two", ""],
+        "on line 3") != nil
+    else { return }
+    guard let named = fixture.coreFrame()?.version else {
+      XCTFail("premise: window \(win) must have a frame once its page presents the unit 3-5")
+      return
+    }
+
+    fixture.base.typeEx("lua wolf_set_unit_table = function() return false end")
+    fixture.base.typeEx("call setline(130, 'Zulu edited')")
+    var newest: UInt64 = 0
+    var frame: UInt64?
+    let leads = fixture.base.live.waitFor(timeout: PreviewViewFixture.pageTimeout) {
+      // `in_place()` yields borrowed refs valid only in the loop body, so copy the scalar out.
+      for row in handle.in_place() where row.win() == win {
+        newest = row.body_version()
+      }
+      frame = fixture.coreFrame()?.version
+      return newest > named && frame == named
+    }
+    guard leads else {
+      XCTFail(
+        "premise: after line 130 changed, with every unit table refused, the newest body must"
+          + " lead the body \(named) the frame named; the newest is \(newest) and the frame names"
+          + " \(String(describing: frame))")
+      return
+    }
+    guard container.previewLiveDocuments[win] != nil, container.previewLoadsInFlight[win] == nil,
+      container.pendingPreviewFragments[win] == nil,
+      let held = container.lastPreviewLoads[win], held.bodyVersion != newest
+    else {
+      XCTFail(
+        "premise: window \(win)'s page must hold a committed document, with no load in flight and"
+          + " no fragment waiting, at a load other than the newest body \(newest), so the pass"
+          + " takes the window and would swap the body in place; the live document is"
+          + " \(String(describing: container.previewLiveDocuments[win])), the loads in flight"
+          + " \(String(describing: container.previewLoadsInFlight[win])) and the load held"
+          + " \(String(describing: container.lastPreviewLoads[win]))")
+      return
+    }
+
+    let selection = PreviewCopySeam.Selection(text: "Bravo paragraph one")
+    container.recordPreviewSelection(win: win, selection: selection)
+    let reads = container.pushedBodyReads
+    container.reloadDirtyPreviews()
+
+    XCTAssertEqual(
+      container.pushedBodyReads - reads, 0,
+      "a coalesced reload pass over window \(win), whose newest body \(newest) leads the body"
+        + " \(named) its frame names, must read no body across the bridge; left is the bodies it"
+        + " read, each copied whole for a page that takes only a body a frame names")
+    XCTAssertEqual(
+      container.activePaneSelection, selection,
+      "the pass swaps no body into the page, which still holds the body its selection was made"
+        + " in, so it must leave the selection Copy reads; left is activePaneSelection")
+  }
+
+  // MARK: - EF13
+
+  /// EF13. A change of the window's key state, through `windowKeyChanged()` as both of
+  /// `WolfWindowController`'s key handlers call it, presents the page with no wake: the cursor
+  /// turns hollow when the window resigns key, and takes Insert mode's bar when it becomes key.
+  func testAKeyChangePresentsTheCursorHollowAndBackWithNoWake() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    guard fixture.moveCursor(to: 3),
+      awaitPresented(
+        fixture, unit: "3-5", rows: ["Bravo paragraph one", "bravo paragraph two", ""],
+        "on line 3") != nil
+    else { return }
+    let window = fixture.window
+    window.reportsKey = true
+    defer { window.reportsKey = false }
+    let tolerance = Fixture.tolerance
+    let transparent = self.transparent
+    let isBar: (Fixture.PageReading) -> Bool = { reading in
+      guard let cursor = reading.cursor, let cell = reading.cell else { return false }
+      return cursor.border == "none" && cursor.background != transparent
+        && abs(cursor.width - cell.width * 0.25) <= tolerance
+    }
+    let isHollow: (Fixture.PageReading) -> Bool = {
+      $0.cursor?.border == "solid" && $0.cursor?.background == transparent
+    }
+
+    fixture.type("i")
+    let focused = fixture.read(until: isBar)
+    guard focused.reading.map(isBar) ?? false else {
+      XCTFail(
+        "premise: in a key window in Insert mode the cursor must be a filled bar a quarter of a"
+          + " cell wide, the mode's ver25; the reading is \(focused.summary)")
+      return
+    }
+
+    window.reportsKey = false
+    fixture.container.windowKeyChanged()
+    let resigned = readWithNoWake(fixture, until: isHollow)
+    XCTAssertTrue(
+      resigned.reading.map(isHollow) ?? false,
+      "once the window resigns key, windowKeyChanged() must present the cursor hollow, a solid"
+        + " border with no fill, with no wake; the reading is \(resigned.summary), a filled bar"
+        + " meaning no present ran")
+
+    window.reportsKey = true
+    fixture.container.windowKeyChanged()
+    let became = readWithNoWake(fixture, until: isBar)
+    XCTAssertTrue(
+      became.reading.map(isBar) ?? false,
+      "once the window becomes key again, windowKeyChanged() must present the cursor in Insert"
+        + " mode's shape, a filled bar a quarter of a cell wide, with no wake; the reading is"
+        + " \(became.summary), a hollow block meaning no present ran")
+    fixture.pressEscape()
   }
 }

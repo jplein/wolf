@@ -285,8 +285,9 @@ extension PaneContainerView {
   ///
   /// Once a window has a frame, no body is swapped into its edit-in-place page here: the page
   /// takes only a body a frame names, in the script that presents that frame
-  /// (`presentPageFrames(_:)`), and `lastPreviewLoads` keeps the load the page holds. Before its
-  /// first frame the page takes the newest body with nothing active
+  /// (`presentPageFrames(_:)`), and `lastPreviewLoads` keeps the load the page holds. The pass
+  /// decides so before it reads the body, so it reads none for such a page and keeps the selection
+  /// cached for it. Before its first frame the page takes the newest body with nothing active
   /// (`PagePresentationSeam.swapJS`). A full load records no frame, and its finish presents one.
   func reloadDirtyPreviews() {
     let reloadStart = FrameMetrics.begin()
@@ -323,6 +324,18 @@ extension PaneContainerView {
       // map, so the next sync re-requests once the web view exists.
       guard let web = previewWebViews[win], let load = current[win] else { continue }
       previewForcedReloads.remove(win)
+      let liveDocument = previewLiveDocuments[win]
+      // A COUNT, not a set membership: two navigations can straddle one page load,
+      // and the superseded one's callback must not read as "nothing in flight".
+      let loadInFlight = (previewLoadsInFlight[win] ?? 0) > 0
+      let hasPendingFragment = pendingPreviewFragments[win] != nil
+      let swaps = PreviewScrollSeam.swapsInPlace(
+        currentLoad: load, liveDocument: liveDocument, loadInFlight: loadInFlight,
+        hasPendingFragment: hasPendingFragment)
+      // A framed page takes only the body a frame names, so it keeps its load and its selection.
+      if swaps, kinds[win] == .editInPlace, handle.in_place_frame(win, false).body_version() > 0 {
+        continue
+      }
       // Ordering hazard: read the previous load before reassigning it, since the capture decision
       // needs it to see a switch to another source file.
       let previousLoad = lastPreviewLoads[win]
@@ -331,6 +344,7 @@ extension PaneContainerView {
       // includes the `.toString()` bridge copy — part of the read's cost.
       let renderStart = FrameMetrics.begin()
       let pushed = handle.pushed_body(load.sourceBufnr)
+      pushedBodyReads += 1
       let body = pushed.html().toString()
       FrameMetrics.end(.previewRender, renderStart)
       // The `wolf-preview:` base lets relative links and #fragments resolve against the file and
@@ -340,20 +354,10 @@ extension PaneContainerView {
       // See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view
       previewSelections[win] = nil
       switch PreviewScrollSeam.updateStrategy(
-        body: body,
-        currentLoad: load,
-        liveDocument: previewLiveDocuments[win],
-        // A COUNT, not a set membership: two navigations can straddle one page load,
-        // and the superseded one's callback must not read as "nothing in flight".
-        loadInFlight: (previewLoadsInFlight[win] ?? 0) > 0,
-        hasPendingFragment: pendingPreviewFragments[win] != nil)
+        body: body, currentLoad: load, liveDocument: liveDocument, loadInFlight: loadInFlight,
+        hasPendingFragment: hasPendingFragment)
       {
       case .inPlace(let body):
-        // A framed page takes only the body a frame names, and keeps the load it holds.
-        if kinds[win] == .editInPlace, handle.in_place_frame(win, false).body_version() > 0 {
-          lastPreviewLoads[win] = previousLoad
-          continue
-        }
         pageBodyVersions[win] = load.bodyVersion
         let cursor = currentCursors[win] ?? PreviewScrollSeam.CursorPos(line: 0, col: 0)
         // `__wolfUpdate` ends with `__wolfFollow`, so record the cursor as applied, as
@@ -599,12 +603,6 @@ extension PaneContainerView {
     for (win, page) in pages where page.kind == .editInPlace {
       lastPreviewCursors[win] = page.document.cursor
     }
-  }
-
-  /// Presents each window's frame to its edit-in-place page, as `presentPageFrames(_:)` does for
-  /// `hostedPages()`; for a change that brings no wake, such as the window's key state.
-  func presentPageFrames() {
-    presentPageFrames(hostedPages())
   }
 
   /// Presents each of `pages` of kind `.editInPlace` that has loaded, with no full load in flight,

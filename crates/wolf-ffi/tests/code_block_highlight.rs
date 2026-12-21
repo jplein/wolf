@@ -12,7 +12,7 @@
 //! siblings in a temp dir T, with pre-launch `go.so` + `injections.scm` sanity
 //! asserts) with the preview DRIVING pattern of `tests/preview.rs`
 //! (`open_preview` → wait for the preview window → `previews()` → `source_bufnr()` →
-//! a row's `body_version()` above 0 → `preview_body`).
+//! a row's `body_version()` above 0 → `pushed_body`).
 //!
 //! ## Skipping without the vendored trees
 //!

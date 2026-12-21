@@ -1584,16 +1584,8 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$open_preview(ptr)
     }
 
-    public func preview_body(_ source_bufnr: Int64) -> RustString {
-        RustString(ptr: __swift_bridge__$WolfCoreHandle$preview_body(ptr, source_bufnr))
-    }
-
     public func pushed_body(_ source_bufnr: Int64) -> FfiPushedBody {
         FfiPushedBody(ptr: __swift_bridge__$WolfCoreHandle$pushed_body(ptr, source_bufnr))
-    }
-
-    public func preview_page<GenericIntoRustString: IntoRustString>(_ source_bufnr: Int64, _ root_style: GenericIntoRustString) -> RustString {
-        RustString(ptr: __swift_bridge__$WolfCoreHandle$preview_page(ptr, source_bufnr, { let rustString = root_style.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
 
     public func preview_colour_properties() -> RustString {

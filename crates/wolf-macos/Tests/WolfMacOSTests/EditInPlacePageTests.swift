@@ -30,17 +30,6 @@ import XCTest
 @MainActor
 final class EditInPlacePageTests: XCTestCase {
 
-  /// The script that answers the page's body text.
-  private let bodyText = "return document.body.textContent ?? '';"
-
-  /// The script that answers the page's body text outside its slot, whose rows are the raw source
-  /// of the active range.
-  private let renderedText = """
-    const body = document.body.cloneNode(true);
-    body.querySelectorAll('.wolf-slot').forEach((e) => e.remove());
-    return body.textContent ?? '';
-    """
-
   /// The script that answers the page's root `style` attribute.
   private let rootStyle = "return document.documentElement.getAttribute('style') ?? '';"
 
@@ -165,7 +154,7 @@ final class EditInPlacePageTests: XCTestCase {
       heading, "Probe",
       "the page's h1 must be the rendered heading of probe.md's `# Probe`; left is the h1's"
         + " text, empty for a page with no h1")
-    let body = fixture.evaluateInPage(renderedText) ?? ""
+    let body = fixture.evaluateInPage(EditInPlaceViewFixture.renderedText) ?? ""
     XCTAssertTrue(
       body.contains("A short document to preview.") && !body.contains("# Probe"),
       "outside its slot, the page's body must hold probe.md's paragraph and not its raw `# Probe`"
@@ -173,12 +162,12 @@ final class EditInPlacePageTests: XCTestCase {
 
     let typed = "Typed through Neovim"
     fixture.base.typeEx("call setline(3, '\(typed)')")
-    let after = fixture.answer(bodyText) { $0.contains(typed) }
+    let after = fixture.answer(EditInPlaceViewFixture.renderedText) { $0.contains(typed) }
     XCTAssertTrue(
       after.contains(typed),
-      "after Neovim set line 3 to \(typed.debugDescription), the page must hold it; its body"
-        + " reads \(after.debugDescription). The paragraph unchanged means the page never took a"
-        + " body pushed after its first")
+      "after Neovim set line 3 to \(typed.debugDescription), the page must show it rendered;"
+        + " outside its slot it reads \(after.debugDescription). The paragraph unchanged means"
+        + " the page never took a body pushed after its first")
   }
 
   // MARK: - IP2

@@ -2,10 +2,10 @@
 //! markdown" gate, the IN-PLACE `open_preview()` mechanism (the pane-mode model: the active pane's
 //! buffer is replaced by the preview scratch — no new pane, no pane-hunting heuristic), the
 //! `previews()` snapshot of `FfiPreview` rows, the body core pushes for a previewed source
-//! (announced by a row's `body_version()`, read through `preview_body` and composed into a page by
-//! `preview_page`, or read whole through `pushed_body`), a row's
-//! `wolf-preview:` base URI, the image call and the link classification and marker stride that
-//! cross the bridge, the `preview_file(win, path)` / `preview_buffer(win, bufnr)` binds, and the
+//! (announced by a row's `body_version()` and read whole, its HTML and its page, through
+//! `pushed_body`), a row's `wolf-preview:` base URI, the image call and the link classification
+//! and marker stride that cross the bridge, the `preview_file(win, path)` /
+//! `preview_buffer(win, bufnr)` binds, and the
 //! buffer picker's per-file union listing (the preview scratch is UNLISTED, so no `Preview: <rel>`
 //! rows appear; a previewed source is made buflisted, so every source file gets exactly ONE picker
 //! row whether it is edited, previewed, or both).
@@ -322,14 +322,6 @@ fn preview_opens_in_place_and_round_trips_with_edit() {
         handle.previews().is_empty(),
         "after shutdown previews() must be the neutral empty vec"
     );
-    assert!(
-        handle.preview_body(alpha_bufnr).is_empty(),
-        "after shutdown preview_body() must be the neutral empty string"
-    );
-    assert!(
-        handle.preview_page(alpha_bufnr, String::new()).is_empty(),
-        "after shutdown preview_page() must be the neutral empty string"
-    );
     assert_eq!(
         handle.open_preview(),
         0,
@@ -560,31 +552,32 @@ fn the_pushed_body_carries_math_and_the_page_the_fonts() {
         html.contains("display=\"block\""),
         "the pushed body must render the display `$$...$$` math as `display=\"block\"`: {html}"
     );
-    let page = handle.preview_page(math_bufnr, String::new());
+    let page = handle.pushed_body(math_bufnr).page(String::new());
     assert!(
         page.contains(&html),
-        "preview_page must hold the pushed body verbatim; the page is {} bytes and the body {}",
+        "the pushed body's page must hold the pushed body verbatim; the page is {} bytes and the \
+         body {}",
         page.len(),
         html.len()
     );
     assert!(
         page.contains("@font-face"),
-        "preview_page must inline an @font-face rule; the page is {} bytes, the empty page \
-         meaning no body was composed",
+        "the pushed body's page must inline an @font-face rule; the page is {} bytes, the empty \
+         page meaning no body was composed",
         page.len()
     );
     // On the rule's quoted family: a quote never occurs in base64, so no payload can match it.
     for family in ["Source Serif 4", "Source Sans 3", "Source Code Pro"] {
         assert!(
             page.contains(&format!("font-family:'{family}'")),
-            "preview_page must inline an `@font-face` rule for the `{family}` text face; the \
-             page is {} bytes and holds no `font-family:'{family}'`",
+            "the pushed body's page must inline an `@font-face` rule for the `{family}` text \
+             face; the page is {} bytes and holds no `font-family:'{family}'`",
             page.len()
         );
     }
     assert!(
         page.contains("Latin Modern Math"),
-        "preview_page must bundle + pin the `Latin Modern Math` font"
+        "the pushed body's page must bundle + pin the `Latin Modern Math` font"
     );
 
     handle.shutdown();
@@ -640,8 +633,7 @@ fn the_pushed_body_carries_its_page() {
     );
     assert!(
         page.contains("@font-face"),
-        "the pushed body's page must inline an @font-face rule, as preview_page's does; the page \
-         is {} bytes",
+        "the pushed body's page must inline an @font-face rule; the page is {} bytes",
         page.len()
     );
     let none = handle.pushed_body(999_999).html();

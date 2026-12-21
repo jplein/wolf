@@ -21,8 +21,7 @@ impl FfiPreview {
     }
 
     /// The SOURCE Markdown buffer's number (passed back to
-    /// [`WolfCoreHandle::preview_body`](crate::WolfCoreHandle::preview_body) and
-    /// [`WolfCoreHandle::preview_page`](crate::WolfCoreHandle::preview_page)).
+    /// [`WolfCoreHandle::pushed_body`](crate::WolfCoreHandle::pushed_body)).
     #[must_use]
     pub fn source_bufnr(&self) -> i64 {
         guarded(None, 0, || self.source_bufnr)
@@ -164,8 +163,7 @@ impl FfiInPlace {
     }
 
     /// The Markdown buffer's number (passed back to
-    /// [`WolfCoreHandle::preview_body`](crate::WolfCoreHandle::preview_body) and
-    /// [`WolfCoreHandle::preview_page`](crate::WolfCoreHandle::preview_page)).
+    /// [`WolfCoreHandle::pushed_body`](crate::WolfCoreHandle::pushed_body)).
     #[must_use]
     pub fn source_bufnr(&self) -> i64 {
         guarded(None, 0, || self.source_bufnr)
@@ -245,8 +243,7 @@ impl FfiPushedBody {
     }
 
     /// The whole page around the body with `root_style` on its `<html>` tag, for a full load, as
-    /// [`WolfCoreHandle::preview_page`](crate::WolfCoreHandle::preview_page) composes it; `""` for
-    /// none.
+    /// [`preview_page`] composes it in [`PreviewTheme::Default`]; `""` for none.
     #[must_use]
     pub fn page(&self, root_style: String) -> String {
         guarded(None, String::new(), || {

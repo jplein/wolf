@@ -356,9 +356,9 @@ pub fn wait_for_previews(
     previews
 }
 
-/// Blocks until the `previews()` row of `source_bufnr` announces a pushed body, then until
-/// `preview_body(source_bufnr)` holds `text`, and returns that body. Panics naming `text` on
-/// timeout.
+/// Blocks until the `previews()` row of `source_bufnr` announces a pushed body, then until the
+/// HTML of `pushed_body(source_bufnr)` holds `text`, and returns that HTML. Panics naming `text`
+/// on timeout.
 pub fn wait_for_pushed_body(handle: &WolfCoreHandle, source_bufnr: i64, text: &str) -> String {
     wait_for_previews(
         handle,
@@ -370,7 +370,7 @@ pub fn wait_for_pushed_body(handle: &WolfCoreHandle, source_bufnr: i64, text: &s
     );
     poll_until(
         &format!("source buffer {source_bufnr}'s pushed body to hold {text:?}"),
-        || handle.preview_body(source_bufnr),
+        || handle.pushed_body(source_bufnr).html(),
         |body| body.contains(text),
     )
 }

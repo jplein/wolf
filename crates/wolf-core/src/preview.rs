@@ -5,10 +5,10 @@
 //! Core renders the body of each buffer a page shows, a preview's source or an edit-in-place
 //! window's own buffer, whenever its text or the code highlights' colours change, on the cadence
 //! [`coalescer`] keeps, and publishes it as [`Snapshot::preview_bodies`]. A front-end swaps a
-//! pushed body into its loaded page, and for a full load asks [`crate::WolfCore::preview_page`] for
-//! the page around it. Core offers `init.lua` the unit table of each body of a buffer an
-//! edit-in-place window shows, but one rendered again at the tick of the table Neovim holds, and
-//! Neovim holds it as extmarks (specs/edit-in-place.md#the-unit-marks).
+//! pushed body into its loaded page, and for a full load loads the page
+//! [`crate::markdown::preview_page`] composes around it. Core offers `init.lua` the unit table of
+//! each body of a buffer an edit-in-place window shows, but one rendered again at the tick of the
+//! table Neovim holds, and Neovim holds it as extmarks (specs/edit-in-place.md#the-unit-marks).
 //! A table Neovim took is recorded in [`Snapshot::in_place_bodies`].
 
 pub mod asset;

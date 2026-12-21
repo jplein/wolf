@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use super::active_range::ACTIVE_RANGE_SCRIPT;
 use super::presentation::Presentation;
-use super::unit_table;
+use super::{render_body, unit_table};
 
 mod rows;
 
@@ -44,10 +44,9 @@ const WATCH: &str = "watch";
 /// The kinds of tag `every-kind` asks the activations to cover, as [`kind_class`] names them.
 const KINDS: [&str; 8] = ["p", "heading", "pre", "table", "hr", "item", "run", "raw"];
 
-/// The scenario's code before the page logic: it keeps the pushed body and the page's own
-/// `scrollTo`, and records every scroll call made through the page's scroll APIs in `calls`.
+/// The scenario's code before the page logic: it keeps the page's own `scrollTo`, and records
+/// every scroll call made through the page's scroll APIs in `calls`.
 const SCENARIO_HEAD: &str = r##"await document.fonts.ready;
-const pushed = document.body.innerHTML;
 const rawScrollTo = window.scrollTo.bind(window);
 const calls = [];
 const record = (name, args) => {
@@ -376,7 +375,7 @@ const read = (mutated, cells, unsettled) => {
   };
 };
 const swapBody = () => {
-  const parsed = new DOMParser().parseFromString('<body>' + pushed, 'text/html');
+  const parsed = new DOMParser().parseFromString(PUSHED, 'text/html');
   const frag = document.createDocumentFragment();
   while (parsed.body.firstChild) {
     frag.appendChild(parsed.body.firstChild);
@@ -786,10 +785,12 @@ impl Fixture {
     /// since measuring starts the code face's load, reads the page, then runs each step and reads
     /// the page after it, and returns the readings as a JSON string for [`check`].
     ///
-    /// A `swap` reads `window.scrollY`, parses the body the page held before the first step and
-    /// swaps it in with one `replaceChildren`, then calls `reapply` with the position it read, as
-    /// a front-end's own swap does. A `present` calls `present` with the step's presentation, and
-    /// a `swap-present` swaps as `swap` does and then calls `present` with the position it read.
+    /// A `swap` reads `window.scrollY`, parses the body [`render_body`] writes for the fixture's
+    /// text, with every code block plain, as a front-end parses a pushed body, with no `<body>` tag
+    /// before it, swaps it in with one `replaceChildren`, then calls `reapply` with the position it
+    /// read, as a front-end's own swap does. A `present` calls `present` with the step's
+    /// presentation, and a `swap-present` swaps as `swap` does and then calls `present` with the
+    /// position it read.
     /// A `cut` removes every element whose `data-wolf-unit` names the step's unit with the page's
     /// key. A `fail-face`
     /// appends a style giving code an `@font-face` with `font-display: swap` whose `data:` URL
@@ -862,9 +863,10 @@ impl Fixture {
             .collect();
         format!(
             "{SCENARIO_HEAD}{ACTIVE_RANGE_SCRIPT}const STEPS = {};\nconst WATCHED = {};\n\
-             {SCENARIO_TAIL}",
+             const PUSHED = {};\n{SCENARIO_TAIL}",
             Value::Array(steps),
-            Value::Array(watched)
+            Value::Array(watched),
+            Value::from(render_body(&self.source, &[]))
         )
     }
 

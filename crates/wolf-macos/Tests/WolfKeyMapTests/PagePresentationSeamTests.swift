@@ -8,9 +8,9 @@ import XCTest
 
 /// `PagePresentationSeam`: the step a wake takes for a page whose window has a frame, the focus a
 /// presentation carries, when a page is asked its grid and what is sent of its answer, the scripts
-/// that tell the page, and where a menu anchored to a cell of the presented grid opens and which
-/// of the page's answers it holds. Whether the page draws what it is given is the question of
-/// `EditInPlaceFrameTests` in `WolfMacOSTests`.
+/// that tell the page, the box a page's answer for a cell decodes to, and where a menu anchored
+/// to a cell of the presented grid opens and which of the page's answers it holds. Whether the
+/// page draws what it is given is the question of `EditInPlaceFrameTests` in `WolfMacOSTests`.
 ///
 /// | ID | Test |
 /// | --- | --- |
@@ -23,6 +23,7 @@ import XCTest
 /// | PP7 | `testTheScriptsPresentSwapAndAskThroughThePageLogic` |
 /// | PP8 | `testAMenuOpensUnderItsCellOrACellAtTheViewsNearestEdge` |
 /// | PP9 | `testOnlyTheLatestAskForTheMenusCellIsTaken` |
+/// | PP10 | `testACellAnswerDecodesOnlyToAFiniteBoxWithASize` |
 final class PagePresentationSeamTests: XCTestCase {
 
   /// The shape the grid cases start from.
@@ -172,8 +173,9 @@ final class PagePresentationSeamTests: XCTestCase {
 
   // MARK: - PP7
 
-  /// PP7. The scripts present, swap and present, swap alone, release and ask through the page
-  /// logic, and the swaps read the scroll position before the swap and pass it on.
+  /// PP7. The scripts present, swap and present, swap alone, release, and ask the grid and a
+  /// cell's box through the page logic, and the swaps read the scroll position before the swap
+  /// and pass it on.
   func testTheScriptsPresentSwapAndAskThroughThePageLogic() {
     XCTAssertEqual(
       PagePresentationSeam.htmlArgumentName, "h",
@@ -216,6 +218,15 @@ final class PagePresentationSeamTests: XCTestCase {
         + "return m === null ? null : [m.columns, m.rows];",
       "the ask must answer the page logic's columns and rows, asking again once the fonts settle"
         + " when the first answer is null")
+    XCTAssertEqual(
+      [PagePresentationSeam.rowArgumentName, PagePresentationSeam.colArgumentName], ["row", "col"],
+      "the cell ask's argument names are the keys its caller's arguments use")
+    XCTAssertEqual(
+      PagePresentationSeam.cellJS,
+      "if (!window.__wolfInPlace) { return 'null'; }\n"
+        + "return JSON.stringify(window.__wolfInPlace.cell(row, col));",
+      "the cell ask must answer the page logic's cell(row, col) as a JSON string, and the string"
+        + " null without the page logic, as cellBox(answer:) decodes it")
   }
 
   // MARK: - PP8
@@ -322,6 +333,53 @@ final class PagePresentationSeamTests: XCTestCase {
         "after a clear and a new ask \(String(describing: fifth)), the answer to the earlier ask"
           + " \(String(describing: token)) must be refused; it was taken, or a box is held:"
           + " \(String(describing: anchor.held))")
+    }
+  }
+
+  // MARK: - PP10
+
+  /// PP10. A page's answer to `cellJS` decodes to a box only as a JSON object of four finite
+  /// numbers whose width and height are above 0, as `callAsyncJavaScript` hands over the string
+  /// it answers. The string `null`, no string, a field that is no number and a field that is not
+  /// finite decode to none, and so does a box with no width or no height.
+  ///
+  /// `JSON.stringify` writes a non-finite number as `null`, so a page's answer reaches the
+  /// finiteness check only through a number Foundation's parser reads as one; the test checks, as
+  /// a premise, that it reads `-1e999` as minus infinity.
+  func testACellAnswerDecodesOnlyToAFiniteBoxWithASize() {
+    XCTAssertEqual(
+      PagePresentationSeam.cellBox(
+        answer: "{\"left\":37.5,\"top\":-12,\"width\":8.5,\"height\":20}"),
+      PagePresentationSeam.CellBox(left: 37.5, top: -12, width: 8.5, height: 20),
+      "the answer {left 37.5, top -12, width 8.5, height 20} must decode to that box, a top above"
+        + " the view included")
+
+    let overflow = "{\"left\":-1e999,\"top\":0,\"width\":8.5,\"height\":20}"
+    let decoded = (try? JSONSerialization.jsonObject(with: Data(overflow.utf8))) as? [String: Any]
+    guard let left = decoded?["left"] as? NSNumber, !left.doubleValue.isFinite else {
+      XCTFail(
+        "premise: JSONSerialization must read -1e999 as a number that is not finite, or no answer"
+          + " reaches cellBox's finiteness check; it read \(String(describing: decoded))")
+      return
+    }
+
+    let refused: [(answer: Any?, what: String)] = [
+      ("null" as NSString, "the string null, a row the page did not draw"),
+      (NSNull(), "a null, no string"),
+      (nil, "no answer, a failed ask"),
+      (
+        "{\"left\":null,\"top\":0,\"width\":8.5,\"height\":20}" as NSString,
+        "a left of null, as JSON.stringify writes a number that is not finite"
+      ),
+      (overflow as NSString, "a left that is minus infinity"),
+      ("{\"left\":0,\"top\":0,\"width\":0,\"height\":20}" as NSString, "no width"),
+      ("{\"left\":0,\"top\":0,\"width\":8.5,\"height\":0}" as NSString, "no height"),
+    ]
+    for c in refused {
+      XCTAssertNil(
+        PagePresentationSeam.cellBox(answer: c.answer),
+        "an answer of \(c.what), \(String(describing: c.answer)), must decode to no box, which"
+          + " hides the menu rather than placing it at a box the page never drew")
     }
   }
 }

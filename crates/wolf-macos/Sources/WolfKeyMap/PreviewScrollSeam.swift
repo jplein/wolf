@@ -407,7 +407,7 @@ public enum PreviewScrollSeam {
   /// removed on the strength of the other.
   ///
   /// - Parameters:
-  ///   - body: The body core pushed (`preview_body`).
+  ///   - body: The body core pushed (`pushed_body`).
   ///   - currentLoad: The `(sourceBufnr, bodyVersion)` this tick is loading.
   ///   - liveDocument: `previewLiveDocuments[win]` — what is committed NOW.
   ///   - loadInFlight: `(previewLoadsInFlight[win] ?? 0) > 0` — the per-window count
@@ -420,11 +420,25 @@ public enum PreviewScrollSeam {
     loadInFlight: Bool,
     hasPendingFragment: Bool
   ) -> UpdateStrategy {
-    if hasPendingFragment { return .fullLoad }
-    if loadInFlight { return .fullLoad }
-    guard let liveDocument else { return .fullLoad }
-    if liveDocument.sourceBufnr != currentLoad.sourceBufnr { return .fullLoad }
-    return .inPlace(body: body)
+    let swaps = swapsInPlace(
+      currentLoad: currentLoad, liveDocument: liveDocument, loadInFlight: loadInFlight,
+      hasPendingFragment: hasPendingFragment)
+    return swaps ? .inPlace(body: body) : .fullLoad
+  }
+
+  /// Whether ``updateStrategy(body:currentLoad:liveDocument:loadInFlight:hasPendingFragment:)``
+  /// answers ``UpdateStrategy/inPlace(body:)``, by the rules it lists, none of which reads the
+  /// body, so a caller asks before it reads one.
+  public static func swapsInPlace(
+    currentLoad: PreviewSeam.PreviewLoad,
+    liveDocument: LiveDocument?,
+    loadInFlight: Bool,
+    hasPendingFragment: Bool
+  ) -> Bool {
+    if hasPendingFragment { return false }
+    if loadInFlight { return false }
+    guard let liveDocument else { return false }
+    return liveDocument.sourceBufnr == currentLoad.sourceBufnr
   }
 
   /// What a preview navigation's terminal callback may commit, given how many

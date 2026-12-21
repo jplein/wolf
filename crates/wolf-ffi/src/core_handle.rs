@@ -1536,23 +1536,6 @@ impl WolfCoreHandle {
         })
     }
 
-    /// The body core last pushed for Markdown buffer `source_bufnr`, which the front-end swaps
-    /// into a loaded page ([`wolf_core::WolfCore::preview_body`]).
-    ///
-    /// A snapshot read, with no RPC. Returns the empty string before core pushed a body, once no
-    /// preview shows the source, or once the core has been shut down.
-    #[must_use]
-    pub fn preview_body(&self, source_bufnr: i64) -> String {
-        guarded(Some(self), String::new(), || {
-            self.core
-                .borrow()
-                .as_ref()
-                .and_then(|c| c.preview_body(source_bufnr))
-                .map(|b| b.body.to_string())
-                .unwrap_or_default()
-        })
-    }
-
     /// The body core last pushed for Markdown buffer `source_bufnr`, whole
     /// ([`wolf_core::WolfCore::preview_body`]): its HTML and its page, both from this one read.
     ///
@@ -1566,21 +1549,6 @@ impl WolfCoreHandle {
                 .borrow()
                 .as_ref()
                 .and_then(|c| c.preview_body(source_bufnr)),
-        })
-    }
-
-    /// The whole page around the body core last pushed for `source_bufnr`, with `root_style` on
-    /// its `<html>` tag, for a full load ([`wolf_core::WolfCore::preview_page`]).
-    ///
-    /// A snapshot read, with no RPC. Returns the empty string before core pushed a body, or once
-    /// the core has been shut down.
-    #[must_use]
-    pub fn preview_page(&self, source_bufnr: i64, root_style: String) -> String {
-        guarded(Some(self), String::new(), || {
-            self.core
-                .borrow()
-                .as_ref()
-                .map_or_else(String::new, |c| c.preview_page(source_bufnr, &root_style))
         })
     }
 

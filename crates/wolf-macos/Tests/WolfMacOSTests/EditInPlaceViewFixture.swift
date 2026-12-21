@@ -17,9 +17,10 @@ import XCTest
 /// the page. Every step that does not happen fails the calling test with a `premise:` message and
 /// makes `init` return `nil`.
 ///
-/// It also reads what the edit-in-place tests compare: a window's page as a `PageRead`, the
-/// frame core holds for the window as a `CoreFrame`, and the pane's grid as Neovim holds it, as
-/// the page's `metrics()` answers it and as the native cells give it.
+/// It also reads what the edit-in-place tests compare: a window's page as a `PageRead`, its
+/// rendered text through `renderedText`, the frame core holds for the window as a `CoreFrame`,
+/// and the pane's grid as Neovim holds it, as the page's `metrics()` answers it and as the native
+/// cells give it.
 @MainActor
 final class EditInPlaceViewFixture {
   /// The fixture the container, window and core come from.
@@ -259,6 +260,15 @@ final class EditInPlaceViewFixture {
 
   /// How long a state that must hold is sampled for, at every wake.
   static let settle: TimeInterval = 1.5
+
+  /// The script that answers a page's rendered text: its body's text with each `.wolf-slot`
+  /// removed, since the slot's rows are the raw source of the active range. A test reads the
+  /// text outside the active range through it, with `evaluateInPage` or `answer`.
+  static let renderedText = """
+    const body = document.body.cloneNode(true);
+    body.querySelectorAll('.wolf-slot').forEach((e) => e.remove());
+    return body.textContent ?? '';
+    """
 
   /// The script that answers a page's reading, as JSON. A row's text has its trailing spaces
   /// trimmed, since a row holds every cell of the grid's width. It reads an element as tagged

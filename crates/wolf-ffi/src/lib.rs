@@ -602,15 +602,9 @@ mod ffi {
         // Replaces the active pane's Markdown buffer with its preview in place and returns the
         // scratch bufnr. Blocks briefly; 0 off Markdown, on error, or when the core is gone.
         fn open_preview(&self) -> i64;
-        // The body core last pushed for Markdown buffer `source_bufnr`, swapped into a loaded page.
-        // A snapshot read; empty before a push or when the core is gone.
-        fn preview_body(&self, source_bufnr: i64) -> String;
-        // That body whole, its HTML and page from one snapshot read; empty before a push or when
-        // the core is gone.
+        // The body core last pushed for Markdown buffer `source_bufnr` whole, its HTML and page
+        // from one snapshot read; empty before a push or when the core is gone.
         fn pushed_body(&self, source_bufnr: i64) -> FfiPushedBody;
-        // The whole page around that body with `root_style` on its `<html>` tag, for a full load.
-        // A snapshot read; empty before a push or when the core is gone.
-        fn preview_page(&self, source_bufnr: i64, root_style: String) -> String;
         // The colour custom properties of a preview page's root style, from core's resolved
         // preview colours; `""` until Neovim reports them.
         fn preview_colour_properties(&self) -> String;
@@ -799,7 +793,7 @@ mod ffi {
 
         // The preview WINDOW handle (the pane showing the web view).
         fn win(&self) -> i64;
-        // The SOURCE Markdown buffer's number (passed to `preview_body` and `preview_page`).
+        // The SOURCE Markdown buffer's number (passed to `pushed_body`).
         fn source_bufnr(&self) -> i64;
         // The source file's BASENAME (e.g. "alpha.md"), for the pane statusbar.
         fn source_name(&self) -> String;
@@ -836,7 +830,7 @@ mod ffi {
 
         // The WINDOW handle of the edit pane whose page this is.
         fn win(&self) -> i64;
-        // The Markdown buffer's number (passed to `preview_body` and `preview_page`).
+        // The Markdown buffer's number (passed to `pushed_body`).
         fn source_bufnr(&self) -> i64;
         // The buffer's file's absolute path.
         fn source_path(&self) -> String;
@@ -3790,7 +3784,7 @@ fn dom_fixture(name: &str) -> Option<&'static str> {
 /// The active-range fixtures of wolf-core's `tests/testdata/active-range/`, each by its file
 /// stem, which [`wolf_ffi_active_range_fixture`], [`wolf_ffi_active_range_scenario`] and
 /// [`wolf_ffi_active_range_check`] serve.
-const ACTIVE_RANGE_FIXTURES: [(&str, &str); 10] = [
+const ACTIVE_RANGE_FIXTURES: [(&str, &str); 11] = [
     (
         "authored-attribute",
         include_str!("../../wolf-core/tests/testdata/active-range/authored-attribute.markdown"),
@@ -3798,6 +3792,10 @@ const ACTIVE_RANGE_FIXTURES: [(&str, &str); 10] = [
     (
         "authored-comments",
         include_str!("../../wolf-core/tests/testdata/active-range/authored-comments.markdown"),
+    ),
+    (
+        "authored-frameset",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-frameset.markdown"),
     ),
     (
         "authored-span",

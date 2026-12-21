@@ -1266,12 +1266,9 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     teardown()
   }
 
-  /// This view became key: the active terminal pane's focus report goes out, on every key change,
-  /// and each edit-in-place page is presented its frame with its pane's focus, which brings no
-  /// wake.
+  /// This view became key, which its container hears through `windowKeyChanged()`.
   func windowDidBecomeKey(_ notification: Notification) {
-    paneContainer?.syncTerminalFocus()
-    paneContainer?.presentPageFrames()
+    paneContainer?.windowKeyChanged()
   }
 
   /// This view's window became main, so its tab may have gained focus: the coordinator
@@ -1290,12 +1287,10 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     coordinator?.windowMinimizedChanged(self, minimized: false)
   }
 
-  /// This view stopped being key, which app deactivation also causes: the active
-  /// terminal pane's session hears that it lost focus, and each edit-in-place page is presented
-  /// its frame with its cursor hollow.
+  /// This view stopped being key, which app deactivation also causes, and which its container
+  /// hears through `windowKeyChanged()`.
   func windowDidResignKey(_ notification: Notification) {
-    paneContainer?.syncTerminalFocus()
-    paneContainer?.presentPageFrames()
+    paneContainer?.windowKeyChanged()
   }
 
   /// Tears this VIEW down. It decides its close commit (`AppDelegate.closeCommit(for:)`)

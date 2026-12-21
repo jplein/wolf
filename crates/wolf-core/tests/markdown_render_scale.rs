@@ -145,7 +145,7 @@ fn image_source(payload: &str) -> String {
 /// (specs/markdown-stylesheet.md#the-key).
 fn key_span() -> String {
     format!(
-        "<span class=\"wolf-src\" data-wolf-key=\"{}\"></span>",
+        "<span class=\"wolf-src\" data-wolf-key=\"{}\"><wbr /></span>",
         unit_key()
     )
 }

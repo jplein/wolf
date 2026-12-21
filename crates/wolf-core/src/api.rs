@@ -908,9 +908,7 @@ impl WolfCore {
 
     /// The whole preview page around the body core last pushed for `source_bufnr`
     /// ([`crate::markdown::preview_page`] in [`PreviewTheme::Default`]), with `root_style` on its
-    /// `<html>` tag, or the empty string when no body is pushed.
-    ///
-    /// A front-end loads it for a full load and swaps later bodies into it. Reaches no Neovim.
+    /// `<html>` tag, or the empty string when no body is pushed. Reaches no Neovim.
     #[must_use]
     pub fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String {
         preview_page_of(self.preview_body(source_bufnr).as_ref(), root_style)

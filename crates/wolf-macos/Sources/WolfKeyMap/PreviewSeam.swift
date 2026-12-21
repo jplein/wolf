@@ -31,8 +31,8 @@ public enum PreviewSeam {
   /// are never returned. Order is unspecified.
   ///
   /// A pure helper so the front-end's reload gate is headlessly testable; the AppKit
-  /// `PaneContainerView` keeps the per-window `loaded` map and reads `preview_body` for each
-  /// returned window's source buffer.
+  /// `PaneContainerView` keeps the per-window `loaded` map and reads `pushed_body` of the source
+  /// buffer of each returned window whose page takes the body.
   public static func winsNeedingReload(
     current: [Int64: PreviewLoad],
     loaded: [Int64: PreviewLoad]

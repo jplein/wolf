@@ -188,9 +188,12 @@ final class PaneContainerView: NSView {
   /// validation cannot await an `evaluateJavaScript` round trip. The text itself
   /// rides in the entry so the enable decision and the copied bytes come from ONE
   /// snapshot; after ⌘A that is the whole document's text, which is bounded and
-  /// dropped on document replacement (`reloadDirtyPreviews`) and on pane close
-  /// (`removePreviewWebView`).
+  /// dropped where a page's body is replaced, by `reloadDirtyPreviews` or by the swap that
+  /// presents a frame (`presentPageFrames(_:)`), and on pane close (`removePreviewWebView`).
   var previewSelections: [Int64: PreviewCopySeam.Selection] = [:]
+  /// How many bodies `reloadDirtyPreviews` has read across the bridge, which a test counts to
+  /// tell a pass that swaps no body into a page from one that copies the body for nothing.
+  var pushedBodyReads = 0
   /// The scroll restore awaiting the next `didFinish` for each preview window,
   /// captured synchronously immediately BEFORE `loadHTMLString` replaces the
   /// document. Consumed (and cleared) in `previewDidFinishLoad` — this is what keeps
@@ -779,6 +782,15 @@ final class PaneContainerView: NSView {
     applyTitlebarTheme()
     syncPreviewWebViews()
     refreshOverlays()
+  }
+
+  /// The window's key state changed, which brings no wake: the active terminal pane's focus
+  /// report goes out, and each edit-in-place page is presented its frame with its pane's focus,
+  /// both from the window's `isKeyWindow`. `WolfWindowController`'s `windowDidBecomeKey` and
+  /// `windowDidResignKey` call it.
+  func windowKeyChanged() {
+    syncTerminalFocus()
+    presentPageFrames(hostedPages())
   }
 
   /// Reads the layout core published and, when its version moved, stores it and acts on what

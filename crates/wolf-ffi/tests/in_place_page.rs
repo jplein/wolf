@@ -85,11 +85,11 @@ fn an_in_place_window_crosses_the_bridge() {
         "an edit-in-place window is no preview, and no other pane previews, so previews() must \
          be empty; it holds the windows {previews:?}, the in-place window being {win}"
     );
-    let body = handle.preview_body(row.source_bufnr());
+    let body = handle.pushed_body(row.source_bufnr()).html();
     assert!(
         body.contains(HEADING),
-        "preview_body() of the row's buffer must hold the heading {HEADING:?} once the row's \
-         body_version() is {}; it reads {body:?}",
+        "the HTML of pushed_body() of the row's buffer must hold the heading {HEADING:?} once the \
+         row's body_version() is {}; it reads {body:?}",
         row.body_version()
     );
 

@@ -612,10 +612,13 @@ pub fn unit_key() -> &'static str {
     KEY.get_or_init(|| format!("{:016x}", RandomState::new().hash_one(0_u8)))
 }
 
-/// The span that opens every body and declares [`unit_key`].
+/// The span that opens every body and declares [`unit_key`]. The `wbr` in it sets the HTML
+/// parser's frameset-ok flag to "not ok", so a `<frameset>` in the document's markup cannot take
+/// the body's place when the body is parsed with no `<body>` tag before it
+/// (specs/markdown-stylesheet.md#the-key).
 fn key_span() -> String {
     format!(
-        "<span class=\"wolf-src\" data-wolf-key=\"{}\"></span>",
+        "<span class=\"wolf-src\" data-wolf-key=\"{}\"><wbr /></span>",
         unit_key()
     )
 }
