@@ -564,7 +564,7 @@ The steps still to build change these spec sections, each as the plan section it
 
 Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](#three-candidate-windows), and steps 2 to 4 in the tree. Step 5 is built on both front-ends, where the page draws each frame's rows, the pane's grid is sized in the page's cells, and a menu anchored to a cell of that grid opens at the box the page answers for the cell.
 
-Of step 6, core and the page logic hold the page's view, the slice, the cursor's rule during a scroll and the follow rule, and the macOS front-end forwards the view, so page-owned scrolling and the slice are built on macOS. GNOME's forwarding of the view and the remapped scroll commands are still to build. The steps after it wait on nothing but their order.
+Of step 6, core and the page logic hold the page's view, the slice, the cursor's rule during a scroll and the follow rule, and both front-ends forward the view, so page-owned scrolling and the slice are built on both. The remapped scroll commands are still to build. The steps after it wait on nothing but their order.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.

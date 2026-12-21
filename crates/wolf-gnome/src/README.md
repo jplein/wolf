@@ -70,6 +70,6 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 
 ## Test hooks and packaging
 
-- `SMOKE_TAB_MOVE_ENV`, `SMOKE_TERMINAL_ENV` and `READY_FILE_ENV` are test-only hooks, off by default, which [the smokes](../tests/smoke_headless/README.md) set. A smoke keeps its own copy of a line this crate prints, such as `app::XFT_DPI_PINNED_PREFIX`'s, so a rename is retyped there.
+- `SMOKE_TAB_MOVE_ENV`, `SMOKE_PAGE_SCRIPT_ENV`, `SMOKE_TERMINAL_ENV` and `READY_FILE_ENV` are test-only hooks, off by default, which [the smokes](../tests/smoke_headless/README.md) set. A smoke keeps its own copy of a line this crate prints, such as `app::XFT_DPI_PINNED_PREFIX`'s, so a rename is retyped there.
 - A `WOLF_FRAME_STATS` measurement taken with `WOLF_GEOMETRY_LOG` on is not of the shipped app ([why](../../../notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake)).
 - `init_lua.rs` joins `INSTALLED_INIT_LUA_RELATIVE` onto the executable's directory, which under the package's wrapper is still `bin/`: the wrapper execs a wrapped sibling, and `current_exe()` reads `/proc/self/exe`.

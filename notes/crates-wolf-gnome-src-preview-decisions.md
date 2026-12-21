@@ -1,6 +1,6 @@
 # wolf-gnome/src/preview decisions
 
-Last verified at commit `673b149116aa9ede8b1ef2fe3ba575f2af837a55`.
+Last verified at commit `18aeac9940654a279985621d05dd73a77452768e`.
 
 The rationale behind the decisions of [`crates/wolf-gnome/src/preview/README.md`](../crates/wolf-gnome/src/preview/README.md). [Following a link in the preview](wolf-gnome/following-a-link-in-the-preview.md) is a part of it. Those of `src/` itself are in [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions.md).
 
@@ -52,15 +52,27 @@ The rows are drawn at [the page's cell](crates-wolf-core-src-markdown-decisions-
 
 A pane keeps one record of the size it last sent Neovim, whichever cells gave it, and the native resize sends nothing while the pane shows an edit-in-place page. So a flip to the plain grid sends the native size, because it differs from the page's, and a returning page sends its answer, because it differs from the native size. The geometry seam's readiness compares Neovim's grid with that same record.
 
+## The page's view
+
+The pane asks an edit-in-place page its view from the scroll report every page carries, `preview_ui::SCROLL_REPORT_JS`, which posts at most once per animation frame while the page scrolls, so the page carries no listener of its own for it. macOS needs one because its tests' windows are never shown and run no animation frame ([The page's view](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-view)), and under `cage` frames run ([The web-view probe](../tools/README.md#the-web-view-probe)).
+
+A grid answer that sends Neovim a resize asks nothing, since core could read a view sent with it against the grid from before it, by the order of a resize and its grid that the macOS note measures. The resized grid's refit brings a frame, whose present asks. Nothing is asked of a page whose full load is in flight, since the last load's finish presents, and so asks.
+
+`page_presentation::ViewAsks` keeps one ask of a page out and asks once more when another was wanted meanwhile, so a scroll gesture sends a bounded stream rather than an ask for each report. It drops an answer equal to the last forwarded, which [The slice request](crates-wolf-core-src-markdown-decisions-active-range.md#the-slice-request) relies on so that two session clients never move the slice back and forth.
+
+The record belongs to the web view and is cleared with it, as what the pane presented is. A page that becomes a preview's keeps it, as macOS's does, and an answer that arrives once the page is a preview's is taken as none, so nothing is forwarded for it.
+
 ## Following the cursor
 
 No GNOME page follows the cursor. A preview keeps its own scroll ([Present limitations](wolf-gnome/present-limitations.md)). An edit-in-place page is presented its frames and scrolls only as [Page rules](../specs/markdown-stylesheet.md#page-rules) says; the cursor's line marker sits inside the hidden active range, whose box reads all zeros, so a follow would scroll the page away from the slot. On macOS, a follow put back for this kind scrolled the page to its top. So no follow script follows a body swap, as macOS's `__wolfUpdate` does for a preview.
 
 ## The active-range log
 
-No GNOME test can read a live page's DOM, and the cage log is an observable the smokes already accept. So with `WOLF_ACTIVE_RANGE_LOG` set, read once with `WOLF_GEOMETRY_LOG`'s grammar, each script that changes a page's active range also answers a reading of the page, and the pane writes it to stderr, tagged with what sent it: `present`, `swap-present`, `swap` or `deactivate`. The edit-in-place frame smokes read those lines.
+A reading answered by the script that changes a page's active range shows the page at a moment no script a smoke sends can hit, and the cage log is an observable the smokes already accept. So with `WOLF_ACTIVE_RANGE_LOG` set, read once with `WOLF_GEOMETRY_LOG`'s grammar, each script that changes a page's active range also answers a reading of the page, and the pane writes it to stderr, tagged with what sent it: `present`, `swap-present`, `swap` or `deactivate`. The edit-in-place frame smokes read those lines.
 
-Each placement of a completion popup anchored to a grid cell writes a `wolf-menu:` line too, holding where the popup went, where the grid's own cells put its cell, the view's bounds and the page's last answer with a reading, which `edit_in_place_menu.rs` reads. With the log unset, nothing is read and the scripts are the bare ones.
+A smoke reads a page at other moments through the test-only page-script action, `coordinator::SMOKE_PAGE_SCRIPT_ACTION`.
+
+Each placement of a completion popup anchored to a grid cell writes a `wolf-menu:` line too, holding where the popup went, where the grid's own cells put its cell, the view's bounds and the page's last answer with a reading, which `edit_in_place_menu.rs` reads. Each view a pane forwards to core writes a `wolf-page-view:` line, which `edit_in_place_view.rs` counts. With the log unset, nothing is read and the scripts are the bare ones.
 
 ## A clicked local file in an edit-in-place page
 

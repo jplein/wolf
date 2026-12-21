@@ -76,6 +76,7 @@ Each page's root is capped narrower than the cage's viewport, as an edit-in-plac
 - A smoke that compares a reading against a constant prints it on a `<smoke> readings:` line before the assertion, and a floor or ceiling keeps its argument in its constant's doc.
 - A doc or message gives a reading taken off a capture or a clock, such as a pixel count or a duration, as an order of magnitude or a bound, never exactly, and a reading of nothing as none. A figure derived from the constants is exact and says so ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#evidence)).
 - **Frozen evidence is asserted before the exit status.** A frozen file that tells one cause from another is read before `status.success()`, guarded on its existence.
+- A smoke runs a script in a page, as a scroll to a whole number of pixels or a reading between the pane's own scripts, through the test-only `smoke-page-script` action, which `WOLF_SMOKE_PAGE_SCRIPT` arms, over the cage's bus as `edit_in_place_view.rs` does, and waits for its answer line ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#evidence)).
 - Run 2 of a relaunch smoke reads what it restored live, from Neovim or the page ([why](../../../../notes/wolf-gnome/application-state.md#restoring-the-extras)).
 - **Exit codes carry meaning**: each cause has a code of its own. A scenario's band is declared in `main.rs`'s `exit_bands!` table, which `exit_bands_do_not_overlap` guards.
 - A smoke closes a tab by its close button or a middle-click only once the tab is unmodified, typing `:set nomodified` in it first.
@@ -103,7 +104,9 @@ A failing smoke keeps its runtime directory, with its captures and `cage.log`, a
 
 **`WOLF_GEOMETRY_LOG=1`** in the test's environment reaches every cage's app, and each smoke then prints its cage log's `wolf-geometry:` lines as it ends in [`window.rs`](../../src/window.rs)'s format.
 
-**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write a `wolf-active-range:` line to its cage log for each script that changes an edit-in-place page's active range, with the page's reading after it, in [`page_presentation.rs`](../../src/preview/page_presentation.rs)'s format. It also writes a `wolf-menu:` line, in the same file's format, for each placement of a completion popup anchored to a grid cell. `edit_in_place_frames.rs` and `edit_in_place_menu.rs` set it on their own commands and print the lines they read as readings.
+**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write a `wolf-active-range:` line to its cage log for each script that changes an edit-in-place page's active range, with the page's reading after it, in [`page_presentation.rs`](../../src/preview/page_presentation.rs)'s format.
+
+It also writes a `wolf-menu:` line, in the same file's format, for each placement of a completion popup anchored to a grid cell, and a `wolf-page-view:` line for each view a pane forwards to core. `edit_in_place_frames.rs`, `edit_in_place_menu.rs` and `edit_in_place_view.rs` set it on their own commands and print the lines they read as readings.
 
 **`capture_row_hits`** reads a kept capture through the pixel smokes' own `decode_capture` and prints a colour's per-row hits, run as its doc in `capture.rs` says.
 

@@ -84,6 +84,8 @@ A process that vanishes because the main loop panicked looks exactly like one th
 
 A tab served inside the app asks its Neovim on close, which refuses while any of its buffers is modified, so a smoke clears the flag before it closes one. A focus chord is an intent core's pane model applies on a later wake's sync, while a click's `focus_win` rides the ordered input channel ahead of the keys that follow it, so only a click puts those keys in the pane.
 
+A smoke runs a script in a page through the page-script action because nothing else reaches the app's page with a number the smoke sets: a wheel scrolls by what WebKit makes of a detent, and the active-range log reads a page only when the pane sends it a script. The action reads the script from a file the smoke names, so no JavaScript is quoted inside a GVariant inside a shell string, and its answer line lets the scenario wait on the script rather than on a settle.
+
 ## The stylesheet's DOM tests
 
 Screenshot smokes that count pixels of a colour per row test the stylesheet's layout only indirectly: a face or theme change moves their counts with no rule broken. A page reports its own layout, so the DOM tests read the boxes, computed styles and faces the rules constrain, and the smokes keep what only the running app shows. Why the rules are checked from the DOM, and once for both front-ends, is in [the decisions of wolf-core's `src/markdown/`](crates-wolf-core-src-markdown-decisions.md#checking-the-stylesheet-from-the-dom).

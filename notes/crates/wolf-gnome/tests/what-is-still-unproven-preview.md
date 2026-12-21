@@ -1,8 +1,9 @@
 # What is still unproven: the Markdown preview
 
-Last verified at commit `3f9c5b449e2bc6cc32f6bba767cc1f9868e7565f`.
+Last verified at commit `18aeac9940654a279985621d05dd73a77452768e`.
 
-- **The preview's scroll offset reaches no assertion.** No smoke can read `window.scrollY` from a preview's web view, since the active-range log reads only an edit-in-place page's, so what the JSON body swap buys over a full `load_html` rests on the measurement in `load_preview_document`'s doc comment in [`pane_view/preview.rs`](../../../../crates/wolf-gnome/src/pane_view/preview.rs).
+- **The preview's scroll offset reaches no assertion.** No smoke reads `window.scrollY` from a preview's web view, so what the JSON body swap buys over a full `load_html` rests on the measurement in `load_preview_document`'s doc comment in [`pane_view/preview.rs`](../../../../crates/wolf-gnome/src/pane_view/preview.rs).
+- **When an edit-in-place page is asked its view.** No smoke tells any of these from its absence ([The page's view](../../../crates-wolf-gnome-src-preview-decisions.md#the-pages-view)): the ask after a present, which no smoke isolates from the scroll report, since a present that changes the view also changes the layout, which may scroll the page (unmeasured); the ask after a grid answer that sends no resize; asking nothing of a page whose full load is in flight or of a preview's page; and keeping at most one ask out, which PP12 in `page_presentation.rs` pins on pure inputs.
 - **Which face draws a glyph.** The stylesheet's DOM tests show that each bundled face a page uses is declared and loaded, by its `FontFace` status, since `document.fonts.check()` answers true with a rule deleted or a load failed ([Face loading](../../../crates-wolf-core-src-markdown-decisions.md#face-loading)).
 
   That a glyph is drawn from it is inferred from the font stack, which the bundled families win over system fonts by spec, and not measured: OCR reads no font, and a host-fallback comparison is host-dependent, since WebKit's sandbox does not bind the devShell's `FONTCONFIG_FILE`. For Latin Modern Math alone it is measured: deleting its rule from the `CSSOM` moved a `Latin Modern Math` span 598.58 → 662.20 px.
