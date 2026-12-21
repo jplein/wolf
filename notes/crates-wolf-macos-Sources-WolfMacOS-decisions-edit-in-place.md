@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS decisions: the edit-in-place page
 
-Last verified at commit `673b149116aa9ede8b1ef2fe3ba575f2af837a55`.
+Last verified at commit `1f159c9fa3b9c01f5224b2f05b1494310d449d00`.
 
 A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.md), the rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md) that concern the page of an edit pane that edits in place. [Edit in place](../specs/pane-model.md#edit-in-place) owns what the pane shows and when, and [the plan](edit-in-place-plan.md) the design still to come.
 
@@ -64,6 +64,22 @@ While the pane shows its edit-in-place page, its grid is sized in the page's cel
 
 A window's record of its page's grid, `pageGridSizes`, goes when its page stops being an edit-in-place page, by its removal or by turning a preview's, so a page that comes back sends its answer again although it equals the one sent before. The pass that drops it ends with `syncGridSizes()`, which gives the pane its native size in the same wake.
 
+## The page's view
+
+An edit-in-place page's view goes to core as [The slice](../specs/edit-in-place.md#the-slice) says. The page's `scroll` reaches the container through its own listener, `PagePresentationSeam.scrollScriptJS`, which posts to `PageScrollHandler` at once. The scroll-state report, `PreviewScrollSeam.stateScriptJS`, waits for an animation frame, which a window never shown never runs. The script and its handler ride every page web view, as the page logic does, and `askPageView(win:)` asks nothing of a preview's page, nor of a page whose full load is in flight, whose finish presents and so asks.
+
+A present changes the view when it follows the cursor, places a slot or names another range, so each present asks the page its view. No `scroll` event stands in for the follow offscreen: in a window never shown, `window.scrollTo` moves `scrollY` but fires none, and one dispatched on `document` reaches a listener on `window`. The web-view probe command in the class doc of `EditInPlaceScrollTests.swift` printed `[500,0,1]`.
+
+A change of the page's shape asks only when the grid keeps its size, in `askPageGrid(win:)`'s answer. Neovim answers `nvim_ui_try_resize_grid` before it reports the resized grid, and core's input pump goes on to the next event once Neovim answers, so core could read a view sent with a resize against the grid from before it and drop the repeat sent after as equal. The resized grid's refit brings a frame, whose present asks.
+
+That order was measured with a copy of `tools/nvim-probe.lua` whose `--resize` step prints `resize answered` from its request's answer and skips that step's drain, run as `"$nvim" --clean -l probe2.lua "$d" --ui 40x12 --only win_pos,grid_resize,flush --eval 1 --resize 2 40x20 --eval 2 --resize 2 40x8 --eval 3`, with `$nvim` the binary of `//bazel/nvim:nvim_tree` and `$d` a scratch directory. It printed `resize answered` before `grid_resize [2,40,20]` and its `flush`, and the same for `40x8`.
+
+No test tells a resize, whose view the next present asks, from a view asked at once, since the order core reads them in is a race.
+
+`PagePresentationSeam.ViewAsks` keeps at most one ask of a page out, so a scroll gesture sends a bounded stream, and asks once more when the page scrolled, was presented or changed size meanwhile. It drops an answer equal to the last forwarded and never forgets that answer at a present, since [The slice request](crates-wolf-core-src-markdown-decisions-active-range.md#the-slice-request) relies on a front-end dropping a repeat so that two session clients never move the slice back and forth.
+
+The cost is a scroll Neovim makes itself. With the command of [The slice helper](edit-in-place-plan.md#the-slice-helper), its `--only` set to `wolf_refit,flush` and its `wolf_show_slice` steps replaced by `--ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 20, 22, 29)' --eval 'winsaveview()' --keys '<C-e>' --eval 'winsaveview()'`, the refit after `<C-e>` moved the anchor from 20 to 21 with `act` staying 1. The page follows nothing, so its view stays as it was, and core asks no slice for it.
+
 ## The skipped grid
 
 The pane's grid is skipped while the page covers it, proved as a preview's is: `isGridOccluded` samples `previewOccluder(forWin:)`, which reads `previewWebViews[win]`, and `PaneOcclusion` decides with its tolerance of zero ([why](crates/wolf-macos/Sources/WolfKeyMap/PaneOcclusion.swift.md#why-the-tolerance-is-zero)). The proof samples the web view whatever page it holds, so it needs nothing of its own for this kind.
@@ -81,10 +97,10 @@ A box scrolled out of the view places the popup as under a cell on the view's ne
 ## Present limitations
 
 - A Visual selection shows only where it lies inside the active range, which is the cursor's unit.
-- A wheel over a unit taller than the viewport scrolls the page and not Neovim's view, so the slot's rows beyond the window's stay empty until the cursor moves there.
+- A scroll Neovim makes itself through a unit taller than the viewport, as `<C-e>` does, can leave rows at an edge of the viewport empty until the page scrolls ([The page's view](#the-pages-view)).
 - A click in the slot does not place the cursor.
 - Copy takes the page's rendered drag selection when it holds one, as in a preview, and otherwise Neovim's Visual selection. Rendered text is copied, not source.
 - An input method does not compose, as in every editor pane ([Text input](crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)), and `firstRect(forCharacterRange:)` answers `.zero` outside a terminal pane, so a candidate window anchors nowhere.
-- A scroll over the page dismisses no message toast, since it sends Neovim nothing.
+- A scroll over the page dismisses no message toast, since the view it sends core is no input that dismisses one (`InputEvent::is_toast_dismissing`).
 - A link's fragment into another file is dropped.
 - Keys typed between a click on the page and its focus message reach the page.
