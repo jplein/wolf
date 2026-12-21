@@ -88,7 +88,7 @@ Scroll state is pushed out of the page, never pulled. A full load destroys `wind
 
 Three script-message handlers ride on one preview web view's content controller — click-to-focus, scroll state, and selection — under three names that must differ, as `PreviewCopySeam.selectionHandlerName`'s doc comment says. Every one of them must be removed at teardown, or the controller keeps the container alive. They live in the preview world, and `removeScriptMessageHandler(forName:)` clears only the page world, so teardown calls `removeAllScriptMessageHandlers()`.
 
-Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously on both document-replacement paths rather than trusting the page to report the collapse; a push landing before WebKit commits the replacement can still re-populate it, which is benign because such a push reads the live selection.
+Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously wherever a page's document or body is replaced, rather than trusting the page to report the collapse; a push landing before WebKit commits the replacement can still re-populate it, which is benign because such a push reads the live selection.
 
 The rules behind the channel and the copy-source decision are [`PreviewCopySeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift)'s.
 

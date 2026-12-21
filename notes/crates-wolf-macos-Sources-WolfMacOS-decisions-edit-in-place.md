@@ -44,11 +44,15 @@ When the page shows another body than the frame names, `PagePresentationSeam.swa
 
 Once a window has a frame, `reloadDirtyPreviews` swaps no body into its page, so a swap brings in only a body a frame names, in the task that presents that frame. A full load, as after a source switch or a failed swap, loads the newest body, and its finish swaps the named one back in as it presents.
 
+The pass decides that before it reads the body, by `PreviewScrollSeam.swapsInPlace`, so while the newest body leads the frame's, as while typing, each pass copies no body across the bridge for the page and keeps the selection cached for it. The page still holds the body the selection was made in, so the selection Copy reads is still the one the user sees, and it goes where the page's body is swapped, in the script that presents a frame.
+
 `lastPreviewLoads` holds the load the page holds, the present pass's swaps included, so a page that turns a preview's while it shows an older body than the newest loads the newest. Before the window's first frame the page takes the newest body through `PagePresentationSeam.swapJS`, with nothing active.
 
 A wake presents a frame only when its presentation differs from the one the page was last given, `presentedFrames`, which covers a change of the frame, of the rows its range takes, of the cursor and of the pane's focus. `present()` given a cursor scrolls whenever the slot is not wholly in view, so presenting the same frame again would pull the page back to the slot after the user scrolled away. A full load drops the record, and its finish presents unconditionally, since no wake may follow the finish.
 
-A pane is focused for its presentation when it is the active pane of a key window, by `PagePresentationSeam.isFocused`, the test that hollows a terminal pane's cursor, which the front-end decides for the reason [Terminal panes](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal.md#terminal-panes) gives. A change of the window's key state brings no wake, so `WolfWindowController`'s key handlers call `presentPageFrames()`.
+A pane is focused for its presentation when it is the active pane of a key window, by `PagePresentationSeam.isFocused`, the test that hollows a terminal pane's cursor, which the front-end decides for the reason [Terminal panes](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal.md#terminal-panes) gives.
+
+A change of the window's key state brings no wake, so `WolfWindowController`'s `windowDidBecomeKey` and `windowDidResignKey` call the container's `windowKeyChanged()`, which presents the frames. It is one function so that a test reaches what the handlers do offscreen, where no window becomes key and no key notification comes.
 
 The page follows no cursor, and `followDirtyPreviewCursors` follows previews alone. The cursor's line marker sits inside the hidden unit, whose box reads all zeros, and with the follow put back for this kind, a move within a unit scrolled the page to its top.
 

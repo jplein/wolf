@@ -52,7 +52,7 @@ A render keeps only its own blocks' answers, which bounds the cache to one docum
 
 Core renders the body of each buffer a page shows, a previewed source or an edit-in-place window's own buffer, itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Output: preview](../../specs/architecture.md#output-preview-core--front-end)).
 
-The head, which inlines about 2.2 MB of fonts, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load asks for `preview_page`, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
+The head, which inlines about 2.2 MB of fonts, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load loads the page `markdown::preview_page` composes around the body, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
 
 A body carries `units`, the unit table of the text it renders, from the same walk that tags its page ([Unit tags](../../specs/markdown-stylesheet.md#unit-tags)), so a reader of one body always holds the table its tags name. The newest body is one per buffer, and a preview and an edit-in-place pane can share it, so every body carries both, a preview's included.
 

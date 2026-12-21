@@ -90,6 +90,14 @@ Measured in an offscreen `WKWebView` through `DOMParser`, an authored `<div data
 
 The declaration is an element, the body's first node, because both front-ends swap a body in by parsing its string as a document with `DOMParser`, which puts a comment that opens the string in the document rather than its body: the same probe read such a body as opening with the `p` after the comment. No markup a document carries can come before the body's first node, and as a `.wolf-src` span the declaration lays out nothing, as a position marker lays out nothing.
 
+That parse has no `<body>` tag before the string, so the HTML parser's frameset-ok flag stays "ok" until text or one of certain start tags, `wbr` among them, sets it to "not ok", and a `<frameset>` start tag met while it is "ok" takes the body's place. Measured in an offscreen `WKWebView`, a body whose first block was `<frameset><frame data-wolf-key="…">`, parsed as a front-end's swap parses it, became a `frameset` whose first node was the author's `frame`, with the author's key. A full load ignored the `frameset`, since its `<body>` tag sets the flag.
+
+The `wbr` in the declaration sets the flag as that tag does, and in the same view it moved no element of a page with a heading, a paragraph, a list, a quote and a comment-only block. The stylesheet's DOM tests, whose pages carry it, check both engines' layout, and the fixture `authored-frameset.markdown` swaps such a body in on both. From the repository root this prints `["BODY SPAN","FRAMESET FRAME"]` on each worker, the parse of the body as core writes it and of the same body without its `wbr`:
+
+```sh
+nix develop --command tools/webview-probe.sh --markdown crates/wolf-core/tests/testdata/active-range/authored-frameset.markdown --js 'const s = document.body.innerHTML.replace(/(<!--wolf-unit [^>]*-->)/, "$1<frameset><frame data-wolf-key=\"0123456789abcdef\"></frameset>"); const parse = (h) => { const b = new DOMParser().parseFromString(h, "text/html").body; return b.tagName + " " + b.firstChild.nodeName; }; return [parse(s), parse(s.replace("<wbr>", ""))];'
+```
+
 A page's CSS can read the key through the attributes it selects and send it away in an image URL, since the [preview's policy](../specs/preview-trust.md#1-the-content-security-policy) leaves images unrestricted, but only a document rewritten while the same process still runs could carry it back, which is accepted. A tag's kind comes from its element's name, never its class, because a heading's attributes can give it any class, `wolf-src` among them.
 
 ## Literal px values

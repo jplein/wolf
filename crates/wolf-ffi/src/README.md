@@ -55,7 +55,7 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 Core pushes a preview's body, and `FfiPreview.body_version` moves with each push. `in_place()` bridges `Snapshot.in_place`, the page of each window of an edit pane that edits in place, as `previews()` bridges `previews`, and `FfiInPlace.body_version` moves as a preview's does.
 
-`pushed_body` reads that body whole in one snapshot read, with no Neovim call: its HTML for an in-place swap and the page around it for a full load. `preview_body` and `preview_page` read the HTML and the page alone.
+`pushed_body` reads that body whole in one snapshot read, with no Neovim call: its HTML for an in-place swap and the page around it for a full load.
 
 `in_place_frame` reads one such window's frame the same way: the body the frame names and core's presentation of the frame, built with the focus the front-end gives its pane, from one snapshot read, so the rows the presentation holds are the ones the frame describes. It holds nothing while the window has no frame.
 
