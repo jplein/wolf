@@ -98,6 +98,57 @@ A presentation that answers a scroll must not scroll the page. The window is tal
 
 A count compared with the presentation drawn before, and not a flag, keeps a presentation drawn again from scrolling a second time. A front-end presents again after a re-render, a change of focus or a late highlight, and a flag set by the act would still be set then. The page drew nothing before the first presentation after `activate()` or `deactivate()`, so that one follows.
 
+## Scroll commands
+
+`present()` runs a frame's [scroll commands](../specs/edit-in-place.md#the-page-commands) from Neovim's running counts, against the presentation it drew before, for the reasons [The running counts](runtime-nvim-decisions.md#the-running-counts) gives. It runs nothing when it drew none since the last `activate()` or `deactivate()`, because the counts run from Neovim's start and the page has nothing to take them from.
+
+With a reference of zero counts in place of none, the present with `commands 12 5` after `commands.markdown`'s `deactivate` scrolled to the maximum, `scrollY` 1504 where the rule wants 1480.
+
+An alignment scrolls by the frame's whole `cells`, since an alignment sets `cells` to `0` in Neovim and so every cell counted since was typed after it. Each step of a scroll is clamped to the page's maximum, and not left to the engine's clamp of the last `scrollTo`, so cells typed after an alignment past the end count from where the page can stand. With the clamp removed, `commands.markdown`'s step that aligns past the maximum and then scrolls a cell up read `scrollY` 1528 where the rule wants 1504.
+
+An alignment places the cursor's row itself, so no follow runs after one, which would move the row it placed, as when cells that rode in the same presentation took the row out of view. The follow keeps no margin of rows around the cursor: Wolf's runtime leaves `scrolloff` at Neovim's `0`, as [How the keys are built](runtime-nvim-decisions.md#how-the-keys-are-built) read it, so a plain window keeps none either.
+
+## What the view shows
+
+`view()` names what the page draws at each cell row from a viewport above to one below, so that `Ctrl-D`, `Ctrl-U`, `Ctrl-F` and `Ctrl-B`, whose target lies within a viewport of the cursor's row, resolve inside Neovim with `H`, `M` and `L`. A unit is named by its first line in the table, which is what the marks map exactly to the buffer.
+
+It names a row by the units' boxes and never by the `wl-` markers, because `markdown.rs`'s module doc, tier 1, flushes every column-0 marker before the block that claims it. So the markers of a paragraph's later lines, and of every item of a list, stand at the block's top, and the markers cannot tell a row over a list's later item from one over its first.
+
+The units of the active range are left out of the boxes, since an active empty item's `li` stays laid out around the slot. A height below every box's bottom names the box whose top is greatest, the last on the page.
+
+Reading every unit's box is cheap: a 1,591-unit page took a median of 1 ms and at most 2 ms in `WKWebView`, whose clock reads whole milliseconds, and WebKitGTK is unmeasured. Nothing rests on either figure:
+
+````sh
+p=$(mktemp -d "${TMPDIR:-/tmp}/m7.XXXXXX") && { printf '# Cost\n\n'; for i in $(seq 1 1500); do printf 'Paragraph %04d is one line of prose that runs a little.\n\n' $i; if [ $((i % 50)) = 0 ]; then printf -- '- item a\n- item b\n\n```text\ncode\n```\n\n'; fi; done; } > "$p/big.md" && cat > "$p/cost.js" <<'EOF'
+const key = document.body.firstChild.getAttribute('data-wolf-key');
+const NAMED = /^(\d+)-(\d+) (\S+)$/;
+const pass = () => {
+  const out = [];
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT);
+  for (let n = w.currentNode; n; n = w.nextNode()) {
+    if (n.nodeType !== Node.ELEMENT_NODE || !n.hasAttribute('data-wolf-unit')) continue;
+    const m = NAMED.exec(n.getAttribute('data-wolf-unit'));
+    if (!m || m[3] !== key) continue;
+    let r;
+    if (n.tagName === 'SPAN') { const g = document.createRange(); g.setStartAfter(n); g.setEndAfter(n.parentNode.lastChild); r = g.getBoundingClientRect(); }
+    else r = n.getBoundingClientRect();
+    out.push([+m[1], r.top]);
+  }
+  return out;
+};
+const t = [];
+let count = 0;
+for (let i = 0; i < 10; i++) { window.scrollTo(0, i * 500); const s = performance.now(); count = pass().length; t.push(performance.now() - s); }
+t.sort((a, b) => a - b);
+return { units: count, median: t[5], max: t[9], height: document.documentElement.scrollHeight };
+EOF
+nix develop --command tools/webview-probe.sh --size 800x1000 --markdown "$p/big.md" --js-file "$p/cost.js"
+````
+
+It printed `{"units":1591,"median":1,"max":2,"height":41808}`.
+
+`grown` lets Neovim place a step's target below the slot where the unit will stand once the retarget renders the range left ([The step keys](runtime-nvim-decisions.md#the-step-keys)). The page measures it as the change the slot made to the body's height when `apply()` places the slot, because the range's rendered form lays out no box while it is hidden, and so cannot be read once the slot stands.
+
 ## The marker rows
 
 Neovim marks a view that starts inside a wrapped line with `<<<` in its first row, and a last line that does not fit with `@@@` at the end of its last row. Measured with `tools/nvim-probe.sh --ui 80x24 --wolf`, a slice that started inside a line of 250 `x` drew `<<<xxx…` in grid row 0, and one whose last row cut such a line drew `@@@` in columns 77 to 79 of row 23. Core leaves those rows empty, rather than the page skipping them, so wolf-core's suite checks the rule against a real Neovim.

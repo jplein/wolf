@@ -160,7 +160,7 @@ A window's `winheight()` follows its grid and `nvim_win_get_height` its layout. 
 The pin needs these, which the measurement found:
 
 - `scrolloff` is 0 in the unit window, since a nonzero one leaves the top line above the range's first line after a jump.
-- `WinScrolled` is among the refit's events, since `<C-e>` scrolls the view and fires no `CursorMoved`.
+- `WinScrolled` is among the refit's events, since Neovim's own `<C-e>` scrolls the view and fires no `CursorMoved`.
 - A frame's anchor comes from the refit's notification, which carries the top line and `skipcol`, since `win_viewport` carries no `skipcol`.
 
 ### Height and width
@@ -250,7 +250,7 @@ When the active range is scrolled out of view, the slot keeps its height, so the
 
 ### Vim's scroll commands
 
-These commands are defined against Neovim's window, whose top line is pinned to the active range and not to the user's viewport, so `H` goes to the first line of a range that fits, wherever the viewport is. Wolf remaps them against the page's viewport, at every unit size.
+These commands are defined against Neovim's window, whose top line is pinned to the active range and not to the user's viewport, so `H` goes to the first line of a range that fits, wherever the viewport is. Wolf remaps them against the page's viewport, at every unit size, as [Vim's scroll commands](../specs/edit-in-place.md#vims-scroll-commands) specifies.
 
 | Commands                               | Meaning here                                            | Can change the active range |
 | -------------------------------------- | ------------------------------------------------------- | --------------------------- |
@@ -258,7 +258,7 @@ These commands are defined against Neovim's window, whose top line is pinned to 
 | `Ctrl-D`, `Ctrl-U`, `Ctrl-F`, `Ctrl-B` | move the cursor by a viewport-sized step                | yes                         |
 | `H`, `M`, `L`                          | move the cursor to the viewport's top, middle or bottom | yes                         |
 
-With `scrolloff` at 0 in the unit window, the page's cursor following supplies the margin.
+The page keeps no margin of rows around the cursor when it follows, as `scrolloff` is 0 in the unit window.
 
 ## Clicks
 
@@ -502,7 +502,7 @@ const line = (n) => {
     return run;
   });
 };
-const p = (anchor) => ({ frame: { version: 1, first: 3, last: 404, rows: 402, anchor, act: 0 }, lines: Array.from({ length: m.rows }, (_, k) => line(anchor + k)), cursor: null, focused: true });
+const p = (anchor) => ({ frame: { version: 1, first: 3, last: 404, rows: 402, anchor, act: 0, scroll: { seq: 0, cells: 0, align: 0, to: null } }, lines: Array.from({ length: m.rows }, (_, k) => line(anchor + k)), cursor: null, focused: true });
 L.present(p(0));
 for (let i = 1; i <= 40; i++) {
   const q = p(3 * i),
@@ -564,7 +564,7 @@ The steps still to build change these spec sections, each as the plan section it
 
 Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](#three-candidate-windows), and steps 2 to 4 in the tree. Step 5 is built on both front-ends, where the page draws each frame's rows, the pane's grid is sized in the page's cells, and a menu anchored to a cell of that grid opens at the box the page answers for the cell.
 
-Of step 6, core and the page logic hold the page's view, the slice, the cursor's rule during a scroll and the follow rule, and both front-ends forward the view, so page-owned scrolling and the slice are built on both. The remapped scroll commands are still to build. The steps after it wait on nothing but their order.
+Step 6 is built on both front-ends: core, `init.lua` and the page logic hold the page's view, the slice, the cursor's rule during a scroll, the follow rule and the remapped scroll commands, and both front-ends forward the view. The steps after it wait on nothing but their order.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.
