@@ -22,10 +22,10 @@
 //! declared below, and each smoke's own doc states its evidence.
 //!
 //! Every `*_under_cage` test is a cage smoke: it launches the real binary under `cage`,
-//! and it runs in the standard suite. The `preview_dom` and `preview_active_range` tests are the
-//! exception: under `cage` they launch this binary's `#[ignore]`d payload instead of the app.
-//! Every other test, that
-//! payload aside, is a compositor-free guard, which
+//! and it runs in the standard suite. The `preview_dom`, `preview_active_range` and
+//! `preview_loads` tests are the exception: under `cage` they launch one of this binary's
+//! `#[ignore]`d payloads instead of the app. Every other test, those payloads aside, is a
+//! compositor-free guard, which
 //! mechanically enforces an invariant the cage smokes depend on but cannot check
 //! themselves: none calls `require_smoke_env`, takes a global cage slot or spawns a
 //! subprocess, so they still guard on a machine where the compositor is unavailable.
@@ -205,6 +205,7 @@ mod preview_appearance;
 mod preview_click;
 mod preview_dom;
 mod preview_link;
+mod preview_loads;
 mod preview_margins;
 mod preview_new_view;
 mod preview_other_pane;
@@ -750,6 +751,9 @@ exit_bands! {
     /// The exit codes `edit_in_place_frames::FC_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and
     /// 40, between [`TPK_KILL_EXITS`] and [`CT_EXITS`].
     FC_EXITS = 177..=179;
+    /// The exit code `edit_in_place_frames::FD_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
+    /// between [`CTB_EXITS`] and [`HT_EXITS`].
+    FD_EXITS = 169..=169;
     /// The exit code `edit_in_place_menu::EM_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
     EM_EXITS = 29..=29;
 }

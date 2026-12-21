@@ -60,11 +60,12 @@ use common::{
     fresh_cwd, grid_of_win, hold_setting, notification_count, pane_window, poll_states_match,
     poll_synced, poll_until, preview_in_another_pane, probe_values, self_sigkill, serve,
     set_setting, split_by_op, start_panes, start_served_panes, sync_settle, wait_edit_mode,
-    wait_first_pane, window_bufnr, window_file, FlushWaiter, DEFAULT_COLS, DEFAULT_ROWS, HOLD,
+    wait_first_pane, window_bufnr, window_file, FlushWaiter, Panes, DEFAULT_COLS, DEFAULT_ROWS,
+    HOLD,
 };
 use wolf_core::{
-    CoreApi, EditMode, InPlaceFrame, Liveness, PaneId, PaneLayout, PreviewBody, ServerOptions,
-    Snapshot, SplitOrientation,
+    CoreApi, EditMode, InPlaceFrame, Liveness, PaneId, PreviewBody, ServerOptions, Snapshot,
+    SplitOrientation,
 };
 
 /// How long a change that must not happen is given to happen anyway.
@@ -110,9 +111,6 @@ const TYPED_KEYS: usize = 60;
 
 /// How often one of B9's keys is `<Esc>o`.
 const NEW_LINE_EVERY: usize = 12;
-
-/// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
-type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
 
 /// Window `win`'s frame in `core`'s snapshot.
 fn frame_in<C: CoreApi>(core: &C, win: i64) -> Option<InPlaceFrame> {
@@ -859,8 +857,8 @@ fn a_session_clients_snapshot_holds_the_servers_frames_and_bodies() {
     let (_, first) = poll_states_match(
         waiter,
         &served.server,
+        client,
         &format!("the client's states to equal the server's with window {win}'s frame and body"),
-        || client.replica_states(),
         |s| named(s).is_some(),
     );
     let v1 = named(&first).map_or(0, |f| f.body_version);
@@ -869,11 +867,11 @@ fn a_session_clients_snapshot_holds_the_servers_frames_and_bodies() {
     let (_, recoloured) = poll_states_match(
         waiter,
         &served.server,
+        client,
         &format!(
             "after a colour change, the client's states to equal the server's with window {win}'s \
              frame naming the newest body, past {v1}"
         ),
-        || client.replica_states(),
         |s| {
             named(s)
                 .zip(newest(s))
@@ -886,23 +884,16 @@ fn a_session_clients_snapshot_holds_the_servers_frames_and_bodies() {
     poll_states_match(
         waiter,
         &served.server,
+        client,
         &format!(
             "after o<Esc> on line 4, the client's states to equal the server's with window {win}'s \
              frame naming the newest body, at its tick past {t2}"
         ),
-        || client.replica_states(),
         |s| {
             named(s).zip(newest(s)).is_some_and(|(f, (version, tick))| {
                 f.body_version == version && f.tick == tick && tick > t2
             })
         },
-    );
-    assert_eq!(
-        client.divergences(),
-        0,
-        "the client must fold window {win}'s frames and their bodies from the records it is sent, \
-         so no digest may disagree with its replica and resync it; left is its count of \
-         divergences"
     );
     served.end();
 }

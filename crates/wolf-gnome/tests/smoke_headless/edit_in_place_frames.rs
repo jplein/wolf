@@ -1,8 +1,8 @@
 //! The edit-in-place frame smokes: the page of an edit pane that edits in place shows its cursor's
 //! unit as raw source in its slot, the rows of its window's frame, which typing changes; the
-//! pane's grid is sized in the page's cells while it shows the page and in the native cells
-//! otherwise; another pane's page and a preview beside it keep their own; and a window that loses
-//! the keyboard draws a hollow cursor.
+//! pane's grid is sized in the page's cells while it shows the page, again once a full-width flip
+//! widens the page, and in the native cells otherwise; another pane's page and a preview beside it
+//! keep their own; and a window that loses the keyboard draws a hollow cursor.
 //!
 //! The main observable is the active-range log, `page_presentation::ACTIVE_RANGE_LOG_ENV`, which
 //! the app writes to its stderr in the cage log: each script a pane sends that changes its page's
@@ -13,6 +13,7 @@
 //! "Presents `U` with `R`" means a reading with a slot, `hidden` exactly `[U]`, `rows` equal to
 //! `R`, and a slot `R.len()` times the reading's `cell.height` tall, within [`FR_TOLERANCE_PX`].
 
+use super::config::FULLWIDTH_SMOKE_FONT_PT;
 use super::edit_in_place_page::EP_OCR_STATUS;
 use super::extras::{Evidence, EXTRAS_HELPERS};
 use super::preview_appearance::preview_theme_pane_area;
@@ -1321,6 +1322,167 @@ fn edit_in_place_pages_of_two_panes_and_of_an_unfocused_window_under_cage() {
                 cursor_of(2).map_or_else(|| "none".to_owned(), FrLine::text),
                 fr_text(&hollow_reading),
                 cursor_of(4).map_or_else(|| "none".to_owned(), FrLine::text)
+            )
+        },
+    );
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
+        failures.len(),
+        log.path.display(),
+        failures.join("\n")
+    );
+}
+
+// --- FD: the grid after a full-width flip ------------------------------------------------------
+
+/// The markers [`FD_BODY`] writes to stderr, in order; each splits the cage log.
+const FD_MARKERS: [&str; 2] = ["FD_M1_ARRIVED", "FD_M2_FULL_WIDTH"];
+
+/// What [`FD_BODY`]'s exit code means, for failure messages.
+const FD_CODES: &str = "Exit 169: Neovim did not answer readback G, after the full-width flip.";
+
+/// Body of [`edit_in_place_grid_takes_the_wider_pages_answer_under_cage`], appended to
+/// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and [`FR_HELPERS`].
+///
+/// Open [`FR_DOC_FILE`] on line 3 and toggle it in place, M1. `:WolfFullWidth`, then move to
+/// line 1, M2, and read G. Each marker follows a settle.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// | code | meaning |
+/// | --- | --- |
+/// | `169` | Neovim did not answer readback G |
+const FD_BODY: &str = r#"
+nvim_ex "e $FR_DOC"
+nvim_ex "call cursor(3, 1)"
+nvim_ex "WolfToggleEditInPlace"
+sleep "$FR_PAGE_SETTLE"
+echo "$FD_M1" >&2
+
+# --- The flip, then a move that presents the wider page ------------------------
+nvim_ex "WolfFullWidth"
+sleep "$EDIT_SETTLE"
+nvim_ex "call cursor(1, 1)"
+sleep "$MOVE_SETTLE"
+echo "$FD_M2" >&2
+read_back "$FD_G" "[winwidth(0), winheight(0), win_getid()]" 169
+
+hsend quit
+exit 0
+"#;
+
+/// **Once a full-width flip widens an edit-in-place page's content column, the pane's grid takes
+/// the wider page's answer, which the pane asks for after it sends the page the changed root
+/// style.**
+///
+/// ## The scenario
+///
+/// One launch in a lone pane at [`FULLWIDTH_SMOKE_FONT_PT`], where the column cap binds, with
+/// [`ACTIVE_RANGE_LOG_ENV`] set. [`FD_BODY`] toggles [`FR_DOC_FILE`] in place, flips it to full
+/// width and moves the cursor to the heading, so that the page is presented again under the
+/// wider root. G is `[winwidth(0), winheight(0), win_getid()]`, read after the move; only the
+/// lines of the window it names are read.
+///
+/// ## Assertions
+///
+/// Preconditions panic first. The assertions are each evaluated and collected, and the test fails
+/// at the end listing every failed one by its ID.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | [`fr_body`]'s unit table is [`fr_units`]; the scenario ran; G exists; each marker is one whole line of the cage log, in order; every active-range line parses | precondition |
+/// | — | the last reading to M1 presents `3-5` with [`FR_BRAVO_ROWS`]; the last to M2 presents `1-2` with `["# Alpha heading", ""]` and answers more columns than the last to M1 | premise |
+/// | FR13 | G's `[w, h]` is `[cell.columns, cell.rows]` of the last reading to M2 | discriminator |
+///
+/// ## Premises
+///
+/// - At [`FULLWIDTH_SMOKE_FONT_PT`] a lone pane is wider than the column cap, as `config.rs`'s
+///   column-cap smoke measures of the plain grid, so the flip widens the page's content column.
+///   The premise row checks on every run that the page then answers more columns.
+#[test]
+fn edit_in_place_grid_takes_the_wider_pages_answer_under_cage() {
+    const SMOKE: &str = "edit_in_place_grid_takes_the_wider_pages_answer_under_cage";
+
+    assert_fr_units(SMOKE);
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    write_fr_doc(SMOKE, &cwd);
+    let out_png = runtime_dir.join("wolf_gnome_fr_d_unused.png");
+    let g_path = runtime_dir.join("wolf_gnome_fr_d_g.txt");
+    clear_evidence(&g_path, SMOKE);
+
+    let script = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{FD_BODY}");
+    let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &out_png);
+    cmd.env(ACTIVE_RANGE_LOG_ENV, "1")
+        .env("FR_DOC", FR_DOC_FILE)
+        .env("FR_PAGE_SETTLE", FR_PAGE_SETTLE)
+        .env("FD_G", &g_path);
+    for (n, marker) in FD_MARKERS.iter().enumerate() {
+        cmd.env(format!("FD_M{}", n + 1), marker);
+    }
+    // Chained after `pointer_command` so it wins, as config.rs's column-cap smoke does.
+    cmd.env("WOLF_FONT_PT", FULLWIDTH_SMOKE_FONT_PT);
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless edit-in-place full-width scenario");
+    if !status.code().is_some_and(|code| FD_EXITS.contains(&code)) {
+        assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
+    }
+
+    // --- Preconditions ----------------------------------------------------------------
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[&g_path],
+        codes: FD_CODES,
+    };
+    evidence.require(&[&g_path], "G");
+    let g = read_ints(&g_path, 3, SMOKE);
+    let win = g[2];
+    let log = FrLog::read(SMOKE, &runtime_dir, &FD_MARKERS);
+    log.print(SMOKE);
+    eprintln!("{SMOKE} readings: G {g:?}; window {win}");
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+
+    let capped = log.last_before(win, 1);
+    let widened = log.last_before(win, 2);
+    let capped_grid = capped.and_then(FrLine::grid);
+    let widened_grid = widened.and_then(FrLine::grid);
+    let heading = ["# Alpha heading", ""];
+    pt_check(
+        &mut failures,
+        "FR13",
+        capped.is_some_and(|line| line.presents("3-5", &FR_BRAVO_ROWS))
+            && widened.is_some_and(|line| line.presents("1-2", &heading))
+            && capped_grid
+                .zip(widened_grid)
+                .is_some_and(|(capped, widened)| widened[0] > capped[0]),
+        || {
+            format!(
+                "premise: window {win}'s last reading to M1 must present 3-5 with \
+                 {FR_BRAVO_ROWS:?}, and its last to M2, after the flip and the move, 1-2 with \
+                 {heading:?} and more columns than the first: they answer {capped_grid:?} and \
+                 {widened_grid:?}. The readings are {} and {}",
+                capped.map_or_else(|| "none".to_owned(), FrLine::text),
+                widened.map_or_else(|| "none".to_owned(), FrLine::text)
+            )
+        },
+    );
+    pt_check(
+        &mut failures,
+        "FR13",
+        widened_grid.is_some_and(|grid| g[..2] == grid),
+        || {
+            format!(
+                "after `:WolfFullWidth`, G's [w, h] {:?} must be the wider page's answer \
+                 [cell.columns, cell.rows] {widened_grid:?}: the pane asks the page its grid \
+                 after it sends a changed root style. The capped page's answer {capped_grid:?} \
+                 means the grid kept the size it had before the flip",
+                &g[..2]
             )
         },
     );

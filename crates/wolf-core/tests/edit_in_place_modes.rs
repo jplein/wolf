@@ -25,22 +25,16 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
 use std::time::Duration;
 
 use common::{
     ex_command, first_pane, hold_setting, in_previews, interactive_sh, mode_for, open_session,
     pane_edit_mode, pane_window, poll_layout, poll_until, self_sigkill, set_setting, sh_script,
     split_by_op, start_panes, start_served_panes, sync_settle, term_key, wait_edit_mode,
-    wait_for_text, win_terminal, window_file, FlushWaiter,
+    wait_for_text, win_terminal, window_file, FlushWaiter, Panes,
 };
-use wolf_core::{
-    CoreApi, EditMode, Key, Liveness, PaneId, PaneLayout, SplitOrientation, TerminalTarget,
-};
-
-/// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
-type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
+use wolf_core::{CoreApi, EditMode, Key, Liveness, PaneId, SplitOrientation, TerminalTarget};
 
 /// How long a mode that must not change is given to change anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);

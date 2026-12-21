@@ -15,12 +15,11 @@
 //! constructors, [`ex_command`], [`insert_text`], [`self_sigkill`], [`probe_values`] and
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
-//! steps from [`start_panes`] to [`sync_settle`], the edit-in-place helpers from [`hold_setting`]
+//! steps from [`Panes`] to [`sync_settle`], the edit-in-place helpers from [`hold_setting`]
 //! to [`first_pane`], [`feed`], the unit-table hold [`HOLD`] and [`RELEASE`], the saved-state
 //! helpers from [`STORE_FLUSH`] to [`leaf_index`], [`thread_names`] and
-//! [`child_labels`], the session helpers from [`Served`]
-//! to [`join_within`], and the session server processes from [`enter_server_base`] to
-//! [`write_marked_init_lua`].
+//! [`child_labels`], the session helpers from [`Served`] to [`poll_replica_states_match`], and the
+//! session server processes from [`enter_server_base`] to [`write_marked_init_lua`].
 //!
 //! A helper that drives a core takes any [`CoreApi`], so one test body runs in process, on a
 //! [`WolfCore`], and through a session server, on a [`SessionClient`]: a `start_served_*` starter
@@ -946,9 +945,13 @@ pub fn busy_terminal<C: CoreApi + ?Sized>(
 
 // --- Core's pane model --------------------------------------------------------
 
+/// A core, its waiter, its cwd and its first pane's layout, as [`start_panes`] and
+/// [`start_served_panes`] return them.
+pub type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
+
 /// Starts a core in a fresh canonical cwd and waits for its first pane, as [`wait_first_pane`].
 /// Returns the core, its waiter, the cwd and that layout.
-pub fn start_panes() -> (WolfCore, FlushWaiter, PathBuf, Arc<PaneLayout>) {
+pub fn start_panes() -> Panes<WolfCore> {
     let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
     let (core, waiter) = start_core_at(cwd.clone());
     let layout = wait_first_pane(&core, &waiter);
@@ -956,7 +959,7 @@ pub fn start_panes() -> (WolfCore, FlushWaiter, PathBuf, Arc<PaneLayout>) {
 }
 
 /// [`start_panes`] through a session server, its core started by [`start_served_at`].
-pub fn start_served_panes() -> (SessionClient, FlushWaiter, PathBuf, Arc<PaneLayout>) {
+pub fn start_served_panes() -> Panes<SessionClient> {
     let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
     let (client, waiter) = start_served_at(cwd.clone());
     let layout = wait_first_pane(&client, &waiter);
@@ -1679,14 +1682,52 @@ pub fn snapshot_differences(a: &Snapshot, b: &Snapshot) -> Vec<&'static str> {
     differ
 }
 
+/// Polls until `client`'s replica, its fold state and published snapshot, equals
+/// `server.states()` as [`poll_replica_states_match`] does, and returns the replica's states.
+/// Panics too as soon as `client` counts a divergence ([`SessionClient::divergences`]): a resync
+/// heals a replica that folded a record another way than the server, which would then match.
+pub fn poll_states_match(
+    waiter: &FlushWaiter,
+    server: &SessionServer,
+    client: &SessionClient,
+    desc: &str,
+    done: impl Fn(&Snapshot) -> bool,
+) -> (Snapshot, Snapshot) {
+    let replica = || {
+        let divergences = client.divergences();
+        assert_eq!(
+            divergences, 0,
+            "while waiting for {desc}, the client counted {divergences} divergence(s): a digest \
+             disagreed with its replica, which a resync then healed, so it folded or published \
+             another stream than the server's. A case that makes its client diverge waits with \
+             poll_resynced_states_match"
+        );
+        client.replica_states()
+    };
+    poll_replica_states_match(waiter, server, desc, replica, done)
+}
+
+/// [`poll_states_match`] for a client the case makes diverge ([`SessionClient::diverge`]), whose
+/// divergences it does not judge.
+pub fn poll_resynced_states_match(
+    waiter: &FlushWaiter,
+    server: &SessionServer,
+    client: &SessionClient,
+    desc: &str,
+    done: impl Fn(&Snapshot) -> bool,
+) -> (Snapshot, Snapshot) {
+    poll_replica_states_match(waiter, server, desc, || client.replica_states(), done)
+}
+
 /// Polls until `replica()`, a fold state and a published snapshot, equals `server.states()`, both
 /// [`comparable`], and `done` accepts the replica's published snapshot; returns the replica's
 /// states. Panics after [`FLUSH_TIMEOUT`] with `desc`, the fields that still differ, and whether
-/// `done` accepted.
+/// `done` accepted. A case calls it with a `Replica` it folds itself from a [`RawConnection`],
+/// which counts no divergence; a client's replica goes through [`poll_states_match`].
 ///
 /// Both sides are read anew on each try, since the server's state moves on while the replica
 /// catches up.
-pub fn poll_states_match(
+pub fn poll_replica_states_match(
     waiter: &FlushWaiter,
     server: &SessionServer,
     desc: &str,

@@ -403,6 +403,17 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+rust_test(
+    name = "markdown_key",
+    srcs = ["tests/markdown_key.rs"],
+    crate_root = "tests/markdown_key.rs",
+    # Re-executes its own binary, which the macOS build sandbox does not allow.
+    tags = ["no-sandbox"],
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
 # The stylesheet fixtures, which wolf-ffi also compiles in for the macOS DOM tests.
 filegroup(
     name = "stylesheet_fixtures",

@@ -572,9 +572,10 @@ impl Fixture {
     /// - `every-kind`, at most once, which asks that the activations together share a line
     ///   with a displayed tag of each kind: a paragraph, a heading, a code block, a table, a
     ///   thematic break, an empty item, a tight item's run and a raw-markup block;
-    /// - `watch <label> …`, at most once, whose labels are words the page shows wherever they
-    ///   stand while the unit of the label's line shares no line with the range in force, and
-    ///   nowhere while it does;
+    /// - `watch <label> …`, at most once, whose labels are words that stand in as many places at
+    ///   every step as before the first, and that the page shows wherever they stand while the
+    ///   unit of the label's line shares no line with the range in force, and nowhere while it
+    ///   does;
     /// - `activate <first>[..<last>] <height> [<premise>]`, the units from the first label's
     ///   unit to the last's behind a slot `<height>` CSS px tall;
     /// - `resize <height> [<premise>]`, the range in force behind a slot of a new height, only
@@ -1709,8 +1710,8 @@ fn check_watched_premise(judge: &mut Judge, fixture: &Fixture) {
     }
 }
 
-/// `HiddenUnits`: each watched label shows in no place while its line's unit shares a line with
-/// `range`, and in every place otherwise.
+/// `HiddenUnits`: each watched label stands in as many places as before the first step, and shows
+/// in none of them while its line's unit shares a line with `range`, and in every one otherwise.
 fn check_watched(
     judge: &mut Judge,
     fixture: &Fixture,
@@ -1725,12 +1726,18 @@ fn check_watched(
             );
             continue;
         };
+        let total = judge
+            .before
+            .watched
+            .iter()
+            .find(|b| &b.label == label)
+            .map_or(w.total, |b| b.total);
         let active = range.is_some_and(|range| shares(Some(*unit), range));
-        let want = if active { 0 } else { w.total };
-        if w.shown != want {
+        let want = if active { 0 } else { total };
+        if w.total != total || w.shown != want {
             let detail = format!(
                 "the watched word `{label}` of unit {}-{} shows in {} of its {} place(s), wants \
-                 {want}{}",
+                 {want} of the {total} it stands in before the first step{}",
                 unit.0,
                 unit.1,
                 w.shown,

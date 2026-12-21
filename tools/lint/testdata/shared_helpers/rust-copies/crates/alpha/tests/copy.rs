@@ -17,3 +17,5 @@ pub(crate) async fn fresh_cwd() {}
 fn deescape<T>(t: T) -> T {
     t
 }
+
+type Pair<T> = (T, T);

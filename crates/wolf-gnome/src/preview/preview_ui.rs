@@ -11,7 +11,7 @@
 //!
 //! Its pure seams are `preview_press`, `edit_press`, `preview_file_press`,
 //! `document_update`, `needs_reload`, `arrives`, `preview_status`, `reported_scroll`,
-//! `scroll_to_fraction_js`, `PreviewLoad` and `AppLoads`.
+//! `scroll_to_fraction_js`, `PreviewLoad`, `AppLoads` and `FullLoad`.
 //!
 //! ## What a previewed document may do
 //!
@@ -454,6 +454,54 @@ impl AppLoads {
         };
         self.pending.remove(at);
         true
+    }
+}
+
+/// The full loads a page's view was handed through `load_html`, as WebKitGTK reports them: a load
+/// handed before the last one's `Started` replaces it with no event of its own, and one handed
+/// after it cancels that one, which still reports its `Finished` before the new load's `Started`.
+/// So the full load in flight ends only at a `Finished` that follows the `Started` of the last
+/// load handed, and the cancel's `load-failed` is no finish.
+///
+/// `crates/wolf-gnome/tests/smoke_headless/preview_loads.rs` measures both under `cage`:
+/// `nix develop --command cargo test -p wolf-gnome --test smoke_headless -- preview_loads::`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FullLoad {
+    /// None in flight.
+    #[default]
+    Idle,
+    /// A load handed to the view whose `Started` has not come.
+    Handed,
+    /// The last load handed, started and not yet finished.
+    Started,
+}
+
+impl FullLoad {
+    /// Takes a load handed to the view.
+    pub fn hand(&mut self) {
+        *self = Self::Handed;
+    }
+
+    /// Takes a `Started` the view reported.
+    pub fn started(&mut self) {
+        *self = Self::Started;
+    }
+
+    /// Takes a `Finished` the view reported, answering whether it is the last load's: `false`
+    /// while the last load handed has not started, when the `Finished` is that of a load it
+    /// superseded.
+    pub fn finished(&mut self) -> bool {
+        if *self == Self::Handed {
+            return false;
+        }
+        *self = Self::Idle;
+        true
+    }
+
+    /// Whether a full load is in flight.
+    #[must_use]
+    pub fn in_flight(self) -> bool {
+        self != Self::Idle
     }
 }
 

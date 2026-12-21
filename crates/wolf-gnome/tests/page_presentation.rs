@@ -17,11 +17,13 @@
 //! | PP6 | [`the_scripts_present_through_the_page_logic`] | script |
 //! | PP7 | [`a_menu_opens_under_its_cell_or_a_cell_at_the_views_nearest_edge`] | menu |
 //! | PP8 | [`only_the_latest_ask_for_the_menus_cell_is_taken`] | menu |
+//! | PP9 | [`a_cell_answer_is_a_box_of_finite_numbers_and_some_size`] | menu |
+//! | PP10 | [`the_cell_ask_asks_the_page_logic_for_the_cell`] | script |
 
 use wolf_gnome::layout::PaneId;
 use wolf_gnome::page_presentation::{
-    grid_size, is_focused, menu_origin, present_js, resize, step, swap_and_present_js, swap_js,
-    CellAnchor, CellBox, GridSize, Step, ASK_GRID_JS, DEACTIVATE_JS,
+    cell_box, cell_js, grid_size, is_focused, menu_origin, present_js, resize, step,
+    swap_and_present_js, swap_js, CellAnchor, CellBox, GridSize, Step, ASK_GRID_JS, DEACTIVATE_JS,
 };
 
 /// The version of the body a frame names in the step tests.
@@ -319,4 +321,59 @@ fn only_the_latest_ask_for_the_menus_cell_is_taken() {
             anchor.held()
         );
     }
+}
+
+#[test]
+fn a_cell_answer_is_a_box_of_finite_numbers_and_some_size() {
+    assert_eq!(
+        cell_box(r#"{"left":37.5,"top":-12.25,"width":8.5,"height":20}"#),
+        Some(CellBox {
+            left: 37.5,
+            top: -12.25,
+            width: 8.5,
+            height: 20.0,
+        }),
+        "the page's answer for a cell drawn above the view must give its box, a negative top \
+         included. None leaves the menu hidden for a cell the page drew; another box places it \
+         away from the cell"
+    );
+    for (answer, why) in [
+        ("null", "the answer of a page with no presented row there"),
+        (
+            r#"{"left":null,"top":100,"width":8.5,"height":20}"#,
+            "a NaN or infinite field, which JSON.stringify writes as null",
+        ),
+        (
+            r#"{"left":37.5,"top":"100","width":8.5,"height":20}"#,
+            "a field that is no number",
+        ),
+        (r#"{"top":100,"width":8.5,"height":20}"#, "a missing field"),
+        (
+            r#"{"left":37.5,"top":100,"width":0,"height":20}"#,
+            "a zero width",
+        ),
+        (
+            r#"{"left":37.5,"top":100,"width":8.5,"height":0}"#,
+            "a zero height",
+        ),
+        ("x", "an answer that is no JSON"),
+    ] {
+        assert_eq!(
+            cell_box(answer),
+            None,
+            "the page's answer {answer:?}, {why}, must give no box; Some places the menu at a \
+             cell the page did not answer"
+        );
+    }
+}
+
+#[test]
+fn the_cell_ask_asks_the_page_logic_for_the_cell() {
+    assert_eq!(
+        cell_js(3, 14),
+        "(function () { var logic = window.__wolfInPlace; return JSON.stringify(logic ? \
+         logic.cell(3, 14) : null); })()",
+        "the cell's ask must answer the page logic's cell(row, col), row first, as JSON, and null \
+         without the page logic. Another order asks the page for another cell"
+    );
 }

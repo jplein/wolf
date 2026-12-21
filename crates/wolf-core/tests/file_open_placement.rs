@@ -29,18 +29,14 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
     edit_in, first_pane, focus_pane_now, hold_setting, in_previews, mode_for, pane_edit_mode,
     pane_window, poll_layout, poll_until, set_setting, split_by_op, start_panes,
-    start_served_panes, sync_settle, wait_edit_mode, window_file, FlushWaiter,
+    start_served_panes, sync_settle, wait_edit_mode, window_file, FlushWaiter, Panes,
 };
 use wolf_core::{CoreApi, EditMode, PaneId, PaneLayout, SplitOrientation};
-
-/// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
-type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
 
 /// How long a placement that must not change a pane further is given to change it anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);

@@ -38,24 +38,20 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
     count_notifications, edit_in, ex_command, flip, focus_pane_now, grid_of_win, hold_setting,
     insert_text, key, notification_count, pane_window, poll_layout, poll_synced, poll_until,
     preview_in_another_pane, probe_values, self_sigkill, set_setting, split_by_op, start_panes,
-    start_served_panes, sync_settle, type_str, FlushWaiter,
+    start_served_panes, sync_settle, type_str, FlushWaiter, Panes,
 };
 use wolf_core::markdown::{preview_page, unit_key, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
 use wolf_core::{
-    CoreApi, EditMode, InPlaceInfo, InputEvent, Key, Liveness, MarkdownCursor, PaneId, PaneLayout,
-    PaneOp, SplitOrientation,
+    CoreApi, EditMode, InPlaceInfo, InputEvent, Key, Liveness, MarkdownCursor, PaneId, PaneOp,
+    SplitOrientation,
 };
-
-/// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
-type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
 
 /// A body as `(version, tick, html)`.
 type Body = (u64, u64, String);

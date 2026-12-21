@@ -94,7 +94,6 @@ mod common;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
@@ -102,14 +101,14 @@ use common::{
     grid_of_win, hold_setting, pane_window, poll_states_match, poll_synced, poll_until,
     preview_in_another_pane, probe_values, self_sigkill, serve, set_setting, settle_for,
     split_by_op, start_panes, start_served_panes, sync_settle, wait_edit_mode, wait_first_pane,
-    window_bufnr, window_file, FlushWaiter, RawConnection, RawReader, Served, DEFAULT_COLS,
+    window_bufnr, window_file, FlushWaiter, Panes, RawConnection, RawReader, Served, DEFAULT_COLS,
     DEFAULT_ROWS, HOLD,
 };
 use wolf_core::app_state::Cursor;
 use wolf_core::session::Replica;
 use wolf_core::{
-    CoreApi, EditMode, InPlaceFrame, Key, Liveness, PaneId, PaneLayout, ServerOptions,
-    SessionServer, Snapshot, SplitOrientation, WindowCursor,
+    CoreApi, EditMode, InPlaceFrame, Key, Liveness, PaneId, ServerOptions, SessionServer, Snapshot,
+    SplitOrientation, WindowCursor,
 };
 
 /// How long a change that must not happen is given to happen anyway.
@@ -191,9 +190,6 @@ fn completion_doc(width: usize) -> String {
     }
     format!("{line}\n\n{LONG_WORD}\n")
 }
-
-/// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
-type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
 
 /// Window `win`'s frame in `core`'s snapshot.
 fn frame_in<C: CoreApi>(core: &C, win: i64) -> Option<InPlaceFrame> {
@@ -1707,22 +1703,16 @@ fn a_session_clients_snapshot_holds_the_servers_frames() {
     poll_states_match(
         waiter,
         &served.server,
+        client,
         &format!(
             "the client's states to equal the server's with window {win}'s frame naming the unit \
              of lines 3-6"
         ),
-        || client.replica_states(),
         |s| {
             s.in_place_frames
                 .get(&win)
                 .is_some_and(|f| spans(f).0 == (3, 6))
         },
-    );
-    assert_eq!(
-        client.divergences(),
-        0,
-        "the client must fold window {win}'s frame from the records it is sent, so no digest may \
-         disagree with its replica and resync it; left is its count of divergences"
     );
     served.end();
 }

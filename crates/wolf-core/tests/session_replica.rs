@@ -4,10 +4,11 @@
 //! fresh `Replica` reaches the same, and a restart of a crashed Neovim leaves both alike.
 //!
 //! Each case starts a `SessionServer` in a fresh canonical cwd holding `doc.md` and `other.md`,
-//! and a `SessionClient` on its first connection. The comparison is `common::poll_states_match`:
-//! both sides are read anew on each try, with the published `generation` set to `0`, and the step's
-//! own check on the client's published snapshot must pass too, so a step that never took effect
-//! cannot pass as a match.
+//! and a `SessionClient` on its first connection. The comparison is `common::poll_states_match`,
+//! and for R2's replay `common::poll_replica_states_match`: both sides are read anew on each try,
+//! with the published `generation` set to `0`, and the step's own check on the client's published
+//! snapshot must pass too, so a step that never took effect cannot pass as a match. A client's
+//! comparison also fails once the client counts a divergence, so a replica a resync healed fails.
 //!
 //! ## Premises about the components
 //!
@@ -24,8 +25,8 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::{
-    ch, config_in, ctrl, ex_command, key, poll_states_match, poll_until, self_sigkill, serve,
-    type_str, RawConnection, Served, DEFAULT_COLS, DEFAULT_ROWS,
+    ch, config_in, ctrl, ex_command, key, poll_replica_states_match, poll_states_match, poll_until,
+    self_sigkill, serve, type_str, RawConnection, Served, DEFAULT_COLS, DEFAULT_ROWS,
 };
 use wolf_core::session::Replica;
 use wolf_core::{CoreApi, InputEvent, Key, Liveness, ServerOptions, Snapshot};
@@ -60,13 +61,7 @@ fn serve_in(cwd: PathBuf) -> Served {
 /// Polls until the client's states equal the server's and `done` accepts the client's published
 /// snapshot.
 fn step(served: &Served, desc: &str, done: impl Fn(&Snapshot) -> bool) {
-    poll_states_match(
-        &served.waiter,
-        &served.server,
-        desc,
-        || served.client.replica_states(),
-        done,
-    );
+    poll_states_match(&served.waiter, &served.server, &served.client, desc, done);
 }
 
 /// How many windows show `doc` in `snap`.
@@ -188,7 +183,7 @@ fn a_recorded_stream_replayed_into_a_replica_reaches_the_servers_states() {
 
     let mut replica = Replica::new(attach);
     let mut replayed = 0usize;
-    poll_states_match(
+    poll_replica_states_match(
         &served.waiter,
         &served.server,
         "the replay of the recorded stream to reach the server's states after the script",

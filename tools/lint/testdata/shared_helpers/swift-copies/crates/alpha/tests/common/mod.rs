@@ -8,6 +8,8 @@ pub(crate) fn enter_key() -> u8 {
     13
 }
 
+pub type Pair<T> = (T, T);
+
 pub struct Probe;
 
 impl Probe {
@@ -16,7 +18,4 @@ impl Probe {
 
 use wolf_test_support::poll_frame;
 
-pub use wolf_test_support::{
-    deescape, fresh_cwd,
-    DEFAULT_COLS, ScratchDir,
-};
+pub use wolf_test_support::{deescape, fresh_cwd, ScratchDir, DEFAULT_COLS};

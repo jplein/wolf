@@ -286,7 +286,8 @@ use super::*;
 ///   No rendered word is a colour, so no fixture filename can reach either half.
 /// * The `preview_dom` and `preview_active_range` tests capture nothing and OCR nothing: their
 ///   observables are the readings their payload's script returns from a page it loads itself,
-///   with no app, sidebar or cwd listing on screen for a filename to reach.
+///   with no app, sidebar or cwd listing on screen for a filename to reach. The `preview_loads`
+///   tests likewise read only the load events their payload's view reports.
 /// * `file_picker_covers_the_live_preview_under_cage` is another: two captures,
 ///   OCRed neither. Its observables are pixel counts inside one self-located
 ///   rectangle, read once with the picker closed and once with it open, and the
@@ -356,6 +357,8 @@ use super::*;
 ///   readings, and readbacks of its window's size.
 /// * `edit_in_place_pages_of_two_panes_and_of_an_unfocused_window_under_cage` captures nothing
 ///   either: its observables are the same log and readbacks of its windows' handles and buffer.
+///   Nor does `edit_in_place_grid_takes_the_wider_pages_answer_under_cage`, which reads the same
+///   log and a readback of its window's size.
 /// * `edit_in_place_menu_opens_under_the_cursors_cell_under_cage` captures nothing either: its
 ///   observables are the menu lines the app writes to the cage log and a readback of its window.
 /// * The New Tab smokes in `new_tab.rs` assert on [`EMPTY_STATE_OCR`] and

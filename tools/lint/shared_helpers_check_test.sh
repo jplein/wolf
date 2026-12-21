@@ -97,20 +97,21 @@ rust_fails="$(printf '%s\n' \
   "FAIL: ${alpha}/copy.rs:5: fn char_key redefines a helper of ${alpha}/common/mod.rs" \
   "FAIL: ${alpha}/copy.rs:10: fn enter_key redefines a helper of ${alpha}/common/mod.rs" \
   "FAIL: ${alpha}/copy.rs:15: fn fresh_cwd redefines a helper of ${alpha}/common/mod.rs" \
-  "FAIL: ${alpha}/copy.rs:17: fn deescape redefines a helper of ${alpha}/common/mod.rs")"
+  "FAIL: ${alpha}/copy.rs:17: fn deescape redefines a helper of ${alpha}/common/mod.rs" \
+  "FAIL: ${alpha}/copy.rs:21: type Pair redefines a helper of ${alpha}/common/mod.rs")"
 
 check "clean tree" "${data}/clean"
 want_status 0 "1 means a name of its own was reported: beta's char_key, when the crates' names \
-are pooled; deescaped, when a name matches as a prefix; method, when common's indented pub fn \
-is covered; poll_frame, when a private use is read; headless.rs's char_key, when a file without \
-mod common; is scanned; UsesTests' hidden or typeEx, when a private or member helper is covered; \
-OtherTests' srgbColour, when the Swift targets are pooled; Helper.swift's functions, when a \
-helper file is read as a test file; 2 an error"
+are pooled; deescaped or Pairs, when a name matches as a prefix; method, when common's indented \
+pub fn is covered; poll_frame, when a private use is read; headless.rs's char_key, when a file \
+without mod common; is scanned; UsesTests' hidden or typeEx, when a private or member helper is \
+covered; OtherTests' srgbColour, when the Swift targets are pooled; Helper.swift's functions, when \
+a helper file is read as a test file; 2 an error"
 no_fail_lines "every definition here is a name its file's harness does not provide"
-want_line "shared_helpers_check: 6 shared helper name(s) clean" \
-  "the names are alpha's char_key, enter_key, deescape and fresh_cwd, beta's beta_only and Kit's \
-srgbColour; another count means a private, member, indented or uppercase name was taken, or a \
-re-export or pub(crate) one was missed"
+want_line "shared_helpers_check: 7 shared helper name(s) clean" \
+  "the names are alpha's char_key, enter_key, deescape, fresh_cwd and Pair, beta's beta_only and \
+Kit's srgbColour; another count means a private, member or indented name, or an uppercase one a \
+pub use re-exports, was taken, or a re-export, a pub type or a pub(crate) one was missed"
 done_case
 
 check "Rust copies of shared helpers" "${data}/rust-copies"
@@ -119,8 +120,9 @@ want_fail_lines "${rust_fails}" \
   "a missing char_key means no definition is matched; a missing enter_key, that only column-0 \
 definitions are; a missing fresh_cwd, that pub(crate) async is not accepted before fn or that \
 re-exports are not covered; a missing deescape, that < after the name is not accepted or that \
-a multi-line pub use is not read. The comment in uses.rs that names char_key is not a definition"
-want_line "shared_helpers_check: 4 finding(s)" "the summary miscounts the redefinitions"
+a multi-line pub use is not read; a missing Pair, that a pub type is not read or a type alias is \
+not matched. The comment in uses.rs that names char_key is not a definition"
+want_line "shared_helpers_check: 5 finding(s)" "the summary miscounts the redefinitions"
 done_case
 
 check "Swift copies of shared helpers" "${data}/swift-copies"

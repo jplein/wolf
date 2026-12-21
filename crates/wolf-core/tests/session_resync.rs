@@ -22,8 +22,9 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    config, ex_command, insert_text, poll_states_match, poll_until, serve, settle_for,
-    wake_channel, FlushWaiter, RawConnection, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
+    config, ex_command, insert_text, poll_replica_states_match, poll_resynced_states_match,
+    poll_states_match, poll_until, serve, settle_for, wake_channel, FlushWaiter, RawConnection,
+    DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
 };
 use wolf_core::session::protocol::ServerMessage;
 use wolf_core::session::Replica;
@@ -80,7 +81,7 @@ fn a_client_past_the_backlog_bound_is_resynchronized() {
     };
 
     let mut replica = Replica::new(first);
-    poll_states_match(
+    poll_replica_states_match(
         &served.waiter,
         &served.server,
         "the replica made from the last resync to reach the server's states",
@@ -188,11 +189,11 @@ fn a_diverged_client_resyncs_itself_alone() {
         || b.divergences(),
         |count| *count >= 1,
     );
-    poll_states_match(
+    poll_resynced_states_match(
         &b_waiter,
         &served.server,
+        &b,
         "B's replica, which counted its divergence, to reach the server's states again",
-        || b.replica_states(),
         |_| true,
     );
 
@@ -255,15 +256,15 @@ fn a_healthy_session_shows_no_divergence() {
     poll_states_match(
         &served.waiter,
         &served.server,
+        a,
         "A's replica to match the server's states after the edits",
-        || a.replica_states(),
         edited,
     );
     poll_states_match(
         &b_waiter,
         &served.server,
+        &b,
         "B's replica to match the server's states after the edits",
-        || b.replica_states(),
         edited,
     );
 

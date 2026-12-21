@@ -1,7 +1,8 @@
 //! The edit-in-place menu smoke: a completion popup anchored to a cell of the grid of an edit
 //! pane that edits in place opens under the box the page draws that cell in, follows it as the
 //! page scrolls, opens under a cell on the view's top row while its cell lies above the view,
-//! and, over a plain grid, opens where the native cells put it.
+//! hides once an ask for that box fails, and, over a plain grid, opens where the native cells put
+//! it.
 //!
 //! The observable is the menu log, `page_presentation::MENU_LOG_PREFIX`, which the app writes to
 //! its stderr in the cage log under `page_presentation::ACTIVE_RANGE_LOG_ENV`: each placement of
@@ -15,7 +16,9 @@ use super::preview_trust::pt_check;
 use super::*;
 
 use serde_json::Value;
-use wolf_gnome::page_presentation::{ACTIVE_RANGE_LOG_ENV, MENU_LOG_PREFIX};
+use wolf_gnome::page_presentation::{
+    ACTIVE_RANGE_LOG_ENV, MENU_ASK_FAILED_PREFIX, MENU_LOG_PREFIX,
+};
 
 /// The Markdown buffer the smoke edits in place. Its name carries no asserted term.
 const EM_DOC_FILE: &str = "emdoc.md";
@@ -55,11 +58,13 @@ const EM_PAGE_SETTLE: &str = "3.0";
 const EM_TOLERANCE_PX: f64 = 1.0;
 
 /// The markers [`EM_BODY`] writes to stderr, in order; each splits the cage log.
-const EM_MARKERS: [&str; 4] = [
+const EM_MARKERS: [&str; 6] = [
     "EM_M1_OPENED",
     "EM_M2_WHEELED_UP",
     "EM_M3_WHEELED_DOWN",
-    "EM_M4_PLAIN",
+    "EM_M4_KILLED",
+    "EM_M5_AGAIN",
+    "EM_M6_PLAIN",
 ];
 
 /// What each of [`EM_BODY`]'s exit codes means, for failure messages.
@@ -85,8 +90,9 @@ fn em_body() -> String {
 ///
 /// Set `completeopt=menuone,noinsert`, open [`EM_DOC_FILE`] on line 3, toggle it in place and
 /// read G. Move to [`EM_ANCHOR_LINE`], type `A`, a space and Ctrl+N, M1. Wheel one detent up over
-/// the page, M2; wheel [`EM_DOWN_DETENTS`] down, M3. Press Escape, toggle plain, type `A`, a
-/// space and Ctrl+N, M4. Each marker follows a settle.
+/// the page, M2; wheel [`EM_DOWN_DETENTS`] down, M3. Kill the page's web process and type Ctrl+N,
+/// M4, then Ctrl+N again, M5. Press Escape, toggle plain, type `A`, a space and Ctrl+N, M6. Each
+/// marker follows a settle.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -139,13 +145,23 @@ echo "$EM_M3" >&2
 hsend motion 1 1
 sleep "$SETTLE"
 
-# --- M4: the menu over the plain grid ------------------------------------------
+# --- M4, M5: the page's web process killed, each Ctrl+N then presenting and asking ---
+pkill -KILL -P "$app_pid" -f WebKitWebProcess
+sleep "$SETTLE"
+wtype -M ctrl -k n -m ctrl
+sleep "$MENU_SETTLE"
+echo "$EM_M4" >&2
+wtype -M ctrl -k n -m ctrl
+sleep "$MENU_SETTLE"
+echo "$EM_M5" >&2
+
+# --- M6: the menu over the plain grid ------------------------------------------
 wtype -k Escape
 sleep "$SETTLE"
 nvim_ex "WolfToggleEditInPlace"
 sleep "$MOVE_SETTLE"
 open_menu
-echo "$EM_M4" >&2
+echo "$EM_M6" >&2
 
 hsend quit
 exit 0
@@ -293,11 +309,15 @@ struct EmLog {
     lines: Vec<MenuLine>,
     /// For marker `k`, 1-based, at `k - 1`: how many of `lines` come before it.
     ends: Vec<usize>,
+    /// For each line of the log that starts with [`MENU_ASK_FAILED_PREFIX`], the 1-based number
+    /// of the marker it comes before.
+    failed: Vec<usize>,
 }
 
 impl EmLog {
-    /// Reads `smoke`'s cage log in `runtime_dir`. Panics as a precondition unless each of
-    /// [`EM_MARKERS`] is one whole line of it, once and in order, and every menu line parses.
+    /// Reads `smoke`'s cage log in `runtime_dir`, with where its failed asks for the menu's cell
+    /// stand. Panics as a precondition unless each of [`EM_MARKERS`] is one whole line of it, once
+    /// and in order, and every menu line parses.
     fn read(smoke: &str, runtime_dir: &Path) -> Self {
         let path = runtime_dir.join(CAGE_LOG_NAME);
         let log = std::fs::read_to_string(&path).unwrap_or_else(|e| {
@@ -309,12 +329,15 @@ impl EmLog {
         });
         let mut lines = Vec::new();
         let mut ends = Vec::new();
+        let mut failed = Vec::new();
         let mut seen: Vec<&str> = Vec::new();
         for line in log.lines() {
             if line.starts_with(MENU_LOG_PREFIX) {
                 lines.push(parse_em_line(line).unwrap_or_else(|why| {
                     panic!("{smoke}: the menu line {line:?} does not parse: {why}")
                 }));
+            } else if line.starts_with(MENU_ASK_FAILED_PREFIX) {
+                failed.push(ends.len() + 1);
             } else if EM_MARKERS.contains(&line) {
                 seen.push(line);
                 ends.push(lines.len());
@@ -328,7 +351,12 @@ impl EmLog {
              the log is not the cage's stderr.",
             path.display()
         );
-        Self { path, lines, ends }
+        Self {
+            path,
+            lines,
+            ends,
+            failed,
+        }
     }
 
     /// Window `win`'s lines between marker `k - 1`, or the log's start for `k` 1, and marker `k`.
@@ -363,8 +391,8 @@ impl EmLog {
 
 /// **A completion popup anchored to a cell of an edit-in-place pane's grid opens under the box
 /// the page draws that cell in, follows it as the page scrolls, opens under a cell on the view's
-/// top row while its cell lies above the view, and over a plain grid opens where the native cells
-/// put the cell.**
+/// top row while its cell lies above the view, hides once an ask for that box fails, and over a
+/// plain grid opens where the native cells put the cell.**
 ///
 /// ## The scenario
 ///
@@ -391,12 +419,15 @@ impl EmLog {
 /// | GM2 | that last line is `placed` under the cursor | discriminator |
 /// | — | the last page line to M3 has its reading's cursor wholly above the view | premise |
 /// | GM3 | that line is `placed` at the view's origin plus the cursor's left and its height | discriminator |
-/// | GM4 | the last line to M4 has no view and no page, and is `placed` at `native` | discriminator |
+/// | — | the cage log holds a failed ask for the menu's cell from M3 to M4, and another from M4 to M5 | premise |
+/// | GM5 | no page line from M4 to M5 | discriminator |
+/// | GM4 | the last line to M6 has no view and no page, and is `placed` at `native` | discriminator |
 ///
 /// Reading a failure: a GM1 line with no page placed the popup by the native cells; one placed
 /// off by its `view`'s origin placed the page's box as if in the container's coordinates; a GM2
-/// with no line of a moved cursor took no answer after the scroll; a GM4 with no plain line hid a
-/// plain grid's popup.
+/// with no line of a moved cursor took no answer after the scroll; a GM5 page line placed the
+/// popup by a box held from before a failed ask; a GM4 with no plain line hid a plain grid's
+/// popup.
 ///
 /// ## Premises
 ///
@@ -409,6 +440,16 @@ impl EmLog {
 ///   cursor's box.
 /// - `runtime/nvim/init.lua` sets no number column and no sign column, so the anchor's column is
 ///   the cursor's column in the page.
+/// - Each Ctrl+N after the first inserts the next item and keeps the menu's anchor, measured with
+///   `nix develop --command tools/nvim-probe.sh --ui 80x24 --only
+///   'popupmenu_show,popupmenu_select' --ex 'set completeopt=menuone,noinsert' --ex 'call
+///   setline(1, ["Anchor line", "line two", "Filler paragraph"])' --keys 'GA <C-n>' --lines
+///   --keys '<C-n>' --lines`, which printed one `popupmenu_show`, then a `popupmenu_select` and a
+///   changed line per Ctrl+N. GM5's premise row checks on every run that an ask for the cell
+///   follows each.
+/// - The page's web process is a child of the app, which `pkill -P` reaches, and once it is
+///   killed every ask for the cell fails; GM5's premise row checks on every run that the asks
+///   after the kill fail.
 #[test]
 fn edit_in_place_menu_opens_under_the_cursors_cell_under_cage() {
     const SMOKE: &str = "edit_in_place_menu_opens_under_the_cursors_cell_under_cage";
@@ -598,7 +639,38 @@ fn edit_in_place_menu_opens_under_the_cursors_cell_under_cage() {
         },
     );
 
-    let plain = log.last_before(win, 4);
+    let failed = |k: usize| log.failed.iter().filter(|&&at| at == k).count();
+    pt_check(
+        &mut failures,
+        "GM5",
+        failed(4) >= 1 && failed(5) >= 1,
+        || {
+            format!(
+                "premise: once the page's web process is killed, the cage log must hold a failed \
+                 ask for the menu's cell before M4 and another from M4 to M5, as each Ctrl+N's \
+                 present asks again; it holds {} and {}. None before M4 means the kill missed the \
+                 web process or nothing asked",
+                failed(4),
+                failed(5)
+            )
+        },
+    );
+    let placed: Vec<&str> = log
+        .segment(win, 5)
+        .into_iter()
+        .filter(|line| line.of_page())
+        .map(|line| line.text.as_str())
+        .collect();
+    pt_check(&mut failures, "GM5", placed.is_empty(), || {
+        format!(
+            "once an ask for the menu's cell has failed, the popup must stay hidden until an ask \
+             answers a box, so no page line may come from M4 to M5; these did: [{}]. A line at \
+             GM3's place means the failed ask left the last box held",
+            placed.join("; ")
+        )
+    });
+
+    let plain = log.last_before(win, 6);
     pt_check(
         &mut failures,
         "GM4",
@@ -607,7 +679,7 @@ fn edit_in_place_menu_opens_under_the_cursors_cell_under_cage() {
         }),
         || {
             format!(
-                "over the plain grid, window {win}'s last menu line to M4 must have no view and \
+                "over the plain grid, window {win}'s last menu line to M6 must have no view and \
                  no page, and be placed at native within {EM_TOLERANCE_PX} px; it is {}",
                 em_text(plain)
             )

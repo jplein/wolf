@@ -61,7 +61,7 @@ use crate::layout::PaneId;
 use crate::page_host::PageKind;
 use crate::page_presentation::{self, GridSize, Step};
 use crate::preview_link;
-use crate::preview_ui::{self, AppLoads, DocumentUpdate, PreviewFilePress, PreviewLoad};
+use crate::preview_ui::{self, AppLoads, DocumentUpdate, FullLoad, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
 use crate::refusal;
 
@@ -456,11 +456,13 @@ impl PaneInner {
             {
                 let weak = Rc::downgrade(self);
                 view.connect_load_changed(move |_view, event| {
-                    if event != webkit6::LoadEvent::Finished {
+                    let Some(inner) = weak.upgrade() else {
                         return;
-                    }
-                    if let Some(inner) = weak.upgrade() {
-                        inner.on_preview_load_finished(pane_id);
+                    };
+                    match event {
+                        webkit6::LoadEvent::Started => inner.on_preview_load_started(pane_id),
+                        webkit6::LoadEvent::Finished => inner.on_preview_load_finished(pane_id),
+                        _ => {}
                     }
                 });
             }
@@ -507,7 +509,7 @@ impl PaneInner {
                 *p.pending_fragment.borrow_mut() = None;
                 p.pending_scroll.set(None);
                 *p.presented.borrow_mut() = None;
-                p.full_load_pending.set(false);
+                p.full_load.set(FullLoad::Idle);
                 p.grid_asked.set(false);
             }
         }
@@ -620,25 +622,32 @@ impl PaneInner {
     /// grid, else a waiting saved scroll, a restored pane's or the one its history recorded for
     /// the preview it arrived at, once pane `pane_id`'s new document has finished loading.
     ///
-    /// The load's finish ends the full load in flight, of either kind of page. An edit-in-place
-    /// page takes no saved scroll: it scrolls only by the page logic's rules
-    /// (`specs/markdown-stylesheet.md#page-rules`).
+    /// Only the last load's finish does this, which ends the full load in flight, of either kind
+    /// of page ([`FullLoad::finished`]): the finish of a load another superseded does nothing, as
+    /// the page it brought is going. An edit-in-place page takes no saved scroll: it scrolls only
+    /// by the page logic's rules (`specs/markdown-stylesheet.md#page-rules`).
     ///
     /// The style goes first, because one changed while the load was in flight is not in
     /// the loaded document's `<html>` tag, and a scroll must land on the capped layout.
     ///
-    /// Connected to `load-changed` and reached on [`webkit6::LoadEvent::Finished`]
-    /// alone. That edge is produced by a real `load_html` and NEVER by an in-place
-    /// body swap, which is why [`preview_ui::document_update`] forces a full load
-    /// whenever the fragment slot is occupied. A restored preview's first load is a
-    /// full one, since nothing was loaded before it, and so is every arrival
-    /// ([`preview_ui::arrives`]).
+    /// Connected to `load-changed` and reached on [`webkit6::LoadEvent::Finished`] alone, as
+    /// [`Self::on_preview_load_started`] is on `Started`. That edge is produced by a real
+    /// `load_html` and NEVER by an in-place body swap, which is why
+    /// [`preview_ui::document_update`] forces a full load whenever the fragment slot is occupied.
+    /// A restored preview's first load is a full one, since nothing was loaded before it, and so
+    /// is every arrival ([`preview_ui::arrives`]).
     ///
     /// Each slot is TAKEN in a statement of its own, so the scroll runs once and a
     /// later unrelated load — the next edit's re-render — does not repeat it.
     fn on_preview_load_finished(&self, pane_id: PaneId) {
-        if let Some(p) = self.panes.borrow().get(&pane_id) {
-            p.full_load_pending.set(false);
+        let last = self.panes.borrow().get(&pane_id).is_some_and(|p| {
+            let mut load = p.full_load.get();
+            let last = load.finished();
+            p.full_load.set(load);
+            last
+        });
+        if !last {
+            return;
         }
         let restyle = self.panes.borrow().get(&pane_id).and_then(|p| {
             let style = p.root_style.borrow();
@@ -695,19 +704,29 @@ impl PaneInner {
         });
     }
 
+    /// Takes pane `pane_id`'s view's `Started` of a load into its [`FullLoad`], so that only the
+    /// finish of the last load handed to it ends the full load in flight.
+    fn on_preview_load_started(&self, pane_id: PaneId) {
+        if let Some(p) = self.panes.borrow().get(&pane_id) {
+            let mut load = p.full_load.get();
+            load.started();
+            p.full_load.set(load);
+        }
+    }
+
     /// Presents each edit-in-place page that holds a load, and no full load in flight, its
     /// window's frame ([`Self::present_page_frame`]) and asks it its grid once, and releases the
     /// active range of a preview's page that was presented one, as an edit-in-place page that
     /// became a preview's was.
     ///
     /// Nothing is presented to a page whose full load is in flight, so `presented` is what the
-    /// page holds: the load's finish presents it ([`Self::on_preview_load_finished`]).
+    /// page holds: the last load's finish presents it ([`Self::on_preview_load_finished`]).
     pub(super) fn present_page_frames(&self) {
         let due: Vec<(PaneId, PageKind)> = self
             .panes
             .borrow()
             .iter()
-            .filter(|(_, p)| p.loaded.get().is_some() && !p.full_load_pending.get())
+            .filter(|(_, p)| p.loaded.get().is_some() && !p.full_load.get().in_flight())
             .filter_map(|(id, p)| Some((*id, p.page.borrow().as_ref()?.kind)))
             .collect();
         for (id, kind) in due {
@@ -883,7 +902,9 @@ impl PaneInner {
 
     /// Asks the page in `view` the box of the completion popup's cell, row `row` and column `col`
     /// of its grid, as the ask `token` (`page_presentation::CellAnchor`), whose answer reaches
-    /// [`Self::on_menu_cell`]. With the active-range log on, the page answers its reading too.
+    /// [`Self::on_menu_cell`]. A failed ask reaches it as an answer of none, which hides the popup
+    /// until a later ask answers a box. With the active-range log on, the page answers its reading
+    /// too.
     pub(super) fn ask_menu_cell(&self, view: &webkit6::WebView, token: u64, row: i64, col: i64) {
         let script = if active_range_log() {
             page_presentation::cell_reading_js(row, col)
@@ -901,13 +922,15 @@ impl PaneInner {
             return;
         };
         view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, move |result| {
-            match result {
-                Ok(answer) => {
-                    if let Some(inner) = weak.upgrade() {
-                        inner.on_menu_cell(token, &answer.to_str());
-                    }
+            let answer = match result {
+                Ok(answer) => Some(answer.to_str().to_string()),
+                Err(err) => {
+                    stderr_line!("{} {err}", page_presentation::MENU_ASK_FAILED_PREFIX);
+                    None
                 }
-                Err(err) => stderr_line!("wolf-gnome: the menu's cell ask failed: {err}"),
+            };
+            if let Some(inner) = weak.upgrade() {
+                inner.on_menu_cell(token, answer.as_deref());
             }
         });
     }
@@ -925,19 +948,21 @@ impl PaneInner {
         }
     }
 
-    /// Takes the page's answer to the ask `token` for the completion popup's cell, unless a later
-    /// ask superseded it, and re-places the popup when it took it.
-    fn on_menu_cell(&self, token: u64, answer: &str) {
+    /// Takes `answer`, the page's answer to the ask `token` for the completion popup's cell or
+    /// `None` for an ask that failed, unless a later ask superseded it, and re-places the popup
+    /// when it took it.
+    fn on_menu_cell(&self, token: u64, answer: Option<&str>) {
         let logged = active_range_log();
         let cell = if logged {
-            let value: Option<serde_json::Value> = serde_json::from_str(answer).ok();
+            let value: Option<serde_json::Value> =
+                answer.and_then(|answer| serde_json::from_str(answer).ok());
             let inner = value
                 .as_ref()
                 .and_then(|v| v.get("answer"))
                 .map(ToString::to_string);
             inner.and_then(|inner| page_presentation::cell_box(&inner))
         } else {
-            page_presentation::cell_box(answer)
+            answer.and_then(page_presentation::cell_box)
         };
         let mut anchor = self.cell_anchor.get();
         if !anchor.answered(token, cell) {
@@ -945,7 +970,7 @@ impl PaneInner {
         }
         self.cell_anchor.set(anchor);
         if logged {
-            *self.menu_page.borrow_mut() = Some(answer.to_owned());
+            *self.menu_page.borrow_mut() = answer.map(ToOwned::to_owned);
         }
         let snap = {
             let core_ref = self.core.borrow();
@@ -1056,7 +1081,7 @@ impl PaneInner {
         });
         let in_place =
             p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::EditInPlace);
-        let ask = in_place && p.loaded.get().is_some() && !p.full_load_pending.get();
+        let ask = in_place && p.loaded.get().is_some() && !p.full_load.get().in_flight();
         drop(panes);
         if ask {
             self.ask_page_grid(pane_id);
@@ -1070,7 +1095,7 @@ impl PaneInner {
     ///
     /// An edit-in-place page's swap, with `in_place`, reapplies its active range in the swap's
     /// own JavaScript task ([`page_presentation::swap_js`]). A full load drops what its page was
-    /// presented, and nothing is presented to it until the load's finish.
+    /// presented, and nothing is presented to it until the last load's finish.
     ///
     /// ## The scroll measurement — do NOT simplify this back to `load_html`
     ///
@@ -1197,7 +1222,9 @@ impl PaneInner {
         // Recorded before the load, so the `decide-policy` it raises finds it pending.
         if let Some(p) = self.panes.borrow().get(&pane_id) {
             p.app_loads.borrow_mut().issue(base.as_deref());
-            p.full_load_pending.set(true);
+            let mut load = p.full_load.get();
+            load.hand();
+            p.full_load.set(load);
             *p.presented.borrow_mut() = None;
         }
         view.load_html(

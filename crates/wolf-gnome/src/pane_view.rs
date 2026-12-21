@@ -120,7 +120,7 @@ use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
 use crate::page_host::{self, HostedPage, PageKind};
 use crate::page_presentation::CellAnchor;
-use crate::preview_ui::{self, AppLoads, PreviewLoad};
+use crate::preview_ui::{self, AppLoads, FullLoad, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
 use crate::statusbar_layout::{
@@ -278,10 +278,10 @@ struct PaneWidgets {
     /// The presentation the view's page was last given ([`PaneInner::present_page_frame`]), so
     /// what the page holds. It belongs to the view and is cleared with it and at a full load.
     presented: RefCell<Option<String>>,
-    /// Whether a full load of the view is in flight, from its `load_html` to its
-    /// `LoadEvent::Finished`, during which nothing is presented to its page. It belongs to the
-    /// view and is cleared with it.
-    full_load_pending: Cell<bool>,
+    /// The full loads handed to the view ([`FullLoad`]), in flight from a `load_html` to the
+    /// `LoadEvent::Finished` of the last load handed, during which nothing is presented to its
+    /// page. It belongs to the view and is cleared with it.
+    full_load: Cell<FullLoad>,
     /// Whether the page was asked its grid ([`crate::page_presentation::ASK_GRID_JS`]) since it
     /// last became an edit-in-place page or the pane's grid changed. It belongs to the view and is
     /// cleared with it.
@@ -346,7 +346,7 @@ impl PaneWidgets {
             pending_fragment: RefCell::new(None),
             pending_scroll: Cell::new(None),
             presented: RefCell::new(None),
-            full_load_pending: Cell::new(false),
+            full_load: Cell::new(FullLoad::Idle),
             grid_asked: Cell::new(false),
             pending_view: Cell::new(None),
             terminal: Cell::new(None),
@@ -454,7 +454,8 @@ struct PaneInner {
     /// popup is hidden or placed by the grid's own cells or the command line.
     cell_anchor: Cell<CellAnchor>,
     /// The last answer taken for the popup's cell with the active-range log on, the JSON
-    /// [`crate::page_presentation::cell_reading_js`] answers, which the menu log writes.
+    /// [`crate::page_presentation::cell_reading_js`] answers, which the menu log writes; a failed
+    /// ask's is `None`.
     menu_page: RefCell<Option<String>>,
     /// Shared cell metrics (measured once in `app.rs`).
     metrics: Rc<CellMetrics>,

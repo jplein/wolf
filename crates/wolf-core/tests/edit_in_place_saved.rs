@@ -30,7 +30,7 @@ use std::sync::Arc;
 use common::{
     hermetic_state_dir, hold_setting, leaf_index, mode_for, pane_edit_mode, pane_window,
     poll_layout, poll_until, settings, split_by_op, start_core_at, start_panes, start_served_panes,
-    wait_edit_mode, window_file, written, FlushWaiter,
+    wait_edit_mode, window_file, written, FlushWaiter, Panes,
 };
 use wolf_core::app_state::{
     Layout, Node, Pane, PaneOrientation, Tab, TabContent, TabEntry, WindowEntry,
@@ -39,9 +39,6 @@ use wolf_core::{
     AppStateStore, CoreApi, EditMode, PaneId, PaneLayout, RestorePhase, SplitOrientation, TabId,
     WindowId,
 };
-
-/// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
-type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
 
 /// The name of the file a saved tab names and the case never writes.
 const GONE: &str = "gone.md";

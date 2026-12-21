@@ -249,6 +249,10 @@ pub fn log_line(win: i64, call: &str, reading: &str) -> String {
 /// The start of every menu log line, which [`menu_log_line`] writes.
 pub const MENU_LOG_PREFIX: &str = "wolf-menu:";
 
+/// The start of the line a pane writes to stderr when an ask for the box of its menu's cell
+/// fails, which it takes as an answer of none.
+pub const MENU_ASK_FAILED_PREFIX: &str = "wolf-gnome: the menu's cell ask failed:";
+
 /// The script that answers the box of the cell at row `row` and column `col` of the presented
 /// grid, the JSON `cell()` answers, or `null` without the page logic.
 #[must_use]
