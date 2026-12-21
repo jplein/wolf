@@ -104,6 +104,6 @@ Neovim marks a view that starts inside a wrapped line with `<<<` in its first ro
 
 ## The slice request
 
-The pump resolves a view when it reaches it, behind every event queued before it, so the frame it reads has seen the keys sent ahead of the view. Keys in the same batch can still move the cursor to another unit before Neovim runs the call, while the snapshot holds the old frame, so `wolf_show_slice` checks the range again and does nothing for one that is no longer the window's.
+The pump resolves a view behind every event queued before it, so its call reaches Neovim after those events. The snapshot the pump reads can still hold the frame from before keys sent ahead of the view, in an earlier batch or the same one, because `nvim_input` answers before Neovim runs them. So `wolf_show_slice` checks the range again and does nothing for one that is no longer the window's.
 
 The view names the range and not its anchor or `act`, so a frame that moves the slice leaves the page's answer as it was, and a front-end that drops a repeated answer sends nothing for it. That also keeps two session clients from moving the slice back and forth between their viewports.
