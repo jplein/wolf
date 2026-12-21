@@ -10,7 +10,7 @@ A page's web view, a preview's or an edit-in-place pane's, spans its pane below 
 
 The page instead carries an inline style on its root element, [`preview_width.rs`](../crates/wolf-gnome/src/preview/preview_width.rs)'s: the pane padding, plus a `max-width` of the column cap centred by auto side margins unless the source is full width, under the same `pane_cap` an editor's grid takes.
 
-The style goes on `<html>`, never `<body>`, because `base.css` owns the body's box: its zero padding is what the first-block margin rules and the baseline grid rest on. Every full load carries it in the `<html>` tag of the page core composes around the body, so a load never paints uncapped, and a script sets it on each change and once more after each finished load, which lands a change made while that load was in flight. It stays out of the head every page shares, so the in-place body swap stays sound.
+The style goes on `<html>`, never `<body>`, because `base.css` owns the body's box: its zero padding is what the first-block margin rules and the baseline grid rest on. Every full load carries it in the `<html>` tag of the page core composes around the body, so a load never paints uncapped, and a script sets it on each change and once more at the last load's finish, which lands a change made while the full load was in flight. It stays out of the head every page shares, so the in-place body swap stays sound.
 
 The view reaches its pane's edges with no band kept clear for a divider, because a `gtk::Paned` handle is a widget of its own, allocated between the two children. The statusbar strip stays chrome rather than a margin: GTK has no public way to hand a scroll event to a WebKitGTK view, and a `scrollBy` script cannot reproduce WebKit's own wheel and kinetic scrolling. Content wider than the cap, such as a wide table, spills into the right margin, and scrolled content passes under the top padding gutter up to the strip.
 
@@ -34,9 +34,13 @@ An edit-in-place page shares the page logic with macOS, and core builds what it 
 
 A page shows another body than the frame names, or is presented, in one script that reads the scroll, swaps, then presents with that position, all in one JavaScript task. No frame of the web view then shows the old body under the new range or the new body with nothing active, and the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions-active-range.md#the-scroll-hold) measures does not move the page.
 
-What the pane records as presented is what the page holds, so a wake sends nothing the page already shows. So nothing is presented while a full load is in flight, and the load's finish presents unconditionally, since no wake may follow.
+What the pane records as presented is what the page holds, so a wake sends nothing the page already shows. So nothing is presented while a full load is in flight, and the last load's finish presents unconditionally, since no wake may follow.
 
-A flag rather than a count of loads stays right whether or not WebKitGTK reports a superseded load's finish, which is unmeasured: at worst one present reaches the outgoing page, and the next finish presents again. That finish takes no saved scroll: an edit-in-place pane's saved view is its cursor and top line.
+WebKitGTK reports nothing of a full load that another supersedes before its `Started`, and cancels one that has started, which reports a `load-failed` of `NetworkError::Cancelled` and then its `Finished` before the next load starts. [`preview_loads.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_loads.rs)'s smokes measure both with `nix develop --command cargo test -p wolf-gnome --test smoke_headless -- preview_loads::`. So neither a flag nor a count of loads tells the last load's finish: a flag clears at the outgoing page's finish, and a count waits on one that never comes.
+
+A scratch page without core's `data:` fonts is not cancelled: it runs on to its `Finished` with no `load-failed`, so a probe of this loads core's page. Either way the outgoing load's `Finished` comes before the next `Started`, which is all `FullLoad` reads, so the pane connects no `load-failed` handler.
+
+A view therefore holds `preview_ui::FullLoad`, which ends the full load in flight only at a `Finished` after the `Started` of the last load handed to it, and the pane acts on no other finish: none presents to the outgoing page or spends a waiting fragment or scroll on it. The last finish takes no saved scroll for an edit-in-place page, whose saved view is its cursor and top line.
 
 GNOME's plain grid draws no hollow cursor, so the focus a presentation carries is the test the terminal cursor takes, the active pane of the focused window. A window's activation change brings no wake, so the pane presents each page again when that focus changes.
 

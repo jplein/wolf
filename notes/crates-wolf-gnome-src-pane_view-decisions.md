@@ -28,6 +28,8 @@ The page draws an edit-in-place pane's rows in its own cells, `anchor + row` pag
 
 Until the answer arrives, the popup stays where the last answer for the same cell put it, so typing that keeps the anchor, as filtering the menu does, moves nothing. With no answer yet for a new cell it is hidden rather than placed at a guess, which would jump once the answer came.
 
+A failed ask is taken as an answer of none, which hides the popup, even under the cell the last answer placed it at, until a later ask answers a box. The last box may be a cell of a frame the page has since replaced, and macOS takes a failed ask the same way ([A cell of the page](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-cell-of-the-page)), so the two front-ends share one rule.
+
 Each ask raises a token and only the latest ask's answer is taken, because an earlier answer may name a cell of a frame the page has since replaced. A web view runs scripts in the order given, so an ask sent after a present reads the page that present drew. The box of a cell moves only when its anchor changes or the page is presented a frame or scrolled, so those are the asks, and a `null` answer sets off no other.
 
 A box scrolled out of the view places the popup as under a cell on the view's nearest row, so it stays on screen beside the page's edge; only the vertical axis is clamped, since a page does not scroll sideways.
