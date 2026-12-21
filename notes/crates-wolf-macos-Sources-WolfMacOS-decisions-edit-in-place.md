@@ -78,7 +78,7 @@ No test tells a resize, whose view the next present asks, from a view asked at o
 
 `PagePresentationSeam.ViewAsks` keeps at most one ask of a page out, so a scroll gesture sends a bounded stream, and asks once more when the page scrolled, was presented or changed size meanwhile. It drops an answer equal to the last forwarded and never forgets that answer at a present, since [The slice request](crates-wolf-core-src-markdown-decisions-active-range.md#the-slice-request) relies on a front-end dropping a repeat so that two session clients never move the slice back and forth.
 
-The cost is a scroll Neovim makes itself. With the command of [The slice helper](edit-in-place-plan.md#the-slice-helper), its `--only` set to `wolf_refit,flush` and its `wolf_show_slice` steps replaced by `--ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 20, 22, 29)' --eval 'winsaveview()' --ex 'exe "normal! \<C-e>"' --eval 'winsaveview()'`, the refit after Neovim's own `<C-e>` moved the anchor from 20 to 21 with `act` staying 1. The page follows nothing, so its view stays as it was, and core asks no slice for it.
+The cost is a scroll Neovim makes itself. With the command of [The slice helper](runtime-nvim-decisions.md#the-slice-helper), its `--only` set to `wolf_refit,flush` and its `wolf_show_slice` steps replaced by `--ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 20, 22, 29)' --eval 'winsaveview()' --ex 'exe "normal! \<C-e>"' --eval 'winsaveview()'`, the refit after Neovim's own `<C-e>` moved the anchor from 20 to 21 with `act` staying 1. The page follows nothing, so its view stays as it was, and core asks no slice for it.
 
 ## The skipped grid
 
@@ -96,7 +96,6 @@ A box scrolled out of the view places the popup as under a cell on the view's ne
 
 ## Present limitations
 
-- A Visual selection shows only where it lies inside the active range, which is the cursor's unit.
 - A scroll Neovim makes itself through a unit taller than the viewport, as Neovim's own `<C-e>` run through `:normal!` does, can leave rows at an edge of the viewport empty until the page scrolls ([The page's view](#the-pages-view)).
 - A click in the slot does not place the cursor.
 - Copy takes the page's rendered drag selection when it holds one, as in a preview, and otherwise Neovim's Visual selection. Rendered text is copied, not source.

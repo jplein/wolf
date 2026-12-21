@@ -13,7 +13,7 @@ The view is the rendered page the preview shows. When the cursor is in a block, 
 ## Terms
 
 - **Unit**: the smallest piece of the document that turns raw as a whole. [Units](#units) defines it.
-- **Active range**: the units shown raw. It is the cursor's unit, or in Visual mode every unit from the selection's start to the cursor.
+- **Active range**: the units shown raw. It is the cursor's unit, or in a selection every unit from the selection's other end to the cursor.
 - **Slot**: the vertical space the page reserves for the active range, in place of its rendered elements, and in which it draws the range's raw rows.
 - **Unit window**: the pane's own Neovim window, whose view shows the active range.
 - **Slice**: the part of an active range taller than the viewport that the unit window shows.
@@ -176,7 +176,7 @@ Height flows from Neovim to the page. Neovim wraps the text and is the only side
 
 Core publishes the notification as the window's frame at the flush that carries the rows it describes. The window keeps its height, so the page learns the range's rows from the frame alone. It sets the slot to the row count times the cell height when it presents that frame, and [the window measurement](#three-candidate-windows) shows that the notification, the new top line and the changed rows arrive in one flush.
 
-`nvim_win_text_height` is linear in the range's lines. A very large active range should cache its total and measure only the lines that changed.
+`nvim_win_text_height` is linear in the range's lines, so each window holds its range's rows between refits and measures only the lines that changed ([Held range rows](runtime/nvim/init.lua.md#held-range-rows)).
 
 ### Page rules
 
@@ -244,7 +244,7 @@ This does not loop. The slice request depends only on the page's scroll position
 
 Scrolling by gesture or scrollbar never changes the active range. The alternative, the cursor following the viewport into the next unit, would flip units between raw and rendered during a scroll. Their heights differ, so the page would jump under the gesture.
 
-Inside an active range taller than the viewport, scrolling does move the cursor within the range. The window is taller than the viewport by the overscan, so `wolf_show_slice` moves the cursor by the least that puts it on a row the viewport shows whole, and the cursor rides the viewport's edge until it reaches the range's first or last line.
+Inside an active range taller than the viewport, scrolling does move the cursor within the range. The window is taller than the viewport by the overscan, so `wolf_show_slice` moves the cursor by the least that puts it on a row the viewport shows whole, and the cursor rides the viewport's edge until it reaches the range's first or last line. In a selection it moves no cursor, as [Visual mode](#visual-mode) says.
 
 When the active range is scrolled out of view, the slot keeps its height, so the page does not shift. A key that edits or moves the cursor scrolls the page back to it first.
 
@@ -272,11 +272,13 @@ A click on a rendered link follows the link as it does in a preview pane, but fo
 
 ## Visual mode
 
-The active range runs from the selection's start to the cursor, and every unit in it is raw. Leaving Visual mode collapses it to the cursor's unit.
+In Visual, Visual Line, Visual Block and Select mode the active range runs from the units of the selection's other end to the units of the cursor's line, with every line between, and every unit in it is raw ([The refit](../specs/edit-in-place.md#the-refit)). Leaving the mode by any route collapses it to the cursor's unit in the flush that draws the mode's end, since `ModeChanged` runs the refit, and `gv` grows it again.
+
+Only the current window holds a selection, so a window that is not current keeps its own cursor's range. The selection is Neovim's `Visual` highlight on the grid's cells, which the rows draw as they draw any highlight.
 
 Projection was considered and rejected for selections. A selection is acted on exactly, and on rendered text the user cannot see whether the `**` around a word is inside it. A blockwise selection is defined by columns, which rendered proportional text does not have.
 
-The cost is that `ggVG` turns the whole document raw while the selection lasts. The slice handles that, as it does any range taller than the viewport.
+The cost is that `ggVG` turns the whole document raw while the selection lasts. Holding `k` there is a slice that follows the cursor, at the held rows' cost ([A selection of 20,000 lines](#a-selection-of-20000-lines)). A slice in a selection moves no cursor ([The slice](../specs/edit-in-place.md#the-slice)), so a gesture that scrolls away from the cursor shows empty slot rows.
 
 ## Search highlight
 
@@ -381,7 +383,7 @@ A flush counts as wrong when a front-end painting it would show the wrong thing:
 - With the cursor on the first cell of a view that starts inside a wrapped line, Neovim drops `skipcol` to 0 and the view jumps to the line's start.
 - With a window's grid resized to 500 rows, `winheight()` reported 500 and `nvim_win_get_height` the layout's 40.
 
-Not measured here: Wolf's own runtime with its vendored queries and `ext_messages`, Visual mode across several units, folds, a second pane on the same buffer, and any front-end. [Visual mode across two units](#visual-mode-across-two-units) measures the first two with the probe's UI mode.
+Not measured here: Wolf's own runtime with its vendored queries and `ext_messages`, folds, a second pane on the same buffer, and any front-end. [Visual mode across two units](#visual-mode-across-two-units) and [A selection of 20,000 lines](#a-selection-of-20000-lines) measure the first with the probe's UI mode, in a selection across several units.
 
 ### Visual mode across two units
 
@@ -402,87 +404,51 @@ From the `true` that `wolf_set_unit_table` answered on, it printed:
 ```text
 true
 wolf_markdown_cursor [2,3,0,1000]
-wolf_refit [1000,2,4,1,3,1,3,3,1,0,0,1]
+wolf_refit [1000,2,4,1,3,1,3,3,1,0,0,1,0,0,0,""]
 win_viewport [2,1000,0,6,2,0,5,0]
 flush
 "v"
+wolf_refit [1000,2,4,1,3,1,3,3,1,0,0,1,0,0,0,""]
 win_viewport [2,1000,0,6,2,0,5,0]
 mode_change ["visual",1]
 flush
 "j"
 wolf_markdown_cursor [2,4,0,1000]
-wolf_refit [1000,2,4,4,5,4,5,2,4,0,0,2]
-wolf_refit [1000,2,4,4,5,4,5,2,4,0,0,2]
-grid_line 2 0 0 [["Second unit,",0]]
-grid_line 2 1 0 [["its end.  ",0]]
-grid_line 2 2 0 [["~                                       ",18]]
-grid_line 2 3 0 [["~                                       ",18]]
-grid_line 2 4 0 [["~                                       ",18]]
-win_viewport [2,1000,3,6,3,0,5,3]
+wolf_refit [1000,2,4,1,5,1,5,5,1,0,0,2,0,0,0,""]
+grid_line 2 2 0 [[" ",44],["",0]]
+win_viewport [2,1000,0,6,3,0,5,0]
 flush
 ```
 
-- `v` sends one flush with the mode change and no refit, since the cursor stays on line 3.
-- `j` sends one flush that carries the cursor, the refit and the rows, with the refit twice and the same arguments both times.
-- The refit names lines 4 to 5, the second unit alone, and pins the view's top line to line 4, so line 3, where the selection starts, leaves the view. In Visual mode the runtime makes the cursor's unit the active range, where [Visual mode](#visual-mode) makes it every unit from the selection's start to the cursor.
+- `v` sends one refit, from `ModeChanged`, in the flush that carries the mode change. Its range is still the first unit, lines 1 to 3, since the cursor stays on line 3, the selection's other end.
+- `j` sends one flush that carries the cursor, one refit and the changed row. The refit names lines 1 to 5, both units, with `act` 2, and the view's top line stays on line 1.
+- The selected blank line 3 draws one cell in highlight 44, the selection's, and the rows of both units stay in view.
 
-### The slice helper
+### A selection of 20,000 lines
 
-This ran through `tools/nvim-probe.sh` on macOS, with Wolf's runtime, on a 40 by 12 window whose code block, lines 3 to 45, takes 49 rows, two of its lines wrapping into 4 rows each. Each `wolf_show_slice` asks for an anchor and the rows the cursor may land on: mid range, inside a wrapped line, at the end and at the start.
+This times the refit under `ggVG` and then held `k`, through `tools/nvim-probe.sh` with Wolf's runtime, on 5,000 three-line paragraphs, each line wrapping into two rows at 40 columns. Each figure runs from the key, through `vim.on_key`, to a `CursorMoved` autocommand made after the refit's, and the command prints `[count, median, max]` in ms for 60 presses of `k`:
 
-````sh
-nix develop --command tools/nvim-probe.sh --ui 40x12 --wolf \
-  --only wolf_refit,wolf_markdown_cursor,flush \
-  --ex 'edit slice.md' \
-  --ex 'call setline(1, ["# Slice", "", "```text"] + map(range(1, 40), {_, n -> index([10, 25], n) >= 0 ? printf("wrap%02d ", n) . repeat("word ", 30) : printf("code %02d", n)}) + ["```", "", "end"])' \
+```sh
+ks=(); for i in $(seq 60); do ks+=(--keys k); done
+nix develop --command tools/nvim-probe.sh --ui 40x40 --wolf --only '' \
+  --ex 'edit big.md' \
+  --ex 'call setline(1, flatten(map(range(1, 5000), {_, n -> map(range(1, 3), {_, k -> printf("Paragraph %d, line %d, of prose long enough to wrap at forty columns.", n, k)}) + [""]})))' \
   --ex 'lua wolf_set_in_place({ vim.api.nvim_get_current_win() })' \
-  --eval 'luaeval("wolf_set_unit_table(vim.api.nvim_get_current_buf(), vim.b.changedtick, {{1, 2}, {3, 45}, {46, 46}})")' \
-  --keys 3G \
-  --ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 20, 22, 29)' --eval 'winsaveview()' \
-  --ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 11, 13, 20)' --eval 'winsaveview()' \
-  --ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 37, 48, 48)' --eval 'winsaveview()' \
-  --ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 0, 0, 0)' --eval 'winsaveview()'
-````
-
-From the `true` that `wolf_set_unit_table` answered on, it printed this, the order of `winsaveview()`'s keys varying between runs:
-
-```text
-true
-wolf_markdown_cursor [2,3,0,1000]
-wolf_refit [1000,2,4,3,45,3,45,49,3,0,0,1]
-wolf_refit [1000,2,4,3,45,3,45,49,3,0,0,1]
-flush
-wolf_refit [1000,2,4,3,45,3,45,49,20,0,20,1]
-flush
-wolf_markdown_cursor [2,22,0,1000]
-wolf_refit [1000,2,4,3,45,3,45,49,20,0,20,1]
-wolf_refit [1000,2,4,3,45,3,45,49,20,0,20,1]
-flush
-{"col":0,"topfill":0,"lnum":22,"coladd":0,"skipcol":0,"curswant":0,"topline":20,"leftcol":0}
-wolf_refit [1000,2,4,3,45,3,45,49,13,40,11,1]
-flush
-wolf_markdown_cursor [2,20,0,1000]
-wolf_refit [1000,2,4,3,45,3,45,49,13,40,11,1]
-wolf_refit [1000,2,4,3,45,3,45,49,13,40,11,1]
-flush
-{"col":0,"topfill":0,"lnum":20,"coladd":0,"skipcol":40,"curswant":0,"topline":13,"leftcol":0}
-wolf_refit [1000,2,4,3,45,3,45,49,34,0,37,1]
-flush
-wolf_markdown_cursor [2,45,0,1000]
-wolf_refit [1000,2,4,3,45,3,45,49,34,0,37,1]
-wolf_refit [1000,2,4,3,45,3,45,49,34,0,37,1]
-flush
-{"col":0,"topfill":0,"lnum":45,"coladd":0,"skipcol":0,"curswant":0,"topline":34,"leftcol":0}
-wolf_refit [1000,2,4,3,45,3,45,49,3,0,0,1]
-flush
-wolf_markdown_cursor [2,3,0,1000]
-wolf_refit [1000,2,4,3,45,3,45,49,3,0,0,1]
-wolf_refit [1000,2,4,3,45,3,45,49,3,0,0,1]
-flush
-{"col":0,"topfill":0,"lnum":3,"coladd":0,"skipcol":0,"curswant":0,"topline":3,"leftcol":0}
+  --eval 'luaeval("wolf_set_unit_table(vim.api.nvim_get_current_buf(), vim.b.changedtick, vim.tbl_map(function(n) return { 4 * n - 3, 4 * n } end, vim.fn.range(1, 5000)))")' \
+  --keys ggVG \
+  --ex 'lua _G.ms = {}; vim.on_key(function() _G.t0 = vim.uv.hrtime() end); vim.api.nvim_create_autocmd("CursorMoved", { callback = function() table.insert(_G.ms, (vim.uv.hrtime() - _G.t0) / 1e6) end })' \
+  "${ks[@]}" \
+  --eval 'luaeval("(function() table.sort(_G.ms) return { #_G.ms, _G.ms[math.floor(#_G.ms / 2) + 1], _G.ms[#_G.ms] } end)()")'
 ```
 
-Every slice settled as asked, at anchors 20, 11, 37 and 0, with the cursor on range rows 22, 20, 48 and 0. The helper's own refit sends the new anchor in a flush of its own, and the `CursorMoved` and `WinScrolled` refits that follow repeat it, with `act` still 1. On an empty line `virtcol(".", 1)` answers `[1,1]`, so the helper counts a blank line's row. What the helper rests on is in [The slice](runtime-nvim-decisions.md#the-slice) and [Acts](runtime-nvim-decisions.md#acts).
+It ran twice on each worker, with the [held rows](runtime/nvim/init.lua.md#held-range-rows) and with them reset on every refit, so that the range was measured whole each time:
+
+| Rows           | macOS                                                  | Linux worker                                           |
+| -------------- | ------------------------------------------------------ | ------------------------------------------------------ |
+| Held           | `[60,2.417208,3.3165]`, `[60,2.725458,3.557333]`       | `[60,3.746382,5.395873]`, `[60,3.593224,5.022641]`     |
+| Measured whole | `[60,16.682959,18.212166]`, `[60,16.153833,17.472916]` | `[60,17.950072,19.456453]`, `[60,18.419284,20.167721]` |
+
+Measured whole, the median refit took 16 to 19 ms, and with the held rows no refit took over 6 ms. Timed alone on macOS, one `wolf_units_at` over 5,000 marks took about 2 ms and one `nvim_win_text_height` over the 20,000 lines about 6 ms, and a selection's refit makes two lookups. Far retargets with the held rows, `G`, `gg`, `10000G` and `3G`, took 1.5 ms each.
 
 ### Presenting a screenful
 
@@ -548,7 +514,7 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 - **The cursor off screen.** Whether the page shows that the cursor is out of view, and in which direction.
 - **Raw list items.** Whether the page shifts a raw item's rows so its text lines up with its rendered siblings.
 - **Wrapping in tables.** Whether the unit window sets `nowrap` for a table, and scrolls sideways.
-- **Cursor in a tall range.** Keeping the cursor still while a tall active range scrolls needs a hidden window for the cursor and another for the slice. It is left out unless the moving cursor proves unwelcome.
+- **Cursor in a tall range.** Keeping the cursor still while a tall active range scrolls needs a hidden window for the cursor and another for the slice. It is left out unless the moving cursor proves unwelcome. The same pair of windows would fill the empty slot rows a selection taller than the viewport leaves away from the window's view.
 - **Autocmd coverage.** `CursorMoved` does not fire for every cursor move. A frame whose anchor lies outside the active range should not be presented, as a guard.
 - **Projection through altered text.** Entities, math and image alt text render as something other than their source bytes, so a match inside one maps to the whole run or to nothing.
 
@@ -564,7 +530,7 @@ The steps still to build change these spec sections, each as the plan section it
 
 Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](#three-candidate-windows), and steps 2 to 4 in the tree. Step 5 is built on both front-ends, where the page draws each frame's rows, the pane's grid is sized in the page's cells, and a menu anchored to a cell of that grid opens at the box the page answers for the cell.
 
-Step 6 is built on both front-ends: core, `init.lua` and the page logic hold the page's view, the slice, the cursor's rule during a scroll, the follow rule and the remapped scroll commands, and both front-ends forward the view. The steps after it wait on nothing but their order.
+Step 6 is built on both front-ends: core, `init.lua` and the page logic hold the page's view, the slice, the cursor's rule during a scroll, the follow rule and the remapped scroll commands, and both front-ends forward the view. Step 7 is built in `init.lua`: the range over a selection, the `ModeChanged` refit, the held range rows and a slice that moves no cursor in a selection, which both front-ends draw as they draw any range. The steps after it wait on nothing but their order.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.

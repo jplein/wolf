@@ -44,7 +44,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - The pure `RedrawFold` applies each decoded `Event` and returns the `FoldOutcome` the handler carries out, and makes no RPC, channel send, clock read or I/O ([why](../../../notes/crates-wolf-core-src-decisions.md#the-redraw-handlers-decode-fold-and-effects)).
 - `default_colors_set` marks every row of every grid changed, and `hl_attr_define` none ([why](../../../notes/crates-wolf-core-src-decisions.md#row-stamps-on-a-colour-change)).
 - The fold takes a `wolf_refit` frame only for a window whose `in_place` entry shows the frame's buffer, and publishes `in_place_frames` with the redraw state at `flush`, never as a facet. A windows report that drops an entry or shows another buffer in its window drops the frame in the same publish ([why](../../../notes/wolf-core/preview.md#a-frame-is-published-at-a-flush)).
-- Each published frame names by `body_version` the newest body at its tick, whose table numbers its lines, and `in_place_bodies` holds that body while a frame names it, with the body whose table Neovim took. A refit with no body at its tick leaves the window the frame it had. `Snapshot::in_place_frame` reads a frame and its body together ([why](../../../notes/wolf-core/preview.md#a-frame-names-its-body)).
+- `in_place_bodies` holds the body a published frame names, as [The frame](../../../specs/edit-in-place.md#the-frame) says, and the body whose table Neovim took. A refit with no body at its tick leaves the window the frame it had. `Snapshot::in_place_frame` reads a frame and its body together ([why](../../../notes/wolf-core/preview.md#a-frame-names-its-body)).
 
 ## The pane model
 
