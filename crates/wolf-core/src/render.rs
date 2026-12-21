@@ -1229,9 +1229,11 @@ impl Snapshot {
     /// Returns `true` when the current cursor mode is Neovim visual mode.
     ///
     /// Resolves `mode_infos[cursor.mode_idx]` and matches `name == "visual"`.
-    /// Neovim reports a single `"visual"` cursor-mode-info for all of `v` / `V`
-    /// / `<C-v>` (charwise/linewise/blockwise); this deliberately excludes
-    /// `"visual_select"` (select mode).
+    /// While `'selection'` is `inclusive`, as Wolf's runtime leaves it, Neovim
+    /// reports that one cursor-mode-info for all of `v` / `V` / `<C-v>`
+    /// (charwise/linewise/blockwise) and for Select mode. While it is
+    /// `exclusive`, each of them reports `"visual_select"`, which this does not
+    /// match.
     #[must_use]
     pub fn is_visual_mode(&self) -> bool {
         self.mode_infos

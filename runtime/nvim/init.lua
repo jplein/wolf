@@ -537,35 +537,118 @@ end
 -- The channel the refit notifies core on, which wolf_setup_preview sets.
 -- See specs/edit-in-place.md#the-refit
 local refit_chan = nil
--- Each window's grid size at its last refit, which a change of size refits again.
-local refit_sizes = {}
+-- What each window's last refit left of it, as refit_state reads it: a change of size refits
+-- again, and an autocommand's refit is skipped while nothing changed.
+local refit_left = {}
 -- Each window's buffer, cursor and changedtick at its last refit, and the acts it counted.
 -- See specs/edit-in-place.md#the-refit
 local refit_seen = {}
 local refit_acts = {}
+-- Each window's held rows of its active range, and those above the line of it last asked about.
+-- See notes/runtime/nvim/init.lua.md#held-range-rows
+local range_rows = {}
 
--- The active range of `win`, which shows `buf`: the units whose marks cover the cursor's line,
--- widened to that line when the lookup falls back on a unit that does not cover it.
+-- The first character of each mode with a selection: Visual, Visual Line, Visual Block and Select.
+local SELECTING = { v = true, V = true, ["\22"] = true, s = true, S = true, ["\19"] = true }
+
+-- Whether `win` holds a selection, which only the current window can.
+local function selecting(win)
+	return win == vim.api.nvim_get_current_win() and SELECTING[vim.api.nvim_get_mode().mode:sub(1, 1)] == true
+end
+
+-- What a refit reads of `win` beyond its marks and options: its grid's width and height first,
+-- then its view, buffer, cursor and changedtick, and its selection's other end or 0.
+local function refit_state(win)
+	local buf = vim.api.nvim_win_get_buf(win)
+	local cursor = vim.api.nvim_win_get_cursor(win)
+	local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+	return {
+		vim.fn.winwidth(win),
+		vim.fn.winheight(win),
+		view.topline,
+		view.skipcol,
+		buf,
+		cursor[1],
+		cursor[2],
+		vim.api.nvim_buf_get_changedtick(buf),
+		selecting(win) and vim.fn.line("v") or 0,
+	}
+end
+
+-- The active range of `win`, which shows `buf`, from the units of the cursor's line and in a
+-- selection those of its other end's. See specs/edit-in-place.md#the-refit
 local function active_range(win, buf)
 	local line = vim.api.nvim_win_get_cursor(win)[1]
-	local units = _G.wolf_units_at(buf, line)
-	if #units == 0 then
-		return nil
+	local ends = { line }
+	if selecting(win) then
+		ends[2] = vim.fn.line("v")
 	end
-	local range = {
-		first = line,
-		last = line,
-		table_first = units[1].table_first,
-		table_last = units[1].table_last,
-		tick = units[1].tick,
-	}
-	for _, unit in ipairs(units) do
-		range.first = math.min(range.first, unit.first)
-		range.last = math.max(range.last, unit.last)
-		range.table_first = math.min(range.table_first, unit.table_first)
-		range.table_last = math.max(range.table_last, unit.table_last)
+	local range = nil
+	for _, at in ipairs(ends) do
+		local units = _G.wolf_units_at(buf, at)
+		if #units == 0 then
+			return nil
+		end
+		range = range
+			or {
+				first = at,
+				last = at,
+				table_first = units[1].table_first,
+				table_last = units[1].table_last,
+				tick = units[1].tick,
+			}
+		range.first = math.min(range.first, at)
+		range.last = math.max(range.last, at)
+		for _, unit in ipairs(units) do
+			range.first = math.min(range.first, unit.first)
+			range.last = math.max(range.last, unit.last)
+			range.table_first = math.min(range.table_first, unit.table_first)
+			range.table_last = math.max(range.table_last, unit.table_last)
+		end
 	end
 	return range
+end
+
+-- The rows lines `from` to `to` take in `win`, none when `to` is above `from`.
+local function line_rows(win, from, to)
+	if to < from then
+		return 0
+	end
+	return vim.api.nvim_win_text_height(win, { start_row = from - 1, end_row = to - 1 }).all
+end
+
+-- `win`'s held rows of its active range `range`: measured only for the lines the range gained or
+-- lost, or whole when its buffer, text or text width changed or those lines outnumber its own.
+local function held_rows(win, range)
+	local buf = vim.api.nvim_win_get_buf(win)
+	local info = vim.fn.getwininfo(win)[1]
+	local key = { buf, vim.api.nvim_buf_get_changedtick(buf), info.width - info.textoff }
+	local held = range_rows[win]
+	local moved = held and math.abs(range.first - held.first) + math.abs(range.last - held.last)
+	if held == nil or not vim.deep_equal(held.key, key) or moved > range.last - range.first then
+		held = { key = key, first = range.first, last = range.first - 1, rows = 0, top = range.first, above = 0 }
+		range_rows[win] = held
+	end
+	-- `above` counts from the range's first line, so a first line that moves moves it too.
+	local first = line_rows(win, range.first, held.first - 1) - line_rows(win, held.first, range.first - 1)
+	local last = line_rows(win, held.last + 1, range.last) - line_rows(win, range.last + 1, held.last)
+	held.rows, held.above = held.rows + first + last, held.above + first
+	held.first, held.last = range.first, range.last
+	return held
+end
+
+-- The rows of `held`'s range above its line `line`, measuring only the lines from the line asked
+-- about before.
+local function rows_above(win, held, line)
+	if line > held.top then
+		local span = { start_row = held.top - 1, end_row = line - 2 }
+		held.above = held.above + vim.api.nvim_win_text_height(win, span).all
+	elseif line < held.top then
+		local span = { start_row = line - 1, end_row = held.top - 2 }
+		held.above = held.above - vim.api.nvim_win_text_height(win, span).all
+	end
+	held.top = line
+	return held.above
 end
 
 -- Pins a listed window's view to its active range and notifies core of the range, returning
@@ -587,8 +670,8 @@ local function refit(win, can_act)
 		refit_acts[win] = (refit_acts[win] or 0) + 1
 	end
 	refit_seen[win] = seen
-	local first, last = range.first - 1, range.last - 1
-	local rows = vim.api.nvim_win_text_height(win, { start_row = first, end_row = last }).all
+	local held = held_rows(win, range)
+	local rows = held.rows
 	local view = vim.api.nvim_win_call(win, function()
 		local view = vim.fn.winsaveview()
 		-- A range taller than the window keeps Neovim's own view, which keeps the cursor in it.
@@ -600,12 +683,12 @@ local function refit(win, can_act)
 		end
 		return view
 	end)
-	local anchor = vim.api.nvim_win_text_height(win, {
-		start_row = first,
-		end_row = view.topline - 1,
-		end_vcol = view.skipcol,
-	}).all
-	refit_sizes[win] = { vim.fn.winwidth(win), vim.fn.winheight(win) }
+	local anchor = rows_above(win, held, view.topline)
+	if view.skipcol > 0 then
+		local span = { start_row = view.topline - 1, end_row = view.topline - 1, end_vcol = view.skipcol }
+		anchor = anchor + vim.api.nvim_win_text_height(win, span).all
+	end
+	refit_left[win] = refit_state(win)
 	local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
 	vim.rpcnotify(
 		refit_chan,
@@ -644,6 +727,14 @@ local function refit_and_flush(wins)
 	end
 end
 
+-- Refits `win` for an autocommand, unless it stands as its last refit left it: that refit's own
+-- pin fires WinScrolled, and one key can fire several events, each refit repeating the first.
+local function refit_changed(win, can_act)
+	if vim.api.nvim_win_is_valid(win) and not vim.deep_equal(refit_left[win], refit_state(win)) then
+		refit(win, can_act)
+	end
+end
+
 -- Moves a listed window's view to a slice of its active range, the cursor first.
 -- See specs/edit-in-place.md#the-slice
 function _G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)
@@ -658,36 +749,46 @@ function _G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, hig
 	if stale then
 		return
 	end
-	vim.api.nvim_win_call(win, function()
+	-- In a selection the cursor is an end of the range, and moving it would change the selection.
+	local selected = selecting(win)
+	local sliced = vim.api.nvim_win_call(win, function()
+		local held = held_rows(win, range)
 		local line = vim.fn.line(".")
-		local row = vim.api.nvim_win_text_height(win, {
-			start_row = range.first - 1,
-			end_row = line - 1,
-			end_vcol = vim.fn.virtcol(".", 1)[1],
-		}).all - 1
+		local span = { start_row = line - 1, end_row = line - 1, end_vcol = vim.fn.virtcol(".", 1)[1] }
+		local row = rows_above(win, held, line) + vim.api.nvim_win_text_height(win, span).all - 1
 		local target = math.min(math.max(row, low), high)
+		if selected and target ~= row then
+			return false
+		end
 		-- The cursor moves before the view: a gj from outside the view scrolls it.
 		if target > row then
 			vim.cmd("normal! " .. (target - row) .. "gj")
 		elseif target < row then
 			vim.cmd("normal! " .. (row - target) .. "gk")
 		end
-		local topline, above = range.first, 0
+		local topline = vim.fn.line(".")
+		local above = rows_above(win, held, topline)
+		while topline > range.first and above > anchor do
+			topline = topline - 1
+			above = above - line_rows(win, topline, topline)
+		end
 		while topline < range.last do
-			local span = { start_row = topline - 1, end_row = topline - 1 }
-			local height = vim.api.nvim_win_text_height(win, span).all
+			local height = line_rows(win, topline, topline)
 			if above + height > anchor then
 				break
 			end
 			above = above + height
 			topline = topline + 1
 		end
+		held.top, held.above = topline, above
 		local info = vim.fn.getwininfo(win)[1]
 		local skipcol = (anchor - above) * (info.width - info.textoff)
 		vim.fn.winrestview({ topline = topline, skipcol = skipcol })
+		return true
 	end)
-	local sliced = { win }
-	refit_and_flush(sliced)
+	if sliced then
+		refit_and_flush({ win })
+	end
 end
 
 -- Holds the page's view of a listed window, which names the window's frame at `tick`.
@@ -3298,7 +3399,14 @@ function _G.wolf_setup_preview(chan)
 	vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
 		group = group,
 		callback = function()
-			refit(vim.api.nvim_get_current_win(), true)
+			refit_changed(vim.api.nvim_get_current_win(), true)
+		end,
+	})
+	-- Entering or leaving a selection moves an end of the range, often with no CursorMoved.
+	vim.api.nvim_create_autocmd("ModeChanged", {
+		group = group,
+		callback = function()
+			refit_changed(vim.api.nvim_get_current_win(), true)
 		end,
 	})
 	-- An edit moves the lines of every window on the buffer, the current one or not. One made
@@ -3308,7 +3416,7 @@ function _G.wolf_setup_preview(chan)
 		callback = function(ev)
 			local current = vim.api.nvim_get_current_win()
 			for _, win in ipairs(vim.fn.win_findbuf(ev.buf)) do
-				refit(win, win == current)
+				refit_changed(win, win == current)
 			end
 		end,
 	})
@@ -3319,7 +3427,7 @@ function _G.wolf_setup_preview(chan)
 			for key in pairs(vim.v.event) do
 				local win = tonumber(key)
 				if win ~= nil then
-					refit(win, false)
+					refit_changed(win, false)
 				end
 			end
 		end,
@@ -3329,14 +3437,21 @@ function _G.wolf_setup_preview(chan)
 		group = group,
 		callback = function()
 			local resized = {}
-			for win, size in pairs(refit_sizes) do
+			for win, size in pairs(refit_left) do
 				if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
-					refit_sizes[win] = nil
+					refit_left[win] = nil
 				elseif size[1] ~= vim.fn.winwidth(win) or size[2] ~= vim.fn.winheight(win) then
 					resized[#resized + 1] = win
 				end
 			end
 			refit_and_flush(resized)
+		end,
+	})
+	-- An option such as 'wrap' or 'number' changes the rows a line takes with no edit.
+	vim.api.nvim_create_autocmd("OptionSet", {
+		group = group,
+		callback = function()
+			range_rows = {}
 		end,
 	})
 	-- A :set or :setlocal typed in a listed window sets the value the window takes back.

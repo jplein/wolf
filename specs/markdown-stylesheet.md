@@ -124,7 +124,7 @@ No markup a document carries can therefore be a tag, though a raw-markup block o
 
 ## Active range
 
-The page of an edit pane that edits in place shows the units under the cursor, the active range, as raw source in a slot that stands in their place, and the rest of the document rendered. The page logic is core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), one source that each front-end evaluates in the page as it does its own page functions. It defines `window.__wolfInPlace` with these functions:
+The page of an edit pane that edits in place shows the active range, the units under the cursor or under a selection ([The refit](edit-in-place.md#the-refit)), as raw source in a slot that stands in their place, and the rest of the document rendered. The page logic is core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), one source that each front-end evaluates in the page as it does its own page functions. It defines `window.__wolfInPlace` with these functions:
 
 - `activate(first, last, height)` makes the units that share a line with the 1-based source lines `first` to `last` the active range, behind one slot `height` CSS pixels tall. It releases the range active before, and given the active range again it changes only the slot's height and drops any rows drawn in it.
 - `deactivate()` releases the active range.

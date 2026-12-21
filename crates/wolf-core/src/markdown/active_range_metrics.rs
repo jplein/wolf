@@ -299,6 +299,46 @@ const mutation = (record) => {
   }
   return 'slot';
 };
+// The unit a node is a tag of, or null.
+const tagUnit = (node, key) => {
+  if (node.nodeType === Node.COMMENT_NODE) {
+    const m = OPENING.exec(node.data);
+    return m ? unitOf(m[1], key) : null;
+  }
+  return node.nodeType === Node.ELEMENT_NODE ? unitOf(node.getAttribute('data-wolf-unit'), key) : null;
+};
+// Where a slot stands: the units of the last tag before it, of the first tag after it, and of
+// its parent when that is a tag.
+const placeOf = (slot) => {
+  const key = keyOf();
+  const walker = document.createTreeWalker(
+    document.body,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT,
+  );
+  let before = null;
+  let after = null;
+  let past = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node === slot) {
+      past = true;
+      continue;
+    }
+    if (slot.contains(node)) {
+      continue;
+    }
+    const unit = tagUnit(node, key);
+    if (unit === null) {
+      continue;
+    }
+    if (!past) {
+      before = unit;
+    } else {
+      after = unit;
+      break;
+    }
+  }
+  return { before, after, holder: slot.parentNode ? tagUnit(slot.parentNode, key) : null };
+};
 const unquote = (family) => family.trim().replace(/^["']|["']$/g, '');
 // Each watched label's places in the body's text outside the slot, and those a box shows.
 const watchedReading = () =>
@@ -336,6 +376,7 @@ const read = (mutated, cells, unsettled, views) => {
     ...toDoc(slot.getBoundingClientRect()),
     background: getComputedStyle(slot).backgroundColor,
     empty: slot.childNodes.length === 0,
+    place: placeOf(slot),
   }));
   const markers = Array.from(body.querySelectorAll('li'), (li) => {
     const first = tags(li)[0];
@@ -1123,7 +1164,8 @@ pub enum Rule {
     HiddenUnits,
     /// § The slot: one slot of the caller's height, or a presentation's rows, while a range the
     /// page holds is in force, across the content column, in the body's colour, whose box
-    /// `slot()` reports, empty unless a presentation is in force, with every block below a
+    /// `slot()` reports, standing before the range's first tag, or inside the empty item that is
+    /// its first unit, empty unless a presentation is in force, with every block below a
     /// presented one on the baseline grid.
     Slot,
     /// § The rows: a presentation's rows in the slot, each run at its column in its colours and
@@ -1327,6 +1369,19 @@ struct Slot {
     rect: Rect,
     background: String,
     empty: bool,
+    place: Place,
+}
+
+/// Where a slot stands, each as a unit `F-L`: the last tag before it in document order, the first
+/// tag after it outside it, and its parent when that parent is a tag.
+#[derive(Debug, Deserialize)]
+struct Place {
+    #[serde(deserialize_with = "Option::deserialize")]
+    before: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    after: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    holder: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1618,10 +1673,10 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             check_hidden(&mut judge, reading, range, matches!(op, Op::Deactivate));
             check_watched(&mut judge, fixture, reading, range);
         }
-        let height = in_force
-            .filter(|&(first, last, _)| holds(reading, (first, last)))
-            .map(|(_, _, height)| height.px(reading.baseline));
-        check_slot(&mut judge, reading, height, presented.is_some());
+        let held = in_force.filter(|&(first, last, _)| holds(reading, (first, last)));
+        let height = held.map(|(_, _, height)| height.px(reading.baseline));
+        let held = held.map(|(first, last, _)| (first, last));
+        check_slot(&mut judge, reading, held, height, presented.is_some());
         if let (Op::Present { .. }, [slot]) = (op, reading.slots.as_slice()) {
             rows::check_grid_below(&mut judge, reading, slot.rect);
         }
@@ -1877,9 +1932,16 @@ fn check_watched(
 }
 
 /// `Slot`: one slot while a range the page holds is in force and none otherwise, of the height
-/// in force across the content column, in the body's colour, holding the rows exactly while
-/// `presented`, and `slot()` reports its box.
-fn check_slot(judge: &mut Judge, reading: &Reading, height: Option<f64>, presented: bool) {
+/// in force across the content column, in the body's colour, standing where [`check_place`]
+/// wants for the range `held`, holding the rows exactly while `presented`, and `slot()` reports
+/// its box.
+fn check_slot(
+    judge: &mut Judge,
+    reading: &Reading,
+    held: Option<(u32, u32)>,
+    height: Option<f64>,
+    presented: bool,
+) {
     let rule = Rule::Slot;
     let want = usize::from(height.is_some());
     if reading.slots.len() != want {
@@ -1898,6 +1960,9 @@ fn check_slot(judge: &mut Judge, reading: &Reading, height: Option<f64>, present
         return;
     };
     let rect = slot.rect;
+    if let Some(range) = held {
+        check_place(judge, &slot.place, range);
+    }
     if let Some(height) = height {
         let read = rect.bottom - rect.top;
         if !eq(read, height) {
@@ -1954,6 +2019,27 @@ fn check_slot(judge: &mut Judge, reading: &Reading, height: Option<f64>, present
                 }
             }
         }
+    }
+}
+
+/// `Slot`: the slot stands before the first tag of `range`'s first unit, so the tag after it
+/// shares a line with `range` and the one before it does not, or inside the empty item that is
+/// that unit, a tag sharing a line with `range` and the last tag before the slot.
+fn check_place(judge: &mut Judge, place: &Place, range: (u32, u32)) {
+    let active = |unit: &Option<String>| shares(unit.as_deref().and_then(unit_lines), range);
+    let placed = match &place.holder {
+        Some(_) => active(&place.holder) && place.before == place.holder,
+        None => active(&place.after) && (place.before.is_none() || !active(&place.before)),
+    };
+    if !placed {
+        judge.fail(
+            Rule::Slot,
+            format!(
+                "the slot stands after the tag {:?}, before {:?} and in {:?}, wants it before the \
+                 first tag of the range {}-{}, or inside the empty item that is its first unit",
+                place.before, place.after, place.holder, range.0, range.1
+            ),
+        );
     }
 }
 

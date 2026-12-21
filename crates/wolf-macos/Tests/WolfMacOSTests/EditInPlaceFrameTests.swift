@@ -14,7 +14,8 @@ import XCTest
 /// follows the page's answer and leaves it with the page, a table taken after an edit keeps the
 /// slot, another window's page follows its own frame, the cursor hollows out of focus, on a wake
 /// and on a key change, a preview is presented nothing, and a reload pass reads no body for a
-/// framed page and keeps its selection.
+/// framed page and keeps its selection. A selection across a unit's end shows both units raw
+/// with the selection drawn, and its end renders the unit left.
 ///
 /// Each test builds an `EditInPlaceViewFixture` over `EditInPlaceActiveRangeTests.source`, waits
 /// for its page, and polls `EditInPlaceViewFixture.PageRead`s with render wakes, which run the
@@ -49,6 +50,7 @@ import XCTest
 /// | EF11 | `testAPreviewBesideThePaneIsPresentedNothingAndFollowsTheCursor` |
 /// | EF12 | `testAReloadPassOverAFramedPageReadsNoBodyAndKeepsTheSelection` |
 /// | EF13 | `testAKeyChangePresentsTheCursorHollowAndBackWithNoWake` |
+/// | EF14 | `testVThenJAcrossAUnitsEndShowsBothUnitsRawAndEscRendersTheLeftOne` |
 @MainActor
 final class EditInPlaceFrameTests: XCTestCase {
 
@@ -880,5 +882,146 @@ final class EditInPlaceFrameTests: XCTestCase {
         + " mode's shape, a filled bar a quarter of a cell wide, with no wake; the reading is"
         + " \(became.summary), a hollow block meaning no present ran")
     fixture.pressEscape()
+  }
+
+  // MARK: - EF14
+
+  /// `Visual`'s background as the page computes a run's, `rgb(r, g, b)`, read from Neovim through
+  /// a typed `writefile`; `nil`, with the test failed as a premise, when it never lands or is no
+  /// `#rrggbb`. It types a command line, so it runs before any selection.
+  private func visualBackground(_ fixture: Fixture) -> String? {
+    let path = (fixture.probePath as NSString).deletingLastPathComponent + "/visual.txt"
+    try? FileManager.default.removeItem(atPath: path)
+    fixture.base.typeEx(
+      "call writefile([synIDattr(synIDtrans(hlID('Visual')), 'bg#')], '\(path)')")
+    var hex = ""
+    _ = fixture.base.wake(until: {
+      hex =
+        (try? String(contentsOfFile: path, encoding: .utf8))?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      return !hex.isEmpty
+    })
+    let digits = hex.dropFirst()
+    guard hex.hasPrefix("#"), digits.count == 6, let value = Int(digits, radix: 16) else {
+      XCTFail("premise: Neovim must write `Visual`'s background as #rrggbb; it wrote \(hex)")
+      return nil
+    }
+    return "rgb(\(value >> 16), \((value >> 8) & 0xff), \(value & 0xff))"
+  }
+
+  /// Each slot row's `data-row` and the computed background of each of its runs that paints one,
+  /// read from the page with no wake; `nil` when the page answers no such list.
+  private func paintedRows(_ fixture: Fixture) -> [(row: String, backgrounds: [String])]? {
+    guard
+      let raw = fixture.evaluateInPage(
+        "return JSON.stringify(Array.from(document.querySelectorAll('.wolf-slot .wolf-row'),"
+          + " (row) => [row.getAttribute('data-row'), Array.from(row.children,"
+          + " (run) => getComputedStyle(run).backgroundColor).filter((bg) => bg !== '"
+          + transparent + "')]));"),
+      let rows = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [[Any]]
+    else { return nil }
+    var painted: [(row: String, backgrounds: [String])] = []
+    for entry in rows {
+      guard entry.count == 2, let row = entry[0] as? String, let backgrounds = entry[1] as? [String]
+      else { return nil }
+      painted.append((row, backgrounds))
+    }
+    return painted
+  }
+
+  /// EF14. `v` then `j` from a unit's last line presents both units raw, the selected blank line
+  /// in `Visual`'s background, moves no block above the upper unit at any wake, and Escape
+  /// presents the cursor's unit alone, rendering the one the selection started in.
+  func testVThenJAcrossAUnitsEndShowsBothUnitsRawAndEscRendersTheLeftOne() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    guard let visual = visualBackground(fixture), fixture.moveCursor(to: 49),
+      awaitPresented(
+        fixture, unit: "48-49", rows: ["Filler paragraph 20.", ""], "on line 49") != nil
+    else { return }
+    _ = fixture.evaluateInPage(
+      "const s = window.__wolfInPlace.slot();"
+        + " window.scrollTo(0, Math.round(s.top - innerHeight / 3)); return '';")
+    let start = fixture.readOnce()
+    let tolerance = Fixture.tolerance
+    guard let reading = start.reading, let slot = reading.slot, let cell = reading.cell,
+      let next = reading.units["50-51"], reading.scroll > 0,
+      slot.top >= reading.scroll - tolerance,
+      slot.top + slot.height <= reading.scroll + reading.viewport + tolerance,
+      next.top >= -tolerance, next.bottom + 3 * cell.height <= reading.viewport + tolerance
+    else {
+      XCTFail(
+        "premise: the page must scroll past its top with the slot and the unit 50-51, plus three"
+          + " cells below it, wholly in view, so the selection's growth needs no scroll; the"
+          + " reading is \(start.summary), 50-51 at"
+          + " \(String(describing: start.reading?.units["50-51"]))")
+      return
+    }
+    let unpainted = paintedRows(fixture)
+    guard let unpainted, unpainted.allSatisfy({ $0.backgrounds.isEmpty }) else {
+      XCTFail(
+        "premise: before `v` no run in the slot may paint a background, so one after `j` is the"
+          + " selection's; the rows as (data-row, backgrounds) are"
+          + " \(String(describing: unpainted))")
+      return
+    }
+    var above: [String: Double] = [:]
+    for (unit, element) in reading.units {
+      let last = unit.split(separator: "-").last.flatMap { Int($0) } ?? Int.max
+      if last < 48 {
+        above[unit] = element.top
+      }
+    }
+    var moved: [String] = []
+    let check: (Fixture.PageRead) -> Void = { read in
+      guard let units = read.reading?.units else {
+        moved.append(read.summary)
+        return
+      }
+      for (unit, top) in above {
+        guard let now = units[unit]?.top, abs(now - top) <= tolerance else {
+          moved.append("\(unit) from \(top) to \(String(describing: units[unit]?.top))")
+          continue
+        }
+      }
+    }
+
+    fixture.type("v")
+    fixture.type("j")
+    let both = ["Filler paragraph 20.", "", "Filler paragraph 21.", ""]
+    fixture.watch(until: { $0.hidden == ["48-49", "50-51"] && $0.rows == both }, each: check)
+    fixture.watch(for: Fixture.settle, each: check)
+    let selected = fixture.readOnce()
+    let grown = selected.reading.flatMap { r in
+      r.slot.flatMap { s in r.cell.map { abs(s.height - 4 * $0.height) <= tolerance } }
+    }
+    XCTAssertTrue(
+      selected.reading?.hidden == ["48-49", "50-51"] && selected.reading?.rows == both
+        && grown == true,
+      "after `v` then `j` from line 49 the page must hide exactly 48-49 and 50-51, the units of"
+        + " the selection's start and of the cursor, behind a slot 4 cells tall holding \(both);"
+        + " the reading is \(selected.summary). 50-51 alone hidden is the cursor's unit alone")
+    let painted = paintedRows(fixture)
+    let visualRows = painted?.filter { $0.backgrounds.contains(visual) }.map(\.row)
+    XCTAssertEqual(
+      visualRows, ["1"],
+      "after `v` then `j`, slot row 1, line 49, the selected blank line, must hold a run painting"
+        + " `Visual`'s background \(visual), and no other row; the rows as (data-row,"
+        + " backgrounds) are \(String(describing: painted))")
+
+    fixture.pressEscape()
+    let twentyOne = ["Filler paragraph 21.", ""]
+    fixture.watch(until: { fixture.presents($0, unit: "50-51", rows: twentyOne) }, each: check)
+    fixture.watch(for: Fixture.settle, each: check)
+    let after = fixture.readOnce()
+    XCTAssertNil(
+      fixture.notPresented(after, unit: "50-51", rows: twentyOne),
+      "after Escape the page must present the unit 50-51 alone, the cursor's, and render 48-49"
+        + " again. 48-49 still hidden is a selection's range that outlived the mode")
+    XCTAssertEqual(
+      moved, [],
+      "no block above 48-49, the selection's upper unit, may move in the viewport at any wake"
+        + " from `v` through Escape and a \(Fixture.settle) s settle; these did, each from its"
+        + " viewport top before `v`. A move of them all by one amount is a scroll")
   }
 }

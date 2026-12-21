@@ -89,3 +89,9 @@ The front-end shuts the tab's core down on `close_tab`, or detaches a tab on a s
 ## A hide asks core
 
 `BufHidden` fires before the window shows its new buffer, so the check is scheduled past it, and runs only while the buffer still shows in no window. A command that was killed or interrupted leaves its wait registered, so the check asks core with `wolf_wait_live` which of the buffer's waits are still connected, and core drops the others. No toast names a file whose every command has gone, and no watcher thread is needed to notice a hang-up.
+
+## Held range rows
+
+A refit's rows, and its anchor, are sums of `nvim_win_text_height` over the range's lines, linear in them, and a selection can cover the whole buffer: `ggVG` then `k` on a 20,000-line buffer took a refit over 8 ms on both workers when it measured the whole range each time ([the plan's measurements](../../edit-in-place-plan.md)). So each window holds its range's rows and the rows above the line it last asked about, and measures only the lines between the old range or line and the new.
+
+The held rows are measured whole again when the window's buffer, the buffer's `changedtick` or the window's text width, its `width` less its `textoff`, changes, and when a range moves farther than its own length, whose gained and lost lines would cost more. Every `OptionSet` drops them, since an option such as `wrap`, `linebreak` or `number` changes a line's rows with no edit. A fold, or an extmark's virtual lines, made with no edit changes none of these, so the held rows miss it until one does.

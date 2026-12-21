@@ -7,7 +7,10 @@
 //! frame; a session client's frame; a restart; a restored view; an edit while the completion
 //! menu is open; and the page's view of a range taller than the window, which asks Neovim for the
 //! slice the viewport covers and moves the cursor into the viewport, and the views that ask for
-//! none.
+//! none. They also cover the range of a selection in Visual, Visual Line, Visual Block and Select
+//! mode, its collapse in the snapshot that ends the mode, a second window's own range beside it,
+//! the slice of a selection taller than the window, an option set with no edit, and the one
+//! refit a key sends.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its fixture into the cwd as [`DOC`], edits it in the first pane's window,
@@ -21,7 +24,11 @@
 //! server. W13 also runs through a server with a [`Recorder`], so that the publish of the
 //! restart's reset is judged with the rest, and W15 runs in process alone, since what it asserts
 //! is Neovim's refit, which a session client relays as W12 covers. So do W17 to W21, whose views
-//! reach a session server as W16's does.
+//! reach a session server as W16's does, and W23, W24 and W27 to W32, whose selections reach one
+//! as W22's does. W25 and W26 run through a server with a [`Recorder`].
+//!
+//! A case types no `:` while its selection must stand, since a typed `:` ends Visual mode: it
+//! reads the snapshot there, and Neovim's values before the selection or after it ends.
 //!
 //! ## The recorder
 //!
@@ -78,6 +85,22 @@
 //! - P10: after `3G` on [`slice_doc`], the code block's frame is pinned and takes a row per line,
 //!   several times the window's rows, so range row `r` shows line `first_line + r` (W16 to W21).
 //!   Each case asserts it, and W17 that the window has fewer than 35 rows.
+//! - P11, with `tools/nvim-probe.sh`: `Visual`'s background in Wolf's runtime reads `#4f5258`,
+//!   measured with `tools/nvim-probe.sh --ui 80x24 --wolf --only '' --eval
+//!   'synIDattr(synIDtrans(hlID("Visual")), "bg#")'`, which printed `"#4f5258"` (W22). W22
+//!   asserts it.
+//! - P12, with `tools/nvim-probe.sh`: `2Ggh<Down>` on a heading and two list items enters Select
+//!   mode with the selection's ends on lines 2 and 3, measured with `tools/nvim-probe.sh --ui 40x8
+//!   --only '' --ex 'call setline(1, ["# Heading", "- item one", "- item two"])' --keys 2Ggh
+//!   --keys '<Down>' --eval '[mode(1), line("v"), line(".")]'`, which printed `["s",2,3]` (W23).
+//!   Neovim's UI names the cursor mode `visual` in Select mode as in Visual mode while
+//!   `'selection'` is `inclusive`, as Wolf's runtime leaves it, measured with
+//!   `tools/nvim-probe.sh --ui 40x8 --wolf --only 'mode_change' --ex 'call setline(1, ["# Heading",
+//!   "- item one", "- item two"])' --keys 2Ggh --keys '<Down>' --eval '[mode(1), &selection]'`,
+//!   which printed `mode_change ["visual",1]` and `["s","inclusive"]` (W23). So W23 asserts the
+//!   cursor mode `visual` after each selection, which tells a selection from none but not Select
+//!   mode from Visual mode.
+//! - P13: [`wide_doc`]'s third line wraps into 2 rows at the default width (W31). W31 asserts it.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -102,6 +125,17 @@
 //! | W19 | [`a_view_of_a_range_the_window_left_does_nothing`] |
 //! | W20 | [`a_slice_asked_for_a_range_the_window_left_does_nothing`] |
 //! | W21 | [`a_run_of_views_reaches_neovim_as_its_last`] |
+//! | W22 | [`a_selection_across_a_units_end_frames_both_units`] |
+//! | W23 | [`each_selection_mode_frames_the_same_range`] |
+//! | W24 | [`o_keeps_the_range_and_moving_back_shrinks_it`] |
+//! | W25 | [`esc_collapses_the_range_in_its_flush_and_gv_grows_it`] |
+//! | W26 | [`d_collapses_the_range_in_its_flush_and_counts_an_act`] |
+//! | W27 | [`a_selection_of_the_whole_document_is_a_slice_that_follows_k`] |
+//! | W28 | [`a_slice_far_from_a_selections_cursor_moves_nothing`] |
+//! | W29 | [`a_slice_over_a_selections_cursor_moves_the_view`] |
+//! | W30 | [`a_second_window_keeps_its_own_range_through_a_selection`] |
+//! | W31 | [`a_set_option_measures_the_range_again`] |
+//! | W32 | [`a_key_sends_one_refit`] |
 
 mod common;
 
@@ -110,12 +144,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{
-    config_in, ctrl, edit_in, ex_command, feed, first_pane, flip, focus_pane_now, fresh_cwd,
-    grid_of_win, hold_setting, pane_window, poll_states_match, poll_synced, poll_until,
-    preview_in_another_pane, probe_values, self_sigkill, serve, set_setting, settle_for,
-    split_by_op, start_panes, start_served_panes, sync_settle, wait_edit_mode, wait_first_pane,
-    window_bufnr, window_file, FlushWaiter, Panes, RawConnection, RawReader, Served, DEFAULT_COLS,
-    DEFAULT_ROWS, HOLD,
+    ch, config_in, count_notifications, ctrl, edit_in, ex_command, feed, first_pane, flip,
+    focus_pane_now, fresh_cwd, grid_of_win, hold_setting, key, notification_count, pane_window,
+    poll_states_match, poll_synced, poll_until, preview_in_another_pane, probe_values,
+    self_sigkill, serve, set_setting, settle_for, split_by_op, start_panes, start_served_panes,
+    sync_settle, wait_edit_mode, wait_first_pane, window_bufnr, window_file, FlushWaiter, Panes,
+    RawConnection, RawReader, Served, DEFAULT_COLS, DEFAULT_ROWS, HOLD,
 };
 use wolf_core::app_state::Cursor;
 use wolf_core::markdown::active_range::OVERSCAN_ROWS;
@@ -396,6 +430,8 @@ struct Record {
     entries: HashMap<i64, i64>,
     /// Each window's grid and viewport, by window.
     views: HashMap<i64, View>,
+    /// Whether the snapshot's cursor is in Visual mode, by [`Snapshot::is_visual_mode`].
+    visual: bool,
 }
 
 impl Record {
@@ -427,6 +463,7 @@ impl Record {
                 .map(|(win, entry)| (*win, entry.source_bufnr))
                 .collect(),
             views,
+            visual: snap.is_visual_mode(),
         }
     }
 
@@ -2394,6 +2431,803 @@ fn a_run_of_views_reaches_neovim_as_its_last() {
          Anchors {} and {} before it mean the earlier views reached Neovim too",
         20 - OVERSCAN_ROWS / 2,
         50 - OVERSCAN_ROWS / 2
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W22 to W32: a selection's range ------------------------------------------------------------
+
+/// W22 to W26 and W30's document: a heading, four list items, the last followed by a blank line,
+/// and a last paragraph, whose units are [`LIST_UNITS`]. No line wraps at the default width.
+const LIST_DOC: &str =
+    "# Visual heading\n- item one\n- item two\n- item three\n- item four\n\nLast paragraph.\n";
+
+/// The unit table of [`LIST_DOC`].
+const LIST_UNITS: [(u32, u32); 6] = [(1, 1), (2, 2), (3, 3), (4, 4), (5, 6), (7, 7)];
+
+/// `Visual`'s background in the window, by premise P11.
+const VISUAL_BG: &str = "#4f5258";
+
+/// The columns `- item one` and `- item two` each take.
+const ITEM_CELLS: usize = 10;
+
+/// The width W30 narrows the other window's grid to, at which `- item four` wraps.
+const NARROW: u16 = 10;
+
+/// Window `win`'s cursor line in `snap`'s `in_place` entry.
+fn cursor_line(snap: &Snapshot, win: i64) -> Option<u32> {
+    snap.in_place.get(&win).map(|entry| entry.cursor.line)
+}
+
+/// The name of `snap`'s cursor mode, such as `normal` or `visual`.
+fn mode_name(snap: &Snapshot) -> Option<String> {
+    snap.mode_infos
+        .get(snap.cursor.mode_idx)
+        .map(|mode| mode.name.clone())
+}
+
+/// Polls until window `win` has a frame of buffer `buf` whose table lines and buffer lines are
+/// both `lines`, after `keys`, and returns it.
+fn wait_lines<C: CoreApi>(
+    core: &C,
+    waiter: &FlushWaiter,
+    (win, buf): (i64, i64),
+    keys: &str,
+    lines: (u32, u32),
+) -> InPlaceFrame {
+    wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} after {keys} to name table and buffer lines {lines:?}"),
+        |f| f.source_bufnr == buf && spans(f) == (lines, lines),
+    )
+}
+
+/// Polls until `core`'s snapshot is in Visual mode when `visual`, or out of it.
+fn wait_visual<C: CoreApi>(core: &C, waiter: &FlushWaiter, keys: &str, visual: bool) {
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "the snapshot after {keys} to be in Visual mode: {visual}; the last observation is \
+             its cursor mode's name"
+        ),
+        |c| {
+            let snap = c.read_snapshot();
+            (snap.is_visual_mode(), mode_name(&snap))
+        },
+        |(seen, _)| *seen == visual,
+    );
+}
+
+/// Window `win`'s frame of buffer `buf` in `record`, as its table and buffer lines.
+fn record_spans(record: &Record, win: i64, buf: i64) -> Option<((u32, u32), (u32, u32))> {
+    record
+        .frame(win)
+        .filter(|f| f.source_bufnr == buf)
+        .map(spans)
+}
+
+/// W22.
+#[test]
+fn a_selection_across_a_units_end_frames_both_units() {
+    let _lock = hold_setting();
+    let case = selection_case(start_panes);
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W22 through a session server: W22's steps, and the client's replica never diverged from the
+/// server's.
+#[test]
+fn a_selection_across_a_units_end_frames_both_units_through_server() {
+    let _lock = hold_setting();
+    let case = selection_case(start_served_panes);
+    let divergences = case.core.divergences();
+    assert_eq!(
+        divergences, 0,
+        "the client's replica must fold the selection's frame as the server published it, with \
+         no resync; left is how many digests disagreed with it"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W22's body: `vj` from the first item's first column frames both items, pinned, and the
+/// presentation holds both items' lines, every cell of the first in `Visual`'s background and
+/// none of the second's from column 1, past the cursor's cell, in it. Returns the case.
+fn selection_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
+    let case = start_on(start, LIST_DOC, &LIST_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let bg = probe_values(
+        core,
+        &["synIDattr(synIDtrans(hlID('Visual')), 'bg#')"],
+        &case.probe,
+    );
+    assert_eq!(
+        bg,
+        [VISUAL_BG],
+        "premise P11: `Visual`'s background in Wolf's runtime; left is the reading"
+    );
+    feed(core, "2G");
+    wait_lines(core, waiter, (win, buf), "2G", (2, 2));
+    feed(core, "vj");
+    let frame = wait_lines(core, waiter, (win, buf), "2Gvj", (2, 3));
+    assert_eq!(
+        (frame.rows, frame.anchor, frame.top_line),
+        (2, 0, 2),
+        "the frame of a selection across the first item's end must take both items' 2 rows with \
+         its view pinned to line 2; left is its (rows, anchor, top_line). The frame is {frame:?}"
+    );
+
+    let (p, at) = presented(core, win);
+    assert_eq!(
+        line_texts(&p),
+        [Some("- item one".to_owned()), Some("- item two".to_owned())],
+        "the presentation of the selection's frame must hold both items' lines; left is each \
+         line's text, None for no run. The snapshot's frame is {at:?}"
+    );
+    // Each run of line `k` over the item's cells from column `from`, as (col, cells, bg).
+    let over = |k: usize, from: usize| -> Vec<(usize, usize, Option<String>)> {
+        p.lines.get(k).map_or_else(Vec::new, |runs| {
+            runs.iter()
+                .filter(|run| run.col < ITEM_CELLS && run.col + run.cells > from)
+                .map(|run| (run.col, run.cells, run.bg.clone()))
+                .collect()
+        })
+    };
+    let selected = over(0, 0);
+    assert!(
+        !selected.is_empty()
+            && selected
+                .iter()
+                .all(|(_, _, bg)| bg.as_deref() == Some(VISUAL_BG)),
+        "every cell of `- item one`, which the selection covers, must be drawn in `Visual`'s \
+         background {VISUAL_BG}; left is each run over its {ITEM_CELLS} cells as (col, cells, \
+         bg): {selected:?}"
+    );
+    let after = over(1, 1);
+    assert!(
+        !after.is_empty()
+            && after
+                .iter()
+                .all(|(_, _, bg)| bg.as_deref() != Some(VISUAL_BG)),
+        "no cell of `- item two` past the cursor's column 0, which the selection ends at, may be \
+         drawn in `Visual`'s background {VISUAL_BG}; each run over columns 1 to {} as (col, \
+         cells, bg): {after:?}",
+        ITEM_CELLS - 1
+    );
+    case
+}
+
+/// W23: Visual Line mode, Visual Block mode and Select mode, each from the first item to the
+/// second, frame both items, and `<Esc>` the second alone. In process alone, as the module doc
+/// says.
+#[test]
+fn each_selection_mode_frames_the_same_range() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, LIST_DOC, &LIST_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let digits = [ch('2'), ch('G')];
+    let selections: [(&str, Vec<InputEvent>); 3] = [
+        ("2GVj", vec![ch('V'), ch('j')]),
+        ("2G<C-v>j", vec![ctrl(Key::Char('v')), ch('j')]),
+        ("2Ggh<Down>", vec![ch('g'), ch('h'), key(Key::Down)]),
+    ];
+    for (keys, events) in selections {
+        for event in digits.iter().cloned().chain(events) {
+            core.send_input(event);
+        }
+        let frame = wait_lines(core, waiter, (win, buf), keys, (2, 3));
+        let seen = mode_name(&core.read_snapshot());
+        assert_eq!(
+            seen.as_deref(),
+            Some("visual"),
+            "premise P12: {keys} leaves a selection, whose cursor mode Neovim's UI names `visual` \
+             in Select mode too; left is the snapshot's cursor mode. The frame is {frame:?}"
+        );
+        feed(core, "<Esc>");
+        wait_lines(core, waiter, (win, buf), &format!("{keys}<Esc>"), (3, 3));
+    }
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W24: with a selection from the first item to the blank line after the fourth, `o` swaps its
+/// ends and keeps its range, and each `j` from the first end shrinks it by the unit the cursor
+/// leaves, pinned to its first line. In process alone, as the module doc says.
+#[test]
+fn o_keeps_the_range_and_moving_back_shrinks_it() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, LIST_DOC, &LIST_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    feed(core, "2Gv3j");
+    let frame = wait_lines(core, waiter, (win, buf), "2Gv3j", (2, 6));
+    assert_eq!(
+        frame.rows, 5,
+        "the selection from line 2 to line 5 must frame lines 2 to 6, 5 rows; left is its rows. \
+         The frame is {frame:?}"
+    );
+
+    feed(core, "o");
+    let (line, swapped) = poll_synced(
+        core,
+        waiter,
+        &format!(
+            "premise: after o, window {win}'s cursor on line 2, the selection's other end; the \
+             last observation is the entry's cursor line and the frame"
+        ),
+        |c| {
+            let snap = c.read_snapshot();
+            (
+                cursor_line(&snap, win),
+                snap.in_place_frames.get(&win).copied(),
+            )
+        },
+        |(line, _)| *line == Some(2),
+    );
+    assert_eq!(
+        swapped.map(|f| spans(&f)),
+        Some(((2, 6), (2, 6))),
+        "after o swaps the selection's ends, the cursor on line {line:?}, the frame must still \
+         name lines 2 to 6; left is its table and buffer lines. The frame is {swapped:?}"
+    );
+
+    for (first, rows) in [(3, 4), (4, 3), (5, 2)] {
+        feed(core, "j");
+        let keys = format!("j to line {first}");
+        let frame = wait_lines(core, waiter, (win, buf), &keys, (first, 6));
+        assert_eq!(
+            (frame.rows, frame.anchor, frame.top_line),
+            (rows, 0, first),
+            "after {keys}, the selection's range of lines {first} to 6 must take {rows} rows, \
+             pinned to line {first}; left is its (rows, anchor, top_line). The frame is {frame:?}"
+        );
+    }
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W25: `<Esc>` collapses a selection's range to the cursor's unit in the published snapshot
+/// that ends Visual mode, and `gv` grows it again, counting an act.
+#[test]
+fn esc_collapses_the_range_in_its_flush_and_gv_grows_it() {
+    let _lock = hold_setting();
+    let Recorded {
+        served,
+        mut recorder,
+        win,
+        buf,
+        ..
+    } = start_recorded(LIST_DOC, &LIST_UNITS);
+    let (client, waiter) = (&served.client, &served.waiter);
+    let both = Some(((2, 3), (2, 3)));
+    let from = recorder.mark();
+    feed(client, "2Gvj");
+    recorder.wait(
+        waiter,
+        from,
+        "a published snapshot after 2Gvj in Visual mode whose frame names lines 2-3",
+        |r| r.visual && record_spans(r, win, buf) == both,
+    );
+
+    let from = recorder.mark();
+    feed(client, "<Esc>");
+    let third = Some(((3, 3), (3, 3)));
+    recorder.wait(
+        waiter,
+        from,
+        "a published snapshot after <Esc> whose frame names line 3, the cursor's unit",
+        |r| record_spans(r, win, buf) == third,
+    );
+    recorder.pump();
+    let stale: Vec<(u64, Option<InPlaceFrame>)> = recorder.records[from..]
+        .iter()
+        .filter(|r| !r.visual && record_spans(r, win, buf) == both)
+        .map(|r| (r.seq, r.frame(win).copied()))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "after <Esc>, no published snapshot out of Visual mode may still frame the selection's \
+         lines 2-3; the seq and frame of those that do: {stale:?}"
+    );
+    let ended = recorder.records[from..].iter().find(|r| !r.visual);
+    assert_eq!(
+        ended.map(|r| record_spans(r, win, buf)),
+        Some(third),
+        "the first published snapshot out of Visual mode after <Esc> must frame line 3 alone; \
+         left is its table and buffer lines, None when no snapshot left Visual mode. Its seq is \
+         {:?}",
+        ended.map(|r| r.seq)
+    );
+
+    let from = recorder.mark();
+    feed(client, "5G");
+    let at = recorder.wait(
+        waiter,
+        from,
+        "a published snapshot after 5G whose frame names lines 5-6",
+        |r| record_spans(r, win, buf) == Some(((5, 6), (5, 6))),
+    );
+    let act = recorder.records[at].frame(win).map(|f| f.act);
+    let from = recorder.mark();
+    feed(client, "gv");
+    let at = recorder.wait(
+        waiter,
+        from,
+        "a published snapshot after gv in Visual mode whose frame names lines 2-3",
+        |r| r.visual && record_spans(r, win, buf) == both,
+    );
+    let regrown = recorder.records[at].frame(win).map(|f| f.act);
+    assert!(
+        regrown > act,
+        "gv must count an act in the frame that grows the range again; left is that frame's act \
+         {regrown:?}, right the act {act:?} after 5G"
+    );
+    recorder.assert_no_stale_frame();
+    served.end();
+}
+
+/// W26: `d` on a selection collapses its range to the cursor's unit in the published snapshot
+/// that ends Visual mode, counting an act, with the table held across the edit.
+#[test]
+fn d_collapses_the_range_in_its_flush_and_counts_an_act() {
+    let _lock = hold_setting();
+    let Recorded {
+        served,
+        mut recorder,
+        win,
+        buf,
+        ..
+    } = start_recorded(LIST_DOC, &LIST_UNITS);
+    let (client, waiter) = (&served.client, &served.waiter);
+    ex_command(client, HOLD);
+    let from = recorder.mark();
+    feed(client, "2Gvj");
+    recorder.wait(
+        waiter,
+        from,
+        "a published snapshot after 2Gvj in Visual mode whose frame names lines 2-3",
+        |r| r.visual && record_spans(r, win, buf) == Some(((2, 3), (2, 3))),
+    );
+
+    let from = recorder.mark();
+    let act = recorder.records[from - 1].frame(win).map(|f| f.act);
+    feed(client, "d");
+    let at = recorder.wait(
+        waiter,
+        from,
+        "a published snapshot after d out of Visual mode",
+        |r| !r.visual,
+    );
+    recorder.pump();
+    let stale: Vec<(u64, Option<InPlaceFrame>)> = recorder.records[from..]
+        .iter()
+        .filter(|r| !r.visual && record_spans(r, win, buf).is_some_and(|s| s.0 == (2, 3)))
+        .map(|r| (r.seq, r.frame(win).copied()))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "after d, no published snapshot out of Visual mode may still frame the selection's \
+         table lines 2-3; the seq and frame of those that do: {stale:?}"
+    );
+    let ended = recorder.records[at].frame(win).copied();
+    assert_eq!(
+        ended.map(|f| (spans(&f), f.act > act.unwrap_or(u64::MAX))),
+        Some((((3, 3), (2, 2)), true)),
+        "the first published snapshot out of Visual mode after d must frame the cursor's unit, \
+         table line 3 now on buffer line 2, and count an act past {act:?}; left is its table \
+         and buffer lines and whether its act is past that. The frame is {ended:?}"
+    );
+    recorder.assert_no_stale_frame();
+    served.end();
+}
+
+/// W27 and W29's climb from the selection of [`tall_doc`] whole that the caller's `ggVG` made,
+/// which a second `V` would end: sends `k`, then `k` one key at a time, each waited for, until the
+/// cursor is on line `44 - h - 3`, `h` being the window's rows, above the view `ggVG` left.
+/// Returns that line and the snapshot's frame and grid rows, once the view's top line is on it.
+fn climb<C: CoreApi>(case: &Case<C>, h: usize) -> (u32, InPlaceFrame, Vec<String>) {
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    feed(core, "k");
+    wait_lines(core, waiter, (win, buf), "ggVGk", (1, 43));
+    let target = 44 - u32::try_from(h).expect("a window's rows fit u32") - 3;
+    for line in (target..43).rev() {
+        feed(core, "k");
+        poll_synced(
+            core,
+            waiter,
+            &format!("window {win}'s cursor on line {line} after a k; the last observation is it"),
+            |c| cursor_line(&c.read_snapshot(), win),
+            |seen| *seen == Some(line),
+        );
+    }
+    let (frame, rows) = poll_synced(
+        core,
+        waiter,
+        &format!(
+            "window {win}'s frame with the view's top line on the cursor's line {target}; the \
+             last observation is the frame and the window's grid rows"
+        ),
+        |c| {
+            let snap = c.read_snapshot();
+            let rows = snap
+                .grid_for_win(win)
+                .and_then(|grid| snap.grid(grid))
+                .map_or_else(Vec::new, |grid| {
+                    (0..grid.rows)
+                        .map(|row| grid.row_text(row).trim_end().to_owned())
+                        .collect()
+                });
+            (snap.in_place_frames.get(&win).copied(), rows)
+        },
+        |(frame, _)| frame.is_some_and(|f| f.source_bufnr == buf && f.top_line == target),
+    );
+    let frame = frame.expect("the poll returned only once the frame stood");
+    (target, frame, rows)
+}
+
+/// Window `win`'s rows in `core`'s snapshot, asserting as a premise that [`tall_doc`]'s 44 lines
+/// are more than 6 rows taller, so that [`climb`] ends above the view `ggVG` leaves.
+fn tall_window<C: CoreApi>(core: &C, win: i64) -> usize {
+    let (_, _, h) = window_grid(core, win);
+    assert!(
+        h + 6 < 44,
+        "premise: tall_doc's 44 lines are more than 6 rows taller than window {win}, of {h} rows"
+    );
+    h
+}
+
+/// W27: `ggVG` on a document taller than the window frames it whole, its view on its last rows
+/// and the presentation a slice of the window's rows, and `k` held from there shrinks the range
+/// off the last unit and moves the view with the cursor, the anchor counting the rows above it.
+/// In process alone, as the module doc says.
+#[test]
+fn a_selection_of_the_whole_document_is_a_slice_that_follows_k() {
+    let _lock = hold_setting();
+    let text = tall_doc();
+    let case = start_on(start_panes, &text, &TALL_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let h = tall_window(core, win);
+    let h32 = u32::try_from(h).expect("a window's rows fit u32");
+    feed(core, "ggVG");
+    let whole = wait_lines(core, waiter, (win, buf), "ggVG", (1, 44));
+    assert_eq!(
+        (whole.rows, whole.anchor),
+        (44, 44 - h32),
+        "ggVG must frame the whole document, 44 rows, with the window's {h} rows on its last, so \
+         {} rows above them; left is its (rows, anchor). The frame is {whole:?}",
+        44 - h32
+    );
+    let (p, at) = presented(core, win);
+    assert_eq!(
+        p.lines.len(),
+        h,
+        "the presentation of the whole document's frame must hold the window's {h} rows alone; \
+         left is its line count. The snapshot's frame is {at:?}"
+    );
+
+    let (target, frame, rows) = climb(&case, h);
+    assert_eq!(
+        (spans(&frame), frame.rows, frame.anchor),
+        (((1, 43), (1, 43)), 43, target - 1),
+        "with the cursor on line {target} and the view's top line on it, the frame must name \
+         lines 1 to 43, the cursor's unit to the selection's start, and count the {} rows above \
+         the view; left is its spans, rows and anchor. The frame is {frame:?}",
+        target - 1
+    );
+    let lines: Vec<&str> = text.lines().collect();
+    let misses: Vec<(usize, Option<&str>, Option<&str>)> = (0..h)
+        .map(|k| {
+            let line = 1 + frame.anchor as usize + k;
+            (
+                k,
+                rows.get(k).map(String::as_str),
+                lines.get(line - 1).copied(),
+            )
+        })
+        .filter(|(_, row, wanted)| row != wanted)
+        .collect();
+    assert!(
+        misses.is_empty(),
+        "grid row k of window {win} must hold line 1 + anchor + k of the selection's range, with \
+         anchor {}; each row that does not, as (k, its text, the line's): {misses:?}",
+        frame.anchor
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W28: a view of a selection of the whole document whose viewport shows rows far above the
+/// cursor's reaches the slice helper and moves neither the cursor, nor the selection, nor the
+/// frame. In process alone, as the module doc says.
+#[test]
+fn a_slice_far_from_a_selections_cursor_moves_nothing() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, &tall_doc(), &TALL_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let h = tall_window(core, win);
+    ex_command(core, SLICES);
+    feed(core, "ggVG");
+    let whole = wait_lines(core, waiter, (win, buf), "ggVG", (1, 44));
+    send_view(core, win, &whole, 0.0, viewport(h));
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let snap = core.read_snapshot();
+    let after = snap.in_place_frames.get(&win).copied();
+    let seen = (
+        after.map(|f| (spans(&f), f.rows, f.anchor)),
+        cursor_line(&snap, win),
+        snap.is_visual_mode(),
+    );
+    drop(snap);
+    assert_eq!(
+        seen,
+        (
+            Some((spans(&whole), whole.rows, whole.anchor)),
+            Some(44),
+            true
+        ),
+        "a view at top 0 of the whole document's selection, whose cursor is on its last row, \
+         must leave the frame, the cursor on line 44 and Visual mode as they were; left is the \
+         frame's (spans, rows, anchor), the cursor's line and whether the snapshot is in Visual \
+         mode. The frame was {whole:?}, and is {after:?}"
+    );
+    feed(core, "<Esc>");
+    wait_visual(core, waiter, "<Esc>", false);
+    let read = probe_values(core, &[SLICE_CALLS], &case.probe);
+    let calls = read.first().map_or("", String::as_str);
+    assert!(
+        !calls.is_empty(),
+        "premise: the view at top 0 reached Neovim's slice helper; left is each call's arguments, \
+         {calls:?}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W29: a view of a selection of the whole document whose viewport shows the cursor's row moves
+/// the window's view to the slice it asks for, and leaves the cursor and the range. In process
+/// alone, as the module doc says.
+#[test]
+fn a_slice_over_a_selections_cursor_moves_the_view() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, &tall_doc(), &TALL_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let h = tall_window(core, win);
+    feed(core, "ggVG");
+    wait_lines(core, waiter, (win, buf), "ggVG", (1, 44));
+    let (target, frame, _) = climb(&case, h);
+    let anchor = frame.anchor;
+    assert_eq!(
+        anchor,
+        target - 1,
+        "premise: with the cursor on line {target}, the view's top line, the frame's anchor is \
+         the {} rows above it, as W27 asserts; left is its anchor. The frame is {frame:?}",
+        target - 1
+    );
+    send_view(core, win, &frame, f64::from(anchor - 3), viewport(h));
+    let moved = wait_frame(
+        core,
+        waiter,
+        win,
+        &format!(
+            "of buffer {buf} to leave anchor {anchor} after a view at top {}, whose viewport \
+             shows the cursor's row",
+            anchor - 3
+        ),
+        |f| f.source_bufnr == buf && f.anchor != anchor,
+    );
+    let snap = core.read_snapshot();
+    let seen = (
+        spans(&moved),
+        cursor_line(&snap, win),
+        snap.is_visual_mode(),
+    );
+    drop(snap);
+    assert_eq!(
+        seen,
+        (((1, 43), (1, 43)), Some(target), true),
+        "the view's slice must leave the selection's range of lines 1 to 43, the cursor on line \
+         {target} and Visual mode; left is the frame's spans, the cursor's line and whether the \
+         snapshot is in Visual mode. The frame is {moved:?}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W30: a second window on the buffer keeps the range of its own cursor's unit while the case's
+/// window holds a selection, through a refit of its own, `o`, `<Esc>`, `gv` and `d`. In process
+/// alone, as the module doc says.
+#[test]
+fn a_second_window_keeps_its_own_range_through_a_selection() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, LIST_DOC, &LIST_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let (other, _) = split_in_place(&case);
+    feed(core, "5G");
+    let own = wait_lines(core, waiter, (other, buf), "5G in the split pane", (5, 6));
+    focus_pane_now(core, waiter, case.pane);
+    ex_command(core, HOLD);
+    feed(core, "2Gvj");
+    wait_lines(core, waiter, (win, buf), "2Gvj", (2, 3));
+
+    let (grid, _, height) = window_grid(core, other);
+    let height = u16::try_from(height).expect("a window's height fits u16");
+    core.resize_grid(grid, NARROW, height);
+    let grown = wait_frame(
+        core,
+        waiter,
+        other,
+        &format!(
+            "of buffer {buf} to take more rows than {} once its grid is {NARROW} columns wide, at \
+             which `- item four` wraps",
+            own.rows
+        ),
+        |f| f.source_bufnr == buf && f.rows > own.rows,
+    );
+    assert_eq!(
+        spans(&grown),
+        ((5, 6), (5, 6)),
+        "window {other}, refitted while window {win} holds a selection of lines 2-3, must keep \
+         its own cursor's unit, lines 5-6; left is its table and buffer lines. The frame is \
+         {grown:?}"
+    );
+
+    let other_table = |keys: &str| {
+        let frame = frame_in(core, other);
+        assert_eq!(
+            frame.map(|f| spans(&f).0),
+            Some((5, 6)),
+            "after {keys} in window {win}, window {other} must keep its own cursor's unit, table \
+             lines 5-6; left is its table lines. The frame is {frame:?}"
+        );
+    };
+    feed(core, "o");
+    poll_synced(
+        core,
+        waiter,
+        &format!("premise: window {win}'s cursor on line 2 after o; the last observation is it"),
+        |c| cursor_line(&c.read_snapshot(), win),
+        |line| *line == Some(2),
+    );
+    other_table("o");
+    feed(core, "<Esc>");
+    wait_lines(core, waiter, (win, buf), "o<Esc>", (2, 2));
+    other_table("<Esc>");
+    feed(core, "gv");
+    let regrown = wait_lines(core, waiter, (win, buf), "gv", (2, 3));
+    other_table("gv");
+    feed(core, "d");
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "after d, the snapshot out of Visual mode and window {win}'s frame past act {}; the \
+             last observation is whether it is in Visual mode and the frame",
+            regrown.act
+        ),
+        |c| {
+            let snap = c.read_snapshot();
+            (
+                snap.is_visual_mode(),
+                snap.in_place_frames.get(&win).copied(),
+            )
+        },
+        |(visual, frame)| !*visual && frame.is_some_and(|f| f.act > regrown.act),
+    );
+    other_table("d");
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W31: an option set with no edit, `nowrap`, changes the rows the next refit gives the range.
+/// In process alone, as the module doc says.
+#[test]
+fn a_set_option_measures_the_range_again() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, &wide_doc(), &WIDE_UNITS);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    feed(core, "3G");
+    let wrapped = wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} after 3G to name table lines 3-4"),
+        |f| f.source_bufnr == buf && spans(f).0 == (3, 4),
+    );
+    assert_eq!(
+        wrapped.rows, 3,
+        "premise P13: line 3 wraps into 2 rows at the default width, and the blank line after it \
+         takes 1; left is the frame's rows. The frame is {wrapped:?}"
+    );
+    ex_command(core, "set nowrap");
+    feed(core, "l");
+    let (_, after) = poll_synced(
+        core,
+        waiter,
+        &format!(
+            "window {win}'s cursor on column 1 after l; the last observation is its column and \
+             the frame"
+        ),
+        |c| {
+            let snap = c.read_snapshot();
+            (
+                snap.in_place.get(&win).map(|entry| entry.cursor.col),
+                snap.in_place_frames.get(&win).copied(),
+            )
+        },
+        |(col, _)| *col == Some(1),
+    );
+    assert_eq!(
+        after.map(|f| (spans(&f).0, f.rows)),
+        Some(((3, 4), 2)),
+        "after :set nowrap and l, the frame of lines 3-4 must take 2 rows, one a line; left is \
+         its table lines and rows, and 3 means the rows measured before the option stood. The \
+         frame is {after:?}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// W32: a key sends one `wolf_refit`, `j` across a unit's end in Normal mode, and `v`, `j` and
+/// `d` each in turn. In process alone, as the module doc says.
+#[test]
+fn a_key_sends_one_refit() {
+    let _lock = hold_setting();
+    let case = start_on(start_panes, FRAMES_DOC, &FRAMES_UNITS);
+    let (core, waiter, win, buf, probe) = (
+        &case.core,
+        &case.waiter,
+        case.win,
+        case.buf,
+        case.probe.as_path(),
+    );
+    ex_command(core, HOLD);
+    feed(core, "6G");
+    wait_lines(core, waiter, (win, buf), "6G", (3, 6));
+    count_notifications(core);
+    feed(core, "j");
+    wait_lines(core, waiter, (win, buf), "6Gj", (7, 10));
+    let sent = notification_count(core, "wolf_refit", probe);
+    assert_eq!(
+        sent, 1,
+        "j from line 6 into the unit of lines 7-10 must send one wolf_refit; left is how many \
+         Neovim sent, and 2 means a second refit repeated the first"
+    );
+
+    feed(core, "10G");
+    poll_synced(
+        core,
+        waiter,
+        &format!("premise: window {win}'s cursor on line 10 after 10G; the last observation is it"),
+        |c| cursor_line(&c.read_snapshot(), win),
+        |line| *line == Some(10),
+    );
+    count_notifications(core);
+    feed(core, "v");
+    wait_visual(core, waiter, "v", true);
+    feed(core, "j");
+    let selected = wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} after vj to name table lines 7-11"),
+        |f| f.source_bufnr == buf && spans(f).0 == (7, 11),
+    );
+    feed(core, "d");
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "after d, the snapshot out of Visual mode and window {win}'s frame past act {}; the \
+             last observation is whether it is in Visual mode and the frame",
+            selected.act
+        ),
+        |c| {
+            let snap = c.read_snapshot();
+            (
+                snap.is_visual_mode(),
+                snap.in_place_frames.get(&win).copied(),
+            )
+        },
+        |(visual, frame)| !*visual && frame.is_some_and(|f| f.act > selected.act),
+    );
+    let sent = notification_count(core, "wolf_refit", probe);
+    assert_eq!(
+        sent, 3,
+        "v, j and d on line 10 must send one wolf_refit each, 3; left is how many Neovim sent"
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }

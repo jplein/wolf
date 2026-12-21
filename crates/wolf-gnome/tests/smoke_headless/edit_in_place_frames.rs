@@ -44,7 +44,7 @@ const FR_BRAVO_ROWS: [&str; 3] = ["Bravo paragraph one", "bravo paragraph two", 
 /// The body of [`FR_DOC_FILE`], ending in a newline: a heading, two paragraphs and a second
 /// heading, each with a blank line after it, then 60 filler paragraphs and a last paragraph on
 /// line 130.
-fn fr_body() -> String {
+pub(crate) fn fr_body() -> String {
     let mut body = String::from(
         "# Alpha heading\n\nBravo paragraph one\nbravo paragraph two\n\nCharlie paragraph\n\n\
          ## Delta heading\n\n",
@@ -58,7 +58,7 @@ fn fr_body() -> String {
 
 /// [`fr_body`]'s units, written out by hand: `1-2`, `3-5`, `6-7`, `8-9`, a filler's
 /// `(8+2k)-(9+2k)` for k from 1 to 60, and `130-130`.
-fn fr_units() -> Vec<(u32, u32)> {
+pub(crate) fn fr_units() -> Vec<(u32, u32)> {
     let mut units = vec![(1, 2), (3, 5), (6, 7), (8, 9)];
     units.extend((1..=60).map(|k| (8 + 2 * k, 9 + 2 * k)));
     units.push((130, 130));
@@ -67,7 +67,7 @@ fn fr_units() -> Vec<(u32, u32)> {
 
 /// Panics as a premise of `smoke` when [`fr_body`]'s unit table is not [`fr_units`], which the
 /// assertions name.
-fn assert_fr_units(smoke: &str) {
+pub(crate) fn assert_fr_units(smoke: &str) {
     let table: Vec<(u32, u32)> = unit_table(&fr_body())
         .iter()
         .map(|unit| (unit.first_line, unit.last_line))
@@ -80,7 +80,7 @@ fn assert_fr_units(smoke: &str) {
 }
 
 /// Writes [`fr_body`] into `cwd` as [`FR_DOC_FILE`].
-fn write_fr_doc(smoke: &str, cwd: &Path) {
+pub(crate) fn write_fr_doc(smoke: &str, cwd: &Path) {
     let body = fr_body();
     // The writer ends the file in a newline of its own; one more would be an empty last line.
     write_relaunch_fixtures(smoke, cwd, &[(FR_DOC_FILE, body.trim_end_matches('\n'))]);
@@ -146,7 +146,7 @@ impl FrLine {
     }
 
     /// The reading's slot rows.
-    fn rows(&self) -> Option<Vec<&str>> {
+    pub(crate) fn rows(&self) -> Option<Vec<&str>> {
         self.strings("rows")
     }
 
@@ -166,12 +166,12 @@ impl FrLine {
     }
 
     /// The top of `unit`'s first laid-out element, in the document's coordinates.
-    fn top(&self, unit: &str) -> Option<f64> {
+    pub(crate) fn top(&self, unit: &str) -> Option<f64> {
         self.page["tops"][unit].as_f64()
     }
 
     /// The top of `unit`'s first laid-out element in the viewport: its top less the scroll.
-    fn view_top(&self, unit: &str) -> Option<f64> {
+    pub(crate) fn view_top(&self, unit: &str) -> Option<f64> {
         Some(self.top(unit)? - self.number("scroll")?)
     }
 

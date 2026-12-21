@@ -2,8 +2,10 @@
 //! so a scroll through an active range taller than the viewport shows the range's rows, scrolls
 //! nothing in answer and settles, a unit that fits takes no slice, and the wheel scrolls the page
 //! with no Neovim input; a relaunch restores such a pane with its cursor's unit raw and in view
-//! (`specs/edit-in-place.md#the-slice`); and Vim's scroll commands act against the page's
-//! viewport (`specs/edit-in-place.md#vims-scroll-commands`).
+//! (`specs/edit-in-place.md#the-slice`); Vim's scroll commands act against the page's viewport
+//! (`specs/edit-in-place.md#vims-scroll-commands`); and a selection across a unit's end shows
+//! both units raw with the selection drawn, and its end renders the unit left
+//! (`specs/edit-in-place.md#the-refit`).
 //!
 //! The observables are the cage log's lines and readbacks the captive Neovim writes. With
 //! `page_presentation::ACTIVE_RANGE_LOG_ENV` set, the app writes a reading of the page after each
@@ -41,7 +43,8 @@
 //!   row `r` of the block's unit is line `3 + r`.
 
 use super::edit_in_place_frames::{
-    fr_text, near, FrLine, FrLog, FR_HELPERS, FR_PAGE_SETTLE, FR_TOLERANCE_PX,
+    assert_fr_units, fr_text, fr_units, near, write_fr_doc, FrLine, FrLog, FR_DOC_FILE, FR_HELPERS,
+    FR_PAGE_SETTLE, FR_TOLERANCE_PX,
 };
 use super::extras::{Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
@@ -1572,6 +1575,375 @@ fn the_scroll_commands_scroll_the_page_under_cage() {
                  with the cursor's top {:?} and the slot's {:?}. {:?} is the unit two rows \
                  higher; R4 is {r4:?}",
                 r4.hidden, r4.cursor_top, r4.slot_top, r3.higher
+            )
+        },
+    );
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
+        failures.len(),
+        log.fr.path.display(),
+        failures.join("\n")
+    );
+}
+
+// --- FV: a selection across a unit's end -------------------------------------------------------
+
+/// The page script of the reading `@LABEL@`, which answers as one JSON string each slot row's
+/// `data-row` and the computed `backgroundColor` of each of its runs that paints one.
+const FV_SCRIPT_TEMPLATE: &str = r#"(function () {
+  var rows = Array.prototype.map.call(document.querySelectorAll('.wolf-slot .wolf-row'),
+    function (row) {
+      var painted = Array.prototype.map.call(row.children, function (run) {
+        return getComputedStyle(run).backgroundColor;
+      }).filter(function (bg) { return bg !== 'rgba(0, 0, 0, 0)'; });
+      return [row.getAttribute('data-row'), painted];
+    });
+  return JSON.stringify({ label: '@LABEL@', target: null, reading: rows });
+})()"#;
+
+/// The readings [`FV_BODY`] has the page answer, in order.
+const FV_READINGS: [&str; 2] = ["R1", "R2"];
+
+/// The markers [`FV_BODY`] writes to stderr, in order; each splits the cage log.
+const FV_MARKERS: [&str; 3] = ["FV_M1_BEFORE_V", "FV_M2_AFTER_J", "FV_M3_AFTER_ESC"];
+
+/// What [`FV_BODY`]'s exit code means, for failure messages.
+const FV_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH, its \
+     org.gtk.Actions.Activate of the page-script action exited non-zero, or the app logged no \
+     further answer line, so the action is not installed or WOLF_SMOKE_PAGE_SCRIPT did not arm \
+     it.";
+
+/// Body of [`a_selection_across_a_units_end_shows_both_units_raw_under_cage`], appended to
+/// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
+///
+/// Open [`FR_DOC_FILE`] on line 3 and toggle it in place; have Neovim write V with no wait of
+/// its own. Move to line 61, then 49; R1, M1. Type `v`, then `j`; R2, M2. Press Escape; M3.
+/// Each step follows a settle, and V stands before `v`, since a typed command line ends Visual
+/// mode.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// | code | meaning |
+/// | --- | --- |
+/// | `16` | a page script did not run, as [`SL_HELPERS`]' `page_script` exits |
+const FV_BODY: &str = r#"
+if ! command -v gdbus >/dev/null 2>&1; then
+    echo "wolf-gnome selection smoke: gdbus is not on PATH; the dev shell's pkgs.glib installs it." >&2
+    exit 16
+fi
+
+nvim_ex "e $FR_DOC"
+nvim_ex "call cursor(3, 1)"
+nvim_ex "WolfToggleEditInPlace"
+sleep "$FR_PAGE_SETTLE"
+nvim_ex "call writefile([win_getid(), synIDattr(synIDtrans(hlID('Visual')), 'bg#')], '$FV_V')"
+sleep "$MOVE_SETTLE"
+
+nvim_ex "call cursor(61, 1)"
+sleep "$MOVE_SETTLE"
+nvim_ex "call cursor(49, 1)"
+sleep "$MOVE_SETTLE"
+page_script "$FV_R1"
+echo "$FV_M1" >&2
+
+wtype -- v
+sleep "$MOVE_SETTLE"
+wtype -- j
+sleep "$MOVE_SETTLE"
+page_script "$FV_R2"
+echo "$FV_M2" >&2
+
+wtype -k Escape
+sleep "$MOVE_SETTLE"
+echo "$FV_M3" >&2
+
+hsend quit
+exit 0
+"#;
+
+/// `#rrggbb` as the `rgb(r, g, b)` a computed `backgroundColor` reads, `None` for anything else.
+fn fv_rgb(hex: &str) -> Option<String> {
+    let digits = hex.strip_prefix('#').filter(|d| d.len() == 6)?;
+    let channel = |i: usize| u8::from_str_radix(digits.get(i..i + 2)?, 16).ok();
+    Some(format!(
+        "rgb({}, {}, {})",
+        channel(0)?,
+        channel(2)?,
+        channel(4)?
+    ))
+}
+
+/// Each slot row's `data-row` and its runs' painted backgrounds, from a [`FV_SCRIPT_TEMPLATE`]
+/// answer's raw JSON; `None` when it holds no such list.
+fn fv_rows(raw: &str) -> Option<Vec<(String, Vec<String>)>> {
+    let value: Value = serde_json::from_str(raw).ok()?;
+    value["reading"]
+        .as_array()?
+        .iter()
+        .map(|row| {
+            let row = row.as_array()?;
+            let painted = row
+                .get(1)?
+                .as_array()?
+                .iter()
+                .map(|bg| bg.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()?;
+            Some((row.first()?.as_str()?.to_owned(), painted))
+        })
+        .collect()
+}
+
+/// **`v` then `j` across a unit's end in an edit-in-place page shows both units raw, the
+/// selection drawn in `Visual`'s background in the rows, with no block above the upper unit
+/// moving, and Escape renders the unit the cursor left (`specs/edit-in-place.md#the-refit`).**
+///
+/// ## The scenario
+///
+/// One launch in a lone pane at the default font, with `ACTIVE_RANGE_LOG_ENV` and
+/// [`SMOKE_PAGE_SCRIPT_ENV`] set. [`FV_BODY`] walks [`FR_DOC_FILE`] through its keys, the page
+/// answering [`FV_READINGS`] in turn and [`FV_MARKERS`] splitting the cage log. V reads
+/// `[win_getid(), synIDattr(synIDtrans(hlID('Visual')), 'bg#')]`, and only the active-range
+/// lines of the window it names are read. "The reading before `v`" is the window's last reading
+/// before M1, and "the readings from `v`" those between M1 and M3. "Presents" is
+/// `edit_in_place_frames`' rule.
+///
+/// ## Assertions
+///
+/// Preconditions panic first. The assertions are each evaluated and collected, and the test fails
+/// at the end listing every failed one by its ID.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | `fr_body`'s unit table is [`fr_units`]; the scenario ran; V exists and names a window and a `#rrggbb` colour; each marker is one whole line of the cage log, in order; every active-range and page-script line parses; each reading has one answer from V's window, holding its rows | precondition |
+/// | — | the reading before `v` hides `48-49`, scrolls past the page's top, and holds the slot whole and `50-51` and three cells below it in the viewport | premise |
+/// | FV1 | the last reading to M2 hides exactly `48-49` and `50-51`, with the rows `["Filler paragraph 20.", "", "Filler paragraph 21.", ""]` and a slot 4 cells tall | discriminator |
+/// | — | R1 paints no background in any slot row | premise |
+/// | FV2 | R2's slot row `1`, line 49, the selected blank line, holds a run painting `Visual`'s background, and no other row holds one | discriminator |
+/// | FV3 | in every reading from `v`, each unit whose last line is above 48 keeps the viewport top it had in the reading before `v` | discriminator |
+/// | FV4 | the last reading to M3 presents `50-51` with `["Filler paragraph 21.", ""]`, `48-49` rendered | discriminator |
+///
+/// ## Premises
+///
+/// - Those of the module's doc, and `edit_in_place_frames`' that `48-49` through `61` fit the
+///   viewport together, which the premise row above checks on every run.
+/// - Neovim draws a blank line inside a charwise selection as one cell in `Visual`, and no
+///   `Visual` cell on the line holding the cursor at column 0 after `j`, measured on the pinned
+///   Neovim with the probe command of `notes/edit-in-place-plan.md`'s "Visual mode across two
+///   units". R1's premise row checks that no run paints a background before `v`.
+#[test]
+fn a_selection_across_a_units_end_shows_both_units_raw_under_cage() {
+    const SMOKE: &str = "a_selection_across_a_units_end_shows_both_units_raw_under_cage";
+
+    assert_fr_units(SMOKE);
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    write_fr_doc(SMOKE, &cwd);
+    let out_png = runtime_dir.join("wolf_gnome_fv_unused.png");
+    let v_path = runtime_dir.join("wolf_gnome_fv_v.txt");
+    clear_evidence(&v_path, SMOKE);
+    let scripts: Vec<(&str, PathBuf)> = FV_READINGS
+        .iter()
+        .map(|&label| {
+            let path = runtime_dir.join(format!("wolf_gnome_fv_{label}.js"));
+            std::fs::write(&path, FV_SCRIPT_TEMPLATE.replace("@LABEL@", label)).unwrap_or_else(
+                |e| {
+                    panic!(
+                        "{SMOKE}: failed to write the script {}: {e}",
+                        path.display()
+                    )
+                },
+            );
+            (label, path)
+        })
+        .collect();
+
+    let script = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{SL_HELPERS}\n{FV_BODY}");
+    let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &out_png);
+    cmd.env(ACTIVE_RANGE_LOG_ENV, "1")
+        .env(SMOKE_PAGE_SCRIPT_ENV, "1")
+        .env("SL_APP_ID", TM_APP_ID)
+        .env("SL_APP_PATH", TM_APP_PATH)
+        .env("SL_ACTION", SMOKE_PAGE_SCRIPT_ACTION)
+        .env("SL_PREFIX", SL_SCRIPT_PREFIX)
+        .env("SL_LOG", runtime_dir.join(CAGE_LOG_NAME))
+        .env("FR_DOC", FR_DOC_FILE)
+        .env("FR_PAGE_SETTLE", FR_PAGE_SETTLE)
+        .env("FV_V", &v_path);
+    for (label, path) in &scripts {
+        cmd.env(format!("FV_{label}"), path);
+    }
+    for (n, marker) in FV_MARKERS.iter().enumerate() {
+        cmd.env(format!("FV_M{}", n + 1), marker);
+    }
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless selection scenario");
+    if status.code() != Some(GK_PAGE_SCRIPT_EXIT) {
+        assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
+    }
+
+    // --- Preconditions ----------------------------------------------------------------
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[&v_path],
+        codes: FV_CODES,
+    };
+    evidence.require(&[&v_path], "V");
+    let v = read_readback(&v_path, SMOKE);
+    let v_lines: Vec<&str> = v.lines().collect();
+    let win: Option<i64> = v_lines.first().and_then(|w| w.parse().ok());
+    let visual = v_lines.get(1).and_then(|hex| fv_rgb(hex));
+    let (Some(win), Some(visual)) = (win, visual) else {
+        panic!(
+            "{SMOKE}: precondition: V must hold a window handle and `Visual`'s background as \
+             #rrggbb, one a line; it holds {v:?}"
+        );
+    };
+    let log = SlLog::read(SMOKE, &runtime_dir, &FV_MARKERS);
+    log.print(SMOKE);
+    eprintln!("{SMOKE} readings: V {v_lines:?}; window {win}, Visual {visual}");
+    let painted = |label: &str| {
+        let answer = log.answer(SMOKE, label);
+        assert_eq!(
+            answer.win, win,
+            "{SMOKE}: precondition: {label} must run in window {win}'s page, V's, in a lone pane"
+        );
+        fv_rows(&answer.raw).unwrap_or_else(|| {
+            panic!(
+                "{SMOKE}: precondition: {label} must answer the slot's rows and their painted \
+                 backgrounds; it answered {}",
+                answer.raw
+            )
+        })
+    };
+    let [r1, r2] = FV_READINGS.map(painted);
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+    let fr = &log.fr;
+
+    let before_v = fr.last_before(win, 1);
+    let above: Vec<String> = fr_units()
+        .into_iter()
+        .filter(|&(_, last)| last < 48)
+        .map(|(first, last)| format!("{first}-{last}"))
+        .collect();
+    let set_up = before_v.is_some_and(|line| {
+        let (Some(scroll), Some(viewport), Some(top), Some(height), Some(cell_h)) = (
+            line.number("scroll"),
+            line.number("viewport"),
+            line.slot("top"),
+            line.slot("height"),
+            line.cell("height"),
+        ) else {
+            return false;
+        };
+        line.hidden() == Some(vec!["48-49"])
+            && scroll > 0.0
+            && top >= scroll - FR_TOLERANCE_PX
+            && top + height <= scroll + viewport + FR_TOLERANCE_PX
+            && line
+                .top("50-51")
+                .is_some_and(|t| t >= scroll - FR_TOLERANCE_PX)
+            && line
+                .top("52-53")
+                .is_some_and(|t| t + 3.0 * cell_h <= scroll + viewport + FR_TOLERANCE_PX)
+            && above.iter().all(|unit| line.top(unit).is_some())
+    });
+    pt_check(&mut failures, "FV3", set_up, || {
+        format!(
+            "premise: before `v`, window {win}'s last reading must hide 48-49, scroll past the \
+             page's top, hold the slot whole and 50-51 and three cells below it in the viewport, \
+             and give a top for every unit above line 48, so the selection's growth needs no \
+             scroll and the blocks above it can be followed. It is {}",
+            before_v.map_or_else(|| "none".to_owned(), FrLine::text)
+        )
+    });
+
+    let after_j = fr.last_before(win, 2);
+    let both = ["Filler paragraph 20.", "", "Filler paragraph 21.", ""];
+    pt_check(
+        &mut failures,
+        "FV1",
+        after_j.is_some_and(|line| {
+            line.hidden() == Some(vec!["48-49", "50-51"])
+                && line.rows().as_deref() == Some(&both[..])
+                && line
+                    .slot("height")
+                    .zip(line.cell("height"))
+                    .is_some_and(|(h, cell_h)| near(h, 4.0 * cell_h))
+        }),
+        || {
+            format!(
+                "after `v` then `j` from line 49, window {win}'s last reading must hide exactly \
+                 48-49 and 50-51 with the rows {both:?} in a slot 4 cells tall: the selection's \
+                 range runs from 48-49, the unit of its start, to 50-51, the cursor's. 50-51 \
+                 alone hidden is the cursor's unit alone. The readings to M2 are [{}]",
+                fr_text(&fr.segment(win, 2))
+            )
+        },
+    );
+
+    let unpainted: Vec<&(String, Vec<String>)> =
+        r1.iter().filter(|(_, bgs)| !bgs.is_empty()).collect();
+    pt_check(&mut failures, "FV2", unpainted.is_empty(), || {
+        format!(
+            "premise: before `v`, R1 must paint no background in any slot row, so a background \
+             after `j` is the selection's; these rows paint one, as (data-row, backgrounds): \
+             {unpainted:?}"
+        )
+    });
+    let selected: Vec<&str> = r2
+        .iter()
+        .filter(|(_, bgs)| bgs.contains(&visual))
+        .map(|(row, _)| row.as_str())
+        .collect();
+    pt_check(&mut failures, "FV2", selected == ["1"], || {
+        format!(
+            "after `v` then `j`, slot row 1, line 49, the selected blank line, must hold a run \
+             painting `Visual`'s background {visual}, and no other row; the rows that hold one \
+             are {selected:?}, from R2's rows as (data-row, backgrounds) {r2:?}"
+        )
+    });
+
+    let from_v: Vec<&FrLine> = [2, 3].iter().flat_map(|&k| fr.segment(win, k)).collect();
+    let moved: Vec<String> = from_v
+        .iter()
+        .flat_map(|line| {
+            above.iter().filter_map(|unit| {
+                let then = before_v.and_then(|b| b.view_top(unit));
+                let now = line.view_top(unit);
+                (!now.zip(then).is_some_and(|(now, then)| near(now, then)))
+                    .then(|| format!("{unit} from {then:?} to {now:?}"))
+            })
+        })
+        .collect();
+    pt_check(&mut failures, "FV3", moved.is_empty(), || {
+        format!(
+            "from `v` through Escape, no unit above line 48, above the selection's upper unit, \
+             may move in the viewport at any reading; these moved, each from its viewport top \
+             before `v`: {moved:?}, a move of them all by one amount being a scroll. The \
+             readings are [{}]",
+            fr_text(&from_v)
+        )
+    });
+
+    let escaped = fr.last_before(win, 3);
+    let twenty_one = ["Filler paragraph 21.", ""];
+    pt_check(
+        &mut failures,
+        "FV4",
+        escaped
+            .is_some_and(|line| line.presents("50-51", &twenty_one) && line.top("48-49").is_some()),
+        || {
+            format!(
+                "after Escape, window {win}'s last reading must present 50-51 with \
+                 {twenty_one:?}, the cursor's unit, with 48-49 rendered again; it is {}. 48-49 \
+                 and 50-51 still hidden is a selection's range that outlived the mode",
+                escaped.map_or_else(|| "none".to_owned(), FrLine::text)
             )
         },
     );
