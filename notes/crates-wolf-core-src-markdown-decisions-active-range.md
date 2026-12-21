@@ -1,6 +1,6 @@
 # wolf-core/src/markdown decisions: the active range
 
-Last verified at commit `673b149116aa9ede8b1ef2fe3ba575f2af837a55`.
+Last verified at commit `81580b08a835de115ca36befff675437b863839c`.
 
 A part of [the decisions of `src/markdown/`](crates-wolf-core-src-markdown-decisions.md), the rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md) that concern the page logic of an edit pane that edits in place and its check.
 
@@ -91,3 +91,19 @@ A `present()` whose range the body lacks places no slot, and it drops the rows i
 Every reading asks `cell()` for the first cell of each run of the latest presentation composed, and for the row below its last, and records the document's origin. The check moves each answer into the document's coordinates and compares it with the run element's box, cut to that cell. A step that leaves no presentation drawn, such as an `activate`, asks the same cells and wants `null`.
 
 The `fail-face` step's face has `font-display: swap`, as the page's own faces do. The step asks `metrics()` again in the task that started the load, where its premise is a face reading `error` with `document.fonts.status` reading `loading`, and the check wants `null` there. After `document.fonts.ready` the premise is a face reading `error`, and the check wants the cell.
+
+## Following the cursor
+
+A presentation that answers a scroll must not scroll the page. The window is taller than the viewport by the overscan, and once the range has scrolled out of view the cursor stays on its first or last row, so a follow there would pull the page back against the gesture. The refit counts the user's acts ([Acts](runtime-nvim-decisions.md#acts)), and the page compares the count.
+
+A count compared with the presentation drawn before, and not a flag, keeps a presentation drawn again from scrolling a second time. A front-end presents again after a re-render, a change of focus or a late highlight, and a flag set by the act would still be set then. The page drew nothing before the first presentation after `activate()` or `deactivate()`, so that one follows.
+
+## The marker rows
+
+Neovim marks a view that starts inside a wrapped line with `<<<` in its first row, and a last line that does not fit with `@@@` at the end of its last row. Measured with `tools/nvim-probe.sh --ui 80x24 --wolf`, a slice that started inside a line of 250 `x` drew `<<<xxx…` in grid row 0, and one whose last row cut such a line drew `@@@` in columns 77 to 79 of row 23. Core leaves those rows empty, rather than the page skipping them, so wolf-core's suite checks the rule against a real Neovim.
+
+## The slice request
+
+The pump resolves a view when it reaches it, behind every event queued before it, so the frame it reads has seen the keys sent ahead of the view. Keys in the same batch can still move the cursor to another unit before Neovim runs the call, while the snapshot holds the old frame, so `wolf_show_slice` checks the range again and does nothing for one that is no longer the window's.
+
+The view names the range and not its anchor or `act`, so a frame that moves the slice leaves the page's answer as it was, and a front-end that drops a repeated answer sends nothing for it. That also keeps two session clients from moving the slice back and forth between their viewports.

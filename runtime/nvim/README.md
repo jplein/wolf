@@ -78,6 +78,10 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 
 **The [refit](../../specs/edit-in-place.md#the-refit) pins each listed window to its active range and holds its `scrolloff` at `0` while listed, and one that no redraw follows makes Neovim flush through `nvim__redraw`, since core publishes a frame only at a flush** ([why](../../notes/runtime-nvim-decisions.md#the-refit)).
 
+**A refit counts the user's acts in a window as [The refit](../../specs/edit-in-place.md#the-refit) says, and every refit records the window's buffer, cursor and `changedtick`, one that cannot count an act too**, so a cursor move a refit has already seen counts nothing ([why](../../notes/runtime-nvim-decisions.md#acts)).
+
+**[`wolf_show_slice`](../../specs/edit-in-place.md#the-slice) moves the cursor before it sets the view** ([why](../../notes/runtime-nvim-decisions.md#the-slice)).
+
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 
 **Naming a buffer treats an existing swap for the candidate name as a collision, at every naming call site**, since naming creates the swap at once, on a path where nvim has not armed `SwapExists` ([mechanism](../../notes/runtime/nvim/init.lua.md#swapfile-stays-on), [why](../../notes/runtime-nvim-decisions.md#untitled-naming)).

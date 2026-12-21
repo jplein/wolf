@@ -1,6 +1,6 @@
 # Decisions of `runtime/nvim/`
 
-Last verified at commit `c387ce60d4a194641d655c5d0c540af52f60e883`.
+Last verified at commit `81580b08a835de115ca36befff675437b863839c`.
 
 The rationale for the decisions in [`runtime/nvim/README.md`](../runtime/nvim/README.md). The measurements behind the options are in [the captive Neovim's options](captive-nvim-options.md), those behind the command-line routing in [its own note](captive-nvim-command-line.md), and the mechanisms in [the `init.lua` mirror](runtime/nvim/init.lua.md).
 
@@ -89,6 +89,20 @@ An edit made while the completion menu is open fires `TextChangedP` alone. Measu
 The refit after each `wolf_windows` report runs once the report is sent, because core takes a frame only for a window whose `in_place` entry shows the frame's buffer, and a frame sent before the report that lists the window is dropped. A line no mark covers, as one `ggO` opens above the first unit, widens the range to it: without the widening the refit reported a top line of 2 over a view of line 1.
 
 A line opened with `O` above a unit's first line belongs to the unit above until the next table, by the gravity of [the marks](../specs/edit-in-place.md#the-unit-marks): `2GOx<Esc>` under a heading gave the heading's unit, its lines 1 to 2.
+
+## Acts
+
+The page follows the cursor only for a presentation that says the user acted ([Page rules](../specs/markdown-stylesheet.md#page-rules)), and only the refit sees which event moved the cursor. A `CursorMoved` refit is no act on its own: measured with `tools/nvim-probe.sh --ui` on two listed windows on one buffer, a focus change sent the windows report's refits, then `wolf_markdown_cursor` and a `CursorMoved` refit of the entered window, its cursor unchanged. So an act also needs the window's buffer, cursor or `changedtick` to differ from what its previous refit recorded.
+
+Every refit records, `refit_and_flush`'s and `WinScrolled`'s too, so the cursor the slice helper moves is recorded by the helper's own refit, and the `CursorMoved` that follows finds nothing new. Through the real helper, [The slice](edit-in-place-plan.md#the-slice-helper) shows `act` holding at 1 across four slices that each moved the cursor. A `TextChanged` refit counts only for the current window, since an edit fires it for every window on the buffer, another pane's included.
+
+Core counting the `Key`, `Paste` and `Mouse` events it sends was set aside. Core counts when it sends, so a presentation built from a snapshot published before the key's flush would carry the new count with the old cursor, and the key's own frame no new count. A session client replays the redraw fold, which cannot read the pump.
+
+## The slice
+
+The cursor moves first because a `gj` from outside the view scrolls the view. Measured with the probe's UI mode, `winrestview` first and `22gj` after it settled the view at top line 17, not the 20 asked; with the cursor moved first, every case settled as asked. Moved by `gj` and `gk`, the cursor keeps the mode: after `3Gi` the mode stayed `i`, and after `30Gv` the selection's start stayed on line 30, extended as Vim's own scroll extends it.
+
+The `skipcol` of a view that starts inside a wrapped line is the rows into the line times the window's width less its `textoff`, whatever `linebreak` does: `<C-e>` twice on a wrapped line of a 40-column window gave `skipcol` 40 and then 80, and a view at `skipcol` 40 counts 1 row of that line above it, though `linebreak` ends the line's first row at column 37.
 
 ## Cursor emit
 
