@@ -2260,7 +2260,7 @@ fn the_cursor_rides_inside_the_viewport_to_the_ranges_last_line() {
          block's last line, 125; left is the frame's table lines, its anchor plus the grid's \
          {rows} rows and the cursor's line. A line past 125 means the cursor left the range. \
          The frame is {at_200:?}",
-        at_200.rows
+        frame.rows
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }
