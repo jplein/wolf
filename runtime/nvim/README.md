@@ -78,7 +78,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **The [remapped scroll commands](../../specs/edit-in-place.md#vims-scroll-commands) are global mappings, defined as `init.lua` loads, that decide by the current window** ([why](../../notes/runtime-nvim-decisions.md#the-scroll-commands)).
 
-**Each in-place buffer's [search matches](../../specs/edit-in-place.md#search-matches) are checked on `SafeState`, which follows every command that can change them, several of which fire no other event when run over RPC.** They are sent only when the pattern, the case options or, while Neovim highlights them, the text changed ([measurement](../../notes/edit-in-place-measurements.md#search-matches)).
+**Each in-place buffer's [search matches](../../specs/edit-in-place.md#search-matches) are checked on `SafeState`, which follows every command that can change them, several of which fire no other event when run over RPC.** They are sent only in the cases [When the matches are sent](../../specs/edit-in-place.md#when-the-matches-are-sent) lists, never on every `SafeState` ([measurement](../../notes/edit-in-place-measurements.md#search-matches)).
 
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 
