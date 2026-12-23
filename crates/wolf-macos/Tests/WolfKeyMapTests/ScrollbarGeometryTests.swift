@@ -142,8 +142,8 @@ final class ScrollbarGeometryTests: XCTestCase {
         + "of the track, which its drag cannot invert")
   }
 
-  /// SG3: a window scrolled past its last screen, as `<C-e>` leaves one, keeps the thumb at
-  /// the track's end.
+  /// SG3: a window past its last screen, as a pane grown taller is until its rows are counted
+  /// again, keeps the thumb at the track's end.
   func testAWindowPastItsLastScreenKeepsTheThumbAtTheTracksEnd() {
     guard let g = geometry(pane: basePane, grid: baseGrid, 100, 95, 10, "100/95/10") else {
       return

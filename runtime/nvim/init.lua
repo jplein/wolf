@@ -2206,6 +2206,9 @@ function _G.wolf_setup_scroll_rows(chan)
 		counted[win] = c
 		return c
 	end
+	local function same_view(a, b)
+		return a.topline == b.topline and a.skipcol == b.skipcol and a.topfill == b.topfill
+	end
 	local function at_or_before(a, b)
 		if a.topline ~= b.topline then
 			return a.topline < b.topline
@@ -2234,7 +2237,7 @@ function _G.wolf_setup_scroll_rows(chan)
 		end
 		local v = view_of(win)
 		local old = c.view
-		if v.topline == old.topline and v.skipcol == old.skipcol and v.topfill == old.topfill then
+		if same_view(v, old) then
 			return
 		end
 		local crossed = math.abs(v.topline - old.topline)
@@ -2255,6 +2258,56 @@ function _G.wolf_setup_scroll_rows(chan)
 		end
 		c.view = v
 	end
+	-- The rows win shows from view v's first visible row to its document's end, up to height.
+	local function shown(win, v, height)
+		local range = { start_row = v.topline - 1, start_vcol = v.skipcol, max_height = height }
+		return rows(win, range) + v.topfill
+	end
+	-- Whether view v is at win's first row, any filler and virtual lines above line 1 shown, where
+	-- <C-y> scrolls nothing, though its :normal! still fires ModeChanged from insert mode.
+	local function at_top(win, v)
+		return v.topline == 1 and rows(win, { end_row = 0, end_vcol = v.skipcol }) <= v.topfill
+	end
+	-- Scrolls win up by Neovim's own <C-y> while it shows rows past its document's end, a line at
+	-- a time without 'smoothscroll', so that its last row is at its bottom or its first on top.
+	local function clamp(win)
+		local height = vim.fn.winheight(win)
+		if height < 1 then
+			return
+		end
+		vim.api.nvim_win_call(win, function()
+			local cursor = vim.fn.winsaveview()
+			local smooth = vim.wo[win].smoothscroll
+			local v = cursor
+			while true do
+				local n = height - shown(win, v, height)
+				if n <= 0 or at_top(win, v) then
+					break
+				end
+				vim.cmd("normal! " .. (smooth and n or 1) .. "\25")
+				local now = vim.fn.winsaveview()
+				if same_view(now, v) then
+					break
+				end
+				v = now
+			end
+			if v ~= cursor then
+				follow(win)
+			end
+			-- In insert mode :normal! moves a cursor past its line's end onto the last character, so it
+			-- is put back if it kept its line, or anywhere under 'smoothscroll', which keeps it in view.
+			local now = vim.fn.winsaveview()
+			local moved = now.lnum ~= cursor.lnum or now.col ~= cursor.col or now.coladd ~= cursor.coladd
+			if moved and (smooth or now.lnum == cursor.lnum) then
+				vim.fn.winrestview({
+					lnum = cursor.lnum,
+					col = cursor.col,
+					coladd = cursor.coladd,
+					curswant = cursor.curswant,
+				})
+			end
+		end)
+	end
 	-- Sends every counted window of the tabpage, unless the list is the one sent last.
 	local function emit()
 		local list, flat = {}, {}
@@ -2273,7 +2326,8 @@ function _G.wolf_setup_scroll_rows(chan)
 			vim.rpcnotify(chan, "wolf_scroll_rows", list)
 		end
 	end
-	-- Counts each window whose text or layout changed since its count, and forgets closed ones.
+	-- Counts each window whose text or layout changed since its count, follows the rest, stops
+	-- each at its document's end and forgets closed ones.
 	local function recount()
 		local live = {}
 		for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
@@ -2281,11 +2335,16 @@ function _G.wolf_setup_scroll_rows(chan)
 				local c = counted[win]
 				if c == nil or c.layout ~= layout_of(win) or c.tick ~= tick_of(win) then
 					c = count(win)
+				else
+					follow(win)
 				end
 				live[win] = c
 			end
 		end
 		counted = live
+		for win in pairs(live) do
+			clamp(win)
+		end
 		emit()
 	end
 	local function schedule()
@@ -2310,7 +2369,7 @@ function _G.wolf_setup_scroll_rows(chan)
 			else
 				follow(win)
 			end
-			local target = math.min(row, math.max(c.total - 1, 0))
+			local target = math.min(row, math.max(c.total - vim.fn.winheight(win), 0))
 			for _ = 1, 2 do
 				local n = target - c.above
 				if n == 0 then
@@ -2323,17 +2382,22 @@ function _G.wolf_setup_scroll_rows(chan)
 		emit()
 	end
 
-	-- Follows every counted window once the redraw after a scroll is done, since the redraw can
+	-- Follows every counted window and stops each at its document's end.
+	local function stop()
+		for win in pairs(counted) do
+			if vim.api.nvim_win_is_valid(win) then
+				follow(win)
+				clamp(win)
+			end
+		end
+		emit()
+	end
+	-- Stops every counted window once the redraw after a scroll is done, since the redraw can
 	-- scroll a window again, and the WinScrolled for that waits for the next input.
 	local settling = false
 	local function settle()
 		settling = false
-		for win, c in pairs(counted) do
-			if vim.api.nvim_win_is_valid(win) and c.layout == layout_of(win) then
-				follow(win)
-			end
-		end
-		emit()
+		stop()
 	end
 	vim.api.nvim_create_autocmd("WinScrolled", {
 		group = group,
@@ -2346,6 +2410,7 @@ function _G.wolf_setup_scroll_rows(chan)
 					else
 						schedule()
 					end
+					clamp(win)
 				end
 			end
 			emit()
@@ -2355,10 +2420,33 @@ function _G.wolf_setup_scroll_rows(chan)
 			end
 		end,
 	})
-	vim.api.nvim_create_autocmd(
-		{ "TextChanged", "TextChangedI", "BufWinEnter", "WinNew" },
-		{ group = group, callback = schedule }
-	)
+	-- Stops, before the redraw, a window whose view moved with no WinScrolled: Neovim compares a
+	-- view with the one before the last WinScrolled's clamp, so a scroll back there fires none.
+	vim.api.nvim_create_autocmd("SafeState", {
+		group = group,
+		callback = function()
+			for win, c in pairs(counted) do
+				if vim.api.nvim_win_is_valid(win) and not same_view(view_of(win), c.view) then
+					stop()
+					return
+				end
+			end
+		end,
+	})
+	-- Stops each window of a changed buffer at its end at once, where a count waits for
+	-- SCROLL_ROWS_RECOUNT_MS.
+	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+		group = group,
+		callback = function(ev)
+			for win in pairs(counted) do
+				if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == ev.buf then
+					clamp(win)
+				end
+			end
+			schedule()
+		end,
+	})
+	vim.api.nvim_create_autocmd({ "BufWinEnter", "WinNew" }, { group = group, callback = schedule })
 	vim.api.nvim_create_autocmd("OptionSet", {
 		group = group,
 		pattern = SCROLL_ROWS_OPTIONS,

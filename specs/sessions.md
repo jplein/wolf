@@ -85,7 +85,7 @@ The pane layout, the liveness and restart generation, the drawer's terminal, the
 
 An `op` is one call of a `CoreApi` method that returns nothing and blocks on nothing: input, focus and resizes, a `pane_op` of `SetArea`, the navigation-history moves, the terminal input, focus, size and visibility calls, the preview scroll and a held view, and the starts of the file and content searches, which return a handle at once ([Searches](#searches)). The server applies operations in the order they arrive, behind every earlier operation and request of the same client.
 
-A terminal's mouse and scroll operations carry the cell size, in pixels, that the client last gave that terminal through `resize_terminal`, or zero when it gave none. The server's core reads the pointer's position at that cell size, so the event lands on the cell its sender showed under the pointer, whichever client sized the terminal last.
+A terminal's `terminal_mouse` and `terminal_scroll` operations carry the cell size, in pixels, that the client last gave that terminal through `resize_terminal`, or zero when it gave none, and `terminal_scroll_to`, whose offset names a row of the scrollback and no pointer, carries none. The server's core reads the pointer's position at that cell size, so the event lands on the cell its sender showed under the pointer, whichever client sized the terminal last.
 
 The server keeps each attached client's last `set_terminal_shown` of each terminal and shows the terminal while any of them shows it. It leaves a terminal that no attached client has sent one of as it is, and drops a client's at its detach, so a client whose tab hides a terminal stops no other client's frames.
 

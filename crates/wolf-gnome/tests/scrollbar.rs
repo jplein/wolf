@@ -150,8 +150,8 @@ fn a_floored_thumb_travels_the_track_less_itself() {
     }
 }
 
-/// SB3: rows above past the last screen, as a window scrolled into its trailing blank rows
-/// reports, leave the thumb at the track's end rather than past it.
+/// SB3: rows above past the last screen, as a pane grown taller reports until its rows are
+/// counted again, leave the thumb at the track's end rather than past it.
 #[test]
 fn a_window_past_its_last_screen_keeps_the_thumb_at_the_end() {
     assert_thumb(

@@ -17,7 +17,8 @@
 //! - The captive Neovim starts with `background` dark, as `appearance.rs` records, and its
 //!   default colours change with `background`: measured on the pinned build under `--clean`,
 //!   `Normal` reads `fg` 14738154 and `bg` 1316379 dark and the two swapped light.
-//! - `<C-e>` scrolls a window whose text fits on screen, so its viewport's top line moves.
+//! - `<C-e>` scrolls a window whose document is taller than it, so its viewport's top line
+//!   moves: `init.lua` keeps one whose document fits at its first row.
 
 mod common;
 
@@ -30,8 +31,14 @@ use common::{
 use wolf_core::session::Replica;
 use wolf_core::{CoreApi, InputEvent, Key, Liveness, ServerOptions, Snapshot};
 
-/// The script's document: several lines, its first a heading no other text on screen holds.
-const DOC: &str = "# Replica heading\n\nline one\nline two\nline three\nline four\n";
+/// The script's document: more lines than the window has rows, its first a heading no other
+/// text on screen holds, and no `q`, which the script types and then looks for.
+const DOC: &str = "# Replica heading\n\nline one\nline two\nline three\nline four\n\
+    line five\nline six\nline seven\nline eight\nline nine\nline ten\nline eleven\nline twelve\nline thirteen\n\
+    line fourteen\nline fifteen\nline sixteen\nline seventeen\nline eighteen\nline nineteen\n\
+    line twenty\nline twenty one\nline twenty two\nline twenty three\nline twenty four\n\
+    line twenty five\nline twenty six\nline twenty seven\nline twenty eight\nline twenty nine\n\
+    line thirty\nline thirty one\nline thirty two\nline thirty three\nline thirty four\n";
 
 /// Text the script types at the start of the document.
 const TYPED: &str = "typedmark ";

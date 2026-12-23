@@ -1055,7 +1055,7 @@ async fn resize_grid(
 /// Scrolls window `win` to screen row `row` via the init.lua `wolf_scroll_to_row` helper,
 /// invoked over `nvim_exec_lua`, which runs it inside `nvim_win_call(win, …)` so it never
 /// touches the current window. Neovim reads an integer as an `i64`, so a row past `i64::MAX`
-/// goes as `i64::MAX`, which the helper clamps to the document's last row.
+/// goes as `i64::MAX`, which the helper clamps to the window's last screen.
 async fn scroll_to_row(nvim: &mut impl Rpc, win: i64, row: u64) -> Result<(), Box<CallError>> {
     let row = i64::try_from(row).unwrap_or(i64::MAX);
     send(

@@ -69,7 +69,7 @@ Wolf has no document representation of its own. Opening a file is `edit <path>` 
 
 ### 5. Scrolling belongs to Neovim; the scrollbar asks it to scroll
 
-The grid is sized to the visible viewport only, resized through `nvim_ui_try_resize` when the widget resizes. Scroll gestures are forwarded to Neovim as ordinary input; Neovim scrolls itself and emits `grid_scroll`. The editor widget is never placed inside a scrolled window that owns a tall child.
+The grid is sized to the visible viewport only, resized through `nvim_ui_try_resize` when the widget resizes. Scroll gestures are forwarded to Neovim as ordinary input; Neovim scrolls itself and emits `grid_scroll`, and Wolf's runtime stops each scroll at the window's last screen, where the document's last row is at its bottom ([the contract](init-lua-contract.md#wolf_setup_scroll_rowschan)). The editor widget is never placed inside a scrolled window that owns a tall child.
 
 A scrollbar is therefore a control that asks Neovim to scroll, and it is measured in screen rows: a window's document as Neovim wraps and folds it, its virtual lines included, so that the thumb keeps its size while soft-wrapped lines scroll by. `init.lua` counts the rows with `nvim_win_text_height` and sends them in [`wolf_scroll_rows`](init-lua-contract.md#wolf_setup_scroll_rowschan), and core publishes them per window handle in `Snapshot.scroll_rows`: the document's total, the rows above the window's first visible row and the window's height.
 
@@ -268,7 +268,7 @@ The front-end pushes `InputEvent`s onto an ordered FIFO channel that a single co
 
 Key translation happens in core, not the front-end: `key_to_notation` is the single source of Neovim notation, and a front-end delivers the already-shifted glyph for a printable character.
 
-A `Key`, `Mouse` or `Scroll` also dismisses a showing message toast unless that toast is a `confirm` prompt, and so does the same deliberate action aimed at a terminal pane: a key, text, paste, mouse press or scroll sent to its session, a `ToggleTerminal` in either direction, or a `FocusWin` into a terminal pane. A `confirm` prompt is never dismissed this way. A dismissal by a terminal pane's action fires the wake without bumping `seq`, since no redraw flush need follow it. The exemption for a scroll gesture landing over the toast lives in the front-end, which never forwards that gesture.
+A `Key`, `Mouse`, `Scroll` or `ScrollToRow` also dismisses a showing message toast, and so does the same deliberate action aimed at a terminal pane: a key, text, paste, mouse press or scroll sent to its session, a `ToggleTerminal` in either direction, or a `FocusWin` into a terminal pane. A `confirm` prompt is never dismissed this way. A dismissal by a terminal pane's action fires the wake without bumping `seq`, since no redraw flush need follow it. The exemption for a scroll gesture landing over the toast lives in the front-end, which never forwards that gesture.
 
 Several variants delegate to [helpers](init-lua-contract.md#on-demand-helpers) in `runtime/nvim/init.lua`, so their behaviour is defined there rather than in core ([`input.rs`](../crates/wolf-core/src/input.rs)).
 

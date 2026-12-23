@@ -128,6 +128,17 @@ A scroll moves `above` by the rows between the window's old first visible row an
 
 A fold opened or closed, or a virtual line added or removed, with no change to the text, waits for the next count. It defines `_G.wolf_scroll_to_row` and `_G.wolf_recount_scroll_rows` as closures over the counts.
 
+No window it counts shows rows past its document's end unless the whole document fits: one that does, as `nvim_win_text_height` counts the rows from its first visible row, is scrolled back by Neovim's own `<C-y>` until its last row is at its bottom or its first row at its top. So its rows above never pass its limit, its document's rows less its height, or `0` when the document fits. With `'smoothscroll'` the limit can lie partway into a wrapped line; without it `<C-y>` scrolls by whole lines, so the window can stop short of its limit, at the start of a line.
+
+The scroll back comes before the redraw, on `WinScrolled`, on a change to the window's text and on a `SafeState` that finds a window's view moved since it was followed, and again once the redraw after a scroll is done and at each count. A window that a grid resize makes taller waits for that count, so it can show rows past the end until `SCROLL_ROWS_RECOUNT_MS` passes.
+
+The scroll back puts back a cursor it moved within its line, as `:normal!` moves one past its line's end onto the last character in insert mode, and under `'smoothscroll'`, which keeps the cursor in view, one it moved to another line.
+
+**Decisions**
+
+- It counts the rows to the end afresh, up to a window's height of them, rather than reading the counts, which lag an edit by `SCROLL_ROWS_RECOUNT_MS` and a fold opened with no edit until the next count.
+- A `SafeState` check backs `WinScrolled`: Neovim compares each window's view with the one it held before the last `WinScrolled` ran, so once that callback has scrolled a window back, a scroll back to the view before it fires none. `SafeState` comes before the redraw whenever Neovim waits with nothing pending.
+
 #### `wolf_emit_current_file`, `wolf_emit_windows`, `wolf_emit_markdown_cursor`, `wolf_emit_drawer`
 
 Each is a closure exposed by its setup helper, over that helper's channel, so it exists only after that setup has run. Every caller guards with `if _G.wolf_emit_… then`.
@@ -184,7 +195,7 @@ It shares one local function with `wolf_rebuild_layout`'s edit leaves, so their 
 
 #### `wolf_scroll_to_row(win, row)`
 
-Scrolls `win` so that row `row` of its document, counted as [`wolf_scroll_rows`](#wolf_setup_scroll_rowschan) counts it, is its first visible row, then sends `wolf_scroll_rows` when the scroll changed it. A row past the document's last scrolls to its last row. `win` need not be current, and a window `wolf_scroll_rows` does not count, invalid or floating, does nothing. Core's `ScrollToRow` calls it.
+Scrolls `win` so that row `row` of its document, counted as [`wolf_scroll_rows`](#wolf_setup_scroll_rowschan) counts it, is its first visible row, then sends `wolf_scroll_rows` when the scroll changed it. A row past the window's limit, where [`wolf_setup_scroll_rows`](#wolf_setup_scroll_rowschan) stops every scroll, scrolls to the limit. `win` need not be current, and a window `wolf_scroll_rows` does not count, invalid or floating, does nothing. Core's `ScrollToRow` calls it.
 
 With `'smoothscroll'` off, which `init.lua` turns on, `<C-e>` and `<C-y>` scroll by lines, so the scroll lands off its row.
 
@@ -195,7 +206,7 @@ With `'smoothscroll'` off, which `init.lua` turns on, `<C-e>` and `<C-y>` scroll
 
 #### `wolf_recount_scroll_rows()`
 
-Has [`wolf_setup_scroll_rows`](#wolf_setup_scroll_rowschan) count the windows again, as after a change to a window's text width: once `SCROLL_ROWS_RECOUNT_MS` passes with no further change, a window whose text width changed is counted whole, and every window's height is read again. Core's `ResizeGrid` calls it after `nvim_ui_try_resize_grid`, which changes a window's text width and height but fires no `WinScrolled`, `WinResized` or `VimResized`.
+Has [`wolf_setup_scroll_rows`](#wolf_setup_scroll_rowschan) count the windows again, as after a change to a window's text width: once `SCROLL_ROWS_RECOUNT_MS` passes with no further change, a window whose text width changed is counted whole, and every window's height is read again, so a window the resize made taller is stopped at its limit. Core's `ResizeGrid` calls it after `nvim_ui_try_resize_grid`, which changes a window's text width and height but fires no `WinScrolled`, `WinResized` or `VimResized`.
 
 #### `wolf_close_tab()`
 

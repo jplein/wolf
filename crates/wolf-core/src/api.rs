@@ -1458,10 +1458,11 @@ impl WolfCore {
     /// [`InputEvent::ScrollToRow`]).
     ///
     /// Neovim scrolls by its own `<C-e>` or `<C-y>`, so the cursor moves only as a scroll moves
-    /// it, and a row past the document's last scrolls to its last. Window `win` need not be
-    /// current; an invalid or floating one does nothing. It dismisses a showing toast as a
-    /// [`Scroll`](InputEvent::Scroll) does. Enqueued on the ordered input channel behind the
-    /// input queued before it, and dropped as typing is across a restart.
+    /// it, and a row past the window's last screen, its document's rows less its height, scrolls
+    /// to that screen. Window `win` need not be current; an invalid or floating one does nothing.
+    /// It dismisses a showing toast as a [`Scroll`](InputEvent::Scroll) does. Enqueued on the
+    /// ordered input channel behind the input queued before it, and dropped as typing is across
+    /// a restart.
     pub fn scroll_to_row(&self, win: i64, row: u64) {
         self.send_input(InputEvent::ScrollToRow { win, row });
     }
