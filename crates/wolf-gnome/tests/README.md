@@ -13,7 +13,7 @@ The devShell is not optional: it supplies GTK, exports `WOLF_NVIM_BIN` and `WOLF
 
 Each file's `//!` doc says what it covers.
 
-Most test the library's pure code, with no display, Neovim or compositor: keys; a pane drag's gesture; a scrollbar's geometry in rows, its presses, its drag's pace and its fade; the drawer divider's arithmetic, the `gtk::Paned` chain's, pane damage and a wake's passes; the preview's link refusals, navigation, width, colours and scroll report; the sidebar's search panel and toggles; the overlay list's scrolling, the file picker's rows, and the terminal pickers' rows, placeholders, open refusal and Rename Terminal's target.
+Most test the library's pure code, with no display, Neovim or compositor: keys; a pane drag's gesture and its ghost's place; a scrollbar's geometry in rows, its presses, its drag's pace and its fade; the drawer divider's arithmetic, the `gtk::Paned` chain's, pane damage and a wake's passes; the preview's link refusals, navigation, width, colours and scroll report; the sidebar's search panel and toggles; the overlay list's scrolling, the file picker's rows, and the terminal pickers' rows, placeholders, open refusal and Rename Terminal's target.
 
 The pure tests also cover tabs' titles, focus, bar placement, closing and moving, and Close Window and Quit; the titlebar's background; the command line's scroll; the saved state, the launch restore, window stacking, Open Folder, a request from outside Wolf and the `wolf` command's window and tab commands; terminal panes; the session and remote seams; Save As; the About text; and the frame-time instrument with nothing armed.
 

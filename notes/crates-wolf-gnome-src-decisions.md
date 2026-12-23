@@ -114,7 +114,7 @@ A weight is a proportion of width everywhere it appears, and a divider drag move
 
 ## The pane drag
 
-A press that arms a pane drag is held back until it moves past GTK's threshold or comes up as a click, its modifier is Ctrl+Alt because GNOME's window manager takes Super, and a preview's page keeps its own Ctrl+Alt press. [The pane drag](wolf-gnome/the-pane-drag.md) gives the reasons and what GTK cancels.
+A press that arms a pane drag is held back until it moves past GTK's threshold or comes up as a click, its modifier is Ctrl+Alt because GNOME's window manager takes Super, and a preview's page keeps its own Ctrl+Alt press. [The pane drag](wolf-gnome/the-pane-drag.md) gives the reasons, what GTK cancels, and where the fill and the ghost paint.
 
 ## The scrollbar
 

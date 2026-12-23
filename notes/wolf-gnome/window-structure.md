@@ -70,7 +70,7 @@ Its tab bar selector matches the bar in either place, and the in-header geometry
 
 The themed background holds while the window is inactive, by the user's decision. libadwaita's own `:backdrop` rules swap both bars to `--headerbar-backdrop-color`, but GTK takes each property from the highest-priority provider with a matching rule before it compares specificity. The one rule at application priority matches in every state, so it outranks them with no `:backdrop` selector of its own, while libadwaita's backdrop dimming of the bars' contents, a filter, stays.
 
-The overlay's children are added a pane drag's fill, then empty state, then message toast, then completion popup, then picker, then command palette, then buffer picker, then the terminal pickers, then crash overlay, then restart banner, and that order is the stacking. Project search is not among them: it is a sidebar page.
+The overlay's children are added a pane drag's fill, then its ghost, then empty state, then message toast, then completion popup, then picker, then command palette, then buffer picker, then the terminal pickers, then crash overlay, then restart banner, and that order is the stacking. Project search is not among them: it is a sidebar page.
 
 At most one transient overlay is open — the shell closes the others when it opens one — so their relative order is not observable, while each must sit above the empty state or it would open invisibly in a project-less window. The toast and the popup are above the empty state for the same reason, since a tab's Neovim runs in a project-less window too and its messages have to be readable there, and below every transient overlay so a message is never drawn over rows the user just opened.
 
