@@ -34,7 +34,9 @@ The file lands through a `stdpath("data")/site/spell` link because that data dir
 
 ## Command-line routing
 
-Each alternative fails ([measurements](captive-nvim-command-line.md#measurements)). An abbreviation matches one spelling, `QuitPre` cannot refuse a quit, and a `<CR>` map stops the remaining abbreviations from expanding. A `WinNew` reporter cannot refuse a quit either, and would fire for the windows Wolf already reports on its own paths. `:WolfEx` takes no `bar`, so the rest of the line reaches it whole.
+Each alternative fails ([measurements](captive-nvim-command-line.md#measurements)). A routed split drops `:tab`, since a tab's Neovim holds one tabpage, and a routed quit or close drops its modifiers, so `:confirm q` refuses as `:q` does rather than asking.
+
+An abbreviation matches one spelling, `QuitPre` cannot refuse a quit, and a `<CR>` map stops the remaining abbreviations from expanding. A `WinNew` reporter cannot refuse a quit either, and would fire for the windows Wolf already reports on its own paths. `:WolfEx` takes no `bar`, so the rest of the line reaches it whole.
 
 ## Quit
 
@@ -44,7 +46,9 @@ In a session server's Neovim the tab's close detaches it and the session keeps e
 
 ## `:bd` and `:bw`
 
-Neovim keeps a window showing the deleted buffer only when it is the tabpage's last non-floating window, which the drawer stops a pane from being. So when a deletion would empty every window but the drawer, and the drawer is not current, the current window first shows the buffer Neovim would pick there, or a new empty one, and Neovim's own command then runs, so a `wolf --wait` on the buffer still ends with `0`. That buffer is the one a port of Neovim 0.12's `do_buffer_ext` picks. An error echoes as its `E…` message because a Lua user command would print a traceback.
+Neovim keeps a window showing the deleted buffer only when it is the tabpage's last non-floating window, which the drawer stops a pane from being. So when a deletion would empty every window but the drawer, and the drawer is not current, the current window first shows the buffer Neovim would pick there, or a new empty one, and Neovim's own command then runs, so a `wolf --wait` on the buffer still ends with `0`. That buffer is the one a port of Neovim 0.12's `do_buffer_ext` picks.
+
+A target counts as deleted only with `!` or when unmodified, so a refused `:bd` of a modified buffer switches nothing. An error echoes as its `E…` message because a Lua user command would print a traceback.
 
 ## Buffer emits
 
@@ -54,7 +58,7 @@ What every window shows, its full width and its preview source travel in one `wo
 
 ## Background binds
 
-`wolf_emit_windows`'s `nvim_list_wins()` sweep reads no current window, so its re-emit after a background bind only makes the update independent of autocmd ordering.
+The bind's autocommands run with the target window current, so the current-file emit they drive describes the background pane, which `wolf_emit_current_file` after the bind corrects. `wolf_emit_windows`'s `nvim_list_wins()` sweep reads no current window, so its re-emit after a background bind only makes the update independent of autocmd ordering.
 
 ## Current-file notifications
 
@@ -66,7 +70,7 @@ Nothing but a page, a preview's or an edit-in-place pane's, reads the Markdown c
 
 ## In-place windows
 
-`init.lua` cannot see the pane model, which is core's, so core tells it which windows edit in place. A list replaced whole needs no per-window cleanup when a pane closes or flips, and a fresh Neovim starts with none. A split copies no window variable, measured on the pinned Neovim as `exists("w:foo")` reading `0` after `let w:foo = 1` and `:split`, so a window variable would have to be set anew on every split, where the list is what core already holds.
+`init.lua` cannot see the pane model, which is core's, so core tells it which windows edit in place. It lists windows because two panes on one buffer can differ in mode. A list replaced whole needs no per-window cleanup when a pane closes or flips, and a fresh Neovim starts with none. A split copies no window variable, measured on the pinned Neovim as `exists("w:foo")` reading `0` after `let w:foo = 1` and `:split`, so a window variable would have to be set anew on every split, where the list is what core already holds.
 
 ## Unit tables
 
@@ -88,7 +92,7 @@ An edit made while the completion menu is open fires `TextChangedP` alone. Measu
 
 `ModeChanged` is among the events because a selection's ends can change with no other event: `<Esc>` in Visual mode moves no cursor and fires none of the others, so without it the range stayed on the selection until the next key. `d` and `gv` fire `ModeChanged` first, after the edit or the move, so its refit is the one that counts the act. Measured with `tools/nvim-probe.sh --ui` on a list document, each of `v`, `j`, `<Esc>`, `gv`, `d` and `o` sent one refit, and `<Esc>` and `d` each reached the collapsed range's frame in the flush that carried its `mode_change`.
 
-An autocommand's refit sends nothing while the window stands as its last refit left it ([The refit](../specs/edit-in-place.md#the-refit)), since every key otherwise sent the same `wolf_refit` twice: the `CursorMoved` refit's pin of the top line fires `WinScrolled`, whose refit repeated it, and `d` fires `CursorMoved`, `ModeChanged` and `TextChanged` together. With the skip, each key of [Visual mode across two units](edit-in-place-plan.md#visual-mode-across-two-units) sends one.
+An autocommand's refit sends nothing while the window stands as its last refit left it ([The refit](../specs/edit-in-place.md#the-refit)), since every key otherwise sent the same `wolf_refit` twice: the `CursorMoved` refit's pin of the top line fires `WinScrolled`, whose refit repeated it, and `d` fires `CursorMoved`, `ModeChanged` and `TextChanged` together. With the skip, each key of [Visual mode across two units](edit-in-place-measurements.md#visual-mode-across-two-units) sends one.
 
 The refit after each `wolf_windows` report runs once the report is sent, because core takes a frame only for a window whose `in_place` entry shows the frame's buffer, and a frame sent before the report that lists the window is dropped. A line no mark covers, as one `ggO` opens above the first unit, widens the range to it: without the widening the refit reported a top line of 2 over a view of line 1.
 

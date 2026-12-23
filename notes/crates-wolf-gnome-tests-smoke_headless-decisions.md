@@ -60,7 +60,7 @@ Each guard's tables are built from the assertion constants rather than retyped, 
 
 The preview-link smoke's source and target live in a subdirectory because the captive Neovim resolves a relative path against its working directory. With both at the project root, a missing base URI resolves the raw href to the same file the correct base does, and the smoke stays green with the feature reverted, so moving either fixture back to the root silently disarms it.
 
-A new scenario parks the cursor off the asserted row because the block cursor turns the glyph beneath it into noise, and keeps the sparse-text segmentation because the default mode reads nothing on the light-on-dark grid. A terminal marker gets a row of its own because a pane resize makes readline redraw and clear the prompt row.
+A new scenario parks the cursor off the asserted row because the block cursor turns the glyph beneath it into noise, and keeps the sparse-text segmentation because the default mode reads nothing on the light-on-dark grid. A terminal marker gets a row of its own because a pane resize makes readline redraw and clear the prompt row. An OCR term on an edit-in-place page sits outside the cursor's unit because the slot shows that unit as raw source in the code face.
 
 A `pango-view` render is no measure of an OCR term: it reads the search status's `failed:` intact, where the sidebar's capture reads `faile` on every run.
 
@@ -96,7 +96,7 @@ They live in this binary because a cage is spawned only through `cage_command`, 
 
 The payload runs the script its test writes beside the page, so the active range's DOM tests take the same cage path, for the same reasons, and both measure the page a pane loads.
 
-The active range's tests cap the page's root, because an edit-in-place page's root is capped by default, and only a root with a side margin tells a left edge `slot()` answers in the document's coordinates from one read against the root.
+The active range's tests cap the page's root, because an edit-in-place page's root is capped by default, and only a root with a side margin tells a left edge `slot()` answers in the document's coordinates from one read against the root. `cell.markdown` also runs on a full-width root so that `metrics()` is judged on one as well as on a capped one.
 
 No app, Neovim or input runs, so the scenario waits for no readiness: its `exec` line carries arguments, which `is_launch_line` does not take for a launch. The view comes from the app's own `new_preview_view` and the page from `preview_page`, with the app's scheme, settings, script and content security policy, so the tests measure the page a pane loads rather than a copy of it.
 
