@@ -40,7 +40,8 @@ A packaged smoke launches the store binary under `cage` with every devShell expo
 | Divider drag-to-resize (persisted weights)                                                            | `feat/macos-pane-dividers` (`5f8becb`, `03a4647`) / `linux-feat/divider-drag` | [x]   | [x]   |
 | Mouse input (click to position, drag to select)                                                       | `feat/mac-panes` (`9051f0f`) / `linux-feat/mouse-scroll`                      | [x]   | [x]   |
 | Scroll / trackpad input                                                                               | `feat/mac-panes` (`9051f0f`, `4b7fdc5`) / `linux-feat/mouse-scroll`           | [x]   | [x]   |
-| Synthetic per-pane scrollbars from `win_viewport`                                                     | `feat/mac-panes` (`9051f0f`) / `linux-feat/grid-geometry`                     | [x]   | [x]   |
+| Synthetic per-pane scrollbars                                                                         | `feat/mac-panes` (`9051f0f`) / `linux-feat/grid-geometry`                     | [x]   | [x]   |
+| Scrollbar in screen rows, with a thumb drag, a track click and the bar shown on hover                 | `regina/task/drag-and-scroll/5`                                               | [x]   | [ ]   |
 | Max column width (`PaneContainerView.maxGridCols` / `editor_inset::MAX_GRID_COLS` cap, centered grid) | `feat/mac-panes` (`b6f545c`) / `linux-feat/grid-geometry`                     | [x]   | [x]   |
 | "Use full width for content" toggle                                                                   | `feat/use-whole-width` / `linux-feat/grid-geometry`                           | [x]   | [x]   |
 | Text attributes: bold / italic / underline                                                            | `feat/paint-special-attributes` (`0cdaedd`)                                   | [x]   | [x]   |

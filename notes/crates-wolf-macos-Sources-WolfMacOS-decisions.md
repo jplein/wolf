@@ -4,7 +4,7 @@ Last verified at commit `3a62e0a429331b259be6cf829d920fdd22556c56`.
 
 The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md).
 
-Two parts hold sections of their own: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; and [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
+Parts hold sections of their own: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers; and [the scrollbar's](crates-wolf-macos-Sources-WolfMacOS-decisions-scrollbar.md), on a pane's scrollbar as a control. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
 
 ## Text input
 
@@ -52,7 +52,7 @@ A drag's floor is the view's, in points: `MIN_PANE_COLS` columns or `MIN_PANE_RO
 
 ## What a render wake repaints
 
-A render wake invalidates only what changed since the previous wake's sample, as [WolfKeyMap's](../crates/wolf-macos/Sources/WolfKeyMap/README.md) [`GridDamage`](../crates/wolf-macos/Sources/WolfKeyMap/Render/GridDamage.swift) decides. New default colours, cell geometry, view size or set of shown panes repaint the whole view. A change to what a pane's paint reads besides its cells, such as its rectangle, statusbar text or scrollbar viewport, repaints that pane.
+A render wake invalidates only what changed since the previous wake's sample, as [WolfKeyMap's](../crates/wolf-macos/Sources/WolfKeyMap/README.md) [`GridDamage`](../crates/wolf-macos/Sources/WolfKeyMap/Render/GridDamage.swift) decides. New default colours, cell geometry, view size or set of shown panes repaint the whole view. A change to what a pane's paint reads besides its cells, such as its rectangle, statusbar text or scrollbar's rows, repaints that pane.
 
 Otherwise a pane repaints the rows whose version changed, compared by inequality ([why](../crates/wolf-macos/Sources/WolfKeyMap/Render/GridDamage.swift)), and none when its stamp did not move. The cursor's old and new cells repaint on their own, because a cursor move stamps no grid.
 
@@ -176,7 +176,7 @@ A pane drag's fill, `PaneDropOverlayView`, is inserted below `overlayFloor` each
 
 - Only windows Wolf opens itself become panes, as [Split panes — present limitations](../specs/architecture.md#split-panes--present-limitations) says.
 - Content is capped at `PaneContainerView.maxGridCols` columns and centered in a wider pane, with an editor's margins painted in the grid's own background and a preview's in the page's.
-- Scrollbar thumbs are non-interactive; thumb-drag is deferred.
+- Under "Jump to the next page", a press held on a scrollbar's track pages once, and pages no further while the button stays down.
 - Appearance flows one way only: the colorscheme reaches the cursor, the titlebar, the message toast and a preview page's colours, but no OS colour reaches Neovim's highlight groups, and the OS reaches Neovim only as the resolved `background` ([Theming](../specs/architecture.md#theming)).
 - Markdown preview ships one theme. Cursor-follow anchors to the containing block's top inside a fenced code block, an HTML block or a table, and inside a paragraph hard-wrapped across several short source lines; an image's alt text collapses to a single anchor just after the image. The marker rules are in [the preview position-marker contract](wolf-core/preview.md#the-preview-position-marker-contract).
 - A symbols-face icon draws unscaled, about one em wide, over part of the cell after it, rather than fitted to its own cell as Ghostty fits it.
