@@ -36,6 +36,10 @@ A page shows another body than the frame names, or is presented, in one script t
 
 What the pane records as presented is what the page holds, so a wake sends nothing the page already shows. So nothing is presented while a full load is in flight, and the last load's finish presents unconditionally, since no wake may follow.
 
+The match string goes by the same rule. `page_paint` holds the string the page was last handed, so a wake hands nothing the page holds, and `page_presentation::paint_due` hands core's string only when it is one and differs. It rides the present's or the swap's script, so no frame of the web view shows a swapped body without its ranges, and goes alone otherwise, outside the active-range log.
+
+What the pane records as handed to a page, the presentation, the match string and the view asks, goes with the web view, when the page's kind changes and when a full load replaces the page, all through `PaneWidgets::drop_page_records`. One rule holds on both front-ends, macOS's `forgetPageRecords(win:)` included, so the two do not drift.
+
 WebKitGTK reports nothing of a full load that another supersedes before its `Started`, and cancels one that has started, which reports a `load-failed` of `NetworkError::Cancelled` and then its `Finished` before the next load starts. [`preview_loads.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_loads.rs)'s smokes measure both with `nix develop --command cargo test -p wolf-gnome --test smoke_headless -- preview_loads::`. So neither a flag nor a count of loads tells the last load's finish: a flag clears at the outgoing page's finish, and a count waits on one that never comes.
 
 A scratch page without core's `data:` fonts is not cancelled: it runs on to its `Finished` with no `load-failed`, so a probe of this loads core's page. Either way the outgoing load's `Finished` comes before the next `Started`, which is all `FullLoad` reads, so the pane connects no `load-failed` handler.
@@ -44,7 +48,7 @@ A view therefore holds `preview_ui::FullLoad`, which ends the full load in fligh
 
 GNOME's plain grid draws no hollow cursor, so the focus a presentation carries is the test the terminal cursor takes, the active pane of the focused window. A window's activation change brings no wake, so the pane presents each page again when that focus changes.
 
-Every page web view carries `ACTIVE_RANGE_SCRIPT`, a preview's too, because Preview and Edit over an in-place pane keep the view and its page. A page that becomes a preview's is sent a deactivation, and a page that becomes an edit-in-place page is presented its frame and asked its grid, with no reload.
+Every page web view carries `ACTIVE_RANGE_SCRIPT`, a preview's too, because Preview and Edit over an in-place pane keep the view and its page. A page that becomes a preview's is sent a deactivation, `DEACTIVATE_JS`, which also clears its painted ranges with `paint('')`, and a page that becomes an edit-in-place page is presented its frame and asked its grid, with no reload. `paint()` keeps its string across `deactivate()`, and a preview that shows the same body takes no swap, so without the clear the preview would keep the highlights.
 
 ## The page's grid
 
@@ -58,9 +62,9 @@ The pane asks an edit-in-place page its view from the scroll report every page c
 
 A grid answer that sends Neovim a resize asks nothing, since core could read a view sent with it against the grid from before it, by the order of a resize and its grid that the macOS note measures. The resized grid's refit brings a frame, whose present asks. Nothing is asked of a page whose full load is in flight, since the last load's finish presents, and so asks.
 
-`page_presentation::ViewAsks` keeps one ask of a page out and asks once more when another was wanted meanwhile, so a scroll gesture sends a bounded stream rather than an ask for each report. It drops an answer equal to the last forwarded, which [The slice request](crates-wolf-core-src-markdown-decisions-active-range.md#the-slice-request) relies on so that two session clients never move the slice back and forth.
+`page_presentation::ViewAsks` keeps one ask of a page out and asks once more when another was wanted meanwhile, so a scroll gesture sends a bounded stream rather than an ask for each report. It drops an answer equal to the last forwarded, which [The slice request](crates-wolf-core-src-markdown-decisions-active-range.md#the-slice-request) relies on so that two session clients never move the slice back and forth. A view that a page that comes back forwards again, though equal to the last, goes once, so that reasoning stands.
 
-The record belongs to the web view and is cleared with it, as what the pane presented is. A page that becomes a preview's keeps it, as macOS's does, and an answer that arrives once the page is a preview's is taken as none, so nothing is forwarded for it.
+The record goes with the web view, and also at a kind change and at a full load, with the page's other records. A pane that shows a preview drops its mode ([Edit in place](../specs/pane-model.md#edit-in-place)), so its window leaves the list `wolf_set_in_place` holds, and Neovim then drops the window's view ([What Neovim holds of the viewport](../specs/edit-in-place.md#what-neovim-holds-of-the-viewport)). The answer last forwarded then no longer says what Neovim holds. An answer that arrives once the page is a preview's is taken as none, so nothing is forwarded for it.
 
 ## Following the cursor
 

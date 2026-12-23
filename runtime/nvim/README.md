@@ -78,6 +78,8 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **The [remapped scroll commands](../../specs/edit-in-place.md#vims-scroll-commands) are global mappings, defined as `init.lua` loads, that decide by the current window** ([why](../../notes/runtime-nvim-decisions.md#the-scroll-commands)).
 
+**Each in-place buffer's [search matches](../../specs/edit-in-place.md#search-matches) are checked on `SafeState`, which follows every command that can change them, several of which fire no other event when run over RPC.** They are sent only when the pattern, the case options or, while Neovim highlights them, the text changed ([measurement](../../notes/edit-in-place-measurements.md#search-matches)).
+
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 
 **Naming a buffer treats an existing swap for the candidate name as a collision, at every naming call site** ([mechanism](../../notes/runtime/nvim/init.lua.md#swapfile-stays-on), [why](../../notes/runtime-nvim-decisions.md#untitled-naming)).
@@ -87,6 +89,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 - `:bunload`, the ranged or counted forms of `:bd` and `:bw` (`:3bd`, `:%bd`) and a scripted `bdelete` reach Neovim's own commands, which close the tab's last pane beside the drawer.
 - A quit, close or split that another command runs, such as `vim.cmd`, `:execute`, `:global`, `:windo` or a `<Cmd>` map, reaches Neovim's own command: a split gets no pane, and a quit of the last window exits Neovim.
 - The remapped `H`, `M` and `L` add no jump, so `<C-o>` does not return from one.
+- The search matches a page paints differ from Neovim's own highlight in `'magic'` and, after `*` or `#`, in `'smartcase'`, as [Search matches](../../specs/edit-in-place.md#search-matches) says.
 - A `:qa` that a session server refuses for a running program has already ended the tab's waits with `0`, since the server refuses after `do_quit` has notified it.
 - `:q!` on a pane that is not the tab's last hides its buffer with the changes, where Neovim's own unloads it, so a later `:q!` on the last pane refuses on that buffer with E162.
 - The tabpage lockout is best-effort: obscure typed variants, user abbreviations of the `:tab*` commands and scripted `nvim_*` tabpage calls are not caught.

@@ -6,7 +6,7 @@ The AppKit application: windows, views, menus, and the coordinator that owns the
 
 ## Layout
 
-Its subdirectories are folders of this module, not modules, and this README covers them but `Pickers/`.
+Its subdirectories are folders of this module, not modules.
 
 - `AppDelegate` is the coordinator: launch and restore, the live tabs, the window state and the menus' actions.
 - `AppMenu` and `CommandDispatcher` follow [the command lifecycle](../../../../specs/command-lifecycle.md).
@@ -29,14 +29,13 @@ Its subdirectories are folders of this module, not modules, and this README cove
 ## The editor area
 
 - `PaneContainerView` is a flat view that paints every pane itself, never a tree of nested split views ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-flat-pane-view-not-nested-split-views)).
-- The view paints the layout core's [pane model](../../../../specs/pane-model.md) publishes and sends core every layout operation, keeping no pane state; an operation outside a render wake reads the layout again through `applyLayout()` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
-- A divider or drawer-edge drag floors each side by `DividerDragSeam` and `DrawerLayout.draggedWeight` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
+- The view paints the layout core's [pane model](../../../../specs/pane-model.md) publishes and sends core every layout operation, keeping no pane state; an operation outside a render wake reads the layout again through `applyLayout()`, and a divider or drawer-edge drag floors each side by `DividerDragSeam` and `DrawerLayout.draggedWeight` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
 - A new per-window map is cleared in `resetAfterRestart()`, or it survives a crash-restart.
 - A new input to `draw` joins `PanePaintKey` or `ViewPaintKey`, or a render wake leaves it stale on screen ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#what-a-render-wake-repaints)).
 - A painter fills a whole row's backgrounds before it draws the row's glyphs ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and a drawing subview of `PaneContainerView` clips to its bounds ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-terminal.md#terminal-panes)).
 - A terminal view or a preview web view a [zoom](../../../../specs/pane-model.md#zoom) hides is kept with `isHidden` set, never removed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
 - A click that focuses a pane goes through `focusClickedPane`, which sends `pane_focus` ([Focus](../../../../specs/pane-model.md#focus), [why](../../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
-- A site that refuses or fails a user action says why through `PaneContainerView.refuse(_:)`, and a programming error or developer diagnostic through `NSLog` alone.
+- A refused or failed user action says why through `PaneContainerView.refuse(_:)`, and a programming error or diagnostic through `NSLog` alone.
 
 ## Terminal panes
 
@@ -48,12 +47,12 @@ Its subdirectories are folders of this module, not modules, and this README cove
 
 - A preview's web view follows [Preview trust](../../../../specs/preview-trust.md), through `PaneContainerView.previewWorld` and `loadPreviewDocument`.
 - `WolfKeyMap`'s `PageHostSeam` and `PreviewScrollSeam`, `PaneContainerView+Preview.swift`, `PreviewScrollStateHandler` and `PreviewNavigationDelegate` share a model of how a document reaches its web view; read [it](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view) before changing any of them.
-- An edit pane that edits in place hosts its page through the preview's code, keyed by window, so this section's rules, and the zoom's and the overlays' rules for a preview's web view, hold for its web view. A behaviour that differs by kind of page is a `PageHostSeam.Kind` answer, never a copy of the hosting ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
+- An edit pane that edits in place hosts its page through the preview's code, so this section's rules, and the zoom's and the overlays' for a preview's web view, hold for its web view. A behaviour that differs by kind of page is a `PageHostSeam.Kind` answer, never a copy of the hosting ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
 - An edit-in-place page gives the keyboard back to `PaneContainerView` after a click's focus and at every wake ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-keyboard)), `scrollWheel` takes no wheel over its pane to Neovim ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-wheel-and-the-synthetic-scrollbar)), and a local file clicked in it never goes to `preview_file` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-clicked-local-link)).
-- An edit-in-place page shows its window's frames as [Presenting frames](../../../../specs/edit-in-place.md#presenting-frames) says, read through `in_place_frame` and told through `WolfKeyMap`'s `PagePresentationSeam` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-active-range)).
+- An edit-in-place page shows its window's frames and core's match string as [Presenting frames](../../../../specs/edit-in-place.md#presenting-frames) says, read through `in_place_frame` and told through `WolfKeyMap`'s `PagePresentationSeam` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-active-range)).
 - While a pane shows its edit-in-place page, `syncGridSizes` leaves its grid alone, which is sized as [The pane's grid](../../../../specs/edit-in-place.md#the-panes-grid) says ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-grid)).
-- An edit-in-place page's view goes to core as [The slice](../../../../specs/edit-in-place.md#the-slice) says, its scroll posted at once to `PageScrollHandler`, never through the scroll-state report, which waits for an animation frame ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-view)).
-- A completion popup anchored to a cell of a pane that shows its edit-in-place page opens under the box the page's [`cell()`](../../../../specs/edit-in-place-page.md#the-cell) answers, through `PagePresentationSeam.CellAnchor`: it asks when its cell changes, after each present to that page and on each scroll report from it, and takes only the latest ask's answer. A later view placed by a cell of that grid does the same, and `firstRect(forCharacterRange:)` answers a terminal pane alone ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-cell-of-the-page)).
+- An edit-in-place page's view goes to core as [The slice](../../../../specs/edit-in-place.md#the-slice) says, its scroll posted at once to `PageScrollHandler`, never through the scroll-state report ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-view)).
+- A completion popup anchored to a cell of an edit-in-place page's grid opens under the box the page's [`cell()`](../../../../specs/edit-in-place-page.md#the-cell) answers, through `PagePresentationSeam.CellAnchor`, and so does a later view placed by a cell of that grid ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-cell-of-the-page)).
 - A preview's web view spans its pane below the statusbar strip, and its page caps its own content ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width)).
 - A responder between a preview's web view and the window passes every command it does not handle on to `super` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview)).
 

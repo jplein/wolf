@@ -184,6 +184,158 @@ return { rows: m.rows, median: t[20], max: t[39] };
 
 On a 6,000-line buffer `matchbufline()` returned 6,000 matches of a literal word in 5.4 ms, and 12,000 matches of a very-magic alternation in 36 ms.
 
+The probes below ran from the repository root, on macOS unless a line says otherwise. Each script is written with a quoted heredoc into one scratch directory:
+
+```sh
+p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
+```
+
+### Which event follows each command
+
+`events.lua` records the events that fire, and `SafeState` with `v:hlsearch` and `@/`:
+
+```sh
+cat > "$p/events.lua" <<'EOF'
+_G.seen = {}
+local g = vim.api.nvim_create_augroup("Probe", { clear = true })
+for _, name in ipairs({ "SafeState", "CursorMoved", "CmdlineLeave", "OptionSet", "TextChanged", "TextChangedI" }) do
+  vim.api.nvim_create_autocmd(name, { group = g, callback = function()
+    _G.seen[#_G.seen + 1] = name == "SafeState" and ("SafeState(" .. vim.v.hlsearch .. "," .. vim.fn.getreg("/") .. ")") or name
+  end })
+end
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { "alpha one", "beta two", "alpha beta", "gamma" })
+EOF
+steps=()
+for k in '/alpha<CR>' '?beta<CR>' '*' '#' ':nohlsearch<CR>' 'n' ':let @/ = "gamma"<CR>' ':set ignorecase<CR>' 'ggAx'; do
+  steps+=(--ex 'lua _G.seen = {}' --keys "$k" --eval 'luaeval("table.concat(_G.seen, \" \")")')
+done
+nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --lua "$p/events.lua" "${steps[@]}"
+```
+
+It printed one line per command. `SafeState(1,alpha)` follows `/alpha<CR>`, `SafeState(1,beta)` follows `?beta<CR>`, and `SafeState(1,\<beta\>)` follows `*` and `#`. `:nohlsearch` gives `SafeState(0,…)` with only `CmdlineLeave` before it, and `n` gives `SafeState(1,…)`.
+
+`:let @/ = "gamma"` gives `SafeState(1,gamma)`, `:set ignorecase` gives `OptionSet` then `SafeState`, and `ggAx` gives `CursorMovedI TextChangedI SafeState`. An earlier probe showed one `SafeState` after each Insert-mode key of `Aab`.
+
+### What one send costs
+
+`cost.lua` times one unbounded `matchbufline()` of 20,000 literal matches, one per line, with the flatten and the `rpcnotify`:
+
+```sh
+cat > "$p/cost.lua" <<'EOF'
+local lines = {}
+for i = 1, 20000 do lines[i] = "alpha line " .. i .. " of the document" end
+local buf = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+vim.bo[buf].filetype = "markdown"
+local out = {}
+for run = 1, 7 do
+  local t0 = vim.uv.hrtime()
+  local ms = vim.fn.matchbufline(buf, "alpha", 1, "$")
+  local t1 = vim.uv.hrtime()
+  local flat = {}
+  for _, m in ipairs(ms) do
+    flat[#flat + 1] = m.lnum
+    flat[#flat + 1] = m.byteidx
+    flat[#flat + 1] = #m.text
+  end
+  local t2 = vim.uv.hrtime()
+  vim.rpcnotify(0, "wolf_probe_matches", buf, vim.api.nvim_buf_get_changedtick(buf), flat)
+  local t3 = vim.uv.hrtime()
+  out[#out + 1] = string.format("n=%d match=%.2fms flatten=%.2fms notify=%.2fms total=%.2fms", #ms, (t1 - t0) / 1e6, (t2 - t1) / 1e6, (t3 - t2) / 1e6, (t3 - t0) / 1e6)
+end
+return out
+EOF
+nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --lua "$p/cost.lua"
+```
+
+On Linux it ran through `regina on linux -- sh -c` with the same heredoc. Totals were 6.13–7.51 ms on macOS, the match 4.8–6.1 ms and the notify 1.14–1.29 ms, and 10.02–12.24 ms on Linux.
+
+A second script, `bound2.lua`, timed the bounded scan of `find_matches` in `runtime/nvim/init.lua`, with rounds of 256 lines, the limit read from `g:probe_limit`. Over 20,000 lines it timed seven runs of each case with the `rpcnotify` and printed the best and the worst. It ran with `--ex 'let g:probe_limit = 5000' --lua "$p/bound2.lua"`, and without the `--ex` at its default of 10,000. At 5,000 the worst totals, macOS then Linux, were:
+
+| Case                                    | macOS   | Linux   |
+| --------------------------------------- | ------- | ------- |
+| `alpha`, one per line, from line 1      | 2.75 ms | 3.42 ms |
+| `alpha`, one per line, from line 10000  | 2.37 ms | 3.98 ms |
+| `alpha`, two per line                   | 3.06 ms | 4.19 ms |
+| `\v(alpha\|line)` from line 10000       | 6.60 ms | 7.18 ms |
+| `\zs` from line 10000, sending no match | 2.61 ms | 2.95 ms |
+| `zzz` from line 10000, no match         | 0.43 ms | 0.47 ms |
+
+At 10,000 the alternation reached 12.60 ms on macOS.
+
+### What `matchbufline()` finds
+
+```sh
+cat > "$p/facts.lua" <<'EOF'
+local buf = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "foo bar", "baz foo", "Alpha alpha a.c abc" })
+local function n(pat, first, last)
+  local ok, found = pcall(vim.fn.matchbufline, buf, pat, first or 1, last or "$")
+  if not ok then return tostring(found) end
+  local out = {}
+  for _, m in ipairs(found) do out[#out + 1] = m.lnum .. ":" .. m.byteidx .. ":" .. m.text end
+  return table.concat(out, " ")
+end
+vim.o.ignorecase, vim.o.smartcase = true, true
+local facts = {
+  ["foo\\nbar"] = n("foo\\nbar"),
+  ["\\zs"] = n("\\zs"),
+  ["\\("] = n("\\("),
+  ["Alpha (ic, scs)"] = n("Alpha"),
+  ["\\CAlpha"] = n("\\CAlpha"),
+  ["\\CAlpha\\c"] = n("\\CAlpha\\c"),
+}
+vim.o.magic = false
+facts["a.c (nomagic)"] = n("a.c")
+vim.o.magic = true
+vim.o.ignorecase, vim.o.smartcase = false, false
+facts.errmsg = vim.v.errmsg
+return facts
+EOF
+nix develop --command tools/nvim-probe.sh --ui 40x6 --wolf --only msg_show --lua "$p/facts.lua"
+```
+
+It printed no `msg_show` line, and:
+
+- `foo\nbar` finds nothing, so a match never spans lines;
+- `\zs` gives `1:0: 2:0: 3:0:`, one empty match per line;
+- `\(` gives `Vim:E54: Unmatched \(` under `pcall`, and `v:errmsg` stays `""`;
+- `Alpha`, with `ignorecase` and `smartcase` set, gives `3:0:Alpha 3:6:alpha`, so `smartcase` is ignored;
+- `\CAlpha` gives `3:0:Alpha`, and `\CAlpha\c` gives both;
+- `a.c` with `nomagic` gives `3:12:a.c 3:16:abc`, so the pattern is read with `'magic'` on.
+
+### Neovim's own error and `v:hlsearch`
+
+With `v:hlsearch` 1, a pattern that does not compile shows no error as Neovim highlights it:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x6 --wolf --only msg_show,msg_clear \
+  --ex 'call setline(1, ["alpha (", "beta"])' --keys '/alpha<CR>' --eval 'v:hlsearch' \
+  --keys ':let @/ = "\\("<CR>' --eval '[v:hlsearch, getreg("/"), v:errmsg]' --keys 'j' --keys 'k' --eval 'v:errmsg'
+```
+
+`j` and `k` printed no `msg_show`, and `v:errmsg` stayed `""`, so a test can assert that no error reaches the toast.
+
+`:let @/` after `:nohlsearch` leaves `v:hlsearch` at 0, so only `n` or a new search turns the highlight on again. This printed `1`, `0`, `0`, `1`:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ex 'call setline(1, ["alpha", "beta"])' \
+  --keys '/alpha<CR>' --eval 'v:hlsearch' --keys ':nohlsearch<CR>' --eval 'v:hlsearch' \
+  --keys ':let @/ = "beta"<CR>' --eval 'v:hlsearch' --keys 'n' --eval 'v:hlsearch'
+```
+
+### `*` and `CurSearch`
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 30x3 --wolf --hl --only grid_line \
+  --ex 'call setline(1, ["Alpha alpha"])' --ex 'set ignorecase smartcase' \
+  --keys '/Alpha<CR>' --eval '"after /Alpha"' --keys '0*' --eval '"after *"'
+```
+
+After `/Alpha` it printed `[["Alpha",19]]`, `smartcase` leaving `alpha` plain. After `*` it printed `[["Alpha",36],[" ",0],["alpha",19]]`: Neovim's highlight drops `smartcase` after `*`, and id 19 marks the cursor's match.
+
+Run with `--only '' --eval "[synIDattr(synIDtrans(hlID('Search')),'bg#'), synIDattr(synIDtrans(hlID('CurSearch')),'bg#')]"`, it printed `["#6b5300","#fce094"]` under the checkout's runtime. The cursor's match draws in `CurSearch`, so a test of the `Search` background reads a second match in the active unit, and reads both colours live.
+
 ## The view during incremental search
 
 A three-row float showed lines 100 to 102 of a 2,000-line buffer, and the typed pattern matched only on line 900.

@@ -284,7 +284,7 @@ The cost is that `ggVG` turns the whole document raw while the selection lasts. 
 
 Inside the active range the matches are Neovim's own highlights in the grid, which the page draws with the rows. Outside it the text is rendered, so Wolf projects the matches.
 
-1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` sends the list when the search pattern or the text changes.
+1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` checks each buffer a window that edits in place shows on `SafeState`, and sends its list, at most `MATCH_LIMIT` matches nearest the cursor, when the pattern, the case options or the text changes. Core pairs a list only with a body rendered at its tick ([Search matches](../specs/edit-in-place.md#search-matches), [measurement](edit-in-place-measurements.md#search-matches)).
 2. **Core maps source ranges to rendered text.** Each body carries a projection, built from its render's own events, which turns a match into a unit and UTF-8 byte offsets in that unit's rendered text ([The projection](../specs/edit-in-place-page.md#the-projection)). The `wl-` markers are too coarse for this.
 3. **The page paints without changing its elements.** The page logic's `paint()` paints core's ranges with the CSS Custom Highlight API, which adds no element, so the stylesheet's selectors and the layout are untouched ([Painting](../specs/edit-in-place-page.md#painting)).
 
@@ -320,7 +320,7 @@ Two costs follow. Matches inside the active range's grid are not highlighted whi
 
 The steps still to build change these spec sections, each as the plan section it links states:
 
-- `specs/edit-in-place.md`, a section of its own: the match list and the `incsearch` setting ([Search highlight](#search-highlight), [Incremental search](#incremental-search)).
+- `specs/edit-in-place.md`: the `incsearch` setting ([Incremental search](#incremental-search)).
 - `specs/edit-in-place-page.md`: the page's side of the tentative match and of clicks ([Incremental search](#incremental-search), [Clicks](#clicks)).
 - `specs/init-lua-contract.md`, [On-demand helpers](../specs/init-lua-contract.md#on-demand-helpers): a heading for each helper the steps add, linking the new spec's section.
 
@@ -330,7 +330,7 @@ Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository
 
 Step 6 is built on both front-ends: core, `init.lua` and the page logic hold the page's view, the slice, the cursor's rule during a scroll, the follow rule and the remapped scroll commands, and both front-ends forward the view. Step 7 is built in `init.lua`: the range over a selection, the `ModeChanged` refit, the held range rows and a slice that moves no cursor in a selection, which both front-ends draw as they draw any range.
 
-Of step 8, the projection is built: core maps source ranges to a page's rendered text and back, and the page logic paints them in `Search`'s and `CurSearch`'s colours. The steps after it wait on nothing but their order.
+Of step 8, the projection and the search highlight are built: core maps source ranges to a page's rendered text and back, the page logic paints them in `Search`'s and `CurSearch`'s colours, and both front-ends hand each edit-in-place page the string of Neovim's matches. The tentative match is next, and the steps after it wait on nothing but their order.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.

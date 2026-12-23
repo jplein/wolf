@@ -15,7 +15,7 @@ Each file's `//!` doc says what it covers.
 
 Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; commands, Ex interception, the layout intents and core's pane model, with each edit pane's mode, which its saved tab keeps, and Toggle Edit in Place; the name lists of the `init.lua` contract; and liveness, restart and saving.
 
-For an edit pane that edits in place, they cover the page core publishes, the unit marks Neovim keeps for its buffer, its window's frames and the body each names, the presentation core builds of a frame, the projection of a body's source onto its page and back, the slice a page's view asks for, and Vim's scroll commands against that view.
+For an edit pane that edits in place, they cover the page core publishes, the unit marks Neovim keeps for its buffer, its window's frames and the body each names, the presentation core builds of a frame, the projection of a body's source onto its page and back, the search matches Neovim sends and the string core answers for a page, the slice a page's view asks for, and Vim's scroll commands against that view.
 
 Further, they cover the captive runtime's behaviour, such as autoread, modelines, spell and the user's runtime and parsers; the file search, content search and terminal sessions; the state on disk, with the tabs and recent folders of another machine, its migration and several processes writing it, the edit-in-place setting, and each core's saved tab; the Markdown preview, its links and images; and opening files and the `wolf` command.
 

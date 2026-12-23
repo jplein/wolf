@@ -57,7 +57,7 @@ Core pushes a preview's body, and `FfiPreview.body_version` moves with each push
 
 `pushed_body` reads that body whole in one snapshot read, with no Neovim call: its HTML for an in-place swap and the page around it for a full load.
 
-`in_place_frame` reads one such window's frame the same way: the body the frame names and core's presentation of the frame, built with the focus the front-end gives its pane, from one snapshot read, so the rows the presentation holds are the ones the frame describes. It holds nothing while the window has no frame.
+`in_place_frame` reads one such window's frame the same way: the body the frame names, core's presentation of the frame, built with the focus the front-end gives its pane, and the string the page's `paint()` takes, from one snapshot read, so the rows the presentation holds are the ones the frame describes. It holds nothing while the window has no frame.
 
 `preview_asset` answers a `wolf-preview:` image request under core's guard ([Preview trust §5](../../../specs/preview-trust.md#5-the-image-url-scheme)). Swift keeps no copy of core's link classification, scheme or marker stride: it reads them through `wolf_ffi_classify_preview_link`, `wolf_ffi_preview_scheme` and `wolf_ffi_marker_column_stride`.
 

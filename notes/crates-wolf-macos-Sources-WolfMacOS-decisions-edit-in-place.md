@@ -36,7 +36,9 @@ The page still reports its scroll through `set_preview_scroll`. Core's capture s
 
 ## The active range
 
-An edit-in-place page shows its window's frames ([Presenting frames](../specs/edit-in-place.md#presenting-frames)). `previewWorld` carries core's `ACTIVE_RANGE_SCRIPT` on every page web view, a preview's too, because Preview and Edit keep a window's web view and page when its kind flips. Only an edit-in-place page is presented a frame, and `presentPageFrames` sends a page that turned a preview's after it was presented a deactivation.
+An edit-in-place page shows its window's frames ([Presenting frames](../specs/edit-in-place.md#presenting-frames)). `previewWorld` carries core's `ACTIVE_RANGE_SCRIPT` on every page web view, a preview's too, because Preview and Edit keep a window's web view and page when its kind flips. Only an edit-in-place page is presented a frame, and `presentPageFrames` sends a page that turned a preview's after it was presented a deactivation, `PagePresentationSeam.deactivateJS`, which also clears its painted ranges with `paint('')`.
+
+`paint()` keeps its string across `deactivate()`, and a preview that shows the same body takes no swap, so without the clear the preview would keep the highlights.
 
 `in_place_frame` reads a frame's presentation and the body it names in one snapshot read, so the rows the page draws are those the frame describes, and the body is the one whose unit tags its range names. Separate reads could straddle a publish.
 
@@ -48,7 +50,13 @@ The pass decides that before it reads the body, by `PreviewScrollSeam.swapsInPla
 
 `lastPreviewLoads` holds the load the page holds, the present pass's swaps included, so a page that turns a preview's while it shows an older body than the newest loads the newest. Before the window's first frame the page takes the newest body through `PagePresentationSeam.swapJS`, with nothing active.
 
-A wake presents a frame only when its presentation differs from the one the page was last given, `presentedFrames`, which covers a change of the frame, of the rows its range takes, of the cursor and of the pane's focus. `present()` follows the cursor only for a presentation whose `act` differs from that of the one it drew before ([Page rules](../specs/edit-in-place-page.md#page-rules)), so a repeat would move nothing, and the record spares the page drawing the same frame again. A full load drops the record, and its finish presents unconditionally, since no wake may follow the finish.
+A wake presents a frame only when its presentation differs from the one the page was last given, `presentedFrames`, which covers a change of the frame, of the rows its range takes, of the cursor and of the pane's focus. `present()` follows the cursor only for a presentation whose `act` differs from that of the one it drew before ([Page rules](../specs/edit-in-place-page.md#page-rules)), so a repeat would move nothing, and the record spares the page drawing the same frame again.
+
+A kind change and a full load drop the record, and a full load's finish presents unconditionally, since no wake may follow the finish.
+
+The match string goes by the same rule. `pagePaints` holds the string each page was last handed, so a wake hands nothing the page holds, and `PagePresentationSeam.paintDue` hands core's string only when it is one and differs. It rides `swapAndPresentJS(_:painting:)` when a swap runs, so no frame of the web view shows a swapped body without its ranges, and goes alone through `paintJS` otherwise.
+
+What the container records as handed to a page, the presentation, the match string and the view asks, goes when the page's kind changes and when a full load replaces the page, `pagePaints` and `pageViews` through `forgetPageRecords(win:)`. One rule holds on both front-ends, GNOME's `drop_page_records` included, so the two do not drift.
 
 A pane is focused for its presentation when it is the active pane of a key window, by `PagePresentationSeam.isFocused`, the test that hollows a terminal pane's cursor, which the front-end decides for the reason [Terminal panes](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal.md#terminal-panes) gives.
 
@@ -76,7 +84,9 @@ That order was measured with a copy of `tools/nvim-probe.lua` whose `--resize` s
 
 No test tells a resize, whose view the next present asks, from a view asked at once, since the order core reads them in is a race.
 
-`PagePresentationSeam.ViewAsks` keeps at most one ask of a page out, so a scroll gesture sends a bounded stream, and asks once more when the page scrolled, was presented or changed size meanwhile. It drops an answer equal to the last forwarded and never forgets that answer at a present, since [The slice request](crates-wolf-core-src-markdown-decisions-active-range.md#the-slice-request) relies on a front-end dropping a repeat so that two session clients never move the slice back and forth.
+`PagePresentationSeam.ViewAsks` keeps at most one ask of a page out, so a scroll gesture sends a bounded stream, and asks once more when the page scrolled, was presented or changed size meanwhile. It drops an answer equal to the last forwarded and keeps that answer across a present, since [The slice request](crates-wolf-core-src-markdown-decisions-active-range.md#the-slice-request) relies on a front-end dropping a repeat so that two session clients never move the slice back and forth.
+
+A kind change and a full load drop it with the page's other records. A pane that shows a preview drops its mode ([Edit in place](../specs/pane-model.md#edit-in-place)), so its window leaves the list `wolf_set_in_place` holds, and Neovim then drops the window's view ([What Neovim holds of the viewport](../specs/edit-in-place.md#what-neovim-holds-of-the-viewport)). The answer last forwarded then no longer says what Neovim holds. A view that the page that comes back forwards again, though equal to the last, goes once, so the slice request's reasoning stands.
 
 The cost is a scroll Neovim makes itself. With the command of [The slice helper](runtime-nvim-decisions.md#the-slice-helper), its `--only` set to `wolf_refit,flush` and its `wolf_show_slice` steps replaced by `--ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 20, 22, 29)' --eval 'winsaveview()' --ex 'exe "normal! \<C-e>"' --eval 'winsaveview()'`, the refit after Neovim's own `<C-e>` moved the anchor from 20 to 21 with `act` staying 1. The page follows nothing, so its view stays as it was, and core asks no slice for it.
 
