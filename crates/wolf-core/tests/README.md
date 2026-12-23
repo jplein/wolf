@@ -15,7 +15,7 @@ Each file's `//!` doc says what it covers.
 
 Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; commands, Ex interception, the layout intents and core's pane model, with each edit pane's mode, which its saved tab keeps, and Toggle Edit in Place; the name lists of the `init.lua` contract; and liveness, restart and saving.
 
-For an edit pane that edits in place, they cover the page core publishes, the unit marks Neovim keeps for its buffer, its window's frames and the body each names, the presentation core builds of a frame, the projection of a body's source onto its page and back, the search matches Neovim sends, the tentative match of a search pattern as it is typed among them, and the string core answers for a page, the slice a page's view asks for, and Vim's scroll commands against that view.
+For an edit pane that edits in place, they cover the page core publishes, the unit marks Neovim keeps for its buffer, its window's frames and the body each names, the presentation core builds of a frame, the projection of a body's source onto its page and back, the search matches Neovim sends, the tentative match of a search pattern as it is typed among them, and the string core answers for a page, the slice a page's view asks for, Vim's scroll commands against that view, and the clicks on its page.
 
 Further, they cover the captive runtime's behaviour, such as autoread, modelines, spell and the user's runtime and parsers; the file search, content search and terminal sessions; the state on disk, with the tabs and recent folders of another machine, its migration and several processes writing it, the edit-in-place setting, and each core's saved tab; the Markdown preview, its links and images; and opening files and the `wolf` command.
 
@@ -31,6 +31,8 @@ They also cover the pure modules, the pane model's tree and rules, the redraw fo
 - `markdown_active_range.rs` parses every fixture under `testdata/active-range/`, tests that `check` refuses readings whose steps are not the fixture's, and that the fixtures' present steps hold a row with a wide character, a character the code face lacks and a tab's worth of spaces; wolf-gnome's [active range's DOM tests](../../wolf-gnome/tests/smoke_headless/README.md#the-active-ranges-dom-tests) and wolf-macos's [`PreviewActiveRangeDomTests`](../../wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run each in a real web view.
 
   Its fixtures are `.markdown` files too, each holding no image or link but a `data:` image or a link to a fragment. The expectation block, in the grammar of `active_range_metrics::Fixture::parse`'s doc, lists the steps, and a step that relies on where its slot lies against the viewport declares that as its premise. A new one joins wolf-ffi's `ACTIVE_RANGE_FIXTURES` and no other list.
+
+  The harnesses lay a fixture's page out at different sizes, so what a step reads where it rests on the viewport's size or the root's margins can differ between them. [A point in the root's margin](../../../notes/edit-in-place-measurements-clicks.md#a-point-in-the-roots-margin) gives each one's page width, height and root.
 
 - `spawn.rs` is the suite's smoke test: when it fails, nothing else in the real-nvim set is meaningful.
 - The in-source `#[cfg(test)]` tests, `db.rs`'s state-table migration among them, run in `//crates/wolf-core:wolf_core_lib_test`.

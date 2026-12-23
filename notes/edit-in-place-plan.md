@@ -262,11 +262,13 @@ The page keeps no margin of rows around the cursor when it follows, as `scrollof
 
 ## Clicks
 
-A click on the active range's rows goes to Neovim as a click on the grid cell under it.
+The page logic's `hit(x, y)` says what is under a point, a cell of the active range's rows or a position in a unit's rendered text ([What is under a point](../specs/edit-in-place-page.md#what-is-under-a-point)). A front-end forwards that answer unread with the mouse event, as an `InputEvent::PageMouse`, and core decides what the event does for each kind of target ([Clicks](../specs/edit-in-place.md#clicks)).
 
-A click on rendered text moves the cursor there, which makes the unit under it the active range. The page resolves the click to a position in its elements, and Wolf maps that to a position in the source. The mapping is a best guess: rendered text leaves out the markup around it, so a click beside a bold word can land on either side of its `**`.
+A click on the active range's rows goes to Neovim as a click on the grid cell under it, so a drag selects and a double click selects a word, as in a plain grid.
 
-[The projection](../specs/edit-in-place-page.md#mapping) maps a unit and an offset in its rendered text back to a line and a byte column of the source, which a click needs.
+A click on rendered text moves the cursor there, which makes the unit under it the active range. [The projection](../specs/edit-in-place-page.md#mapping) maps the unit and offset back to a line and a byte column of the source, and `init.lua`'s `wolf_page_click` maps that line through the unit marks, so a click lands in the text the page showed when the body trails the buffer by an edit. The mapping is a best guess: rendered text leaves out the markup around it, so a click beside a bold word can land on either side of its `**`.
+
+A point beside the content column is taken at the column's nearer edge, since a caret function answers a point in the root's margin as if it lay further right ([measurement](edit-in-place-measurements-clicks.md#a-point-in-the-roots-margin)). A drag that starts on rendered text, and the retarget a click makes, are under [Smaller questions](#smaller-questions).
 
 A click on a rendered link follows the link as it does in a preview pane, but for a link to a local file, which is never previewed: it takes the fate [Preview trust §4](../specs/preview-trust.md#4-following-a-clicked-link) gives a file core declines to preview. Alt-click, which is Option-click on macOS, puts the cursor inside the link instead.
 
@@ -304,8 +306,8 @@ A `:` line holds both options too, since with `incsearch` alone `:%s/pat` still 
 
 ### Smaller questions
 
-- **Dragging.** Whether a drag across rendered text starts a Visual selection.
-- **A retarget by click.** Whether a retarget made by a click keeps the clicked unit's top edge still, since the pointer is on it, where a retarget by keyboard scrolls nothing.
+- **Dragging.** A drag across rendered text is the page's own text selection, starts no Visual selection and moves no cursor. Whether it should start one is open.
+- **A retarget by click.** A retarget made by a click keeps the clicked unit's top edge where it was in the viewport, since the pointer is on it, where a retarget by keyboard scrolls nothing ([Page rules](../specs/edit-in-place-page.md#page-rules)). The user has yet to confirm it.
 - **The cursor off screen.** Whether the page shows that the cursor is out of view, and in which direction.
 - **Raw list items.** Whether the page shifts a raw item's rows so its text lines up with its rendered siblings.
 - **Wrapping in tables.** Whether the unit window sets `nowrap` for a table, and scrolls sideways.
@@ -314,10 +316,7 @@ A `:` line holds both options too, since with `incsearch` alone `:%s/pat` still 
 
 ## Specs and docs to change
 
-The steps still to build change these spec sections, each as the plan section it links states:
-
-- `specs/edit-in-place-page.md`: the page's side of clicks ([Clicks](#clicks)).
-- `specs/init-lua-contract.md`, [On-demand helpers](../specs/init-lua-contract.md#on-demand-helpers): a heading for each helper the steps add, linking the new spec's section.
+What is left of step 9, each front-end forwarding its page's mouse events, is specified in [Clicks](../specs/edit-in-place.md#clicks). A helper a step adds takes a heading under [On-demand helpers](../specs/init-lua-contract.md#on-demand-helpers) in `specs/init-lua-contract.md`, linking the section of the spec that owns it.
 
 ## Order
 
@@ -325,7 +324,7 @@ Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository
 
 Step 6 is built on both front-ends: core, `init.lua` and the page logic hold the page's view, the slice, the cursor's rule during a scroll, the follow rule and the remapped scroll commands, and both front-ends forward the view. Step 7 is built in `init.lua`: the range over a selection, the `ModeChanged` refit, the held range rows and a slice that moves no cursor in a selection, which both front-ends draw as they draw any range.
 
-Step 8 is built: core maps source ranges to a page's rendered text and back, the page logic paints them in `Search`'s and `CurSearch`'s colours, and both front-ends hand each edit-in-place page the string of Neovim's matches, which carries the tentative match while a search pattern is typed. Step 9, clicks, is next.
+Step 8 is built: core maps source ranges to a page's rendered text and back, the page logic paints them in `Search`'s and `CurSearch`'s colours, and both front-ends hand each edit-in-place page the string of Neovim's matches, which carries the tentative match while a search pattern is typed. Step 9's core is built: the page logic's `hit(x, y)`, the `PageMouse` route, what core does for each kind of target, `wolf_page_click` and the retarget a click makes. Neither front-end sends a page's mouse events yet.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.

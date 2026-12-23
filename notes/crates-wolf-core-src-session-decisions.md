@@ -154,6 +154,8 @@ Neovim merges every client's keys into one queue and cannot say whose key raised
 
 A Neovim UI and a pty each have one size, so the session takes the driver's sizes and appearance, and the pane area every resize is clamped in. The server drops another client's rather than trusting each client to stop sending, since a size the old driver sent before it read the claim would otherwise land after the new driver's. A client holds the last of each and sends them as it becomes the driver, under the lock it holds them under, so one its front-end gives meanwhile is neither lost nor overtaken, and only then reads itself the driver, so its next call follows them.
 
+A page's view is the driver's, as a size is. A front-end forwards it after each scroll and each presentation, with no act of the user's ([The slice](../specs/edit-in-place.md#the-slice)), so as input it would hand the drive to a tab in the background, and applied from any client it would let one that does not drive move the driver's slice and cursor through `wolf_show_slice`. A click on a page is the user acting, so it is input and claims the drive as a key does.
+
 A terminal's pointer position arrives in pixels, which core reads at the terminal's cell size, the driver's. The input that makes a client the driver applies before the sizes it then sends, so each mouse and scroll event carries its sender's cell size, and core rescales the position to its own.
 
 `drop_conn` hands the driver over even for a connection already removed, as `message`'s fallback arm removes one that sent a message out of turn, so a connection that left that way never stays the driver.

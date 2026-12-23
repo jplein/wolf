@@ -707,3 +707,5 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 | `:q`               | closes the float, and the window under it stays open               |
 
 ## Clicks
+
+The measurements behind a click on the page, Neovim's mouse input, the caret functions' answers and a point in the root's margin, are in [Clicks on an edit-in-place page](edit-in-place-measurements-clicks.md).
