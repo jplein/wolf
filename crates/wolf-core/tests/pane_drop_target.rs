@@ -53,8 +53,8 @@ fn target(pane: PaneId, edge: PaneEdge, rect: PaneRect) -> Option<DropTarget> {
 fn zone_share() -> f64 {
     let z = DROP_ZONE_SHARE;
     assert!(
-        (0.05..=0.45).contains(&z),
-        "premise: the probe points are derived for a DROP_ZONE_SHARE in [0.05, 0.45], not {z}: \
+        (0.05..=0.35).contains(&z),
+        "premise: the probe points are derived for a DROP_ZONE_SHARE in [0.05, 0.35], not {z}: \
          outside it a probe meant for one zone lands in another, or outside its pane"
     );
     z
