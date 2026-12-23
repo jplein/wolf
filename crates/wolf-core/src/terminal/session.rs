@@ -409,6 +409,26 @@ impl Session {
         }
     }
 
+    /// Moves the viewport so that row `offset` of the scrollback is its first, or to the bottom
+    /// for an offset past it, as a scrollbar's drag does: the next typed input snaps it back as
+    /// after a wheel scroll. An offset the viewport is at publishes nothing.
+    pub(super) fn scroll_to(&self, offset: u64) {
+        {
+            let mut state = self.state.lock();
+            let bar = state.vt.scrollbar();
+            let target = offset.min(bar.total.saturating_sub(bar.len));
+            let delta = i128::from(target) - i128::from(bar.offset);
+            if delta == 0 {
+                return;
+            }
+            let rows =
+                isize::try_from(delta).unwrap_or(if delta < 0 { isize::MIN } else { isize::MAX });
+            state.vt.scroll_viewport(ScrollViewport::Delta(rows));
+            state.changed_all();
+        }
+        self.poke();
+    }
+
     /// Reports a focus change to a program that set mode 1004.
     pub(super) fn focus(&self, gained: bool) {
         let bytes = {

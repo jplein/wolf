@@ -39,7 +39,7 @@ use crate::terminal::{
 /// client ends its connection at a message it cannot decode.
 /// `frozen_messages_are_the_contracts_bytes` in `crates/wolf-core/tests/session_protocol.rs`
 /// asserts the value, so a raise changes that check too.
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,8 +103,9 @@ pub struct EndReply {
 ///
 /// A wait is the client's own id for it, which the server's `wait_ended` names, and a search is
 /// the client's own id for it, which the server's `file_search` and `search` name in place of the
-/// method's wake. A terminal's mouse and scroll calls also carry the cell size, in pixels, the
-/// client holds for that terminal, `0` when it holds none (`specs/sessions.md#operations`).
+/// method's wake. A terminal's mouse and wheel calls, which carry a pointer position, also carry
+/// the cell size, in pixels, the client holds for that terminal, `0` when it holds none
+/// (`specs/sessions.md#operations`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Call {
     SendInput {
@@ -157,6 +158,10 @@ pub enum Call {
         win: i64,
         view: WindowCursor,
     },
+    ScrollToRow {
+        win: i64,
+        row: u64,
+    },
     SetUiFocus {
         gained: bool,
     },
@@ -199,6 +204,10 @@ pub enum Call {
         event: TerminalScrollEvent,
         cell_w_px: u32,
         cell_h_px: u32,
+    },
+    TerminalScrollTo {
+        id: TerminalId,
+        offset: u64,
     },
     TerminalFocus {
         id: TerminalId,
@@ -351,6 +360,8 @@ impl Call {
             Self::TerminalPaste { .. } => DriverRole::Input,
             Self::TerminalMouse { .. } => DriverRole::Input,
             Self::TerminalScroll { .. } => DriverRole::Input,
+            Self::ScrollToRow { .. } => DriverRole::Input,
+            Self::TerminalScrollTo { .. } => DriverRole::Input,
             Self::Resize { .. } => DriverRole::DriverOnly,
             Self::ResizeGrid { .. } => DriverRole::DriverOnly,
             Self::ResizeTerminal { .. } => DriverRole::DriverOnly,

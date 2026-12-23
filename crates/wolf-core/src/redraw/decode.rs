@@ -14,8 +14,8 @@ use crate::command::Command;
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::render::{
     Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, MarkdownCursor, ModeInfo,
-    PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, TabFiles, ThemeColors, ThemeGroup, Viewport,
-    WinBuffer,
+    PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, ScrollRows, TabFiles, ThemeColors, ThemeGroup,
+    Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -146,6 +146,12 @@ const TERMINAL_OPEN_EVENT: &str = "wolf_terminal_open";
 /// [`TERMINAL_OPEN_EVENT`]'s gives: the binding's own `wolf_windows` emit wakes the front-end.
 const TERMINAL_SPLIT_EVENT: &str = "wolf_terminal_split";
 
+/// Name of the out-of-band notification carrying each window's document in screen rows, sent by
+/// the `WolfScrollRows` tracking in `runtime/nvim/init.lua` when a count or a scroll changes them.
+/// The payload is one list of `[win, total, above, height]` tuples for the normal windows of the
+/// current tabpage, which replaces [`Snapshot::scroll_rows`](crate::render::Snapshot::scroll_rows).
+const SCROLL_ROWS_EVENT: &str = "wolf_scroll_rows";
+
 /// Name of the nvim→core barrier request, sent by `_G.wolf_sync_windows` in
 /// `runtime/nvim/init.lua` straight after a synchronous `wolf_windows` emit. nvim-rs
 /// applies notifications inline in its handler loop but spawns a request only after every
@@ -202,6 +208,8 @@ pub enum LuaNotification {
     TerminalSplit,
     /// [`WAIT_ENDED_EVENT`].
     WaitEnded,
+    /// [`SCROLL_ROWS_EVENT`].
+    ScrollRows,
 }
 
 impl LuaNotification {
@@ -225,6 +233,7 @@ impl LuaNotification {
             TERMINAL_OPEN_EVENT => Some(Self::TerminalOpen),
             TERMINAL_SPLIT_EVENT => Some(Self::TerminalSplit),
             WAIT_ENDED_EVENT => Some(Self::WaitEnded),
+            SCROLL_ROWS_EVENT => Some(Self::ScrollRows),
             _ => None,
         }
     }
@@ -332,6 +341,8 @@ pub enum Event {
         /// The status each ends with.
         status: i32,
     },
+    /// `wolf_scroll_rows`: each window's document in screen rows, keyed by window handle.
+    ScrollRows(HashMap<i64, ScrollRows>),
 }
 
 /// The active buffer as `wolf_current_file` reports it.
@@ -629,6 +640,7 @@ impl Decoder {
                     .and_then(|s| i32::try_from(s).ok())
                     .unwrap_or(1),
             }),
+            LuaNotification::ScrollRows => Some(Event::ScrollRows(scroll_rows(&args))),
         }
     }
 
@@ -691,6 +703,28 @@ fn current_file(args: &[Value]) -> CurrentFile {
         is_preview: args.get(2).and_then(Value::as_bool).unwrap_or(false),
         is_full_width: args.get(3).and_then(Value::as_bool).unwrap_or(false),
     }
+}
+
+/// Decodes a `wolf_scroll_rows` notification's single list, one entry per
+/// `[win, total, above, height]` tuple. `win` decodes by [`ext_handle`], and an element without
+/// one is skipped; a count that does not decode reads `0`.
+fn scroll_rows(args: &[Value]) -> HashMap<i64, ScrollRows> {
+    let Some(list) = args.first().and_then(Value::as_array) else {
+        return HashMap::new();
+    };
+    list.iter()
+        .filter_map(Value::as_array)
+        .filter_map(|tuple| {
+            let win = tuple.first().and_then(ext_handle)?;
+            let count = |i: usize| tuple.get(i).and_then(Value::as_u64).unwrap_or_default();
+            let rows = ScrollRows {
+                total: count(1),
+                above: count(2),
+                height: count(3),
+            };
+            Some((win, rows))
+        })
+        .collect()
 }
 
 /// Decodes a `wolf_windows` notification's single list, one [`WindowReport`] per element.

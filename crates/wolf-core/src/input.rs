@@ -200,7 +200,8 @@ pub enum InputEvent {
         /// New row count.
         rows: u16,
     },
-    /// A per-grid resize request (in cells) for a specific window grid.
+    /// A per-grid resize request (in cells) for a specific window grid, after which the
+    /// init.lua `wolf_recount_scroll_rows` helper counts the window's rows at its new width.
     ResizeGrid {
         /// Target grid id.
         grid: u64,
@@ -324,6 +325,17 @@ pub enum InputEvent {
         /// The cursor and top line to apply.
         view: crate::WindowCursor,
     },
+    /// Scroll window `win` so that screen row `row` of its document, 0-based and counted as
+    /// [`Snapshot::scroll_rows`](crate::Snapshot::scroll_rows) counts it, is its first visible
+    /// row (delegated to the init.lua `wolf_scroll_to_row` helper, which scrolls by Neovim's own
+    /// `<C-e>` and `<C-y>`, so the cursor moves as a scroll moves it, and does nothing for an
+    /// invalid window). Sent by [`crate::WolfCore::scroll_to_row`].
+    ScrollToRow {
+        /// The target Neovim window handle.
+        win: i64,
+        /// The screen row of the document to show first.
+        row: u64,
+    },
     /// Set the global `background` option (delegated to `:set background=…`).
     ///
     /// Both front-ends push the resolved appearance at launch and, in
@@ -399,8 +411,8 @@ pub enum InputEvent {
 impl InputEvent {
     /// Whether this event is Neovim input that DISMISSES a showing message toast
     /// that is not a prompt, dropping a stashed confirm too: a
-    /// [`Key`](InputEvent::Key), [`Mouse`](InputEvent::Mouse), or
-    /// [`Scroll`](InputEvent::Scroll).
+    /// [`Key`](InputEvent::Key), [`Mouse`](InputEvent::Mouse),
+    /// [`Scroll`](InputEvent::Scroll) or [`ScrollToRow`](InputEvent::ScrollToRow).
     ///
     /// A scroll IS dismissing here; the scroll-over-toast exemption is realized
     /// entirely in the front-end (it simply never forwards that wheel gesture, so
@@ -413,13 +425,17 @@ impl InputEvent {
     pub fn is_toast_dismissing(&self) -> bool {
         matches!(
             self,
-            InputEvent::Key(_) | InputEvent::Mouse(_) | InputEvent::Scroll(_)
+            InputEvent::Key(_)
+                | InputEvent::Mouse(_)
+                | InputEvent::Scroll(_)
+                | InputEvent::ScrollToRow { .. }
         )
     }
 
     /// Whether this event is user typing: a [`Key`](InputEvent::Key),
-    /// [`Paste`](InputEvent::Paste), [`Mouse`](InputEvent::Mouse) or
-    /// [`Scroll`](InputEvent::Scroll). Every other variant is state.
+    /// [`Paste`](InputEvent::Paste), [`Mouse`](InputEvent::Mouse),
+    /// [`Scroll`](InputEvent::Scroll) or [`ScrollToRow`](InputEvent::ScrollToRow). Every other
+    /// variant is state.
     ///
     /// The input pump drops typing enqueued before a restart's handle swap, so a
     /// half-typed Ex command never reaches the fresh nvim as normal-mode keys;
@@ -431,7 +447,8 @@ impl InputEvent {
             InputEvent::Key(_)
             | InputEvent::Paste { .. }
             | InputEvent::Mouse(_)
-            | InputEvent::Scroll(_) => true,
+            | InputEvent::Scroll(_)
+            | InputEvent::ScrollToRow { .. } => true,
             InputEvent::Resize { .. }
             | InputEvent::ResizeGrid { .. }
             | InputEvent::FocusWin { .. }
@@ -462,12 +479,14 @@ impl InputEvent {
     /// [`Scroll`](InputEvent::Scroll). Neovim runs such a call on arrival, even while it waits on
     /// a keystroke inside another request, so the input pump may send it past a call that waits.
     ///
-    /// [`Paste`](InputEvent::Paste) is typing but not fast: `nvim_paste` waits its turn. The
-    /// match is exhaustive for the same reason as [`is_typing`](Self::is_typing)'s.
+    /// [`Paste`](InputEvent::Paste) and [`ScrollToRow`](InputEvent::ScrollToRow) are typing but
+    /// not fast: `nvim_paste` and `nvim_exec_lua` wait their turn. The match is exhaustive for
+    /// the same reason as [`is_typing`](Self::is_typing)'s.
     pub(crate) fn is_fast_input(&self) -> bool {
         match self {
             InputEvent::Key(_) | InputEvent::Mouse(_) | InputEvent::Scroll(_) => true,
             InputEvent::Paste { .. }
+            | InputEvent::ScrollToRow { .. }
             | InputEvent::Resize { .. }
             | InputEvent::ResizeGrid { .. }
             | InputEvent::FocusWin { .. }
@@ -653,14 +672,7 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
             )
             .await
         }
-        InputEvent::ResizeGrid { grid, cols, rows } => {
-            send(
-                nvim,
-                "nvim_ui_try_resize_grid",
-                vec![Value::from(*grid), Value::from(*cols), Value::from(*rows)],
-            )
-            .await
-        }
+        InputEvent::ResizeGrid { grid, cols, rows } => resize_grid(nvim, *grid, *cols, *rows).await,
         InputEvent::FocusWin { win } => set_current_win(nvim, *win).await.map(|_| ()),
         InputEvent::Open { path } => path_command(nvim, "edit", path, false).await,
         InputEvent::OpenAt { path, line, col } => open_at(nvim, path, *line, *col).await,
@@ -680,6 +692,7 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
         InputEvent::Paste { text } => nvim_paste(nvim, text).await,
         InputEvent::SwitchBuffer { win, bufnr } => switch_buffer(nvim, *win, *bufnr).await,
         InputEvent::SetWindowCursor { win, view } => set_window_cursor(nvim, *win, *view).await,
+        InputEvent::ScrollToRow { win, row } => scroll_to_row(nvim, *win, *row).await,
         InputEvent::SetBackground { dark } => {
             let cmd = if *dark {
                 "set background=dark"
@@ -1012,6 +1025,50 @@ async fn set_window_cursor(
     .await
 }
 
+/// Resizes window grid `grid` via `nvim_ui_try_resize_grid`, then has the init.lua
+/// `wolf_recount_scroll_rows` helper count its window's rows again, invoked over
+/// `nvim_exec_lua`: a grid resize changes the window's text width and height but fires no
+/// `WinScrolled` or `WinResized`, so nothing in Neovim would count them.
+async fn resize_grid(
+    nvim: &mut impl Rpc,
+    grid: u64,
+    cols: u16,
+    rows: u16,
+) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_ui_try_resize_grid",
+        vec![Value::from(grid), Value::from(cols), Value::from(rows)],
+    )
+    .await?;
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::RecountScrollRows.call_without_args()),
+            Value::Array(vec![]),
+        ],
+    )
+    .await
+}
+
+/// Scrolls window `win` to screen row `row` via the init.lua `wolf_scroll_to_row` helper,
+/// invoked over `nvim_exec_lua`, which runs it inside `nvim_win_call(win, …)` so it never
+/// touches the current window. Neovim reads an integer as an `i64`, so a row past `i64::MAX`
+/// goes as `i64::MAX`, which the helper clamps to the document's last row.
+async fn scroll_to_row(nvim: &mut impl Rpc, win: i64, row: u64) -> Result<(), Box<CallError>> {
+    let row = i64::try_from(row).unwrap_or(i64::MAX);
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::ScrollToRow.call()),
+            Value::Array(vec![Value::from(win), Value::from(row)]),
+        ],
+    )
+    .await
+}
+
 /// Toggles the terminal drawer on terminal `id` via the init.lua `wolf_toggle_terminal`
 /// helper, invoked over `nvim_exec_lua`. The helper shows the terminal's placeholder in a
 /// bottom split of the current tabpage; when that split already shows it, the helper makes it
@@ -1274,6 +1331,7 @@ mod tests {
                 row: 0,
                 col: 0,
             }),
+            InputEvent::ScrollToRow { win: 1000, row: 7 },
         ]
     }
 
@@ -1418,7 +1476,10 @@ mod tests {
     #[test]
     fn keys_mouse_and_scroll_are_fast_input_and_paste_is_not() {
         for ev in typing_events() {
-            let fast = !matches!(ev, InputEvent::Paste { .. });
+            let fast = !matches!(
+                ev,
+                InputEvent::Paste { .. } | InputEvent::ScrollToRow { .. }
+            );
             assert_eq!(
                 ev.is_fast_input(),
                 fast,

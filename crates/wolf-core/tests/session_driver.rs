@@ -39,10 +39,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{
-    cat_output, config, ex_command, frame_of, insert_text, interactive_sh, key, open_cat,
-    open_session, poll_frame, poll_until, probe_values, serve, settle_for, split_by_op, term_key,
-    wait_first_pane, wake_channel, FlushWaiter, RawConnection, DEFAULT_COLS, DEFAULT_ROWS,
-    FLUSH_TIMEOUT,
+    active_window, cat_output, config, ex_command, frame_of, insert_text, interactive_sh, key,
+    open_cat, open_session, poll_frame, poll_until, probe_values, serve, settle_for, split_by_op,
+    term_key, wait_first_pane, wake_channel, FlushWaiter, RawConnection, DEFAULT_COLS,
+    DEFAULT_ROWS, FLUSH_TIMEOUT,
 };
 use wolf_core::session::protocol::{Call, ClientMessage, ServerMessage};
 use wolf_core::session::{end_session, identify};
@@ -193,7 +193,8 @@ fn cat_sized_by_both(
 }
 
 /// DR1. A client that does not drive becomes the driver when it sends input, to Neovim or to a
-/// terminal, and stays as it is when it sends a call that is neither input nor a size.
+/// terminal, a scrollbar's scroll to a row or an offset among it, and stays as it is when it
+/// sends a call that is neither input nor a size.
 #[test]
 fn input_makes_its_sender_the_driver() {
     let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
@@ -232,6 +233,27 @@ fn input_makes_its_sender_the_driver() {
         &b,
         (false, true),
         "after B, which did not drive, sent a key to a terminal, B to drive and A not, as (A, B)",
+    );
+
+    let win = active_window(a, &served.waiter);
+    a.scroll_to_row(win, 0);
+    poll_drivers(
+        &served.waiter,
+        a,
+        &b,
+        (true, false),
+        "SD1: after A, which did not drive, asked to scroll a window to a row, A to drive and B \
+         not, as (A, B)",
+    );
+
+    b.terminal_scroll_to(id, 0);
+    poll_drivers(
+        &b_waiter,
+        a,
+        &b,
+        (false, true),
+        "SD1: after B, which did not drive, asked to scroll a terminal to an offset, B to drive \
+         and A not, as (A, B)",
     );
 
     drop(b);

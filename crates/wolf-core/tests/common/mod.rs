@@ -1520,6 +1520,7 @@ pub fn snapshot_differences(a: &Snapshot, b: &Snapshot) -> Vec<&'static str> {
     check("preview_bodies", a.preview_bodies == b.preview_bodies);
     check("tab_cwd", a.tab_cwd == b.tab_cwd);
     check("open_files", a.open_files == b.open_files);
+    check("scroll_rows", a.scroll_rows == b.scroll_rows);
     check("cmdline", a.cmdline == b.cmdline);
     check("pum", a.pum == b.pum);
     check("toast", a.toast == b.toast);

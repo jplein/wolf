@@ -448,8 +448,7 @@ pub struct Cursor {
     pub mode_idx: usize,
 }
 
-/// Viewport info from `win_viewport`, for synthesizing a native scrollbar and for the cursor
-/// and top line a saved view captures.
+/// Viewport info from `win_viewport`, for the cursor and top line a saved view captures.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Viewport {
     /// First buffer line visible in the window (0-based buffer line index, as
@@ -497,6 +496,19 @@ pub struct WinInfo {
     /// surface (`FfiWinInfo::hidden()` / the `!w.hidden()` filters still compile
     /// and behave correctly, since a live window is never hidden).
     pub hidden: bool,
+}
+
+/// A window's document measured in screen rows, as `nvim_win_text_height` counts them, for a
+/// scrollbar measured in rows: one entry of the `wolf_scroll_rows` notification.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScrollRows {
+    /// The document's rows: each line as the window wraps it, a closed fold as one row, and
+    /// every virtual line.
+    pub total: u64,
+    /// The rows above the window's first visible row, a partly scrolled first line's included.
+    pub above: u64,
+    /// The window's height in rows, as `winheight()` reads it, which follows a grid resize.
+    pub height: u64,
 }
 
 /// The effective colors of one highlight group the `wolf_theme` notification reports.
@@ -1019,6 +1031,13 @@ pub struct Snapshot {
     /// [`crate::api::WolfCore::restart_nvim`] reads it before a restart and reopens the
     /// files.
     pub open_files: Option<TabFiles>,
+    /// Each window's document in screen rows, keyed by the Neovim WINDOW handle, which
+    /// `specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-asks-it-to-scroll`
+    /// measures a scrollbar in. Updated out-of-band from the redraw stream via the
+    /// `wolf_scroll_rows` notification (see [`crate::redraw`]), which replaces it whole, so a
+    /// closed window vanishes. Because it is not a redraw frame, updating it does NOT bump
+    /// `seq`. Defaults to empty.
+    pub scroll_rows: HashMap<i64, ScrollRows>,
     /// The native command line (`ext_cmdline`), folded from `cmdline_show` /
     /// `cmdline_pos` / `cmdline_hide` (see [`crate::redraw`]). Inactive by
     /// default; the front-ends paint it at the bottom of the editor area.

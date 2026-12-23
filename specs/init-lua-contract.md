@@ -120,6 +120,14 @@ A `BufWinEnter` autocmd keeps a terminal in one window, as [Terminal panes](term
 
 It also defines `_G.wolf_open_terminal()`, which notifies **`wolf_terminal_open`** with the current window, and the whole-word `:terminal` abbreviations [the spec](terminal-panes.md#what-goes-away) gives, which call it. The word expands even when arguments follow, so a typed `:terminal <cmd>` fails as Lua and opens nothing, and only a scripted `:terminal` makes a Neovim terminal.
 
+#### `wolf_setup_scroll_rows(chan)`
+
+Counts each window's document in screen rows, as `nvim_win_text_height` counts them: a line as the window wraps it, a closed fold as one row, and every virtual line. Notifies **`wolf_scroll_rows`** with one list of four-element tuples `{ win, total, above, height }`, one per normal window of the current tabpage: the document's rows, the rows above the window's first visible row, a partly scrolled first line's included, and the window's height as `winheight()` reads it. Core replaces `Snapshot.scroll_rows` with the list whole, and a list equal to the last one sent is not sent.
+
+A scroll moves `above` by the rows between the window's old first visible row and its new one, or counts it from the document's start or end when that spans fewer lines, so that no scroll counts the whole document. Every window is followed again once the redraw after a scroll is done, since that redraw can scroll a window back after `WinScrolled` has fired. A window is counted whole once `SCROLL_ROWS_RECOUNT_MS` passes with no further change to its text, its buffer, its text width or an option `SCROLL_ROWS_OPTIONS` names, and keeps its last rows until then.
+
+A fold opened or closed, or a virtual line added or removed, with no change to the text, waits for the next count. It defines `_G.wolf_scroll_to_row` and `_G.wolf_recount_scroll_rows` as closures over the counts.
+
 #### `wolf_emit_current_file`, `wolf_emit_windows`, `wolf_emit_markdown_cursor`, `wolf_emit_drawer`
 
 Each is a closure exposed by its setup helper, over that helper's channel, so it exists only after that setup has run. Every caller guards with `if _G.wolf_emit_… then`.
@@ -173,6 +181,21 @@ It ends with `_G.wolf_sync_windows`, so core reports every returned window befor
 Applies a saved view to `win` inside `nvim_win_call`, so `win` need not be current and the current window is left alone; an invalid `win` does nothing. Core's `WolfCore::set_window_cursor` calls it.
 
 It shares one local function with `wolf_rebuild_layout`'s edit leaves, so their clamps cannot drift apart. The line is clamped to the buffer, the column goes as given, and `top_line` is clamped to `[1, line_count]`.
+
+#### `wolf_scroll_to_row(win, row)`
+
+Scrolls `win` so that row `row` of its document, counted as [`wolf_scroll_rows`](#wolf_setup_scroll_rowschan) counts it, is its first visible row, then sends `wolf_scroll_rows` when the scroll changed it. A row past the document's last scrolls to its last row. `win` need not be current, and a window `wolf_scroll_rows` does not count, invalid or floating, does nothing. Core's `ScrollToRow` calls it.
+
+With `'smoothscroll'` off, which `init.lua` turns on, `<C-e>` and `<C-y>` scroll by lines, so the scroll lands off its row.
+
+**Decisions**
+
+- It scrolls by Neovim's own `<C-e>` or `<C-y>`, by the rows between the window's first visible row and `row`, so that the cursor moves only as a scroll moves it. A view restore at the line and offset that `nvim_win_text_height` gives with `max_height` lands on the same row, but Neovim then scrolls back to a cursor the new view leaves out.
+- A `<C-y>` can stop a row short of its count, so a scroll that misses `row` is made once more, by the rows it missed.
+
+#### `wolf_recount_scroll_rows()`
+
+Has [`wolf_setup_scroll_rows`](#wolf_setup_scroll_rowschan) count the windows again, as after a change to a window's text width: once `SCROLL_ROWS_RECOUNT_MS` passes with no further change, a window whose text width changed is counted whole, and every window's height is read again. Core's `ResizeGrid` calls it after `nvim_ui_try_resize_grid`, which changes a window's text width and height but fires no `WinScrolled`, `WinResized` or `VimResized`.
 
 #### `wolf_close_tab()`
 

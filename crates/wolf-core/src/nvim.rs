@@ -1032,6 +1032,44 @@ impl NvimProcess {
         Ok(())
     }
 
+    /// Installs the count of each window's document in screen rows inside the captive nvim.
+    ///
+    /// Calls `_G.wolf_setup_scroll_rows` (defined in `runtime/nvim/init.lua`) with this
+    /// channel's id. It counts every window at once and notifies `wolf_scroll_rows`, then
+    /// follows each scroll and recounts after a change, and defines `_G.wolf_scroll_to_row`.
+    pub async fn setup_scroll_rows(&self) -> Result<(), NvimError> {
+        let info = self
+            .nvim
+            .call("nvim_get_api_info", vec![])
+            .await
+            .map_err(|e| NvimError::Rpc(e.to_string()))?
+            .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
+
+        let chan = info
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(Value::as_i64)
+            .ok_or_else(|| {
+                NvimError::Rpc(format!(
+                    "nvim_get_api_info returned no channel id: {info:?}"
+                ))
+            })?;
+
+        let _ = self
+            .nvim
+            .call(
+                "nvim_exec_lua",
+                vec![
+                    Value::from(LuaHelper::SetupScrollRows.call()),
+                    Value::Array(vec![Value::from(chan)]),
+                ],
+            )
+            .await
+            .map_err(|e| NvimError::Rpc(e.to_string()))?
+            .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
+        Ok(())
+    }
+
     /// Yanks the current visual-mode selection and returns its text.
     ///
     /// Runs ONE mode-guarded static Lua snippet via `nvim_exec_lua` (no string
@@ -1423,7 +1461,8 @@ impl NvimProcess {
         self.setup_fs_events().await?;
         self.setup_view_tracking().await?;
         self.setup_preview().await?;
-        self.setup_terminals().await
+        self.setup_terminals().await?;
+        self.setup_scroll_rows().await
     }
 }
 

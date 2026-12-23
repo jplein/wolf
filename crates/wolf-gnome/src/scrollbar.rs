@@ -8,12 +8,10 @@
 //!
 //! ## A scrollbar here is a projection, not a control
 //!
-//! `specs/architecture.md` decision 5 makes the scrollbar a rendering of Neovim's own
-//! viewport rather than an input surface, and this crate takes that literally: the
-//! thumb is painted, and there is no `gtk::Scrollbar`. A `gtk::Scrollbar` carries a
-//! `gtk::Adjustment` and is interactive, so shipping one would invite a thumb drag
-//! with no feedback path into Neovim — and a control that visibly refuses input is
-//! worse than an indicator that never claimed to accept any.
+//! The thumb is painted, and there is no `gtk::Scrollbar`. A `gtk::Scrollbar` carries a
+//! `gtk::Adjustment` and is interactive, and this crate sends Neovim no scroll from a thumb
+//! drag, so shipping one would invite a drag that does nothing — and a control that visibly
+//! refuses input is worse than an indicator that never claimed to accept any.
 //!
 //! Two further reasons hold independently of that one. The gutter the thumb sits in
 //! is painted in the editor's own background, a per-frame value out of the snapshot,

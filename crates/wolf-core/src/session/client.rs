@@ -1175,6 +1175,10 @@ impl CoreApi for SessionClient {
         self.op(Call::SetWindowCursor { win, view });
     }
 
+    fn scroll_to_row(&self, win: i64, row: u64) {
+        self.op(Call::ScrollToRow { win, row });
+    }
+
     fn set_ui_focus(&self, gained: bool) {
         self.op(Call::SetUiFocus { gained });
     }
@@ -1361,6 +1365,10 @@ impl CoreApi for SessionClient {
             cell_w_px: cell.0,
             cell_h_px: cell.1,
         });
+    }
+
+    fn terminal_scroll_to(&self, id: TerminalId, offset: u64) {
+        self.op(Call::TerminalScrollTo { id, offset });
     }
 
     fn terminal_focus(&self, id: TerminalId, gained: bool) {

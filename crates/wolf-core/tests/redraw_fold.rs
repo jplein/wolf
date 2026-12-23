@@ -1,5 +1,6 @@
-//! Headless coverage for `RedrawFold`'s `wolf_windows` arm: decoded [`Event::Windows`] reports go
-//! in, and each case reads the fold's state and the [`FoldOutcome`] the report returned.
+//! Headless coverage for `RedrawFold`'s `wolf_windows` and `wolf_scroll_rows` arms: decoded
+//! [`Event::Windows`] and [`Event::ScrollRows`] reports go in, and each case reads the fold's
+//! state and the [`FoldOutcome`] the report returned.
 //!
 //! No Neovim runs and nothing is published: the fold is pure, so the state it holds and the
 //! outcome it returns are everything a report does. Window handles, buffer numbers and paths are
@@ -14,7 +15,7 @@ use wolf_core::redraw::{
     Effect, Event, Facet, FoldOutcome, NavStep, RedrawFold, WindowReport, WindowShows,
 };
 use wolf_core::render::{PreviewInfo, WinBuffer};
-use wolf_core::{NavTarget, SharedSnapshot, TerminalId};
+use wolf_core::{NavTarget, ScrollRows, SharedSnapshot, TerminalId};
 
 /// The outer grid's width the fold's snapshot is created at.
 const COLS: usize = 80;
@@ -381,4 +382,49 @@ fn a_drawer_showing_a_terminal_is_noted_on_every_report() {
             outcome.effects
         );
     }
+}
+
+/// SF1. A `wolf_scroll_rows` report replaces `scroll_rows` whole and names its facet and a wake,
+/// and a report equal to the state names neither, so a repeated report publishes nothing.
+#[test]
+fn a_scroll_rows_report_publishes_only_a_change() {
+    let rows = |total, above, height| ScrollRows {
+        total,
+        above,
+        height,
+    };
+    let report = HashMap::from([(WIN_A, rows(180, 41, 24)), (WIN_B, rows(2, 0, 11))]);
+    let mut fold = fold();
+
+    let first = fold.apply(Event::ScrollRows(report.clone()));
+    assert_eq!(
+        (first.facet, first.wake),
+        (Some(Facet::ScrollRows), true),
+        "a report that changes the empty scroll_rows must name the ScrollRows facet and wake, or \
+         no front-end learns the rows; the outcome is {first:?}"
+    );
+    assert_eq!(
+        fold.state().scroll_rows,
+        report,
+        "scroll_rows must hold the report's two windows as reported: left is the state's map, \
+         right the report"
+    );
+
+    let second = fold.apply(Event::ScrollRows(report.clone()));
+    assert_eq!(
+        second,
+        FoldOutcome::default(),
+        "a report equal to the state must name no facet and no wake, so that it publishes \
+         nothing; left is the repeated report's outcome"
+    );
+
+    let moved = HashMap::from([(WIN_A, rows(180, 42, 24))]);
+    let third = fold.apply(Event::ScrollRows(moved.clone()));
+    assert_eq!(
+        (third.facet, third.wake, &fold.state().scroll_rows),
+        (Some(Facet::ScrollRows), true, &moved),
+        "a report with {WIN_A}'s rows above moved by one and {WIN_B} closed must name the facet \
+         and wake again and replace the map whole, {WIN_B} gone; left is the outcome's facet and \
+         wake and the state's map, right the expected"
+    );
 }

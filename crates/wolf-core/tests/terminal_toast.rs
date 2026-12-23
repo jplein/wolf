@@ -1,6 +1,6 @@
 //! Integration tests of the message toast against terminal panes in `wolf-core`: a non-prompt
-//! toast is dismissed by input sent to a terminal session (a key, text, a paste, a mouse press
-//! or a scroll), by the drawer toggle, and by moving focus into a terminal pane, while a
+//! toast is dismissed by input sent to a terminal session (a key, text, a paste, a mouse press,
+//! a scroll or a scroll to an offset), by the drawer toggle, and by moving focus into a terminal pane, while a
 //! `confirm()` prompt survives all of them. With no toast showing, a move into a terminal pane
 //! and a query queued behind it pass a snapshot read guard the test holds, as a front-end holds
 //! one across a paint. A real, hermetic Neovim shows the toast and real `/bin/sh` sessions run
@@ -357,6 +357,26 @@ fn a_scroll_over_a_session_dismisses_a_toast() {
         &waiter,
         "terminal_scroll scrolled the session up a line. A timeout means a scroll over a \
          terminal session never dismisses the toast",
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// TT1. A scroll of a terminal session to an offset, as its scrollbar asks, dismisses a showing
+/// toast.
+#[test]
+fn a_scroll_to_an_offset_dismisses_a_toast() {
+    const MARKER: &str = "scroll to toast whiskey";
+    let (core, waiter) = start_core();
+    let id = open_shell(&core, &waiter);
+    show_toast(&core, &waiter, MARKER);
+
+    core.terminal_scroll_to(id, 0);
+    assert_dismissed(
+        &core,
+        &waiter,
+        "terminal_scroll_to moved the session to offset 0. A timeout means a scroll to an offset \
+         never dismisses the toast",
     );
 
     core.shutdown().expect("shutdown should be Ok");

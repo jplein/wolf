@@ -53,6 +53,8 @@ pub enum Facet {
     MarkdownTicks,
     /// `markdown_cursors`.
     MarkdownCursors,
+    /// `scroll_rows`.
+    ScrollRows,
 }
 
 /// Something an event causes outside the fold's state.
@@ -268,6 +270,11 @@ impl RedrawFold {
             }
             Event::WaitEnded { ids, status } => {
                 effects_outcome(vec![Effect::EndWaits { ids, status }])
+            }
+            Event::ScrollRows(rows) => {
+                let changed = self.state.scroll_rows != rows;
+                self.state.scroll_rows = rows;
+                facet_outcome(changed, Facet::ScrollRows)
             }
         }
     }

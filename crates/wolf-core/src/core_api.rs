@@ -257,6 +257,10 @@ pub trait CoreApi {
     /// [`WolfCore::set_window_cursor`].
     fn set_window_cursor(&self, win: i64, view: WindowCursor);
 
+    /// Scrolls `win` to screen row `row`. Through a client: an operation. See
+    /// [`WolfCore::scroll_to_row`].
+    fn scroll_to_row(&self, win: i64, row: u64);
+
     /// Reports the tab's focus. Through a client: an operation. See
     /// [`WolfCore::set_ui_focus`].
     fn set_ui_focus(&self, gained: bool);
@@ -392,6 +396,10 @@ pub trait CoreApi {
     /// A wheel scroll over terminal `id`. Through a client: an operation. See
     /// [`WolfCore::terminal_scroll`].
     fn terminal_scroll(&self, id: TerminalId, event: TerminalScrollEvent);
+
+    /// Scrolls terminal `id`'s scrollback to row `offset`. Through a client: an operation. See
+    /// [`WolfCore::terminal_scroll_to`].
+    fn terminal_scroll_to(&self, id: TerminalId, offset: u64);
 
     /// Terminal `id`'s pane gains or loses focus. Through a client: an operation. See
     /// [`WolfCore::terminal_focus`].

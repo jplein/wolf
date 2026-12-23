@@ -818,6 +818,103 @@ fn the_wheel_scrolls_scrollback_and_typing_snaps_back() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// TS1. `terminal_scroll_to` moves the viewport to a row offset of the scrollback, clamped to the
+/// bottom, and an offset the viewport is already at publishes no frame.
+#[test]
+fn terminal_scroll_to_moves_the_viewport_to_an_offset() {
+    let (core, waiter, _cwd) = start_core();
+    let id = open_session(
+        &core,
+        TerminalTarget::Window(0),
+        sh_script("i=1; while [ $i -le 100 ]; do echo L$i; i=$((i+1)); done; exec sleep 1000"),
+    );
+    let bottom = poll_frame(&core, &waiter, id, "L100 on screen", |frame| {
+        (0..frame.rows).any(|row| frame.row_text(row) == "L100")
+    });
+    let top_line: u32 = bottom
+        .row_text(0)
+        .strip_prefix('L')
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| {
+            panic!(
+                "row 0 must hold one of the numbered lines, not {:?}.",
+                bottom.row_text(0)
+            )
+        });
+    let at_bottom = bottom.scrollbar.total - bottom.scrollbar.len;
+    assert!(
+        bottom.scrollbar.offset == at_bottom && at_bottom > 20,
+        "premise: before any scroll the viewport must be at the bottom, offset {at_bottom}, with \
+         more than 20 rows of scrollback above it; the scrollbar reads {:?}.",
+        bottom.scrollbar
+    );
+
+    core.terminal_scroll_to(id, at_bottom - 20);
+    let scrolled = poll_frame(
+        &core,
+        &waiter,
+        id,
+        &format!(
+            "the viewport to move to offset {}; unchanged means terminal_scroll_to does not \
+             scroll, another offset that it scrolls to the wrong row",
+            at_bottom - 20
+        ),
+        |frame| frame.scrollbar.offset == at_bottom - 20,
+    );
+    assert_eq!(
+        scrolled.row_text(0),
+        format!("L{}", top_line - 20),
+        "at offset {} row 0 must show the line 20 above the bottom's first; the left is what it \
+         shows, so the offset moved without the rows it shows.",
+        at_bottom - 20
+    );
+
+    core.terminal_scroll_to(id, 0);
+    poll_frame(
+        &core,
+        &waiter,
+        id,
+        "terminal_scroll_to(0) to move the viewport to the top of the scrollback, offset 0",
+        |frame| frame.scrollbar.offset == 0,
+    );
+
+    core.terminal_scroll_to(id, u64::MAX);
+    poll_frame(
+        &core,
+        &waiter,
+        id,
+        &format!(
+            "terminal_scroll_to(u64::MAX) to show the bottom, offset {at_bottom}; another offset \
+             means an offset past the bottom is not clamped to it"
+        ),
+        |frame| frame.scrollbar.offset == at_bottom,
+    );
+
+    settle_for(&waiter, NEGATIVE_SETTLE);
+    let baseline = frame_of(&core, id);
+    assert_eq!(
+        baseline.scrollbar.offset, at_bottom,
+        "premise: the viewport must still be at the bottom after a settle."
+    );
+    for (offset, what) in [
+        (at_bottom, "the bottom's own offset"),
+        (u64::MAX, "u64::MAX"),
+    ] {
+        core.terminal_scroll_to(id, offset);
+        settle_for(&waiter, NEGATIVE_SETTLE);
+        let after = frame_of(&core, id);
+        assert_eq!(
+            (after.version, after.scrollbar.offset),
+            (baseline.version, at_bottom),
+            "a scroll to {what} with the viewport already at the bottom must publish no frame and \
+             leave it there: left is the frame's version and offset {NEGATIVE_SETTLE:?} later, \
+             right the version before it and the bottom's offset."
+        );
+    }
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// On the alternate screen with mode 1007 and tracking off, the wheel sends arrow keys.
 #[test]
 fn the_wheel_sends_arrows_on_the_alternate_screen_with_1007() {

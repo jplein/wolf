@@ -16,8 +16,8 @@ use crate::preview::PreviewRenderer;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::redraw::fold::{Effect, Facet, FoldOutcome, NavStep, RedrawFold};
 use crate::render::{
-    MarkdownCursor, PreviewInfo, SharedSnapshot, Snapshot, TabFiles, ThemeColors, ToastDismissal,
-    WinBuffer,
+    MarkdownCursor, PreviewInfo, ScrollRows, SharedSnapshot, Snapshot, TabFiles, ThemeColors,
+    ToastDismissal, WinBuffer,
 };
 use crate::session::protocol::{EditorRecord, RecordedEvent};
 use crate::shared::{CommandQueue, EndRequest, IntentQueue, NavHistoryCell, TrackedCwd, WakeFn};
@@ -208,6 +208,8 @@ enum FacetFields {
     MarkdownTicks(HashMap<i64, u64>),
     /// [`Facet::MarkdownCursors`].
     MarkdownCursors(HashMap<i64, MarkdownCursor>),
+    /// [`Facet::ScrollRows`].
+    ScrollRows(HashMap<i64, ScrollRows>),
 }
 
 impl FacetFields {
@@ -232,6 +234,7 @@ impl FacetFields {
             Facet::Theme => Self::Theme(state.theme),
             Facet::MarkdownTicks => Self::MarkdownTicks(state.markdown_ticks.clone()),
             Facet::MarkdownCursors => Self::MarkdownCursors(state.markdown_cursors.clone()),
+            Facet::ScrollRows => Self::ScrollRows(state.scroll_rows.clone()),
         }
     }
 
@@ -266,6 +269,7 @@ impl FacetFields {
             Self::Theme(theme) => snap.theme = theme,
             Self::MarkdownTicks(ticks) => snap.markdown_ticks = ticks,
             Self::MarkdownCursors(cursors) => snap.markdown_cursors = cursors,
+            Self::ScrollRows(rows) => snap.scroll_rows = rows,
         }
     }
 }

@@ -42,11 +42,11 @@ use wolf_core::{
     Cell, Cmdline, CmdlineChunk, Command, FileEntry, Grid, GridFrame, HlAttr, InputEvent, Key,
     KeyEvent, LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, MruRanks,
     NavHistory, NavTarget, OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo,
-    Pum, PumItem, RestorePhase, Rgb, ScrollDirection, ScrollEvent, SearchMatch, SearchOptions,
-    SessionId, Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth,
-    TerminalCommand, TerminalCursor, TerminalCursorStyle, TerminalId, TerminalMouseEvent,
-    TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar, TerminalTarget, Toast, ToastChunk,
-    WinBuffer, WinInfo, WindowCursor, DRAWER_SHARE,
+    Pum, PumItem, RestorePhase, Rgb, ScrollDirection, ScrollEvent, ScrollRows, SearchMatch,
+    SearchOptions, SessionId, Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell,
+    TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle, TerminalId,
+    TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar, TerminalTarget,
+    Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor, DRAWER_SHARE,
 };
 
 /// A path with a space and non-ASCII letters.
@@ -213,6 +213,10 @@ fn every_call() -> Vec<Call> {
                 top_line: 1,
             },
         },
+        Call::ScrollToRow {
+            win: i64::MIN,
+            row: u64::MAX,
+        },
         Call::SetUiFocus { gained: false },
         Call::SendMouse {
             ev: MouseEvent {
@@ -283,6 +287,10 @@ fn every_call() -> Vec<Call> {
             },
             cell_w_px: 0,
             cell_h_px: u32::MAX,
+        },
+        Call::TerminalScrollTo {
+            id,
+            offset: u64::MAX,
         },
         Call::TerminalFocus { id, gained: true },
         Call::SetTerminalShown { id, shown: false },
@@ -431,6 +439,7 @@ fn call_name(call: &Call) -> &'static str {
         Call::ToggleFullWidth => "ToggleFullWidth",
         Call::FocusWin { .. } => "FocusWin",
         Call::SetWindowCursor { .. } => "SetWindowCursor",
+        Call::ScrollToRow { .. } => "ScrollToRow",
         Call::SetUiFocus { .. } => "SetUiFocus",
         Call::SendMouse { .. } => "SendMouse",
         Call::SendScroll { .. } => "SendScroll",
@@ -442,6 +451,7 @@ fn call_name(call: &Call) -> &'static str {
         Call::TerminalPaste { .. } => "TerminalPaste",
         Call::TerminalMouse { .. } => "TerminalMouse",
         Call::TerminalScroll { .. } => "TerminalScroll",
+        Call::TerminalScrollTo { .. } => "TerminalScrollTo",
         Call::TerminalFocus { .. } => "TerminalFocus",
         Call::SetTerminalShown { .. } => "SetTerminalShown",
         Call::ResizeTerminal { .. } => "ResizeTerminal",
@@ -507,6 +517,7 @@ const CALL_NAMES: &[&str] = &[
     "ToggleFullWidth",
     "FocusWin",
     "SetWindowCursor",
+    "ScrollToRow",
     "SetUiFocus",
     "SendMouse",
     "SendScroll",
@@ -518,6 +529,7 @@ const CALL_NAMES: &[&str] = &[
     "TerminalPaste",
     "TerminalMouse",
     "TerminalScroll",
+    "TerminalScrollTo",
     "TerminalFocus",
     "SetTerminalShown",
     "ResizeTerminal",
@@ -648,6 +660,14 @@ fn rich_snapshot() -> Snapshot {
         },
     );
     snap.markdown_ticks.insert(-4, 9);
+    snap.scroll_rows.insert(
+        -10,
+        ScrollRows {
+            total: u64::MAX,
+            above: u64::MAX,
+            height: u64::MAX,
+        },
+    );
     snap.preview_bodies
         .insert(8, preview_body(3, "<h1>狼</h1>"));
     snap.tab_cwd = Some(PathBuf::from("/w/ünïcode"));
@@ -861,6 +881,12 @@ fn every_client_message_round_trips() {
         },
         ClientMessage::EndSearch { search: u64::MAX },
         ClientMessage::Resync,
+        ClientMessage::Op(Call::SendInput {
+            event: InputEvent::ScrollToRow {
+                win: i64::MIN,
+                row: u64::MAX,
+            },
+        }),
     ];
     messages.extend(calls.into_iter().map(ClientMessage::Op));
 
@@ -1258,7 +1284,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 14,
+        PROTOCOL_VERSION, 15,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

@@ -679,6 +679,12 @@ wolf_nvim_test(name = "query_order")
 
 wolf_nvim_test(name = "window_cursor_snapshot")
 
+wolf_nvim_test(
+    name = "scroll_rows",
+    # Medium: each case starts a core, some a server and a shell, and ST1 probes many scrolls.
+    size = "medium",
+)
+
 wolf_nvim_test(name = "history_queue")
 
 wolf_nvim_test(name = "recent_dirs_records")

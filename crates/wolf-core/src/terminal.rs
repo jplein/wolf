@@ -685,6 +685,15 @@ impl TerminalRegistry {
         }
     }
 
+    /// Moves session `id`'s viewport to row `offset` of its scrollback and dismisses a showing
+    /// toast, as a wheel scroll does; an unknown id is ignored.
+    pub(crate) fn scroll_to(&self, id: TerminalId, offset: u64) {
+        if let Some(session) = self.get(id) {
+            session.scroll_to(offset);
+            self.dismiss_toast()
+        }
+    }
+
     /// Reports focus to the program, and on a loss forces a path-less file-tree rescan:
     /// every exit from a terminal pane passes a focus loss, and its shell may have
     /// changed files.

@@ -2139,6 +2139,234 @@ function _G.wolf_setup_view_tracking()
 	end
 end
 
+-- How long a window's rows wait after a change to its text, width or wrapping before they are
+-- counted again.
+local SCROLL_ROWS_RECOUNT_MS = 200
+-- The options that change where a window's lines wrap.
+local SCROLL_ROWS_OPTIONS = {
+	"wrap",
+	"linebreak",
+	"breakindent",
+	"breakindentopt",
+	"showbreak",
+	"number",
+	"relativenumber",
+	"numberwidth",
+	"signcolumn",
+	"foldcolumn",
+	"statuscolumn",
+}
+-- Outlives a setup, so that setting up again stops a recount the last setup armed.
+local scroll_rows_timer = nil
+
+-- See specs/init-lua-contract.md#wolf_setup_scroll_rowschan.
+function _G.wolf_setup_scroll_rows(chan)
+	local group = vim.api.nvim_create_augroup("WolfScrollRows", { clear = true })
+	scroll_rows_timer = scroll_rows_timer or assert(vim.uv.new_timer())
+	scroll_rows_timer:stop()
+	-- Per window, its rows and the view, changedtick and layout they were counted at.
+	local counted = {}
+	local sent = nil
+
+	local function rows(win, range)
+		return vim.api.nvim_win_text_height(win, range).all
+	end
+	local function tracked(win)
+		return vim.api.nvim_win_is_valid(win)
+			and vim.api.nvim_win_get_config(win).relative == ""
+			and vim.api.nvim_win_get_tabpage(win) == vim.api.nvim_get_current_tabpage()
+	end
+	-- What a window's rows depend on beside its text and view: its buffer, text width and wrapping.
+	local function layout_of(win)
+		local info = vim.fn.getwininfo(win)[1]
+		local key = { vim.api.nvim_win_get_buf(win), info.width - info.textoff }
+		for _, name in ipairs({ "wrap", "linebreak", "breakindent", "breakindentopt", "showbreak" }) do
+			key[#key + 1] = tostring(vim.api.nvim_get_option_value(name, { win = win }))
+		end
+		return table.concat(key, "\0")
+	end
+	local function tick_of(win)
+		return vim.api.nvim_buf_get_changedtick(vim.api.nvim_win_get_buf(win))
+	end
+	local function view_of(win)
+		return vim.api.nvim_win_call(win, vim.fn.winsaveview)
+	end
+	-- Counts win's whole document in one pass, split at its first visible row.
+	local function count(win)
+		local v = view_of(win)
+		local before = rows(win, { end_row = v.topline - 1, end_vcol = v.skipcol })
+		local from = rows(win, { start_row = v.topline - 1, start_vcol = v.skipcol })
+		local c = {
+			layout = layout_of(win),
+			tick = tick_of(win),
+			view = v,
+			total = before + from,
+			above = before - v.topfill,
+		}
+		counted[win] = c
+		return c
+	end
+	local function at_or_before(a, b)
+		if a.topline ~= b.topline then
+			return a.topline < b.topline
+		end
+		if a.skipcol ~= b.skipcol then
+			return a.skipcol < b.skipcol
+		end
+		return a.topfill >= b.topfill
+	end
+	-- The rows from view a's first visible row to view b's, which is not before it.
+	local function rows_between(win, a, b)
+		local range = {
+			start_row = a.topline - 1,
+			start_vcol = a.skipcol,
+			end_row = b.topline - 1,
+			end_vcol = b.skipcol,
+		}
+		return rows(win, range) + a.topfill - b.topfill
+	end
+	-- Moves win's rows above to its view by counting the fewest lines: those the scroll crossed,
+	-- those above the view, or, while the total is current, those below it.
+	local function follow(win)
+		local c = counted[win]
+		if c == nil or c.layout ~= layout_of(win) then
+			return
+		end
+		local v = view_of(win)
+		local old = c.view
+		if v.topline == old.topline and v.skipcol == old.skipcol and v.topfill == old.topfill then
+			return
+		end
+		local crossed = math.abs(v.topline - old.topline)
+		local from_start = v.topline - 1
+		local from_end = math.huge
+		if c.tick == tick_of(win) then
+			from_end = vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(win)) - v.topline
+		end
+		if from_start <= crossed and from_start <= from_end then
+			c.above = rows(win, { end_row = v.topline - 1, end_vcol = v.skipcol }) - v.topfill
+		elseif from_end < crossed then
+			local below = rows(win, { start_row = v.topline - 1, start_vcol = v.skipcol })
+			c.above = c.total - v.topfill - below
+		elseif at_or_before(old, v) then
+			c.above = c.above + rows_between(win, old, v)
+		else
+			c.above = c.above - rows_between(win, v, old)
+		end
+		c.view = v
+	end
+	-- Sends every counted window of the tabpage, unless the list is the one sent last.
+	local function emit()
+		local list, flat = {}, {}
+		for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+			local c = counted[win]
+			if c ~= nil then
+				-- The rows the window's grid shows: nvim_win_get_height keeps the layout's height.
+				local entry = { win, c.total, c.above, vim.fn.winheight(win) }
+				list[#list + 1] = entry
+				flat[#flat + 1] = table.concat(entry, ",")
+			end
+		end
+		local key = table.concat(flat, ";")
+		if key ~= sent then
+			sent = key
+			vim.rpcnotify(chan, "wolf_scroll_rows", list)
+		end
+	end
+	-- Counts each window whose text or layout changed since its count, and forgets closed ones.
+	local function recount()
+		local live = {}
+		for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+			if tracked(win) then
+				local c = counted[win]
+				if c == nil or c.layout ~= layout_of(win) or c.tick ~= tick_of(win) then
+					c = count(win)
+				end
+				live[win] = c
+			end
+		end
+		counted = live
+		emit()
+	end
+	local function schedule()
+		scroll_rows_timer:stop()
+		scroll_rows_timer:start(SCROLL_ROWS_RECOUNT_MS, 0, vim.schedule_wrap(recount))
+	end
+	-- See specs/init-lua-contract.md#wolf_recount_scroll_rows.
+	function _G.wolf_recount_scroll_rows()
+		schedule()
+	end
+
+	-- Scrolls by Neovim's own <C-e> and <C-y>, so the cursor moves as a scroll moves it, and
+	-- scrolls a miss once more. See specs/init-lua-contract.md#wolf_scroll_to_rowwin-row.
+	function _G.wolf_scroll_to_row(win, row)
+		if not tracked(win) then
+			return
+		end
+		vim.api.nvim_win_call(win, function()
+			local c = counted[win]
+			if c == nil or c.layout ~= layout_of(win) then
+				c = count(win)
+			else
+				follow(win)
+			end
+			local target = math.min(row, math.max(c.total - 1, 0))
+			for _ = 1, 2 do
+				local n = target - c.above
+				if n == 0 then
+					break
+				end
+				vim.cmd("normal! " .. math.abs(n) .. (n > 0 and "\5" or "\25"))
+				follow(win)
+			end
+		end)
+		emit()
+	end
+
+	-- Follows every counted window once the redraw after a scroll is done, since the redraw can
+	-- scroll a window again, and the WinScrolled for that waits for the next input.
+	local settling = false
+	local function settle()
+		settling = false
+		for win, c in pairs(counted) do
+			if vim.api.nvim_win_is_valid(win) and c.layout == layout_of(win) then
+				follow(win)
+			end
+		end
+		emit()
+	end
+	vim.api.nvim_create_autocmd("WinScrolled", {
+		group = group,
+		callback = function()
+			for key in pairs(vim.v.event) do
+				local win = tonumber(key)
+				if win ~= nil and counted[win] ~= nil and vim.api.nvim_win_is_valid(win) then
+					if counted[win].layout == layout_of(win) then
+						follow(win)
+					else
+						schedule()
+					end
+				end
+			end
+			emit()
+			if not settling then
+				settling = true
+				vim.schedule(settle)
+			end
+		end,
+	})
+	vim.api.nvim_create_autocmd(
+		{ "TextChanged", "TextChangedI", "BufWinEnter", "WinNew" },
+		{ group = group, callback = schedule }
+	)
+	vim.api.nvim_create_autocmd("OptionSet", {
+		group = group,
+		pattern = SCROLL_ROWS_OPTIONS,
+		callback = schedule,
+	})
+	recount()
+end
+
 -- Navigation-history helpers (back / forward / jump): window-scoped, never :edit.
 
 -- The current-file re-emit is load-bearing after a background bind; the windows one is hardening.

@@ -67,11 +67,13 @@ Core launches `nvim --embed` and speaks msgpack-RPC over its stdin and stdout. N
 
 Wolf has no document representation of its own. Opening a file is `edit <path>` and saving is `write` or `saveas`; because Markdown is plain text, Neovim's buffer is the document model. The grid is a projection of the visible viewport, never of the whole file.
 
-### 5. Scrolling belongs to Neovim; the scrollbar is synthesized
+### 5. Scrolling belongs to Neovim; the scrollbar asks it to scroll
 
 The grid is sized to the visible viewport only, resized through `nvim_ui_try_resize` when the widget resizes. Scroll gestures are forwarded to Neovim as ordinary input; Neovim scrolls itself and emits `grid_scroll`. The editor widget is never placed inside a scrolled window that owns a tall child.
 
-A scrollbar is therefore a projection, not a control. Its position and range come from the `win_viewport` event (`topline`, `botline`, `curline`, `linecount` — 0-based buffer line indices, with `botline` one past the last visible line). Whether a front-end draws one at all is its own decision, per decision 2.
+A scrollbar is therefore a control that asks Neovim to scroll, and it is measured in screen rows: a window's document as Neovim wraps and folds it, its virtual lines included, so that the thumb keeps its size while soft-wrapped lines scroll by. `init.lua` counts the rows with `nvim_win_text_height` and sends them in [`wolf_scroll_rows`](init-lua-contract.md#wolf_setup_scroll_rowschan), and core publishes them per window handle in `Snapshot.scroll_rows`: the document's total, the rows above the window's first visible row and the window's height.
+
+A drag or a click on an editor pane's scrollbar calls `scroll_to_row`, which makes a row of the document the window's first visible row through [`wolf_scroll_to_row`](init-lua-contract.md#wolf_scroll_to_rowwin-row). One on a terminal pane's calls `terminal_scroll_to`, which moves the session's scrollback to a row offset, in the rows of its frame's `scrollbar`. Both are input, as a wheel scroll is: each dismisses a message toast that is not a prompt and makes the session client that sends it the driver. Whether a front-end draws a scrollbar at all is its own decision, per decision 2.
 
 ### 6. Syntax highlighting is whatever Neovim produces
 
@@ -140,7 +142,7 @@ The FFI-level shape of each contract — the Swift-facing signatures and the opa
 - `grids: HashMap<u64, Arc<GridFrame>>` — one immutable frame per Neovim grid id. A `GridFrame` derefs to its `Grid` of cells, row-major, each `Cell` one grapheme cluster plus an `hl_id`. Its `row_versions` hold the `seq` at which each row last changed and its `stamp` the `seq` at which anything in it did; a resize, a clear or new default colors set every row, and a flush that leaves a grid untouched keeps its frame. Editor window content lives on grids `>= 2`; grid 1 is the outer grid.
 - `highlights: HighlightTable` — the `hl_id` table plus the editor defaults. `resolve` applies defaults and reverse video, so a front-end paints `fg`/`bg` verbatim.
 - `cursor: Cursor` — `grid`, `row`, `col`, and `mode_idx` into `mode_infos: Vec<ModeInfo>` (`name`, `shape`, `cell_percentage`, `attr_id`).
-- `windows: HashMap<u64, WinInfo>` — keyed by grid id: the window handle `win`, `start_row`/`start_col`/`width`/`height` in outer-grid cells, and a `viewport` (`topline`, `botline`, `curline`, `curcol`, `linecount`) for a synthesized scrollbar and for the cursor and top line a saved view captures.
+- `windows: HashMap<u64, WinInfo>` — keyed by grid id: the window handle `win`, `start_row`/`start_col`/`width`/`height` in outer-grid cells, and a `viewport` (`topline`, `botline`, `curline`, `curcol`, `linecount`) for the cursor and top line a saved view captures.
 - `seq: u64` — the frame counter.
 - `generation: u64` — the change counter: every change to the snapshot advances it, a flush and each out-of-band facet alike.
 
@@ -158,6 +160,7 @@ The remaining facets arrive out-of-band from [`wolf_*` notifications](init-lua-c
 - `markdown_ticks: HashMap<i64, u64>` — a `changedtick` per source buffer number.
 - `preview_bodies: HashMap<i64, PreviewBody>` — the body core last rendered per previewed source buffer number. Core's own renderer writes it, not a notification, and each publish advances `generation` and fires the wake like a facet.
 - `tab_cwd: Option<PathBuf>`, `open_files: Option<TabFiles>` — the tab's working directory and its open files, each `None` until Neovim first reports it.
+- `scroll_rows: HashMap<i64, ScrollRows>` — per window handle, its document's `total` screen rows, the rows `above` its first visible row and its `height`, which [decision 5](#5-scrolling-belongs-to-neovim-the-scrollbar-asks-it-to-scroll) measures a scrollbar in.
 - `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors, `NormalFloat`'s, the groups a preview page's colours fall back through, and Neovim's `background` (see "Theming"); every channel is `Option`.
 
 Each of these facets is replaced wholesale on its notification, `markdown_ticks` alone upserting, so a closed window vanishes rather than going stale.

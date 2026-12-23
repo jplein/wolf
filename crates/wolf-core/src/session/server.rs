@@ -1552,6 +1552,7 @@ impl Server {
             Call::ToggleFullWidth => core.toggle_full_width(),
             Call::FocusWin { win } => core.focus_win(win),
             Call::SetWindowCursor { win, view } => core.set_window_cursor(win, view),
+            Call::ScrollToRow { win, row } => core.scroll_to_row(win, row),
             Call::SetUiFocus { gained } => core.set_ui_focus(gained),
             Call::SendMouse { ev } => core.send_mouse(ev),
             Call::SendScroll { ev } => core.send_scroll(ev),
@@ -1573,6 +1574,7 @@ impl Server {
                 cell_w_px,
                 cell_h_px,
             } => core.terminal_scroll_scaled(id, event, (cell_w_px, cell_h_px)),
+            Call::TerminalScrollTo { id, offset } => core.terminal_scroll_to(id, offset),
             Call::TerminalFocus { id, gained } => core.terminal_focus(id, gained),
             Call::SetTerminalShown { id, shown } => {
                 if let Some(ConnState::Attached { shown: words, .. }) =

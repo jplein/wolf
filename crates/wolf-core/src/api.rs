@@ -1452,6 +1452,20 @@ impl WolfCore {
         self.send_input(InputEvent::SetWindowCursor { win, view });
     }
 
+    /// Scrolls window `win` so that screen row `row` of its document, 0-based and counted as
+    /// [`Snapshot::scroll_rows`](crate::Snapshot::scroll_rows) counts it, is its first visible
+    /// row, as a scrollbar's drag or click asks (fire-and-forget via
+    /// [`InputEvent::ScrollToRow`]).
+    ///
+    /// Neovim scrolls by its own `<C-e>` or `<C-y>`, so the cursor moves only as a scroll moves
+    /// it, and a row past the document's last scrolls to its last. Window `win` need not be
+    /// current; an invalid or floating one does nothing. It dismisses a showing toast as a
+    /// [`Scroll`](InputEvent::Scroll) does. Enqueued on the ordered input channel behind the
+    /// input queued before it, and dropped as typing is across a restart.
+    pub fn scroll_to_row(&self, win: i64, row: u64) {
+        self.send_input(InputEvent::ScrollToRow { win, row });
+    }
+
     /// Forwards the OS window/app focus state to the captive Neovim UI via
     /// `nvim_ui_set_focus`, so `FocusGained` / `FocusLost` fire in the running app.
     ///
@@ -1704,6 +1718,9 @@ impl WolfCore {
     /// Requests a per-grid resize of a single window `grid` (in cells). The
     /// authoritative size arrives via `grid_resize`. Enqueued on the same ordered
     /// channel as input so it never races ahead of or behind pending keystrokes.
+    ///
+    /// The window's [`Snapshot::scroll_rows`](crate::Snapshot::scroll_rows) entry is counted
+    /// again at the new size, on the same debounce as a count after an edit.
     pub fn resize_grid(&self, grid: u64, cols: u16, rows: u16) {
         self.send_input(InputEvent::ResizeGrid { grid, cols, rows });
     }
@@ -1928,6 +1945,15 @@ impl WolfCore {
         cell_px: (u32, u32),
     ) {
         self.terminals.scroll(id, event, cell_px);
+    }
+
+    /// Scrolls session `id`'s viewport so that row `offset` of its scrollback, as its frame's
+    /// [`TerminalScrollbar`](crate::TerminalScrollbar) counts rows, is its first, as
+    /// a scrollbar's drag or click asks. An offset past the bottom shows the bottom, and the
+    /// next key, text or paste snaps the viewport back as after a wheel scroll. It dismisses a
+    /// showing toast as a wheel scroll does. No RPC; an unknown id is ignored.
+    pub fn terminal_scroll_to(&self, id: TerminalId, offset: u64) {
+        self.terminals.scroll_to(id, offset);
     }
 
     /// Reports session `id`'s pane gaining or losing focus, or the window's activation. A
@@ -2616,6 +2642,7 @@ impl CoreApi for WolfCore {
         fn drain_commands(&self) -> Vec<Command>;
         fn focus_win(&self, win: i64);
         fn set_window_cursor(&self, win: i64, view: WindowCursor);
+        fn scroll_to_row(&self, win: i64, row: u64);
         fn set_ui_focus(&self, gained: bool);
         fn send_mouse(&self, ev: MouseEvent);
         fn send_scroll(&self, ev: ScrollEvent);
@@ -2650,6 +2677,7 @@ impl CoreApi for WolfCore {
         fn terminal_paste(&self, id: TerminalId, text: &str);
         fn terminal_mouse(&self, id: TerminalId, event: TerminalMouseEvent);
         fn terminal_scroll(&self, id: TerminalId, event: TerminalScrollEvent);
+        fn terminal_scroll_to(&self, id: TerminalId, offset: u64);
         fn terminal_focus(&self, id: TerminalId, gained: bool);
         fn set_terminal_shown(&self, id: TerminalId, shown: bool);
         fn resize_terminal(
