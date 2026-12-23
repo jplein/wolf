@@ -26,10 +26,10 @@ enum KeyKind: UInt8, BridgeDiscriminant {
   static let bridgeTable = "kind"
 }
 
-/// Carbon `kVK_*` virtual key codes used for named-key recognition. On macOS the
-/// BACKSPACE key is `kVK_Delete` (0x33) and FORWARD-DELETE is `kVK_ForwardDelete`
-/// (0x75) — do not transpose them.
-private enum VK {
+/// Carbon `kVK_*` virtual key codes used for named-key recognition, and for `PaneDragSeam`'s
+/// Escape. On macOS the BACKSPACE key is `kVK_Delete` (0x33) and FORWARD-DELETE is
+/// `kVK_ForwardDelete` (0x75) — do not transpose them.
+enum VK {
   static let returnKey: UInt16 = 0x24
   static let tab: UInt16 = 0x30
   static let backspace: UInt16 = 0x33  // kVK_Delete (the Backspace key)

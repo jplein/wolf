@@ -15,6 +15,7 @@ extension PaneContainerView {
   // MARK: - Input
 
   override func keyDown(with event: NSEvent) {
+    if cancelPaneDrag(on: event) { return }
     let flags = event.modifierFlags
 
     // Command+O is intercepted before translation so Neovim never sees it; while the picker is
@@ -197,6 +198,7 @@ extension PaneContainerView {
   }
 
   override func rightMouseDown(with event: NSEvent) {
+    if paneDrag.isActive { return }
     if !terminalPress(event, button: MouseButton.right.rawValue) {
       super.rightMouseDown(with: event)
     }
@@ -215,6 +217,7 @@ extension PaneContainerView {
   }
 
   override func otherMouseDown(with event: NSEvent) {
+    if paneDrag.isActive { return }
     guard event.buttonNumber == Self.middleButtonNumber,
       terminalPress(event, button: MouseButton.middle.rawValue)
     else { return super.otherMouseDown(with: event) }
@@ -253,9 +256,8 @@ extension PaneContainerView {
     )
   }
 
-  /// Click-to-focus AND position the cursor: focus the window of the pane under
-  /// the click, then send a LEFT/PRESS at the clicked grid cell (under nvim's
-  /// `mouse=a` this positions the cursor; a following drag extends a selection).
+  /// A divider or the drawer's edge grabbed, a pane drag's press held back, or else a press
+  /// into the pane under it.
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
 
@@ -274,7 +276,15 @@ extension PaneContainerView {
       draggingDrawerEdge = true
       return
     }
+    if holdPanePress(event, at: point) { return }
+    pressPane(event)
+  }
 
+  /// Click-to-focus AND position the cursor: focus the window of the pane under
+  /// the click, then send a LEFT/PRESS at the clicked grid cell (under nvim's
+  /// `mouse=a` this positions the cursor; a following drag extends a selection).
+  func pressPane(_ event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
     for (id, rect) in paneRects() where rect.contains(point) {
       guard let binding = panes[id] else { return }
       focusClickedPane(id)
@@ -297,8 +307,9 @@ extension PaneContainerView {
     }
   }
 
-  /// Extends the press into a drag (visual selection under `mouse=a`), keeping the
-  /// target on the pane the press started in even when the pointer leaves it.
+  /// Moves a grabbed divider or drawer edge, follows a pane drag, or else extends the press
+  /// into a drag (visual selection under `mouse=a`), keeping the target on the pane the press
+  /// started in even when the pointer leaves it.
   override func mouseDragged(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
 
@@ -344,6 +355,7 @@ extension PaneContainerView {
       return
     }
 
+    if movePaneDrag(to: point) { return }
     if terminalMotion(event, button: MouseButton.left.rawValue) { return }
     guard let grid = mouseDragGrid, let rect = paneRect(forGrid: grid) else { return }
     let cell = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forGrid: grid))
@@ -351,7 +363,8 @@ extension PaneContainerView {
     handle.send_mouse(mouseEvent(MouseAction.drag.rawValue, grid: grid, cell: cell, event: event))
   }
 
-  /// Ends the press/drag (RELEASE), then clears the drag target.
+  /// Ends a divider or drawer-edge drag, or a pane drag's held press or drag, or else the press
+  /// into a pane.
   override func mouseUp(with event: NSEvent) {
     // Finish a divider drag: clear it and persist the resized layout.
     if activeDivider != nil {
@@ -365,7 +378,12 @@ extension PaneContainerView {
       onLayoutChanged?()
       return
     }
+    if releasePaneDrag(event) { return }
+    releasePane(event)
+  }
 
+  /// Ends the press/drag (RELEASE), then clears the drag target.
+  func releasePane(_ event: NSEvent) {
     if terminalRelease(event, button: MouseButton.left.rawValue) { return }
     guard let grid = mouseDragGrid else { return }
     if let rect = paneRect(forGrid: grid) {
@@ -384,6 +402,7 @@ extension PaneContainerView {
   /// still scrolls the pane), accumulates the fractional delta into whole-cell
   /// line steps, and emits that many discrete scroll events to Neovim.
   override func scrollWheel(with event: NSEvent) {
+    guard !paneDrag.isActive else { return }
     let point = convert(event.locationInWindow, from: nil)
 
     // A wheel over the visible toast scrolls the toast and is not forwarded, so it stays shown;

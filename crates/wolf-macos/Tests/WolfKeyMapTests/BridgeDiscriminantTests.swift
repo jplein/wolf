@@ -61,6 +61,7 @@ final class BridgeDiscriminantTests: XCTestCase {
     mirror(FileOpenSeam.WindowCommandKind.self),
     mirror(RestorePhase.self),
     mirror(PreviewLinkSeam.LinkKind.self),
+    mirror(PaneEdge.self),
   ]
 
   // MARK: - every module has one mirror, name for name and value for value
@@ -350,6 +351,16 @@ final class BridgeDiscriminantTests: XCTestCase {
         RestorePhase(ffi: raw), .failed,
         "restore_phase \(raw), which no case holds, must decode to .failed, which keeps the saved"
           + " tab persisting: .restored or .none lets the view's layout overwrite it")
+    }
+  }
+
+  /// D21.
+  func testAnUnknownPaneEdgeIsNil() {
+    for raw in unknowns("pane_edge", PaneEdge.self) {
+      XCTAssertNil(
+        PaneEdge(ffi: raw),
+        "pane_edge \(raw), which no case holds, must decode to nil, so the drag has no target"
+          + " there: a case moves the dragged pane to an edge core never gave")
     }
   }
 

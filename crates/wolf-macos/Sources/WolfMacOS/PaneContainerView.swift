@@ -81,6 +81,13 @@ final class PaneContainerView: NSView {
   /// Whether a `mouseDown` grabbed the drawer's top edge, held across the drag so
   /// `mouseDragged` sets the drawer's share; cleared on `mouseUp`.
   var draggingDrawerEdge = false
+  /// The pane drag a left press armed, until its release or Escape.
+  var paneDrag = PaneDragSeam()
+  /// The press `paneDrag` holds back, and the preview web view it came through, if any, which
+  /// a release short of the threshold delivers as a click.
+  var heldPanePress: (event: NSEvent, web: PreviewWebView?)?
+  /// The fill over a pane drag's drop target.
+  let dropOverlay = PaneDropOverlayView(frame: .zero)
 
   /// The saved tab a launch restore asked core to rebuild, whose saved preview scrolls
   /// `seedRestoredViews()` seeds once core's restore leaves waiting.
@@ -334,8 +341,8 @@ final class PaneContainerView: NSView {
   /// The area that reports pointer motion, for a program tracking the mouse.
   var motionTrackingArea: NSTrackingArea?
 
-  /// The grid a press/drag is targeting, set on `mouseDown` and cleared on
-  /// `mouseUp`, so a drag keeps targeting the pane the press started in even when
+  /// The grid a press/drag is targeting, set by `pressPane` and cleared by
+  /// `releasePane`, so a drag keeps targeting the pane the press started in even when
   /// the pointer leaves that pane's rect.
   var mouseDragGrid: UInt64?
 

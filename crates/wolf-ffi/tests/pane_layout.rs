@@ -13,7 +13,10 @@
 //! - A placed file lands in the active pane, at its line when one is given.
 //! - `other_pane_window` answers a split for a lone pane, the neighbour on the preferred side,
 //!   and nothing from the drawer.
-//! - A gone core answers the neutral layout.
+//! - A pane drag crosses: `pane_may_drag` answers core's rule, `pane_drop_target` the target
+//!   over the rectangles it is given, and `pane_move` moves a pane to an edge, an unknown edge
+//!   doing nothing.
+//! - A gone core answers the neutral layout, and refuses a drag.
 //!
 //! Each case starts its own core, and reads the model only through [`poll_columns`], which
 //! syncs it as a front-end's wake does, or through [`columns`] right after an operation. Windows
@@ -35,6 +38,9 @@ const HORIZONTAL: u8 = 0;
 const VERTICAL: u8 = 1;
 // `restore_phase`
 const RESTORE_NONE: u8 = 0;
+// `pane_edge`, and the first value past it.
+const EDGE_RIGHT: u8 = 1;
+const EDGE_UNKNOWN: u8 = 4;
 
 /// Tolerance for the weight and share comparisons.
 const EPS: f64 = 1e-9;
@@ -491,4 +497,59 @@ fn a_gone_core_answers_the_neutral_layout() {
         other, None,
         "after shutdown, other_pane_window must answer None; Some(0) would ask for a split"
     );
+    assert!(
+        !handle.pane_may_drag(one.active),
+        "after shutdown, pane_may_drag must refuse every pane"
+    );
+}
+
+/// F7: a pane drag through the bridge: whether a pane may be dragged, the target over the
+/// rectangles a front-end gives, and the move.
+#[test]
+fn a_pane_drag_crosses_the_bridge() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+    let (_tmp, cwd) = canonical_cwd();
+    let (handle, one) = start_one_pane(&cwd);
+    let p1 = one.active;
+    assert!(
+        !handle.pane_may_drag(p1),
+        "pane_may_drag({p1}) must refuse the tree's only pane"
+    );
+    let (p2, _) = split_right(&handle);
+    assert!(
+        handle.pane_may_drag(p1) && handle.pane_may_drag(p2) && !handle.pane_may_drag(0),
+        "pane_may_drag must allow {p1} and {p2} side by side and refuse 0, which is no pane"
+    );
+
+    // The panes side by side; the probe sits 2 points inside p2's right edge, in its right zone
+    // for any `DROP_ZONE_SHARE` above 2%, and 20 from the top and bottom edges.
+    let panes = vec![p1, p2];
+    let rects = vec![0.0, 0.0, 100.0, 40.0, 100.0, 0.0, 100.0, 40.0];
+    let right = handle.pane_drop_target(panes, rects, p1, 198.0, 20.0);
+    let found = (right.found, right.pane, right.edge);
+    let rect = (right.x, right.y, right.w, right.h);
+    assert!(
+        found == (true, p2, EDGE_RIGHT) && rect == (150.0, 0.0, 50.0, 40.0),
+        "a drag of {p1} 2 points inside {p2}'s right edge must target that edge and carry \
+         {p2}'s right half (150, 0, 50, 40); read (found, pane, edge) {found:?}, rect {rect:?}"
+    );
+
+    handle.pane_move(p1, p2, EDGE_RIGHT);
+    let moved = columns(&handle.pane_layout()).leaves();
+    assert_eq!(
+        moved,
+        vec![p2, p1],
+        "pane_move({p1}, {p2}, right) must move {p1} right of {p2} when the call returns"
+    );
+    handle.pane_move(p1, p2, EDGE_UNKNOWN);
+    let kept = columns(&handle.pane_layout()).leaves();
+    assert_eq!(
+        kept,
+        vec![p2, p1],
+        "pane_move with the unknown edge {EDGE_UNKNOWN} must do nothing; [{p1}, {p2}] means it \
+         was read as the left edge"
+    );
+    handle.shutdown();
 }

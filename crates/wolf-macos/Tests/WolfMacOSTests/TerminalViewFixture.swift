@@ -196,19 +196,58 @@ final class TerminalViewFixture {
     return true
   }
 
-  /// A left-button mouse event of `type` at `point` in the container's coordinates, as the
-  /// window delivers one; `nil`, with the test failed, when AppKit cannot make it.
+  /// A left-button mouse event of `type` at `point` in the container's coordinates, with
+  /// `modifierFlags` held, as the window delivers one; `nil`, with the test failed, when AppKit
+  /// cannot make it.
   func mouseEvent(
-    _ type: NSEvent.EventType, at point: CGPoint, file: StaticString = #filePath,
-    line: UInt = #line
+    _ type: NSEvent.EventType, at point: CGPoint, modifierFlags: NSEvent.ModifierFlags = [],
+    file: StaticString = #filePath, line: UInt = #line
   ) -> NSEvent? {
     let event = NSEvent.mouseEvent(
-      with: type, location: container.convert(point, to: nil), modifierFlags: [],
+      with: type, location: container.convert(point, to: nil), modifierFlags: modifierFlags,
       timestamp: ProcessInfo.processInfo.systemUptime,
       windowNumber: renderer.window.windowNumber, context: nil, eventNumber: 0,
       clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
     if event == nil {
       XCTFail("premise: could not synthesize a \(type) event", file: file, line: line)
+    }
+    return event
+  }
+
+  /// A key down of virtual key `keyCode` typing `characters`, as the window delivers one; `nil`,
+  /// with the test failed, when AppKit cannot make it.
+  func keyEvent(
+    _ keyCode: UInt16, characters: String, file: StaticString = #filePath, line: UInt = #line
+  ) -> NSEvent? {
+    let event = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: renderer.window.windowNumber, context: nil, characters: characters,
+      charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)
+    if event == nil {
+      XCTFail("premise: could not synthesize a key down of \(keyCode)", file: file, line: line)
+    }
+    return event
+  }
+
+  /// A mouse wheel's turn of `lines`, negative to move the viewport toward the buffer's end,
+  /// over `point` in the container's coordinates; `nil`, with the test failed, when Quartz
+  /// cannot make it.
+  ///
+  /// Quartz's origin is the main screen's top left, and offscreen there is no screen: measured
+  /// with the window at the origin, a location of `(x, -y)` arrives in the window at `(x, y)`.
+  func wheelEvent(
+    lines: Int32, at point: CGPoint, file: StaticString = #filePath, line: UInt = #line
+  ) -> NSEvent? {
+    let onScreen = renderer.window.convertPoint(toScreen: container.convert(point, to: nil))
+    let quartz = CGEvent(
+      scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0,
+      wheel3: 0)
+    quartz?.location = CGPoint(
+      x: onScreen.x, y: (NSScreen.screens.first?.frame.height ?? 0) - onScreen.y)
+    let event = quartz.flatMap { NSEvent(cgEvent: $0) }
+    if event == nil {
+      XCTFail("premise: could not synthesize a wheel of \(lines) lines", file: file, line: line)
     }
     return event
   }

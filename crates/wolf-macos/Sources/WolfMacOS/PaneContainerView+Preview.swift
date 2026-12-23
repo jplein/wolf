@@ -421,7 +421,8 @@ extension PaneContainerView {
       PreviewAssetHandler(win: win, container: self),
       forURLScheme: wolf_ffi_preview_scheme().toString())
 
-    let web = WKWebView(frame: .zero, configuration: config)
+    let web = PreviewWebView(frame: .zero, configuration: config)
+    web.container = self
     previewWebViews[win] = web
     // The web view holds `navigationDelegate` weakly, so retain it here; it holds `self` weakly.
     let delegate = PreviewNavigationDelegate(win: win, container: self)
@@ -440,7 +441,7 @@ extension PaneContainerView {
   /// Focuses the preview pane bound to window `win` (invoked by that pane's
   /// `PreviewClickFocusHandler` when the user clicks anywhere in the preview web
   /// view, which swallows AppKit clicks so the container's `mouseDown` never
-  /// fires there). Mirrors `mouseDown`'s focus path, `focusClickedPane`, WITHOUT synthesizing a
+  /// fires there). Mirrors `pressPane`'s focus path, `focusClickedPane`, WITHOUT synthesizing a
   /// mouse event.
   func focusPreviewPane(win: Int64) {
     guard let id = paneForWin(win) else { return }

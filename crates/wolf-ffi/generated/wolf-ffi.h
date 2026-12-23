@@ -15,6 +15,8 @@ typedef struct __swift_bridge__$FfiViewport { uint64_t topline; uint64_t botline
 typedef struct __swift_bridge__$Option$FfiViewport { bool is_some; __swift_bridge__$FfiViewport val; } __swift_bridge__$Option$FfiViewport;
 typedef struct __swift_bridge__$FfiGridCursor { bool visible; uint16_t row; uint16_t col; uint8_t shape; uint32_t cell_percentage; uint32_t fill; uint32_t glyph; } __swift_bridge__$FfiGridCursor;
 typedef struct __swift_bridge__$Option$FfiGridCursor { bool is_some; __swift_bridge__$FfiGridCursor val; } __swift_bridge__$Option$FfiGridCursor;
+typedef struct __swift_bridge__$FfiDropTarget { bool found; uint64_t pane; uint8_t edge; double x; double y; double w; double h; } __swift_bridge__$FfiDropTarget;
+typedef struct __swift_bridge__$Option$FfiDropTarget { bool is_some; __swift_bridge__$FfiDropTarget val; } __swift_bridge__$Option$FfiDropTarget;
 typedef struct FfiAttach FfiAttach;
 void __swift_bridge__$FfiAttach$_free(void* self);
 
@@ -685,6 +687,9 @@ void __swift_bridge__$WolfCoreHandle$pane_resize(void* self, void* path, uint32_
 void __swift_bridge__$WolfCoreHandle$pane_resize_drawer(void* self, double share);
 void __swift_bridge__$WolfCoreHandle$pane_focus(void* self, uint64_t pane);
 void __swift_bridge__$WolfCoreHandle$pane_set_area(void* self, uint16_t cols, uint16_t rows);
+void __swift_bridge__$WolfCoreHandle$pane_move(void* self, uint64_t pane, uint64_t target, uint8_t edge);
+bool __swift_bridge__$WolfCoreHandle$pane_may_drag(void* self, uint64_t pane);
+struct __swift_bridge__$FfiDropTarget __swift_bridge__$WolfCoreHandle$pane_drop_target(void* self, void* panes, void* rects, uint64_t dragged, double x, double y);
 void __swift_bridge__$WolfCoreHandle$place_file(void* self, void* path, uint64_t line, uint64_t col);
 void __swift_bridge__$WolfCoreHandle$place_file_waiting(void* self, void* path, uint64_t line, uint64_t col, void* item);
 struct __private__OptionI64 __swift_bridge__$WolfCoreHandle$other_pane_window(void* self, bool prefer_right);

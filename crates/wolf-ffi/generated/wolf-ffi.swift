@@ -504,6 +504,55 @@ extension __swift_bridge__$Option$FfiGridCursor {
         }
     }
 }
+public struct FfiDropTarget {
+    public var found: Bool
+    public var pane: UInt64
+    public var edge: UInt8
+    public var x: Double
+    public var y: Double
+    public var w: Double
+    public var h: Double
+
+    public init(found: Bool,pane: UInt64,edge: UInt8,x: Double,y: Double,w: Double,h: Double) {
+        self.found = found
+        self.pane = pane
+        self.edge = edge
+        self.x = x
+        self.y = y
+        self.w = w
+        self.h = h
+    }
+
+    @inline(__always)
+    func intoFfiRepr() -> __swift_bridge__$FfiDropTarget {
+        { let val = self; return __swift_bridge__$FfiDropTarget(found: val.found, pane: val.pane, edge: val.edge, x: val.x, y: val.y, w: val.w, h: val.h); }()
+    }
+}
+extension __swift_bridge__$FfiDropTarget {
+    @inline(__always)
+    func intoSwiftRepr() -> FfiDropTarget {
+        { let val = self; return FfiDropTarget(found: val.found, pane: val.pane, edge: val.edge, x: val.x, y: val.y, w: val.w, h: val.h); }()
+    }
+}
+extension __swift_bridge__$Option$FfiDropTarget {
+    @inline(__always)
+    func intoSwiftRepr() -> Optional<FfiDropTarget> {
+        if self.is_some {
+            return self.val.intoSwiftRepr()
+        } else {
+            return nil
+        }
+    }
+
+    @inline(__always)
+    static func fromSwiftRepr(_ val: Optional<FfiDropTarget>) -> __swift_bridge__$Option$FfiDropTarget {
+        if let v = val {
+            return __swift_bridge__$Option$FfiDropTarget(is_some: true, val: v.intoFfiRepr())
+        } else {
+            return __swift_bridge__$Option$FfiDropTarget(is_some: false, val: __swift_bridge__$FfiDropTarget())
+        }
+    }
+}
 
 public class FfiAttach: FfiAttachRefMut {
     var isOwned: Bool = true
@@ -1289,6 +1338,18 @@ extension WolfCoreHandleRef {
 
     public func pane_set_area(_ cols: UInt16, _ rows: UInt16) {
         __swift_bridge__$WolfCoreHandle$pane_set_area(ptr, cols, rows)
+    }
+
+    public func pane_move(_ pane: UInt64, _ target: UInt64, _ edge: UInt8) {
+        __swift_bridge__$WolfCoreHandle$pane_move(ptr, pane, target, edge)
+    }
+
+    public func pane_may_drag(_ pane: UInt64) -> Bool {
+        __swift_bridge__$WolfCoreHandle$pane_may_drag(ptr, pane)
+    }
+
+    public func pane_drop_target(_ panes: RustVec<UInt64>, _ rects: RustVec<Double>, _ dragged: UInt64, _ x: Double, _ y: Double) -> FfiDropTarget {
+        __swift_bridge__$WolfCoreHandle$pane_drop_target(ptr, { let val = panes; val.isOwned = false; return val.ptr }(), { let val = rects; val.isOwned = false; return val.ptr }(), dragged, x, y).intoSwiftRepr()
     }
 
     public func place_file<GenericIntoRustString: IntoRustString>(_ path: GenericIntoRustString, _ line: UInt64, _ col: UInt64) {

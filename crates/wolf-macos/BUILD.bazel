@@ -61,6 +61,7 @@ swift_library(
         "Sources/WolfKeyMap/KeyMap.swift",
         "Sources/WolfKeyMap/LivenessSeam.swift",
         "Sources/WolfKeyMap/PaletteSeam.swift",
+        "Sources/WolfKeyMap/PaneDragSeam.swift",
         "Sources/WolfKeyMap/PaneGeometry.swift",
         "Sources/WolfKeyMap/PaneLayout.swift",
         "Sources/WolfKeyMap/PaneModeSeam.swift",

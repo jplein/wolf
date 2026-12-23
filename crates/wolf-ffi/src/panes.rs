@@ -1,16 +1,16 @@
 //! The methods of the pane layout [`FfiPaneLayout`], and of the per-window and per-pane readers
 //! [`FfiLayoutIntent`], [`FfiWinInfo`], [`FfiPaneStatus`], [`FfiWinBuffer`] and
-//! [`FfiWindowCursor`].
+//! [`FfiWindowCursor`], and a pane drag's [`FfiDropTarget`].
 
-use crate::discriminants::{focus_dir, intent_kind, orientation, restore_phase};
+use crate::discriminants::{focus_dir, intent_kind, orientation, pane_edge, restore_phase};
 use crate::{
-    guarded, FfiLayoutIntent, FfiPaneLayout, FfiPaneStatus, FfiWinBuffer, FfiWinInfo,
-    FfiWindowCursor,
+    guarded, FfiDropTarget, FfiLayoutIntent, FfiPaneLayout, FfiPaneStatus, FfiWinBuffer,
+    FfiWinInfo, FfiWindowCursor,
 };
 use std::sync::Arc;
 use wolf_core::{
-    FocusDir, LayoutIntent, LayoutNode, PaneBinding, PaneLayout, PaneStatus, RestorePhase,
-    SplitOrientation, WinInfo,
+    DropTarget, FocusDir, LayoutIntent, LayoutNode, PaneBinding, PaneEdge, PaneLayout, PaneStatus,
+    RestorePhase, SplitOrientation, WinInfo,
 };
 
 /// The `orientation` discriminant of `o`.
@@ -18,6 +18,55 @@ fn orientation_to_ffi(o: SplitOrientation) -> u8 {
     match o {
         SplitOrientation::Horizontal => orientation::HORIZONTAL,
         SplitOrientation::Vertical => orientation::VERTICAL,
+    }
+}
+
+/// The `pane_edge` discriminant of `edge`.
+fn pane_edge_to_ffi(edge: PaneEdge) -> u8 {
+    match edge {
+        PaneEdge::Left => pane_edge::LEFT,
+        PaneEdge::Right => pane_edge::RIGHT,
+        PaneEdge::Top => pane_edge::TOP,
+        PaneEdge::Bottom => pane_edge::BOTTOM,
+    }
+}
+
+/// The edge `pane_edge` discriminant `edge` names; `None` for an unknown one.
+pub(crate) fn pane_edge_from_ffi(edge: u8) -> Option<PaneEdge> {
+    match edge {
+        pane_edge::LEFT => Some(PaneEdge::Left),
+        pane_edge::RIGHT => Some(PaneEdge::Right),
+        pane_edge::TOP => Some(PaneEdge::Top),
+        pane_edge::BOTTOM => Some(PaneEdge::Bottom),
+        _ => None,
+    }
+}
+
+impl FfiDropTarget {
+    /// No target: not `found`, and every other field `0`.
+    pub(crate) fn none() -> Self {
+        Self {
+            found: false,
+            pane: 0,
+            edge: 0,
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        }
+    }
+
+    /// Flattens core's drop target, `None` for no target.
+    pub(crate) fn from_target(target: Option<DropTarget>) -> Self {
+        target.map_or_else(Self::none, |t| Self {
+            found: true,
+            pane: t.pane,
+            edge: pane_edge_to_ffi(t.edge),
+            x: t.rect.x,
+            y: t.rect.y,
+            w: t.rect.w,
+            h: t.rect.h,
+        })
     }
 }
 

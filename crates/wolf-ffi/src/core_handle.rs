@@ -8,24 +8,25 @@ use crate::discriminants::{
     close_tab_answer, kind, liveness, mouse_action, mouse_button, orientation, scroll_dir,
     sidebar_mode, terminal_mods, terminal_mouse_kind, terminal_target, unsaved_answer,
 };
+use crate::panes::pane_edge_from_ffi;
 use crate::{
     clamp_u16, guarded, registered_filesearch_wake, registered_search_wake, registered_tree_wake,
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
-    FfiCommandPalette, FfiEndReply, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize,
-    FfiHistoryEntry, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem, FfiPaneLayout,
-    FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch, FfiSessionEnder,
-    FfiTerminalFrame, FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer, FfiWinInfo,
-    FfiWindowCursor, HandleCore, WolfCoreHandle,
+    FfiCommandPalette, FfiDropTarget, FfiEndReply, FfiFileSearch, FfiFrame, FfiGridFrame,
+    FfiGridSize, FfiHistoryEntry, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem,
+    FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch,
+    FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer,
+    FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
 use wolf_core::markdown::preview_colour_properties;
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
-    CloseTabAnswer, CommandMru, InputEvent, Key, KeyEvent, Liveness, MouseAction, MouseButton,
-    MouseEvent, OpenTarget, OtherSide, PaneOp, ScrollDirection, ScrollEvent, SearchOptions,
-    SessionId, SplitOrientation, TabId, TerminalCommand, TerminalId, TerminalMouseEvent,
-    TerminalMouseKind, TerminalScrollEvent, TerminalTarget, UnsavedAnswer,
+    drop_target, may_drag_pane, CloseTabAnswer, CommandMru, InputEvent, Key, KeyEvent, Liveness,
+    MouseAction, MouseButton, MouseEvent, OpenTarget, OtherSide, PaneOp, PaneRect, ScrollDirection,
+    ScrollEvent, SearchOptions, SessionId, SplitOrientation, TabId, TerminalCommand, TerminalId,
+    TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalTarget, UnsavedAnswer,
 };
 
 impl WolfCoreHandle {
@@ -447,6 +448,59 @@ impl WolfCoreHandle {
     pub fn pane_set_area(&self, cols: u16, rows: u16) {
         guarded(Some(self), (), || {
             self.pane_op(PaneOp::SetArea { cols, rows })
+        })
+    }
+
+    /// Moves tree pane `pane` to `edge`, a `pane_edge` discriminant, of tree pane `target`, as
+    /// [`PaneOp::Move`] does; an unknown edge does nothing.
+    pub fn pane_move(&self, pane: u64, target: u64, edge: u8) {
+        guarded(Some(self), (), || {
+            if let Some(edge) = pane_edge_from_ffi(edge) {
+                self.pane_op(PaneOp::Move { pane, target, edge });
+            }
+        })
+    }
+
+    /// Whether a drag of pane `pane` may start in the published layout, by
+    /// [`may_drag_pane`]; `false` once the core is shut down.
+    #[must_use]
+    pub fn pane_may_drag(&self, pane: u64) -> bool {
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|core| may_drag_pane(&core.pane_layout(), pane))
+        })
+    }
+
+    /// The drop target of a drag of `dragged` with the pointer at `(x, y)`, by [`drop_target`]
+    /// over the published layout. `rects` holds four values per pane of `panes`, its x, y, width
+    /// and height in the pointer's coordinate space, and a pane past the last whole four has no
+    /// rectangle. Not `found` for no target, and once the core is shut down.
+    #[must_use]
+    pub fn pane_drop_target(
+        &self,
+        panes: Vec<u64>,
+        rects: Vec<f64>,
+        dragged: u64,
+        x: f64,
+        y: f64,
+    ) -> FfiDropTarget {
+        guarded(Some(self), FfiDropTarget::none(), || {
+            let shown: Vec<(u64, PaneRect)> = panes
+                .into_iter()
+                .zip(rects.chunks_exact(4))
+                .filter_map(|(pane, r)| match *r {
+                    [x, y, w, h] => Some((pane, PaneRect { x, y, w, h })),
+                    _ => None,
+                })
+                .collect();
+            let target = self
+                .core
+                .borrow()
+                .as_ref()
+                .and_then(|core| drop_target(&core.pane_layout(), &shown, dragged, (x, y)));
+            FfiDropTarget::from_target(target)
         })
     }
 

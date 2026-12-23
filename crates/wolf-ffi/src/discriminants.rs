@@ -655,6 +655,24 @@ pub(crate) mod preview_link_kind {
     }
 }
 
+/// The pane-edge discriminants taken by
+/// [`WolfCoreHandle::pane_move`](crate::WolfCoreHandle::pane_move) and packed into the `edge` of
+/// an [`FfiDropTarget`](crate::FfiDropTarget), mirroring the variant order of
+/// [`wolf_core::PaneEdge`].
+pub(crate) mod pane_edge {
+    discriminants! {
+        u8;
+        /// The left edge.
+        LEFT = 0,
+        /// The right edge.
+        RIGHT = 1,
+        /// The top edge.
+        TOP = 2,
+        /// The bottom edge.
+        BOTTOM = 3,
+    }
+}
+
 /// Every discriminant module by name, with its constants, in declaration order: what
 /// [`wolf_ffi_discriminant_tables`](crate::wolf_ffi_discriminant_tables),
 /// [`wolf_ffi_discriminant_names`](crate::wolf_ffi_discriminant_names) and
@@ -692,4 +710,5 @@ pub(crate) const DISCRIMINANT_TABLES: &[(&str, &[(&str, u32)])] = &[
     ("window_command", window_command::ALL),
     ("restore_phase", restore_phase::ALL),
     ("preview_link_kind", preview_link_kind::ALL),
+    ("pane_edge", pane_edge::ALL),
 ];

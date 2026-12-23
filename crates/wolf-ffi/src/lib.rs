@@ -96,7 +96,8 @@ use discriminants::{
 // Re-export the bridge's transparent structs so rlib consumers (the Rust tests) can name them;
 // the opaque types and `wolf_ffi_start` are already crate-root `pub` items.
 pub use ffi::{
-    FfiColor, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent, FfiViewport,
+    FfiColor, FfiDropTarget, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent,
+    FfiScrollEvent, FfiViewport,
 };
 
 /// How long [`wolf_ffi_app_state_flush`] blocks waiting for the state writer
@@ -183,6 +184,19 @@ mod ffi {
         cell_percentage: u32,
         fill: u32,
         glyph: u32,
+    }
+
+    // A pane drag's drop target: all 0 unless `found`. `edge` is per `mod pane_edge`, and the
+    // rectangle is the half of `pane` the dropped pane takes, in the pointer's coordinate space.
+    #[swift_bridge(swift_repr = "struct")]
+    struct FfiDropTarget {
+        found: bool,
+        pane: u64,
+        edge: u8,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
     }
 
     extern "Rust" {
@@ -401,6 +415,22 @@ mod ffi {
         fn pane_focus(&self, pane: u64);
         // The pane area's size in cells, which a resize keeps the smallest pane in.
         fn pane_set_area(&self, cols: u16, rows: u16);
+        // Moves tree pane `pane` to edge `edge`, a `pane_edge` discriminant, of tree pane `target`;
+        // an unknown edge does nothing.
+        fn pane_move(&self, pane: u64, target: u64, edge: u8);
+        // Whether a drag of pane `pane` may start, by `wolf_core::may_drag_pane`; false for a gone
+        // core.
+        fn pane_may_drag(&self, pane: u64) -> bool;
+        // The drop target of a drag of `dragged` with the pointer at `(x, y)` over `panes`, which
+        // `rects` gives four values each: x, y, width, height. Not found for a gone core.
+        fn pane_drop_target(
+            &self,
+            panes: Vec<u64>,
+            rects: Vec<f64>,
+            dragged: u64,
+            x: f64,
+            y: f64,
+        ) -> FfiDropTarget;
         // Opens `path` in the pane core's pane model chooses, at 1-based `line` and `col` when
         // `line` is not 0.
         fn place_file(&self, path: String, line: u64, col: u64);
