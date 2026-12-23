@@ -18,7 +18,8 @@
 //! - [`mod@pane_damage`]: which panes a render wake redraws, and which grid rows a draw repaints.
 //! - [`mod@frame_stats`]: the off-by-default frame-time measurement's buckets and report.
 //! - [`mod@ready_seam`]: the test-only readiness file's predicate and contents.
-//! - [`mod@scrollbar`]: a window's `win_viewport` projected onto a pane-local thumb.
+//! - [`mod@scrollbar`]: a pane's scrollbar from its window's rows, what a press on it and a thumb
+//!   drag ask for, and its fade.
 //! - [`mod@statusbar_layout`]: the per-pane statusbar's geometry, font size and colours.
 //! - [`mod@cmdline_ui`]: the command-line strip, the message toast and the completion popup.
 //! - [`mod@config_seam`]: the rules for consuming a [`wolf_core::WolfConfig`].
@@ -102,7 +103,7 @@
 //! saved through `wolf_core::InputEvent::Save` / `InputEvent::SaveBufferAs` — the primary
 //! menu's Save and Save As items and `Ctrl+Shift+S`, with Save As (and Save on a
 //! nameless buffer) presenting a native dialog of its own
-//! ([`mod@save_ui`]). Click-to-position, drag-to-select, a pane drag and
+//! ([`mod@save_ui`]). Click-to-position, drag-to-select, a pane drag, the scrollbar and
 //! vertical scroll ARE wired (per-pane, in [`pane_view`]); horizontal scroll, the
 //! non-primary buttons over an editor pane and kinetic scrolling are not. Theming is
 //! ONE-DIRECTIONAL: the configured `appearance` is resolved against the desktop's

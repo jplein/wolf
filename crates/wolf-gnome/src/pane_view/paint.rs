@@ -11,17 +11,18 @@ use std::sync::Arc;
 use adw::prelude::*;
 
 use wolf_core::{
-    CoreApi, CursorShape, GridFrame, HighlightTable, PaneStatus, Rgb, TerminalFrame, Viewport,
+    CoreApi, CursorShape, GridFrame, HighlightTable, PaneStatus, Rgb, ScrollRows, TerminalFrame,
 };
 
 use crate::cursor;
+use crate::editor_inset::GridRect;
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::grid_canvas::GridCanvas;
 use crate::layout::PaneId;
 use crate::pane_damage;
 use crate::render::{draw_glyph, draw_text_line, set_source, FALLBACK_BG, FALLBACK_FG};
-use crate::scrollbar;
+use crate::scrollbar::{self, ScrollbarGeometry};
 use crate::statusbar_layout;
 use crate::terminal::canvas::TerminalCanvas;
 use crate::CellMetrics;
@@ -50,12 +51,12 @@ enum PaneBody {
     Preview,
     /// A session's frame by its version, and whether its cursor takes the frame's style.
     Terminal { version: u64, focused: bool },
-    /// A grid frame by its id and stamp, the scrollbar's `(topline, botline, linecount)`, and
-    /// the cursor when it is on that grid.
+    /// A grid frame by its id and stamp, its window's scrollbar rows, and the cursor when it is
+    /// on that grid.
     Grid {
         grid: u64,
         stamp: u64,
-        viewport: Option<(u64, u64, u64)>,
+        rows: Option<ScrollRows>,
         cursor: Option<CursorMark>,
     },
     /// No frame to paint.
@@ -78,8 +79,8 @@ struct GridPaint {
     frame: Arc<GridFrame>,
     /// What the frame's cells resolve against.
     highlights: HighlightTable,
-    /// The scrollbar's viewport, for a pane bound to its grid.
-    viewport: Option<Viewport>,
+    /// The scrollbar's rows, for a pane bound to its grid.
+    rows: Option<ScrollRows>,
 }
 
 /// What one pane's draw paints: its sample, and the frames it reads by `Arc`.
@@ -101,11 +102,12 @@ impl PaneInner {
     /// scripted Neovim terminal's grid paints as an editor grid does.
     pub(super) fn read_pane(&self, core: &dyn CoreApi, pane_id: PaneId) -> PanePaint {
         // One borrow, one statement: paint rect, click rect, strip and grid agree within a frame.
-        let (grid_id, status, full_width, is_preview, session) = {
+        let (win, grid_id, status, full_width, is_preview, session) = {
             let panes = self.panes.borrow();
             panes.get(&pane_id).map_or_else(
                 || {
                     (
+                        0,
                         None,
                         wolf_core::pane_status("", None, None),
                         false,
@@ -115,6 +117,7 @@ impl PaneInner {
                 },
                 |p| {
                     (
+                        p.win,
                         p.grid.get(),
                         p.status.borrow().clone(),
                         p.full_width.get(),
@@ -149,10 +152,10 @@ impl PaneInner {
                 .unwrap_or_else(|| snap.active_grid_id());
             match snap.grids.get(&id) {
                 Some(frame) => {
-                    // `Snapshot::windows` is keyed by grid id, so an unbound pane gets no thumb.
-                    let viewport = grid_id
-                        .and_then(|g| snap.windows.get(&g))
-                        .map(|w| w.viewport);
+                    // A thumb only for a pane whose own grid this is, from its window's rows.
+                    let rows = grid_id
+                        .filter(|g| *g == id)
+                        .and(snap.scroll_rows.get(&win).copied());
                     let mode = snap.mode_infos.get(snap.cursor.mode_idx);
                     let (fill, glyph) = cursor::cursor_colors(&snap);
                     let mark = CursorMark {
@@ -166,12 +169,12 @@ impl PaneInner {
                     grid = Some(GridPaint {
                         frame: Arc::clone(frame),
                         highlights: snap.highlights.clone(),
-                        viewport,
+                        rows,
                     });
                     PaneBody::Grid {
                         grid: id,
                         stamp: frame.stamp,
-                        viewport: viewport.map(|v| (v.topline, v.botline, v.linecount)),
+                        rows,
                         cursor: pane_damage::cursor_mark(grid_id, snap.cursor.grid, mark),
                     }
                 }
@@ -272,6 +275,9 @@ impl PaneInner {
     /// thumb from the session's scrollbar. Its cursor takes the frame's style only in the
     /// active pane of a focused tab, and is hollow elsewhere.
     ///
+    /// The thumb's opacity is the fade's ([`Self::scrollbar_alpha`]), which no sample holds: no
+    /// wake moves it, and a hover, a scroll or the fade queues the panes' redraws itself.
+    ///
     /// The strip's clip bounds a long path to its own pane, and draws no ellipsis:
     /// ellipsizing needs a second Pango layout builder in the widget layer, which is
     /// exactly what `render.rs`'s one-glyph-path rule exists to prevent.
@@ -363,9 +369,9 @@ impl PaneInner {
                 canvas.update(cr, frame, &self.metrics, scale);
                 canvas.paint(cr, rect, frame, &self.metrics, focused);
             }
-            let viewport = scrollbar::terminal_viewport(frame.scrollbar);
-            if let Some(thumb) = scrollbar::scrollbar_thumb(width, rect, viewport) {
-                fill_thumb(cr, thumb, bg);
+            let rows = scrollbar::terminal_rows(frame.scrollbar);
+            if let Some(bar) = ScrollbarGeometry::new(width, rect, rows) {
+                fill_thumb(cr, bar.thumb, bg, self.scrollbar_alpha());
             }
             return;
         }
@@ -408,11 +414,11 @@ impl PaneInner {
         cr.restore().expect("cairo restore failed after the grid");
 
         // Outside the grid clip: the thumb lives in the right padding gutter.
-        if let Some(thumb) = grid_paint
-            .viewport
-            .and_then(|v| scrollbar::scrollbar_thumb(width, rect, v))
+        if let Some(bar) = grid_paint
+            .rows
+            .and_then(|rows| ScrollbarGeometry::new(width, rect, rows))
         {
-            fill_thumb(cr, thumb, bg);
+            fill_thumb(cr, bar.thumb, bg, self.scrollbar_alpha());
         }
     }
 }
@@ -451,9 +457,13 @@ fn draw_cursor(
     }
 }
 
-/// Fills the scrollbar thumb in its colour over the editor background `bg`.
-fn fill_thumb(cr: &cairo::Context, thumb: scrollbar::ScrollbarThumb, bg: Rgb) {
-    set_source(cr, scrollbar::scrollbar_thumb_color(bg));
+/// Fills the scrollbar thumb in its colour over the editor background `bg`, the bar at opacity
+/// `alpha`; nothing while the bar is hidden.
+fn fill_thumb(cr: &cairo::Context, thumb: GridRect, bg: Rgb, alpha: f64) {
+    if alpha <= 0.0 {
+        return;
+    }
+    set_source(cr, scrollbar::scrollbar_thumb_color(bg, alpha));
     cr.rectangle(thumb.x, thumb.y, thumb.w, thumb.h);
     cr.fill().expect("cairo scrollbar thumb fill failed");
 }

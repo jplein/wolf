@@ -45,6 +45,10 @@
 //! release. While a press is held or a pane dragged, the wheel and a terminal pane's buttonless
 //! motion send nothing either.
 //!
+//! A press on a pane's scrollbar strip, a drag of its thumb and the pointer's motion on the strip
+//! are the bar's ([`super::scrollbar_control`]). The bar's press is tried before a pane drag's,
+//! so a Ctrl+Alt press on the strip arms no drag, and every other wheel event shows the bars.
+//!
 //! While the picker or the empty state is up, the pointer picks the overlay child
 //! rather than a pane `DrawingArea`, so none of these controllers run — no
 //! `is_open()` guard is needed here (do not add one).
@@ -137,7 +141,8 @@ impl PaneInner {
         })
     }
 
-    /// The gesture's press at pane-local `(x, y)`: held back when it arms a pane drag
+    /// The gesture's press at pane-local `(x, y)`: the scrollbar's on its strip
+    /// ([`Self::press_scrollbar`]), held back when it arms a pane drag
     /// ([`Self::hold_pane_press`]), else the pane's at once ([`Self::press_pane`]).
     pub(super) fn on_pane_press(
         self: &Rc<Self>,
@@ -150,6 +155,9 @@ impl PaneInner {
         // one reuses this number (see `send_pane_mouse`).
         let button = g.current_button();
         let state = g.current_event_state();
+        if self.press_scrollbar(pane_id, button, (x, y)) {
+            return;
+        }
         if self.hold_pane_press(pane_id, button, (x, y), state) {
             return;
         }
@@ -203,7 +211,7 @@ impl PaneInner {
         off_y: f64,
         g: &gtk::GestureDrag,
     ) {
-        if self.follow_pane_drag(pane_id, off_x, off_y, g) {
+        if self.drag_scrollbar(off_y, g) || self.follow_pane_drag(pane_id, off_x, off_y, g) {
             return;
         }
         if let Some((session, button, x, y)) = self.terminal_drag_point(pane_id, off_x, off_y, g) {
@@ -220,9 +228,10 @@ impl PaneInner {
         self.send_pane_mouse(target, MouseAction::Drag, button, x, y, state);
     }
 
-    /// Release at the current point, then unpin the drag grid and button. A pane drag's
-    /// release is its own ([`Self::release_pane_drag`]), but for a held press that comes up as a
-    /// click, which is delivered first and whose release then goes on as any other.
+    /// Release at the current point, then unpin the drag grid and button. A held thumb's release
+    /// is the scrollbar's ([`Self::release_scrollbar`]), and a pane drag's its own
+    /// ([`Self::release_pane_drag`]), but for a held press that comes up as a click, which is
+    /// delivered first and whose release then goes on as any other.
     pub(super) fn on_pane_release(
         self: &Rc<Self>,
         pane_id: PaneId,
@@ -230,7 +239,7 @@ impl PaneInner {
         off_y: f64,
         g: &gtk::GestureDrag,
     ) {
-        if self.release_pane_drag() {
+        if self.release_scrollbar() || self.release_pane_drag() {
             return;
         }
         if let Some((session, button, x, y)) = self.terminal_drag_point(pane_id, off_x, off_y, g) {
@@ -463,9 +472,10 @@ impl PaneInner {
     ///
     /// **This method NEVER changes focus** — no `focus_win`, no `PaneOp::Focus`,
     /// no `grab_focus`. Scrolling a background pane must leave the keyboard exactly
-    /// where it was. While a pane drag holds a press or drags a pane, it sends nothing.
+    /// where it was. While a pane drag holds a press or drags a pane, it sends nothing; any other
+    /// wheel event shows the panes' scrollbars ([`Self::scrollbar_activity`]).
     pub(super) fn on_pane_scroll(
-        &self,
+        self: &Rc<Self>,
         pane_id: PaneId,
         dy: f64,
         unit: gdk::ScrollUnit,
@@ -474,6 +484,7 @@ impl PaneInner {
         if self.pane_drag_active() {
             return;
         }
+        self.scrollbar_activity();
         if let Some(session) = self.pane_terminal(pane_id) {
             self.on_terminal_scroll(pane_id, session, dy, unit, state);
             return;
@@ -571,17 +582,25 @@ impl PaneInner {
         }
     }
 
-    /// Records the last widget-local pointer position for the scroll handler, and over a
-    /// terminal pane with no drag pinned and no pane drag active sends the motion as
+    /// Records the last widget-local pointer position for the scroll handler, follows it onto or
+    /// off the pane's scrollbar strip ([`Self::hover_scrollbar`]), and over a terminal pane, off
+    /// that strip with no drag pinned and no pane drag active, sends the motion as
     /// [`terminal_input::sends_motion`] answers.
-    pub(super) fn record_pointer(&self, pane_id: PaneId, x: f64, y: f64, state: gdk::ModifierType) {
+    pub(super) fn record_pointer(
+        self: &Rc<Self>,
+        pane_id: PaneId,
+        x: f64,
+        y: f64,
+        state: gdk::ModifierType,
+    ) {
+        let on_strip = self.hover_scrollbar(pane_id, Some((x, y)));
         let session = {
             let panes = self.panes.borrow();
             let Some(p) = panes.get(&pane_id) else {
                 return;
             };
             p.pointer.set((x, y));
-            if p.drag_terminal.get().is_some() || self.pane_drag_active() {
+            if on_strip || p.drag_terminal.get().is_some() || self.pane_drag_active() {
                 return;
             }
             p.terminal.get()

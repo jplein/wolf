@@ -1,6 +1,6 @@
 //! Table-driven tests for the pure seams behind a terminal pane: `terminal::style`,
 //! `terminal::damage`, `terminal::geometry`, `terminal::input`, the smoke hook's parse,
-//! `scrollbar::terminal_viewport` and `clipboard_ui::copy_decision`'s terminal arm.
+//! `scrollbar::terminal_rows` and `clipboard_ui::copy_decision`'s terminal arm.
 //!
 //! No display, no Neovim and no session: every input is a hand-built `TerminalCell`,
 //! `TerminalFrame` or literal, and every expected value is written out by hand, never
@@ -13,14 +13,14 @@ use std::sync::Arc;
 use gdk::ModifierType;
 
 use wolf_core::{
-    Liveness, MouseButton, ResolvedStyle, Rgb, TerminalCell, TerminalCellWidth, TerminalCommand,
-    TerminalCursor, TerminalCursorStyle, TerminalFrame, TerminalId, TerminalScrollbar,
-    TerminalUnderline,
+    Liveness, MouseButton, ResolvedStyle, Rgb, ScrollRows, TerminalCell, TerminalCellWidth,
+    TerminalCommand, TerminalCursor, TerminalCursorStyle, TerminalFrame, TerminalId,
+    TerminalScrollbar, TerminalUnderline,
 };
 use wolf_gnome::clipboard_ui::{copy_decision, CopyPress};
 use wolf_gnome::editor_inset::GridRect;
 use wolf_gnome::layout::PaneId;
-use wolf_gnome::scrollbar::terminal_viewport;
+use wolf_gnome::scrollbar::terminal_rows;
 use wolf_gnome::terminal::damage::{effective_painted_version, rows_to_repaint, PaintKey};
 use wolf_gnome::terminal::geometry::{pointer_pixels, size, sizer, TerminalSize};
 use wolf_gnome::terminal::input::{
@@ -858,7 +858,7 @@ fn the_smoke_hook_reads_a_trimmed_program_and_nothing_else() {
 }
 
 #[test]
-fn terminal_viewport_maps_the_scrollbar() {
+fn terminal_rows_maps_the_scrollbar() {
     let cases = [
         (
             "scrolled back",
@@ -867,7 +867,11 @@ fn terminal_viewport_maps_the_scrollbar() {
                 offset: 120,
                 len: 30,
             },
-            (120, 150, 120, 500),
+            ScrollRows {
+                total: 500,
+                above: 120,
+                height: 30,
+            },
         ),
         (
             "at the bottom",
@@ -876,7 +880,11 @@ fn terminal_viewport_maps_the_scrollbar() {
                 offset: 30,
                 len: 24,
             },
-            (30, 54, 30, 54),
+            ScrollRows {
+                total: 54,
+                above: 30,
+                height: 24,
+            },
         ),
         (
             "an offset at the top of u64",
@@ -885,16 +893,20 @@ fn terminal_viewport_maps_the_scrollbar() {
                 offset: u64::MAX - 5,
                 len: 10,
             },
-            (u64::MAX - 5, u64::MAX, u64::MAX - 5, u64::MAX),
+            ScrollRows {
+                total: u64::MAX,
+                above: u64::MAX - 5,
+                height: 10,
+            },
         ),
     ];
     for (case, bar, expected) in cases {
-        let view = terminal_viewport(bar);
+        let rows = terminal_rows(bar);
         assert_eq!(
-            (view.topline, view.botline, view.curline, view.linecount),
-            expected,
-            "{case}: (topline, botline, curline, linecount) for {bar:?}. botline is offset plus \
-             len, saturating; botline equal to topline means the thumb has no length"
+            rows, expected,
+            "{case}: the rows for {bar:?}. The bar's total is the rows' total, its offset the rows \
+             above and its len the window's height; any other pairing places the terminal's thumb \
+             at another scrollback position or size"
         );
     }
 }

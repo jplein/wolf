@@ -136,6 +136,7 @@ mod drag;
 mod paint;
 mod pointer;
 mod preview;
+mod scrollbar_control;
 mod statusbar_font;
 mod terminal;
 
@@ -145,6 +146,7 @@ use divider::{
 };
 use drag::HeldPress;
 use paint::PaneSample;
+use scrollbar_control::HeldThumb;
 use statusbar_font::{strip_font, ui_font_family};
 
 pub use preview::new_preview_view;
@@ -410,9 +412,8 @@ struct PaneInner {
     toast_area: gtk::DrawingArea,
     /// The completion popup, an overlay surface anchored to a cell.
     ///
-    /// `can_target(false)`: it accepts no input at all, for the reason
-    /// [`crate::scrollbar`] gives — an indicator that never claimed to take any
-    /// beats a control that visibly refuses it.
+    /// `can_target(false)`: it accepts no input at all, since an indicator that never claimed
+    /// to take any beats a control that visibly refuses it.
     pum_area: gtk::DrawingArea,
     /// The fill over a pane drag's drop target, a child of the tab page's `gtk::Overlay`
     /// placed in the `container`'s space, as the popup is, and shown only while a drag is over
@@ -500,6 +501,19 @@ struct PaneInner {
     pane_drag: Cell<PaneDrag>,
     /// The press a pane drag holds back, until it comes up as a click or the drag ends.
     held_press: Cell<Option<HeldPress>>,
+    /// The thumb a press on a pane's scrollbar holds, until its release.
+    held_thumb: Cell<Option<HeldThumb>>,
+    /// The frame-clock tick that asks for a held thumb's row once a frame.
+    scrollbar_drag_tick: Cell<Option<gtk::TickCallbackId>>,
+    /// Whether the pointer is on a pane's scrollbar strip.
+    scrollbar_hovered: Cell<bool>,
+    /// When the panes' scrollbars last had activity, in `glib::monotonic_time` microseconds;
+    /// `None` before any.
+    scrollbar_active_at: Cell<Option<i64>>,
+    /// The one-shot timer that starts the scrollbars' fade, armed by their last activity.
+    scrollbar_fade_timer: Cell<Option<glib::SourceId>>,
+    /// The frame-clock tick that repaints the panes while their scrollbars fade out.
+    scrollbar_fade_tick: Cell<Option<gtk::TickCallbackId>>,
 }
 
 /// A pane [`PaneInner::readiness`] counts: its id, its grid and the size it last requested.
@@ -1137,6 +1151,9 @@ impl PaneInner {
                 gesture.connect_cancel(move |_g, _sequence| {
                     if let Some(inner) = weak.upgrade() {
                         inner.cancel_pane_drag();
+                        if inner.end_scrollbar_drag() {
+                            inner.scrollbar_activity();
+                        }
                     }
                 });
             }
@@ -1163,8 +1180,8 @@ impl PaneInner {
             area.add_controller(scroll);
         }
 
-        // Position recording only: `scroll` carries no coordinates. Not for drag, since it stops at the
-        // widget edge, which the gesture above avoids.
+        // Position recording and the scrollbar's hover: `scroll` carries no coordinates. Not for drag,
+        // since it stops at the widget edge, which the gesture above avoids.
         {
             let weak = Rc::downgrade(self);
             let motion = gtk::EventControllerMotion::new();
@@ -1176,9 +1193,17 @@ impl PaneInner {
                     }
                 });
             }
-            motion.connect_enter(move |c, x, y| {
+            {
+                let weak = weak.clone();
+                motion.connect_enter(move |c, x, y| {
+                    if let Some(inner) = weak.upgrade() {
+                        inner.record_pointer(pane_id, x, y, c.current_event_state());
+                    }
+                });
+            }
+            motion.connect_leave(move |_| {
                 if let Some(inner) = weak.upgrade() {
-                    inner.record_pointer(pane_id, x, y, c.current_event_state());
+                    inner.hover_scrollbar(pane_id, None);
                 }
             });
             area.add_controller(motion);
@@ -1367,6 +1392,8 @@ impl PaneInner {
     /// See [`PaneHandle::reset_after_restart`] for why this is load-bearing rather
     /// than cosmetic.
     fn reset_after_restart(&self) {
+        self.end_scrollbar_drag();
+        self.scrollbar_hovered.set(false);
         // Before the panes go: core rescans the file tree on a terminal's focus loss.
         self.sync_terminal_focus(false);
         self.terminal_sizers.borrow_mut().clear();
@@ -1695,6 +1722,12 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
         sent_area: Cell::new(None),
         pane_drag: Cell::new(PaneDrag::new()),
         held_press: Cell::new(None),
+        held_thumb: Cell::new(None),
+        scrollbar_drag_tick: Cell::new(None),
+        scrollbar_hovered: Cell::new(false),
+        scrollbar_active_at: Cell::new(None),
+        scrollbar_fade_timer: Cell::new(None),
+        scrollbar_fade_tick: Cell::new(None),
     });
 
     {

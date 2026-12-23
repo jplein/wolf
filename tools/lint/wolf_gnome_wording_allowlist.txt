@@ -13,9 +13,10 @@ crates/wolf-gnome/src/mouse.rs:fn scroll_direction_is_inverted_from_macos() {
 crates/wolf-gnome/src/refresh_coalescer.rs://! The sidebar's file tree and search panel adopt it, unlike the macOS coalescer the
 crates/wolf-gnome/src/refresh_coalescer.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/PickerRefreshCoalescer.swift`):
 
-# A4: scrollbar.rs, the bar that never fades.
-crates/wolf-gnome/src/scrollbar.rs://! Unlike the macOS bar
-crates/wolf-gnome/src/scrollbar.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/ScrollbarGeometry.swift`), this
+# A4: scrollbar.rs, the scrollbar's divergences from its counterpart.
+crates/wolf-gnome/src/scrollbar.rs://! [`ScrollbarGeometry`], [`ScrollbarDrag`] and [`scrollbar_alpha`] port the macOS bar's rules
+crates/wolf-gnome/src/scrollbar.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/ScrollbarGeometry.swift` and
+crates/wolf-gnome/src/scrollbar.rs://! `crates/wolf-macos/Sources/WolfKeyMap/ScrollbarSeam.swift`), and differ in these:
 
 # A8: search_panel.rs, the sidebar search panel's divergences.
 crates/wolf-gnome/src/sidebar/search_panel.rs://! It follows the macOS sidebar's search panel
