@@ -250,7 +250,78 @@ nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --lua "$p/
 
 On Linux it ran through `regina on linux -- sh -c` with the same heredoc. Totals were 6.13–7.51 ms on macOS, the match 4.8–6.1 ms and the notify 1.14–1.29 ms, and 10.02–12.24 ms on Linux.
 
-A second script, `bound2.lua`, timed the bounded scan of `find_matches` in `runtime/nvim/init.lua`, with rounds of 256 lines, the limit read from `g:probe_limit`. Over 20,000 lines it timed seven runs of each case with the `rpcnotify` and printed the best and the worst. It ran with `--ex 'let g:probe_limit = 5000' --lua "$p/bound2.lua"`, and without the `--ex` at its default of 10,000. At 5,000 the worst totals, macOS then Linux, were:
+`bound2.lua` times the bounded scan of `find_matches` in `runtime/nvim/init.lua`, with rounds of 256 lines and the limit read from `g:probe_limit`, at its default of 10,000 without the `--ex`. Over 20,000 lines it times seven runs of each case with the `rpcnotify` and prints the best and the worst:
+
+```sh
+cat > "$p/bound2.lua" <<'EOF'
+local LIMIT = tonumber(vim.g.probe_limit) or 10000
+local ROUND = 256
+local buf = vim.api.nvim_get_current_buf()
+local function fill(text)
+  local lines = {}
+  for i = 1, 20000 do lines[i] = string.format(text, i) end
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+end
+-- The matches nearest `line`, at most LIMIT counted with empty ones, as flat triples.
+local function nearest(pattern, line)
+  local last = vim.api.nvim_buf_line_count(buf)
+  local found = {}
+  local lo, hi = line, line - 1
+  while #found < LIMIT and (lo > 1 or hi < last) do
+    local round = {}
+    local nlo, nhi = math.max(1, lo - ROUND), math.min(last, hi + ROUND)
+    if nhi > hi then vim.list_extend(round, vim.fn.matchbufline(buf, pattern, hi + 1, nhi)) end
+    if nlo < lo then vim.list_extend(round, vim.fn.matchbufline(buf, pattern, nlo, lo - 1)) end
+    lo, hi = nlo, nhi
+    local need = LIMIT - #found
+    if #round > need then
+      table.sort(round, function(a, b) return math.abs(a.lnum - line) < math.abs(b.lnum - line) end)
+      for i = #round, need + 1, -1 do round[i] = nil end
+    end
+    vim.list_extend(found, round)
+  end
+  local flat = {}
+  for _, m in ipairs(found) do
+    local len = #m.text
+    if len > 0 then
+      flat[#flat + 1] = m.lnum
+      flat[#flat + 1] = m.byteidx
+      flat[#flat + 1] = len
+    end
+  end
+  return flat
+end
+local out = {}
+local cases = {
+  { "alpha line %d of the document", "alpha", 1 },
+  { "alpha line %d of the document", "alpha", 10000 },
+  { "alpha line %d of the alpha document", "alpha", 10000 },
+  { "alpha line %d of the document", "\\v(alpha|line)", 10000 },
+  { "alpha line %d of the document", "\\zs", 10000 },
+  { "alpha line %d of the document", "zzz", 10000 },
+}
+for _, case in ipairs(cases) do
+  fill(case[1])
+  local best, worst = math.huge, 0
+  local n = 0
+  for run = 1, 7 do
+    local t0 = vim.uv.hrtime()
+    local flat = nearest(case[2], case[3])
+    vim.rpcnotify(0, "wolf_probe_matches", buf, 1, flat)
+    local t = (vim.uv.hrtime() - t0) / 1e6
+    n = #flat / 3
+    best = math.min(best, t)
+    worst = math.max(worst, t)
+  end
+  out[#out + 1] = string.format("%s / %s @%d: sent=%d best=%.2fms worst=%.2fms", case[1], case[2], case[3], n, best, worst)
+end
+return out
+EOF
+nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --ex 'let g:probe_limit = 5000' --lua "$p/bound2.lua"
+nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --lua "$p/bound2.lua"
+```
+
+On Linux it ran through `regina on linux -- sh -c` with the same heredoc. At 5,000 the worst totals, macOS then Linux, were:
 
 | Case                                    | macOS   | Linux   |
 | --------------------------------------- | ------- | ------- |
