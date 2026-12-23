@@ -1,5 +1,5 @@
 //! Integration tests of the page core publishes for an edit pane that edits in place, by
-//! `specs/architecture.md#output-preview-core--front-end`, against a real, hermetic Neovim: the
+//! `specs/preview.md#edit-in-place-pages`, against a real, hermetic Neovim: the
 //! entry `Snapshot::in_place` holds for the pane's window and the body `Snapshot::preview_bodies`
 //! holds for its buffer, with the unit table of the buffer's text it carries; their coming and
 //! going with the pane's mode, the window's buffer and filetype, the window closing and a

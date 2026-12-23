@@ -659,7 +659,7 @@ pub struct PreviewInfo {
 }
 
 /// The page of a window of an edit pane that edits in place, while the window shows a named
-/// Markdown buffer (`specs/architecture.md#output-preview-core--front-end`).
+/// Markdown buffer (`specs/preview.md#edit-in-place-pages`).
 ///
 /// Keyed in [`Snapshot::in_place`] by the WINDOW handle. The `source_*` fields are read from the
 /// buffer the window itself shows, as a [`PreviewInfo`]'s are from a preview's source, and
@@ -1585,7 +1585,7 @@ impl Snapshot {
     /// [`win_buffers`](Self::win_buffers) shows the source, which makes that window an editor
     /// pane, since a preview window is in neither buffer map. Otherwise the default, whose `line`
     /// of `0` is the cursor-unknown sentinel, so a preview whose source no editor pane shows keeps
-    /// its own scroll (`specs/architecture.md#output-preview-core--front-end`).
+    /// its own scroll (`specs/preview.md#cursor-position`).
     #[must_use]
     pub fn followed_cursor(&self, source_bufnr: i64) -> MarkdownCursor {
         let shown = self.win_buffers.values().any(|w| w.bufnr == source_bufnr);

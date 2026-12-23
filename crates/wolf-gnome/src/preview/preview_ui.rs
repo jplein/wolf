@@ -27,7 +27,7 @@
 //! pane; `preview_in_other` and `edit_in_other` take a target window, which
 //! `WolfCore::other_pane_window` chooses from core's pane tree. A pane's mode is derived from
 //! whether its window appears in `Snapshot::previews`, never stored, so there is no mode
-//! argument to thread — see `specs/architecture.md`.
+//! argument to thread — see `specs/preview.md#pane-mode`.
 //!
 //! [`preview_press`] therefore gates BOTH Preview entry points and [`edit_press`]
 //! both Edit ones: which pane receives the bind is not part of the question either

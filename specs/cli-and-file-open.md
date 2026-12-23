@@ -100,7 +100,7 @@ A pane on `F` in a tab other than the chosen one plays no part.
 In the chosen tab, a zoomed pane is unzoomed first. If an editor pane already shows `F`, Wolf focuses it: the active pane when it is one of them, else the first in depth-first order. An editor pane counts whether it edits in place or shows the plain grid, and a preview of `F` does not count. Otherwise the tab's active pane decides:
 
 - **An editor pane.** `F` opens there, and the pane keeps its mode.
-- **A preview pane.** `F` is previewed there, as a file a picker chooses is ([architecture.md](architecture.md#output-preview-core--front-end)). A file the pane cannot preview opens there as a plain open does, which makes it an editor pane. A `--wait` open is never previewed (§6), and is placed as when neither is active.
+- **A preview pane.** `F` is previewed there, as a file a picker chooses is ([Pane mode](preview.md#pane-mode)). A file the pane cannot preview opens there as a plain open does, which makes it an editor pane. A `--wait` open is never previewed (§6), and is placed as when neither is active.
 - **Neither**, as when a terminal pane or the drawer is active, or the tab has no pane. `F` opens in the first of:
   1. the leftmost editor pane;
   2. the leftmost editor or preview pane, which becomes an editor pane showing `F`;

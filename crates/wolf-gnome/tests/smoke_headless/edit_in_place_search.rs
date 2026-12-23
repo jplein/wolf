@@ -214,7 +214,7 @@ fn sh_ranges(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 ///   V's window after M4 comes after `:WolfEdit`.
 /// - Neovim draws the match under the cursor in `CurSearch` and another in `Search`, whose
 ///   backgrounds differ, so SH2 reads the active unit's second match, measured with the probe
-///   command in `notes/edit-in-place-measurements.md#search-matches`.
+///   command in `notes/edit-in-place-measurements-search.md#search-matches`.
 #[test]
 fn edit_in_place_pages_paint_the_search_matches_under_cage() {
     const SMOKE: &str = "edit_in_place_pages_paint_the_search_matches_under_cage";

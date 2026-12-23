@@ -83,7 +83,7 @@ Edit in Another Pane runs from a preview pane. When it binds into another pane, 
 
 A mode, once taken, stays with the pane, unless a restore gives the pane its saved mode. The setting never changes an edit pane's mode, and neither does another file shown in it, Markdown or not. A pane that becomes a preview pane or a terminal pane drops its mode, and takes the setting again when it is next an edit pane.
 
-An edit pane shows the page core publishes for its window in `Snapshot.in_place` ([Output: preview](architecture.md#output-preview-core--front-end)) in place of its grid while that entry is there, which is while the pane edits in place and its window shows a named Markdown buffer, and the plain grid otherwise. It moves between the two as the entry comes and goes, with no change of focus. Either way it is an edit pane: its keys go to Neovim, and its command gates, saved view and navigation history are an edit pane's.
+An edit pane shows the page core publishes for its window in `Snapshot.in_place` ([Edit-in-place pages](preview.md#edit-in-place-pages)) in place of its grid while that entry is there, which is while the pane edits in place and its window shows a named Markdown buffer, and the plain grid otherwise. It moves between the two as the entry comes and goes, with no change of focus. Either way it is an edit pane: its keys go to Neovim, and its command gates, saved view and navigation history are an edit pane's.
 
 On that page the unit under the window's cursor, or in Visual and Select mode every unit from the selection's other end to the cursor, is shown as raw source, the rows of the window's grid drawn in its place, which typing changes, as [Active range](edit-in-place-page.md#active-range) specifies. The page scrolls, selects, searches and takes clicks as [Edit in place](edit-in-place.md) specifies in [The slice](edit-in-place.md#the-slice), [The refit](edit-in-place.md#the-refit), [Search matches](edit-in-place.md#search-matches) and [Clicks](edit-in-place.md#clicks).
 
@@ -136,7 +136,7 @@ A placed file waits, in order with the others, until a pane is bound, no saved t
 
 A pane already showing the file gets the focus, and the file opens at its line only when one is given. An editor or preview pane chosen to open it gets the focus and the file, at its line when one is given. Each focus is a focus request, as under [Focus](#focus).
 
-An active preview pane chosen to preview the file gets the focus, and core previews the file there through `preview_file`, or opens it there as in an editor pane when that answers `0`. A preview drops the line, since it follows a cursor only while an editor pane shows its source ([Cursor position](architecture.md#output-preview-core--front-end)).
+An active preview pane chosen to preview the file gets the focus, and core previews the file there through `preview_file`, or opens it there as in an editor pane when that answers `0`. A preview drops the line, since it follows a cursor only while an editor pane shows its source ([Cursor position](preview.md#cursor-position)).
 
 The whole-tab split adds a pane left of the whole tree, bound to the window Neovim makes, active. A `wolf --wait` goes to the tab once its file is placed, however it was placed.
 

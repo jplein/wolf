@@ -3511,7 +3511,7 @@ function _G.wolf_open_preview()
 	local source_path = vim.api.nvim_buf_get_name(source_buf)
 
 	-- Sent before the bind, while this window still shows the source; a front-end follows it only
-	-- once an editor pane shows the source (specs/architecture.md#output-preview-core--front-end).
+	-- once an editor pane shows the source (specs/preview.md#cursor-position).
 	if _G.wolf_emit_markdown_cursor then
 		_G.wolf_emit_markdown_cursor(source_buf)
 	end

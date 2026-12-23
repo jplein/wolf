@@ -2,7 +2,7 @@
 
 This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, the slice of a tall range a page's view asks for, Vim's scroll commands remapped against the page's viewport, the search matches its page paints with the tentative match while a search is typed, and its clicks. A difference between this file and the code is a bug in one of the two.
 
-It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell, page rules and projection, is in [Edit-in-place page](edit-in-place-page.md), and its unit tags in [Unit tags](markdown-stylesheet.md#unit-tags). The snapshot fields of an `in_place` window are in [Output: preview](architecture.md#output-preview-core--front-end), and [the `init.lua` contract](init-lua-contract.md) lists every `_G.wolf_*` helper.
+It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell, page rules and projection, is in [Edit-in-place page](edit-in-place-page.md), and its unit tags in [Unit tags](markdown-stylesheet.md#unit-tags). The snapshot fields of an `in_place` window are in [Preview](preview.md), and [the `init.lua` contract](init-lua-contract.md) lists every `_G.wolf_*` helper.
 
 ## Which windows edit in place
 
@@ -68,7 +68,7 @@ The page of an `in_place` window takes the body its window's frame names, and th
 
 A presentation says the user acted when its frame's `act` differs from that of the presentation the page drew before, and `present()` follows the cursor only then ([Page rules](edit-in-place-page.md#page-rules)).
 
-Before the window's first frame its page joins `preview_bodies` as a preview's does ([Output: preview](architecture.md#output-preview-core--front-end)), with nothing active. Once it has a frame, the front-end swaps no body into the page but one a frame names: when the page shows another body, one script swaps the named body in and presents, in one JavaScript task.
+Before the window's first frame its page joins `preview_bodies` as a preview's does ([Loading a page](preview.md#loading-a-page)), with nothing active. Once it has a frame, the front-end swaps no body into the page but one a frame names: when the page shows another body, one script swaps the named body in and presents, in one JavaScript task.
 
 It hands the page's [`paint()`](edit-in-place-page.md#painting) the match string when core answers one that differs from the string it last handed that page, in the script that swaps a body in when one runs, so a swapped body's ranges are painted in its task. It reads nothing in the string, and hands a preview's page none.
 
@@ -110,7 +110,7 @@ Each is mapped in Normal and Visual mode, where a cursor move extends the select
 
 Neovim keeps four running counts for each listed window, which every [refit](#the-refit) reports after `act`: `seq`, the remapped scroll commands typed in the window; `cells`, the cells the scroll commands typed since the last alignment scroll the page by, down positive; `align`, the `seq` of the last `zt`, `zz`, `zb`, `z<CR>`, `z.` or `z-`, `0` before any; and `to`, that alignment's `"top"`, `"middle"` or `"bottom"`, `""` before any.
 
-They run rather than name one command, because a front-end can skip a presentation, and several keys can reach one flush, as `jj<C-e>` does ([measurement](../notes/runtime-nvim-decisions.md#how-the-keys-are-built)). Core carries them in the frame and its [presentation](edit-in-place-page.md#the-presentation), and the page runs each command once ([Page rules](edit-in-place-page.md#page-rules)). Each remapped scroll command refits its window and flushes it, so a key that changes nothing on screen still reaches a frame.
+They run rather than name one command, because a front-end can skip a presentation, and several keys can reach one flush, as `jj<C-e>` does ([measurement](../notes/runtime-nvim-decisions-scroll-commands.md#how-the-keys-are-built)). Core carries them in the frame and its [presentation](edit-in-place-page.md#the-presentation), and the page runs each command once ([Page rules](edit-in-place-page.md#page-rules)). Each remapped scroll command refits its window and flushes it, so a key that changes nothing on screen still reaches a frame.
 
 `Ctrl-E` and `Ctrl-Y` move `cells` by their count, one without, down and up, and move no cursor. `zt`, `zz` and `zb` name the top, the middle and the bottom, and set `cells` to `0`; with a count they first move the cursor to line `count`, clamped, keeping its column. `z<CR>`, `z.` and `z-` do as `zt`, `zz` and `zb` do and end on the line's first non-blank.
 
@@ -156,11 +156,11 @@ Two differences from Neovim's own highlight remain: the list reads every pattern
 
 A match of no text is left out, so a pattern that matches only the empty string, such as `\zs`, sends an empty list, and so does one that does not compile, whose error the user never sees.
 
-A list holds at most `MATCH_LIMIT` matches, a constant of `init.lua`, those of no text counted before they are left out: those on the lines nearest the cursor's line, the current window's when it shows the buffer and otherwise the first listed window's that does, so that one send stays short ([measurement](../notes/edit-in-place-measurements.md#search-matches)).
+A list holds at most `MATCH_LIMIT` matches, a constant of `init.lua`, those of no text counted before they are left out: those on the lines nearest the cursor's line, the current window's when it shows the buffer and otherwise the first listed window's that does, so that one send stays short ([measurement](../notes/edit-in-place-measurements-search.md#search-matches)).
 
 ### When the matches are sent
 
-`init.lua` checks each such buffer on `SafeState`, which Neovim triggers after each of `/`, `?`, `*`, `#`, `n`, `:let @/`, `:nohlsearch`, an option set and an edit, and in Insert mode after each typed key ([measurement](../notes/edit-in-place-measurements.md#search-matches)).
+`init.lua` checks each such buffer on `SafeState`, which Neovim triggers after each of `/`, `?`, `*`, `#`, `n`, `:let @/`, `:nohlsearch`, an option set and an edit, and in Insert mode after each typed key ([measurement](../notes/edit-in-place-measurements-search.md#search-matches)).
 
 It sends a buffer's list when what the list is found from differs from what it was found from at the last send: while Neovim highlights matches, the pattern, `'ignorecase'`, `'smartcase'` and the `changedtick`, and while it highlights none, only that, so an edit then sends nothing.
 
@@ -176,7 +176,7 @@ A buffer with no match, and no current one, answers the body's string with no ra
 
 ## The tentative match
 
-While a search pattern is typed in a window that shows its page, the page shows the match the search would land on. Neovim's own `'incsearch'` would move the window's view to that match with no refit, so the window would show lines from outside its active range ([measurement](../notes/edit-in-place-measurements.md#the-view-during-incremental-search)).
+While a search pattern is typed in a window that shows its page, the page shows the match the search would land on. Neovim's own `'incsearch'` would move the window's view to that match with no refit, so the window would show lines from outside its active range ([measurement](../notes/edit-in-place-measurements-search.md#the-view-during-incremental-search)).
 
 ### The held options
 
@@ -186,7 +186,7 @@ A `:` line holds both, since with `'incsearch'` on `:%s/pat` moves the window's 
 
 ### While the pattern is typed
 
-On each change of a held `/` or `?` line, at once ([cost](../notes/edit-in-place-measurements.md#what-one-send-costs)), `init.lua` notifies `wolf_search_matches` for the window's buffer with the matches of the pattern typed so far and their tentative match, as `(buf, tick, matches, win, seq, to, current, row)`. `win` is the window, `seq` a count that rises with every such send, `to` `"match"`, `current` the current match as a line, a byte offset and a byte length, or empty for none, and `row` its row in the window's active range, or `-1`.
+On each change of a held `/` or `?` line, at once ([cost](../notes/edit-in-place-measurements-search.md#what-one-send-costs)), `init.lua` notifies `wolf_search_matches` for the window's buffer with the matches of the pattern typed so far and their tentative match, as `(buf, tick, matches, win, seq, to, current, row)`. `win` is the window, `seq` a count that rises with every such send, `to` `"match"`, `current` the current match as a line, a byte offset and a byte length, or empty for none, and `row` its row in the window's active range, or `-1`.
 
 The pattern is the line up to the first terminator, the line's `/` or `?`, that no backslash escapes, so `/alp/e` searches for `alp` and `/a\/b` for `a/b`, and in a `?` line an escaped `?` stands for itself, as Neovim reads it. A terminator inside a `[]` collection ends the pattern too, where Neovim's own search reads on. An empty pattern, and one that `matchbufline()` raises on, such as `\(`, finds no match and shows no error.
 
@@ -196,7 +196,7 @@ When the current match's line lies in the window's active range, `row` counts th
 
 ### When the line closes
 
-The window-local match goes, and the cursor goes back to where it stood when the line opened, before the line runs. The slice of a range taller than the window moves the cursor, since in Command-line mode a redraw takes a window's view back to its cursor ([measurement](../notes/edit-in-place-measurements.md#the-view-during-incremental-search)), so `<CR>` searches from where the line opened.
+The window-local match goes, and the cursor goes back to where it stood when the line opened, before the line runs. The slice of a range taller than the window moves the cursor, since in Command-line mode a redraw takes a window's view back to its cursor ([measurement](../notes/edit-in-place-measurements-search.md#the-view-during-incremental-search)), so `<CR>` searches from where the line opened.
 
 After `<Esc>`, or any other way out that abandons the line, `init.lua` sends the buffer's own matches as Search matches finds them, with the tentative match `to` `"back"`, a new `seq` and no current match. After `<CR>` it sends nothing, and the next `SafeState` sends the buffer's own matches with no tentative match. A line that sent no tentative match sends nothing as it closes.
 

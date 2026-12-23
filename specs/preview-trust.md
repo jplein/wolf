@@ -18,7 +18,7 @@ Every page core composes for a preview carries `PREVIEW_CSP` as a `<meta http-eq
 
 The policy sets no `default-src`, so images and media are unrestricted. A relative `![](img.png)` resolves through the image URL scheme of [section 5](#5-the-image-url-scheme). The cost is that a document can load a remote image and so learn that it was previewed.
 
-The policy is part of the head core builds once, which every page of a theme shares, as [Output: preview](architecture.md#output-preview-core--front-end) requires. A browser enforces every policy a page carries, so a policy a document adds in its body can only narrow this one, never loosen it.
+The policy is part of the head core builds once, which every page of a theme shares, as [Loading a page](preview.md#loading-a-page) requires. A browser enforces every policy a page carries, so a policy a document adds in its body can only narrow this one, never loosen it.
 
 ## 2. Page script is off
 
@@ -52,7 +52,7 @@ In the page of an edit pane that edits in place, a clicked local file is never p
 
 A preview page's base is `wolf-preview://` followed by the percent-encoded absolute path of its source, with an empty authority, as `wolf-preview:///home/u/proj/alpha.md`. A relative link or image in the page resolves against it, so a previewed document reaches no `file://` URL through its base and has no `file:` origin. A source with no absolute path has no base.
 
-Each front-end registers a handler for the `wolf-preview` scheme on its preview web views, and the handler asks core for each request, as [`WolfCore::preview_asset`](../crates/wolf-core/src/api.rs) for the requesting window, a preview's or that of an edit pane that edits in place ([Output: preview](architecture.md#output-preview-core--front-end)).
+Each front-end registers a handler for the `wolf-preview` scheme on its preview web views, and the handler asks core for each request, as [`WolfCore::preview_asset`](../crates/wolf-core/src/api.rs) for the requesting window, a preview's or that of an edit pane that edits in place ([Edit-in-place pages](preview.md#edit-in-place-pages)).
 
 Core serves a file only from the preview's root, the source's repository root: the nearest directory at or above the source's directory holding a `.git`, a directory or, in a linked worktree or a submodule, a file. A source in no repository has its own directory as its root, and a source with no absolute path has no root and gets nothing. Core refuses:
 

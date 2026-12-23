@@ -4120,7 +4120,7 @@ fn rendered_head_is_identical_across_documents() {
         panic!(
             "the heads of two different documents differ at byte {at}: {:?} against {:?}. \
              The head must be a constant, because a front-end swaps only the body on an \
-             edit (specs/architecture.md), so a head that varies with the document goes \
+             edit (specs/preview.md#loading-a-page), so a head that varies with the document goes \
              stale in place",
             &hostile_head[from..(at + 40).min(hostile_head.len())],
             &plain_head[from..(at + 40).min(plain_head.len())],
