@@ -389,8 +389,9 @@ fn parse_sl_answer(line: &str) -> Result<SlAnswer, String> {
 pub(crate) struct SlLog {
     /// The active-range lines, which also checks the markers.
     pub(crate) fr: FrLog,
-    /// Each forwarded view's window and how many markers come before its line.
-    views: Vec<(i64, usize)>,
+    /// Each forwarded view's window, how many markers come before its line, and the body version
+    /// its `frame` names, `None` when it names none.
+    views: Vec<(i64, usize, Option<u64>)>,
     /// Every page-script answer, in order.
     answers: Vec<SlAnswer>,
 }
@@ -420,7 +421,11 @@ impl SlLog {
                     .unwrap_or_else(|| {
                         panic!("{smoke}: the view line {line:?} names no window as `win=<n>`")
                     });
-                views.push((win, seen));
+                let version = body
+                    .split_once(" view=")
+                    .and_then(|(_, view)| serde_json::from_str::<Value>(view).ok())
+                    .and_then(|view| view["frame"]["version"].as_u64());
+                views.push((win, seen, version));
             } else if line.starts_with(SL_SCRIPT_PREFIX) {
                 answers.push(parse_sl_answer(line).unwrap_or_else(|why| {
                     panic!("{smoke}: the page-script line {line:?} does not parse: {why}")
@@ -448,15 +453,28 @@ impl SlLog {
     fn views_between(&self, win: i64, after: usize, before: usize) -> usize {
         self.views
             .iter()
-            .filter(|&&(w, seen)| w == win && seen >= after && seen < before)
+            .filter(|&&(w, seen, _)| w == win && seen >= after && seen < before)
             .count()
+    }
+
+    /// The body version each view of window `win` names, in order, with how many markers come
+    /// before its line.
+    pub(crate) fn view_versions(&self, win: i64) -> Vec<(usize, Option<u64>)> {
+        self.views
+            .iter()
+            .filter(|&&(w, _, _)| w == win)
+            .map(|&(_, seen, version)| (seen, version))
+            .collect()
     }
 
     /// Prints the active-range lines, the views and the answers on `<smoke> readings:` lines.
     pub(crate) fn print(&self, smoke: &str) {
         self.fr.print(smoke);
-        for (win, seen) in &self.views {
-            eprintln!("{smoke} readings: a view of window {win} after marker {seen}");
+        for (win, seen, version) in &self.views {
+            eprintln!(
+                "{smoke} readings: a view of window {win} after marker {seen}, naming body \
+                 version {version:?}"
+            );
         }
         for answer in &self.answers {
             eprintln!(
@@ -507,7 +525,7 @@ const SLA_READINGS: [(&str, SlScroll); 10] = [
 ];
 
 /// The markers [`SLA_BODY`] writes to stderr, in order; each splits the cage log.
-const SLA_MARKERS: [&str; 9] = [
+const SLA_MARKERS: [&str; 11] = [
     "SLA_M1_ARRIVED",
     "SLA_M2_MIDDLE",
     "SLA_M3_IDLE",
@@ -517,7 +535,13 @@ const SLA_MARKERS: [&str; 9] = [
     "SLA_M7_FIT",
     "SLA_M8_BEFORE_WHEEL",
     "SLA_M9_WHEELED",
+    "SLA_M10_BEFORE_J",
+    "SLA_M11_HELD_J",
 ];
+
+/// How many `j`s beyond R1's grid rows [`SLA_BODY`] types down the block, so the cursor reaches the
+/// window's last row and moves on past it.
+const SLA_HOLD_EXTRA: usize = 10;
 
 /// What each of [`SLA_BODY`]'s exit codes means, for failure messages.
 const SLA_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH, its \
@@ -572,6 +596,8 @@ page_script() {
 /// past the slot, R6, M4, read C1. Type `k`, R7, M5, read C2. Move to [`SL_FIT_LINE`], read F0,
 /// M6; R8, which scrolls into the unit's first cell, M7, read F1. Move to [`SL_WHEEL_LINE`], read
 /// W0, R9, M8; wheel [`SL_WHEEL_DETENTS`] detents down over the page's middle, R10, M9, read W1.
+/// Move to [`SL_BLOCK_ROW_LINE`], M10; type as many `j`s as R1's grid rows and
+/// [`SLA_HOLD_EXTRA`] more, 30 ms apart, then settle, M11.
 /// Each reading and marker follows a settle, and no readback stands where the window must
 /// present a cursor, since a typed command line presents it with none.
 ///
@@ -645,14 +671,31 @@ page_script "$SL_R10"
 echo "$SL_M9" >&2
 read_back "$SL_W1" "[line('.'), line('w0')]" 31
 
+# --- Holding j down the block --------------------------------------------------
+nvim_ex "call cursor($SL_BLOCK_ROW, 1)"
+sleep "$MOVE_SETTLE"
+echo "$SL_M10" >&2
+hold=$(grep -F -- "$SL_PREFIX" "$SL_LOG" | grep -F '"label":"R1"' \
+    | sed -n 's/.*"gridRows":\([0-9][0-9]*\).*/\1/p' | head -n 1)
+keys=""
+n=0
+while [ "$n" -lt $((${hold:-0} + SL_HOLD_EXTRA)) ]; do
+    keys="${keys}j"
+    n=$((n + 1))
+done
+wtype -d 30 -- "$keys"
+sleep "$EXCHANGE_SETTLE"
+echo "$SL_M11" >&2
+
 hsend quit
 exit 0
 "#;
 
 /// **An edit-in-place page scrolled through a code block taller than its viewport shows the
 /// block's rows wherever it stops, scrolls nothing in answer, keeps the slot's height past the
-/// block's end and follows `k` back; a unit that fits takes no slice; the exchange settles; and
-/// the wheel scrolls the page and moves no cursor.**
+/// block's end and follows `k` back; a unit that fits takes no slice; the exchange settles; the
+/// wheel scrolls the page and moves no cursor; and holding `j` down the block draws the cursor's
+/// row at every present.**
 ///
 /// ## The scenario
 ///
@@ -680,6 +723,8 @@ exit 0
 /// | SL5 | no `present` or `swap-present` line of the window between M6 and M7, and F1 is F0 | discriminator |
 /// | SL6 | exactly one view between M1 and M3 | discriminator |
 /// | SL7 | at least one view between M8 and M9, and W1 is W0 | discriminator |
+/// | — | between M10 and M11, at least as many active-range lines of the window that hold a slot and hide exactly `3-125` as R1 has grid rows | premise |
+/// | SL9 | each of those lines draws a cursor and no empty row, every block row from line 3 to well past the window's last holding text | discriminator |
 ///
 /// ## Premises
 ///
@@ -688,6 +733,9 @@ exit 0
 ///   R5's and R8's premise rows check it on every run.
 /// - A readback's command line presents the window with no cursor, so none stands between M1 and
 ///   M3, between M6 and M7, or between M8 and M9.
+/// - The `j`s outnumber the window's rows, so from the block's first row they take the cursor
+///   past the window's last row while rows of the block lie below it; SL9's premise row counts
+///   the presents they bring.
 #[test]
 fn a_scroll_through_a_tall_block_shows_its_rows_under_cage() {
     const SMOKE: &str = "a_scroll_through_a_tall_block_shows_its_rows_under_cage";
@@ -739,6 +787,7 @@ fn a_scroll_through_a_tall_block_shows_its_rows_under_cage() {
         .env("SL_PAGE_X", page_x.to_string())
         .env("SL_PAGE_Y", page_y.to_string())
         .env("SL_DETENTS", SL_WHEEL_DETENTS.to_string())
+        .env("SL_HOLD_EXTRA", SLA_HOLD_EXTRA.to_string())
         .env("SL_AXIS", SCROLL_AXIS_VALUE)
         .env("SL_C1", &c1_path)
         .env("SL_C2", &c2_path)
@@ -986,6 +1035,47 @@ fn a_scroll_through_a_tall_block_shows_its_rows_under_cage() {
             "the wheel over the page must forward a view of window {win} between M8 and M9 and \
              move no cursor: {wheel_views} views were forwarded, and W1 {w1:?} must equal W0 \
              {w0:?}, [line('.'), line('w0')]"
+        )
+    });
+
+    let held: Vec<&FrLine> = log
+        .fr
+        .segment(win, 11)
+        .into_iter()
+        .filter(|line| line.slot("height").is_some() && line.hidden() == Some(vec![SL_BLOCK_UNIT]))
+        .collect();
+    let grid_rows = reading("R1").map_or(0.0, |r1| r1.grid_rows);
+    pt_check(
+        &mut failures,
+        "SL9",
+        held.len() as f64 >= grid_rows && grid_rows > 0.0,
+        || {
+            format!(
+                "premise: holding j down the block from line {SL_BLOCK_ROW_LINE}, {} keys past \
+                 R1's {grid_rows} grid rows, must give at least as many active-range readings of \
+                 window {win} hiding {SL_BLOCK_UNIT} between M10 and M11 as R1 has grid rows; \
+                 there are {}",
+                SLA_HOLD_EXTRA,
+                held.len()
+            )
+        },
+    );
+    let blank: Vec<&&FrLine> = held
+        .iter()
+        .filter(|line| !line.has_cursor() || line.rows().is_none_or(|rows| rows.contains(&"")))
+        .collect();
+    pt_check(&mut failures, "SL9", blank.is_empty(), || {
+        format!(
+            "holding j down the block, every reading of window {win} between M10 and M11 that \
+             hides {SL_BLOCK_UNIT} must draw a cursor and every row of the window with text, \
+             since every block row from line {SL_BLOCK_ROW_LINE} down holds some; of {} \
+             readings, these drew no cursor or an empty row: [{}]",
+            held.len(),
+            blank
+                .iter()
+                .map(|line| line.text())
+                .collect::<Vec<_>>()
+                .join("; ")
         )
     });
 

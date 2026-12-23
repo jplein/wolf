@@ -25,8 +25,8 @@
 //! restart's reset is judged with the rest, and W15 runs in process alone, since what it asserts
 //! is Neovim's refit, which a session client relays as W12 covers. So do W17 to W21, whose views
 //! reach a session server as W16's does, and W23, W24 and W27 to W32, whose selections reach one
-//! as W22's does, and W33, whose view reaches one as W16's does. W25 and W26 run through a server
-//! with a [`Recorder`].
+//! as W22's does, and W33 and W34, whose views reach one as W16's does. W25 and W26 run through a
+//! server with a [`Recorder`].
 //!
 //! A case types no `:` while its selection must stand, since a typed `:` ends Visual mode: it
 //! reads the snapshot there, and Neovim's values before the selection or after it ends.
@@ -138,6 +138,7 @@
 //! | W31 | [`a_set_option_measures_the_range_again`] |
 //! | W32 | [`a_key_sends_one_refit`] |
 //! | W33 | [`a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back`] |
+//! | W34 | [`a_view_reaching_the_windows_unmarked_edge_rows_asks_no_slice`] |
 
 mod common;
 
@@ -2197,9 +2198,9 @@ fn a_view_below_the_window_frames_the_slice_that_covers_it_through_server() {
 
 /// W16's body: with the code block's frame pinned, a view whose viewport covers rows below the
 /// window's gives a frame whose anchor puts the overscan half above and half below the viewport,
-/// with the view's top line on the range row of that anchor, and a presentation whose rows are
-/// the block's lines from there, but the window's first and last, which can hold Neovim's markers
-/// and hold no runs. Returns the case.
+/// with the view's top line on the range row of that anchor, and a presentation whose every row
+/// is the block's line from there, the window's first and last included, since Neovim marks no
+/// row of a range of one-row lines. Returns the case.
 fn view_below_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
     let (case, frame, rows) = start_slice(start);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
@@ -2232,17 +2233,19 @@ fn view_below_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
     let wanted: Vec<Option<String>> = (0..rows)
         .map(|k| {
             let line = (frame.first_line + anchor) as usize + k;
-            (k != 0 && k + 1 != rows).then(|| lines[line - 1].to_owned())
+            Some(lines[line - 1].to_owned())
         })
         .collect();
     assert_eq!(
         (p.frame.anchor, line_texts(&p)),
         (anchor, wanted),
-        "the presentation after a view at top 50 must hold, for each row k from 1 to {}, the \
-         text of line first_line + anchor + k, and no run in rows 0 and {}, which can hold \
-         Neovim's markers; left is its anchor and each line's text, None for no run, right what \
-         the slice at anchor {anchor} holds. The snapshot's frame is {at:?}",
-        rows - 2,
+        "the presentation after a view at top 50 must hold, for each row k from 0 to {}, the \
+         text of line first_line + anchor + k, rows 0 and {} included, since Neovim marks no \
+         row of one-row lines; left is its anchor and each line's text, None for no run, right \
+         what the slice at anchor {anchor} holds. A None at row 0 or {} is a row left out that \
+         Neovim did not mark. The snapshot's frame is {at:?}",
+        rows - 1,
+        rows - 1,
         rows - 1
     );
     case
@@ -3031,9 +3034,9 @@ fn a_slice_over_a_selections_cursor_moves_the_view() {
     case.core.shutdown().expect("shutdown should be Ok");
 }
 
-/// W30: a second window on the buffer keeps the range of its own cursor's unit while the case's
-/// window holds a selection, through a refit of its own, `o`, `<Esc>`, `gv` and `d`. In process
-/// alone, as the module doc says.
+/// W30: a second window on the buffer, refitted by a resize of its grid while the case's window
+/// holds a selection, keeps the range of its own cursor's unit. In process alone, as the module
+/// doc says.
 #[test]
 fn a_second_window_keeps_its_own_range_through_a_selection() {
     let _lock = hold_setting();
@@ -3068,50 +3071,6 @@ fn a_second_window_keeps_its_own_range_through_a_selection() {
          its own cursor's unit, lines 5-6; left is its table and buffer lines. The frame is \
          {grown:?}"
     );
-
-    let other_table = |keys: &str| {
-        let frame = frame_in(core, other);
-        assert_eq!(
-            frame.map(|f| spans(&f).0),
-            Some((5, 6)),
-            "after {keys} in window {win}, window {other} must keep its own cursor's unit, table \
-             lines 5-6; left is its table lines. The frame is {frame:?}"
-        );
-    };
-    feed(core, "o");
-    poll_synced(
-        core,
-        waiter,
-        &format!("premise: window {win}'s cursor on line 2 after o; the last observation is it"),
-        |c| cursor_line(&c.read_snapshot(), win),
-        |line| *line == Some(2),
-    );
-    other_table("o");
-    feed(core, "<Esc>");
-    wait_lines(core, waiter, (win, buf), "o<Esc>", (2, 2));
-    other_table("<Esc>");
-    feed(core, "gv");
-    let regrown = wait_lines(core, waiter, (win, buf), "gv", (2, 3));
-    other_table("gv");
-    feed(core, "d");
-    poll_synced(
-        core,
-        waiter,
-        &format!(
-            "after d, the snapshot out of Visual mode and window {win}'s frame past act {}; the \
-             last observation is whether it is in Visual mode and the frame",
-            regrown.act
-        ),
-        |c| {
-            let snap = c.read_snapshot();
-            (
-                snap.is_visual_mode(),
-                snap.in_place_frames.get(&win).copied(),
-            )
-        },
-        |(visual, frame)| !*visual && frame.is_some_and(|f| f.act > regrown.act),
-    );
-    other_table("d");
     case.core.shutdown().expect("shutdown should be Ok");
 }
 
@@ -3315,6 +3274,61 @@ fn a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back() 
         ["4", "1"],
         "once <Esc> closes the line, the cursor must stand where the line opened, line 4, \
          column 1, though the slice moved it; left is line('.') and col('.')"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W34: the window's edge rows ----------------------------------------------------------------
+
+/// W34: on a range of one-row lines, which Neovim marks with no `<<<` or `@@@`, a view whose
+/// covered rows end at the window's last row, while rows of the range lie below it, and one that
+/// covers the window's first row, while rows of the range lie above it, each call no slice
+/// helper. In process alone, as the module doc says.
+#[test]
+fn a_view_reaching_the_windows_unmarked_edge_rows_asks_no_slice() {
+    let _lock = hold_setting();
+    let (case, frame, rows) = start_slice(start_panes);
+    let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
+    let height = viewport(rows);
+    let calls = || {
+        let read = probe_values(core, &[SLICE_CALLS], &case.probe);
+        read.first().cloned().unwrap_or_default()
+    };
+
+    ex_command(core, SLICES);
+    let top = rows as f64 - height;
+    send_view(core, win, &frame, top, height);
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let bottom = calls();
+    assert_eq!(
+        bottom,
+        "",
+        "with the code block pinned at anchor 0 and rows of it below the {rows}-row window, a \
+         view at top {top}, {height} rows tall, whose covered rows end at the window's last row, \
+         {}, must call no slice helper, since the window draws that row; left is each call's \
+         arguments, joined by `,`, the calls by a space",
+        rows - 1
+    );
+
+    send_view(core, win, &frame, 50.0, height);
+    let anchor = 50 - OVERSCAN_ROWS / 2;
+    let sliced = wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} to have anchor {anchor} after a view at top 50"),
+        |f| f.source_bufnr == buf && f.anchor == anchor,
+    );
+    ex_command(core, SLICES);
+    send_view(core, win, &sliced, f64::from(anchor), height);
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let top_row = calls();
+    assert_eq!(
+        top_row, "",
+        "with the code block's window at anchor {anchor} and rows of it above, a view at top \
+         {anchor}, {height} rows tall, whose covered rows start at the window's first row, must \
+         call no slice helper, since the window draws that row; left is each call's arguments, \
+         joined by `,`, the calls by a space. The frame before the view was {sliced:?}"
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }

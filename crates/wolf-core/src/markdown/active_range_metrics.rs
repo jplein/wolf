@@ -30,7 +30,7 @@ use super::{
     code_blocks, render_body_with_projection, unit_table, BlockHighlight, HighlightSpan,
     HighlightStyle, RenderedBody,
 };
-use crate::render::RowAt;
+use crate::render::{PageScroll, RowAt};
 
 mod rows;
 
@@ -1866,8 +1866,7 @@ fn step_text(op: &Op) -> String {
     }
 }
 
-/// A section of specs/edit-in-place-page.md#active-range, or a fixture's premise, which a
-/// [`Violation`] names.
+/// A section of specs/edit-in-place-page.md, or a fixture's premise, which a [`Violation`] names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rule {
     /// § Hidden units: the active units' nodes lay out no box, every other unit stays as it was,
@@ -3459,11 +3458,11 @@ fn check_grown(judge: &mut Judge, reading: &Reading, reference: &Reading, slot: 
 }
 
 /// Where a present step of `p` scrolls from `s0` by its frame's scroll commands, against
-/// `before`, the presentation the page drew before, with `slot` the slot after the step, and
-/// whether it aligned the cursor's row. Nothing runs without `before` or with a `seq` not above
-/// its; an alignment that rose scrolls the cursor's row to the top, middle or bottom first, and
-/// then the cells since it, and otherwise the cells since `before`, each step clamped to the
-/// page.
+/// `before`, the presentation the page drew before, or counts of `0` when `p`'s `seq` is below
+/// its, as a restarted Neovim's, with `slot` the slot after the step, and whether it aligned the
+/// cursor's row. Nothing runs without `before` or with a `seq` not above those counts'; an
+/// alignment that rose scrolls the cursor's row to the top, middle or bottom first, and then the
+/// cells since it, and otherwise the cells since those counts, each step clamped to the page.
 fn commanded(
     p: &Presentation,
     before: Option<&Presentation>,
@@ -3471,8 +3470,14 @@ fn commanded(
     slot: Option<Rect>,
     reading: &Reading,
 ) -> (f64, bool) {
-    let (now, Some(was)) = (&p.frame.scroll, before.map(|b| &b.frame.scroll)) else {
+    let (now, Some(drawn)) = (&p.frame.scroll, before.map(|b| &b.frame.scroll)) else {
         return (s0, false);
+    };
+    let restarted = PageScroll::default();
+    let was = if now.seq < drawn.seq {
+        &restarted
+    } else {
+        drawn
     };
     if now.seq <= was.seq {
         return (s0, false);
@@ -3504,8 +3509,9 @@ fn commanded(
 
 /// `PageRules` and the step's `Premise`: what keeps its box across the step, the scroll position
 /// after it, a whole `scrollY`, and every scroll call a whole-pixel `scrollTo`. A present step
-/// whose click count rose over that of `before`, the presentation the page drew before, first
-/// scrolls so the slot's top stands at `click_top`, the latest text hit's top, in the viewport.
+/// whose click count rose over that of `before`, the presentation the page drew before, or fell
+/// below it to a count above `0`, as a restarted Neovim's, first scrolls so the slot's top stands
+/// at `click_top`, the latest text hit's top, in the viewport.
 /// It then runs its frame's scroll commands against `before`, as [`commanded`] gives, and with a
 /// cursor then follows it only when it acted, its `act` differing from `before`'s or with none,
 /// and no alignment ran; otherwise it holds.
@@ -3526,8 +3532,10 @@ fn check_page(
     };
     let (from, aligned, acted) = match op {
         Op::Present { presentation, .. } => {
-            let clicked =
-                before.is_some_and(|was| presentation.frame.click.seq > was.frame.click.seq);
+            let clicked = before.is_some_and(|was| {
+                let (now, drawn) = (presentation.frame.click.seq, was.frame.click.seq);
+                now > drawn || (now < drawn && now > 0)
+            });
             let start = match (clicked, slot, click_top) {
                 // Math.round's half rounds up, where f64::round's rounds away from zero.
                 (true, Some(rect), Some(top)) => ((rect.top - top) + 0.5)
@@ -3694,11 +3702,12 @@ struct PaintScrolls {
 
 impl PaintScrolls {
     /// `PageRules` and the step's premise for paint step `paint`, with `slot` the presented slot:
-    /// a step with no command drops the position and holds, and one whose `seq` is the last
-    /// run's holds. A `match` records the position before it while none is held and scrolls by
-    /// the least whole scroll that shows slot row `row` of `slot`, else the reading's first
-    /// `wolf-cur-search` range, unless it is in view; a `back` scrolls to the position held and
-    /// drops it. Scroll calls, each a whole-pixel `scrollTo`, are made only to move.
+    /// a step with no command drops the position and the last run's `seq` and holds, and one
+    /// whose `seq` is the last run's holds. A `match` records the position before it while none is
+    /// held and scrolls by the least whole scroll that shows slot row `row` of `slot`, else the
+    /// reading's first `wolf-cur-search` range, unless it is in view; a `back` scrolls to the
+    /// position held and drops it. Scroll calls, each a whole-pixel `scrollTo`, are made only to
+    /// move.
     fn check(
         &mut self,
         judge: &mut Judge,
@@ -3714,6 +3723,7 @@ impl PaintScrolls {
         let want = match paint.scroll {
             None => {
                 self.origin = None;
+                self.ran = None;
                 s0
             }
             Some((command, _)) if self.ran == Some(command.seq) => s0,

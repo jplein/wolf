@@ -180,6 +180,8 @@ scroll slot 20
 view in-slot
 present Mid 200 anchor 18 lines 30 cursor 0 0 block scrolled row-above
 present Mid 200 anchor 18 lines 30 cursor 0 0 block row-above
+scroll top
+present Mid 200 anchor 18 lines 30 cursor 29 0 block row-below
 scroll Far
 view below-slot
 deactivate

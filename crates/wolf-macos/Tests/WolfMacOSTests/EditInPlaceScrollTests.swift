@@ -51,6 +51,8 @@ import XCTest
 /// | ES6 | `testAJumpInsideTheBlockDrawsTheRowsThePageFollowsTo` |
 /// | ES7 | `testAHeightChangeThatKeepsTheGridForwardsTheNewHeight` |
 /// | ES8 | `testAPageWithAFullLoadInFlightIsAskedNothing` |
+/// | ES9 | `testHoldingJDownTheBlockDrawsTheCursorsRowAtEveryWake` |
+/// | ES10 | `testAKindChangeRoundTripNamesANewerBodyInThePagesView` |
 @MainActor
 final class EditInPlaceScrollTests: XCTestCase {
 
@@ -79,8 +81,9 @@ final class EditInPlaceScrollTests: XCTestCase {
 
   /// The script that answers what `missingRows` reads, as JSON, or `null` while no slot stands
   /// or the page answers no cell: the slot's top and height in the viewport, the cell height,
-  /// `innerHeight`, `scrollY`, and each drawn row's top in the viewport and its text with its
-  /// trailing spaces trimmed, since a row holds every cell of the grid's width.
+  /// `innerHeight`, `scrollY`, each drawn row's top in the viewport and its text with its
+  /// trailing spaces trimmed, since a row holds every cell of the grid's width, and the drawn
+  /// cursor's top in the viewport, `null` with none.
   private static let viewportScript = """
     const logic = window.__wolfInPlace;
     const slot = document.querySelector('.wolf-slot');
@@ -91,9 +94,10 @@ final class EditInPlaceScrollTests: XCTestCase {
       top: e.getBoundingClientRect().top,
       text: e.textContent.replace(/ +$/, ''),
     }));
+    const c = slot.querySelector('.wolf-cursor');
     return JSON.stringify({
       slotTop: box.top, slotHeight: box.height, cell: m.height, viewport: innerHeight,
-      scrollY: window.scrollY, rows,
+      scrollY: window.scrollY, rows, cursorTop: c ? c.getBoundingClientRect().top : null,
     });
     """
 
@@ -110,6 +114,8 @@ final class EditInPlaceScrollTests: XCTestCase {
     let viewport: Double
     let scrollY: Double
     let rows: [Row]
+    /// The drawn cursor's top in the viewport, `nil` with no cursor.
+    let cursorTop: Double?
 
     /// The reading without its rows, for a failure message.
     var summary: String {
@@ -690,5 +696,130 @@ final class EditInPlaceScrollTests: XCTestCase {
       during, before,
       "a page with a full load in flight must be asked nothing; left is its asks after the call,"
         + " right those before")
+  }
+
+  // MARK: - ES9
+
+  /// ES9. Holding `j` down the block from its first row, every reading of the page taken after a
+  /// render wake draws text in the row at the drawn cursor's top, while the cursor reaches the
+  /// window's last row with rows of the range below it.
+  func testHoldingJDownTheBlockDrawsTheCursorsRowAtEveryWake() {
+    guard case (let fixture, _)? = blockFixture() else { return }
+    defer { fixture.shutdown() }
+    guard let page = fixture.pageGrid(), let grid = fixture.gridCells() else {
+      XCTFail(
+        "premise: the page must answer its grid and the pane hold Neovim's; they read"
+          + " \(String(describing: fixture.pageGrid())) and"
+          + " \(String(describing: fixture.gridCells()))")
+      return
+    }
+    var blank: [String] = []
+    var judged = 0
+    var atEdge = false
+    for n in 1...(page.rows + 10) {
+      fixture.type("j")
+      guard fixture.waitForCursorLine(blockLine + UInt32(n)) else { return }
+      fixture.container.onRenderWake()
+      if let frame = fixture.coreFrame(), let line = fixture.cursorLine(),
+        Int(line) - frame.first - frame.anchor == grid.rows - 1,
+        frame.anchor + grid.rows < frame.rows
+      {
+        atEdge = true
+      }
+      guard let reading = readViewport(fixture).reading, let top = reading.cursorTop else {
+        continue
+      }
+      judged += 1
+      let at = reading.rows.filter { abs($0.top - top) <= Fixture.tolerance }
+      if !at.contains(where: { !$0.text.isEmpty }) {
+        blank.append(
+          "after j \(n), on line \(Int(blockLine) + n), the rows at the cursor's top \(top) read"
+            + " \(at.map(\.text).debugDescription) in \(reading.summary)")
+      }
+    }
+    guard atEdge, judged > 0 else {
+      XCTFail(
+        "premise: some j must put the cursor on the window's last row, \(grid.rows - 1), with rows"
+          + " of the range below it, and some reading must draw a cursor; that happened: \(atEdge),"
+          + " and \(judged) readings drew a cursor")
+      return
+    }
+    XCTAssertEqual(
+      blank, [],
+      "every reading after a wake through \(page.rows + 10) j's down the block must draw the"
+        + " cursor's row with its text, within \(Fixture.tolerance) px of the cursor's top; of"
+        + " \(judged) readings that drew a cursor, these drew no row there or an empty one")
+  }
+
+  // MARK: - ES10
+
+  /// The body version the view last forwarded from the pane's page names, `nil` while none was
+  /// forwarded.
+  private func forwardedVersion(_ fixture: Fixture) -> UInt64? {
+    guard let view = fixture.container.pageViews[fixture.win]?.forwarded,
+      let object = try? JSONSerialization.jsonObject(with: Data(view.utf8)) as? [String: Any],
+      let frame = object["frame"] as? [String: Any]
+    else { return nil }
+    return (frame["version"] as? NSNumber)?.uint64Value
+  }
+
+  /// ES10. After `open_preview()` then `edit_source()`, the view the page forwards names a newer
+  /// body version than the one it named before.
+  func testAKindChangeRoundTripNamesANewerBodyInThePagesView() {
+    guard case (let fixture, let frame)? = blockFixture() else { return }
+    defer { fixture.shutdown() }
+    let handle = fixture.handle
+    let win = fixture.win
+    guard let v1 = forwardedVersion(fixture) else {
+      XCTFail(
+        "premise: the settled page must have forwarded a view naming a body version; the"
+          + " records read \(String(describing: fixture.container.pageViews[win]))")
+      return
+    }
+
+    let scratch = handle.open_preview()
+    guard scratch > 0, fixture.waitForPage() else {
+      XCTFail("premise: open_preview() must show the pane's preview; it answered \(scratch)")
+      return
+    }
+    fixture.settle()
+    guard fixture.container.pageViews[win] == nil else {
+      XCTFail(
+        "premise: once the pane shows its preview the container must hold no view record for"
+          + " window \(win), so the view after the round trip is forwarded again; it holds"
+          + " \(String(describing: fixture.container.pageViews[win]))")
+      return
+    }
+
+    let source = handle.edit_source()
+    let unit = "\(frame.first)-\(frame.last)"
+    guard source > 0, fixture.waitForPage() else {
+      XCTFail("premise: edit_source() must bring the pane back in place; it answered \(source)")
+      return
+    }
+    let back = fixture.read { $0.hidden == [unit] && $0.slots == 1 }
+    guard back.reading?.hidden == [unit], back.reading?.slots == 1 else {
+      XCTFail(
+        "premise: back in place, the page must hide exactly \(unit) behind one slot; the reading"
+          + " is \(back.summary)")
+      return
+    }
+    fixture.settle()
+    var v2: UInt64?
+    guard
+      fixture.base.wake(until: {
+        v2 = forwardedVersion(fixture)
+        return v2 != nil
+      }), let v2
+    else {
+      XCTFail("premise: back in place, the page must forward a view naming a body version")
+      return
+    }
+    print("ES10 readings: the view names body version \(v1) before the round trip, \(v2) after")
+    XCTAssertGreaterThan(
+      v2, v1,
+      "after open_preview() then edit_source(), the page's view must name a newer body than the"
+        + " one before; left is the version it names after the round trip, right before. Equal"
+        + " versions mean the round trip kept the body the page showed")
   }
 }

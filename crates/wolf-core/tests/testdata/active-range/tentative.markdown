@@ -148,4 +148,6 @@ present Golf 40
 scroll slot 0
 paint scroll 7 match row 30 below
 paint near current near scroll 8 match above
+paint near
+paint far current far scroll 8 match above
 -->

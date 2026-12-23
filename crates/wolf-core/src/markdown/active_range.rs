@@ -724,6 +724,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   const runScroll = (command) => {
     if (!command) {
       origin = null;
+      ranSeq = null;
       return;
     }
     if (command.seq === ranSeq) {
@@ -842,21 +843,24 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       if (painted.key !== paintKey()) {
         repaint();
       }
-      // The scroll commands run from running counts, each once, though a presentation is skipped.
-      // See specs/edit-in-place-page.md#page-rules
+      // The scroll commands run from running counts, each once, though a presentation is skipped,
+      // and from 0 when a count fell, as a restarted Neovim's. See specs/edit-in-place-page.md#page-rules
       const clamp = (v) => Math.min(Math.max(v, 0), scrollMax());
-      const ran = before !== null && p.frame.scroll.seq > before.frame.scroll.seq;
+      const scrollFell = before !== null && p.frame.scroll.seq < before.frame.scroll.seq;
+      const was = scrollFell ? { seq: 0, cells: 0, align: 0 } : before && before.frame.scroll;
+      const ran = before !== null && p.frame.scroll.seq > was.seq;
       let target = y;
       let aligned = false;
       // A click's retarget keeps the clicked unit's top under the pointer; deleting the `target =`
       // line gives it the keyboard's rule. See specs/edit-in-place-page.md#page-rules
-      const clicked = before !== null && p.frame.click.seq > before.frame.click.seq;
+      const clickFell = before !== null && p.frame.click.seq < before.frame.click.seq;
+      const clicked = before !== null && p.frame.click.seq > (clickFell ? 0 : before.frame.click.seq);
       if (clicked && applied.slot) {
         target = clamp(Math.round(docBox(applied.slot).top - p.frame.click.top));
       }
       if (ran) {
-        const realigned = ran && p.frame.scroll.align > before.frame.scroll.align;
-        const cells = realigned ? p.frame.scroll.cells : p.frame.scroll.cells - before.frame.scroll.cells;
+        const realigned = p.frame.scroll.align > was.align;
+        const cells = realigned ? p.frame.scroll.cells : p.frame.scroll.cells - was.cells;
         if (realigned && p.cursor && applied.slot) {
           const rowTop = docBox(applied.slot).top + (p.frame.anchor + p.cursor.row) * cell.height;
           const placed = {

@@ -116,4 +116,9 @@ scroll top
 present Quill 1 cursor 0 0 block click 1
 scroll Zed
 hit below page.
+scroll top
+hit at bravo
+present Quill 1 cursor 0 0 block click 2 moved
+hit at p27
+present Quill 1 cursor 0 0 block click 1 moved
 -->

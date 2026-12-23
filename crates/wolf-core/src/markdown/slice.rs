@@ -108,7 +108,9 @@ pub(crate) fn request(snapshot: &Snapshot, win: i64, view: &str) -> Option<Slice
         ..=(bottom.ceil() as i64 - 1).clamp(0, rows - 1);
     let now = i64::from(frame.anchor);
     let shown_last = (now + grid_rows).min(rows) - 1;
-    let painted = now + i64::from(now > 0)..=shown_last - i64::from(now + grid_rows < rows);
+    // Less the rows Neovim marks. See specs/edit-in-place.md#the-slice
+    let marked_below = frame.cut && now + grid_rows < rows;
+    let painted = now + i64::from(frame.skipcol > 0)..=shown_last - i64::from(marked_below);
     if painted.contains(covered.start()) && painted.contains(covered.end()) {
         return None;
     }

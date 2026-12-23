@@ -1,7 +1,8 @@
 //! The edit-in-place search smoke: an edit pane that edits in place paints Neovim's search
 //! matches on its page's rendered text and its rows draw those of the active range, `n` moves
 //! which are painted, `:nohlsearch` clears them, and a page that becomes a preview's paints none
-//! and one that comes back paints them again (`specs/edit-in-place.md#search-matches`).
+//! and one that comes back paints them again (`specs/edit-in-place.md#search-matches`), its view
+//! then naming a newer body than before.
 //!
 //! The observables are the cage log's lines and readbacks the captive Neovim writes, as in
 //! `edit_in_place_view`: the page answers each reading through the test-only page-script action,
@@ -185,7 +186,8 @@ fn sh_ranges(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 /// [`SMOKE_PAGE_SCRIPT_ENV`] set. [`SH_BODY`] walks [`SH_DOC_FILE`] through its keys, the page
 /// answering [`SH_READINGS`] in turn and [`SH_MARKERS`] splitting the cage log. V reads
 /// `[win_getid(), synIDattr(synIDtrans(hlID('Search')), 'bg#')]`. "The registry" is a reading's
-/// `wolf-search` ranges as (unit, text), sorted.
+/// `wolf-search` ranges as (unit, text), sorted. A view is a `wolf-page-view:` line of the cage
+/// log, `win=<n> view=<json>`, whose JSON's `frame.version` is the body version it names.
 ///
 /// ## Assertions
 ///
@@ -202,11 +204,14 @@ fn sh_ranges(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 /// | SH4 | R3's registry is empty | discriminator |
 /// | SH5 | R4's registry is empty | discriminator |
 /// | SH6 | R5's registry is `3-4`'s two `alpha`s and `5-6`'s | discriminator |
+/// | SH7 | the body version V's window's first view after M4 names is above the one its last view before M4 names | discriminator |
 ///
 /// ## Premises
 ///
 /// - `:WolfPreview` over the pane keeps its window and its web view, as `edit_in_place_frames`
 ///   measured, so R4 and R5 run in V's window's page.
+/// - A preview's page is asked no view (`specs/edit-in-place.md#the-slice`), so every view of
+///   V's window after M4 comes after `:WolfEdit`.
 /// - Neovim draws the match under the cursor in `CurSearch` and another in `Search`, whose
 ///   backgrounds differ, so SH2 reads the active unit's second match, measured with the probe
 ///   command in `notes/edit-in-place-measurements.md#search-matches`.
@@ -391,6 +396,33 @@ fn edit_in_place_pages_paint_the_search_matches_under_cage() {
             r5.0
         )
     });
+
+    // M4 is the fourth marker, so a view that follows it has four markers before its line.
+    let versions = log.view_versions(win);
+    let before = versions
+        .iter()
+        .rev()
+        .find(|&&(seen, _)| seen < 4)
+        .and_then(|&(_, version)| version);
+    let after = versions
+        .iter()
+        .find(|&&(seen, _)| seen >= 4)
+        .and_then(|&(_, version)| version);
+    pt_check(
+        &mut failures,
+        "SH7",
+        before
+            .zip(after)
+            .is_some_and(|(before, after)| before < after),
+        || {
+            format!(
+                "the body version that window {win}'s first view forwarded after M4, once \
+                 :WolfEdit brought the page back, names must be above the one its last view \
+                 before M4 names; after M4 it is {after:?}, before {before:?}, None for no such \
+                 view. Every view of the window as (markers before it, version): {versions:?}"
+            )
+        },
+    );
 
     assert!(
         failures.is_empty(),

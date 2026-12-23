@@ -11,6 +11,10 @@ use crate::render::{CursorShape, Grid, PageClick, PageScroll, Rgb, Snapshot};
 /// both front-ends' own cursors use.
 const DEFAULT_BAR_PERCENTAGE: u32 = 25;
 
+/// The cells at the start of the window's first row that Neovim's `<<<` covers while the view
+/// starts inside a wrapped line.
+const MARKER_CELLS: usize = 3;
+
 /// What the page draws of one window's frame, which `present()` takes as JSON.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Presentation {
@@ -18,8 +22,10 @@ pub struct Presentation {
     pub frame: PresentedFrame,
     /// Row `k` of the window's grid for each `k` from `0` while `anchor + k` is below the frame's
     /// `rows` and the grid holds row `k`, each as its runs in column order. The window's first
-    /// row has no runs while `anchor` is above `0`, and its last none while rows of the range lie
-    /// below the window: those are the rows Neovim marks with `<<<` and `@@@`.
+    /// row has no runs while the frame's `skipcol` is above `0`, when Neovim draws `<<<` in its
+    /// first [`MARKER_CELLS`] cells, unless the cursor is on it: it then has the runs from that
+    /// column on. Its last row has none while rows of the range lie below the window and the
+    /// frame's `cut` is set, when Neovim ends it with `@@@`.
     pub lines: Vec<Vec<Run>>,
     /// The cursor, while `Snapshot.cursor` is on the window's grid and on a row of `lines`.
     pub cursor: Option<PresentedCursor>,
@@ -121,19 +127,21 @@ fn presentation(snapshot: &Snapshot, win: i64, focused: bool) -> Option<Presenta
     let grid = snapshot.grid(grid_id)?;
     let below = usize::try_from(frame.rows.saturating_sub(frame.anchor)).unwrap_or(usize::MAX);
     let count = below.min(grid.rows);
-    let marked_above = frame.anchor > 0;
-    let marked_below = count < below;
+    let on_grid = snapshot.cursor.grid == grid_id && snapshot.cursor.row < count;
+    let marked_above = frame.skipcol > 0;
+    let marked_below = frame.cut && count < below;
     let lines: Vec<Vec<Run>> = (0..count)
         .map(|row| {
-            let marked = (row == 0 && marked_above) || (row + 1 == count && marked_below);
-            if marked {
+            let cursor_row = on_grid && snapshot.cursor.row == row;
+            if row == 0 && marked_above && cursor_row {
+                runs(snapshot, grid, row, MARKER_CELLS)
+            } else if (row == 0 && marked_above) || (row + 1 == count && marked_below) {
                 Vec::new()
             } else {
-                runs(snapshot, grid, row)
+                runs(snapshot, grid, row, 0)
             }
         })
         .collect();
-    let on_grid = snapshot.cursor.grid == grid_id && snapshot.cursor.row < lines.len();
     Some(Presentation {
         frame: PresentedFrame {
             version: frame.body_version,
@@ -156,10 +164,10 @@ fn is_ascii_cell(text: &str) -> bool {
     matches!(text.as_bytes(), [b' '..=b'~'])
 }
 
-/// Row `row` of `grid` as its runs, every cell of the row in one.
-fn runs(snapshot: &Snapshot, grid: &Grid, row: usize) -> Vec<Run> {
+/// Row `row` of `grid` from column `from` as its runs, every cell from there on in one.
+fn runs(snapshot: &Snapshot, grid: &Grid, row: usize, from: usize) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
-    let mut col = 0;
+    let mut col = from;
     while let Some(cell) = grid.cell(row, col) {
         let ascii = cell.text.is_empty() || is_ascii_cell(&cell.text);
         let mut cells = 1;

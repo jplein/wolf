@@ -150,6 +150,11 @@ impl FrLine {
         self.strings("rows")
     }
 
+    /// Whether the reading drew a cursor in the slot.
+    pub(crate) fn has_cursor(&self) -> bool {
+        self.page["cursor"].is_object()
+    }
+
     /// The reading's number at `key`.
     pub(crate) fn number(&self, key: &str) -> Option<f64> {
         self.page[key].as_f64()

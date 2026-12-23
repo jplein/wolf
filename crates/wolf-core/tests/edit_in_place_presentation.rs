@@ -2,9 +2,9 @@
 //! place, `markdown::presentation::build`, by specs/edit-in-place-page.md#the-presentation,
 //! against a real, hermetic Neovim: the grid rows its range takes and none below, a wide
 //! character's run at its own column, the cursor only on its own window's grid, each run's
-//! colours and attributes those of its highlight, on every cell it covers, no run in a row that
-//! holds Neovim's marker of a cut line, and the count of acts that tells the page to follow the
-//! cursor.
+//! colours and attributes those of its highlight, on every cell it covers, a row with no run only
+//! where Neovim put a marker, the cursor's row drawn wherever it stands, the rows where a slice
+//! Neovim moved landed, and the count of acts that tells the page to follow the cursor.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its document into the cwd as [`DOC`], edits it in the first pane's
@@ -21,7 +21,30 @@
 //! Each was measured on the pinned Neovim running Wolf's `init.lua`, by a msgpack UI client in Lua
 //! over `vim.mpack.Session`, run by `nvim --clean -l`, which spawned
 //! `nvim --embed --clean -u runtime/nvim/init.lua -i NONE` and attached at 40 by 20 with
-//! `ext_linegrid`, `ext_multigrid`, `ext_popupmenu`, `ext_messages` and `rgb`, as core attaches.
+//! `ext_linegrid`, `ext_multigrid`, `ext_popupmenu`, `ext_messages` and `rgb`, as core attaches,
+//! or with `tools/nvim-probe.sh` where it says so. Those of P3 and P6 to P8 ran from the
+//! repository root over a block like [`wrap_doc`]'s at 40 columns, three `code NN` lines and a
+//! line of 200 `x` to a group, which these shell variables build and hand the probe:
+//!
+//! - `DOC='lua local l = { "# Wrap heading", "", "```text" } for g = 0, 11 do for k = 1, 3 do
+//!   l[#l + 1] = string.format("code %02d", g * 3 + k) end l[#l + 1] = string.rep("x", 200) end
+//!   vim.list_extend(l, { "```", "", "end" }) vim.api.nvim_buf_set_lines(0, 0, -1, false, l)'`
+//! - `SETUP=(--ex 'edit doc.md' --ex "$DOC" --ex 'lua wolf_set_in_place({
+//!   vim.api.nvim_get_current_win() })'
+//!   --eval 'luaeval("wolf_set_unit_table(vim.api.nvim_get_current_buf(), vim.b.changedtick,
+//!   {{1, 2}, {3, 53}, {54, 54}})")')`
+//! - `E='[winsaveview().topline, winsaveview().skipcol, line("."), virtcol(".")]'`
+//! - `CUT='lua _G.cut = function() local v = vim.fn.winsaveview() local h = vim.fn.winheight(0)
+//!   local s = vim.api.nvim_win_text_height(0, { start_row = v.topline - 1, start_vcol =
+//!   v.skipcol, max_height = h }) return { v.topline, v.skipcol, s.all, s.end_row,
+//!   vim.fn.line("."), vim.fn.virtcol(".") } end'`, whose `_G.cut()` answers `[topline, skipcol,
+//!   all, end_row, line, virtcol]`
+//! - `TALL='lua local l = { "# Tall heading", "", "```text", "code 01", "code 02", "code 03",
+//!   string.rep("x", 800) } for k = 4, 20 do l[#l + 1] = string.format("code %02d", k) end
+//!   vim.list_extend(l, { "```", "", "end" }) vim.api.nvim_buf_set_lines(0, 0, -1, false, l)'`,
+//!   a block whose line 7 takes 20 rows
+//!
+//! A code span below that breaks across lines is one command, its pieces joined by a space.
 //!
 //! - P1: the line `ab漢cd ა end` lays `漢` in column 2 and an empty cell in column 3, its second,
 //!   and `ა` in column 7, one cell wide (PR2). PR2 asserts the first two.
@@ -29,8 +52,19 @@
 //!   highlighter active, grid row 2, the styled line, changes `hl_id` at columns 0, 5, 6, 16, 17,
 //!   26, 27, 37, 38 and 44 (PR5). PR5 checks that the line's cells resolve to more than one style.
 //! - P3: [`wrap_doc`]'s long lines, of no space, each wrap into [`LONG_ROWS`] rows of the window's
-//!   columns; a view that starts inside one begins its first row with `<<<`, and one whose last
-//!   row cuts one ends that row with `@@@` (PR6). PR6 asserts the rows and both markers.
+//!   columns. A view that starts inside one has a `skipcol` above 0 and begins its first row with
+//!   `<<<`; one whose last row shows a line below its first that the window's end cuts ends that
+//!   row with `@@@`; and one whose last row ends its line does not (PR6). `nix develop --command
+//!   tools/nvim-probe.sh --ui 40x12 --wolf --only grid_line "${SETUP[@]}" --ex "$CUT" --keys 3G
+//!   --eval 'luaeval("_G.cut()")' --ex 'lua wolf_show_slice(vim.api.nvim_get_current_win(),
+//!   vim.b.changedtick, 3, 53, 1, 1, 1)' --eval 'luaeval("_G.cut()")' --ex 'lua
+//!   wolf_show_slice(vim.api.nvim_get_current_win(), vim.b.changedtick, 3, 53, 1, 12, 12)'
+//!   --eval 'luaeval("_G.cut()")'` printed, of grid rows 0 and 11: after `3G`, row 11 `code 06`
+//!   with no `@@@`, then `[3,0,12,9,3,1]`; after the slice at anchor 1, row 0 `code 01` and row
+//!   11 forty `x` then `@@@` at column 37, then `[4,0,16,10,4,1]`; after the slice whose `low` and
+//!   `high` are 12, which put the cursor on line 11's first row and had Neovim scroll that line
+//!   whole into view, row 0 `<<<` then `x`s and row 11 forty `x` with no `@@@`, then
+//!   `[7,40,12,10,11,1]`. PR6 asserts the rows and the markers.
 //! - P4: a change of focus between two windows in place runs a refit of the entered window from
 //!   its `CursorMoved`, with its cursor unmoved (PR7), as `nix develop --command
 //!   tools/nvim-probe.sh --ui 40x12 --wolf --only wolf_refit,wolf_markdown_cursor,flush --ex
@@ -42,6 +76,36 @@
 //!   the entered window's `wolf_refit` alone, its cursor line where it was.
 //! - P5: `:doautocmd ColorScheme` renders the body again at its tick, and the frame comes to name
 //!   the newer body with no refit, as `edit_in_place_bodies.rs`' B4 asserts (PR7).
+//! - P6: a cursor that lands in cell 3 or past of the first row of a view that starts inside a
+//!   wrapped line, which Neovim marks `<<<` in cells 0 to 2, keeps the view's `skipcol` and stands
+//!   on row 0; one that lands in cell 2 has Neovim drop `skipcol` to 0 (PR10).
+//!   `nix develop --command tools/nvim-probe.sh --ui 40x12 --wolf --only grid_cursor_goto
+//!   "${SETUP[@]}" --keys 3G --keys 10Gj${c}l --eval "$E" --keys 7gk --eval "$E"` printed, with
+//!   `c=2`, `[7,40,11,3]`, `grid_cursor_goto [2,1,2]` and `[7,0,7,43]`, and with `c=3`,
+//!   `[7,40,11,4]`, `grid_cursor_goto [2,0,3]` and `[7,40,7,44]`. PR10's route, `nix develop
+//!   --command tools/nvim-probe.sh --ui 40x12 --wolf --only grid_cursor_goto,wolf_refit
+//!   "${SETUP[@]}" --keys 3G --keys 10Gj --eval "$E" --ex 'call cursor(7, 44)' --eval "$E"`,
+//!   printed `[7,40,11,1]`, a `wolf_refit` whose `top_line`, `skipcol` and `anchor` read `7,40,5`,
+//!   `grid_cursor_goto [2,0,3]` and `[7,40,7,44]`. PR10 asserts the cursor's cell and `skipcol`.
+//! - P7: a slice whose cursor lands on the first cell of a view that starts inside a wrapped line
+//!   has Neovim drop `skipcol` to 0, and the refit then reports the anchor where the view landed
+//!   (PR9). `nix develop --command tools/nvim-probe.sh --ui 40x12 --wolf --only
+//!   wolf_refit,grid_cursor_goto "${SETUP[@]}" --keys 3G --ex 'lua
+//!   wolf_show_slice(vim.api.nvim_get_current_win(), vim.b.changedtick, 3, 53, 5, 5, 16)' --eval
+//!   "$E"` printed the pinned frame `wolf_refit [1000,2,3,3,53,3,53,99,3,0,0,1,0,0,0,"",0,0]`,
+//!   the helper's own refit at anchor 5 `wolf_refit [1000,2,3,3,53,3,53,99,7,40,5,1,0,0,0,"",0,0]`,
+//!   then `wolf_refit [1000,2,3,3,53,3,53,99,7,0,4,1,0,0,0,"",0,0]`, `grid_cursor_goto [2,1,0]`
+//!   and `[7,0,7,41]`. PR9 reads `winsaveview()` before it asserts the frame.
+//! - P8: a line taller than the window that a jump makes the view's top line draws no `@@@` in the
+//!   window's last row, the cursor on it or not (PR11). `nix develop --command tools/nvim-probe.sh
+//!   --ui 40x12 --wolf --only grid_line,grid_cursor_goto --ex 'edit doc.md' --ex "$TALL" --ex 'lua
+//!   wolf_set_in_place({ vim.api.nvim_get_current_win() })' --eval
+//!   'luaeval("wolf_set_unit_table(vim.api.nvim_get_current_buf(), vim.b.changedtick, {{1, 2},
+//!   {3, 25}, {26, 26}})")' --keys 3G --eval '"3G"' --keys 7G --eval "$E" --keys 15gj --eval
+//!   "$E"` printed, of grid rows 0 and 11: after `3G`, row 11 forty `x` then `@@@` at column 37;
+//!   after `7G`, row 11 forty `x` with no `@@@`, then `[7,0,7,1]`; after `15gj`, row 0 `<<<`, row
+//!   11 forty `x` with no `@@@`, `grid_cursor_goto [2,11,0]` and `[7,160,7,601]`. PR11 asserts
+//!   the last row's text holds no `@@@`.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -52,6 +116,10 @@
 //! | PR5 | [`every_cell_of_a_run_has_the_runs_highlight`] |
 //! | PR6 | [`a_slice_in_a_wrapped_line_presents_no_marker_row`] |
 //! | PR7 | [`only_an_act_asks_the_page_to_follow`] |
+//! | PR8 | [`the_cursors_row_on_the_windows_last_row_is_presented`] |
+//! | PR9 | [`a_slice_neovim_moves_presents_the_rows_where_it_landed`] |
+//! | PR10 | [`the_cursors_row_under_neovims_first_row_marker_is_presented_past_it`] |
+//! | PR11 | [`a_line_taller_than_the_window_presents_its_last_row`] |
 
 mod common;
 
@@ -61,7 +129,8 @@ use serde_json::Value;
 
 use common::{
     edit_in, ex_command, feed, first_pane, focus_pane_now, hold_setting, pane_window, poll_until,
-    set_setting, split_by_op, start_panes, sync_settle, wait_edit_mode, window_bufnr, FlushWaiter,
+    probe_values, set_setting, split_by_op, start_panes, sync_settle, wait_edit_mode, window_bufnr,
+    FlushWaiter,
 };
 use wolf_core::markdown::active_range::OVERSCAN_ROWS;
 use wolf_core::markdown::presentation::build;
@@ -652,10 +721,12 @@ fn every_cell_of_a_run_has_the_runs_highlight() {
     case.core.shutdown().expect("shutdown should be Ok");
 }
 
-// --- PR6 and PR7: the slice ---------------------------------------------------------------------
+// --- PR6 to PR11: the slice and the marker rows -----------------------------------------------
 
-/// How many `code NN` lines stand before each long line of [`wrap_doc`].
-const GROUP_CODE: usize = 3;
+/// How many `code NN` lines stand before each long line of [`wrap_doc`]. With four, a group
+/// takes nine rows, which lets a window of the harness's `DEFAULT_ROWS` start inside a long line
+/// and end where a line ends (PR6).
+const GROUP_CODE: usize = 4;
 
 /// How many rows each long line of [`wrap_doc`] wraps into.
 const LONG_ROWS: usize = 5;
@@ -664,11 +735,11 @@ const LONG_ROWS: usize = 5;
 const GROUPS: usize = 12;
 
 /// The unit table of [`wrap_doc`]: its heading, its fenced block and its last line.
-const WRAP_UNITS: [(u32, u32); 3] = [(1, 2), (3, 53), (54, 54)];
+const WRAP_UNITS: [(u32, u32); 3] = [(1, 2), (3, 65), (66, 66)];
 
-/// PR6's document: a heading, then a fenced block of [`GROUPS`] groups, each [`GROUP_CODE`] lines
-/// `code NN` then a line of [`LONG_ROWS`] times `width` `x`, which `linebreak` has no space to
-/// break at, then a last line.
+/// PR6, PR9 and PR10's document: a heading, then a fenced block of [`GROUPS`] groups, each
+/// [`GROUP_CODE`] lines `code NN` then a line of [`LONG_ROWS`] times `width` `x`, which
+/// `linebreak` has no space to break at, then a last line.
 fn wrap_doc(width: usize) -> String {
     let mut block = String::new();
     for group in 0..GROUPS {
@@ -697,8 +768,8 @@ fn wrap_rows() -> Vec<(usize, usize, usize)> {
         .collect()
 }
 
-/// PR7's document: a heading, a fenced code block of the lines `code 001` to `code 120`, several
-/// times taller than the window, and a last line, whose units are [`TALL_UNITS`].
+/// PR7 and PR8's document: a heading, a fenced code block of the lines `code 001` to `code 120`,
+/// several times taller than the window, and a last line, whose units are [`TALL_UNITS`].
 fn tall_doc() -> String {
     let lines: String = (1..=120).map(|n| format!("code {n:03}\n")).collect();
     format!("# Tall heading\n\n```text\n{lines}```\n\nend\n")
@@ -794,15 +865,13 @@ fn slice_at(case: &Case, before: &InPlaceFrame, anchor: usize) -> (Snapshot, InP
     (snap, frame, rows)
 }
 
-/// PR6: a slice starting inside a wrapped line, whose first row Neovim marks `<<<`, presents
-/// that row with no run, and one whose last row cuts a wrapped line, which Neovim marks `@@@`,
-/// presents that row with no run, each with the rows between as the grid holds them.
-#[test]
-fn a_slice_in_a_wrapped_line_presents_no_marker_row() {
-    let _lock = hold_setting();
+/// Starts a case on [`wrap_doc`] at the window's width, moves the cursor to the block's first
+/// line and waits for its pinned frame. Asserts as premise P3 that the block takes the rows
+/// [`wrap_rows`] maps. Returns the case, that frame, the window grid's rows and the map.
+fn start_wrap() -> (Case, InPlaceFrame, usize, Vec<(usize, usize, usize)>) {
     let case = start_case_made(|core, win| wrap_doc(grid_cols(core, win)), &WRAP_UNITS);
     feed(&case.core, "3G");
-    let snap = pinned_on(&case, case.win, (3, 53));
+    let snap = pinned_on(&case, case.win, WRAP_UNITS[1]);
     let frame = frame_of_buf(&snap, case.win, case.buf).expect("pinned_on returned its frame");
     let rows = grid_in(&snap, case.win).rows;
     let map = wrap_rows();
@@ -813,44 +882,88 @@ fn a_slice_in_a_wrapped_line_presents_no_marker_row() {
          other line of the block takes one; left is the block's rows. The frame is {frame:?}",
         case.win
     );
-    // A view's cursor goes two rows below its first, which must lie on a later line.
-    let cursor_below = |r: usize| map[r].1 + 2 >= map[r].2;
-    let inside = (1..map.len())
-        .find(|&r| map[r].1 > 0 && cursor_below(r))
-        .expect("the block holds a long line");
-    let cut = (inside + 2..map.len().saturating_sub(rows))
-        .find(|&r| cursor_below(r) && map[r + rows - 1].1 + 1 < map[r + rows - 1].2)
-        .unwrap_or_else(|| panic!("premise: a window of {rows} rows can end inside a long line"));
+    (case, frame, rows, map)
+}
+
+/// Whether range row `r` of `map` is the last row of its line.
+fn ends_line(map: &[(usize, usize, usize)], r: usize) -> bool {
+    map[r].1 + 1 == map[r].2
+}
+
+/// Whether the row two below range row `r` of `map`, where [`slice_at`]'s view puts the cursor,
+/// lies on a later line than `r`'s.
+fn cursor_below(map: &[(usize, usize, usize)], r: usize) -> bool {
+    map[r].1 + 2 >= map[r].2
+}
+
+/// The first anchor of a window of `rows` rows over `map` that starts inside a long line, not
+/// its first row, and whose last row ends its line, with rows of the range below it: PR6's view
+/// A. Panics as a premise when there is none.
+fn inside_anchor(map: &[(usize, usize, usize)], rows: usize) -> usize {
+    (1..map.len().saturating_sub(rows))
+        .find(|&r| map[r].1 > 0 && cursor_below(map, r) && ends_line(map, r + rows - 1))
+        .unwrap_or_else(|| {
+            panic!(
+                "premise: a window of {rows} rows can start inside a long line and end where a \
+                 line ends; the block's rows as (line, rows above, line's rows) are {map:?}"
+            )
+        })
+}
+
+/// PR6: a slice is presented with no run only in a row Neovim marks. One that starts inside a
+/// wrapped line, whose first row Neovim marks `<<<`, and whose last row ends its line, presents
+/// row 0 with no run and every other row, the last included, as the grid holds it. One that
+/// starts at a line's start and whose last row cuts a wrapped line, which Neovim marks `@@@`,
+/// presents every row but the last as the grid holds it, and the last with no run.
+#[test]
+fn a_slice_in_a_wrapped_line_presents_no_marker_row() {
+    let _lock = hold_setting();
+    let (case, frame, rows, map) = start_wrap();
+    let inside = inside_anchor(&map, rows);
+    // View B's window lies below view A's, since core asks no slice for a view whose covered rows
+    // the page already paints. See specs/edit-in-place.md#the-slice
+    let start = (inside + rows..map.len().saturating_sub(rows))
+        .find(|&r| map[r].1 == 0 && cursor_below(&map, r) && !ends_line(&map, r + rows - 1))
+        .unwrap_or_else(|| {
+            panic!(
+                "premise: a window of {rows} rows below view A's, anchored at {inside}, can start \
+                 at a line's start and end inside a long line, but its end"
+            )
+        });
     assert!(
-        cut + rows + 2 * (GROUP_CODE + LONG_ROWS) <= map.len(),
-        "premise: two groups of the block lie below the window anchored at {cut}, so neither \
+        start + rows + 2 * (GROUP_CODE + LONG_ROWS) <= map.len(),
+        "premise: two groups of the block lie below the window anchored at {start}, so neither \
          view is clamped to the block's end; the block takes {} rows",
         map.len()
     );
 
     let (snap, sliced, _) = slice_at(&case, &frame, inside);
     let grid = grid_in(&snap, case.win);
+    let foot = grid.row_text(rows - 1);
     assert!(
-        sliced.skipcol > 0 && grid.row_text(0).starts_with("<<<"),
+        sliced.skipcol > 0
+            && grid.row_text(0).starts_with("<<<")
+            && !foot.trim_end().ends_with("@@@"),
         "premise P3: a view anchored at row {inside}, inside a long line, skips that line's \
-         first columns and Neovim marks its first row `<<<`; the frame is {sliced:?} and row 0 \
-         reads {:?}",
-        grid.row_text(0)
+         first columns, Neovim marks its first row `<<<`, and its last row, which ends its line, \
+         holds no `@@@`; the frame is {sliced:?}, row 0 reads {:?} and row {} {foot:?}",
+        grid.row_text(0),
+        rows - 1
     );
     let p = presentation(&snap, case.win, true);
     let texts = line_texts(&p);
-    let wanted: Vec<Option<String>> = (0..rows - 1)
+    let wanted: Vec<Option<String>> = (0..rows)
         .map(|k| (k > 0).then(|| grid.row_text(k).trim_end().to_owned()))
         .collect();
     assert_eq!(
-        (p["frame"]["anchor"].as_u64(), texts.get(..rows - 1)),
-        (Some(u64::from(sliced.anchor)), Some(&wanted[..])),
-        "a presentation of a view starting inside a wrapped line must carry the frame's anchor, \
-         present row 0, which Neovim marks `<<<`, with no run, and rows 1 to {} as the grid \
-         holds them; left is its anchor and lines 0 to {}, None for no run, right the frame's \
-         anchor and the grid's rows",
-        rows - 2,
-        rows - 2
+        (p["frame"]["anchor"].as_u64(), &texts),
+        (Some(u64::from(sliced.anchor)), &wanted),
+        "a presentation of a view starting inside a wrapped line and ending where a line ends, \
+         with rows of the range below the window, must carry the frame's anchor, present row 0, \
+         which Neovim marks `<<<`, with no run, and rows 1 to {}, the last included, as the grid \
+         holds them; left is its anchor and lines, None for no run, right the frame's anchor and \
+         the grid's rows. A None in the last line is a row left out that Neovim did not mark",
+        rows - 1
     );
     let marked: Vec<&String> = texts
         .iter()
@@ -862,27 +975,29 @@ fn a_slice_in_a_wrapped_line_presents_no_marker_row() {
         "no presented line may hold Neovim's `<<<`; the lines that do: {marked:?}"
     );
 
-    let (snap, sliced, _) = slice_at(&case, &sliced, cut);
+    let (snap, sliced, _) = slice_at(&case, &sliced, start);
     let grid = grid_in(&snap, case.win);
     let foot = grid.row_text(rows - 1);
     assert!(
-        foot.trim_end().ends_with("@@@"),
-        "premise P3: a view anchored at row {cut} cuts a long line in its last row, which Neovim \
-         ends with `@@@`; the frame is {sliced:?} and row {} reads {foot:?}",
+        sliced.skipcol == 0 && foot.trim_end().ends_with("@@@"),
+        "premise P3: a view anchored at row {start}, a line's start, skips no column, and its \
+         last row cuts a long line, which Neovim ends with `@@@`; the frame is {sliced:?} and row \
+         {} reads {foot:?}",
         rows - 1
     );
     let p = presentation(&snap, case.win, true);
     let texts = line_texts(&p);
-    let wanted: Vec<Option<String>> = (1..rows)
+    let wanted: Vec<Option<String>> = (0..rows)
         .map(|k| (k + 1 < rows).then(|| grid.row_text(k).trim_end().to_owned()))
         .collect();
     assert_eq!(
-        (p["frame"]["anchor"].as_u64(), texts.get(1..)),
-        (Some(u64::from(sliced.anchor)), Some(&wanted[..])),
-        "a presentation of a view whose last row cuts a wrapped line must carry the frame's \
-         anchor, present rows 1 to {} as the grid holds them and row {}, which Neovim marks \
-         `@@@`, with no run; left is its anchor and lines 1 on, None for no run, right the \
-         frame's anchor and the grid's rows",
+        (p["frame"]["anchor"].as_u64(), &texts),
+        (Some(u64::from(sliced.anchor)), &wanted),
+        "a presentation of a view starting at a line's start whose last row cuts a wrapped line \
+         must carry the frame's anchor, present rows 0 to {} as the grid holds them and row {}, \
+         which Neovim marks `@@@`, with no run; left is its anchor and lines, None for no run, \
+         right the frame's anchor and the grid's rows. A None in line 0 is a row left out that \
+         Neovim did not mark",
         rows - 2,
         rows - 1
     );
@@ -1005,6 +1120,276 @@ fn only_an_act_asks_the_page_to_follow() {
         after, act,
         "(5) a typed l, which moves window {win}'s cursor, must change its frame.act; left is \
          the act after, right before. The presentation is {p}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Polls until the snapshot's cursor stands on window `win`'s grid at `(row, col)`, `col` any
+/// column for `None`, and returns that snapshot.
+fn cursor_at(case: &Case, win: i64, row: usize, col: Option<usize>, after: &str) -> Snapshot {
+    snapshot_where(
+        &case.core,
+        &case.waiter,
+        &format!(
+            "the cursor to stand at row {row}, column {col:?} of window {win}'s grid after \
+             {after}; the last observation is the cursor, that grid and the window's frame"
+        ),
+        |snap| {
+            (
+                snap.cursor,
+                snap.grid_for_win(win),
+                frame_of_buf(snap, win, case.buf),
+            )
+        },
+        |(cursor, grid, frame)| {
+            Some(cursor.grid) == *grid
+                && cursor.row == row
+                && col.is_none_or(|c| cursor.col == c)
+                && frame.is_some()
+        },
+    )
+}
+
+/// PR8: with the cursor moved down a range taller than the window, of one-row lines, onto the
+/// window's last row while rows of the range lie below it, the presentation draws that row as
+/// the grid holds it and presents the cursor there.
+#[test]
+fn the_cursors_row_on_the_windows_last_row_is_presented() {
+    let _lock = hold_setting();
+    let case = start_case(&tall_doc(), &TALL_UNITS);
+    feed(&case.core, "3G");
+    let snap = pinned_on(&case, case.win, TALL_UNITS[1]);
+    let rows = grid_in(&snap, case.win).rows;
+    let last = rows - 1;
+    feed(&case.core, &format!("{}G", 3 + last));
+    let snap = cursor_at(&case, case.win, last, None, &format!("{}G", 3 + last));
+    let frame = frame_of_buf(&snap, case.win, case.buf).expect("cursor_at returned its frame");
+    assert!(
+        frame.anchor == 0 && frame.rows as usize > rows,
+        "premise: a move onto the window's last row scrolls nothing, so the frame keeps anchor \
+         0, and the range's rows lie below the window's {rows}; the frame is {frame:?}"
+    );
+    let grid = grid_in(&snap, case.win);
+    let p = presentation(&snap, case.win, true);
+    let texts = line_texts(&p);
+    let want = grid.row_text(last).trim_end().to_owned();
+    assert_eq!(
+        (
+            texts.len(),
+            texts.get(last).cloned().flatten(),
+            p["cursor"]["row"].as_u64()
+        ),
+        (rows, Some(want), Some(last as u64)),
+        "with the cursor on window {}'s last row, {last}, and rows of the range below it, which \
+         Neovim marks with nothing, the presentation must hold {rows} lines, draw line {last} as \
+         the grid holds it and present the cursor on it; left is its line count, line {last}'s \
+         text, None for no run, and the cursor's row. The presentation is {p}",
+        case.win
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// PR9: a slice whose cursor lands on the first cell of a view inside a wrapped line, which
+/// Neovim moves to the line's start, gives a frame of the view where it landed, and a
+/// presentation whose rows are the block's rows from that frame's anchor, its first row drawn,
+/// since Neovim marks no row 0 of a view that starts at a line's start.
+#[test]
+fn a_slice_neovim_moves_presents_the_rows_where_it_landed() {
+    let _lock = hold_setting();
+    let (case, frame, rows, map) = start_wrap();
+    let cols = grid_cols(&case.core, case.win);
+    let inside = (1..map.len())
+        .find(|&r| map[r].1 > 0)
+        .expect("the block holds a long line");
+    let (line, above) = (map[inside].0, map[inside].1);
+    let long_line = WRAP_UNITS[1].0 + line as u32;
+    assert!(
+        inside + rows <= map.len(),
+        "premise: a window of {rows} rows anchored at range row {inside} lies within the block's \
+         {} rows, so the slice is not clamped",
+        map.len()
+    );
+    send_view(&case.core, case.win, &frame, inside as f64, rows as f64);
+    let probe_dir = tempfile::tempdir().expect("failed to create the probe dir");
+    let probe = probe_dir.path().join("probe.txt");
+    let view = probe_values(
+        &case.core,
+        &["winsaveview().topline", "winsaveview().skipcol"],
+        &probe,
+    );
+    assert_eq!(
+        view,
+        [long_line.to_string(), "0".to_owned()],
+        "premise P7: a view at top {inside}, {above} rows into line {long_line}, as tall as the \
+         window, slices at anchor {inside} with the cursor on that row's first cell, and Neovim \
+         drops skipcol to 0 at the line's start; left is winsaveview()'s [topline, skipcol]"
+    );
+    let landed = inside - above;
+    let snap = frame_where(
+        &case,
+        &format!(
+            "to report the view where Neovim moved it, top line {long_line}, skipcol 0 and anchor \
+             {landed}, the line's first range row, rather than the anchor {inside} the slice \
+             asked for"
+        ),
+        |f| f.top_line == long_line && f.skipcol == 0 && f.anchor as usize == landed,
+    );
+    let sliced = frame_of_buf(&snap, case.win, case.buf).expect("frame_where returned its frame");
+    let text = wrap_doc(cols);
+    let unit: Vec<&str> = text.lines().skip(WRAP_UNITS[1].0 as usize - 1).collect();
+    let p = presentation(&snap, case.win, true);
+    let texts = line_texts(&p);
+    let wrong: Vec<(usize, String, String)> = texts
+        .iter()
+        .enumerate()
+        .filter_map(|(k, t)| t.as_ref().map(|t| (k, t)))
+        .filter_map(|(k, t)| {
+            let (line, _, line_rows) = map[sliced.anchor as usize + k];
+            let want = if line_rows > 1 {
+                "x".repeat(cols)
+            } else {
+                unit[line].to_owned()
+            };
+            (*t != want).then(|| (k, t.clone(), want))
+        })
+        .collect();
+    assert!(
+        texts.first().is_some_and(Option::is_some) && wrong.is_empty(),
+        "the presentation must draw line 0, since the landed view starts at a line's start, which \
+         Neovim marks with nothing, and each line it draws with runs must hold the block's text \
+         at range row {landed} plus its index, from the frame's anchor; line 0 reads {:?}, None \
+         for no run, and each (line, text, wanted) that does not hold its text: {wrong:?}. The \
+         frame is {sliced:?}",
+        texts.first()
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// PR10: with the cursor moved onto the first row of a view inside a wrapped line, which Neovim
+/// marks `<<<`, past the marker's cells, the presentation draws that row from the column after
+/// the marker, as the grid holds it there, and presents the cursor on it.
+#[test]
+fn the_cursors_row_under_neovims_first_row_marker_is_presented_past_it() {
+    let _lock = hold_setting();
+    let (case, frame, rows, map) = start_wrap();
+    let (_, sliced, _) = slice_at(&case, &frame, inside_anchor(&map, rows));
+    assert!(
+        sliced.skipcol > 0,
+        "premise P3: PR6's view A skips columns of its top line; the frame is {sliced:?}"
+    );
+    let marker = "<<<".len();
+    let col = sliced.skipcol as usize + marker + 1;
+    let jump = format!("call cursor({}, {col})", sliced.top_line);
+    ex_command(&case.core, &jump);
+    let snap = cursor_at(&case, case.win, 0, Some(marker), &format!(":{jump}"));
+    let now = frame_of_buf(&snap, case.win, case.buf).expect("cursor_at returned its frame");
+    assert!(
+        now.skipcol == sliced.skipcol && now.anchor == sliced.anchor,
+        "premise P6: the cursor in cell {marker} of the view's first row keeps the view, \
+         skipcol {} at anchor {}; the frame is {now:?}",
+        sliced.skipcol,
+        sliced.anchor
+    );
+    let grid = grid_in(&snap, case.win);
+    let want: String = grid.row_text(0).chars().skip(marker).collect();
+    let p = presentation(&snap, case.win, true);
+    let lines = lines_of(&p);
+    let first = lines.first().cloned().unwrap_or_default();
+    let joined: String = first
+        .iter()
+        .map(|run| run["text"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        (
+            first.first().map(|run| number(run, "col")),
+            joined.trim_end(),
+            joined.contains("<<<")
+        ),
+        (Some(marker as u64), want.trim_end(), false),
+        "with the cursor on row 0, which Neovim marks `<<<` in its first {marker} cells, line 0 \
+         must start its runs at column {marker} and hold the grid's row from there, with no \
+         `<<<`; left is its first run's column, None for no run, its runs' text and whether it \
+         holds `<<<`. Row 0 reads {:?}",
+        grid.row_text(0)
+    );
+    assert_eq!(
+        (p["cursor"]["row"].as_u64(), p["cursor"]["col"].as_u64()),
+        (Some(0), Some(marker as u64)),
+        "the presentation must hold the cursor at row 0, column {marker}; left is its (row, \
+         col), None for no cursor. The presentation is {p}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// The line of [`taller_doc`] taller than the window.
+const TALLER_LINE: u32 = 7;
+
+/// PR11's document: a heading, then a fenced block of `code 01` to `code 03`, a line of `x`
+/// [`TALLER_EXTRA`] rows taller than a window of `rows` rows and `cols` columns, which
+/// `linebreak` has no space to break at, `code 04` to `code 20`, and a last line, whose units
+/// are [`TALLER_UNITS`].
+fn taller_doc(rows: usize, cols: usize) -> String {
+    let after: String = (4..=20).map(|n| format!("code {n:02}\n")).collect();
+    let long = "x".repeat((rows + TALLER_EXTRA) * cols);
+    format!("# Taller heading\n\n```text\ncode 01\ncode 02\ncode 03\n{long}\n{after}```\n\nend\n")
+}
+
+/// How many rows [`taller_doc`]'s long line takes beyond the window's.
+const TALLER_EXTRA: usize = 8;
+
+/// The unit table of [`taller_doc`].
+const TALLER_UNITS: [(u32, u32); 3] = [(1, 2), (3, 26), (27, 27)];
+
+/// PR11: with a line taller than the window made the view's top line, and the cursor moved down
+/// it onto the window's last row, which Neovim marks with nothing, the presentation draws that
+/// row as the grid holds it and presents the cursor there.
+#[test]
+fn a_line_taller_than_the_window_presents_its_last_row() {
+    let _lock = hold_setting();
+    let case = start_case_made(
+        |core, win| {
+            let snap = core.read_snapshot();
+            let grid = grid_in(&snap, win);
+            taller_doc(grid.rows, grid.cols)
+        },
+        &TALLER_UNITS,
+    );
+    feed(&case.core, "3G");
+    let snap = pinned_on(&case, case.win, TALLER_UNITS[1]);
+    let rows = grid_in(&snap, case.win).rows;
+    let last = rows - 1;
+    feed(&case.core, &format!("{TALLER_LINE}G"));
+    frame_where(
+        &case,
+        &format!("to have line {TALLER_LINE}, taller than the window, as its view's top line"),
+        |f| f.top_line == TALLER_LINE,
+    );
+    feed(&case.core, &format!("{last}gj"));
+    let snap = cursor_at(&case, case.win, last, None, &format!("{last}gj"));
+    let frame = frame_of_buf(&snap, case.win, case.buf).expect("cursor_at returned its frame");
+    let grid = grid_in(&snap, case.win);
+    let foot = grid.row_text(last);
+    assert!(
+        frame.top_line == TALLER_LINE
+            && frame.skipcol == 0
+            && foot.trim_end().ends_with('x')
+            && !foot.contains("@@@"),
+        "premise P8: after {TALLER_LINE}G and {last}gj the view's top line is line \
+         {TALLER_LINE} with no column skipped, and the window's last row, inside that line, \
+         holds its `x`s and no `@@@`; the frame is {frame:?} and row {last} reads {foot:?}"
+    );
+    let p = presentation(&snap, case.win, true);
+    let texts = line_texts(&p);
+    assert_eq!(
+        (
+            texts.get(last).cloned().flatten(),
+            p["cursor"]["row"].as_u64()
+        ),
+        (Some(foot.trim_end().to_owned()), Some(last as u64)),
+        "with the top line taller than the window and the cursor on its last row, {last}, which \
+         Neovim marks with nothing though rows of the range lie below it, the presentation must \
+         draw line {last} as the grid holds it and present the cursor on it; left is line \
+         {last}'s text, None for no run, and the cursor's row. The presentation is {p}"
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }

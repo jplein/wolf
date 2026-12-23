@@ -119,9 +119,9 @@ const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 /// `wolf_set_in_place` last listed whose buffer took a unit table, after each change that can
 /// move the window's active range (`specs/edit-in-place.md#the-refit`). The
 /// payload is flat scalars, `[win, buf, tick, table_first, table_last, first_line, last_line,
-/// rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top]`, `seq` to `to`
-/// the window's [`PageScroll`] and `click` and `click_top` its [`PageClick`], which the fold keeps
-/// as the window's [`InPlaceFrame`](crate::render::InPlaceFrame).
+/// rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut]`, `seq` to
+/// `to` the window's [`PageScroll`] and `click` and `click_top` its [`PageClick`], which the fold
+/// keeps as the window's [`InPlaceFrame`](crate::render::InPlaceFrame).
 const REFIT_EVENT: &str = "wolf_refit";
 
 /// Name of the out-of-band notification `init.lua` sends with the search matches of a buffer a
@@ -825,9 +825,9 @@ fn tentative_match(args: &[Value]) -> Option<TentativeMatch> {
 }
 
 /// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle, `cells` no
-/// integer, `to` no string, `click_top` no number or another argument no unsigned integer. Each
-/// line and count saturates at `u32::MAX`. `to` maps `"top"`, `"middle"` and `"bottom"`, and any
-/// other string to `None`.
+/// integer, `to` no string, `click_top` no number, `cut` no boolean or another argument no
+/// unsigned integer. Each line and count saturates at `u32::MAX`. `to` maps `"top"`, `"middle"`
+/// and `"bottom"`, and any other string to `None`.
 fn refit(args: &[Value]) -> Option<Event> {
     let count = |at: usize| {
         args.get(at)
@@ -846,6 +846,7 @@ fn refit(args: &[Value]) -> Option<Event> {
             rows: count(7)?,
             top_line: count(8)?,
             skipcol: count(9)?,
+            cut: args.get(18).and_then(Value::as_bool)?,
             anchor: count(10)?,
             act: args.get(11).and_then(Value::as_u64)?,
             body_version: 0,

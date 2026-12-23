@@ -183,10 +183,11 @@ present Quill 3 cursor 1 0 block commands 7 12 5 bottom below
 present Rover 3 cursor 2 0 block commands 8 0 8 top
 present Zed 3 cursor 0 0 block commands 9 -1 9 top
 present Zed 3 cursor 0 0 block scrolled commands 10 -2 9 top
-present Zed 3 cursor 0 0 block scrolled commands 1 3
 deactivate
 present Yew 2 cursor 0 0 block commands 12 5 in-view
 view above-slot
 scroll Zed
 view
+scroll top
+present Yew 2 cursor 0 0 block scrolled commands 1 3
 -->

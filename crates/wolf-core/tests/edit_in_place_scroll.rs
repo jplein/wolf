@@ -91,6 +91,8 @@
 //! | VS10 | [`ctrl_f_and_ctrl_b_step_a_viewport_less_two_rows`] |
 //! | VS11 | [`ctrl_d_at_the_documents_end_moves_on_to_the_last_line_and_stops`] |
 //! | VS12 | [`in_a_plain_window_each_key_is_neovims_own`] |
+//! | VS13 | [`a_view_of_another_buffer_than_the_window_shows_is_none`] |
+//! | VS14 | [`a_view_held_for_an_unlisted_window_is_none`] |
 
 mod common;
 
@@ -1071,6 +1073,169 @@ fn in_a_plain_window_each_key_is_neovims_own() {
         "in window {}, in place on {NOTES}, which is not Markdown, <C-e> must be Neovim's own and \
          raise line('w0') by one from {before:?}; left is line('w0') after it",
         case.win
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- VS13 and VS14: a view held for no page -----------------------------------------------------
+
+/// The Markdown file VS13 edits in the case's window after the view is held.
+const OTHER: &str = "other.md";
+
+/// VS13: a view held for the window while it showed [`DOC`] is none once the window shows
+/// another buffer, so `H` there is Neovim's own and lands on the window's first line.
+#[test]
+fn a_view_of_another_buffer_than_the_window_shows_is_none() {
+    let _lock = hold_setting();
+    let case = start_case(start_panes, &paras_doc(), &paras_units());
+    let (core, waiter, win) = (&case.core, &case.waiter, case.win);
+    let start_line = para_line(3) + 1;
+    feed(core, &format!("{start_line}G"));
+    let frame = wait_unit(&case, (para_line(3), start_line));
+    view_slot_at(&case, &paras_units(), &frame, 2);
+    feed(core, "H");
+    let held = cursor_at(&case);
+    assert_eq!(
+        held,
+        at(para_line(1), 1),
+        "premise: the view naming paragraph 1 at row 0 is held for window {win} on {DOC}, so H \
+         lands on line {}; left is [line, col]",
+        para_line(1)
+    );
+    feed(core, &format!("{start_line}G"));
+
+    std::fs::write(case.cwd.join(OTHER), paras_doc()).expect("failed to write the other file");
+    edit_in(core, waiter, win, OTHER);
+    let other = window_bufnr(core, win).expect("edit_in returned only once the window showed it");
+    let units = paras_units();
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "premise: buffer {other}'s body to carry the unit table {units:?} and window {win}'s \
+             frame to be of it; the last observation is the body's table and the frame's buffer"
+        ),
+        |c| {
+            (
+                c.preview_body(other).map(|body| {
+                    body.units
+                        .iter()
+                        .map(|unit| (unit.first_line, unit.last_line))
+                        .collect::<Vec<_>>()
+                }),
+                c.read_snapshot()
+                    .in_place_frames
+                    .get(&win)
+                    .map(|f| f.source_bufnr),
+            )
+        },
+        |(body, framed)| body.as_deref() == Some(&units[..]) && *framed == Some(other),
+    );
+    let line = para_line(9);
+    feed(core, &format!("{line}G"));
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "window {win}'s frame of buffer {other} to name the table lines {line}-{}; the last \
+             observation is its frame",
+            line + 1
+        ),
+        |c| c.read_snapshot().in_place_frames.get(&win).copied(),
+        |f| {
+            f.is_some_and(|f| {
+                f.source_bufnr == other && (f.table_first, f.table_last) == (line, line + 1)
+            })
+        },
+    );
+    feed(core, "H");
+    let landed = read(&case, &["line('.')", "line('w0')"]);
+    assert_eq!(
+        landed,
+        [line.to_string(), line.to_string()],
+        "in window {win} on {OTHER}, the view held while it showed {DOC} must count as none, so \
+         H is Neovim's own and stays on the window's first line, paragraph 9's {line}; left is \
+         [line('.'), line('w0')]. A line('.') of {} is the view of the other buffer taken as \
+         this one's",
+        para_line(1)
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// VS14: `wolf_set_page_view` for a window outside the list core gives Neovim holds nothing, so
+/// once the window is listed again `H` in it is Neovim's own and lands on its first line.
+#[test]
+fn a_view_held_for_an_unlisted_window_is_none() {
+    let _lock = hold_setting();
+    let case = start_case(start_panes, &paras_doc(), &paras_units());
+    let (core, waiter) = (&case.core, &case.waiter);
+    let start_line = para_line(3) + 1;
+    feed(core, &format!("{start_line}G"));
+    let frame = wait_unit(&case, (para_line(3), start_line));
+    let (pane, layout) = split_by_op(core, waiter, SplitOrientation::Vertical);
+    let plain = pane_window(&layout, pane);
+    let listed = |want: bool, what: &str| {
+        poll_synced(
+            core,
+            waiter,
+            &format!(
+                "premise: window {plain} to be {what} the in_place list with a frame of buffer {} \
+                 or none; the last observation is whether it is listed and its frame's buffer",
+                case.buf
+            ),
+            |c| {
+                let snap = c.read_snapshot();
+                (
+                    snap.in_place.contains_key(&plain),
+                    snap.in_place_frames.get(&plain).map(|f| f.source_bufnr),
+                )
+            },
+            |(is, framed)| *is == want && (!want || *framed == Some(case.buf)),
+        );
+    };
+    flip(core, "the split pane from in place to plain");
+    listed(false, "out of");
+
+    let units = paras_units();
+    let page = page_rows(&units, (frame.table_first, frame.table_last), frame.rows);
+    let view = page_view(&frame, &page, slot_index(&page) - 2);
+    ex_command(
+        core,
+        &format!(
+            "lua wolf_set_page_view({plain}, {}, [[{view}]])",
+            frame.tick
+        ),
+    );
+    flip(core, "the split pane from plain back in place");
+    listed(true, "back in");
+    let line = para_line(9);
+    feed(core, &format!("{line}G"));
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "window {plain}'s frame of buffer {} to name the table lines {line}-{}; the last \
+             observation is its frame",
+            case.buf,
+            line + 1
+        ),
+        |c| c.read_snapshot().in_place_frames.get(&plain).copied(),
+        |f| {
+            f.is_some_and(|f| {
+                f.source_bufnr == case.buf && (f.table_first, f.table_last) == (line, line + 1)
+            })
+        },
+    );
+    feed(core, "H");
+    let landed = read(&case, &["line('.')", "line('w0')"]);
+    assert_eq!(
+        landed,
+        [line.to_string(), line.to_string()],
+        "in window {plain}, listed again, the view wolf_set_page_view was given while it was \
+         unlisted must hold nothing, so H is Neovim's own and stays on the window's first line, \
+         paragraph 9's {line}; left is [line('.'), line('w0')]. A line('.') of {} is the view \
+         held for the unlisted window",
+        para_line(1)
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }

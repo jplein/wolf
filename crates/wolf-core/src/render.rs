@@ -708,6 +708,9 @@ pub struct InPlaceFrame {
     pub top_line: u32,
     /// The screen columns of `top_line` the view skips, `winsaveview().skipcol`.
     pub skipcol: u32,
+    /// Whether the window's last row shows a line below `top_line` that the window's end cuts,
+    /// which Neovim ends with `@@@`.
+    pub cut: bool,
     /// How many times the window's refit has found the user acting in it, as the refit counts
     /// (`specs/edit-in-place.md#the-refit`).
     pub act: u64,
@@ -1188,6 +1191,11 @@ pub struct Snapshot {
     /// so a closed window or one that no longer qualifies vanishes, and an entry's cursor moves
     /// on a `wolf_markdown_cursor` read from its window. Because it is not a redraw frame,
     /// updating it does NOT bump `seq`. Defaults to empty.
+    ///
+    /// It is not the list of windows core gives `wolf_set_in_place`, `PaneModel::in_place_wins`:
+    /// the window of each bound pane whose mode is [`EditMode::InPlace`](crate::EditMode::InPlace),
+    /// whatever buffer it shows, so a window in place on a file that is not Markdown is in that
+    /// list and not here.
     pub in_place: HashMap<i64, InPlaceInfo>,
     /// Per-edit-in-place-window frame, keyed by the WINDOW handle: what the `wolf_refit`
     /// notification last reported of the window's active range. Folded from that notification

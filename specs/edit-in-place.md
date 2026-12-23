@@ -38,11 +38,13 @@ The window's active range is every unit whose mark covers its cursor's line, wid
 
 `nvim_win_text_height` gives the range's rows in the window. The window holds them between refits and measures again only what changed, the lines the range gains or loses, or the whole range once the buffer's text or the window's text width changes or an option is set, so a fold or a virtual line made with no edit can be missing from them until then. When the rows fit the window's height, the view's top line is the range's first line with no `skipcol`; otherwise Neovim's own view stands, but never starts above that line.
 
-A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](markdown-stylesheet.md#unit-tags) name, and as the buffer stands, its rows, the view's `winsaveview()` `topline` and `skipcol`, and `anchor`, the count of the range's rows above the window's first row, `0` while the view is pinned.
+A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](markdown-stylesheet.md#unit-tags) name, and as the buffer stands, its rows, the view's `winsaveview()` `topline` and `skipcol`, and `anchor`, the count of the range's rows above the window's first row, `0` while the view is pinned.
 
 The scalar `act` is how many times a refit of the window has found the user acting in it. A refit counts an act when `CursorMoved`, `CursorMovedI`, `ModeChanged` or a [remapped scroll command](#vims-scroll-commands) ran it, or `TextChanged`, `TextChangedI` or `TextChangedP` ran it for the current window, and the window's buffer, cursor or `changedtick` differ from what its previous refit found. Every refit records what it found, so a cursor move [the slice](#the-slice) makes, a change of focus, a table taken and an edit made in another window count none.
 
 The scalars `seq`, `cells`, `align` and `to` are the window's running counts of the [remapped scroll commands](#the-page-commands), and `click` and `click_top` its count of [clicks](#clicks) on the page's rendered text and the `top` the last one gave.
+
+The scalar `cut` is whether the window's end cuts a line below the view's first line, which Neovim then ends with `@@@` in the window's last row. The refit reads it from `nvim_win_text_height` from the view's top with the window's height as `max_height`: it is set when that answers more rows than the window holds and ends on a line below the view's first.
 
 The helper refits the current window on `CursorMoved`, `CursorMovedI` and `ModeChanged`, each listed window showing the buffer on `TextChanged`, `TextChangedI` and `TextChangedP`, each window `WinScrolled` names, and on `SafeState` each listed window whose grid changed size since its last refit, since a resize through `nvim_ui_try_resize_grid` fires no `WinScrolled`. Each of these runs before Neovim draws the change that fired it, but `SafeState`'s, so leaving a selection collapses the range in the flush that draws the mode's end.
 
@@ -53,6 +55,10 @@ It also refits every listed window after each `wolf_windows` report, each one sh
 ## The frame
 
 Core keeps each `wolf_refit` as its window's frame ([Output: render state](architecture.md#output-render-state-core--front-end)). A frame names by `body_version` the newest body at its tick, whose table numbers its lines, which core holds while a frame names it. A page shows a frame with the body it names, so a buffer that a preview and an `in_place` window both show has two bodies while a frame names an older one.
+
+A frame's `skipcol` and `cut` say which of the window's rows Neovim marks, which its [presentation](edit-in-place-page.md#the-presentation) leaves without runs.
+
+`:WolfPreview` then `:WolfEdit` brings the page a body of a newer version than the one before. The report that shows the window back on its buffer comes before core lists the window in place again, so no page shows the buffer in between and its body goes. So the frame after the round trip, and the view the page answers then, name a newer body than the one before.
 
 ## Presenting frames
 
@@ -76,7 +82,7 @@ When the active range is taller than the window, the window shows the slice of i
 
 A front-end asks the page of an `in_place` window for its view when the page has scrolled, after each `present()`, and each time it takes the page's answer for [the pane's grid](#the-panes-grid) and sends Neovim no resize, since core can read a view sent with a resize against the grid from before it. It asks nothing of a preview's page or of a page whose full load is in flight, keeps at most one ask of a page out, and once that one is answered asks again when it would have asked meanwhile. It forwards no `null` answer, and none equal to the last it forwarded.
 
-When the pump reaches a view, it reads the window's frame and grid from the published snapshot, with [`markdown::slice::request`](../crates/wolf-core/src/markdown/slice.rs). It asks nothing for a view that does not name the frame's body version and table lines, or whose covered rows the page already paints: those from the anchor to the window's last row, less the window's first row while the anchor is above `0` and its last while range rows lie below it. A range that fits the window paints every row, so it is never asked.
+When the pump reaches a view, it reads the window's frame and grid from the published snapshot, with [`markdown::slice::request`](../crates/wolf-core/src/markdown/slice.rs). It asks nothing for a view that does not name the frame's body version and table lines, or whose covered rows the page already paints: those from the anchor to the window's last row, less the rows Neovim marks: the window's first row while the frame's `skipcol` is above `0`, and its last while range rows lie below it and the frame's `cut` is set. A range that fits the window paints every row, so it is never asked.
 
 The viewport covers the range rows from `floor(top)` to `ceil(top + height) - 1`, and covers whole those from `ceil(top)` to `floor(top + height) - 1`, each clamped into the range. Core asks for the anchor that puts the covered rows in the middle of the window's rows, the spare rows split with the smaller half above, clamped so the window never starts above the range's first row nor ends below its last.
 
@@ -104,7 +110,7 @@ Each is mapped in Normal and Visual mode, where a cursor move extends the select
 
 Neovim keeps four running counts for each listed window, which every [refit](#the-refit) reports after `act`: `seq`, the remapped scroll commands typed in the window; `cells`, the cells the scroll commands typed since the last alignment scroll the page by, down positive; `align`, the `seq` of the last `zt`, `zz`, `zb`, `z<CR>`, `z.` or `z-`, `0` before any; and `to`, that alignment's `"top"`, `"middle"` or `"bottom"`, `""` before any.
 
-They run rather than name one command, because a front-end can skip a presentation, and several keys in one input can flush more than once. Core carries them in the frame and its [presentation](edit-in-place-page.md#the-presentation), and the page runs each command once ([Page rules](edit-in-place-page.md#page-rules)). Each remapped scroll command refits its window and flushes it, so a key that changes nothing on screen still reaches a frame.
+They run rather than name one command, because a front-end can skip a presentation, and several keys can reach one flush, as `jj<C-e>` does ([measurement](../notes/runtime-nvim-decisions.md#how-the-keys-are-built)). Core carries them in the frame and its [presentation](edit-in-place-page.md#the-presentation), and the page runs each command once ([Page rules](edit-in-place-page.md#page-rules)). Each remapped scroll command refits its window and flushes it, so a key that changes nothing on screen still reaches a frame.
 
 `Ctrl-E` and `Ctrl-Y` move `cells` by their count, one without, down and up, and move no cursor. `zt`, `zz` and `zb` name the top, the middle and the bottom, and set `cells` to `0`; with a count they first move the cursor to line `count`, clamped, keeping its column. `z<CR>`, `z.` and `z-` do as `zt`, `zz` and `zb` do and end on the line's first non-blank.
 

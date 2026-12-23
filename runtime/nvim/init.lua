@@ -836,6 +836,12 @@ local function refit(win, can_act)
 		local span = { start_row = view.topline - 1, end_row = view.topline - 1, end_vcol = view.skipcol }
 		anchor = anchor + vim.api.nvim_win_text_height(win, span).all
 	end
+	-- Whether the window's end cuts a line below the view's first, which Neovim ends with `@@@`.
+	-- See specs/edit-in-place.md#the-refit
+	local height = vim.fn.winheight(win)
+	local limit = { start_row = view.topline - 1, start_vcol = view.skipcol, max_height = height }
+	local shown = vim.api.nvim_win_text_height(win, limit)
+	local cut = shown.all > height and shown.end_row >= view.topline
 	refit_left[win] = refit_state(win)
 	local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
 	local click = page_clicks[win] or { seq = 0, top = 0 }
@@ -859,7 +865,8 @@ local function refit(win, can_act)
 		scroll.align,
 		scroll.to,
 		click.seq,
-		click.top
+		click.top,
+		cut
 	)
 	return true
 end
