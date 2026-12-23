@@ -90,6 +90,8 @@ A `present()` whose range the body lacks places no slot, and it drops the rows i
 
 Every reading asks `cell()` for the first cell of each run of the latest presentation composed, and for the row below its last, and records the document's origin. The check moves each answer into the document's coordinates and compares it with the run element's box, cut to that cell. A step that leaves no presentation drawn, such as an `activate`, asks the same cells and wants `null`.
 
+A paint step declares the text each match paints in each unit it covers, as data in the fixture like the stylesheet fixtures' data, since the checker could read it from the source only by re-implementing the projection. Each reading lists the highlight registry's ranges by their `toString()` against those texts, and a `MutationObserver` on the body during a paint step shows any node or style the paint changed ([The page's ranges](crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
+
 The `fail-face` step's face has `font-display: swap`, as the page's own faces do. The step asks `metrics()` again in the task that started the load, where its premise is a face reading `error` with `document.fonts.status` reading `loading`, and the check wants `null` there. After `document.fonts.ready` the premise is a face reading `error`, and the check wants the cell.
 
 ## Following the cursor

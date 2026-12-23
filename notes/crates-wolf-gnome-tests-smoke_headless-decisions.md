@@ -90,7 +90,7 @@ A smoke runs a script in a page through the page-script action because nothing e
 
 Screenshot smokes that count pixels of a colour per row test the stylesheet's layout only indirectly: a face or theme change moves their counts with no rule broken. A page reports its own layout, so the DOM tests read the boxes, computed styles and faces the rules constrain, and the smokes keep what only the running app shows. Why the rules are checked from the DOM, and once for both front-ends, is in [the decisions of wolf-core's `src/markdown/`](crates-wolf-core-src-markdown-decisions.md#checking-the-stylesheet-from-the-dom).
 
-One test loads every fixture of the directory, so that no fixture goes untested for want of a test written for it. A fixture holds no image or link, since the view belongs to no pane.
+One test loads every fixture of the directory, so that no fixture goes untested for want of a test written for it. A fixture holds no image or link, since the view belongs to no pane, but a `data:` image or a link to a fragment: the active-range fixture `paint.markdown` holds both and passes under `cage`.
 
 They live in this binary because a cage is spawned only through `cage_command`, as `cage_is_only_spawned_through_the_isolating_helper` enforces, and the cages' bound, `CAGE_SLOTS` or nextest's group, covers this binary alone. A web view needs the cage's display, which `cage` exports only to its own child process tree, so each fixture's run starts this binary again inside a cage of its own, on an `#[ignore]`d payload, as wolf-core's re-executed payloads do. The payload returns at once when its page variable is unset, so a run of the ignored tests outside a cage passes it.
 

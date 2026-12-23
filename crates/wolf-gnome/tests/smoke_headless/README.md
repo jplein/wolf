@@ -29,7 +29,7 @@ A smoke asserts on OCR of a capture, on raw pixels, or, for a claim no capture c
 
 `preview_dom.rs` loads every fixture of wolf-core's `tests/testdata/stylesheet/` into the app's own preview view, each in a cage of its own, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_dom::` runs them. Each page is measured with the active range's page logic installed and nothing active.
 
-A new fixture needs no test of its own here, and holds no image or link.
+A new fixture needs no test of its own here, and holds no image or link but a `data:` image or a link to a fragment.
 
 ## The active range's DOM tests
 

@@ -2,7 +2,7 @@
 
 Last verified at commit `673b149116aa9ede8b1ef2fe3ba575f2af837a55`.
 
-The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md). Those of the active range's page logic and its check are in [a part of their own](crates-wolf-core-src-markdown-decisions-active-range.md).
+The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md). Those of the active range's page logic and its check are in [a part of their own](crates-wolf-core-src-markdown-decisions-active-range.md), and those of the projection in [another](crates-wolf-core-src-markdown-decisions-projection.md).
 
 ## The marker rule
 
@@ -88,9 +88,9 @@ The key is drawn at random once per process, because a key computed from the doc
 
 Measured in an offscreen `WKWebView` through `DOMParser`, an authored `<div data-wolf-unit="1-2" title="` before a tag with a separate `data-wolf-key="K"` took that attribute onto the `div`. With the key in the unit's own value, the `div` kept its own `data-wolf-unit` and took no key, and a `div` that wrote no `data-wolf-unit` took the next tag's whole, which then names the unit the renderer wrote it for. That residual is accepted.
 
-The declaration is an element, the body's first node, because both front-ends swap a body in by parsing its string as a document with `DOMParser`, which puts a comment that opens the string in the document rather than its body: the same probe read such a body as opening with the `p` after the comment. No markup a document carries can come before the body's first node, and as a `.wolf-src` span the declaration lays out nothing, as a position marker lays out nothing.
+The declaration is an element, the body's first node, because the page logic's `swap()`, through which both front-ends swap a body in, parses its string as a document with `DOMParser`, which puts a comment that opens the string in the document rather than its body: the same probe read such a body as opening with the `p` after the comment. No markup a document carries can come before the body's first node, and as a `.wolf-src` span the declaration lays out nothing, as a position marker lays out nothing.
 
-That parse has no `<body>` tag before the string, so the HTML parser's frameset-ok flag stays "ok" until text other than whitespace, or one of certain start tags, `wbr` among them, sets it to "not ok", and a `<frameset>` start tag met while it is "ok" takes the body's place. Measured in an offscreen `WKWebView`, a body whose first block was `<frameset><frame data-wolf-key="…">`, parsed as a front-end's swap parses it, became a `frameset` whose first node was the author's `frame`, with the author's key. A full load ignored the `frameset`, since its `<body>` tag sets the flag.
+That parse has no `<body>` tag before the string, so the HTML parser's frameset-ok flag stays "ok" until text other than whitespace, or one of certain start tags, `wbr` among them, sets it to "not ok", and a `<frameset>` start tag met while it is "ok" takes the body's place. Measured in an offscreen `WKWebView`, a body whose first block was `<frameset><frame data-wolf-key="…">`, parsed as `swap()` parses it, became a `frameset` whose first node was the author's `frame`, with the author's key. A full load ignored the `frameset`, since its `<body>` tag sets the flag.
 
 The `wbr` in the declaration sets the flag as that tag does, and in the same view it moved no element of a page with a heading, a paragraph, a list, a quote and a comment-only block. The stylesheet's DOM tests, whose pages carry it, check both engines' layout, and the fixture `authored-frameset.markdown` swaps such a body in on both. From the repository root this prints `["BODY SPAN","FRAMESET FRAME"]` on each worker, the parse of the body as core writes it and of the same body without its `wbr`:
 
@@ -135,3 +135,17 @@ Which faces a page uses is read from the computed styles of the elements holding
 A table followed by a block whose `margin-top` exceeds 23px collapses against it and re-exposes that 1px, a constant error that does not accumulate. Images and display MathML have intrinsic heights that no CSS-only rule can snap to the grid, and no JavaScript re-snapping runs in the document. `check` does not excuse the table residual, so no stylesheet fixture puts such a block after a table.
 
 ## The projection
+
+The page paints a range of the source with the CSS Custom Highlight API because it adds no element and sets no style. A `mark` around a match would sit between a parent and the block `base.css`'s child selectors select, as a unit wrapper would ([The unit tags](#the-unit-tags)). How core maps a range and how the page paints it are in [a part of their own](crates-wolf-core-src-markdown-decisions-projection.md).
+
+A `::highlight()` rule applies only some properties. The theme sets `color` and `background-color` alone, read through `var()` from the root's custom properties with the palette's tokens behind them; `font-weight` does not apply there. From the repository root this printed `[["rgb(24, 25, 26)","rgb(21, 22, 23)",true],["rgb(10, 11, 12)","rgb(7, 8, 9)",true],3]` on each worker, the palette's colours, then the root's, an unchanged weight and the priority set:
+
+```sh
+nix develop --command tools/webview-probe.sh --markdown README.md --js "const s = document.createElement('style'); s.textContent = 'body.wolf-markdown { --wolf-theme-probe-bg: rgb(21, 22, 23); --wolf-theme-probe-fg: rgb(24, 25, 26); } body.wolf-markdown ::highlight(wolf-probe) { color: var(--wolf-probe-fg, var(--wolf-theme-probe-fg)); background-color: var(--wolf-probe-bg, var(--wolf-theme-probe-bg)); font-weight: 900; }'; document.head.appendChild(s); const p = document.querySelector('p'); const r = new Range(); r.selectNodeContents(p); const h = new Highlight(r); h.priority = 3; CSS.highlights.set('wolf-probe', h); const read = () => { const c = getComputedStyle(p, '::highlight(wolf-probe)'); return [c.color, c.backgroundColor, c.fontWeight === getComputedStyle(p).fontWeight]; }; const palette = read(); document.documentElement.style.setProperty('--wolf-probe-bg', 'rgb(7, 8, 9)'); document.documentElement.style.setProperty('--wolf-probe-fg', 'rgb(10, 11, 12)'); return [palette, read(), CSS.highlights.get('wolf-probe').priority];"
+```
+
+A `::highlight()` rule computes with no highlight registered, so the stylesheet's DOM tests read the search colours of a page that paints nothing. This printed `[0,"rgb(4, 5, 6)","rgb(7, 8, 9)"]` on each worker:
+
+```sh
+nix develop --command tools/webview-probe.sh --markdown README.md --js "const s = document.createElement('style'); s.textContent = 'body.wolf-markdown ::highlight(wolf-probe) { color: rgb(4, 5, 6); background-color: rgb(7, 8, 9); }'; document.head.appendChild(s); const p = document.querySelector('p'); const c = getComputedStyle(p, '::highlight(wolf-probe)'); return [CSS.highlights.size, c.color, c.backgroundColor];"
+```

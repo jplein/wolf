@@ -266,7 +266,7 @@ A click on the active range's rows goes to Neovim as a click on the grid cell un
 
 A click on rendered text moves the cursor there, which makes the unit under it the active range. The page resolves the click to a position in its elements, and Wolf maps that to a position in the source. The mapping is a best guess: rendered text leaves out the markup around it, so a click beside a bold word can land on either side of its `**`.
 
-[The projection](#search-highlight) maps source ranges to rendered text, and a click needs the same mapping read the other way.
+[The projection](../specs/markdown-stylesheet.md#mapping) maps a unit and an offset in its rendered text back to a line and a byte column of the source, which a click needs.
 
 A click on a rendered link follows the link as it does in a preview pane, but for a link to a local file, which is never previewed: it takes the fate [Preview trust §4](../specs/preview-trust.md#4-following-a-clicked-link) gives a file core declines to preview. Alt-click, which is Option-click on macOS, puts the cursor inside the link instead.
 
@@ -285,8 +285,8 @@ The cost is that `ggVG` turns the whole document raw while the selection lasts. 
 Inside the active range the matches are Neovim's own highlights in the grid, which the page draws with the rows. Outside it the text is rendered, so Wolf projects the matches.
 
 1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` sends the list when the search pattern or the text changes.
-2. **Core maps source ranges to rendered text.** pulldown-cmark reports each text run's source range, and `wolf_core::markdown` already relies on those bytes being identical to the rendered text. Core turns a match into a unit and character offsets in that unit's rendered text. The `wl-` markers are too coarse for this.
-3. **The page paints without changing its elements.** The CSS Custom Highlight API styles text ranges with no added elements, so the stylesheet's selectors and the layout are untouched.
+2. **Core maps source ranges to rendered text.** Each body carries a projection, built from its render's own events, which turns a match into a unit and UTF-8 byte offsets in that unit's rendered text ([The projection](../specs/markdown-stylesheet.md#the-projection)). The `wl-` markers are too coarse for this.
+3. **The page paints without changing its elements.** The page logic's `paint()` paints core's ranges with the CSS Custom Highlight API, which adds no element, so the stylesheet's selectors and the layout are untouched ([Painting](../specs/markdown-stylesheet.md#painting)).
 
 Both engines have the API. Run from the repository root, `nix develop --command tools/webview-probe.sh --markdown README.md --js "return 'highlights' in CSS"` prints `true` on the macOS worker, whose `WKWebView` is macOS 27.0.1's, and on the Linux worker, whose WebKitGTK is 2.54.1.
 
@@ -516,7 +516,6 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 - **Wrapping in tables.** Whether the unit window sets `nowrap` for a table, and scrolls sideways.
 - **Cursor in a tall range.** Keeping the cursor still while a tall active range scrolls needs a hidden window for the cursor and another for the slice. It is left out unless the moving cursor proves unwelcome. The same pair of windows would fill the empty slot rows a selection taller than the viewport leaves away from the window's view.
 - **Autocmd coverage.** `CursorMoved` does not fire for every cursor move. A frame whose anchor lies outside the active range should not be presented, as a guard.
-- **Projection through altered text.** Entities, math and image alt text render as something other than their source bytes, so a match inside one maps to the whole run or to nothing.
 
 ## Specs and docs to change
 
@@ -524,13 +523,14 @@ The steps still to build change these spec sections, each as the plan section it
 
 - `specs/edit-in-place.md`, a section of its own: the match list and the `incsearch` setting ([Search highlight](#search-highlight), [Incremental search](#incremental-search)).
 - `specs/init-lua-contract.md`, [On-demand helpers](../specs/init-lua-contract.md#on-demand-helpers): a heading for each helper the steps add, linking the new spec's section.
-- `specs/markdown-stylesheet.md`, [Active range](../specs/markdown-stylesheet.md#active-range): the highlight styles ([Search highlight](#search-highlight)).
 
 ## Order
 
 Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](#three-candidate-windows), and steps 2 to 4 in the tree. Step 5 is built on both front-ends, where the page draws each frame's rows, the pane's grid is sized in the page's cells, and a menu anchored to a cell of that grid opens at the box the page answers for the cell.
 
-Step 6 is built on both front-ends: core, `init.lua` and the page logic hold the page's view, the slice, the cursor's rule during a scroll, the follow rule and the remapped scroll commands, and both front-ends forward the view. Step 7 is built in `init.lua`: the range over a selection, the `ModeChanged` refit, the held range rows and a slice that moves no cursor in a selection, which both front-ends draw as they draw any range. The steps after it wait on nothing but their order.
+Step 6 is built on both front-ends: core, `init.lua` and the page logic hold the page's view, the slice, the cursor's rule during a scroll, the follow rule and the remapped scroll commands, and both front-ends forward the view. Step 7 is built in `init.lua`: the range over a selection, the `ModeChanged` refit, the held range rows and a slice that moves no cursor in a selection, which both front-ends draw as they draw any range.
+
+Of step 8, the projection is built: core maps source ranges to a page's rendered text and back, and the page logic paints them in `Search`'s and `CurSearch`'s colours. The steps after it wait on nothing but their order.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.
