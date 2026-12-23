@@ -261,6 +261,15 @@ final class EditInPlaceViewFixture {
   /// How long a state that must hold is sampled for, at every wake.
   static let settle: TimeInterval = 1.5
 
+  /// Runs render wakes for `settle`. A wait for a frame or a slot can return before the present
+  /// it brings, so a test that acts on the page settles first.
+  func settle() {
+    _ = base.live.waitFor(timeout: Self.settle) {
+      container.onRenderWake()
+      return false
+    }
+  }
+
   /// The script that answers a page's rendered text: its body's text with each `.wolf-slot`
   /// removed, since the slot's rows are the raw source of the active range. A test reads the
   /// text outside the active range through it, with `evaluateInPage` or `answer`.

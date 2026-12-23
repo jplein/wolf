@@ -170,7 +170,7 @@ final class EditInPlaceScrollTests: XCTestCase {
       fixture.shutdown()
       return nil
     }
-    settle(fixture)
+    fixture.settle()
     return (fixture, frame)
   }
 
@@ -252,14 +252,6 @@ final class EditInPlaceScrollTests: XCTestCase {
       if let reading = readViewport(fixture).reading {
         each(reading)
       }
-      return false
-    }
-  }
-
-  /// Runs render wakes for `Fixture.settle`.
-  private func settle(_ fixture: Fixture) {
-    _ = fixture.base.live.waitFor(timeout: Fixture.settle) {
-      fixture.container.onRenderWake()
       return false
     }
   }
@@ -420,7 +412,7 @@ final class EditInPlaceScrollTests: XCTestCase {
       XCTFail("premise: the pane must be bound to a grid and host its page")
       return
     }
-    settle(fixture)
+    fixture.settle()
     let frame = fixture.coreFrame()
     let top = fixture.handle.grid_viewport(grid).topline
     let forwards = counts(fixture).forwards
@@ -538,7 +530,7 @@ final class EditInPlaceScrollTests: XCTestCase {
         of: other, in: container, live: fixture.base.live, file: #filePath, line: #line),
       let preview = container.previewWebViews[other], let page = fixture.web
     else { return }
-    settle(fixture)
+    fixture.settle()
 
     let asks = counts(fixture).asks
     guard scroll(page, to: middle) != nil else { return }
@@ -554,13 +546,13 @@ final class EditInPlaceScrollTests: XCTestCase {
           + " count below proves nothing; its asks stay \(now)")
       return
     }
-    settle(fixture)
+    fixture.settle()
     let before = counts(fixture, other).asks
     guard let scrolled = scroll(preview, to: "innerHeight"), scrolled > 0 else {
       XCTFail("premise: the preview's page must scroll down")
       return
     }
-    settle(fixture)
+    fixture.settle()
     XCTAssertEqual(
       counts(fixture, other).asks, before,
       "a scroll of the preview's page, window \(other), must ask it no view; left is its asks"
@@ -636,7 +628,7 @@ final class EditInPlaceScrollTests: XCTestCase {
       XCTFail("premise: the page's innerHeight must change from \(height) with the window")
       return
     }
-    settle(fixture)
+    fixture.settle()
     guard fixture.pageGrid() == page, fixture.gridCells() == grid else {
       XCTFail(
         "premise: a height of \(inner) px, from \(height) px, with cells \(cell) px tall must keep"

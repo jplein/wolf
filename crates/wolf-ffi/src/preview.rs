@@ -272,6 +272,14 @@ impl FfiInPlaceFrame {
         guarded(None, String::new(), || self.presentation.clone())
     }
 
+    /// The string the page logic's `paint()` takes for the frame's page, as
+    /// [`wolf_core::markdown::projection::search_paint`] answers it; `""` while core answers none,
+    /// as while the window has no frame or its matches wait for the body at their tick.
+    #[must_use]
+    pub fn paint(&self) -> String {
+        guarded(None, String::new(), || self.paint.clone())
+    }
+
     /// The HTML of the body the frame names; `""` for none.
     #[must_use]
     pub fn html(&self) -> String {

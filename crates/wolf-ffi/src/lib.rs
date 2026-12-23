@@ -865,6 +865,8 @@ mod ffi {
         fn body_version(&self) -> u64;
         // The frame's presentation, the JSON `present()` takes; "" while there is no frame or grid.
         fn presentation(&self) -> String;
+        // The string `paint()` takes for the frame's page; "" while core has none.
+        fn paint(&self) -> String;
         // The HTML of the body the frame names; "" for none.
         fn html(&self) -> String;
     }
@@ -4257,13 +4259,14 @@ pub struct FfiPushedBody {
 
 /// One edit-in-place window's frame, as
 /// [`WolfCoreHandle::in_place_frame`](WolfCoreHandle::in_place_frame) read it in one snapshot
-/// read: the body the frame names and the frame's presentation, so the presentation's rows are
-/// those the frame describes and the body is the one whose unit tags its range names. Empty while
-/// the window has no frame, and once the core is shut down.
+/// read: the body the frame names, the frame's presentation and the window's match string, so the
+/// presentation's rows are those the frame describes and the body is the one whose unit tags its
+/// range names. Empty while the window has no frame, and once the core is shut down.
 #[derive(Default)]
 pub struct FfiInPlaceFrame {
     body: Option<wolf_core::PreviewBody>,
     presentation: String,
+    paint: String,
 }
 
 // --- FfiPreviewAsset: one image served to a preview (opaque to Swift) ---

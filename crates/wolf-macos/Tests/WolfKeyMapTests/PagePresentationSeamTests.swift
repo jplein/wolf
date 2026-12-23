@@ -29,6 +29,8 @@ import XCTest
 /// | PP11 | `testAPageIsAskedItsViewOnceAtATime` |
 /// | PP12 | `testAViewIsForwardedUnlessNoneOrTheLastForwarded` |
 /// | PP13 | `testThePageScrollChannelPostsUnderAnUnsharedName` |
+/// | PP14 | `testAPageIsHandedAMatchStringOnlyWhenOneDiffersFromTheOneItHolds` |
+/// | PP15 | `testThePaintScriptsHandTheStringToThePageLogic` |
 final class PagePresentationSeamTests: XCTestCase {
 
   /// The shape the grid cases start from.
@@ -210,8 +212,10 @@ final class PagePresentationSeamTests: XCTestCase {
       "the swap of a page with no frame must read the scroll before the swap and reapply with it")
     XCTAssertEqual(
       PagePresentationSeam.deactivateJS,
-      "window.__wolfInPlace&&window.__wolfInPlace.deactivate();",
-      "the release script must call the page logic's deactivate")
+      "window.__wolfInPlace&&window.__wolfInPlace.deactivate();"
+        + "window.__wolfInPlace&&window.__wolfInPlace.paint('');",
+      "the release script must call the page logic's deactivate, then its paint with the empty"
+        + " string, which clears the ranges it painted: paint keeps its string across deactivate")
     XCTAssertEqual(
       PagePresentationSeam.metricsJS,
       "if (!window.__wolfInPlace) { return null; }\n"
@@ -462,5 +466,56 @@ final class PagePresentationSeamTests: XCTestCase {
       PagePresentationSeam.viewJS.contains("window.__wolfInPlace.view()"),
       "the view ask must answer the page logic's view(); it reads"
         + " \(PagePresentationSeam.viewJS.debugDescription)")
+  }
+
+  // MARK: - PP14
+
+  /// PP14. A page is handed core's match string only when core answers one and it differs from
+  /// the string the page was last handed.
+  func testAPageIsHandedAMatchStringOnlyWhenOneDiffersFromTheOneItHolds() {
+    let cases: [(held: String?, answer: String, due: Bool, what: String)] = [
+      (nil, "", false, "no answer to a page handed none since it loaded"),
+      ("A", "A", false, "the string the page holds"),
+      ("A", "B", true, "another string than the page holds"),
+      (nil, "A", true, "a string to a page handed none since it loaded"),
+    ]
+    for c in cases {
+      XCTAssertEqual(
+        PagePresentationSeam.paintDue(held: c.held, answer: c.answer), c.due,
+        "\(c.what), held \(String(describing: c.held)) and answered \(c.answer.debugDescription),"
+          + " must answer \(c.due): a string handed again repaints on every wake, and an empty"
+          + " one handed over clears ranges core still holds")
+    }
+  }
+
+  // MARK: - PP15
+
+  /// PP15. The paint script hands its argument to the page logic's `paint`, and the swap that
+  /// presents paints in the same body only when asked.
+  func testThePaintScriptsHandTheStringToThePageLogic() {
+    XCTAssertEqual(
+      PagePresentationSeam.paintArgumentName, "s",
+      "the paint scripts' string argument name is the key their caller's arguments use")
+    XCTAssertEqual(
+      PagePresentationSeam.paintJS, "window.__wolfInPlace&&window.__wolfInPlace.paint(s);",
+      "the paint script must hand its argument, unread, to the page logic's paint")
+    XCTAssertEqual(
+      PagePresentationSeam.swapAndPresentJS("P", painting: true),
+      "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
+        + "var y = window.scrollY;\n"
+        + "if (!window.__wolfUpdate(h, 0, 0)) { return 0; }\n"
+        + "window.__wolfInPlace.present(P, y);\n"
+        + "window.__wolfInPlace.paint(s);\n"
+        + "return 1;",
+      "the swap that presents and paints must paint after the present, in the same body, so no"
+        + " frame shows the swapped body without its ranges")
+    XCTAssertEqual(
+      PagePresentationSeam.swapAndPresentJS("P"),
+      "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
+        + "var y = window.scrollY;\n"
+        + "if (!window.__wolfUpdate(h, 0, 0)) { return 0; }\n"
+        + "window.__wolfInPlace.present(P, y);\n"
+        + "return 1;",
+      "the swap that presents without painting must hold no paint call")
   }
 }

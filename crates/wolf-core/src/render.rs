@@ -762,6 +762,18 @@ pub struct InPlaceBodies {
     pub bodies: Vec<PreviewBody>,
 }
 
+/// One buffer's search matches as `init.lua` last sent them
+/// (specs/edit-in-place.md#search-matches).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SearchMatches {
+    /// The buffer's `changedtick` when the matches were found.
+    pub tick: u64,
+    /// The matches, each within one line, in buffer order. Behind an `Arc`, so a clone copies no
+    /// match.
+    #[serde(with = "crate::session::wire::arc")]
+    pub ranges: Arc<Vec<crate::markdown::projection::SourceRange>>,
+}
+
 /// A previewed source's body as core last rendered it: the inner HTML of the preview page's
 /// `<body>`, which [`crate::markdown::preview_page`] composes into a whole page.
 ///
@@ -1182,6 +1194,12 @@ pub struct Snapshot {
     /// Because it is not a redraw frame, updating it does NOT bump `seq`. Defaults to
     /// empty.
     pub markdown_cursors: HashMap<i64, MarkdownCursor>,
+    /// Per-source-buffer search matches, keyed by the SOURCE buffer number, for each buffer an
+    /// [`in_place`](Self::in_place) entry shows. Updated out-of-band from the redraw stream via
+    /// the `wolf_search_matches` notification (see [`crate::redraw`]): each emit upserts one
+    /// buffer's entry, and the entry goes with the buffer's last `in_place` entry. Because it is
+    /// not a redraw frame, updating it does NOT bump `seq`. Defaults to empty.
+    pub search_matches: HashMap<i64, SearchMatches>,
     /// Per-source-buffer rendered preview body, keyed by the SOURCE Markdown buffer number
     /// (the key space of [`Snapshot::markdown_ticks`]). Written by core's preview renderer, not
     /// by a notification: each publish advances `generation` and fires the wake. Each publish, and
@@ -1355,7 +1373,7 @@ impl Snapshot {
 
     /// Drops each [`in_place_frames`](Self::in_place_frames) entry whose window's
     /// [`in_place`](Self::in_place) entry is gone or shows another buffer, and the held bodies
-    /// of each buffer no `in_place` entry shows.
+    /// and search matches of each buffer no `in_place` entry shows.
     pub(crate) fn drop_stale_frames(&mut self) {
         let in_place = &self.in_place;
         self.in_place_frames.retain(|win, frame| {
@@ -1363,6 +1381,8 @@ impl Snapshot {
                 .get(win)
                 .is_some_and(|entry| entry.source_bufnr == frame.source_bufnr)
         });
+        self.search_matches
+            .retain(|bufnr, _| in_place.values().any(|entry| entry.source_bufnr == *bufnr));
         self.hold_in_place_bodies();
     }
 

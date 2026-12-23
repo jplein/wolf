@@ -161,11 +161,12 @@ The remaining facets arrive out-of-band from [`wolf_*` notifications](init-lua-c
 - `active_win: Option<i64>` — the focused window.
 - `buffers: HashMap<i64, PathBuf>`, `win_buffers: HashMap<i64, WinBuffer>`, `full_width: HashMap<i64, bool>`, `previews: HashMap<i64, PreviewInfo>`, `in_place: HashMap<i64, InPlaceInfo>` — per-window state keyed by window handle, all from one notification, so they always describe the same windows. `buffers` omits unnamed windows; the parallel `win_buffers` keeps them and adds `bufnr`, plus the drawer flag and the session the window shows. A preview window is in `previews` and in neither buffer map, an `in_place` window is in both, and every window is in `full_width`.
 - `markdown_ticks: HashMap<i64, u64>` — a `changedtick` per source buffer number.
+- `search_matches: HashMap<i64, SearchMatches>` — the [search matches](edit-in-place.md#search-matches) of each buffer an `in_place` window shows, with the `changedtick` they were found at.
 - `preview_bodies: HashMap<i64, PreviewBody>` — the body core last rendered per buffer number that a preview or an `in_place` window shows. Core's own renderer writes it, not a notification, and each publish advances `generation` and fires the wake like a facet.
 - `tab_cwd: Option<PathBuf>`, `open_files: Option<TabFiles>` — the tab's working directory and its open files, each `None` until Neovim first reports it.
 - `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors, `NormalFloat`'s, the groups a preview page's colours fall back through, and Neovim's `background` (see "Theming"); every channel is `Option`.
 
-Each of these facets is replaced wholesale on its notification, `markdown_ticks` alone upserting, so a closed window vanishes rather than going stale.
+Each of these facets is replaced wholesale on its notification, `markdown_ticks` and `search_matches` upserting by buffer, so a closed window vanishes rather than going stale.
 
 Field-level detail is in [`render.rs`](../crates/wolf-core/src/render.rs).
 
@@ -221,7 +222,7 @@ Each field but `cursor` is read from the buffer the window shows, as a `PreviewI
 
 Core renders an entry's buffer as it renders a previewed source, on the same triggers, into the same `preview_bodies` entry, which a preview shows and `preview_body` and `preview_page` answer for. A body goes once neither shows its buffer: a `wolf_windows` report that changes the windows drops the bodies of buffers no page shows, as each publish does.
 
-[Edit in place](edit-in-place.md) specifies the rest of the contract of an `in_place` window, from its unit marks to its frames.
+[Edit in place](edit-in-place.md) specifies the rest of the contract of an `in_place` window, from its unit marks to its frames and the [search matches](edit-in-place.md#search-matches) its page paints, whose string a front-end hands the page unread.
 
 A front-end joins a preview's `previews` entry to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load loads core's page around the body it read, composed by `markdown::preview_page` with `root_style` on its `<html>` tag. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
 

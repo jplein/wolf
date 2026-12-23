@@ -1,12 +1,14 @@
 # Edit in place
 
-This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, the slice of a tall range that the page's view asks for, and Vim's scroll commands remapped against the page's viewport. A difference between this file and the code is a bug in one of the two.
+This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, the slice of a tall range that the page's view asks for, Vim's scroll commands remapped against the page's viewport, and the search matches its page paints. A difference between this file and the code is a bug in one of the two.
 
 It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell, page rules and projection, is in [Edit-in-place page](edit-in-place-page.md), and its unit tags in [Unit tags](markdown-stylesheet.md#unit-tags). The snapshot fields of an `in_place` window are in [Output: preview](architecture.md#output-preview-core--front-end), and [the `init.lua` contract](init-lua-contract.md) lists every `_G.wolf_*` helper.
 
 ## Which windows edit in place
 
-`_G.wolf_set_in_place(wins)` records `wins`, a list of window handles, as the windows of the panes that edit in place ([Edit in place](pane-model.md#edit-in-place)), replacing the list it held, then re-emits `wolf_windows`. The list decides what [`wolf_windows`](init-lua-contract.md#wolf_setup_window_trackingchan) reports as `in_place`, which buffers [the Markdown notifications](init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) are sent for, which hold [unit marks](#the-unit-marks), and which windows [the refit](#the-refit) pins to their active range.
+`_G.wolf_set_in_place(wins)` records `wins`, a list of window handles, as the windows of the panes that edit in place ([Edit in place](pane-model.md#edit-in-place)), replacing the list it held, then re-emits `wolf_windows`.
+
+The list decides what [`wolf_windows`](init-lua-contract.md#wolf_setup_window_trackingchan) reports as `in_place`, which buffers [the Markdown notifications](init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) are sent for, which hold [unit marks](#the-unit-marks) and send their [search matches](#search-matches), and which windows [the refit](#the-refit) pins to their active range.
 
 A listed window's local `scrolloff` is `0`, and it takes back its own when it leaves the list: the local value it had when listed, one typed with `:set` or `:setlocal` while listed, or for a window split from a listed one, that window's own.
 
@@ -56,13 +58,17 @@ Core keeps each `wolf_refit` as its window's frame ([Output: render state](archi
 
 The page logic that presents a frame is core's `ACTIVE_RANGE_SCRIPT`, and what it draws of the frame is built by [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs), each as [Active range](edit-in-place-page.md#active-range) specifies.
 
-The page of an `in_place` window takes the body its window's frame names, and the frame chooses its active range. Each front-end presents the frame of each such window whose page it shows with `present()`, and again whenever the presentation changes, so the slot holds the frame's rows and is as tall as they are. It reads the presentation and the body the frame names in one snapshot read, which macOS makes through wolf-ffi's `in_place_frame`.
+The page of an `in_place` window takes the body its window's frame names, and the frame chooses its active range. Each front-end presents the frame of each such window whose page it shows with `present()`, and again whenever the presentation changes, so the slot holds the frame's rows and is as tall as they are. It reads the presentation, the body the frame names and the window's [match string](#what-core-answers) in one snapshot read, which macOS makes through wolf-ffi's `in_place_frame`.
 
 A presentation says the user acted when its frame's `act` differs from that of the presentation the page drew before, and `present()` follows the cursor only then ([Page rules](edit-in-place-page.md#page-rules)).
 
 Before the window's first frame its page joins `preview_bodies` as a preview's does ([Output: preview](architecture.md#output-preview-core--front-end)), with nothing active. Once it has a frame, the front-end swaps no body into the page but one a frame names: when the page shows another body, one script swaps the named body in and presents, in one JavaScript task.
 
-Each front-end deactivates the range when its pane stops showing the page, so a preview's page never has one, and the page scrolls only as [Page rules](edit-in-place-page.md#page-rules) says, following no cursor.
+It hands the page's [`paint()`](edit-in-place-page.md#painting) the match string when core answers one that differs from the string it last handed that page, in the script that swaps a body in when one runs, so a swapped body's ranges are painted in its task. It reads nothing in the string, and hands a preview's page none.
+
+Each front-end deactivates the range and clears the painted ranges, with `paint('')` in the same script, when its pane stops showing the page, so a preview's page never has either, and the page scrolls only as [Page rules](edit-in-place-page.md#page-rules) says, following no cursor.
+
+What a front-end records of a page, the presentation and the match string it handed it and its asks of the page's view with the view it last forwarded, it drops when the page's kind changes and when a full load replaces the page, so it hands a page that comes back both strings again and forwards its view again.
 
 ## The slice
 
@@ -133,3 +139,31 @@ Neovim holds the page's last answer, which comes back only once a present or a s
 ## The pane's grid
 
 While an edit pane that edits in place shows its page, its grid is sized in the page's cells, the columns and rows `metrics()` answers ([The cell](edit-in-place-page.md#the-cell)), so a raw line wraps at the page's content column, and it is sized in the native cells again once the pane shows its plain grid.
+
+## Search matches
+
+For each buffer that a window [`wolf_set_in_place`](#which-windows-edit-in-place) lists shows, named and with the `filetype` `markdown`, as the last window scan of [`wolf_setup_window_tracking`](init-lua-contract.md#wolf_setup_window_trackingchan) found them, `init.lua` notifies **`wolf_search_matches`** with `(buf, tick, matches)`: the buffer's `changedtick` and the matches of the last search pattern, `@/`, as one flat list of a 1-based line, a 0-based byte offset and a byte length for each match. It sends no other buffer's.
+
+The list holds the matches Neovim highlights while `'hlsearch'` is on and `v:hlsearch` is `1`, and is empty otherwise, as after `:nohlsearch` until `n` or a new search. `matchbufline()` finds them, each within one line, and applies `'ignorecase'`. `init.lua` adds `'smartcase'`, which `matchbufline()` leaves out: while both options are on, a pattern that holds an upper-case letter, as Neovim's own test reads it, matches with case.
+
+Two differences from Neovim's own highlight remain: the list reads every pattern with `'magic'` on, and after `*`, `#`, `g*` or `g#` it applies `'smartcase'`, which Neovim's highlight then leaves out.
+
+A match of no text is left out, so a pattern that matches only the empty string, such as `\zs`, sends an empty list, and so does one that does not compile, whose error the user never sees.
+
+A list holds at most `MATCH_LIMIT` matches, a constant of `init.lua`, those of no text counted before they are left out: those on the lines nearest the cursor's line, the current window's when it shows the buffer and otherwise the first listed window's that does, so that one send stays short ([measurement](../notes/edit-in-place-measurements.md#search-matches)).
+
+### When the matches are sent
+
+`init.lua` checks each such buffer on `SafeState`, which Neovim triggers after each of `/`, `?`, `*`, `#`, `n`, `:let @/`, `:nohlsearch`, an option set and an edit, and in Insert mode after each typed key ([measurement](../notes/edit-in-place-measurements.md#search-matches)).
+
+It sends a buffer's list when what the list is found from differs from what it was found from at the last send: while Neovim highlights matches, the pattern, `'ignorecase'`, `'smartcase'` and the `changedtick`, and while it highlights none, only that, so an edit then sends nothing.
+
+A cursor move changes none of these, so it sends nothing, and a list cut at `MATCH_LIMIT` stays as it was found. A buffer the window scan drops forgets its last send, so it sends again when it comes back.
+
+### What core answers
+
+Core keeps each buffer's latest list, its matches in buffer order, with its tick as `Snapshot.search_matches`, keyed by buffer, for a buffer an `in_place` entry shows, and drops it with the buffer's last such entry. A session client folds the notification as its server does.
+
+For a window with a [frame](#the-frame), [`projection::search_paint`](../crates/wolf-core/src/markdown/projection.rs) answers the string the page's [`paint()`](edit-in-place-page.md#painting) takes: its buffer's matches, mapped through the projection of the body the frame names, in the set `wolf-search`. It maps them only against a body rendered at their own tick, so a highlight never lands on text an edit has moved: while that body is at another tick it answers none, and the page keeps the string it was given before. A window with no frame has none.
+
+A buffer with no match answers the body's string with no range at any tick, so `:nohlsearch` clears the page at once. The string depends on nothing but the matches and that body, so a cursor move leaves it as it was. It holds no current match, since the match under the cursor lies in the active range, whose rows draw Neovim's own `CurSearch`.

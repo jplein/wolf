@@ -1,7 +1,10 @@
 //! Headless coverage for `RedrawFold`: Neovim's `redraw` notifications are folded into a working
 //! copy and published into the shared snapshot only at `flush`, each grid as a frame whose row
 //! versions and stamp say at which flush its rows last changed, and an in-place window's frame
-//! with them. Each publish advances the snapshot's `generation` once.
+//! with them. Each publish advances the snapshot's `generation` once. The fold takes a buffer's
+//! search matches only while an in-place window shows it and drops them with its last such
+//! window, and `search_paint` answers a page's string only against the body its window's frame
+//! names.
 //!
 //! No Neovim runs: each case feeds hand-built batches in the wire shape Neovim sends, one
 //! `[name, args...]` array per event, and reads what a front-end would read from
@@ -12,13 +15,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rmpv::Value;
+use wolf_core::markdown::projection::{search_paint, SourceRange};
 use wolf_core::redraw::{
-    publish, redraw_events, Event, FoldOutcome, RedrawFold, WindowReport, WindowShows,
+    publish, redraw_events, Event, Facet, FoldOutcome, RedrawFold, WindowReport, WindowShows,
 };
 use wolf_core::session::wire;
 use wolf_core::{
-    GridFrame, InPlaceFrame, MarkdownCursor, PreviewBody, Rgb, SharedSnapshot, ThemeColors,
-    ThemeGroup, WinBuffer,
+    GridFrame, InPlaceBodies, InPlaceFrame, InPlaceInfo, MarkdownCursor, PreviewBody, Rgb,
+    SearchMatches, SharedSnapshot, Snapshot, ThemeColors, ThemeGroup, WinBuffer,
 };
 
 /// The outer grid's width, which [`SharedSnapshot::new`] creates grid 1 at.
@@ -818,5 +822,230 @@ fn a_refit_naming_no_held_body_keeps_the_frame_before_it() {
         "a refit of {WIN_B}, which had no frame, at tick {}, which no body has, must publish no \
          frame for it; left is its published frame",
         bodiless_frame().tick
+    );
+}
+
+/// The version of SM5's body that its frame names, at [`SM5_FRAME_TICK`].
+const SM5_FRAMED: u64 = 1;
+/// The tick of the body [`SM5_FRAMED`].
+const SM5_FRAME_TICK: u64 = 4;
+/// The version of SM5's newest body, at [`SM5_NEWEST_TICK`].
+const SM5_NEWEST: u64 = 2;
+/// The tick of the body [`SM5_NEWEST`].
+const SM5_NEWEST_TICK: u64 = 5;
+
+/// A body of [`IN_PLACE_BUFNR`] of `version` at `tick`, with one unit, lines 1 to 2, built
+/// through `wire::from_value` as [`seeded_body`] is.
+fn body_at(version: u64, tick: u64) -> PreviewBody {
+    let unit = Value::Map(vec![
+        (Value::from("first_line"), Value::from(1)),
+        (Value::from("last_line"), Value::from(2)),
+    ]);
+    let fields = Value::Map(vec![
+        (Value::from("version"), Value::from(version)),
+        (Value::from("tick"), Value::from(tick)),
+        (Value::from("body"), Value::from("<p>searched</p>")),
+        (Value::from("epoch"), Value::from(0)),
+        (Value::from("units"), Value::Array(vec![unit])),
+    ]);
+    wire::from_value(fields)
+        .unwrap_or_else(|e| panic!("the body's field map did not convert: {e:?}"))
+}
+
+/// A snapshot in which [`WIN_A`] shows [`IN_PLACE_BUFNR`] in place, with a frame naming the held
+/// body [`SM5_FRAMED`] while the buffer's newest is [`SM5_NEWEST`].
+fn framed_snapshot() -> Snapshot {
+    let mut snap = Snapshot::new(COLS, ROWS);
+    snap.in_place.insert(
+        WIN_A,
+        InPlaceInfo {
+            source_bufnr: IN_PLACE_BUFNR,
+            source_path: PathBuf::from("/w/frame.md"),
+            source_full_width: false,
+            cursor: MarkdownCursor { line: 1, col: 0 },
+        },
+    );
+    snap.in_place_frames.insert(
+        WIN_A,
+        InPlaceFrame {
+            tick: SM5_FRAME_TICK,
+            body_version: SM5_FRAMED,
+            ..a_frame()
+        },
+    );
+    snap.in_place_bodies.insert(
+        IN_PLACE_BUFNR,
+        InPlaceBodies {
+            marks: SM5_FRAMED,
+            bodies: vec![body_at(SM5_FRAMED, SM5_FRAME_TICK)],
+        },
+    );
+    snap.preview_bodies
+        .insert(IN_PLACE_BUFNR, body_at(SM5_NEWEST, SM5_NEWEST_TICK));
+    let framed = snap
+        .in_place_frame(WIN_A)
+        .map(|(f, b)| (f.body_version, b.tick));
+    assert_eq!(
+        framed,
+        Some((SM5_FRAMED, SM5_FRAME_TICK)),
+        "premise: the snapshot reads {WIN_A}'s frame beside the held body it names; left is the \
+         body's (version, tick)"
+    );
+    snap
+}
+
+/// Matches at `tick`: one `(line, start, end)` per triple of `ranges`.
+fn matches_at(tick: u64, ranges: &[(u32, u32, u32)]) -> SearchMatches {
+    SearchMatches {
+        tick,
+        ranges: Arc::new(
+            ranges
+                .iter()
+                .map(|&(line, start, end)| SourceRange { line, start, end })
+                .collect(),
+        ),
+    }
+}
+
+/// The body version a string `search_paint` answered names, `None` for no string; panics when
+/// the string names none.
+fn painted_version(paint: Option<&str>) -> Option<u64> {
+    paint.map(|paint| {
+        serde_json::from_str::<serde_json::Value>(paint)
+            .ok()
+            .and_then(|value| value["version"].as_u64())
+            .unwrap_or_else(|| panic!("search_paint's string {paint:?} names no version"))
+    })
+}
+
+/// SM5: `search_paint` answers for [`WIN_A`] only against the body its frame names, and only at
+/// that body's tick for a list that holds a match: none for a list at the newest body's tick, the
+/// framed body for a list at its own tick and for an empty list at any tick, and none for a
+/// window with no frame.
+#[test]
+fn the_pages_string_pairs_matches_only_with_the_framed_body_at_their_tick() {
+    let mut snap = framed_snapshot();
+    let mut answer = |matches: SearchMatches| {
+        snap.search_matches.insert(IN_PLACE_BUFNR, matches);
+        painted_version(search_paint(&snap, WIN_A).as_deref())
+    };
+    let answers = [
+        answer(matches_at(SM5_NEWEST_TICK, &[(1, 0, 5)])),
+        answer(matches_at(SM5_FRAME_TICK, &[(1, 0, 5)])),
+        answer(matches_at(SM5_NEWEST_TICK, &[])),
+    ];
+    assert_eq!(
+        answers,
+        [None, Some(SM5_FRAMED), Some(SM5_FRAMED)],
+        "with {WIN_A}'s frame naming body {SM5_FRAMED} at tick {SM5_FRAME_TICK} and the newest \
+         body {SM5_NEWEST} at tick {SM5_NEWEST_TICK}, search_paint must answer, as the version \
+         its string names: none for a match at tick {SM5_NEWEST_TICK}, {SM5_FRAMED} for a match \
+         at tick {SM5_FRAME_TICK}, and {SM5_FRAMED} for no match at tick {SM5_NEWEST_TICK}; \
+         left is what it answered, None for no string"
+    );
+    let unframed = search_paint(&snap, WIN_B);
+    assert_eq!(
+        unframed, None,
+        "{WIN_B} has no frame, so search_paint must answer no string for it; left is its answer"
+    );
+}
+
+/// Another Markdown buffer, which no window shows in place.
+const OTHER_BUFNR: i64 = 9;
+
+/// A buffer's matches as `(tick, (line, start, end) triples)`, `None` for none.
+type HeldMatches = Option<(u64, Vec<(u32, u32, u32)>)>;
+
+/// The fold's state and the published snapshot's matches of `bufnr`, as `(tick, triples)`.
+fn held_matches(fold: &Fold, bufnr: i64) -> [HeldMatches; 2] {
+    let read = |snap: &Snapshot| -> HeldMatches {
+        snap.search_matches.get(&bufnr).map(|m| {
+            (
+                m.tick,
+                m.ranges.iter().map(|r| (r.line, r.start, r.end)).collect(),
+            )
+        })
+    };
+    [read(fold.fold.state()), read(&fold.shared.read())]
+}
+
+/// A fold whose [`WIN_A`] is reported in place on [`IN_PLACE_BUFNR`].
+fn fold_in_place() -> Fold {
+    let mut fold = Fold::new();
+    fold.flush(vec![
+        grid_resize(GRID_A, GRID_COLS, GRID_ROWS),
+        win_pos(GRID_A, WIN_A, GRID_COLS, GRID_ROWS),
+    ]);
+    fold.event(in_place_report());
+    assert!(
+        fold.shared.read().in_place.contains_key(&WIN_A),
+        "premise: the report publishes {WIN_A}'s in-place entry"
+    );
+    fold
+}
+
+/// SM9: a buffer no `in_place` entry shows takes no matches, with no facet and no wake, and the
+/// buffer [`WIN_A`] shows in place takes them, in the fold's state and the published snapshot,
+/// with the `SearchMatches` facet.
+#[test]
+fn only_a_buffer_shown_in_place_takes_its_matches() {
+    let mut fold = fold_in_place();
+    let triples = [(1, 0, 5)];
+
+    let outcome = fold.event(Event::SearchMatches {
+        bufnr: OTHER_BUFNR,
+        matches: matches_at(3, &triples),
+    });
+    assert_eq!(
+        (
+            (outcome.facet, outcome.wake),
+            held_matches(&fold, OTHER_BUFNR)
+        ),
+        ((None, false), [None, None]),
+        "matches of buffer {OTHER_BUFNR}, which no in_place entry shows, must not be taken: no \
+         facet, no wake, and no entry in the fold's state or the published snapshot; left is the \
+         outcome's (facet, wake) and the entry each holds as (tick, triples)"
+    );
+
+    let outcome = fold.event(Event::SearchMatches {
+        bufnr: IN_PLACE_BUFNR,
+        matches: matches_at(3, &triples),
+    });
+    let taken = Some((3, triples.to_vec()));
+    assert_eq!(
+        (
+            (outcome.facet, outcome.wake),
+            held_matches(&fold, IN_PLACE_BUFNR)
+        ),
+        ((Some(Facet::SearchMatches), true), [taken.clone(), taken]),
+        "matches of buffer {IN_PLACE_BUFNR}, which {WIN_A} shows in place, must be taken into the \
+         fold's state and the published snapshot with the SearchMatches facet and a wake; left \
+         is the outcome's (facet, wake) and the entry each holds as (tick, triples)"
+    );
+}
+
+/// SM10: a windows report that drops the last `in_place` entry showing a buffer drops its matches
+/// from the fold's state and from the published snapshot.
+#[test]
+fn a_windows_report_drops_the_matches_of_a_buffer_no_longer_shown_in_place() {
+    let mut fold = fold_in_place();
+    fold.event(Event::SearchMatches {
+        bufnr: IN_PLACE_BUFNR,
+        matches: matches_at(3, &[(1, 0, 5)]),
+    });
+    let before = held_matches(&fold, IN_PLACE_BUFNR);
+    assert!(
+        before.iter().all(Option::is_some),
+        "premise: the matches of {IN_PLACE_BUFNR} stand in the fold's state and the published \
+         snapshot; they are {before:?}"
+    );
+
+    fold.event(Event::Windows(Vec::new()));
+    assert_eq!(
+        held_matches(&fold, IN_PLACE_BUFNR),
+        [None, None],
+        "a report without {WIN_A}, the last window showing {IN_PLACE_BUFNR} in place, must drop \
+         its matches from the fold's state and from the published snapshot; left is what each \
+         holds as (tick, triples)"
     );
 }

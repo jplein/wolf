@@ -2,8 +2,9 @@
 //! its pane counts as focused, the grid its pane takes from the page's answer, the scripts that
 //! tell the page, through `ACTIVE_RANGE_SCRIPT`'s `window.__wolfInPlace`
 //! (`specs/edit-in-place-page.md#active-range`), where a menu anchored to a cell of the presented
-//! grid opens and which of the page's answers for that cell it holds, and which of the page's
-//! answers for its view go to core (`specs/edit-in-place.md#the-slice`).
+//! grid opens and which of the page's answers for that cell it holds, which of the page's
+//! answers for its view go to core (`specs/edit-in-place.md#the-slice`), and when the page is
+//! handed core's match string (`specs/edit-in-place.md#search-matches`).
 //!
 //! Data in, data out, so it runs in the fast unit suite. Whether WebKitGTK shows what the scripts
 //! ask, and where the menu opens over it, are the edit-in-place smokes' questions, which read the
@@ -126,8 +127,25 @@ pub fn swap_js(swap: &str) -> String {
     )
 }
 
-/// The script that releases the page's active range.
-pub const DEACTIVATE_JS: &str = "window.__wolfInPlace && window.__wolfInPlace.deactivate();";
+/// The script that releases the page's active range and clears the ranges `paint()` painted.
+pub const DEACTIVATE_JS: &str = "window.__wolfInPlace && window.__wolfInPlace.deactivate(); \
+     window.__wolfInPlace && window.__wolfInPlace.paint('');";
+
+/// What to hand a page's `paint()` when core answers `answer` for it, `None` for none, and it
+/// was last handed `held`, `None` for none since its kind changed or it loaded: `answer` when it
+/// is one and differs from `held`.
+#[must_use]
+pub fn paint_due<'a>(held: Option<&str>, answer: Option<&'a str>) -> Option<&'a str> {
+    answer.filter(|answer| held != Some(*answer))
+}
+
+/// The script that hands `paint`, the string core's `markdown::projection::search_paint` answers,
+/// to the page logic's `paint()` as a JavaScript string literal.
+#[must_use]
+pub fn paint_js(paint: &str) -> String {
+    let literal = serde_json::Value::from(paint);
+    format!("window.__wolfInPlace && window.__wolfInPlace.paint({literal});")
+}
 
 /// The script that asks the page to post its grid, through [`PAGE_GRID_JS`]'s report.
 pub const ASK_GRID_JS: &str = "window.__wolfReportGrid && window.__wolfReportGrid();";

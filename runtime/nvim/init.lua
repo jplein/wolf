@@ -534,6 +534,142 @@ local function clear_units(buf)
 	unit_tables[buf] = nil
 end
 
+-- At most this many of a buffer's search matches are sent, those on the lines nearest the cursor.
+-- See specs/edit-in-place.md#search-matches
+local MATCH_LIMIT = 5000
+-- The lines each round of the scan reads on either side of the lines it has read.
+local MATCH_ROUND = 256
+-- Per buffer, what the last matches it sent were found from, as match_key gives it.
+local matches_sent = {}
+
+-- What `buf`'s matches are found from: the pattern, the options that decide case and the
+-- changedtick while Neovim highlights matches, and nothing while it highlights none.
+local function match_key(buf)
+	local pattern = vim.fn.getreg("/")
+	if not vim.o.hlsearch or vim.v.hlsearch ~= 1 or pattern == "" then
+		return {}
+	end
+	return { pattern, vim.o.ignorecase, vim.o.smartcase, vim.api.nvim_buf_get_changedtick(buf) }
+end
+
+-- Whether `pattern` holds an upper-case letter as 'smartcase' reads it: a port of Neovim's
+-- pat_has_uppercase(), its magicness the last of \v, \m, \M and \V the pattern holds.
+local function has_upper(pattern)
+	local very_magic = false
+	for flag in pattern:gmatch("\\([vmMV])") do
+		very_magic = flag == "v"
+	end
+	local i, last = 1, #pattern
+	while i <= last do
+		local c = pattern:sub(i, i)
+		local width = vim.str_utf_end(pattern, i) + 1
+		if width > 1 then
+			local char = pattern:sub(i, i + width - 1)
+			if vim.fn.tolower(char) ~= char then
+				return true
+			end
+			i = i + width
+		elseif c == "\\" and not very_magic then
+			local after = pattern:sub(i + 1, i + 1)
+			if (after == "_" or after == "%") and i + 2 <= last then
+				i = i + 3
+			elseif after ~= "" then
+				i = i + 2
+			else
+				i = i + 1
+			end
+		elseif (c == "%" or c == "_") and very_magic then
+			i = i + (i < last and 2 or 1)
+		elseif c:match("%u") then
+			return true
+		else
+			i = i + 1
+		end
+	end
+	return false
+end
+
+-- The pattern matchbufline() takes for `pattern`, which applies 'ignorecase' but not 'smartcase'.
+local function match_pattern(pattern)
+	if vim.o.ignorecase and vim.o.smartcase and has_upper(pattern) then
+		return "\\C" .. pattern
+	end
+	return pattern
+end
+
+-- The line `buf`'s matches are found nearest: the cursor's of the current window when it shows
+-- `buf`, else that of the first listed window that does.
+local function match_line(buf)
+	local current = vim.api.nvim_get_current_win()
+	if vim.api.nvim_win_get_buf(current) == buf then
+		return vim.api.nvim_win_get_cursor(current)[1]
+	end
+	for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+		if in_place_wins[win] then
+			return vim.api.nvim_win_get_cursor(win)[1]
+		end
+	end
+	return 1
+end
+
+-- The matches of `pattern` in `buf` nearest line `line`, at most MATCH_LIMIT counted with those
+-- of no text, as flat triples of a line, a byte offset and a length, those of no text left out.
+local function find_matches(buf, pattern, line)
+	local last = vim.api.nvim_buf_line_count(buf)
+	local found = {}
+	local lo, hi = line, line - 1
+	while #found < MATCH_LIMIT and (lo > 1 or hi < last) do
+		local round = {}
+		local below, above = math.min(last, hi + MATCH_ROUND), math.max(1, lo - MATCH_ROUND)
+		if below > hi then
+			vim.list_extend(round, vim.fn.matchbufline(buf, pattern, hi + 1, below))
+		end
+		if above < lo then
+			vim.list_extend(round, vim.fn.matchbufline(buf, pattern, above, lo - 1))
+		end
+		lo, hi = above, below
+		-- Each earlier round's matches lie nearer than this round's, so only this one is cut.
+		local room = MATCH_LIMIT - #found
+		if #round > room then
+			table.sort(round, function(a, b)
+				return math.abs(a.lnum - line) < math.abs(b.lnum - line)
+			end)
+			for i = #round, room + 1, -1 do
+				round[i] = nil
+			end
+		end
+		vim.list_extend(found, round)
+	end
+	local flat = {}
+	for _, match in ipairs(found) do
+		local len = #match.text
+		if len > 0 then
+			flat[#flat + 1] = match.lnum
+			flat[#flat + 1] = match.byteidx
+			flat[#flat + 1] = len
+		end
+	end
+	return flat
+end
+
+-- Sends the matches of each buffer an in-place window shows when what they are found from changed
+-- since its last send. See specs/edit-in-place.md#search-matches
+local function send_matches(chan)
+	for buf in pairs(in_place_bufs) do
+		local key = vim.api.nvim_buf_is_valid(buf) and match_key(buf)
+		if key and not vim.deep_equal(matches_sent[buf], key) then
+			matches_sent[buf] = key
+			local flat = {}
+			if key[1] ~= nil then
+				-- A pattern that does not compile raises, and so finds no match.
+				local ok, found = pcall(find_matches, buf, match_pattern(key[1]), match_line(buf))
+				flat = ok and found or {}
+			end
+			vim.rpcnotify(chan, "wolf_search_matches", buf, vim.api.nvim_buf_get_changedtick(buf), flat)
+		end
+	end
+end
+
 -- The channel the refit notifies core on, which wolf_setup_preview sets.
 -- See specs/edit-in-place.md#the-refit
 local refit_chan = nil
@@ -1240,6 +1376,7 @@ function _G.wolf_setup_window_tracking(chan)
 		for gone in pairs(in_place_bufs) do
 			if not in_place[gone] then
 				clear_units(gone)
+				matches_sent[gone] = nil
 			end
 		end
 		in_place_bufs = in_place
@@ -3447,6 +3584,8 @@ function _G.wolf_setup_preview(chan)
 			refit_and_flush(resized)
 		end,
 	})
+	-- Follows every command that can change a buffer's matches, several of which fire no other.
+	vim.api.nvim_create_autocmd("SafeState", { group = group, callback = function() send_matches(chan) end })
 	-- An option such as 'wrap' or 'number' changes the rows a line takes with no edit.
 	vim.api.nvim_create_autocmd("OptionSet", {
 		group = group,

@@ -67,7 +67,7 @@ const SL_VIEW_PREFIX: &str = "wolf-page-view:";
 
 /// The start of the line the page-script action writes: `coordinator::SMOKE_PAGE_SCRIPT_PREFIX`,
 /// re-typed for the same reason as [`SL_VIEW_PREFIX`].
-const SL_SCRIPT_PREFIX: &str = "wolf-smoke-page-script: ";
+pub(crate) const SL_SCRIPT_PREFIX: &str = "wolf-smoke-page-script: ";
 
 /// The block's first line, its fence, and its first row, where scenario A puts the cursor.
 const SL_BLOCK_FIRST: usize = 3;
@@ -344,17 +344,17 @@ impl SlReading {
 
 /// One answer of the page-script action, by the label its script answered.
 #[derive(Debug)]
-struct SlAnswer {
+pub(crate) struct SlAnswer {
     /// The script's label.
     label: String,
     /// The window whose page ran it.
-    win: i64,
+    pub(crate) win: i64,
     /// The scroll the script set, `None` for a reading script or a page with no slot.
     target: Option<f64>,
     /// The reading, `None` for `null`.
     reading: Option<SlReading>,
     /// The answer as the log holds it, for the readings lines.
-    raw: String,
+    pub(crate) raw: String,
 }
 
 /// Parses a cage-log line that starts with [`SL_SCRIPT_PREFIX`]: `win=<win> answer=<JSON>`.
@@ -386,9 +386,9 @@ fn parse_sl_answer(line: &str) -> Result<SlAnswer, String> {
 
 /// A smoke's cage log: its active-range lines, split at its markers, and the views forwarded and
 /// the page-script answers it holds.
-struct SlLog {
+pub(crate) struct SlLog {
     /// The active-range lines, which also checks the markers.
-    fr: FrLog,
+    pub(crate) fr: FrLog,
     /// Each forwarded view's window and how many markers come before its line.
     views: Vec<(i64, usize)>,
     /// Every page-script answer, in order.
@@ -398,7 +398,7 @@ struct SlLog {
 impl SlLog {
     /// Reads `smoke`'s cage log in `runtime_dir`. Panics as a precondition as [`FrLog::read`]
     /// does, and unless every page-script line and view line parses.
-    fn read(smoke: &str, runtime_dir: &Path, markers: &[&str]) -> Self {
+    pub(crate) fn read(smoke: &str, runtime_dir: &Path, markers: &[&str]) -> Self {
         let fr = FrLog::read(smoke, runtime_dir, markers);
         let log = std::fs::read_to_string(&fr.path).unwrap_or_else(|e| {
             panic!(
@@ -431,7 +431,7 @@ impl SlLog {
     }
 
     /// The answer labelled `label`. Panics as a precondition unless there is exactly one.
-    fn answer(&self, smoke: &str, label: &str) -> &SlAnswer {
+    pub(crate) fn answer(&self, smoke: &str, label: &str) -> &SlAnswer {
         let found: Vec<&SlAnswer> = self.answers.iter().filter(|a| a.label == label).collect();
         assert_eq!(
             found.len(),
@@ -453,7 +453,7 @@ impl SlLog {
     }
 
     /// Prints the active-range lines, the views and the answers on `<smoke> readings:` lines.
-    fn print(&self, smoke: &str) {
+    pub(crate) fn print(&self, smoke: &str) {
         self.fr.print(smoke);
         for (win, seen) in &self.views {
             eprintln!("{smoke} readings: a view of window {win} after marker {seen}");
@@ -533,7 +533,7 @@ const SLA_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PAT
 /// `page_script <file>` activates [`SMOKE_PAGE_SCRIPT_ACTION`] with `<file>` over the app's bus,
 /// exits 16 unless `gdbus` exits 0 and the cage log gains one more [`SL_SCRIPT_PREFIX`] line
 /// within `FILE_TRIES` polls, then settles.
-const SL_HELPERS: &str = r#"
+pub(crate) const SL_HELPERS: &str = r#"
 # A view's way to core, a slice's frame and its present; and a stretch with nothing sent.
 EXCHANGE_SETTLE=2.0
 IDLE_SETTLE=2.0
@@ -1171,7 +1171,7 @@ const GK_START_LINE: u32 = 19;
 
 /// The code [`SL_HELPERS`]' `page_script` exits with when a page script did not run, which
 /// [`SLA_EXITS`] holds.
-const GK_PAGE_SCRIPT_EXIT: i32 = 16;
+pub(crate) const GK_PAGE_SCRIPT_EXIT: i32 = 16;
 
 /// The text of [`GK_DOC_FILE`]: [`GK_PARAGRAPHS`] one-line paragraphs, each followed by a blank
 /// line but the last, so paragraph `k` stands on line `2k - 1`.
@@ -1664,7 +1664,7 @@ exit 0
 "#;
 
 /// `#rrggbb` as the `rgb(r, g, b)` a computed `backgroundColor` reads, `None` for anything else.
-fn fv_rgb(hex: &str) -> Option<String> {
+pub(crate) fn fv_rgb(hex: &str) -> Option<String> {
     let digits = hex.strip_prefix('#').filter(|d| d.len() == 6)?;
     let channel = |i: usize| u8::from_str_radix(digits.get(i..i + 2)?, 16).ok();
     Some(format!(

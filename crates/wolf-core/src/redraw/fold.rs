@@ -41,7 +41,7 @@ pub enum Facet {
     CurrentFile,
     /// `buffers`, `win_buffers`, `full_width`, `previews` and `in_place`; its publish also drops
     /// each `in_place_frames` entry whose window's `in_place` entry went or shows another buffer,
-    /// and the held bodies of each buffer no `in_place` entry shows.
+    /// and the held bodies and search matches of each buffer no `in_place` entry shows.
     Windows,
     /// `active_win`.
     ActiveWin,
@@ -55,6 +55,8 @@ pub enum Facet {
     MarkdownTicks,
     /// `markdown_cursors`, and `in_place`, whose entries' cursors a cursor notification moves.
     MarkdownCursors,
+    /// `search_matches`.
+    SearchMatches,
 }
 
 /// Something an event causes outside the fold's state.
@@ -243,6 +245,15 @@ impl RedrawFold {
                     }
                 }
                 facet_outcome(changed, Facet::MarkdownCursors)
+            }
+            Event::SearchMatches { bufnr, matches } => {
+                let in_place = &self.state.in_place;
+                let shown = in_place.values().any(|entry| entry.source_bufnr == bufnr);
+                let changed = shown && self.state.search_matches.get(&bufnr) != Some(&matches);
+                if changed {
+                    self.state.search_matches.insert(bufnr, matches);
+                }
+                facet_outcome(changed, Facet::SearchMatches)
             }
             // No publish: the frame goes out with the redraw state, at the flush that carries the
             // rows it describes.

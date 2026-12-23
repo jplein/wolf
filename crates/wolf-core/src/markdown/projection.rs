@@ -6,12 +6,14 @@
 //! that builds the body and its unit table, so the three never disagree. [`Projection::to_page`]
 //! maps source ranges to [`PageRange`]s, [`Projection::to_source`] maps an offset of a unit's
 //! rendered text back to a [`SourcePosition`], and [`paint_string`] writes the string the page
-//! logic's `paint()` takes. Every offset into rendered text counts UTF-8 bytes.
+//! logic's `paint()` takes, which [`search_paint`] answers for a window's search matches. Every
+//! offset into rendered text counts UTF-8 bytes.
 
 use std::fmt::Write as _;
 use std::ops::Range;
 
 use super::Unit;
+use crate::render::Snapshot;
 
 /// The name of the set of search matches in a [`paint_string`], and of the highlight the page
 /// paints them under.
@@ -22,8 +24,10 @@ pub const SEARCH_SET: &str = "wolf-search";
 pub const CURRENT_SET: &str = "wolf-cur-search";
 
 /// A range of the source: a 1-based line and a start and an end byte offset from that line's
-/// first byte, the end past the line's end for a range that runs on into later lines.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// first byte, the end past the line's end for a range that runs on into later lines. On the
+/// wire it is a `[line, start, end]` triple.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "SourceRangeWire", into = "SourceRangeWire")]
 pub struct SourceRange {
     /// The 1-based line the offsets count from.
     pub line: u32,
@@ -31,6 +35,21 @@ pub struct SourceRange {
     pub start: u32,
     /// The offset of the byte past the range's last from the line's first byte.
     pub end: u32,
+}
+
+/// A [`SourceRange`] on the wire, as `[line, start, end]`.
+type SourceRangeWire = (u32, u32, u32);
+
+impl From<SourceRangeWire> for SourceRange {
+    fn from((line, start, end): SourceRangeWire) -> Self {
+        SourceRange { line, start, end }
+    }
+}
+
+impl From<SourceRange> for SourceRangeWire {
+    fn from(r: SourceRange) -> Self {
+        (r.line, r.start, r.end)
+    }
 }
 
 /// A range of a unit's rendered text: the unit, by the first and last line its tags name, and the
@@ -270,6 +289,26 @@ pub fn paint_string(version: u64, sets: &[(&str, &[PageRange])]) -> String {
     }
     out.push_str("]}");
     out
+}
+
+/// The string the page logic's `paint()` takes for window `win`'s page
+/// (specs/edit-in-place.md#search-matches): its buffer's search matches mapped through the
+/// projection of the body its frame names, in [`SEARCH_SET`]. `None` while the window has no
+/// frame, and while its buffer's matches hold a match and are at another tick than that body.
+#[must_use]
+pub fn search_paint(snap: &Snapshot, win: i64) -> Option<String> {
+    let (frame, body) = snap.in_place_frame(win)?;
+    let ranges: &[SourceRange] = match snap.search_matches.get(&frame.source_bufnr) {
+        Some(found) if !found.ranges.is_empty() => {
+            if found.tick != body.tick {
+                return None;
+            }
+            &found.ranges
+        }
+        _ => &[],
+    };
+    let pages = body.projection.to_page(&body.units, ranges);
+    Some(paint_string(body.version, &[(SEARCH_SET, &pages)]))
 }
 
 /// The projection [`super::render_body_with_projection`]'s render fills, one stretch at a time in

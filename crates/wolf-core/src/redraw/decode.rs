@@ -7,15 +7,17 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use rmpv::Value;
 
 use crate::command::Command;
 use crate::layout::{LayoutIntent, SplitOrientation};
+use crate::markdown::projection::SourceRange;
 use crate::render::{
     Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, InPlaceFrame, MarkdownCursor,
     ModeInfo, PageScroll, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, RowAt, SearchGroup,
-    TabFiles, ThemeColors, ThemeGroup, Viewport, WinBuffer,
+    SearchMatches, TabFiles, ThemeColors, ThemeGroup, Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -121,6 +123,12 @@ const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 /// [`InPlaceFrame`](crate::render::InPlaceFrame).
 const REFIT_EVENT: &str = "wolf_refit";
 
+/// Name of the out-of-band notification `init.lua` sends with the search matches of a buffer a
+/// window that edits in place shows, as `[buf, tick, matches]`, `matches` flat triples of a line,
+/// a byte offset and a byte length (specs/edit-in-place.md#search-matches). The fold upserts
+/// them into [`Snapshot::search_matches`](crate::render::Snapshot::search_matches).
+const SEARCH_MATCHES_EVENT: &str = "wolf_search_matches";
+
 /// Name of the out-of-band notification carrying the tab's working directory,
 /// emitted by the `WolfTabs` `DirChanged` autocmd in `runtime/nvim/init.lua` (and
 /// once immediately at setup). The payload is one argument, the tab's cwd
@@ -206,6 +214,8 @@ pub enum LuaNotification {
     MarkdownCursor,
     /// [`REFIT_EVENT`].
     Refit,
+    /// [`SEARCH_MATCHES_EVENT`].
+    SearchMatches,
     /// [`TAB_CWD_EVENT`].
     TabCwd,
     /// [`OPEN_FILES_EVENT`].
@@ -236,6 +246,7 @@ impl LuaNotification {
             MARKDOWN_DIRTY_EVENT => Some(Self::MarkdownDirty),
             MARKDOWN_CURSOR_EVENT => Some(Self::MarkdownCursor),
             REFIT_EVENT => Some(Self::Refit),
+            SEARCH_MATCHES_EVENT => Some(Self::SearchMatches),
             TAB_CWD_EVENT => Some(Self::TabCwd),
             OPEN_FILES_EVENT => Some(Self::OpenFiles),
             FS_CHANGED_EVENT => Some(Self::FsChanged),
@@ -315,6 +326,13 @@ pub enum Event {
         win: i64,
         /// What the refit reported of the window's range.
         frame: InPlaceFrame,
+    },
+    /// `wolf_search_matches`: the search matches of a buffer a window that edits in place shows.
+    SearchMatches {
+        /// The source buffer.
+        bufnr: i64,
+        /// Its matches, sorted, with the tick they were found at.
+        matches: SearchMatches,
     },
     /// `wolf_layout`, its payload `None` when it parses to no intent.
     Layout(Option<LayoutIntent>),
@@ -628,6 +646,7 @@ impl Decoder {
                 Some(Event::MarkdownCursor { bufnr, cursor, win })
             }
             LuaNotification::Refit => refit(&args),
+            LuaNotification::SearchMatches => search_matches(&args),
             LuaNotification::TabCwd => Some(Event::TabCwd(canonical(
                 args.first().and_then(Value::as_str),
             ))),
@@ -730,6 +749,35 @@ fn current_file(args: &[Value]) -> CurrentFile {
         is_preview: args.get(2).and_then(Value::as_bool).unwrap_or(false),
         is_full_width: args.get(3).and_then(Value::as_bool).unwrap_or(false),
     }
+}
+
+/// Decodes a `wolf_search_matches` notification, or `None` when `buf` is no handle, `tick` no
+/// unsigned integer or `matches` no array. The array is read as triples of a line, a start and
+/// a length, each saturating at `u32::MAX`; a triple holding anything but unsigned integers,
+/// and a trailing partial one, are skipped.
+fn search_matches(args: &[Value]) -> Option<Event> {
+    let count = |v: &Value| v.as_u64().map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+    let mut ranges: Vec<SourceRange> = args
+        .get(2)?
+        .as_array()?
+        .chunks_exact(3)
+        .filter_map(|triple| {
+            let start = count(&triple[1])?;
+            Some(SourceRange {
+                line: count(&triple[0])?,
+                start,
+                end: start.saturating_add(count(&triple[2])?),
+            })
+        })
+        .collect();
+    ranges.sort_unstable_by_key(|r| (r.line, r.start));
+    Some(Event::SearchMatches {
+        bufnr: args.first().and_then(ext_handle)?,
+        matches: SearchMatches {
+            tick: args.get(1).and_then(Value::as_u64)?,
+            ranges: Arc::new(ranges),
+        },
+    })
 }
 
 /// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle, `cells` no

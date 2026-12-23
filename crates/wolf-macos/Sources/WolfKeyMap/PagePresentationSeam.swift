@@ -8,9 +8,10 @@ import Foundation
 ///
 /// Core builds each presentation, as `FfiInPlaceFrame.presentation()` answers it, and the page
 /// logic, core's `ACTIVE_RANGE_SCRIPT`, draws it; this seam decides when a page is given one and
-/// with which body, and reads no cell. It also decides where a menu anchored to a cell of the
-/// presented grid opens and which of the page's answers for that cell it holds, and which of the
-/// page's answers for its view goes to core (`specs/edit-in-place.md#the-slice`).
+/// with which body, and when it is handed core's match string, and reads no cell nor string
+/// (`specs/edit-in-place.md#search-matches`). It also decides where a menu anchored to a cell of
+/// the presented grid opens and which of the page's answers for that cell it holds, and which of
+/// the page's answers for its view goes to core (`specs/edit-in-place.md#the-slice`).
 public enum PagePresentationSeam {
   /// A grid's size in cells.
   public struct GridSize: Equatable {
@@ -53,8 +54,23 @@ public enum PagePresentationSeam {
   }
 
   /// The key of the `callAsyncJavaScript` argument holding a body's HTML: the one value
-  /// ``swapAndPresentJS(_:)`` and ``swapJS`` resolve against their enclosing scope.
+  /// ``swapAndPresentJS(_:painting:)`` and ``swapJS`` resolve against their enclosing scope.
   public static let htmlArgumentName = "h"
+
+  /// The key of the `callAsyncJavaScript` argument holding the match string ``paintJS`` and
+  /// ``swapAndPresentJS(_:painting:)`` hand the page logic's `paint()`.
+  public static let paintArgumentName = "s"
+
+  /// The `callAsyncJavaScript` function body that hands the match string, ``paintArgumentName``,
+  /// to the page logic's `paint()` unread.
+  public static let paintJS = "window.__wolfInPlace&&window.__wolfInPlace.paint(s);"
+
+  /// Whether a page last handed the match string `held`, `nil` for none since its kind changed or
+  /// it loaded, is handed `answer`, core's string for it, `""` for none: when core answers one and
+  /// it differs from `held`.
+  public static func paintDue(held: String?, answer: String) -> Bool {
+    !answer.isEmpty && answer != held
+  }
 
   /// What a wake does for a page that shows body `shownVersion`, `nil` when none is recorded, and
   /// was last given `presented`, when its window's frame names body `namedVersion` with the
@@ -112,24 +128,26 @@ public enum PagePresentationSeam {
   }
 
   /// The `callAsyncJavaScript` function body that swaps the body a frame names,
-  /// ``htmlArgumentName``, into the page and presents `presentation`, in one JavaScript task.
+  /// ``htmlArgumentName``, into the page and presents `presentation`, in one JavaScript task,
+  /// then with `painting` hands the page's `paint()` the match string ``paintArgumentName``.
   ///
   /// It reads the scroll position before the swap and passes it to `present`, since the body
   /// without its slot can leave the page too short for it, and the engine then clamps the scroll.
   /// It swaps through the page's own `__wolfUpdate` with the cursor-unknown line `0`, so the swap
   /// follows nothing. It answers `1`, or the falsy `0` when either function is missing or the
   /// swap is refused, as `PreviewScrollSeam.inPlaceUpdateJS()` does.
-  public static func swapAndPresentJS(_ presentation: String) -> String {
+  public static func swapAndPresentJS(_ presentation: String, painting: Bool = false) -> String {
     "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
       + "var y = window.scrollY;\n"
       + "if (!window.__wolfUpdate(\(htmlArgumentName), 0, 0)) { return 0; }\n"
       + "window.__wolfInPlace.present(\(presentation), y);\n"
+      + (painting ? "window.__wolfInPlace.paint(\(paintArgumentName));\n" : "")
       + "return 1;"
   }
 
   /// The `callAsyncJavaScript` function body that swaps a pushed body, ``htmlArgumentName``, into
   /// a page whose window has no frame, and reapplies the page's range with the scroll position it
-  /// read before the swap. It answers as ``swapAndPresentJS(_:)`` does.
+  /// read before the swap. It answers as ``swapAndPresentJS(_:painting:)`` does.
   public static let swapJS =
     "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
     + "var y = window.scrollY;\n"
@@ -137,8 +155,11 @@ public enum PagePresentationSeam {
     + "window.__wolfInPlace.reapply(y);\n"
     + "return 1;"
 
-  /// The script that releases the page's active range and drops its rows.
-  public static let deactivateJS = "window.__wolfInPlace&&window.__wolfInPlace.deactivate();"
+  /// The script that releases the page's active range and drops its rows, and clears the ranges
+  /// `paint()` painted, since `paint()` keeps its string across `deactivate()`.
+  public static let deactivateJS =
+    "window.__wolfInPlace&&window.__wolfInPlace.deactivate();"
+    + "window.__wolfInPlace&&window.__wolfInPlace.paint('');"
 
   /// The `callAsyncJavaScript` function body that answers the grid that fits the page, as
   /// `[columns, rows]`, or `null` while the page logic answers none. `metrics()` answers `null`

@@ -49,7 +49,7 @@ use gtk::{gio, glib};
 use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
-use wolf_core::markdown::{presentation, preview_page, PreviewTheme};
+use wolf_core::markdown::{presentation, preview_page, projection, PreviewTheme};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
 use wolf_core::{InputEvent, Rgb};
@@ -59,7 +59,7 @@ use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
 use crate::page_host::PageKind;
-use crate::page_presentation::{self, GridSize, Step, ViewAsks};
+use crate::page_presentation::{self, GridSize, Step};
 use crate::preview_link;
 use crate::preview_ui::{self, AppLoads, DocumentUpdate, FullLoad, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
@@ -508,10 +508,9 @@ impl PaneInner {
                 *p.app_loads.borrow_mut() = AppLoads::default();
                 *p.pending_fragment.borrow_mut() = None;
                 p.pending_scroll.set(None);
-                *p.presented.borrow_mut() = None;
+                p.drop_page_records();
                 p.full_load.set(FullLoad::Idle);
                 p.grid_asked.set(false);
-                *p.view_asks.borrow_mut() = ViewAsks::default();
             }
         }
     }
@@ -717,8 +716,9 @@ impl PaneInner {
 
     /// Presents each edit-in-place page that holds a load, and no full load in flight, its
     /// window's frame ([`Self::present_page_frame`]) and asks it its grid once, and releases the
-    /// active range of a preview's page that was presented one, as an edit-in-place page that
-    /// became a preview's was.
+    /// active range and the painted ranges of a preview's page that was presented one, as an
+    /// edit-in-place page that became a preview's was. A preview's page drops what the pane
+    /// recorded as handed to it ([`super::PaneWidgets::drop_page_records`]).
     ///
     /// Nothing is presented to a page whose full load is in flight, so `presented` is what the
     /// page holds: the last load's finish presents it ([`Self::on_preview_load_finished`]).
@@ -735,7 +735,9 @@ impl PaneInner {
                 PageKind::Preview => {
                     let release = self.panes.borrow().get(&id).and_then(|p| {
                         p.grid_asked.set(false);
-                        p.presented.borrow_mut().take()?;
+                        let presented = p.presented.borrow().is_some();
+                        p.drop_page_records();
+                        presented.then_some(())?;
                         Some((p.web.borrow().clone()?, p.win))
                     });
                     if let Some((view, win)) = release {
@@ -767,18 +769,22 @@ impl PaneInner {
     /// alone, or the body the frame names swapped in and then the presentation, in one task.
     ///
     /// The frame, its body and the presentation, built by [`presentation::build`] for the
-    /// pane's focus ([`page_presentation::is_focused`]), come from one snapshot read. Nothing is
-    /// sent while the window has no frame. After either, the page is asked its view
-    /// ([`Self::ask_page_view`]).
+    /// pane's focus ([`page_presentation::is_focused`]), come from one snapshot read with the
+    /// match string [`projection::search_paint`] answers. Nothing is sent while the window has no
+    /// frame. After either, the page is asked its view ([`Self::ask_page_view`]).
+    ///
+    /// The string goes after the present or the swap in the same script when
+    /// [`page_presentation::paint_due`] says so against the one last handed, and alone otherwise.
     fn present_page_frame(&self, pane_id: PaneId) {
         let focused =
             page_presentation::is_focused(self.tab_focused.get(), pane_id, self.active_pane());
         let target = self.panes.borrow().get(&pane_id).and_then(|p| {
             let view = p.web.borrow().clone()?;
             let presented = p.presented.borrow().clone();
-            Some((view, p.win, p.loaded.get(), presented))
+            let held = p.page_paint.borrow().clone();
+            Some((view, p.win, p.loaded.get(), presented, held))
         });
-        let Some((view, win, loaded, presented)) = target else {
+        let Some((view, win, loaded, presented, held)) = target else {
             return;
         };
         let read = self.core.borrow().as_ref().and_then(|core| {
@@ -789,39 +795,78 @@ impl PaneInner {
                 body_version: frame.body_version,
             };
             let html = Arc::clone(&body.body);
-            Some((named, html, presentation::build(&snap, win, focused)?))
+            let paint = projection::search_paint(&snap, win);
+            Some((
+                named,
+                html,
+                presentation::build(&snap, win, focused)?,
+                paint,
+            ))
         });
-        let Some((named, html, p)) = read else {
+        let Some((named, html, p, paint)) = read else {
             return;
+        };
+        let due = page_presentation::paint_due(held.as_deref(), paint.as_deref());
+        let paint_js = due.map(page_presentation::paint_js);
+        let with_paint = |script: String| match &paint_js {
+            Some(paint) => format!("{script} {paint}"),
+            None => script,
         };
         let shown = loaded.map(|load| load.body_version);
         let step = page_presentation::step(shown, presented.as_deref(), named.body_version, &p);
-        match step {
-            Step::None => {}
+        let handed = match step {
+            Step::None => {
+                if let Some(script) = &paint_js {
+                    view.evaluate_javascript(
+                        script,
+                        None,
+                        None,
+                        gio::Cancellable::NONE,
+                        |result| {
+                            if let Err(err) = result {
+                                stderr_line!("wolf-gnome: page paint failed: {err}");
+                            }
+                        },
+                    );
+                }
+                true
+            }
             Step::Present => {
-                let script = page_presentation::present_js(&p);
+                let script = with_paint(page_presentation::present_js(&p));
                 if let Some(widgets) = self.panes.borrow().get(&pane_id) {
                     *widgets.presented.borrow_mut() = Some(p);
                 }
                 evaluate_active_range(&view, win, "present", &script);
                 self.ask_menu_cell_again(win, &view);
+                true
             }
             Step::SwapAndPresent => match preview_swap_payload(&html) {
                 Ok(literal) => {
-                    let script =
-                        page_presentation::swap_and_present_js(&preview_swap_script(&literal), &p);
+                    let script = with_paint(page_presentation::swap_and_present_js(
+                        &preview_swap_script(&literal),
+                        &p,
+                    ));
                     if let Some(widgets) = self.panes.borrow().get(&pane_id) {
                         *widgets.presented.borrow_mut() = Some(p);
                         widgets.loaded.set(Some(named));
                     }
                     evaluate_active_range(&view, win, "swap-present", &script);
                     self.ask_menu_cell_again(win, &view);
+                    true
                 }
-                Err(err) => stderr_line!(
-                    "wolf-gnome: the body of window {win}'s frame could not be encoded ({err}); \
-                     nothing presented"
-                ),
+                Err(err) => {
+                    stderr_line!(
+                        "wolf-gnome: the body of window {win}'s frame could not be encoded \
+                         ({err}); nothing presented"
+                    );
+                    false
+                }
             },
+        };
+        if let Some(due) = due.filter(|_| handed) {
+            if let Some(widgets) = self.panes.borrow().get(&pane_id) {
+                *widgets.page_paint.borrow_mut() = Some(due.to_owned());
+            }
         }
         if step != Step::None {
             self.ask_page_view(pane_id);
@@ -1335,7 +1380,7 @@ impl PaneInner {
             let mut load = p.full_load.get();
             load.hand();
             p.full_load.set(load);
-            *p.presented.borrow_mut() = None;
+            p.drop_page_records();
         }
         view.load_html(
             &preview_page(PreviewTheme::Default, body, &root_style),

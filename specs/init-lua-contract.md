@@ -122,6 +122,10 @@ Only for a buffer a page shows: one a window on any tabpage shows the preview sc
 
 When the window scan finds such a buffer that the scan before it did not, it sends that buffer's `wolf_markdown_dirty`, and its `wolf_markdown_cursor` from a normal window showing it if one does, before the `wolf_windows` that reports the page, so the page starts current. `wolf_emit_markdown_cursor(buf)` sends whether or not a page shows `buf`, because its callers call it for a buffer a preview is about to show.
 
+#### When `wolf_search_matches` is sent
+
+[`wolf_setup_preview`](#wolf_setup_previewchan) also notifies **`wolf_search_matches`** with the search matches of each buffer a window that edits in place shows, when they change, as [Search matches](edit-in-place.md#search-matches) says.
+
 #### `wolf_setup_terminals(chan)`
 
 A `BufWinEnter` autocmd keeps a terminal in one window, as [Terminal panes](terminal-panes.md#terminal-panes-in-the-pane-tree) gives, for a placeholder shown without [`wolf_terminal_bind`](#wolf_terminal_bindid-win-split) or [`wolf_toggle_terminal`](#wolf_toggle_terminalid), such as by `:buffer` with its number. Through `vim.schedule`, every other window showing that placeholder then falls back as under `wolf_terminal_bind`, so the terminal stays in the window it entered last. The guard sends nothing, and it has no initial emit.

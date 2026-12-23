@@ -895,6 +895,7 @@ void* __swift_bridge__$FfiPushedBody$html(void* self);
 void* __swift_bridge__$FfiPushedBody$page(void* self, void* root_style);
 uint64_t __swift_bridge__$FfiInPlaceFrame$body_version(void* self);
 void* __swift_bridge__$FfiInPlaceFrame$presentation(void* self);
+void* __swift_bridge__$FfiInPlaceFrame$paint(void* self);
 void* __swift_bridge__$FfiInPlaceFrame$html(void* self);
 bool __swift_bridge__$FfiPreviewAsset$found(void* self);
 void* __swift_bridge__$FfiPreviewAsset$mime(void* self);

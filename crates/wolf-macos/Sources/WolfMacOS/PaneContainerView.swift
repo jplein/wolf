@@ -124,14 +124,18 @@ final class PaneContainerView: NSView {
   var pageKinds: [Int64: PageHostSeam.Kind] = [:]
   /// The version of the body each window's page was last handed, by a swap or a full load.
   var pageBodyVersions: [Int64: UInt64] = [:]
-  /// The presentation each edit-in-place page was last given, which a full load drops.
+  /// The presentation each edit-in-place page was last given, which a kind change and a full load
+  /// drop.
   var presentedFrames: [Int64: String] = [:]
+  /// The match string each edit-in-place page was last handed for its `paint()`, which a kind
+  /// change and a full load drop.
+  var pagePaints: [Int64: String] = [:]
   /// The grid each edit-in-place page's pane was last sent, in the page's cells.
   var pageGridSizes: [Int64: PagePresentationSeam.GridSize] = [:]
   /// The shape each edit-in-place page was last asked its grid at, which its load's finish drops.
   var pageShapesAsked: [Int64: PagePresentationSeam.PageShape] = [:]
-  /// The asks of each edit-in-place page's view and the answer last forwarded to core, kept
-  /// while its web view stands.
+  /// The asks of each edit-in-place page's view and the answer last forwarded to core, which a
+  /// kind change and a full load drop.
   var pageViews: [Int64: PagePresentationSeam.ViewAsks] = [:]
   /// The completion popup's anchor to a cell of an edit-in-place page's grid and the page's
   /// answers for it, anchored nowhere while the popup is hidden or placed above the command line.

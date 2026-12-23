@@ -23,11 +23,13 @@
 //! | PP11 | [`an_answer_of_none_to_the_latest_ask_drops_the_held_box`] | menu |
 //! | PP12 | [`a_page_is_asked_its_view_once_at_a_time`] | view |
 //! | PP13 | [`a_view_is_forwarded_unless_none_or_the_last_forwarded`] | view |
+//! | GP2 | [`a_page_is_handed_a_match_string_unless_none_or_the_one_it_holds`] | paint |
+//! | GP3 | [`the_paint_script_hands_the_string_as_a_javascript_literal`] | script |
 
 use wolf_gnome::layout::PaneId;
 use wolf_gnome::page_presentation::{
-    cell_box, cell_js, grid_size, is_focused, menu_origin, present_js, resize, step,
-    swap_and_present_js, swap_js, CellAnchor, CellBox, GridSize, Step, ViewAsks, ASK_GRID_JS,
+    cell_box, cell_js, grid_size, is_focused, menu_origin, paint_due, paint_js, present_js, resize,
+    step, swap_and_present_js, swap_js, CellAnchor, CellBox, GridSize, Step, ViewAsks, ASK_GRID_JS,
     DEACTIVATE_JS,
 };
 
@@ -203,8 +205,12 @@ fn the_scripts_present_through_the_page_logic() {
          holds the scroll a shorter page clamped"
     );
     assert_eq!(
-        DEACTIVATE_JS, "window.__wolfInPlace && window.__wolfInPlace.deactivate();",
-        "the deactivation script must call the page logic's deactivate"
+        DEACTIVATE_JS,
+        "window.__wolfInPlace && window.__wolfInPlace.deactivate(); \
+         window.__wolfInPlace && window.__wolfInPlace.paint('');",
+        "the deactivation script must call the page logic's deactivate, then its paint with the \
+         empty string, which clears the ranges it painted: paint keeps its string across \
+         deactivate, so a page that becomes a preview's would keep its highlights"
     );
     assert_eq!(
         ASK_GRID_JS, "window.__wolfReportGrid && window.__wolfReportGrid();",
@@ -479,5 +485,45 @@ fn a_view_is_forwarded_unless_none_or_the_last_forwarded() {
         asks.forwarded(),
         Some("b"),
         "no answer must leave the answer last forwarded as it was; left is the one held"
+    );
+}
+
+#[test]
+fn a_page_is_handed_a_match_string_unless_none_or_the_one_it_holds() {
+    let cases = [
+        (
+            None,
+            Some("A"),
+            Some("A"),
+            "a page handed none since it loaded",
+        ),
+        (Some("A"), Some("A"), None, "a page holding the answer"),
+        (
+            Some("A"),
+            Some("B"),
+            Some("B"),
+            "a page holding another string",
+        ),
+        (Some("A"), None, None, "no answer from core"),
+    ];
+    for (held, answer, due, what) in cases {
+        assert_eq!(
+            paint_due(held, answer),
+            due,
+            "{what}, holding {held:?} and answered {answer:?}, must be handed {due:?}, None \
+             meaning nothing: a string handed again repaints on every wake, one left unhanded \
+             keeps the page's old ranges, and None handed over clears ranges core still holds"
+        );
+    }
+}
+
+#[test]
+fn the_paint_script_hands_the_string_as_a_javascript_literal() {
+    assert_eq!(
+        paint_js(r#"{"version":1,"sets":[]}"#),
+        r#"window.__wolfInPlace && window.__wolfInPlace.paint("{\"version\":1,\"sets\":[]}");"#,
+        "the paint script must hand core's string to the page logic's paint as one JavaScript \
+         string literal, its quotes escaped; the string written in bare is an object, which \
+         paint does not parse"
     );
 }

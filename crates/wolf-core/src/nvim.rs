@@ -733,7 +733,9 @@ impl NvimProcess {
     ///
     /// The helper also sets up the refit, which sends `wolf_refit` for each window
     /// `_G.wolf_set_in_place` lists whose buffer took a unit table
-    /// (`specs/edit-in-place.md#the-refit`).
+    /// (`specs/edit-in-place.md#the-refit`). It also sends `wolf_search_matches` for each buffer
+    /// an in-place window shows, when what its matches are found from changes
+    /// (`specs/edit-in-place.md#search-matches`).
     ///
     /// Both Markdown notifications are gated on a page showing the buffer: a window on any
     /// tabpage shows its preview scratch, or a window `_G.wolf_set_in_place` last listed shows

@@ -16,8 +16,8 @@ use crate::preview::PreviewRenderer;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::redraw::fold::{Effect, Facet, FoldOutcome, NavStep, RedrawFold};
 use crate::render::{
-    InPlaceFrame, InPlaceInfo, MarkdownCursor, PreviewInfo, SharedSnapshot, Snapshot, TabFiles,
-    ThemeColors, ToastDismissal, WinBuffer,
+    InPlaceFrame, InPlaceInfo, MarkdownCursor, PreviewInfo, SearchMatches, SharedSnapshot,
+    Snapshot, TabFiles, ThemeColors, ToastDismissal, WinBuffer,
 };
 use crate::session::protocol::{EditorRecord, RecordedEvent};
 use crate::shared::{CommandQueue, EndRequest, IntentQueue, NavHistoryCell, TrackedCwd, WakeFn};
@@ -215,6 +215,8 @@ enum FacetFields {
         markdown_cursors: HashMap<i64, MarkdownCursor>,
         in_place: HashMap<i64, InPlaceInfo>,
     },
+    /// [`Facet::SearchMatches`].
+    SearchMatches(HashMap<i64, SearchMatches>),
 }
 
 impl FacetFields {
@@ -243,6 +245,7 @@ impl FacetFields {
                 markdown_cursors: state.markdown_cursors.clone(),
                 in_place: state.in_place.clone(),
             },
+            Facet::SearchMatches => Self::SearchMatches(state.search_matches.clone()),
         }
     }
 
@@ -289,6 +292,7 @@ impl FacetFields {
                 snap.markdown_cursors = markdown_cursors;
                 snap.in_place = in_place;
             }
+            Self::SearchMatches(matches) => snap.search_matches = matches,
         }
     }
 }

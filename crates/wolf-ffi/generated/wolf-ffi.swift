@@ -2540,6 +2540,10 @@ extension FfiInPlaceFrameRef {
         RustString(ptr: __swift_bridge__$FfiInPlaceFrame$presentation(ptr))
     }
 
+    public func paint() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiInPlaceFrame$paint(ptr))
+    }
+
     public func html() -> RustString {
         RustString(ptr: __swift_bridge__$FfiInPlaceFrame$html(ptr))
     }

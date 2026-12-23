@@ -276,8 +276,12 @@ struct PaneWidgets {
     /// top-of-page scroll the page reports at load.
     pending_scroll: Cell<Option<f64>>,
     /// The presentation the view's page was last given ([`PaneInner::present_page_frame`]), so
-    /// what the page holds. It belongs to the view and is cleared with it and at a full load.
+    /// what the page holds. It belongs to the view and is cleared with it, at a kind change and
+    /// at a full load ([`PaneWidgets::drop_page_records`]).
     presented: RefCell<Option<String>>,
+    /// The match string the view's page was last handed for its `paint()`
+    /// ([`PaneInner::present_page_frame`]). It is cleared with `presented`.
+    page_paint: RefCell<Option<String>>,
     /// The full loads handed to the view ([`FullLoad`]), in flight from a `load_html` to the
     /// `LoadEvent::Finished` of the last load handed, during which nothing is presented to its
     /// page. It belongs to the view and is cleared with it.
@@ -287,7 +291,7 @@ struct PaneWidgets {
     /// cleared with it.
     grid_asked: Cell<bool>,
     /// The asks of the page's view and the answer last forwarded to core
-    /// ([`PaneInner::ask_page_view`]). It belongs to the view and is cleared with it.
+    /// ([`PaneInner::ask_page_view`]). It is cleared with `presented`.
     view_asks: RefCell<ViewAsks>,
     /// A restored edit pane's saved view, waiting for its tab's shown grids to settle
     /// ([`PaneInner::apply_pending_views`]). While it waits, core holds the pane's view
@@ -349,6 +353,7 @@ impl PaneWidgets {
             pending_fragment: RefCell::new(None),
             pending_scroll: Cell::new(None),
             presented: RefCell::new(None),
+            page_paint: RefCell::new(None),
             full_load: Cell::new(FullLoad::Idle),
             grid_asked: Cell::new(false),
             view_asks: RefCell::new(ViewAsks::default()),
@@ -359,6 +364,16 @@ impl PaneWidgets {
             painted: RefCell::new(None),
             drag_terminal: Cell::new(None),
         }
+    }
+
+    /// Drops what the pane records as handed to its page: the presentation, the match string and
+    /// the asks of its view with the view last forwarded. The view's teardown, a kind change and a
+    /// full load call it, so a page that comes back is handed both strings and forwards its view
+    /// again (`specs/edit-in-place.md#presenting-frames`).
+    fn drop_page_records(&self) {
+        *self.presented.borrow_mut() = None;
+        *self.page_paint.borrow_mut() = None;
+        *self.view_asks.borrow_mut() = ViewAsks::default();
     }
 }
 

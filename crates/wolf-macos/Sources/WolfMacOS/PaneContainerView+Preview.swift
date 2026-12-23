@@ -164,7 +164,8 @@ extension PaneContainerView {
   /// Each edit-in-place page is then presented its window's frame (`presentPageFrames(_:)`), and
   /// asked its grid when its shape changed (`askPageGrid(win:)`). A window whose page stops being
   /// an edit-in-place page drops its grid record, and the pass then ends with `syncGridSizes()`,
-  /// so its pane takes the native cells' size in the same wake.
+  /// so its pane takes the native cells' size in the same wake, and forgets what it recorded as
+  /// handed to the page (`forgetPageRecords(win:)`).
   func syncPreviewWebViews() {
     let wasInPlace = Set(pageKinds.filter { $0.value == .editInPlace }.keys)
     pageKinds.removeAll(keepingCapacity: true)
@@ -189,6 +190,7 @@ extension PaneContainerView {
       if page.kind != .editInPlace {
         pageGridSizes.removeValue(forKey: win)
         pageShapesAsked[win] = nil
+        forgetPageRecords(win: win)
       }
       if let name = page.statusbarName {
         previewNamesByGrid[grid] = name
@@ -430,6 +432,7 @@ extension PaneContainerView {
       // The load's finish presents the window's frame afresh, on the body loaded here.
       pageBodyVersions[win] = load.bodyVersion
       presentedFrames[win] = nil
+      forgetPageRecords(win: win)
       let htmlStart = FrameMetrics.begin()
       // Core's page carries the root style on its `<html>` tag, so the load never paints uncapped.
       let page = pushed.page(previewRootStyles[win] ?? "").toString()
@@ -619,7 +622,8 @@ extension PaneContainerView {
   /// Presents each of `pages` of kind `.editInPlace` that has loaded, with no full load in flight,
   /// its window's frame, when the frame's presentation differs from the one it was last given
   /// (`presentedFrames`), in the script that swaps in the body the frame names when the page shows
-  /// another (`PagePresentationSeam.step`). A preview page that was presented one is deactivated.
+  /// another (`PagePresentationSeam.step`). A preview page that was presented one is deactivated,
+  /// which also clears the ranges its match string painted.
   ///
   /// The presentation's focus is `PagePresentationSeam.isFocused`'s: the pane is the active pane
   /// of a key window.
@@ -644,6 +648,9 @@ extension PaneContainerView {
   /// Presents window `win`'s frame, with `focused` its pane's focus, to its loaded `web` showing
   /// `page`, unless the page shows it already, then asks the page its view
   /// (`askPageView(win:)`). Does nothing while the window has no frame.
+  ///
+  /// It hands the page core's match string when `PagePresentationSeam.paintDue` says so against
+  /// the one last handed (`pagePaints`), in the swap's script when a swap runs.
   private func presentPageFrame(
     win: Int64, page: PageHostSeam.Page, focused: Bool, in web: WKWebView
   ) {
@@ -651,15 +658,26 @@ extension PaneContainerView {
     let presentation = frame.presentation().toString()
     guard !presentation.isEmpty else { return }
     let named = frame.body_version()
+    let paint = frame.paint().toString()
+    let paints = PagePresentationSeam.paintDue(held: pagePaints[win], answer: paint)
+    if paints {
+      pagePaints[win] = paint
+    }
     switch PagePresentationSeam.step(
       shownVersion: pageBodyVersions[win], presented: presentedFrames[win], namedVersion: named,
       presentation: presentation)
     {
     case .none:
+      if paints {
+        handPaint(paint, to: web)
+      }
       return
     case .present:
       presentedFrames[win] = presentation
       evaluatePreviewJS(PagePresentationSeam.presentJS(presentation), in: web)
+      if paints {
+        handPaint(paint, to: web)
+      }
       askMenuCellAgain(win: win)
     case .swapAndPresent:
       presentedFrames[win] = presentation
@@ -669,12 +687,31 @@ extension PaneContainerView {
         sourceBufnr: page.document.sourceBufnr, bodyVersion: named)
       previewSelections[win] = nil
       web.callAsyncJavaScript(
-        PagePresentationSeam.swapAndPresentJS(presentation),
-        arguments: [PagePresentationSeam.htmlArgumentName: frame.html().toString()],
+        PagePresentationSeam.swapAndPresentJS(presentation, painting: paints),
+        arguments: [
+          PagePresentationSeam.htmlArgumentName: frame.html().toString(),
+          PagePresentationSeam.paintArgumentName: paint,
+        ],
         in: nil, in: Self.previewWorld, completionHandler: inPlaceUpdateSettled(win: win))
       askMenuCellAgain(win: win)
     }
     askPageView(win: win)
+  }
+
+  /// Hands `paint`, core's match string, to `web`'s page logic's `paint()` unread.
+  private func handPaint(_ paint: String, to web: WKWebView) {
+    web.callAsyncJavaScript(
+      PagePresentationSeam.paintJS, arguments: [PagePresentationSeam.paintArgumentName: paint],
+      in: nil, in: Self.previewWorld, completionHandler: nil)
+  }
+
+  /// Forgets what window `win`'s page was handed beside its presentation: the match string
+  /// (`pagePaints`) and the asks of its view with the view last forwarded (`pageViews`). A kind
+  /// change, a full load and the web view's teardown call it, so a page that comes back is
+  /// handed both again (`specs/edit-in-place.md#presenting-frames`).
+  func forgetPageRecords(win: Int64) {
+    pagePaints[win] = nil
+    pageViews[win] = nil
   }
 
   /// Asks window `win`'s page the box of the completion popup's cell (`PagePresentationSeam.cellJS`)
@@ -791,7 +828,7 @@ extension PaneContainerView {
     // A page that comes back sends its answer again, though it equals the size last sent.
     pageGridSizes[win] = nil
     pageShapesAsked[win] = nil
-    pageViews[win] = nil
+    forgetPageRecords(win: win)
     if cellAnchor.cell?.win == win {
       cellAnchor.clear()
     }
