@@ -908,7 +908,7 @@ impl Server {
     }
 
     /// Whether to apply `call` from connection `id`: from a connection that is not the driver,
-    /// input first makes it the driver, and a size or the appearance is dropped
+    /// input first makes it the driver, and a size, the appearance or a page's view is dropped
     /// (`specs/sessions.md#the-driver`).
     fn admit(&mut self, id: u64, call: &Call) -> bool {
         if self.driver == Some(id) {

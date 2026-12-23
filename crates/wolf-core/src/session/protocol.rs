@@ -333,7 +333,7 @@ pub enum Call {
 pub(crate) enum DriverRole {
     /// Input: the client becomes the driver before the call applies.
     Input,
-    /// A size or the appearance: dropped.
+    /// A size, the appearance or a page's view: dropped.
     DriverOnly,
     /// Anything else: applied, claiming nothing.
     Other,
