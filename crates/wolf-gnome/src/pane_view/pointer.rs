@@ -30,9 +30,11 @@
 //!    reset-on-grid-change rule is unit-tested instead of living in this file — and
 //!    emits that many discrete `ScrollEvent`s. **Scrolling never changes focus** —
 //!    no `focus_win`, no `PaneOp::Focus`, no `grab_focus`.
-//! 3. A `gtk::EventControllerMotion` whose ONLY job is to record the last
-//!    widget-local pointer position, because GTK's `scroll` signal carries no
-//!    coordinates and the scroll handler needs a cell.
+//! 3. A `gtk::EventControllerMotion` that records the last widget-local pointer
+//!    position for the scroll handler, because GTK's `scroll` signal carries no
+//!    coordinates and the scroll handler needs a cell. It also follows the pointer
+//!    onto and off a scrollbar's strip ([`PaneInner::hover_scrollbar`]), its `leave`
+//!    ending the hover.
 //!
 //! Over a terminal pane all three send to its session instead: the press, drag and
 //! release of the primary, middle and secondary buttons, at the session's cell pixels

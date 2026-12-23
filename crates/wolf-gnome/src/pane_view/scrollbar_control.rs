@@ -202,8 +202,9 @@ impl PaneInner {
         )
     }
 
-    /// Marks the bars' activity, a wheel scroll, a press on a bar or the pointer leaving one,
-    /// which shows an overlay bar, and arms its fade for the delay after it unless a bar is held.
+    /// Marks the bars' activity, a wheel scroll, a press on a bar, a thumb's release, GTK's cancel
+    /// of a held thumb or the pointer leaving a bar, which shows an overlay bar, and arms its fade
+    /// for the delay after it unless a bar is held.
     pub(super) fn scrollbar_activity(self: &Rc<Self>) {
         let shown = self.scrollbar_alpha() >= 1.0;
         self.scrollbar_active_at.set(Some(glib::monotonic_time()));
