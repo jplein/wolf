@@ -48,6 +48,14 @@ A block whose language Neovim cannot highlight is answered `false`, and that ans
 
 A render keeps only its own blocks' answers, which bounds the cache to one document. The cost is that when any two of a core's preview windows render different documents in turn, each render asks again for every block of its own.
 
+## Front matter
+
+`markdown.rs` finds a document's front matter itself, because pulldown-cmark's `ENABLE_YAML_STYLE_METADATA_BLOCKS` and `ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS` do not give its rule. Read in the source of 0.12.2, they look for a block at every unindented block start rather than at the file's first line, refuse one that is empty or opens with a blank line, and read a byte-order mark as text; the block they yield holds only the lines between the delimiters.
+
+The block holds its delimiter lines, as the person chose, so the preview shows the front matter as typed, as a `yaml` or `toml` fence of the same lines would, and every source line from the first through the closing delimiter maps to the block. Measured on the pinned Neovim with Wolf's `init.lua` and the vendored parsers, the YAML parser gives `---` and `...` spans of their own, and the TOML parser leaves `+++` plain, so a TOML block highlights only what lies between its delimiters.
+
+The rest of the document is parsed on its own, from the line after the closing delimiter, with its ranges moved back into the source, so no pass reads the front matter as Markdown: its lines open no heading or paragraph, and a heading after it takes the slug it would take with no front matter.
+
 ## The pushed body
 
 Core renders a previewed source's body itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Output: preview](../../specs/architecture.md#output-preview-core--front-end)).

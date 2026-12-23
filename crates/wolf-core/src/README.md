@@ -88,6 +88,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 ## Preview
 
 - `markdown.rs` purely renders a preview's body and its page, whose head, built once, carries the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)). Its position markers follow [one contract](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract).
+- `markdown.rs` finds a document's front matter itself, never through pulldown-cmark's metadata options, renders it as a `yaml` or `toml` code block holding its delimiter lines, and parses the rest of the document on its own ([why](../../../notes/wolf-core/preview.md#front-matter)).
 - `highlight_cache.rs` keeps code-block highlights until a `wolf_theme` or new default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
 - `preview.rs` pushes each previewed body, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). `preview/link.rs` classifies a clicked link for both front-ends ([why](../../../notes/wolf-core/preview.md#link-classification)).
 
