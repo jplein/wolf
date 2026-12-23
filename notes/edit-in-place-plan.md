@@ -316,7 +316,7 @@ A `:` line holds both options too, since with `incsearch` alone `:%s/pat` still 
 
 ## Specs and docs to change
 
-What is left of step 9, each front-end forwarding its page's mouse events, is specified in [Clicks](../specs/edit-in-place.md#clicks). A helper a step adds takes a heading under [On-demand helpers](../specs/init-lua-contract.md#on-demand-helpers) in `specs/init-lua-contract.md`, linking the section of the spec that owns it.
+What is left of step 9, GNOME forwarding its page's mouse events, is specified in [Clicks](../specs/edit-in-place.md#clicks). A helper a step adds takes a heading under [On-demand helpers](../specs/init-lua-contract.md#on-demand-helpers) in `specs/init-lua-contract.md`, linking the section of the spec that owns it.
 
 ## Order
 
@@ -324,7 +324,7 @@ Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository
 
 Step 6 is built on both front-ends: core, `init.lua` and the page logic hold the page's view, the slice, the cursor's rule during a scroll, the follow rule and the remapped scroll commands, and both front-ends forward the view. Step 7 is built in `init.lua`: the range over a selection, the `ModeChanged` refit, the held range rows and a slice that moves no cursor in a selection, which both front-ends draw as they draw any range.
 
-Step 8 is built: core maps source ranges to a page's rendered text and back, the page logic paints them in `Search`'s and `CurSearch`'s colours, and both front-ends hand each edit-in-place page the string of Neovim's matches, which carries the tentative match while a search pattern is typed. Step 9's core is built: the page logic's `hit(x, y)`, the `PageMouse` route, what core does for each kind of target, `wolf_page_click` and the retarget a click makes. Neither front-end sends a page's mouse events yet.
+Step 8 is built: core maps source ranges to a page's rendered text and back, the page logic paints them in `Search`'s and `CurSearch`'s colours, and both front-ends hand each edit-in-place page the string of Neovim's matches, which carries the tentative match while a search pattern is typed. Step 9 is built on macOS: the page logic's `hit(x, y)`, the `PageMouse` route, what core does for each kind of target, `wolf_page_click` and the retarget a click makes, with macOS forwarding a page's presses, drags and releases. GNOME sends none yet.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.

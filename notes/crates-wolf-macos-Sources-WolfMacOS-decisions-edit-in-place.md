@@ -24,6 +24,8 @@ It runs when the click's focus message arrives, in `focusPreviewPane(win:)`, and
 
 [Decision 5](../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized) makes this pane the exception to forwarding scroll gestures to Neovim. A wheel over the page scrolls it in the web view, and `scrollWheel(with:)` forwards none that reaches the container over a pane whose `Kind.forwardsScroll` is false, anywhere in the pane. The web view does not cover the statusbar strip or a divider band, and a wheel forwarded from there would scroll the hidden grid and move the cursor.
 
+A press on the strip or a band would place the hidden grid's cursor too, so `mouseDown` sends Neovim none over a pane whose `Kind.forwardsPress` is false, and only focuses it, as GNOME's pane does ([Clicks](../specs/edit-in-place.md#clicks)).
+
 The synthetic scrollbar is hidden over every pane that hosts a page, of either kind. With a divider on its right, the web view stops `dividerHitTolerance` short of the pane's edge while `ScrollbarGeometry` places the bar inside that edge, so a sliver of it would show beside the page. `drawScrollbars` reads `pageKinds`, and `PanePaintKey.hostsPage` carries the flag, by the rule that a new input to `draw` joins the paint key.
 
 ## A clicked local link
@@ -31,6 +33,8 @@ The synthetic scrollbar is hidden over every pane that hosts a page, of either k
 A preview's clicked local file goes to `preview_file`, which in an edit-in-place page would turn the pane into a preview pane and drop its mode. So a page whose `Kind.previewsLinkedFiles` is false sends the file straight to `openDeclinedFile(_:inPane:)`, the fate of a file core declines to preview ([Preview trust §4](../specs/preview-trust.md#4-following-a-clicked-link)): a text file, Markdown included, opens in that pane, which keeps its mode, and its history records an edit.
 
 The link's fragment is dropped, since the page shows the cursor's unit on arrival and scrolls only as [Page rules](../specs/edit-in-place-page.md#page-rules) says. A same-file `#anchor` scrolls the page as it does in a preview.
+
+A link clicked with Option is core's, whose press puts the cursor inside the link ([Clicks](../specs/edit-in-place.md#clicks)). So `PreviewNavigationDelegate` cancels a `.linkActivated` navigation whose `modifierFlags` hold Option and follows nothing, by `Kind.followsLink(option:)`, and a preview's page follows it as any click.
 
 The page still reports its scroll through `set_preview_scroll`. Core's capture saves a preview view only for a window of `previews`, so the report changes neither this pane's saved view nor its history, and the fraction is right should the window turn into a preview pane on the same web view.
 
@@ -90,6 +94,16 @@ A kind change and a full load drop it with the page's other records. A pane that
 
 The cost is a scroll Neovim makes itself. With the command of [The slice helper](runtime-nvim-decisions.md#the-slice-helper), its `--only` set to `wolf_refit,flush` and its `wolf_show_slice` steps replaced by `--ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 20, 22, 29)' --eval 'winsaveview()' --ex 'exe "normal! \<C-e>"' --eval 'winsaveview()'`, the refit after Neovim's own `<C-e>` moved the anchor from 20 to 21 with `act` staying 1. The page follows nothing, so its view stays as it was, and core asks no slice for it.
 
+## A press on the page
+
+A press on an edit-in-place page goes to core as [Clicks](../specs/edit-in-place.md#clicks) says. The web view takes every AppKit mouse event over the page, so, as for the click's focus, a capture-phase listener in the page, `PagePresentationSeam.mouseScriptJS`, posts each press, drag and release of the primary button to `PageMouseHandler` at once. `pageMouse(win:_:)` asks the page `hit()` at the event's point and hands core the answer unread. The script and its handler ride every page web view, as the page logic does, and a preview's page asks nothing.
+
+`PagePresentationSeam.HitAsks` keeps one ask out and holds what comes meanwhile, a drag in the place of a drag that waits last, since `hit()` on rendered text takes longer the longer the page ([What `hit()` costs](edit-in-place-measurements-clicks.md#what-hit-costs)). Asked one by one, the drags over a long page would queue faster than it answers, and the release would reach core long after the button rose. No press or release is dropped, since core's gesture needs both.
+
+The container asks every drag, not only those of a gesture pressed on a cell: it reads no answer, and core tells the page's own selection from a click by a drag after a press on rendered text.
+
+A drag that starts on rendered text is the web view's. WebKit makes the page's selection, which `PreviewCopySeam.selectionScriptJS` pushes and Copy reads through `activePaneSelection`, and core makes no click of a press a drag followed. A press on the slot's rows starts none, since the page logic cancels it ([The rows](../specs/edit-in-place-page.md#the-rows)).
+
 ## The skipped grid
 
 The pane's grid is skipped while the page covers it, proved as a preview's is: `isGridOccluded` samples `previewOccluder(forWin:)`, which reads `previewWebViews[win]`, and `PaneOcclusion` decides with its tolerance of zero ([why](crates/wolf-macos/Sources/WolfKeyMap/PaneOcclusion.swift.md#why-the-tolerance-is-zero)). The proof samples the web view whatever page it holds, so it needs nothing of its own for this kind.
@@ -107,9 +121,8 @@ A box scrolled out of the view places the popup as under a cell on the view's ne
 ## Present limitations
 
 - A scroll Neovim makes itself through a unit taller than the viewport, as Neovim's own `<C-e>` run through `:normal!` does, can leave rows at an edge of the viewport empty until the page scrolls ([The page's view](#the-pages-view)).
-- A click in the slot does not place the cursor.
 - Copy takes the page's rendered drag selection when it holds one, as in a preview, and otherwise Neovim's Visual selection. Rendered text is copied, not source.
 - An input method does not compose, as in every editor pane ([Text input](crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)), and `firstRect(forCharacterRange:)` answers `.zero` outside a terminal pane, so a candidate window anchors nowhere.
 - A scroll over the page dismisses no message toast, since the view it sends core is no input that dismisses one (`InputEvent::is_toast_dismissing`).
 - A link's fragment into another file is dropped.
-- Keys typed between a click on the page and its focus message reach the page.
+- Keys typed between a click on the page and its focus message reach the page, and those typed after it but before the answer of the press's `hit()` reach Neovim before the press.

@@ -24,7 +24,7 @@ A preview pane and an edit pane that edits in place differ in where their docume
 
 GTK needs no keyboard answer, which [`PageHostSeam.swift`](../crates/wolf-macos/Sources/WolfKeyMap/PageHostSeam.swift) carries: this front-end's keys are window-global, and a page's web view never takes focus, so every key reaches Neovim over either kind of page.
 
-The page covers its pane below the statusbar strip, so a wheel or a press over the page is WebKit's. Over the strip the drawing area's controllers would forward to Neovim: a wheel would scroll the hidden grid and move its cursor, and a primary press would place the cursor at the grid's first row, though no click places this pane's cursor. So an edit-in-place pane's area forwards no press, drag or wheel, and a press there only focuses the pane. macOS forwards a press on that strip, so the two front-ends differ there.
+The page covers its pane below the statusbar strip, so a wheel or a press over the page is WebKit's. Over the strip the drawing area's controllers would forward to Neovim: a wheel would scroll the hidden grid and move its cursor, and a primary press would place the cursor at the grid's first row, though no click places this pane's cursor. So an edit-in-place pane's area forwards no press, drag or wheel, and a press there only focuses the pane.
 
 The page reports its scroll to core as a preview's does, and core keeps it, but core's capture saves a scroll only for a preview window, and the pane's history records none for an edit entry. An edit-in-place pane's saved view is its cursor and top line, as any edit pane's.
 

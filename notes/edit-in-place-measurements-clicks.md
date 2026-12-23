@@ -2,7 +2,7 @@
 
 Last verified at commit `69dfe58152a3b07fcc1ffaebe3ef0c3ae9f64ebf`.
 
-It holds the measurements behind [Clicks](edit-in-place-measurements.md#clicks): Neovim's mouse input, what the caret functions answer on each engine, and what they answer at a point in the root's margin. As in that note, a measurement given with a `tools/nvim-probe.sh` or `tools/webview-probe.sh` command ran that command, on the host its section names, from the repository root.
+It holds the measurements behind [Clicks](edit-in-place-measurements.md#clicks): Neovim's mouse input, what the caret functions answer on each engine, what they answer at a point in the root's margin, and what `hit()` costs. As in that note, a measurement given with a `tools/nvim-probe.sh` or `tools/webview-probe.sh` command ran that command, on the host its section names, from the repository root.
 
 The macOS runs were on the macOS worker. The Linux runs used the same scripts, written into a `mktemp -d /tmp/p.XXXXXX` directory, with `tools/webview-probe.sh` run directly in the Linux worker's dev shell.
 
@@ -217,3 +217,33 @@ The harnesses that run the active-range fixtures in a real web view lay the page
 - wolf-gnome's `preview_active_range::active_range_fixtures_hold_in_the_dom_under_cage` lays the page out 681 px tall, with its content column from 280, as the `click readings` line a failing run prints gives them, and its root from 260, where its `hit left Kilo` point is x = 130. Its width, 1280 px, is by arithmetic and was not read: wolf-gnome's `root_style` gives the root a `max-width` of `MAX_GRID_COLS` cells of the test's `CAPPED_CELL_W` and `EDITOR_PADDING_PX` on each side, centred. Without the clamp that point answers offset 13, as the 1280 px line does.
 
 So only the wolf-gnome test tells `hit()`'s clamp from its absence at that step, and no macOS test does.
+
+## What `hit()` costs
+
+These ran on macOS, in `WKWebView`. `hit-cost.md` holds 2,000 paragraphs, and `hit-cost.js` presents the first unit's two rows, then times 40 calls of `hit()` at a point in the slot and 40 at a point on the rendered text 50 px above the viewport's foot, and answers each set's median and maximum in milliseconds with the last call's answer:
+
+```sh
+p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
+seq -f 'Paragraph p%04g holds a few words of **bold** text and a [link](https://example.com) here.' 2000 | sed G >"$p/hit-cost.md"
+cat >"$p/hit-cost.js" <<'JS'
+const L = window.__wolfInPlace;
+const run = { col: 0, cells: 4, text: 'line', fg: null, bg: null, sp: null, bold: false, italic: false, underline: false, undercurl: false, strikethrough: false };
+L.present({ frame: { version: 1, first: 1, last: 2, rows: 2, anchor: 0, act: 0, scroll: { seq: 0, cells: 0, align: 0, to: null }, click: { seq: 0, top: 0 } }, lines: [[run], []], cursor: null, focused: true });
+const s = L.slot();
+const time = (x, y) => {
+  const t = [];
+  for (let i = 0; i < 40; i++) {
+    const a = performance.now();
+    L.hit(x, y);
+    t.push(performance.now() - a);
+  }
+  t.sort((a, b) => a - b);
+  return { median: t[20], max: t[39], answer: JSON.parse(L.hit(x, y)) };
+};
+return { units: document.querySelectorAll('[data-wolf-unit]').length, cell: time(s.left + 2, s.top + 2), text: time(s.left + 40, innerHeight - 50) };
+JS
+nix develop --command tools/webview-probe.sh --size 960x600 --markdown crates/wolf-core/tests/testdata/active-range/scrolling.markdown --js-file "$p/hit-cost.js"
+nix develop --command tools/webview-probe.sh --size 960x600 --markdown "$p/hit-cost.md" --js-file "$p/hit-cost.js"
+```
+
+Each ran three times. Over `scrolling.markdown`, whose page holds 80 units, the slot's point answered a median of 0 ms and at most 1 ms, and the text's point a median of 0 to 1 ms and at most 2 ms. Over the 2,000 paragraphs the slot's point answered as fast, and the text's a median of 42 to 45 ms and at most 50 to 53 ms. `performance.now()` answers whole milliseconds in `WKWebView`. WebKitGTK is unmeasured.
