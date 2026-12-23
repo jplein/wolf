@@ -72,7 +72,7 @@ Its tab bar selector matches the bar in either place, and the in-header geometry
 
 The themed background holds while the window is inactive, by the user's decision. libadwaita's own `:backdrop` rules swap both bars to `--headerbar-backdrop-color`, but GTK takes each property from the highest-priority provider with a matching rule before it compares specificity. The one rule at application priority matches in every state, so it outranks them with no `:backdrop` selector of its own, while libadwaita's backdrop dimming of the bars' contents, a filter, stays.
 
-The overlay's children are added empty state, then message toast, then completion popup, then picker, then command palette, then buffer picker, then the terminal pickers, then crash overlay, then restart banner, and that order is the stacking. Project search is not among them: it is a sidebar page.
+The overlay's children are added a pane drag's fill, then empty state, then message toast, then completion popup, then picker, then command palette, then buffer picker, then the terminal pickers, then crash overlay, then restart banner, and that order is the stacking. Project search is not among them: it is a sidebar page.
 
 At most one transient overlay is open — the shell closes the others when it opens one — so their relative order is not observable, while each must sit above the empty state or it would open invisibly in a project-less window. The toast and the popup are above the empty state for the same reason, since a tab's Neovim runs in a project-less window too and its messages have to be readable there, and below every transient overlay so a message is never drawn over rows the user just opened.
 
@@ -101,6 +101,8 @@ A run stays on the tab whose Neovim it started on, while a result opens in the s
 Its list never takes focus, because every streamed batch replaces every row and a destroyed focus widget is the wedge above. For the same reason, focus inside the sidebar is returned to the selected tab's strip before the sidebar or its Search page is hidden: a hidden focus widget leaves the toplevel with none.
 
 Input has two regimes. Keys are global: a capture-phase controller on the window matches this crate's own chords and stops propagation, and a bubble-phase controller offers everything else to the window's own `gtk::IMMulticontext` and routes only what the context declines through the key seam into the selected tab's Neovim, or into the session of a terminal pane that is that tab's active pane ([Terminal panes](terminal-panes.md)). So a bound chord is never also forwarded — and never offered to the input method either, which is the half that is easy to lose.
+
+While a pane drag holds a press or drags a pane, a capture-phase controller on the tab's pane view takes Escape before the bubble-phase one sees it ([The pane drag](the-pane-drag.md#the-held-press)).
 
 What the context claims arrives instead as a `commit` string, and becomes core input through [`im_ui.rs`](../../crates/wolf-gnome/src/im_ui.rs)'s rulebook, or session input through [`terminal/input.rs`](../../crates/wolf-gnome/src/terminal/input.rs)'s.
 

@@ -12,6 +12,7 @@ Its parts hold the rest:
 - [Window structure](wolf-gnome/window-structure.md)
 - [Terminal panes](wolf-gnome/terminal-panes.md)
 - [Pane weights and dividers](wolf-gnome/pane-weights-and-dividers.md)
+- [The pane drag](wolf-gnome/the-pane-drag.md)
 - [The accelerator namespace](wolf-gnome/the-accelerator-namespace.md)
 - [Application state](wolf-gnome/application-state.md)
 - [Crash and stall recovery](wolf-gnome/crash-and-stall-recovery.md)
@@ -107,6 +108,10 @@ Each terminal pane paints through a backing surface of its own, and its input, s
 ## Pane weights and dividers
 
 A weight is a proportion of width everywhere it appears, and a divider drag moves the adjacent pair on a right-leaning chain of `gtk::Paned`. [Pane weights and dividers](wolf-gnome/pane-weights-and-dividers.md) gives the reasons and the two floors under a divider.
+
+## The pane drag
+
+A press that arms a pane drag is held back until it moves past GTK's threshold or comes up as a click, its modifier is Ctrl+Alt because GNOME's window manager takes Super, and a preview's page keeps its own Ctrl+Alt press. [The pane drag](wolf-gnome/the-pane-drag.md) gives the reasons and what GTK cancels.
 
 ## The accelerator namespace
 
