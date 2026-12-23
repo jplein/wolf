@@ -31,7 +31,7 @@ A new fixture needs no test of its own here, and holds no image or link but a `d
 
 `preview_active_range.rs` runs every fixture of wolf-core's `tests/testdata/active-range/` the same way, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation of [Active range](../../../../specs/edit-in-place-page.md#active-range) in its scenario's readings ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_active_range::` runs them.
 
-Each page's root is capped narrower than the cage's viewport, and a page whose content column starts within the root's padding fails as a premise. `cell.markdown` also runs on a full-width root, whose content column must start within it.
+Each page's root is capped narrower than the cage's viewport, and a page whose content column starts within the root's padding fails as a premise. `cell.markdown` also runs on a full-width root, whose content column must start within its padding.
 
 ## Smoke conventions
 
