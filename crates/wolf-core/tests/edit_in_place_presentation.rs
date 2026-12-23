@@ -22,9 +22,10 @@
 //! over `vim.mpack.Session`, run by `nvim --clean -l`, which spawned
 //! `nvim --embed --clean -u runtime/nvim/init.lua -i NONE` and attached at 40 by 20 with
 //! `ext_linegrid`, `ext_multigrid`, `ext_popupmenu`, `ext_messages` and `rgb`, as core attaches,
-//! or with `tools/nvim-probe.sh` where it says so. Those of P3 and P6 to P8 ran from the
+//! or with `tools/nvim-probe.sh` where it says so. Those of P3, P6 and P7 ran from the
 //! repository root over a block like [`wrap_doc`]'s at 40 columns, three `code NN` lines and a
-//! line of 200 `x` to a group, which these shell variables build and hand the probe:
+//! line of 200 `x` to a group, and P8's over `TALL`'s block; these shell variables build both
+//! and hand them to the probe:
 //!
 //! - `DOC='lua local l = { "# Wrap heading", "", "```text" } for g = 0, 11 do for k = 1, 3 do
 //!   l[#l + 1] = string.format("code %02d", g * 3 + k) end l[#l + 1] = string.rep("x", 200) end
