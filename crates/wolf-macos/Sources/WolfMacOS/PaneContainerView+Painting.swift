@@ -258,6 +258,25 @@ extension PaneContainerView {
     ctx.restoreGState()
   }
 
+  /// Paints pane `pane`'s statusbar strip as `draw` paints it, with its top-left corner at
+  /// `origin` in `ctx`, for a pane drag's ghost; nothing when the pane shows no grid.
+  func paintStrip(of pane: PaneId, at origin: CGPoint, ctx: CGContext) {
+    guard let paneRect = paneRects().first(where: { $0.0 == pane })?.1,
+      let grid = panes[pane]?.boundGrid
+    else { return }
+    let strip = statusbarRect(ofPane: paneRect)
+    ctx.saveGState()
+    // `draw`'s text settings, so the copy's text keeps the strip's weight.
+    ctx.setShouldAntialias(true)
+    ctx.setShouldSmoothFonts(false)
+    ctx.translateBy(x: origin.x - strip.minX, y: origin.y - strip.minY)
+    paintStatusbar(
+      into: strip, grid: grid, paneRect: paneRect, active: pane == activePane,
+      fg: WolfColor.packed(handle.default_fg(), fallback: WolfColor.fallbackFgRgb),
+      bg: WolfColor.packed(handle.default_bg(), fallback: WolfColor.fallbackBgRgb), ctx: ctx)
+    ctx.restoreGState()
+  }
+
   /// The opaque sRGB `NSColor` of a packed `StatusbarText` colour, in the colour space
   /// the strip fill uses (see `WolfColor`).
   private func nsColor(packed: UInt32) -> NSColor {

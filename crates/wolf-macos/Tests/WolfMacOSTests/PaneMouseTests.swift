@@ -14,8 +14,9 @@ import XCTest
 /// smallest pane in cells over the area the view reports. The view's is the stricter, so the
 /// two tell a drag the view clamped from one core clamped alone.
 ///
-/// A pane drag's tests, W4 to W9, press on a pane's title strip or with Command and read the
-/// fill over the drop target, `dropOverlay`, and the drag's phase from the view.
+/// A pane drag's tests, W4 to W9 and W15 to W17, press on a pane's title strip or with Command
+/// and read the fill over the drop target, `dropOverlay`, the ghost of the dragged pane's title
+/// strip, `dragGhost`, and the drag's phase from the view.
 ///
 /// A scrollbar's tests, W10 to W14, build the `ScrollbarGeometry` they press from the rows core
 /// publishes and the pane's rects, never through the view's own `scrollbar(of:at:)`, so a bar
@@ -874,5 +875,289 @@ final class PaneMouseTests: XCTestCase {
         + " \(container.scrollbarDrag != nil), frames \(container.scrollbarFrameTimer != nil). A"
         + " held thumb would scroll a window the fresh Neovim numbers anew")
     container.mouseUp(with: up)
+  }
+
+  // MARK: - W15 to W17: a pane drag's ghost
+
+  /// The largest sRGB distance a ghost's pixel may lie from the strip's pixel it copies.
+  private let ghostColorTolerance: CGFloat = 0.02
+  /// The most a ghost's pixel's alpha may stray from `PaneDragSeam.ghostOpacity`.
+  private let ghostAlphaTolerance: CGFloat = 0.01
+
+  /// Whether the drag's ghost shows in `container`.
+  private func ghostShows(_ container: PaneContainerView) -> Bool {
+    !container.dragGhost.isHidden && container.dragGhost.superview === container
+  }
+
+  /// Whether `lower` is `container`'s subview directly below its subview `upper`.
+  private func directlyBelow(
+    _ lower: NSView, _ upper: NSView, in container: PaneContainerView
+  ) -> Bool {
+    guard let i = container.subviews.firstIndex(where: { $0 === lower }),
+      let j = container.subviews.firstIndex(where: { $0 === upper })
+    else { return false }
+    return i + 1 == j
+  }
+
+  /// `container`'s subviews by type, bottom first.
+  private func stack(_ container: PaneContainerView) -> [String] {
+    container.subviews.map { String(describing: type(of: $0)) }
+  }
+
+  /// Checks that the ghost's own capture copies strip `s` as `reference`, the container's
+  /// capture before the press, shows it: over the strip's left half, clear of the divider and
+  /// the scrollbar, the ghost's rows from its top match the strip's from `skip` below the strip's
+  /// top, each at `PaneDragSeam.ghostOpacity`. It prints the largest deviations it read.
+  ///
+  /// Rests on a capture of a view carrying the view's own `alphaValue` in its pixels, and on its
+  /// content not depending on where the view's frame lies, both measured in a scratch window.
+  private func assertGhostCopies(
+    _ s: CGRect, skip: CGFloat, of reference: RenderedView, in container: PaneContainerView,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let ghost = container.dragGhost
+    let width = (s.width / 2).rounded(.down)
+    let rows = min(ghost.bounds.height, s.height - skip).rounded(.down)
+    let want = reference.colors(
+      in: CGRect(x: s.minX, y: s.minY + skip, width: width, height: rows), of: container)
+    let got = OffscreenRenderer.capture(ghost).colors(
+      in: CGRect(x: 0, y: 0, width: width, height: rows), of: ghost)
+    guard let first = want.first, want.contains(where: { colorDistance($0, first) > 0.25 })
+    else {
+      XCTFail(
+        "premise: the strip's \(width) by \(rows) pt left half from \(skip) pt below its top must"
+          + " hold ink, or a blank ghost would match it", file: file, line: line)
+      return
+    }
+    guard got.count == want.count else {
+      XCTFail(
+        "premise: the ghost's \(width) by \(rows) pt must capture as many pixels as the strip's:"
+          + " \(got.count) of \(want.count)", file: file, line: line)
+      return
+    }
+    let opacity = CGFloat(PaneDragSeam.ghostOpacity)
+    let distance = zip(got, want).map { colorDistance($0, $1) }.max() ?? 0
+    let alpha = got.map { abs($0.alphaComponent - opacity) }.max() ?? 0
+    print(
+      "ghost pixel check over \(got.count) pixels: largest distance \(distance), largest alpha"
+        + " deviation \(alpha)")
+    XCTAssertLessThan(
+      distance, ghostColorTolerance,
+      "the ghost's \(width) by \(rows) pt from its top must copy the strip's left half from"
+        + " \(skip) pt below its top; a pixel lies \(distance) in sRGB from the strip's, past"
+        + " \(ghostColorTolerance)", file: file, line: line)
+    XCTAssertLessThan(
+      alpha, ghostAlphaTolerance,
+      "every ghost pixel's alpha must be PaneDragSeam.ghostOpacity \(opacity); one strays"
+        + " \(alpha), past \(ghostAlphaTolerance). Near 0.5 means an opaque or a clear pixel",
+      file: file, line: line)
+  }
+
+  /// W15: a press on the left pane's title strip, a quarter of the way into it, shows no ghost
+  /// short of the threshold. Past it, a translucent copy of the strip keeps the grabbed point
+  /// under the pointer, directly below `overlayFloor`, and takes no click. Over a target it lies
+  /// directly above the fill, clipped to the view; outside the window it hides; the drop hides it.
+  func testAStripDragsGhostFollowsThePointerUntilTheDrop() {
+    guard let fixture = TerminalViewFixture() else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+    let ghost = container.dragGhost
+    guard let (left, right, l, r) = sides(fixture) else { return }
+    let s = container.statusbarRect(ofPane: l)
+    let threshold = PaneDragSeam.threshold
+    let start = CGPoint(x: s.minX + s.width / 4, y: s.minY + s.height / 4)
+    let begun = CGPoint(x: start.x + 4 * threshold, y: start.y)
+    let over = CGPoint(x: r.maxX - 2, y: r.midY)
+    let outside = CGPoint(x: container.bounds.maxX + 8, y: r.midY)
+    guard let down = fixture.mouseEvent(.leftMouseDown, at: start),
+      let nudge = fixture.mouseEvent(
+        .leftMouseDragged, at: CGPoint(x: start.x + threshold / 2, y: start.y)),
+      let past = fixture.mouseEvent(.leftMouseDragged, at: begun),
+      let onTarget = fixture.mouseEvent(.leftMouseDragged, at: over),
+      let away = fixture.mouseEvent(.leftMouseDragged, at: outside),
+      let back = fixture.mouseEvent(.leftMouseDragged, at: over),
+      let up = fixture.mouseEvent(.leftMouseUp, at: over)
+    else { return }
+    // The strip moved by the pointer's motion from `start` to `point`, unclipped.
+    func carried(to point: CGPoint) -> CGRect {
+      s.offsetBy(dx: point.x - start.x, dy: point.y - start.y)
+    }
+    let reference = fixture.renderer.render()
+
+    container.mouseDown(with: down)
+    container.mouseDragged(with: nudge)
+    guard case .held = container.paneDrag.phase else {
+      XCTFail("premise: the nudged press on the strip must be held: \(container.paneDrag.phase)")
+      return
+    }
+    XCTAssertTrue(
+      ghost.isHidden,
+      "a press moved short of the threshold must show no ghost; read frame \(ghost.frame), in the"
+        + " container \(ghost.superview === container)")
+
+    container.mouseDragged(with: past)
+    let whole = carried(to: begun)
+    XCTAssertTrue(
+      ghostShows(container) && near(ghost.frame, whole),
+      "past the threshold the ghost must show the strip moved with the pointer, \(whole); read"
+        + " hidden \(ghost.isHidden), in the container \(ghost.superview === container), frame"
+        + " \(ghost.frame)")
+    XCTAssertEqual(
+      ghost.alphaValue, CGFloat(PaneDragSeam.ghostOpacity), accuracy: 1e-6,
+      "the ghost must be at PaneDragSeam.ghostOpacity")
+    XCTAssertTrue(
+      directlyBelow(ghost, container.overlayFloor, in: container),
+      "the ghost must be the subview directly below overlayFloor, above every pane's view; read"
+        + " \(stack(container)), bottom first")
+    let middle = container.convert(
+      CGPoint(x: ghost.frame.midX, y: ghost.frame.midY), to: container.superview)
+    let hit = container.hitTest(middle)
+    XCTAssertFalse(
+      hit === ghost,
+      "a click over the ghost must reach what lies under it, not the ghost; read"
+        + " \(String(describing: hit))")
+    assertGhostCopies(s, skip: 0, of: reference, in: container)
+
+    container.mouseDragged(with: onTarget)
+    let clipped = carried(to: over).intersection(container.bounds)
+    XCTAssertTrue(
+      ghostShows(container) && near(ghost.frame, clipped),
+      "over the right pane's right edge the ghost must show the part of \(carried(to: over))"
+        + " inside the view, \(clipped); read hidden \(ghost.isHidden), frame \(ghost.frame)."
+        + " \(whole) means it stayed where the drag began")
+    XCTAssertFalse(
+      container.dropOverlay.isHidden, "premise: the drag must fill the right pane's right edge")
+    XCTAssertTrue(
+      directlyBelow(container.dropOverlay, ghost, in: container)
+        && directlyBelow(ghost, container.overlayFloor, in: container),
+      "the fill must be directly below the ghost, and the ghost directly below overlayFloor;"
+        + " read \(stack(container)), bottom first")
+
+    container.mouseDragged(with: away)
+    let part = carried(to: outside).intersection(container.bounds)
+    XCTAssertFalse(
+      part.isEmpty,
+      "premise: the view must hold part of the strip moved to \(outside), or the clip alone hides"
+        + " the ghost")
+    XCTAssertTrue(
+      ghost.isHidden,
+      "the pointer at \(outside), outside the window, must hide the ghost, of which the view"
+        + " holds \(part); read frame \(ghost.frame)")
+
+    container.mouseDragged(with: back)
+    XCTAssertTrue(
+      ghostShows(container), "premise: the pointer back over the right edge must show the ghost")
+    container.mouseUp(with: up)
+    XCTAssertEqual(
+      container.paneLayout?.leaves(), [right, left],
+      "premise: the release over the right pane's right edge must move the left pane there")
+    XCTAssertTrue(
+      ghost.isHidden, "the drop must hide the ghost; read frame \(ghost.frame) still shown")
+  }
+
+  /// W16: a Command press in the right pane, below its strip, dragged past the threshold shows
+  /// the strip's copy with the press's offset from its left edge and its vertical middle on the
+  /// pointer. Above the view's top it shows the part inside, the strip's rows from that depth,
+  /// and a release over no target hides it.
+  func testACommandDragsGhostCentresTheStripOnThePointerUntilACancel() {
+    guard let fixture = TerminalViewFixture() else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+    let ghost = container.dragGhost
+    guard let (left, right, l, r) = sides(fixture) else { return }
+    let s = container.statusbarRect(ofPane: r)
+    guard s.minX == s.minX.rounded() else {
+      XCTFail(
+        "premise: the right strip must start on a whole point, \(s.minX), or its pixels and the"
+          + " ghost's fall in different columns")
+      return
+    }
+    let threshold = PaneDragSeam.threshold
+    let clip: CGFloat = 6
+    let start = CGPoint(x: r.minX + r.width / 4, y: r.midY)
+    let p1 = CGPoint(x: start.x - 4 * threshold, y: start.y)
+    let p2 = CGPoint(x: l.midX, y: s.minY + s.height / 2 - clip)
+    let middle = CGPoint(x: l.midX, y: l.midY)
+    guard let down = fixture.mouseEvent(.leftMouseDown, at: start, modifierFlags: .command),
+      let first = fixture.mouseEvent(.leftMouseDragged, at: p1, modifierFlags: .command),
+      let second = fixture.mouseEvent(.leftMouseDragged, at: p2, modifierFlags: .command),
+      let none = fixture.mouseEvent(.leftMouseDragged, at: middle, modifierFlags: .command),
+      let up = fixture.mouseEvent(.leftMouseUp, at: middle, modifierFlags: .command)
+    else { return }
+    // The strip with the press's offset from its left edge and its middle on `point`, unclipped.
+    func centred(on point: CGPoint) -> CGRect {
+      CGRect(
+        x: point.x - (start.x - s.minX), y: point.y - s.height / 2, width: s.width,
+        height: s.height)
+    }
+    let reference = fixture.renderer.render()
+
+    container.mouseDown(with: down)
+    container.mouseDragged(with: first)
+    let whole = centred(on: p1)
+    XCTAssertTrue(
+      ghostShows(container) && near(ghost.frame, whole),
+      "a Command drag's ghost must lie \(start.x - s.minX) pt left of the pointer at \(p1) and"
+        + " centred on its y, \(whole); read hidden \(ghost.isHidden), frame \(ghost.frame)")
+
+    container.mouseDragged(with: second)
+    let clipped = centred(on: p2).intersection(container.bounds)
+    XCTAssertTrue(
+      abs(clipped.height - (s.height - clip)) < 0.01,
+      "premise: the strip centred on \(p2) must reach \(clip) pt above the view, leaving"
+        + " \(clipped)")
+    XCTAssertTrue(
+      ghostShows(container) && near(ghost.frame, clipped),
+      "the ghost reaching \(clip) pt above the view must show the part inside it, \(clipped);"
+        + " read hidden \(ghost.isHidden), frame \(ghost.frame)")
+    assertGhostCopies(s, skip: clip, of: reference, in: container)
+
+    container.mouseDragged(with: none)
+    XCTAssertTrue(
+      container.dropOverlay.isHidden, "premise: the left pane's middle must be no drop target")
+    container.mouseUp(with: up)
+    XCTAssertTrue(
+      ghost.isHidden,
+      "a release over no target must hide the ghost; read frame \(ghost.frame) still shown")
+    XCTAssertEqual(
+      container.paneLayout?.leaves(), [left, right],
+      "premise: a release over no target must move nothing")
+  }
+
+  /// W17: Escape during a strip drag hides its ghost, and so does a crash-restart's reset during
+  /// another.
+  func testEscapeAndACrashRestartRemoveTheGhost() {
+    guard let fixture = TerminalViewFixture() else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+    let ghost = container.dragGhost
+    guard let (_, _, l, _) = sides(fixture) else { return }
+    let start = strip(container, l)
+    let past = CGPoint(x: start.x + 4 * PaneDragSeam.threshold, y: start.y)
+    guard let down = fixture.mouseEvent(.leftMouseDown, at: start),
+      let moved = fixture.mouseEvent(.leftMouseDragged, at: past),
+      let up = fixture.mouseEvent(.leftMouseUp, at: past),
+      let escape = fixture.keyEvent(escapeKey, characters: "\u{1b}"),
+      let downAgain = fixture.mouseEvent(.leftMouseDown, at: start),
+      let movedAgain = fixture.mouseEvent(.leftMouseDragged, at: past),
+      let upAgain = fixture.mouseEvent(.leftMouseUp, at: past)
+    else { return }
+
+    container.mouseDown(with: down)
+    container.mouseDragged(with: moved)
+    XCTAssertTrue(ghostShows(container), "premise: a strip drag must show the ghost")
+    container.keyDown(with: escape)
+    XCTAssertTrue(
+      ghost.isHidden, "Escape must hide the drag's ghost; read frame \(ghost.frame) still shown")
+    container.mouseUp(with: up)
+
+    container.mouseDown(with: downAgain)
+    container.mouseDragged(with: movedAgain)
+    XCTAssertTrue(ghostShows(container), "premise: a second strip drag must show the ghost")
+    container.resetAfterRestart()
+    XCTAssertTrue(
+      ghost.isHidden,
+      "a crash-restart's reset must hide the drag's ghost; read frame \(ghost.frame) still shown")
+    container.mouseUp(with: upAgain)
   }
 }

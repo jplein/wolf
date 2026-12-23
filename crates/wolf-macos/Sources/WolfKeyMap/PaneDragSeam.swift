@@ -1,4 +1,4 @@
-// A pane drag's decisions: which press arms one, when its motion starts it, and its release.
+// A pane drag's decisions: which press arms one, when its motion starts it, its release and ghost.
 
 import Foundation
 
@@ -39,6 +39,24 @@ public struct PaneDragSeam: Equatable {
   /// The opacity of the `NSColor.systemBlue` fill over a drop target, at which the pane's text
   /// stays faintly visible through it.
   public static let overlayOpacity: Double = 0.6
+
+  /// The opacity of a drag's ghost, the copy of the dragged pane's title strip under the pointer,
+  /// at which the panes under it show through at half strength.
+  public static let ghostOpacity: Double = 0.5
+
+  /// Where a drag's ghost of the dragged pane's title strip lies, as `ghost` places it.
+  public struct Ghost: Equatable {
+    /// The whole copy, the strip's size, where the pointer puts it.
+    public let rect: Rect
+    /// The part of `rect` inside the pane area, which the view shows.
+    public let visible: Rect
+
+    /// Creates a ghost from its components.
+    public init(rect: Rect, visible: Rect) {
+      self.rect = rect
+      self.visible = visible
+    }
+  }
 
   /// Where a drag drops its pane, as core's `drop_target` gives it.
   public struct Target: Equatable {
@@ -160,5 +178,36 @@ public struct PaneDragSeam: Equatable {
     guard keyCode == VK.escape, phase != .idle else { return false }
     phase = .idle
     return true
+  }
+
+  /// The ghost of a drag pressed at `press` on the pane whose title strip is `strip`, with the
+  /// pointer at `pointer`, clipped to `paneArea`: `nil` while the pointer is outside `window`, or
+  /// the ghost wholly outside the pane area. All of them share the view's flipped coordinates.
+  ///
+  /// A press on the strip keeps the point it grabbed under the pointer. A press elsewhere in the
+  /// pane, which only Command arms, keeps its offset from the strip's left edge, and so the
+  /// pointer's fraction of the pane's width, which the strip spans, and puts the pointer at the
+  /// strip's vertical middle.
+  public static func ghost(
+    press: (x: Double, y: Double), strip: Rect, pointer: (x: Double, y: Double), paneArea: Rect,
+    window: Rect
+  ) -> Ghost? {
+    guard holds(window, pointer) else { return nil }
+    let grabY = holds(strip, press) ? press.y - strip.y : strip.h / 2
+    let rect = Rect(
+      x: pointer.x - (press.x - strip.x), y: pointer.y - grabY, w: strip.w, h: strip.h)
+    let left = max(rect.x, paneArea.x)
+    let top = max(rect.y, paneArea.y)
+    let right = min(rect.x + rect.w, paneArea.x + paneArea.w)
+    let bottom = min(rect.y + rect.h, paneArea.y + paneArea.h)
+    guard left < right, top < bottom else { return nil }
+    return Ghost(rect: rect, visible: Rect(x: left, y: top, w: right - left, h: bottom - top))
+  }
+
+  /// Whether `rect` holds `point`, its left and top edges included and its right and bottom ones
+  /// not, as `CGRect.contains(_:)` decides the view's press on a title strip.
+  private static func holds(_ rect: Rect, _ point: (x: Double, y: Double)) -> Bool {
+    point.x >= rect.x && point.x < rect.x + rect.w && point.y >= rect.y
+      && point.y < rect.y + rect.h
   }
 }

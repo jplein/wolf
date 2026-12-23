@@ -1,4 +1,4 @@
-// PaneContainerView's pane drag: the press it holds back, its drop target's fill, and the move.
+// PaneContainerView's pane drag: the press it holds back, its target's fill, its ghost, the move.
 
 import AppKit
 import WolfFFI
@@ -20,18 +20,19 @@ extension PaneContainerView {
       mayDrag: hit.map { handle.pane_may_drag($0.0) } ?? false,
       x: Double(point.x), y: Double(point.y))
     if armed {
-      heldPanePress = (event, web)
+      heldPanePress = (event, web, point)
     }
     return armed
   }
 
-  /// Follows a held press or a drag to `point`, filling the drop target core gives there;
-  /// `false` when none is held, so the motion is not the drag's.
+  /// Follows a held press or a drag to `point`, filling the drop target core gives there and
+  /// moving the ghost; `false` when none is held, so the motion is not the drag's.
   func movePaneDrag(to point: CGPoint) -> Bool {
     guard paneDrag.isActive else { return false }
     guard let pane = paneDrag.move(x: Double(point.x), y: Double(point.y)) else { return true }
     paneDrag.retarget(dropTarget(of: pane, at: point))
     showDropTarget()
+    showGhost(of: pane, at: point)
     return true
   }
 
@@ -53,11 +54,13 @@ extension PaneContainerView {
       }
     case .move(let pane, let target):
       hideDropTarget()
+      hideGhost()
       handle.pane_move(pane, target.pane, target.edge.rawValue)
       applyLayout()
       onLayoutChanged?()
     case .cancel:
       hideDropTarget()
+      hideGhost()
     }
     return true
   }
@@ -68,6 +71,7 @@ extension PaneContainerView {
     guard paneDrag.key(keyCode: event.keyCode) else { return false }
     heldPanePress = nil
     hideDropTarget()
+    hideGhost()
     return true
   }
 
@@ -76,6 +80,7 @@ extension PaneContainerView {
     paneDrag = PaneDragSeam()
     heldPanePress = nil
     hideDropTarget()
+    hideGhost()
   }
 
   /// Core's drop target of a drag of `pane` with the pointer at `point`, over the shown panes.
@@ -105,6 +110,37 @@ extension PaneContainerView {
   /// Hides the drop target's fill.
   private func hideDropTarget() {
     dropOverlay.isHidden = true
+  }
+
+  /// Shows the drag's ghost of `pane`'s title strip where `PaneDragSeam.ghost` places it for the
+  /// pointer at `point`, directly below `overlayFloor` and so above the drop target's fill, or
+  /// hides it where the seam places none.
+  private func showGhost(of pane: PaneId, at point: CGPoint) {
+    guard let press = heldPanePress?.point, let windowRect,
+      let paneRect = paneRects().first(where: { $0.0 == pane })?.1,
+      let ghost = PaneDragSeam.ghost(
+        press: (x: Double(press.x), y: Double(press.y)),
+        strip: rect(from: statusbarRect(ofPane: paneRect)),
+        pointer: (x: Double(point.x), y: Double(point.y)),
+        paneArea: Rect(x: 0, y: 0, w: Double(bounds.width), h: Double(paneAreaHeight)),
+        window: windowRect)
+    else { return hideGhost() }
+    addSubview(dragGhost, positioned: .below, relativeTo: overlayFloor)
+    dragGhost.frame = CGRect(
+      x: ghost.visible.x, y: ghost.visible.y, width: ghost.visible.w, height: ghost.visible.h)
+    dragGhost.show(
+      pane: pane, of: self,
+      stripOrigin: CGPoint(x: ghost.rect.x - ghost.visible.x, y: ghost.rect.y - ghost.visible.y))
+  }
+
+  /// Hides the drag's ghost.
+  private func hideGhost() {
+    dragGhost.isHidden = true
+  }
+
+  /// The window's frame, its titlebar included, in this view's coordinates; `nil` outside one.
+  private var windowRect: Rect? {
+    window.map { rect(from: convert(NSRect(origin: .zero, size: $0.frame.size), from: nil)) }
   }
 }
 

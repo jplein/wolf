@@ -83,11 +83,14 @@ final class PaneContainerView: NSView {
   var draggingDrawerEdge = false
   /// The pane drag a left press armed, until its release or Escape.
   var paneDrag = PaneDragSeam()
-  /// The press `paneDrag` holds back, and the preview web view it came through, if any, which
-  /// a release short of the threshold delivers as a click.
-  var heldPanePress: (event: NSEvent, web: PreviewWebView?)?
+  /// The press `paneDrag` holds back, the preview web view it came through, if any, and where it
+  /// landed. A release short of the threshold delivers it as a click, and a drag's ghost keeps
+  /// the point it grabbed under the pointer.
+  var heldPanePress: (event: NSEvent, web: PreviewWebView?, point: CGPoint)?
   /// The fill over a pane drag's drop target.
   let dropOverlay = PaneDropOverlayView(frame: .zero)
+  /// A pane drag's ghost of the dragged pane's title strip, under the pointer.
+  let dragGhost = PaneDragGhostView(frame: .zero)
 
   /// The saved tab a launch restore asked core to rebuild, whose saved preview scrolls
   /// `seedRestoredViews()` seeds once core's restore leaves waiting.

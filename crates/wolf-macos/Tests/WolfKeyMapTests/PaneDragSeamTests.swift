@@ -1,5 +1,5 @@
 // PaneDragSeam's decisions: which press arms a pane drag, when it starts, and what its release
-// and Escape do; and the decoding of core's drop target.
+// and Escape do; where its ghost lies; and the decoding of core's drop target.
 
 import XCTest
 
@@ -206,5 +206,85 @@ final class PaneDragSeamTests: XCTestCase {
     XCTAssertTrue(seam.isActive, "a drag must be active")
     _ = seam.release()
     XCTAssertFalse(seam.isActive, "a released drag must be inactive")
+  }
+
+  // MARK: - PD12 to PD16: the ghost
+
+  /// The right pane's title strip, in a 960 by 640 pane area whose window's titlebar is 32 tall.
+  private let strip = Rect(x: 480, y: 0, w: 480, h: 40)
+  private let area = Rect(x: 0, y: 0, w: 960, h: 640)
+  private let window = Rect(x: 0, y: -32, w: 960, h: 672)
+  /// A press on `strip`, a quarter of its width and height in.
+  private let onStrip = (x: 600.0, y: 10.0)
+
+  /// The ghost of a press at `press` with the pointer at `pointer`, over `area` in `window`.
+  private func ghost(
+    _ press: (x: Double, y: Double), _ pointer: (x: Double, y: Double), window: Rect? = nil
+  ) -> PaneDragSeam.Ghost? {
+    PaneDragSeam.ghost(
+      press: press, strip: strip, pointer: pointer, paneArea: area, window: window ?? self.window)
+  }
+
+  /// PD12: a drag pressed on the title strip keeps the point it grabbed under the pointer.
+  func testAStripDragsGhostKeepsTheGrabbedPointUnderThePointer() {
+    let rect = Rect(x: 180, y: 190, w: 480, h: 40)
+    XCTAssertEqual(
+      ghost(onStrip, (x: 300, y: 200)), PaneDragSeam.Ghost(rect: rect, visible: rect),
+      "a press 120 by 10 into the strip must put the ghost's corner 120 by 10 up and left of the"
+        + " pointer at (300, 200), the strip's size and wholly shown. A corner 20 above the"
+        + " pointer means the strip's press was taken for a Command press")
+  }
+
+  /// PD13: a Command drag pressed in the pane below its strip keeps the press's fraction of the
+  /// pane's width and puts the pointer at the strip's vertical middle.
+  func testACommandDragsGhostKeepsTheFractionAndCentresThePointer() {
+    let rect = Rect(x: 180, y: 180, w: 480, h: 40)
+    XCTAssertEqual(
+      ghost((x: 600, y: 300), (x: 300, y: 200)), PaneDragSeam.Ghost(rect: rect, visible: rect),
+      "a press a quarter of the pane's width in, below the strip, must put the ghost's left edge"
+        + " a quarter of its width left of the pointer at (300, 200) and its middle on the"
+        + " pointer's y. A top 300 above the pointer means the press kept its grabbed point")
+  }
+
+  /// PD14: the pane area clips a ghost reaching past each of its edges, the whole copy kept.
+  func testThePaneAreaClipsTheGhostAtEachEdge() {
+    let cases: [(edge: String, pointer: (x: Double, y: Double), visible: Rect)] = [
+      ("left", (20, 200), Rect(x: 0, y: 190, w: 380, h: 40)),
+      ("right", (950, 200), Rect(x: 830, y: 190, w: 130, h: 40)),
+      ("top", (300, 5), Rect(x: 180, y: 0, w: 480, h: 35)),
+      ("bottom", (300, 630), Rect(x: 180, y: 620, w: 480, h: 20)),
+    ]
+    for (edge, pointer, visible) in cases {
+      let rect = Rect(x: pointer.x - 120, y: pointer.y - 10, w: 480, h: 40)
+      XCTAssertEqual(
+        ghost(onStrip, pointer), PaneDragSeam.Ghost(rect: rect, visible: visible),
+        "a ghost reaching past the pane area's \(edge) edge must show only \(visible) of \(rect)")
+    }
+  }
+
+  /// PD15: no ghost shows while the pointer is outside the window, even where the pane area
+  /// would show part of it.
+  func testNoGhostShowsWithThePointerOutsideTheWindow() {
+    for pointer in [(x: -5.0, y: 200.0), (x: 965.0, y: 200.0), (x: 300.0, y: 645.0)] {
+      XCTAssertNil(
+        ghost(onStrip, pointer),
+        "the pointer at \(pointer), outside the window \(window), must show no ghost; a ghost"
+          + " means the pane area's clip alone decided")
+    }
+  }
+
+  /// PD16: a ghost wholly outside the pane area shows nothing, though the pointer is in the
+  /// window, and one partly over the area shows that part.
+  func testAGhostWhollyOutsideThePaneAreaShowsNothing() {
+    let wide = Rect(x: -500, y: -32, w: 1460, h: 672)
+    XCTAssertNil(
+      ghost(onStrip, (x: -400, y: 200), window: wide),
+      "a ghost left of the pane area, under a pointer over a sidebar, must show nothing; a ghost"
+        + " means an empty clip was shown")
+    XCTAssertEqual(
+      ghost(onStrip, (x: -200, y: 200), window: wide),
+      PaneDragSeam.Ghost(
+        rect: Rect(x: -320, y: 190, w: 480, h: 40), visible: Rect(x: 0, y: 190, w: 160, h: 40)),
+      "a ghost reaching into the pane area from a sidebar must show the part inside it")
   }
 }
