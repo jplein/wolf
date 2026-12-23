@@ -6,7 +6,7 @@ Build-time developer tooling, part of no shipped artifact. The rationale for the
 - [`lint/`](lint/README.md) — the Bazel lint and format targets for the macOS host, and the checks `gates.sh` runs on both platforms.
 - [`wolf-pointer-inject/`](wolf-pointer-inject/README.md) — a long-lived Wayland `zwlr_virtual_pointer_v1` client that holds the seat's pointer capability open and injects motion / button / axis events; Linux-only, built by `flake.nix` into the devShell, used by the `wolf-gnome` cage pointer smokes.
 
-The scripts here have no Bazel target, and no gate runs the smokes among them. `wolf-macos-app-smoke.sh` runs [the app-launch smoke](../build.md#the-app-launch-smoke) on macOS through its stdlib-only Python harness, whose module docstring holds the scenario and each check. `wolf-package-smoke.sh` runs [the packaged artifact's tests](../build.md#the-nix-package) on any Linux host.
+Of the scripts here only `refresh-xcode.sh` has a Bazel target, [`//:refresh_xcode`](../build.md#after-an-xcode-update), and no gate runs the smokes among them. `wolf-macos-app-smoke.sh` runs [the app-launch smoke](../build.md#the-app-launch-smoke) on macOS through its stdlib-only Python harness, whose module docstring holds the scenario and each check. `wolf-package-smoke.sh` runs [the packaged artifact's tests](../build.md#the-nix-package) on any Linux host.
 
 ## The Neovim probe
 

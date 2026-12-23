@@ -15,6 +15,13 @@ exports_files(
     visibility = ["//tools/lint:__pkg__"],
 )
 
+# Runs through `bazel run` while the cached Xcode is stale, since building it needs no Xcode.
+# See build.md#after-an-xcode-update
+sh_binary(
+    name = "refresh_xcode",
+    srcs = ["tools/refresh-xcode.sh"],
+)
+
 # Root files and package-less dirs; globs stop at packages, and `*` skips dotfiles (hence `.*.md`).
 # CLAUDE.md quotes the changelog words it bans, so it is out of the Markdown check's scope.
 filegroup(

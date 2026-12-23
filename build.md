@@ -193,6 +193,23 @@ It carries no Zig either: Bazel downloads the pinned Zig and builds libghostty-v
 
 bazelisk reads the Bazel version from `.bazelversion` and fetches it. `MODULE.bazel` (bzlmod) pins the rule sets and is authoritative for their versions; `MODULE.bazel.lock` and `Cargo.Bazel.lock` are committed, so a clean checkout builds without resolving anything.
 
+### After an Xcode update
+
+Bazel caches the version of the Xcode it detected, and an update to `/Applications/Xcode.app` does not refresh it. Every action that needs Xcode then fails, on the version the cache holds:
+
+```text
+Running '.../xcode-locator 27.2.0.27B52' failed with code 1.
+This most likely indicates that Xcode version 27.2.0.27B52 is not available on the host machine.
+```
+
+Make Bazel detect the installed Xcode again:
+
+```sh
+bazel run //:refresh_xcode
+```
+
+It runs `bazel fetch --configure --force` in the checkout, which fetches again the repositories that describe the host, and leaves `MODULE.bazel.lock` as it is. Restarting the Bazel server does not do this, and `bazel clean --expunge` does it only by discarding every output as well. The first build afterwards compiles again everything an Xcode tool builds.
+
 ### Building
 
 ```sh
