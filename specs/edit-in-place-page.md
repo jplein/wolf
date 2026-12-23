@@ -17,7 +17,7 @@ The page of an edit pane that edits in place shows the active range, the units u
 - `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
 - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's coordinates, as [The cell](#the-cell) says.
 - `view()` answers where the page is scrolled against the presented slot, and what it shows at each row around the viewport, as [The view](#the-view) says.
-- `paint(s)` paints core's ranges of the source on the rendered text, as [Painting](#painting) says.
+- `paint(s)` paints core's ranges of the source on the rendered text and runs the scroll command the string carries, as [Painting](#painting) says.
 
 A caller passes whole units, as the [unit table](markdown-stylesheet.md#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
 
@@ -104,6 +104,8 @@ Otherwise, when `align` rose, the page first scrolls the cursor's row, `rowTop` 
 
 A scroll by `c` cells is from `y` to `round(y + c × cell)`, and each step is clamped to `[0, max(0, scrollHeight - innerHeight)]`. The cursor-follow rule then applies from that position, but not after an alignment, which has placed the row, and the whole runs in one task and ends in one `scrollTo`. The page keeps no margin of rows around the cursor when it follows, as `scrolloff` is `0` in the window.
 
+`paint()` scrolls to a current match only when its box is not wholly inside the viewport, and by the least whole number of pixels that shows it, to `ceil(bottom - innerHeight)` when it is below and to `floor(top)` when it is above, as the slot's own rule does ([Painting](#painting)). That scroll and the scroll back are each clamped to `[0, max(0, scrollHeight - innerHeight)]`.
+
 Every scroll the page makes is `window.scrollTo` with a whole number of CSS pixels, never `window.scrollBy` and never a fraction. After a fractional scroll, WebKitGTK's compositor paints at an offset that keeps the fraction while `window.scrollY` drops it, as the presentation prototype measured from captured frames. The difference adds up over calls, 2 px after six retargets, and lasts until the next wheel scroll, so a grid placed from `slot()` would sit that far off the slot.
 
 A position in the document's coordinates is measured from the corner of the root's margin box. Each front-end's root style, [`root_style`](../crates/wolf-gnome/src/preview/preview_width.rs) and [`PreviewWidthSeam.rootStyle`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewWidthSeam.swift), may give `html` padding and auto side margins, so `documentElement`'s box is not the document's origin.
@@ -130,10 +132,14 @@ It maps a unit and an offset back to a 1-based line and a 0-based byte column, a
 
 ### Painting
 
-`paint(s)` takes the JSON string [`projection::paint_string`](../crates/wolf-core/src/markdown/projection.rs) builds, `{"version":v,"sets":[{"name":n,"ranges":[[first,last,start,end],…]},…]}`, and paints each set's page ranges under the highlight name `n`, with the set's index as its priority, so a later set paints over an earlier one. It finds a unit's rendered form by its keyed tags, as `activate()` does.
+`paint(s)` takes the JSON string [`projection::paint_string`](../crates/wolf-core/src/markdown/projection.rs) builds, `{"version":v,"sets":[{"name":n,"ranges":[[first,last,start,end],…]},…]}`, or the one `paint_string_scrolled` builds, which adds `"scroll":{"seq":s,"to":t,"row":r}` after `sets`, and paints each set's page ranges under the highlight name `n`, with the set's index as its priority, so a later set paints over an earlier one. It finds a unit's rendered form by its keyed tags, as `activate()` does.
 
 The page shows body `v` from a `present()` whose frame names `v` until `swap()` swaps another body in. A string for a body the page does not show paints nothing until the page shows that body, and the page keeps the latest string it was given, so a page loaded anew holds none. An empty string, or one with no range, clears every set.
 
 A range in a unit that shares a line with the active range is not painted, since that unit's rendered form is hidden, nor is one whose unit the page lacks or that runs past its unit's text. In the task of each `swap()`, `activate()`, `deactivate()`, `reapply()` and `present()`, the page paints the kept string again on the nodes it shows, so a released unit is painted with no new string and no frame shows a swapped body without its ranges.
+
+A string's `scroll` command runs in the `paint()` it is handed to, and only when its `seq` differs from that of the last command the page ran, so a string handed twice, or painted again, scrolls once. `"match"` scrolls to the current match as [Page rules](#page-rules) says: to slot row `r`, one cell tall at `r` cells below the slot's top, when `r` is a number and a slot that `present()` made stands, and otherwise to the box of the first range the page painted in `wolf-cur-search`. With neither it scrolls nothing.
+
+The page records `window.scrollY` before it runs a `"match"` while it holds no position, and drops the position after a `"back"`, which scrolls to it, and at a string with no `scroll` member. So `"back"` returns the page to where it stood before the first `"match"` since the last such string, and scrolls nothing when the page holds no position.
 
 Core names its sets `wolf-search`, the search matches, and `wolf-cur-search`, the current one, listed after them. The theme's `::highlight()` rule for each sets `color` and `background-color` alone, which both engines apply in such a rule, from the [colours](markdown-stylesheet.md#colours) of `Search` and `CurSearch` ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)). Which string core answers for an `in_place` window's page, and when a front-end hands it over, is in [Search matches](edit-in-place.md#search-matches).

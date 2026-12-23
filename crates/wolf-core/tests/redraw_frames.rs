@@ -4,7 +4,7 @@
 //! with them. Each publish advances the snapshot's `generation` once. The fold takes a buffer's
 //! search matches only while an in-place window shows it and drops them with its last such
 //! window, and `search_paint` answers a page's string only against the body its window's frame
-//! names.
+//! names, with a tentative match's current match and scroll only for the window it names.
 //!
 //! No Neovim runs: each case feeds hand-built batches in the wire shape Neovim sends, one
 //! `[name, args...]` array per event, and reads what a front-end would read from
@@ -15,14 +15,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rmpv::Value;
-use wolf_core::markdown::projection::{search_paint, SourceRange};
+use wolf_core::markdown::projection::{search_paint, PaintScroll, ScrollTo, SourceRange};
+use wolf_core::markdown::render_body_with_projection;
 use wolf_core::redraw::{
     publish, redraw_events, Event, Facet, FoldOutcome, RedrawFold, WindowReport, WindowShows,
 };
 use wolf_core::session::wire;
 use wolf_core::{
     GridFrame, InPlaceBodies, InPlaceFrame, InPlaceInfo, MarkdownCursor, PreviewBody, Rgb,
-    SearchMatches, SharedSnapshot, Snapshot, ThemeColors, ThemeGroup, WinBuffer,
+    SearchMatches, SharedSnapshot, Snapshot, TentativeMatch, ThemeColors, ThemeGroup, WinBuffer,
 };
 
 /// The outer grid's width, which [`SharedSnapshot::new`] creates grid 1 at.
@@ -904,6 +905,7 @@ fn matches_at(tick: u64, ranges: &[(u32, u32, u32)]) -> SearchMatches {
                 .map(|&(line, start, end)| SourceRange { line, start, end })
                 .collect(),
         ),
+        tentative: None,
     }
 }
 
@@ -1047,5 +1049,184 @@ fn a_windows_report_drops_the_matches_of_a_buffer_no_longer_shown_in_place() {
         "a report without {WIN_A}, the last window showing {IN_PLACE_BUFNR} in place, must drop \
          its matches from the fold's state and from the published snapshot; left is what each \
          holds as (tick, triples)"
+    );
+}
+
+// --- IP1, IP2 and IP4: the tentative match ---------------------------------------------------
+
+/// The text IP1's and IP2's body renders: two one-line paragraphs, whose units are `1-2` and
+/// `3-3`, each holding an `alpha`.
+const IP_SOURCE: &str = "alpha one\n\nbeta alpha\n";
+/// The version of IP1's and IP2's body.
+const IP_VERSION: u64 = 3;
+/// The tick of that body.
+const IP_TICK: u64 = 6;
+/// The `alpha`s of [`IP_SOURCE`], as `(line, start, end)`.
+const IP_ALPHAS: [(u32, u32, u32); 2] = [(1, 0, 5), (3, 5, 10)];
+/// The page ranges of [`IP_ALPHAS`], as `[first, last, start, end]`: each paragraph renders as
+/// its own text.
+const IP_PAGES: [[u32; 4]; 2] = [[1, 2, 0, 5], [3, 3, 5, 10]];
+
+/// A body of [`IN_PLACE_BUFNR`] at [`IP_VERSION`] and [`IP_TICK`] rendered from [`IP_SOURCE`],
+/// with its units and projection, so ranges map onto it.
+fn projected_body() -> PreviewBody {
+    let rendered = render_body_with_projection(IP_SOURCE, &[]);
+    let mut body = body_at(IP_VERSION, IP_TICK);
+    body.body = Arc::from(rendered.body.as_str());
+    body.units = Arc::new(rendered.units);
+    body.projection = Arc::new(rendered.projection);
+    let pages: Vec<[u32; 4]> = body
+        .projection
+        .to_page(
+            &body.units,
+            &IP_ALPHAS.map(|(line, start, end)| SourceRange { line, start, end }),
+        )
+        .iter()
+        .map(|p| [p.first, p.last, p.start, p.end])
+        .collect();
+    assert_eq!(
+        pages, IP_PAGES,
+        "premise: the projection maps each alpha of {IP_SOURCE:?} onto its paragraph's text; left \
+         is each page range as [first, last, start, end]"
+    );
+    body
+}
+
+/// A snapshot in which [`WIN_A`] and [`WIN_B`] both show [`IN_PLACE_BUFNR`] in place, each with a
+/// frame naming [`projected_body`].
+fn two_framed_snapshot() -> Snapshot {
+    let mut snap = Snapshot::new(COLS, ROWS);
+    for win in [WIN_A, WIN_B] {
+        snap.in_place.insert(
+            win,
+            InPlaceInfo {
+                source_bufnr: IN_PLACE_BUFNR,
+                source_path: PathBuf::from("/w/frame.md"),
+                source_full_width: false,
+                cursor: MarkdownCursor { line: 1, col: 0 },
+            },
+        );
+        snap.in_place_frames.insert(
+            win,
+            InPlaceFrame {
+                tick: IP_TICK,
+                body_version: IP_VERSION,
+                ..a_frame()
+            },
+        );
+    }
+    let body = projected_body();
+    snap.in_place_bodies.insert(
+        IN_PLACE_BUFNR,
+        InPlaceBodies {
+            marks: IP_VERSION,
+            bodies: vec![body.clone()],
+        },
+    );
+    snap.preview_bodies.insert(IN_PLACE_BUFNR, body);
+    snap
+}
+
+/// A tentative match for [`WIN_A`] whose current match is `current` and whose scroll is a
+/// `"match"` of `seq` with no row.
+fn tentative_for_a(current: Option<(u32, u32, u32)>, seq: u64) -> TentativeMatch {
+    TentativeMatch {
+        win: WIN_A,
+        current: current.map(|(line, start, end)| SourceRange { line, start, end }),
+        scroll: PaintScroll {
+            seq,
+            to: ScrollTo::Match { row: None },
+        },
+    }
+}
+
+/// `search_paint`'s string for `win` in `snap`, parsed, `None` for no string.
+fn paint_value(snap: &Snapshot, win: i64) -> Option<serde_json::Value> {
+    search_paint(snap, win).map(|paint| {
+        serde_json::from_str(&paint)
+            .unwrap_or_else(|e| panic!("search_paint's string {paint:?} does not parse: {e}"))
+    })
+}
+
+/// IP1: with [`WIN_A`] and [`WIN_B`] framed on one buffer and a tentative match for [`WIN_A`] at
+/// the body's tick, [`WIN_A`]'s string holds the search set, the current set of the current
+/// match's page range and the scroll, and [`WIN_B`]'s is the search set alone.
+#[test]
+fn the_entering_windows_string_holds_the_current_match_and_its_scroll() {
+    let mut snap = two_framed_snapshot();
+    snap.search_matches.insert(
+        IN_PLACE_BUFNR,
+        SearchMatches {
+            tentative: Some(tentative_for_a(Some(IP_ALPHAS[1]), 4)),
+            ..matches_at(IP_TICK, &IP_ALPHAS)
+        },
+    );
+    let search = serde_json::json!({ "name": "wolf-search", "ranges": IP_PAGES });
+    assert_eq!(
+        (paint_value(&snap, WIN_A), paint_value(&snap, WIN_B)),
+        (
+            Some(serde_json::json!({
+                "version": IP_VERSION,
+                "sets": [search, { "name": "wolf-cur-search", "ranges": [IP_PAGES[1]] }],
+                "scroll": { "seq": 4, "to": "match", "row": null },
+            })),
+            Some(serde_json::json!({ "version": IP_VERSION, "sets": [search] })),
+        ),
+        "with a tentative match for {WIN_A} whose current match is line 3's alpha, {WIN_A}'s \
+         string must hold the search set, the current set of that match's page range and the \
+         scroll, and {WIN_B}'s the search set alone; left is each window's string, parsed, None \
+         for no string"
+    );
+}
+
+/// IP2: an empty list with a current match answers no string while it is at another tick than
+/// the body its window's frame names, and a string at that body's tick.
+#[test]
+fn a_current_match_is_mapped_only_against_the_body_at_its_tick() {
+    let mut snap = two_framed_snapshot();
+    let mut answer = |tick: u64| {
+        snap.search_matches.insert(
+            IN_PLACE_BUFNR,
+            SearchMatches {
+                tentative: Some(tentative_for_a(Some(IP_ALPHAS[1]), 4)),
+                ..matches_at(tick, &[])
+            },
+        );
+        painted_version(search_paint(&snap, WIN_A).as_deref())
+    };
+    let answers = [answer(IP_TICK + 1), answer(IP_TICK)];
+    assert_eq!(
+        answers,
+        [None, Some(IP_VERSION)],
+        "an empty list whose current match is line 3's alpha must answer no string at tick {}, \
+         which the framed body {IP_VERSION} is not at, and a string for it at its tick {IP_TICK}; \
+         left is the version each string names, None for no string",
+        IP_TICK + 1
+    );
+}
+
+/// IP4: two `wolf_search_matches` events equal but for their tentative match's `seq` each give
+/// the `SearchMatches` facet and a wake.
+#[test]
+fn a_send_that_differs_only_by_its_seq_publishes() {
+    let mut fold = fold_in_place();
+    let send = |seq: u64| Event::SearchMatches {
+        bufnr: IN_PLACE_BUFNR,
+        matches: SearchMatches {
+            tentative: Some(tentative_for_a(Some((1, 0, 5)), seq)),
+            ..matches_at(3, &[(1, 0, 5)])
+        },
+    };
+    let first = fold.event(send(1));
+    let second = fold.event(send(2));
+    assert_eq!(
+        [(first.facet, first.wake), (second.facet, second.wake)],
+        [
+            (Some(Facet::SearchMatches), true),
+            (Some(Facet::SearchMatches), true)
+        ],
+        "a send whose tentative match differs from the one before only by its seq must be taken \
+         as the first is, so the page runs its scroll command; left is each outcome's (facet, \
+         wake)"
     );
 }

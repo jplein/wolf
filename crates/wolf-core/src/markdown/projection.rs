@@ -267,11 +267,52 @@ impl Projection {
     }
 }
 
+/// What a page is told to scroll to by a [`paint_string_scrolled`] string
+/// (specs/edit-in-place-page.md#painting).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ScrollTo {
+    /// To the current match: to slot row `row` while the match lies in the active range, else to
+    /// the first range of [`CURRENT_SET`] the page paints.
+    Match {
+        /// The slot row that holds the match's first byte, `None` outside the active range.
+        row: Option<u32>,
+    },
+    /// Back to where the page stood before the first [`ScrollTo::Match`] it ran.
+    Back,
+}
+
+/// The scroll command a [`paint_string_scrolled`] string carries, which the page runs once per
+/// `seq` (specs/edit-in-place-page.md#painting).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PaintScroll {
+    /// Differs from the command before, so a string handed to the page twice scrolls once.
+    pub seq: u64,
+    /// Where the page scrolls.
+    pub to: ScrollTo,
+}
+
 /// The string the page logic's `paint(s)` takes (specs/edit-in-place-page.md#painting): body
 /// `version`'s page ranges in named sets, in order, as
 /// `{"version":v,"sets":[{"name":n,"ranges":[[first,last,start,end],…]},…]}` with no spaces.
 #[must_use]
 pub fn paint_string(version: u64, sets: &[(&str, &[PageRange])]) -> String {
+    write_paint(version, sets, None)
+}
+
+/// [`paint_string`]'s string with `scroll` after the sets, as
+/// `"scroll":{"seq":s,"to":"match"|"back","row":r}`, `row` `null` for none and for
+/// [`ScrollTo::Back`] (specs/edit-in-place-page.md#painting).
+#[must_use]
+pub fn paint_string_scrolled(
+    version: u64,
+    sets: &[(&str, &[PageRange])],
+    scroll: PaintScroll,
+) -> String {
+    write_paint(version, sets, Some(scroll))
+}
+
+/// The JSON of [`paint_string`] and [`paint_string_scrolled`].
+fn write_paint(version: u64, sets: &[(&str, &[PageRange])], scroll: Option<PaintScroll>) -> String {
     let mut out = format!("{{\"version\":{version},\"sets\":[");
     for (index, (name, ranges)) in sets.iter().enumerate() {
         if index > 0 {
@@ -287,28 +328,55 @@ pub fn paint_string(version: u64, sets: &[(&str, &[PageRange])]) -> String {
         }
         out.push_str("]}");
     }
-    out.push_str("]}");
+    out.push(']');
+    if let Some(PaintScroll { seq, to }) = scroll {
+        let (to, row) = match to {
+            ScrollTo::Match { row } => ("match", row),
+            ScrollTo::Back => ("back", None),
+        };
+        let row = row.map_or_else(|| "null".to_string(), |r| r.to_string());
+        let _ = write!(
+            out,
+            ",\"scroll\":{{\"seq\":{seq},\"to\":\"{to}\",\"row\":{row}}}"
+        );
+    }
+    out.push('}');
     out
 }
 
 /// The string the page logic's `paint()` takes for window `win`'s page
 /// (specs/edit-in-place.md#search-matches): its buffer's search matches mapped through the
 /// projection of the body its frame names, in [`SEARCH_SET`]. `None` while the window has no
-/// frame, and while its buffer's matches hold a match and are at another tick than that body.
+/// frame, and while its buffer's matches hold a match, or a current one, and are at another tick
+/// than that body.
+///
+/// While the matches carry a [`TentativeMatch`](crate::render::TentativeMatch) for `win`, the
+/// string also holds its current match in [`CURRENT_SET`] and its scroll command, written by
+/// [`paint_string_scrolled`] (specs/edit-in-place.md#what-the-page-is-told).
 #[must_use]
 pub fn search_paint(snap: &Snapshot, win: i64) -> Option<String> {
     let (frame, body) = snap.in_place_frame(win)?;
-    let ranges: &[SourceRange] = match snap.search_matches.get(&frame.source_bufnr) {
-        Some(found) if !found.ranges.is_empty() => {
-            if found.tick != body.tick {
-                return None;
-            }
-            &found.ranges
+    let found = snap.search_matches.get(&frame.source_bufnr);
+    let tentative = found
+        .and_then(|m| m.tentative.as_ref())
+        .filter(|t| t.win == win);
+    let current = tentative.and_then(|t| t.current);
+    let ranges: &[SourceRange] = found.map_or(&[], |m| &m.ranges);
+    if let Some(found) = found {
+        if (!ranges.is_empty() || current.is_some()) && found.tick != body.tick {
+            return None;
         }
-        _ => &[],
-    };
+    }
     let pages = body.projection.to_page(&body.units, ranges);
-    Some(paint_string(body.version, &[(SEARCH_SET, &pages)]))
+    let Some(tentative) = tentative else {
+        return Some(paint_string(body.version, &[(SEARCH_SET, &pages)]));
+    };
+    let current_pages = body.projection.to_page(&body.units, current.as_slice());
+    Some(paint_string_scrolled(
+        body.version,
+        &[(SEARCH_SET, &pages), (CURRENT_SET, &current_pages)],
+        tentative.scroll,
+    ))
 }
 
 /// The projection [`super::render_body_with_projection`]'s render fills, one stretch at a time in

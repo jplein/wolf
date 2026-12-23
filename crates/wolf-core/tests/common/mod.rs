@@ -618,8 +618,10 @@ const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// a double-quoted `luaeval("…")` may carry single quotes inside). `probe` is
 /// single-quoted, so its path must not contain a single quote (temp paths do
 /// not). A timeout means the command never wrote the file — usually because one
-/// expression raised — and the panic names the exact command, and the active window and
-/// its `win_buffers` entry as the snapshot holds them then.
+/// expression raised, or because Neovim dropped the typed keys, as it does after a `<C-c>`
+/// closes a `/` line until a request such as `nvim_eval` reaches it — and the panic names the
+/// exact command, and the active window and its `win_buffers` entry as the snapshot holds them
+/// then.
 pub fn probe_values<C: CoreApi + ?Sized>(core: &C, exprs: &[&str], probe: &Path) -> Vec<String> {
     // A stale probe from an earlier call at the same path would satisfy the poll
     // with old values; remove it first so only THIS command's write can.
@@ -652,7 +654,8 @@ pub fn probe_values<C: CoreApi + ?Sized>(core: &C, exprs: &[&str], probe: &Path)
             panic!(
                 "timed out after {FLUSH_TIMEOUT:?} waiting for nvim to write the probe file {} \
                  (command `:{cmd}`) — a timeout usually means one of the probed expressions \
-                 raised, so writefile never ran. At the timeout the active window was {active:?}, \
+                 raised, or that Neovim dropped the typed keys, as it does after a <C-c> closes a \
+                 / line, so writefile never ran. At the timeout the active window was {active:?}, \
                  showing {buffer:?}",
                 probe.display()
             );

@@ -186,6 +186,7 @@ pub const PAGE_GRID_JS: &str = "(function () {
 ///   document order;
 /// - `scroll`, how far the root's top sits above the viewport's;
 /// - `viewport`, `window.innerHeight`;
+/// - `height`, `document.documentElement.scrollHeight`;
 /// - `cell`, what `metrics()` answers;
 /// - `rows`, the `textContent` of each row drawn in the slot, in row order, with trailing white
 ///   space removed;
@@ -245,6 +246,7 @@ pub const PAGE_READING_JS: &str = "(function () {
     hiddenText: hiddenText,
     scroll: -root,
     viewport: window.innerHeight,
+    height: document.documentElement.scrollHeight,
     cell: logic ? logic.metrics() : null,
     rows: rows,
     cursor: cursor,

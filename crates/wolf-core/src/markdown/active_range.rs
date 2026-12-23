@@ -37,7 +37,8 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// - `view()` answers where the page is scrolled against the presented slot, and what it shows at
 ///   each row around the viewport, as one string.
 /// - `paint(s)` paints the ranges of a string [`super::projection::paint_string`] writes on the
-///   rendered text, with the CSS Custom Highlight API.
+///   rendered text, with the CSS Custom Highlight API, and runs the scroll command the string
+///   carries.
 ///
 /// It is a whole script and also valid as statements inside an async function body, so a test
 /// may run it in one script before another, as the DOM tests run it before `MEASURE_SCRIPT`.
@@ -123,7 +124,11 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   // See specs/edit-in-place-page.md#painting
   let paints = null;
   let shown = null;
-  let painted = { names: [], key: null };
+  let painted = { names: [], key: null, ranges: {} };
+  // The seq of the last scroll command paint() ran, and the position a "back" returns to.
+  // See specs/edit-in-place-page.md#painting
+  let ranSeq = null;
+  let origin = null;
 
   const restyle = (el, property, value) => {
     applied.styled.push({ el, style: el.getAttribute('style') });
@@ -636,7 +641,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     for (const name of painted.names) {
       registry.delete(name);
     }
-    painted = { names: [], key: paintKey() };
+    painted = { names: [], key: paintKey(), ranges: {} };
     if (paints === null || shown === null || paints.version !== shown) {
       return;
     }
@@ -650,6 +655,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     paints.sets.forEach((set, index) => {
       const highlight = new Highlight();
       highlight.priority = index;
+      const added = [];
       for (const [first, last, start, end] of set.ranges) {
         const nodes = texts.get(first + '-' + last);
         if (!nodes || start >= end || (range !== null && first <= range.last && last >= range.first)) {
@@ -658,13 +664,63 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         const r = rangeOver(nodes, start, end);
         if (r !== null) {
           highlight.add(r);
+          added.push(r);
         }
       }
       if (highlight.size > 0) {
         registry.set(set.name, highlight);
         painted.names.push(set.name);
+        painted.ranges[set.name] = added;
       }
     });
+  };
+  // The box a "match" scrolls to, in the document's coordinates: slot row `row` of a presented
+  // slot, else the first painted range of the current match, else null.
+  const matchBox = (row) => {
+    const standing = applied.slot !== null && applied.slot.isConnected && presented !== null;
+    if (typeof row === 'number' && standing && drawn.cell !== null) {
+      const top = docBox(applied.slot).top + row * drawn.cell.height;
+      return { top, bottom: top + drawn.cell.height };
+    }
+    const first = (painted.ranges['wolf-cur-search'] || [])[0];
+    if (!first) {
+      return null;
+    }
+    const r = first.getBoundingClientRect();
+    const top = docTop().top;
+    return { top: r.top - top, bottom: r.bottom - top };
+  };
+  // Runs a string's scroll command once per seq. See specs/edit-in-place-page.md#painting
+  const runScroll = (command) => {
+    if (!command) {
+      origin = null;
+      return;
+    }
+    if (command.seq === ranSeq) {
+      return;
+    }
+    ranSeq = command.seq;
+    const y = Math.round(window.scrollY);
+    const height = window.innerHeight;
+    const clamp = (v) => Math.min(Math.max(v, 0), scrollMax());
+    let target = y;
+    if (command.to === 'match') {
+      if (origin === null) {
+        origin = y;
+      }
+      const box = matchBox(command.row);
+      if (box !== null && !(y <= box.top && box.bottom <= y + height)) {
+        target = clamp(box.top < y ? Math.floor(box.top) : Math.ceil(box.bottom - height));
+      }
+    } else if (command.to === 'back') {
+      if (origin !== null) {
+        target = clamp(origin);
+      }
+      origin = null;
+    }
+    if (target !== y) {
+      window.scrollTo(Math.round(window.scrollX), target);
+    }
   };
 
   window.__wolfInPlace = {
@@ -883,6 +939,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       const parsed = s ? JSON.parse(s) : null;
       paints = parsed && Array.isArray(parsed.sets) ? parsed : null;
       repaint();
+      runScroll(paints && paints.scroll);
     },
   };
 })();

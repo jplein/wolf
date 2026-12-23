@@ -167,10 +167,13 @@ fn triples(ranges: &[SourceRange]) -> Vec<(u32, u32, u32)> {
 /// A buffer's matches as `(tick, (line, start, end) triples)`.
 type Held = (u64, Vec<(u32, u32, u32)>);
 
-/// Buffer `bufnr`'s published matches as [`Held`], `None` for none.
+/// Buffer `bufnr`'s published matches as [`Held`], `None` for none and while they carry a
+/// tentative match, which a typed search sends before its `<CR>`
+/// (specs/edit-in-place.md#the-tentative-match).
 fn matches_of(snap: &Snapshot, bufnr: i64) -> Option<Held> {
     snap.search_matches
         .get(&bufnr)
+        .filter(|m| m.tentative.is_none())
         .map(|m| (m.tick, triples(&m.ranges)))
 }
 

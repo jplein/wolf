@@ -13,11 +13,11 @@ use rmpv::Value;
 
 use crate::command::Command;
 use crate::layout::{LayoutIntent, SplitOrientation};
-use crate::markdown::projection::SourceRange;
+use crate::markdown::projection::{PaintScroll, ScrollTo, SourceRange};
 use crate::render::{
     Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, InPlaceFrame, MarkdownCursor,
     ModeInfo, PageScroll, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, RowAt, SearchGroup,
-    SearchMatches, TabFiles, ThemeColors, ThemeGroup, Viewport, WinBuffer,
+    SearchMatches, TabFiles, TentativeMatch, ThemeColors, ThemeGroup, Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -125,8 +125,11 @@ const REFIT_EVENT: &str = "wolf_refit";
 
 /// Name of the out-of-band notification `init.lua` sends with the search matches of a buffer a
 /// window that edits in place shows, as `[buf, tick, matches]`, `matches` flat triples of a line,
-/// a byte offset and a byte length (specs/edit-in-place.md#search-matches). The fold upserts
-/// them into [`Snapshot::search_matches`](crate::render::Snapshot::search_matches).
+/// a byte offset and a byte length (specs/edit-in-place.md#search-matches). While a search
+/// pattern is typed in such a window it is `[buf, tick, matches, win, seq, to, current, row]`,
+/// with the tentative match after the matches (specs/edit-in-place.md#while-the-pattern-is-typed).
+/// The fold upserts them into
+/// [`Snapshot::search_matches`](crate::render::Snapshot::search_matches).
 const SEARCH_MATCHES_EVENT: &str = "wolf_search_matches";
 
 /// Name of the out-of-band notification carrying the tab's working directory,
@@ -754,7 +757,8 @@ fn current_file(args: &[Value]) -> CurrentFile {
 /// Decodes a `wolf_search_matches` notification, or `None` when `buf` is no handle, `tick` no
 /// unsigned integer or `matches` no array. The array is read as triples of a line, a start and
 /// a length, each saturating at `u32::MAX`; a triple holding anything but unsigned integers,
-/// and a trailing partial one, are skipped.
+/// and a trailing partial one, are skipped. A tentative match is read from the arguments after
+/// `matches` by [`tentative_match`].
 fn search_matches(args: &[Value]) -> Option<Event> {
     let count = |v: &Value| v.as_u64().map(|n| u32::try_from(n).unwrap_or(u32::MAX));
     let mut ranges: Vec<SourceRange> = args
@@ -776,6 +780,45 @@ fn search_matches(args: &[Value]) -> Option<Event> {
         matches: SearchMatches {
             tick: args.get(1).and_then(Value::as_u64)?,
             ranges: Arc::new(ranges),
+            tentative: tentative_match(args),
+        },
+    })
+}
+
+/// Decodes the tentative match of a `wolf_search_matches` notification from its arguments
+/// `[win, seq, to, current, row]` after the matches, or `None` when there are fewer or one does
+/// not decode. `to` is `"match"`, whose `row` is a slot row, any other value for none, or
+/// `"back"`, and `current` is `[line, start, length]` or empty for none.
+fn tentative_match(args: &[Value]) -> Option<TentativeMatch> {
+    let [win, seq, to, current, row] = args.get(3..8)? else {
+        return None;
+    };
+    let count = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+    let to = match to.as_str()? {
+        "match" => ScrollTo::Match {
+            row: row.as_u64().and_then(|r| u32::try_from(r).ok()),
+        },
+        "back" => ScrollTo::Back,
+        _ => return None,
+    };
+    let current = match current.as_array()?.as_slice() {
+        [] => None,
+        [line, start, len] => {
+            let start = count(start)?;
+            Some(SourceRange {
+                line: count(line)?,
+                start,
+                end: start.saturating_add(count(len)?),
+            })
+        }
+        _ => return None,
+    };
+    Some(TentativeMatch {
+        win: ext_handle(win)?,
+        current,
+        scroll: PaintScroll {
+            seq: seq.as_u64()?,
+            to,
         },
     })
 }

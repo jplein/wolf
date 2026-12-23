@@ -21,7 +21,10 @@ use serde_json::Value;
 
 use super::active_range::ACTIVE_RANGE_SCRIPT;
 use super::presentation::Presentation;
-use super::projection::{paint_string, PageRange, SourceRange, CURRENT_SET, SEARCH_SET};
+use super::projection::{
+    paint_string, paint_string_scrolled, PageRange, PaintScroll, ScrollTo, SourceRange,
+    CURRENT_SET, SEARCH_SET,
+};
 use super::slice::{PageView, Shown, ViewedFrame};
 use super::{
     code_blocks, render_body_with_projection, unit_table, BlockHighlight, HighlightSpan,
@@ -55,6 +58,9 @@ const HIGHLIGHT_COLOR: u32 = 0x00c0_7030;
 
 /// The word of a paint step after which its needles are the current match's.
 const CURRENT: &str = "current";
+
+/// The word of a paint step after which its words are the string's scroll command.
+const SCROLL: &str = "scroll";
 
 /// The kinds of tag `every-kind` asks the activations to cover, as [`kind_class`] names them.
 const KINDS: [&str; 8] = ["p", "heading", "pre", "table", "hr", "item", "run", "raw"];
@@ -420,6 +426,7 @@ const paintedReading = () => {
         text: r.toString(),
         unit: carrierOf(r.startContainer, key),
         live: r instanceof Range && onBody(r.startContainer) && onBody(r.endContainer),
+        rect: r instanceof Range ? toDoc(r.getBoundingClientRect()) : null,
       })),
     });
   }
@@ -718,8 +725,11 @@ type Painted = Vec<(String, String)>;
 struct Paint {
     /// The body version the string names.
     version: u64,
-    /// The string, empty for a step with no needle.
+    /// The string, empty for a step with neither a needle nor a scroll command.
     string: String,
+    /// The string's scroll command, with where the step's premise says the box it scrolls to
+    /// lies against the viewport at the scroll position before the step.
+    scroll: Option<(PaintScroll, Option<Premise>)>,
     /// Each set the string names, in order, with the unit, `F-L`, and the text the fixture
     /// declares of each of its page ranges.
     sets: Vec<(&'static str, Painted)>,
@@ -784,15 +794,18 @@ impl Fixture {
     ///   pushed body in again;
     /// - `fail-face`, which gives the code blocks a face whose load fails, for the steps after it
     ///   too;
-    /// - `paint [version <v>] [<needle>…] [current <needle>…]`, which passes `paint()` the string
-    ///   [`paint_string`] writes for body version `<v>`, `1` without it, with the `wolf-search`
-    ///   set from the needles before `current` and `wolf-cur-search` from those after, or the
-    ///   empty string with no needle. A needle is a word in which `\n` stands for a line feed,
-    ///   `\s` for a space and `\\` for a backslash, optionally followed by `=` and its expected
-    ///   texts in the same escapes, separated by `|`, one per unit the match covers; with no `=`
-    ///   its text is the needle's own, and `needle=` expects none. Every occurrence of the needle
-    ///   in the text outside the block is one source range, mapped against the pushed body's
-    ///   projection;
+    /// - `paint [version <v>] [<needle>…] [current <needle>…] [scroll <seq> (match [row <r>]
+    ///   [<premise>] | back)]`, which passes `paint()` the string [`paint_string`] writes for body
+    ///   version `<v>`, `1` without it, with the `wolf-search` set from the needles before
+    ///   `current` and `wolf-cur-search` from those after, or with `scroll` the one
+    ///   [`paint_string_scrolled`] writes with that command, `<r>` its slot row, or the empty
+    ///   string with neither a needle nor `scroll`. Its premise is `in-view`, `below` or `above`,
+    ///   where the box the command scrolls to lies. A needle is a word in which `\n` stands for a
+    ///   line feed, `\s` for a space and `\\` for a backslash, optionally followed by `=` and its
+    ///   expected texts in the same escapes, separated by `|`, one per unit the match covers;
+    ///   with no `=` its text is the needle's own, and `needle=` expects none. Every occurrence of
+    ///   the needle in the text outside the block is one source range, mapped against the pushed
+    ///   body's projection;
     /// - `deactivate`.
     ///
     /// A label is a word, a maximal run of ASCII letters and digits, that occurs on exactly one
@@ -1322,10 +1335,14 @@ impl Needles<'_> {
             ),
             _ => (1, words),
         };
-        let split = words.iter().position(|w| *w == CURRENT);
+        let (needle_words, scroll) = match words.iter().position(|w| *w == SCROLL) {
+            Some(at) => (&words[..at], Some(parse_scroll(&words[at + 1..], &line)?)),
+            None => (words, None),
+        };
+        let split = needle_words.iter().position(|w| *w == CURRENT);
         let (search, current) = match split {
-            Some(at) => (&words[..at], &words[at + 1..]),
-            None => (words, &[][..]),
+            Some(at) => (&needle_words[..at], &needle_words[at + 1..]),
+            None => (needle_words, &[][..]),
         };
         let mut sets = Vec::new();
         let mut ranges: Vec<Vec<PageRange>> = Vec::new();
@@ -1341,19 +1358,20 @@ impl Needles<'_> {
             sets.push((name, expected));
             ranges.push(pages);
         }
-        let string = if words.is_empty() {
-            String::new()
-        } else {
-            let named: Vec<(&str, &[PageRange])> = sets
-                .iter()
-                .zip(&ranges)
-                .map(|((name, _), pages)| (*name, pages.as_slice()))
-                .collect();
-            paint_string(version, &named)
+        let named: Vec<(&str, &[PageRange])> = sets
+            .iter()
+            .zip(&ranges)
+            .map(|((name, _), pages)| (*name, pages.as_slice()))
+            .collect();
+        let string = match scroll {
+            Some((command, _)) => paint_string_scrolled(version, &named, command),
+            None if needle_words.is_empty() => String::new(),
+            None => paint_string(version, &named),
         };
         Ok(Paint {
             version,
             string,
+            scroll,
             sets,
             words: words.join(" "),
         })
@@ -1433,6 +1451,46 @@ fn parse_height(word: &str) -> Result<f64, String> {
             "the height `{word}` is not a finite number above 0"
         )),
     }
+}
+
+/// A paint step's scroll command from its words after `scroll`, `<seq> (match [row <r>]
+/// [<premise>] | back)`, in `line`.
+fn parse_scroll(words: &[&str], line: &str) -> Result<(PaintScroll, Option<Premise>), String> {
+    let whole = |word: &str| {
+        word.parse::<u64>()
+            .map_err(|_| format!("`{word}` of `{line}` is not a whole number"))
+    };
+    let (seq, to, premise) = match words {
+        [seq, "back"] => (seq, ScrollTo::Back, None),
+        [seq, "match", "row", r, premise @ ..] if premise.len() <= 1 => {
+            let row = u32::try_from(whole(r)?)
+                .map_err(|_| format!("the row `{r}` of `{line}` is too large"))?;
+            (seq, ScrollTo::Match { row: Some(row) }, premise.first())
+        }
+        [seq, "match", premise @ ..] if premise.len() <= 1 => {
+            (seq, ScrollTo::Match { row: None }, premise.first())
+        }
+        _ => {
+            return Err(format!(
+                "the scroll command of `{line}` is neither `scroll <seq> match [row <r>] \
+                 [<premise>]` nor `scroll <seq> back`"
+            ))
+        }
+    };
+    let premise = match premise.copied() {
+        None => None,
+        Some(word @ ("in-view" | "below" | "above")) => Premise::parse(word),
+        Some(word) => {
+            return Err(format!(
+                "the scroll premise `{word}` of `{line}` is none of `in-view`, `below` and `above`"
+            ))
+        }
+    };
+    let scroll = PaintScroll {
+        seq: whole(seq)?,
+        to,
+    };
+    Ok((scroll, premise))
 }
 
 fn parse_premise(word: Option<&str>) -> Result<Option<Premise>, String> {
@@ -1679,13 +1737,16 @@ struct PaintedSet {
 }
 
 /// A range of a registered highlight: its `toString()`, the unit `F-L` of the keyed carrier that
-/// holds its start, and whether both its boundary nodes are on the body.
+/// holds its start, whether both its boundary nodes are on the body, and its bounding box.
 #[derive(Deserialize)]
 struct PaintedRange {
     text: String,
     #[serde(deserialize_with = "Option::deserialize")]
     unit: Option<String>,
     live: bool,
+    /// Absent from a reading of no paint scroll, which reads no box.
+    #[serde(default)]
+    rect: Option<Rect>,
 }
 
 /// What a `fail-face` step read when it asked `metrics()` again in the task that started the
@@ -1992,6 +2053,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     let mut unslotted = before.slots.is_empty().then_some(before);
     let mut painting = Painting::default();
     painting.judge(&mut judge, None, before, before, false);
+    let mut scrolls = PaintScrolls::default();
     let asked = fixture.asked_cells();
     for (index, ((op, step), asked)) in fixture
         .ops
@@ -2081,6 +2143,13 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         }
         if reading.slots.is_empty() {
             unslotted = Some(reading);
+        }
+        if let Op::Paint(paint) = op {
+            let slot = match (presented, reading.slots.as_slice()) {
+                (Some(_), [slot]) => Some(slot.rect),
+                _ => None,
+            };
+            scrolls.check(&mut judge, paint, slot, previous, reading);
         }
         let tags_kept = tags_match && same_tags(previous, reading);
         check_page(
@@ -2918,7 +2987,7 @@ fn check_page(
             })
         }
         (Op::Present { .. }, _, None) => Some(held),
-        (Op::Swap | Op::View(_) | Op::Paint(_), _, _) => Some(s0),
+        (Op::Swap | Op::View(_), _, _) => Some(s0),
         (Op::Deactivate, _, _) => Some(held),
         _ => None,
     };
@@ -2940,28 +3009,34 @@ fn check_page(
         );
     }
 
-    if matches!(
-        op,
-        Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Paint(_)
-    ) {
+    // `PaintScrolls` judges a paint step's scroll calls.
+    if matches!(op, Op::Paint(_)) {
+        return;
+    }
+    if matches!(op, Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_)) {
         if !reading.calls.is_empty() {
             let names: Vec<&str> = reading.calls.iter().map(|c| c.name.as_str()).collect();
             judge.fail(
                 rule,
                 format!(
-                    "the page logic made the scroll call(s) {names:?} on a scroll, a view or a \
-                     paint, wants none"
+                    "the page logic made the scroll call(s) {names:?} on a scroll or a view, \
+                     wants none"
                 ),
             );
         }
         return;
     }
+    check_calls(judge, reading);
+}
+
+/// `PageRules`: every scroll call of `reading` is a whole-pixel `window.scrollTo`.
+fn check_calls(judge: &mut Judge, reading: &Reading) {
     for call in &reading.calls {
         let whole_args =
             call.args.len() == 2 && call.args.iter().all(|a| a.as_f64().is_some_and(whole));
         if call.name != "scrollTo" || !whole_args {
             judge.fail(
-                rule,
+                Rule::PageRules,
                 format!(
                     "a scroll call reads {}({}), wants window.scrollTo with two whole numbers",
                     call.name,
@@ -2973,5 +3048,126 @@ fn check_page(
                 ),
             );
         }
+    }
+}
+
+/// What a paint step's scroll command is judged against: the `seq` of the last command the page
+/// ran, and the position a `back` returns to.
+#[derive(Default)]
+struct PaintScrolls {
+    ran: Option<u64>,
+    origin: Option<f64>,
+}
+
+impl PaintScrolls {
+    /// `PageRules` and the step's premise for paint step `paint`, with `slot` the presented slot:
+    /// a step with no command drops the position and holds, and one whose `seq` is the last
+    /// run's holds. A `match` records the position before it while none is held and scrolls by
+    /// the least whole scroll that shows slot row `row` of `slot`, else the reading's first
+    /// `wolf-cur-search` range, unless it is in view; a `back` scrolls to the position held and
+    /// drops it. Scroll calls, each a whole-pixel `scrollTo`, are made only to move.
+    fn check(
+        &mut self,
+        judge: &mut Judge,
+        paint: &Paint,
+        slot: Option<Rect>,
+        previous: &Reading,
+        reading: &Reading,
+    ) {
+        let rule = Rule::PageRules;
+        let s0 = previous.scroll_y;
+        let height = reading.inner_height;
+        let clamp = |v: f64| v.min(reading.scroll_max).max(0.0);
+        let want = match paint.scroll {
+            None => {
+                self.origin = None;
+                s0
+            }
+            Some((command, _)) if self.ran == Some(command.seq) => s0,
+            Some((command, premise)) => {
+                self.ran = Some(command.seq);
+                match command.to {
+                    ScrollTo::Match { row } => {
+                        self.origin.get_or_insert(s0);
+                        let base = reading.baseline;
+                        let target = match (row, slot) {
+                            (Some(row), Some(rect)) => {
+                                let top = rect.top + f64::from(row) * base;
+                                Some((top, top + base))
+                            }
+                            _ => reading
+                                .painted
+                                .iter()
+                                .find(|set| set.name == CURRENT_SET)
+                                .and_then(|set| set.ranges.first())
+                                .and_then(|range| range.rect)
+                                .map(|rect| (rect.top, rect.bottom)),
+                        };
+                        if let Some(premise) = premise {
+                            check_match_premise(judge, premise, s0, height, target);
+                        }
+                        match target {
+                            Some((top, bottom)) if !(s0 <= top && bottom <= s0 + height) => {
+                                clamp(if top < s0 {
+                                    top.floor()
+                                } else {
+                                    (bottom - height).ceil()
+                                })
+                            }
+                            _ => s0,
+                        }
+                    }
+                    ScrollTo::Back => self.origin.take().map_or(s0, clamp),
+                }
+            }
+        };
+        if !eq(reading.scroll_y, want) {
+            judge.fail(
+                rule,
+                format!(
+                    "scrollY reads {} after the paint step, wants {want}, from {s0}",
+                    reading.scroll_y
+                ),
+            );
+        }
+        if eq(want, s0) && !reading.calls.is_empty() {
+            let names: Vec<&str> = reading.calls.iter().map(|c| c.name.as_str()).collect();
+            judge.fail(
+                rule,
+                format!(
+                    "the page logic made the scroll call(s) {names:?} on a paint that scrolls \
+                     nowhere, wants none"
+                ),
+            );
+        }
+        check_calls(judge, reading);
+    }
+}
+
+/// `Premise`: the box `target` a paint step's `match` scrolls to lies as `premise` says against
+/// the viewport from `s0`, `height` tall.
+fn check_match_premise(
+    judge: &mut Judge,
+    premise: Premise,
+    s0: f64,
+    height: f64,
+    target: Option<(f64, f64)>,
+) {
+    let holds = target.is_some_and(|(top, bottom)| match premise {
+        Premise::InView => s0 <= top && bottom <= s0 + height,
+        Premise::Below => bottom > s0 + height,
+        Premise::Above => top < s0,
+        _ => false,
+    });
+    if !holds {
+        judge.fail(
+            Rule::Premise,
+            format!(
+                "the current match's box reads {target:?} against the viewport {s0}..{} before \
+                 the step, which is not `{}`",
+                s0 + height,
+                premise.word()
+            ),
+        );
     }
 }

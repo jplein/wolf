@@ -772,6 +772,21 @@ pub struct SearchMatches {
     /// match.
     #[serde(with = "crate::session::wire::arc")]
     pub ranges: Arc<Vec<crate::markdown::projection::SourceRange>>,
+    /// The tentative match of a search pattern typed in a window that shows the buffer's page,
+    /// `None` outside such a command line (specs/edit-in-place.md#the-tentative-match).
+    pub tentative: Option<TentativeMatch>,
+}
+
+/// The tentative match of a search pattern typed in a window that shows its page
+/// (specs/edit-in-place.md#the-tentative-match).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TentativeMatch {
+    /// The window the command line was entered from.
+    pub win: i64,
+    /// The current match, `None` for none.
+    pub current: Option<crate::markdown::projection::SourceRange>,
+    /// What that window's page is told to scroll to.
+    pub scroll: crate::markdown::projection::PaintScroll,
 }
 
 /// A previewed source's body as core last rendered it: the inner HTML of the preview page's
@@ -1197,7 +1212,8 @@ pub struct Snapshot {
     /// Per-source-buffer search matches, keyed by the SOURCE buffer number, for each buffer an
     /// [`in_place`](Self::in_place) entry shows. Updated out-of-band from the redraw stream via
     /// the `wolf_search_matches` notification (see [`crate::redraw`]): each emit upserts one
-    /// buffer's entry, and the entry goes with the buffer's last `in_place` entry. Because it is
+    /// buffer's entry, and the entry goes with the buffer's last `in_place` entry. An entry also
+    /// carries the tentative match of a search pattern typed in such a window. Because it is
     /// not a redraw frame, updating it does NOT bump `seq`. Defaults to empty.
     pub search_matches: HashMap<i64, SearchMatches>,
     /// Per-source-buffer rendered preview body, keyed by the SOURCE Markdown buffer number

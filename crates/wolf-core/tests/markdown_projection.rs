@@ -7,9 +7,10 @@
 //!
 //! PJ1 runs over seeded documents beside `markdown_units.rs`'s partition test, with
 //! pulldown-cmark's own events as the oracle; PJ2 maps named cases; PJ3 pins the string the page
-//! takes; PJ4 maps a footnote reference. The page's paint fixture holds none: the reference's
-//! superscript makes its paragraph taller than the baseline unit, which puts every block below it
-//! off the grid the active range's check judges. From the repository root this printed
+//! takes, and IP3 that string with a scroll command; PJ4 maps a footnote reference. The page's
+//! paint fixture holds none: the reference's superscript makes its paragraph taller than the
+//! baseline unit, which puts every block below it off the grid the active range's check judges.
+//! From the repository root this printed
 //! `[24,29.390625,24,24]` in `WKWebView` and `[24,29.328125,24,24]` in WebKitGTK, the second
 //! paragraph the reference's:
 //!
@@ -27,6 +28,7 @@
 //! | PJ1 | [`generated_runs_project_onto_their_rendered_text`] |
 //! | PJ2 | [`named_ranges_map_to_the_text_they_cover`] |
 //! | PJ3 | [`the_paint_string_is_the_specs_json`] |
+//! | IP3 | [`the_scrolled_paint_string_is_the_specs_json`] |
 //! | PJ4 | [`a_footnote_reference_maps_as_its_whole_number`] |
 
 use std::ops::Range;
@@ -34,7 +36,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use wolf_core::markdown::projection::{
-    paint_string, PageRange, Side, SourcePosition, SourceRange, CURRENT_SET, SEARCH_SET,
+    paint_string, paint_string_scrolled, PageRange, PaintScroll, ScrollTo, Side, SourcePosition,
+    SourceRange, CURRENT_SET, SEARCH_SET,
 };
 use wolf_core::markdown::{
     code_blocks, markdown_options, render_body_with_projection, BlockHighlight, HighlightSpan,
@@ -951,6 +954,37 @@ fn the_paint_string_is_the_specs_json() {
         "paint_string must write specs/edit-in-place-page.md#painting's JSON; left is what it \
          wrote. Another key or order is a string the page's paint() reads no set from, and another \
          set name one the theme's ::highlight() rules do not colour"
+    );
+}
+
+/// IP3. The string with a scroll command is [`paint_string`]'s JSON with the command after the
+/// sets, `"scroll":{"seq":s,"to":t,"row":r}`, `row` `null` for none and for a scroll back.
+#[test]
+fn the_scrolled_paint_string_is_the_specs_json() {
+    let search = [PageRange {
+        first: 3,
+        last: 4,
+        start: 0,
+        end: 5,
+    }];
+    let sets: [(&str, &[PageRange]); 2] = [(SEARCH_SET, &search), (CURRENT_SET, &search)];
+    let sets_json = r#""sets":[{"name":"wolf-search","ranges":[[3,4,0,5]]},{"name":"wolf-cur-search","ranges":[[3,4,0,5]]}]"#;
+    let written = [
+        ScrollTo::Match { row: Some(3) },
+        ScrollTo::Match { row: None },
+        ScrollTo::Back,
+    ]
+    .map(|to| paint_string_scrolled(7, &sets, PaintScroll { seq: 12, to }));
+    assert_eq!(
+        written,
+        [
+            format!(r#"{{"version":7,{sets_json},"scroll":{{"seq":12,"to":"match","row":3}}}}"#),
+            format!(r#"{{"version":7,{sets_json},"scroll":{{"seq":12,"to":"match","row":null}}}}"#),
+            format!(r#"{{"version":7,{sets_json},"scroll":{{"seq":12,"to":"back","row":null}}}}"#),
+        ],
+        "paint_string_scrolled must write specs/edit-in-place-page.md#painting's JSON for a \
+         scroll to row 3, to the current match's range and back; left is what it wrote. Another \
+         member name or value is a command the page's paint() does not run"
     );
 }
 

@@ -9,8 +9,8 @@
 //! slice the viewport covers and moves the cursor into the viewport, and the views that ask for
 //! none. They also cover the range of a selection in Visual, Visual Line, Visual Block and Select
 //! mode, its collapse in the snapshot that ends the mode, a second window's own range beside it,
-//! the slice of a selection taller than the window, an option set with no edit, and the one
-//! refit a key sends.
+//! the slice of a selection taller than the window, an option set with no edit, the one refit a
+//! key sends, and a slice while a search command line is open.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its fixture into the cwd as [`DOC`], edits it in the first pane's window,
@@ -25,7 +25,8 @@
 //! restart's reset is judged with the rest, and W15 runs in process alone, since what it asserts
 //! is Neovim's refit, which a session client relays as W12 covers. So do W17 to W21, whose views
 //! reach a session server as W16's does, and W23, W24 and W27 to W32, whose selections reach one
-//! as W22's does. W25 and W26 run through a server with a [`Recorder`].
+//! as W22's does, and W33, whose view reaches one as W16's does. W25 and W26 run through a server
+//! with a [`Recorder`].
 //!
 //! A case types no `:` while its selection must stand, since a typed `:` ends Visual mode: it
 //! reads the snapshot there, and Neovim's values before the selection or after it ends.
@@ -136,6 +137,7 @@
 //! | W30 | [`a_second_window_keeps_its_own_range_through_a_selection`] |
 //! | W31 | [`a_set_option_measures_the_range_again`] |
 //! | W32 | [`a_key_sends_one_refit`] |
+//! | W33 | [`a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back`] |
 
 mod common;
 
@@ -3228,6 +3230,91 @@ fn a_key_sends_one_refit() {
     assert_eq!(
         sent, 3,
         "v, j and d on line 10 must send one wolf_refit each, 3; left is how many Neovim sent"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W33: a slice while a search line is open ---------------------------------------------------
+
+/// The line of [`slice_doc`] that holds `code 100`, the only text W33's pattern matches.
+const CODE_100_LINE: u32 = 103;
+
+/// W33: with the cursor on the code block's second line and `/code 100` typed, a view whose
+/// viewport covers that match's row gives a frame of the block whose anchor moved, with the act
+/// of the frame before the `/`; after `<Esc>` the cursor stands where the line opened. In process
+/// alone, as the module doc says.
+#[test]
+fn a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back() {
+    let _lock = hold_setting();
+    let (case, _, rows) = start_slice(start_panes);
+    let (core, waiter, win, buf, probe) = (
+        &case.core,
+        &case.waiter,
+        case.win,
+        case.buf,
+        case.probe.as_path(),
+    );
+    feed(core, "4G");
+    let opened = probe_values(core, &["line('.')", "col('.')"], probe);
+    assert_eq!(
+        opened,
+        ["4", "1"],
+        "premise: 4G puts the cursor on the code block's second line, column 1; left is \
+         line('.') and col('.')"
+    );
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let before = frame_in(core, win)
+        .unwrap_or_else(|| panic!("window {win}'s frame must stand after the settle"));
+    assert_eq!(
+        (spans(&before).0, before.anchor),
+        (BLOCK, 0),
+        "premise: with the cursor on line 4 the frame names the code block, pinned; it is \
+         {before:?}"
+    );
+
+    feed(core, "/code 100");
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "premise: buffer {buf}'s tentative match to be line {CODE_100_LINE}'s code 100 while \
+             /code 100 is open; the last observation is its current match's line"
+        ),
+        |c| {
+            c.read_snapshot()
+                .search_matches
+                .get(&buf)
+                .and_then(|m| m.tentative)
+                .and_then(|t| t.current)
+                .map(|current| current.line)
+        },
+        |line| *line == Some(CODE_100_LINE),
+    );
+    let row = f64::from(CODE_100_LINE - before.first_line);
+    send_view(core, win, &before, row - 5.0, viewport(rows));
+    let sliced = wait_frame(
+        core,
+        waiter,
+        win,
+        &format!("of buffer {buf} to leave anchor 0 after a view over range row {row}"),
+        |f| f.source_bufnr == buf && f.anchor != before.anchor,
+    );
+    assert_eq!(
+        (spans(&sliced).0, sliced.act),
+        (BLOCK, before.act),
+        "a view over range row {row} while /code 100 is open must give a frame of the code block \
+         with the act of the frame before the /, {}, since the slice's cursor move counts no \
+         act; left is its table lines and act. The frame is {sliced:?}",
+        before.act
+    );
+
+    feed(core, "<Esc>");
+    let back = probe_values(core, &["line('.')", "col('.')"], probe);
+    assert_eq!(
+        back,
+        ["4", "1"],
+        "once <Esc> closes the line, the cursor must stand where the line opened, line 4, \
+         column 1, though the slice moved it; left is line('.') and col('.')"
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }
