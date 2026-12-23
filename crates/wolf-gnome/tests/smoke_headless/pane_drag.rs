@@ -1376,7 +1376,8 @@ fn a_ctrl_alt_drag_moves_a_pane_under_cage() {
         left_over == 0,
         "{SMOKE}: PM6: after the drop, {left_over} pixels of the ghost band {ghost_band:?} \
          differ from its bottom-right pixel; want none, the editor's background throughout. \
-         Any means something drawn during the drag outlived the drop there. The captures during the drag and after the drop are {} and {}.",
+         Any means something drawn during the drag outlived the drop there. The captures during \
+         the drag and after the drop are {} and {}.",
         drag_png.display(),
         drop_png.display()
     );
