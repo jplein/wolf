@@ -11,6 +11,7 @@
 //! | PG3 | [`a_window_in_both_hosts_the_preview`] | join |
 //! | PG4 | [`only_a_preview_page_forwards_the_pointer`] | kind |
 //! | PG5 | [`only_a_preview_page_previews_a_linked_file`] | kind |
+//! | PG6 | [`only_an_edit_in_place_page_follows_no_link_clicked_with_alt`] | kind |
 
 use std::path::PathBuf;
 
@@ -98,8 +99,9 @@ fn only_a_preview_page_forwards_the_pointer() {
     );
     assert!(
         !PageKind::EditInPlace.forwards_pointer(),
-        "an edit-in-place page must forward no press or wheel to Neovim: true means a wheel over \
-         its strip scrolls the hidden grid and moves the cursor, and a press places the cursor"
+        "an edit-in-place pane's strip must forward no press or wheel to Neovim: true means a \
+         wheel over its strip scrolls the hidden grid and moves the cursor, and a press places \
+         the cursor"
     );
 }
 
@@ -114,5 +116,26 @@ fn only_a_preview_page_previews_a_linked_file() {
         !PageKind::EditInPlace.previews_linked_files(),
         "an edit-in-place page must refuse a clicked local file; true means the click previews \
          it, which turns the edit pane into a preview pane and drops its mode"
+    );
+}
+
+#[test]
+fn only_an_edit_in_place_page_follows_no_link_clicked_with_alt() {
+    for alt in [false, true] {
+        assert!(
+            PageKind::Preview.follows_link(alt),
+            "a preview page must follow a clicked link with Alt held {alt}; false means a \
+             preview stops following links"
+        );
+    }
+    assert!(
+        PageKind::EditInPlace.follows_link(false),
+        "an edit-in-place page must follow a link clicked without Alt; false means a plain click \
+         on a link does nothing"
+    );
+    assert!(
+        !PageKind::EditInPlace.follows_link(true),
+        "an edit-in-place page must follow no link clicked with Alt, whose press goes to core to \
+         put the cursor inside the link; true means the link is followed as well"
     );
 }

@@ -3,12 +3,18 @@
 //! tell the page, through `ACTIVE_RANGE_SCRIPT`'s `window.__wolfInPlace`
 //! (`specs/edit-in-place-page.md#active-range`), where a menu anchored to a cell of the presented
 //! grid opens and which of the page's answers for that cell it holds, which of the page's
-//! answers for its view go to core (`specs/edit-in-place.md#the-slice`), and when the page is
-//! handed core's match string (`specs/edit-in-place.md#search-matches`).
+//! answers for its view go to core (`specs/edit-in-place.md#the-slice`), when the page is handed
+//! core's match string (`specs/edit-in-place.md#search-matches`), and which of the presses, drags
+//! and releases the page posts asks its `hit()` next and what goes to core with the answer
+//! (`specs/edit-in-place.md#clicks`).
 //!
 //! Data in, data out, so it runs in the fast unit suite. Whether WebKitGTK shows what the scripts
 //! ask, and where the menu opens over it, are the edit-in-place smokes' questions, which read the
 //! log [`ACTIVE_RANGE_LOG_ENV`] turns on.
+
+use std::collections::VecDeque;
+
+use wolf_core::{InputEvent, MouseAction, MouseButton};
 
 use crate::layout::PaneId;
 
@@ -17,7 +23,8 @@ use crate::layout::PaneId;
 /// that changes its page's active range answers [`PAGE_READING_JS`], and the pane writes a
 /// [`log_line`] of the answer to stderr. Each placement of a completion popup anchored to a grid
 /// cell writes a [`menu_log_line`] too, and the ask for that cell's box is [`cell_reading_js`].
-/// Each view a pane forwards to core writes a [`view_log_line`].
+/// Each view a pane forwards to core writes a [`view_log_line`], and each press, drag or release
+/// a [`mouse_log_line`].
 pub const ACTIVE_RANGE_LOG_ENV: &str = "WOLF_ACTIVE_RANGE_LOG";
 
 /// The start of every active-range log line, which [`log_line`] writes.
@@ -487,5 +494,174 @@ impl ViewAsks {
     #[must_use]
     pub fn forwarded(&self) -> Option<&str> {
         self.forwarded.as_deref()
+    }
+}
+
+/// The name of the script message handler a page's view registers for [`PAGE_MOUSE_JS`]'s posts.
+pub const PAGE_MOUSE_HANDLER: &str = "wolfPageMouse";
+
+/// The user script each page's view injects into its top frame at document start: it posts each
+/// press, drag and release of the primary button over the page to [`PAGE_MOUSE_HANDLER`] at once,
+/// in the capture phase, as the JSON [`page_mouse`] decodes. A drag is a move with the button
+/// held after a press it posted, to a point other than the last it posted, and each event carries
+/// that press's click count (`specs/edit-in-place.md#clicks`).
+///
+/// WebKitGTK sends a move at the press's own point, the button held, after a press that focuses
+/// the pane, and core would take it for a drag, which makes no click of a press on rendered text.
+pub const PAGE_MOUSE_JS: &str = "(function () {
+  var held = false;
+  var clicks = 1;
+  var at = null;
+  function post(action, e) {
+    at = [e.clientX, e.clientY];
+    window.webkit.messageHandlers.wolfPageMouse.postMessage(JSON.stringify({
+      a: action, x: e.clientX, y: e.clientY, n: clicks, c: e.ctrlKey, s: e.shiftKey, o: e.altKey
+    }));
+  }
+  document.addEventListener('mousedown', function (e) {
+    if (e.button !== 0) { return; }
+    held = true;
+    clicks = e.detail;
+    post('press', e);
+  }, true);
+  document.addEventListener('mousemove', function (e) {
+    if (at && e.clientX === at[0] && e.clientY === at[1]) { return; }
+    if (held && (e.buttons & 1)) { post('drag', e); }
+  }, true);
+  document.addEventListener('mouseup', function (e) {
+    if (e.button !== 0 || !held) { return; }
+    held = false;
+    post('release', e);
+  }, true);
+})();";
+
+/// A press, a drag or a release of the primary button over a page, at a point in its viewport's
+/// coordinates, as [`PAGE_MOUSE_JS`] posts it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageMouse {
+    /// Which of the three it is.
+    pub action: MouseAction,
+    /// The point's left offset, in CSS pixels.
+    pub x: f64,
+    /// The point's top offset, in CSS pixels.
+    pub y: f64,
+    /// The click count of the press this event belongs to: `2` for a double click.
+    pub clicks: u32,
+    /// Whether Control was held.
+    pub ctrl: bool,
+    /// Whether Shift was held.
+    pub shift: bool,
+    /// Whether Alt was held.
+    pub alt: bool,
+}
+
+impl PageMouse {
+    /// The input core takes for this event over window `win`'s page, `hit` being what the page's
+    /// `hit()` answered at its point, carried unread.
+    #[must_use]
+    pub fn input(&self, win: i64, hit: String) -> InputEvent {
+        InputEvent::PageMouse {
+            win,
+            hit,
+            button: MouseButton::Left,
+            action: self.action,
+            clicks: self.clicks,
+            ctrl: self.ctrl,
+            shift: self.shift,
+            alt: self.alt,
+        }
+    }
+}
+
+/// The event `body`, a post of [`PAGE_MOUSE_JS`], names: `None` unless it is a JSON object whose
+/// `a` is `press`, `drag` or `release`, whose `x` and `y` are numbers, whose `n` is a whole number
+/// and whose `c`, `s` and `o` are booleans. A count past `u32::MAX` is `u32::MAX`.
+#[must_use]
+pub fn page_mouse(body: &str) -> Option<PageMouse> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let action = match value.get("a")?.as_str()? {
+        "press" => MouseAction::Press,
+        "drag" => MouseAction::Drag,
+        "release" => MouseAction::Release,
+        _ => return None,
+    };
+    let number = |key: &str| value.get(key)?.as_f64();
+    let flag = |key: &str| value.get(key)?.as_bool();
+    Some(PageMouse {
+        action,
+        x: number("x")?,
+        y: number("y")?,
+        clicks: u32::try_from(value.get("n")?.as_u64()?).unwrap_or(u32::MAX),
+        ctrl: flag("c")?,
+        shift: flag("s")?,
+        alt: flag("o")?,
+    })
+}
+
+/// The script that answers what the page draws at the point `x`, `y` of its viewport, the string
+/// `hit()` answers (`specs/edit-in-place-page.md#what-is-under-a-point`), or `null` without the
+/// page logic and while it answers none.
+#[must_use]
+pub fn hit_js(x: f64, y: f64) -> String {
+    format!(
+        "(function () {{ var logic = window.__wolfInPlace; \
+         return logic ? logic.hit({x}, {y}) : null; }})()"
+    )
+}
+
+/// The start of every mouse log line, which [`mouse_log_line`] writes.
+pub const MOUSE_LOG_PREFIX: &str = "wolf-page-mouse:";
+
+/// One mouse log line, with no newline: [`MOUSE_LOG_PREFIX`], then `win=<win> action=<action>
+/// clicks=<n> ctrl=<b> shift=<b> alt=<b> hit=<hit>`, where `action` is `press`, `drag` or
+/// `release` and `hit` is the page's answer a pane forwarded to core with `mouse`, running to the
+/// end of the line.
+#[must_use]
+pub fn mouse_log_line(win: i64, mouse: &PageMouse, hit: &str) -> String {
+    let action = match mouse.action {
+        MouseAction::Press => "press",
+        MouseAction::Drag => "drag",
+        MouseAction::Release => "release",
+    };
+    format!(
+        "{MOUSE_LOG_PREFIX} win={win} action={action} clicks={} ctrl={} shift={} alt={} hit={hit}",
+        mouse.clicks, mouse.ctrl, mouse.shift, mouse.alt
+    )
+}
+
+/// What a pane holds of its asks of its edit-in-place page's `hit()` ([`hit_js`]): whether an ask
+/// is out, and the events the page posted since, in order, which wait for it.
+///
+/// A drag posted while a drag waits last takes its place, since `hit()` on rendered text takes
+/// longer the longer the page; no press or release is dropped, since core's gesture needs both
+/// (`specs/edit-in-place.md#clicks`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HitAsks {
+    asking: bool,
+    waiting: VecDeque<PageMouse>,
+}
+
+impl HitAsks {
+    /// The page posted `mouse`: answers it to ask about now, when no ask is out, and otherwise
+    /// keeps it waiting.
+    pub fn add(&mut self, mouse: PageMouse) -> Option<PageMouse> {
+        if !self.asking {
+            self.asking = true;
+            return Some(mouse);
+        }
+        let last = self.waiting.back().map(|last| last.action);
+        if mouse.action == MouseAction::Drag && last == Some(MouseAction::Drag) {
+            self.waiting.pop_back();
+        }
+        self.waiting.push_back(mouse);
+        None
+    }
+
+    /// The ask that was out is answered: answers the event that waits first, to ask about next,
+    /// or `None` when none waits, and then no ask is out.
+    pub fn answered(&mut self) -> Option<PageMouse> {
+        let next = self.waiting.pop_front();
+        self.asking = next.is_some();
+        next
     }
 }

@@ -1,8 +1,9 @@
 //! Tests for `wolf_gnome::page_presentation`: when the page of an edit pane that edits in place is
 //! presented its window's frame, whether its pane counts as focused, the grid its pane takes from
 //! the page's answer, the scripts that tell the page, where a menu anchored to a cell of the
-//! presented grid opens and which of the page's answers it holds, and which of the page's answers
-//! for its view go to core.
+//! presented grid opens and which of the page's answers it holds, which of the page's answers
+//! for its view go to core, and how each press, drag and release the page posts is asked about and
+//! handed to core.
 //!
 //! Pure: no display, no Neovim and no compositor. Whether WebKitGTK shows what the scripts ask,
 //! and whether the pane's grid takes the answer, are the questions of
@@ -25,13 +26,22 @@
 //! | PP13 | [`a_view_is_forwarded_unless_none_or_the_last_forwarded`] | view |
 //! | GP2 | [`a_page_is_handed_a_match_string_unless_none_or_the_one_it_holds`] | paint |
 //! | GP3 | [`the_paint_script_hands_the_string_as_a_javascript_literal`] | script |
+//! | GP4 | [`a_posted_mouse_event_decodes_and_any_other_body_decodes_to_none`] | mouse |
+//! | GP5 | [`a_page_event_goes_to_core_with_its_hit_unread`] | mouse |
+//! | GP6 | [`the_hit_ask_asks_the_page_logic_at_the_point`] | script |
+//! | GP7 | [`one_hit_ask_is_out_and_a_drag_waiting_last_gives_way_to_the_next`] | mouse |
+//! | GP8 | [`the_mouse_script_posts_to_its_own_handler`] | script |
+//! | GP9 | [`a_mouse_log_line_names_the_event_and_the_hit`] | mouse |
 
+use wolf_core::{InputEvent, MouseAction, MouseButton};
 use wolf_gnome::layout::PaneId;
 use wolf_gnome::page_presentation::{
-    cell_box, cell_js, grid_size, is_focused, menu_origin, paint_due, paint_js, present_js, resize,
-    step, swap_and_present_js, swap_js, CellAnchor, CellBox, GridSize, Step, ViewAsks, ASK_GRID_JS,
-    DEACTIVATE_JS,
+    cell_box, cell_js, grid_size, hit_js, is_focused, menu_origin, mouse_log_line, page_mouse,
+    paint_due, paint_js, present_js, resize, step, swap_and_present_js, swap_js, CellAnchor,
+    CellBox, GridSize, HitAsks, PageMouse, Step, ViewAsks, ASK_GRID_JS, DEACTIVATE_JS,
+    PAGE_GRID_HANDLER, PAGE_MOUSE_HANDLER, PAGE_MOUSE_JS,
 };
+use wolf_gnome::preview_ui::SCROLL_REPORT_HANDLER;
 
 /// The version of the body a frame names in the step tests.
 const NAMED: u64 = 7;
@@ -525,5 +535,225 @@ fn the_paint_script_hands_the_string_as_a_javascript_literal() {
         "the paint script must hand core's string to the page logic's paint as one JavaScript \
          string literal, its quotes escaped; the string written in bare is an object, which \
          paint does not parse"
+    );
+}
+
+/// A primary-button event at `x`, 20 down, of one click with no modifier held: the hit-ask tests
+/// tell one event from another by `x` alone.
+fn mouse_at(action: MouseAction, x: f64) -> PageMouse {
+    PageMouse {
+        action,
+        x,
+        y: 20.0,
+        clicks: 1,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    }
+}
+
+#[test]
+fn a_posted_mouse_event_decodes_and_any_other_body_decodes_to_none() {
+    for (body, want) in [
+        (
+            r#"{"a":"release","x":10.5,"y":20,"n":2,"c":false,"s":true,"o":false}"#,
+            PageMouse {
+                action: MouseAction::Release,
+                x: 10.5,
+                y: 20.0,
+                clicks: 2,
+                ctrl: false,
+                shift: true,
+                alt: false,
+            },
+        ),
+        (
+            r#"{"a":"press","x":0,"y":3.25,"n":1,"c":true,"s":false,"o":true}"#,
+            PageMouse {
+                action: MouseAction::Press,
+                x: 0.0,
+                y: 3.25,
+                clicks: 1,
+                ctrl: true,
+                shift: false,
+                alt: true,
+            },
+        ),
+        (
+            r#"{"a":"drag","x":640,"y":-4,"n":3,"c":false,"s":false,"o":false}"#,
+            PageMouse {
+                action: MouseAction::Drag,
+                x: 640.0,
+                y: -4.0,
+                clicks: 3,
+                ctrl: false,
+                shift: false,
+                alt: false,
+            },
+        ),
+    ] {
+        assert_eq!(
+            page_mouse(body),
+            Some(want),
+            "the posted body {body:?} must decode to {want:?}. None means the pane drops an event \
+             the page script posted, so core never sees that press, drag or release; another \
+             event means a field was read from the wrong key"
+        );
+    }
+    for (body, why) in [
+        (
+            r#"{"a":"click","x":10,"y":20,"n":1,"c":false,"s":false,"o":false}"#,
+            "an action that is no press, drag or release",
+        ),
+        (
+            r#"{"a":"press","x":10,"y":20,"n":1,"c":false,"s":false}"#,
+            "a missing `o`",
+        ),
+        (
+            r#"{"a":"press","x":"10","y":20,"n":1,"c":false,"s":false,"o":false}"#,
+            "an `x` that is no number",
+        ),
+        (
+            r#"{"a":"press","x":10,"y":20,"n":-1,"c":false,"s":false,"o":false}"#,
+            "a negative click count",
+        ),
+        (
+            r#"{"a":"press","x":10,"y":20,"n":1.5,"c":false,"s":false,"o":false}"#,
+            "a click count that is no whole number",
+        ),
+        ("[1,2]", "an array"),
+        (r#""press""#, "a JSON string"),
+        ("", "an empty body"),
+    ] {
+        assert_eq!(
+            page_mouse(body),
+            None,
+            "the body {body:?}, {why}, is no post of the page's mouse script, so it must decode \
+             to none; Some hands core an event the page never posted"
+        );
+    }
+}
+
+#[test]
+fn a_page_event_goes_to_core_with_its_hit_unread() {
+    let mouse = PageMouse {
+        action: MouseAction::Drag,
+        x: 1.0,
+        y: 2.0,
+        clicks: 3,
+        ctrl: true,
+        shift: false,
+        alt: true,
+    };
+    assert_eq!(
+        mouse.input(WIN, r#"{"frame":1}"#.to_owned()),
+        InputEvent::PageMouse {
+            win: WIN,
+            hit: r#"{"frame":1}"#.to_owned(),
+            button: MouseButton::Left,
+            action: MouseAction::Drag,
+            clicks: 3,
+            ctrl: true,
+            shift: false,
+            alt: true,
+        },
+        "a drag of window {WIN}'s page must reach core as a PageMouse of the left button with the \
+         page's answer as given, its click count and each modifier as posted; left is the input \
+         the pane sends, right the wanted one"
+    );
+}
+
+#[test]
+fn the_hit_ask_asks_the_page_logic_at_the_point() {
+    assert_eq!(
+        hit_js(12.5, 40.0),
+        "(function () { var logic = window.__wolfInPlace; return logic ? logic.hit(12.5, 40) : \
+         null; })()",
+        "the hit ask must answer the page logic's hit(x, y) at the event's point, x first, and \
+         null without the page logic. Another order asks the page about another point"
+    );
+}
+
+#[test]
+fn one_hit_ask_is_out_and_a_drag_waiting_last_gives_way_to_the_next() {
+    let press = mouse_at(MouseAction::Press, 1.0);
+    let d1 = mouse_at(MouseAction::Drag, 2.0);
+    let release = mouse_at(MouseAction::Release, 3.0);
+    let press2 = mouse_at(MouseAction::Press, 4.0);
+    let d2 = mouse_at(MouseAction::Drag, 5.0);
+    let d3 = mouse_at(MouseAction::Drag, 6.0);
+    let press3 = mouse_at(MouseAction::Press, 7.0);
+    let mut asks = HitAsks::default();
+    assert_eq!(
+        asks.add(press),
+        Some(press),
+        "a press with no ask out must be asked about at once; None leaves it waiting for an \
+         answer that never comes"
+    );
+    for (event, what) in [
+        (d1, "a drag"),
+        (release, "a release"),
+        (press2, "a second press"),
+        (d2, "a drag after it"),
+        (d3, "a drag after that drag"),
+    ] {
+        assert_eq!(
+            asks.add(event),
+            None,
+            "{what}, {event:?}, posted while an ask is out must wait; Some asks the page again \
+             before it answered, so answers can reach core out of order"
+        );
+    }
+    let mut answered = Vec::new();
+    for _ in 0..5 {
+        answered.push(asks.answered());
+    }
+    assert_eq!(
+        answered,
+        [Some(d1), Some(release), Some(press2), Some(d3), None],
+        "each answer must give the event that waits first, the drag {d2:?} having given way to \
+         the drag {d3:?} that followed it, and then none; a press or release missing loses half \
+         of core's gesture, and a drag missing after another press drops the wrong one"
+    );
+    assert_eq!(
+        asks.add(press3),
+        Some(press3),
+        "once every waiting event was answered no ask is out, so a press must be asked about at \
+         once; None means the pane waits for ever"
+    );
+}
+
+#[test]
+fn the_mouse_script_posts_to_its_own_handler() {
+    let post = format!("window.webkit.messageHandlers.{PAGE_MOUSE_HANDLER}.postMessage");
+    assert!(
+        PAGE_MOUSE_JS.contains(&post),
+        "the page's mouse script must post to {post}, the handler the view registers; otherwise \
+         no press reaches the pane"
+    );
+    assert!(
+        PAGE_MOUSE_HANDLER != SCROLL_REPORT_HANDLER && PAGE_MOUSE_HANDLER != PAGE_GRID_HANDLER,
+        "the mouse handler {PAGE_MOUSE_HANDLER:?} must differ from the scroll report's \
+         {SCROLL_REPORT_HANDLER:?} and the grid report's {PAGE_GRID_HANDLER:?}; one shared means \
+         one handler reads the other's posts"
+    );
+}
+
+#[test]
+fn a_mouse_log_line_names_the_event_and_the_hit() {
+    let mouse = PageMouse {
+        action: MouseAction::Drag,
+        x: 1.0,
+        y: 2.0,
+        clicks: 2,
+        ctrl: false,
+        shift: true,
+        alt: false,
+    };
+    assert_eq!(
+        mouse_log_line(WIN, &mouse, "null"),
+        "wolf-page-mouse: win=1000 action=drag clicks=2 ctrl=false shift=true alt=false hit=null",
+        "the mouse log line must name the window, the action, the click count, each modifier and \
+         the hit forwarded, in that order, which the smokes parse"
     );
 }

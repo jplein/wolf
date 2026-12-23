@@ -22,10 +22,14 @@
 //! The view therefore carries one more controller, a primary-button
 //! `gtk::GestureClick` in the CAPTURE phase whose press runs
 //! [`PaneInner::on_pane_clicked`], exactly as a strip press does. It sends Neovim no
-//! mouse event: the pointer is over the page, not the grid under it, and with
-//! WebKit owning the sequence no drag or release would follow a forwarded press. It
-//! NEVER claims the sequence, because a claim stops the press before WebKit sees it,
-//! and the link click and the drag selection go with it.
+//! mouse event, since with WebKit owning the sequence no drag or release would follow
+//! it. It NEVER claims the sequence, because a claim stops the press before WebKit
+//! sees it, and the link click and the drag selection go with it.
+//!
+//! The page's own [`page_presentation::PAGE_MOUSE_JS`] posts each press, drag and release
+//! instead. An edit-in-place page asks its `hit()` about each ([`PaneInner::on_page_mouse`]),
+//! and core takes the answer as an `InputEvent::PageMouse` (`specs/edit-in-place.md#clicks`);
+//! a preview's page asks nothing.
 //!
 //! ## The image URL scheme
 //!
@@ -59,7 +63,7 @@ use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
 use crate::page_host::PageKind;
-use crate::page_presentation::{self, GridSize, Step};
+use crate::page_presentation::{self, GridSize, HitAsks, PageMouse, Step};
 use crate::preview_link;
 use crate::preview_ui::{self, AppLoads, DocumentUpdate, FullLoad, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
@@ -94,7 +98,8 @@ fn register_preview_scheme() {
 /// Builds a preview web view: [`PREVIEW_SCHEME`] registered, a `webkit6::UserContentManager`
 /// running [`preview_ui::SCROLL_REPORT_JS`] with its handler registered, core's
 /// [`ACTIVE_RANGE_SCRIPT`], the page logic of an edit-in-place page, and
-/// [`page_presentation::PAGE_GRID_JS`] with its handler registered, the settings of
+/// [`page_presentation::PAGE_GRID_JS`] and [`page_presentation::PAGE_MOUSE_JS`], each with its
+/// handler registered, the settings of
 /// [`preview_ui::preview_settings`], and no focus. Every preview view comes from here, the
 /// stylesheet's DOM tests' view included, so they load a page as a pane does.
 ///
@@ -124,11 +129,21 @@ pub fn new_preview_view() -> webkit6::WebView {
         &[],
         &[],
     ));
+    content.add_script(&webkit6::UserScript::new(
+        page_presentation::PAGE_MOUSE_JS,
+        webkit6::UserContentInjectedFrames::TopFrame,
+        webkit6::UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    ));
     if !content.register_script_message_handler(preview_ui::SCROLL_REPORT_HANDLER, None) {
         stderr_line!("wolf-gnome: the preview scroll report handler could not be registered");
     }
     if !content.register_script_message_handler(page_presentation::PAGE_GRID_HANDLER, None) {
         stderr_line!("wolf-gnome: the page grid report handler could not be registered");
+    }
+    if !content.register_script_message_handler(page_presentation::PAGE_MOUSE_HANDLER, None) {
+        stderr_line!("wolf-gnome: the page mouse handler could not be registered");
     }
     let view = webkit6::WebView::builder()
         .user_content_manager(&content)
@@ -362,7 +377,8 @@ impl PaneInner {
     /// (`specs/preview-trust.md`), `load-changed` applies a waiting cross-file fragment
     /// or saved scroll through [`Self::on_preview_load_finished`], and the view's own
     /// `webkit6::UserContentManager` runs [`preview_ui::SCROLL_REPORT_JS`] and hands
-    /// each report to [`Self::on_scroll_report`], and a capture-phase primary
+    /// each report to [`Self::on_scroll_report`] and each post of
+    /// [`page_presentation::PAGE_MOUSE_JS`] to [`Self::on_page_mouse`], and a capture-phase primary
     /// `gtk::GestureClick` runs [`Self::on_pane_clicked`] on a press in the page (see
     /// the module's "A press on the page"). Each handler captures a [`Weak`] rather
     /// than the `Rc`, since the view outlives nothing but is owned by a `PaneWidgets`
@@ -403,6 +419,15 @@ impl PaneInner {
                         }
                     },
                 );
+                let weak = Rc::downgrade(self);
+                content.connect_script_message_received(
+                    Some(page_presentation::PAGE_MOUSE_HANDLER),
+                    move |_content, value| {
+                        if let Some(inner) = weak.upgrade() {
+                            inner.on_page_mouse(pane_id, &value.to_str());
+                        }
+                    },
+                );
             }
             {
                 let weak = Rc::downgrade(self);
@@ -423,6 +448,8 @@ impl PaneInner {
                     };
                     let kind = action.navigation_type();
                     let user_gesture = action.is_user_gesture();
+                    let alt = gdk::ModifierType::from_bits_truncate(action.modifiers())
+                        .contains(gdk::ModifierType::ALT_MASK);
                     let uri = action
                         .request()
                         .and_then(|r| r.uri())
@@ -433,7 +460,7 @@ impl PaneInner {
                         // `preview_file`, which would hold WebKit's signal emission open.
                         decision.ignore();
                         if let Some(inner) = weak.upgrade() {
-                            inner.on_preview_link(pane_id, &uri, user_gesture);
+                            inner.on_preview_link(pane_id, &uri, user_gesture, alt);
                         }
                         return true;
                     }
@@ -509,6 +536,7 @@ impl PaneInner {
                 *p.pending_fragment.borrow_mut() = None;
                 p.pending_scroll.set(None);
                 p.drop_page_records();
+                *p.hit_asks.borrow_mut() = HitAsks::default();
                 p.full_load.set(FullLoad::Idle);
                 p.grid_asked.set(false);
             }
@@ -546,22 +574,30 @@ impl PaneInner {
     /// (`specs/preview-trust.md#4-following-a-clicked-link`). A page whose kind previews no
     /// linked file ([`crate::page_host::PageKind::previews_linked_files`]) refuses a local
     /// link without asking core, as one core declines.
-    fn on_preview_link(self: &Rc<Self>, pane_id: PaneId, uri: &str, user_gesture: bool) {
+    ///
+    /// `alt` is whether Alt was held, and a page whose kind follows no such link
+    /// ([`crate::page_host::PageKind::follows_link`]) does nothing, since its press went to
+    /// core (`specs/edit-in-place.md#clicks`).
+    fn on_preview_link(self: &Rc<Self>, pane_id: PaneId, uri: &str, user_gesture: bool, alt: bool) {
         let win = self.panes.borrow().get(&pane_id).map(|p| p.win);
         let Some(win) = win else {
             return;
         };
-        let (source_path, previews_files) = self
+        let (source_path, previews_files, follows) = self
             .panes
             .borrow()
             .get(&pane_id)
             .and_then(|p| {
                 p.page.borrow().as_ref().map(|page| {
                     let source = page.source_path.to_string_lossy().into_owned();
-                    (source, page.kind.previews_linked_files())
+                    let kind = page.kind;
+                    (source, kind.previews_linked_files(), kind.follows_link(alt))
                 })
             })
-            .unwrap_or_default();
+            .unwrap_or((String::new(), false, true));
+        if !follows {
+            return;
+        }
 
         let classified = link::classify(uri, &source_path);
         match link::require_gesture(classified, user_gesture) {
@@ -1034,6 +1070,97 @@ impl PaneInner {
         }
         if again {
             self.ask_page_view(pane_id);
+        }
+    }
+
+    /// Takes `body`, a press, drag or release pane `pane_id`'s page posted
+    /// ([`page_presentation::PAGE_MOUSE_JS`]), and asks an edit-in-place page its `hit()` at the
+    /// event's point, at once unless an ask is out, which it then waits for
+    /// ([`page_presentation::HitAsks`]). A preview's page asks nothing, and a body the script did
+    /// not post is dropped.
+    fn on_page_mouse(&self, pane_id: PaneId, body: &str) {
+        let Some(mouse) = page_presentation::page_mouse(body) else {
+            return;
+        };
+        let ask = self.panes.borrow().get(&pane_id).and_then(|p| {
+            let kind = p.page.borrow().as_ref().map(|page| page.kind);
+            if !matches!(kind, Some(PageKind::EditInPlace)) {
+                return None;
+            }
+            p.hit_asks.borrow_mut().add(mouse)
+        });
+        if let Some(mouse) = ask {
+            self.ask_page_hit(pane_id, mouse);
+        }
+    }
+
+    /// Asks pane `pane_id`'s page its `hit()` at `mouse`'s point ([`page_presentation::hit_js`]),
+    /// whose answer reaches [`Self::on_page_hit`], a failed ask's as none. A pane with no view
+    /// drops its asks.
+    fn ask_page_hit(&self, pane_id: PaneId, mouse: PageMouse) {
+        let target = self.panes.borrow().get(&pane_id).and_then(|p| {
+            let found = p
+                .web
+                .borrow()
+                .clone()
+                .and_then(|view| Some((registered_pane(&view)?, view)));
+            if found.is_none() {
+                *p.hit_asks.borrow_mut() = HitAsks::default();
+            }
+            found
+        });
+        let Some((inner, view)) = target else {
+            return;
+        };
+        let asked = view.downgrade();
+        let script = page_presentation::hit_js(mouse.x, mouse.y);
+        view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, move |result| {
+            let answer = match result {
+                Ok(answer) if answer.is_string() => Some(answer.to_str().to_string()),
+                Ok(_) => None,
+                Err(err) => {
+                    stderr_line!("wolf-gnome: page hit ask failed: {err}");
+                    None
+                }
+            };
+            if let Some(inner) = inner.upgrade() {
+                inner.on_page_hit(pane_id, &asked, mouse, answer.as_deref());
+            }
+        });
+    }
+
+    /// Takes `answer`, pane `pane_id`'s page's answer to the ask of its `hit()` at `mouse`'s point
+    /// made in `asked`, or `None` for none, unless `asked` is no longer the pane's view, whose
+    /// teardown dropped its asks. Hands core the answer unread with `mouse`, `null` for none, as
+    /// an `InputEvent::PageMouse` (`specs/edit-in-place.md#clicks`), then asks about the event
+    /// that waits next.
+    fn on_page_hit(
+        &self,
+        pane_id: PaneId,
+        asked: &glib::WeakRef<webkit6::WebView>,
+        mouse: PageMouse,
+        answer: Option<&str>,
+    ) {
+        let outcome = self.panes.borrow().get(&pane_id).and_then(|p| {
+            let view = p.web.borrow().clone()?;
+            if asked.upgrade().as_ref() != Some(&view) {
+                return None;
+            }
+            let next = p.hit_asks.borrow_mut().answered();
+            Some((p.win, next))
+        });
+        let Some((win, next)) = outcome else {
+            return;
+        };
+        let hit = answer.unwrap_or("null");
+        if let Some(core) = self.core.borrow().as_ref() {
+            if active_range_log() {
+                stderr_line!("{}", page_presentation::mouse_log_line(win, &mouse, hit));
+            }
+            core.send_input(mouse.input(win, hit.to_owned()));
+        }
+        if let Some(next) = next {
+            self.ask_page_hit(pane_id, next);
         }
     }
 

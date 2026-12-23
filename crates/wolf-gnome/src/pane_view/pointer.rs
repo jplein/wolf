@@ -35,8 +35,9 @@
 //!    coordinates and the scroll handler needs a cell.
 //!
 //! Over a pane whose page forwards no pointer, an edit-in-place pane's, none of the three sends
-//! Neovim anything ([`crate::page_host::PageKind::forwards_pointer`]): a primary press focuses
-//! the pane and goes no further, so no click places its cursor and no wheel scrolls its grid.
+//! Neovim anything ([`crate::page_host::PageKind::forwards_pointer`]): a primary press on the
+//! strip focuses the pane and goes no further, so it places no cursor, and no wheel scrolls the
+//! grid. A click on the page reaches Neovim through core alone (`specs/edit-in-place.md#clicks`).
 //!
 //! Over a terminal pane all three send to its session instead: the press, drag and
 //! release of the primary, middle and secondary buttons, at the session's cell pixels

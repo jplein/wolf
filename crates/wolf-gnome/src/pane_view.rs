@@ -119,7 +119,7 @@ use crate::grid_canvas::GridCanvas;
 use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
 use crate::page_host::{self, HostedPage, PageKind};
-use crate::page_presentation::{CellAnchor, ViewAsks};
+use crate::page_presentation::{CellAnchor, HitAsks, ViewAsks};
 use crate::preview_ui::{self, AppLoads, FullLoad, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
@@ -293,6 +293,9 @@ struct PaneWidgets {
     /// The asks of the page's view and the answer last forwarded to core
     /// ([`PaneInner::ask_page_view`]). It is cleared with `presented`.
     view_asks: RefCell<ViewAsks>,
+    /// The asks of the page's `hit()` and the presses, drags and releases that wait for them
+    /// ([`PaneInner::ask_page_hit`]). It belongs to the view and is cleared with it.
+    hit_asks: RefCell<HitAsks>,
     /// A restored edit pane's saved view, waiting for its tab's shown grids to settle
     /// ([`PaneInner::apply_pending_views`]). While it waits, core holds the pane's view
     /// (`WolfCore::hold_view`), so a capture keeps the seed rather than the top line Neovim
@@ -357,6 +360,7 @@ impl PaneWidgets {
             full_load: Cell::new(FullLoad::Idle),
             grid_asked: Cell::new(false),
             view_asks: RefCell::new(ViewAsks::default()),
+            hit_asks: RefCell::new(HitAsks::default()),
             pending_view: Cell::new(None),
             terminal: Cell::new(None),
             canvas: RefCell::new(None),

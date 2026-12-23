@@ -24,9 +24,10 @@ pub enum PageKind {
 impl PageKind {
     /// Whether a press, a drag or a wheel on the pane's drawing area, which the page leaves
     /// uncovered along the statusbar strip alone, reaches Neovim. A preview's does, as over any
-    /// grid. An edit-in-place pane's does not, since its page owns scrolling and no click places
-    /// its cursor
-    /// (`specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized`).
+    /// grid. An edit-in-place pane's does not, since its page owns scrolling and takes its clicks,
+    /// which reach Neovim through core's `InputEvent::PageMouse` alone
+    /// (`specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized`,
+    /// `specs/edit-in-place.md#clicks`).
     #[must_use]
     pub fn forwards_pointer(self) -> bool {
         self == Self::Preview
@@ -38,6 +39,14 @@ impl PageKind {
     #[must_use]
     pub fn previews_linked_files(self) -> bool {
         matches!(self, Self::Preview)
+    }
+
+    /// Whether a clicked link is followed, `alt` whether Alt was held. A preview's page follows
+    /// every one; an edit-in-place page follows none clicked with Alt, whose press goes to core
+    /// and puts the cursor inside the link (`specs/edit-in-place.md#clicks`).
+    #[must_use]
+    pub fn follows_link(self, alt: bool) -> bool {
+        self == Self::Preview || !alt
     }
 }
 
