@@ -151,7 +151,7 @@ wolf-core drives these over `nvim_exec_lua`. They take no channel id.
 
 #### `wolf_highlight_code_blocks(blocks)`
 
-Highlights the Markdown preview's code blocks. Takes one array of `{ text, lang }` pairs and returns an array of the same length, so a whole batch costs one round-trip. Core sends only the fenced blocks whose info string names a language, with `lang` its first word lowercased, and of those only the ones its [highlight cache](../crates/wolf-core/src/highlight_cache.rs) does not hold. An indented block or a bare fence is never sent and renders plain, but the helper still answers `false` for a `lang` of `""`.
+Highlights the Markdown preview's code blocks. Takes one array of `{ text, lang }` pairs and returns an array of the same length, so a whole batch costs one round-trip. Core sends only the code blocks that carry a language: a fenced block whose info string names one, with `lang` its first word lowercased, and a document's front matter, as `yaml` or `toml`; and of those only the ones its [highlight cache](../crates/wolf-core/src/highlight_cache.rs) does not hold. An indented block or a bare fence is never sent and renders plain, but the helper still answers `false` for a `lang` of `""`.
 
 `results[i]` is either the scalar `false`, never an empty array, which msgpack cannot tell from an empty map — unknown language, missing parser or `highlights` query, parse failure, or no resolved spans — or an array of 7-element span tuples `{ row, start_col, end_col, fg, bold, italic, underline }`.
 

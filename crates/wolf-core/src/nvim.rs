@@ -1518,7 +1518,7 @@ pub(crate) async fn terminal_close(nvim: Nvim, win: i64) -> Result<(), NvimError
 /// takes their highlights from `highlights` ([`HighlightCache::highlights`]), which asks
 /// the captive Neovim only for the blocks it does not hold, and renders the body on the
 /// runtime's blocking pool, so a long document holds no async worker.
-/// The highlight pass degrades gracefully and PER FENCE: any block Neovim cannot
+/// The highlight pass degrades gracefully and PER BLOCK: any block Neovim cannot
 /// highlight (no language on the fence, or no parser AND `highlights` query for it
 /// on the runtimepath) renders as plain `<pre><code>`. This is NOT a per-platform
 /// switch — `wolf_highlight_code_blocks` sits at MODULE level in

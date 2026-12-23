@@ -169,8 +169,8 @@
 //! [`MARKER_COLUMN_STRIDE`] gain intra-block anchoring. A paragraph HARD-WRAPPED
 //! into several short source lines still collapses all of its `wl-{L}-0` markers to
 //! the block top, so cursor-follow is still paragraph-granular there; likewise a
-//! fenced code block, a table and an image's alt text anchor to their block top by
-//! construction. Every marker still EXISTS with a unique id in all of those cases.
+//! code block, front matter included, a table and an image's alt text anchor to their
+//! block top by construction. Every marker still EXISTS with a unique id in all of those cases.
 //!
 //! ## Who consumes the markers (all of it built, all of it OUTSIDE this module)
 //!
@@ -219,7 +219,7 @@
 //!
 //! ## Code-block syntax highlighting
 //!
-//! Fenced/indented code blocks render plain (`<pre><code>`) by default. When a
+//! Code blocks, front matter included, render plain (`<pre><code>`) by default. When a
 //! caller supplies per-block highlight data (via [`render_body`]),
 //! this module rewrites each highlighted block's interior text into inline-styled
 //! `<span style="color:#RRGGBB;font-weight:bold;…">` runs, leaving the plain
@@ -231,7 +231,7 @@
 //! ([`code_blocks`]) so the caller can align highlight results back to them by
 //! DOCUMENT ORDER, and applies whatever spans it is given ([`BlockHighlight`]).
 //!
-//! CRITICAL alignment contract: a pulldown-cmark fenced block is
+//! CRITICAL alignment contract: a code block, fenced or front matter, is
 //! `Start(CodeBlock) → 1+ Text → End(CodeBlock)`. Both [`code_blocks`] (which the
 //! caller uses to build the highlight request) and the internal `CodeHighlighter`
 //! (which applies the results) concatenate the SAME `Event::Text` bodies —
@@ -241,6 +241,16 @@
 //! and `highlights` query on Neovim's runtimepath — it falls back to the plain
 //! output with zero change. That decision is per LANGUAGE, not per platform: the
 //! producing Lua helper is module-level and runs everywhere.
+//!
+//! ## Front matter
+//!
+//! A document's front matter, which [`front_matter`] finds, renders exactly as a fence of its
+//! lines would: a `yaml` block for `---` and a `toml` block for `+++`, its delimiter lines inside
+//! it, so the preview shows it as typed and every source line through the closing delimiter maps
+//! to the block. Its contents are never parsed. [`document_events`] yields the block ahead of the
+//! rest of the document, which it parses on its own, so no pass reads the front matter as
+//! Markdown. pulldown-cmark's metadata options stay off: they look for a block at any unindented
+//! block start, refuse one that is empty or opens with a blank line, and take no byte-order mark.
 //!
 //! ## Paragraph classes
 //!
@@ -393,8 +403,8 @@ pub fn theme_css(theme: PreviewTheme) -> &'static str {
     }
 }
 
-/// One fenced or indented code block enumerated from a Markdown source, in
-/// document order, by [`code_blocks`].
+/// One code block enumerated from a Markdown source, in document order, by
+/// [`code_blocks`]: a fenced or indented block, or the document's front matter.
 ///
 /// The caller (see [`crate::nvim`]) takes each block's highlights by `lang` and
 /// `text` from `crate::highlight_cache::HighlightCache`, which asks Neovim's
@@ -404,12 +414,13 @@ pub fn theme_css(theme: PreviewTheme) -> &'static str {
 #[derive(Clone, Debug)]
 pub struct CodeBlockInfo {
     /// The block's language: the first whitespace-delimited token of a fenced
-    /// block's info string, lowercased. `None` for an indented block or a bare
-    /// fence (empty info string).
+    /// block's info string, lowercased, or `yaml` or `toml` for front matter. `None`
+    /// for an indented block or a bare fence (empty info string).
     pub lang: Option<String>,
     /// The block's body: the in-order concatenation of the block's
     /// [`Event::Text`] events, byte-identical to what the render pipeline
-    /// concatenates (INCLUDING the trailing newline pulldown-cmark yields).
+    /// concatenates (INCLUDING the trailing newline pulldown-cmark yields). Front
+    /// matter's holds its delimiter lines.
     pub text: String,
 }
 
@@ -474,13 +485,77 @@ fn markdown_options() -> Options {
     options
 }
 
-/// Enumerates every fenced and indented code block in `source`, in DOCUMENT ORDER.
+/// A document's front matter, as [`front_matter`] finds it.
+struct FrontMatter {
+    /// The language of its block: `yaml` for `---`, `toml` for `+++`.
+    lang: &'static str,
+    /// Its lines, the delimiters included, each ending in `\n` as a fenced block's text does.
+    text: String,
+    /// The byte offset just past its closing line, where the rest of the document begins.
+    end: usize,
+}
+
+/// Finds the front matter of `source`: a first line, after an optional byte-order mark, of `---`
+/// or `+++` with nothing after it but whitespace, through the first later line that closes it,
+/// the same delimiter or, for `---`, `...`, with nothing after it but whitespace. `None` when the
+/// first line opens none or no line closes it.
+fn front_matter(source: &str) -> Option<FrontMatter> {
+    let body = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mut lines = body.split_inclusive('\n');
+    let opening = lines.next()?;
+    let (lang, closers): (&'static str, &[&str]) = match opening.trim_end() {
+        "---" => ("yaml", &["---", "..."]),
+        "+++" => ("toml", &["+++"]),
+        _ => return None,
+    };
+    let mut len = opening.len();
+    for line in lines {
+        len += line.len();
+        if closers.contains(&line.trim_end()) {
+            let mut text = body[..len].replace("\r\n", "\n");
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            let end = source.len() - body.len() + len;
+            return Some(FrontMatter { lang, text, end });
+        }
+    }
+    None
+}
+
+/// The events of `source`'s parse under `options`, each with its byte range in `source`: its
+/// front matter, when [`front_matter`] finds one, as a fenced block of its language over
+/// `0..end`, then the events of the rest of the document, parsed on its own.
 ///
-/// Runs a FRESH [`Parser::new_ext`] pass with [`markdown_options`]. Each block's
+/// Every pass in this module reads the document through it, so each sees the same blocks.
+fn document_events(
+    source: &str,
+    options: Options,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    let front = front_matter(source);
+    let rest = front.as_ref().map_or(0, |front| front.end);
+    let block = front.into_iter().flat_map(|front| {
+        let range = 0..front.end;
+        let lang = CodeBlockKind::Fenced(front.lang.into());
+        [
+            (Event::Start(Tag::CodeBlock(lang)), range.clone()),
+            (Event::Text(front.text.into()), range.clone()),
+            (Event::End(TagEnd::CodeBlock), range),
+        ]
+    });
+    let parsed = Parser::new_ext(&source[rest..], options).into_offset_iter();
+    block.chain(parsed.map(move |(event, range)| (event, range.start + rest..range.end + rest)))
+}
+
+/// Enumerates every code block in `source` in DOCUMENT ORDER: its front matter, when
+/// it has one, then every fenced and indented block.
+///
+/// Runs a FRESH [`document_events`] pass with [`markdown_options`]. Each block's
 /// `lang` is the lowercased first whitespace-token of a fenced info string
-/// (`None` for an indented block or a bare fence), and its `text` is the in-order
-/// concatenation of the block's [`Event::Text`] bodies — byte-identical to what
-/// the render pipeline concatenates, INCLUDING pulldown-cmark's trailing newline.
+/// (`None` for an indented block or a bare fence), or front matter's `yaml` or
+/// `toml`, and its `text` is the in-order concatenation of the block's
+/// [`Event::Text`] bodies — byte-identical to what the render pipeline
+/// concatenates, INCLUDING pulldown-cmark's trailing newline.
 ///
 /// The i-th returned block ALIGNS with the i-th `Start(CodeBlock)` the internal
 /// `CodeHighlighter` counts in [`render_body`], so a caller can key
@@ -490,7 +565,7 @@ pub fn code_blocks(source: &str) -> Vec<CodeBlockInfo> {
     let mut blocks = Vec::new();
     let mut current: Option<CodeBlockInfo> = None;
 
-    for event in Parser::new_ext(source, markdown_options()) {
+    for (event, _) in document_events(source, markdown_options()) {
         match event {
             Event::Start(Tag::CodeBlock(kind)) => {
                 let lang = match kind {
@@ -553,7 +628,7 @@ pub fn render_html_with_highlights(
 /// Passing `&[]` makes every block plain.
 ///
 /// The render pipeline is
-/// `offset_iter → HeadingIdAssigner → MathRenderer → CodeHighlighter → MarkerInjector → ParagraphClasser → html::push_html`:
+/// `document_events → HeadingIdAssigner → MathRenderer → CodeHighlighter → MarkerInjector → ParagraphClasser → html::push_html`:
 /// `CodeHighlighter` runs BEFORE `MarkerInjector` so the injector still sees the
 /// real block-level `Start(CodeBlock)` (its flush trigger). The highlighter passes
 /// `Start`/`End` through untouched and swaps only interior `Text` for an
@@ -569,7 +644,7 @@ pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> 
     let options = markdown_options();
 
     let slugs = heading_slugs(source, options);
-    let offset_iter = Parser::new_ext(source, options).into_offset_iter();
+    let offset_iter = document_events(source, options);
     let with_ids = HeadingIdAssigner::new(offset_iter, slugs);
     // Before MarkerInjector: math becomes `InlineHtml`, which `is_block_start` never matches, so
     // no marker is injected inside a math element.
@@ -785,10 +860,10 @@ fn dedup(base: String, seen: &mut HashMap<String, u32>) -> String {
 /// explicit `{#custom}` id (nothing to assign — but the explicit id is still
 /// REGISTERED in the shared `seen` map so later auto-slugs suffix around it).
 ///
-/// This runs a FRESH parse of `source` (the extra pre-pass is accepted because renders
-/// are debounced). The accumulated heading text for auto-slugs is the in-order
-/// concatenation of every [`Event::Text`] and [`Event::Code`] between the heading's
-/// `Start` and `End`.
+/// This runs a FRESH [`document_events`] parse of `source` (the extra pre-pass is
+/// accepted because renders are debounced). The accumulated heading text for
+/// auto-slugs is the in-order concatenation of every [`Event::Text`] and
+/// [`Event::Code`] between the heading's `Start` and `End`.
 fn heading_slugs(source: &str, options: Options) -> Vec<Option<String>> {
     let mut seen: HashMap<String, u32> = HashMap::new();
     let mut slugs: Vec<Option<String>> = Vec::new();
@@ -796,7 +871,7 @@ fn heading_slugs(source: &str, options: Options) -> Vec<Option<String>> {
     let mut explicit = false;
     let mut acc = String::new();
 
-    for event in Parser::new_ext(source, options) {
+    for (event, _) in document_events(source, options) {
         match event {
             Event::Start(Tag::Heading { id, .. }) => {
                 in_heading = true;
@@ -828,7 +903,7 @@ fn heading_slugs(source: &str, options: Options) -> Vec<Option<String>> {
     slugs
 }
 
-/// An iterator adapter over [`pulldown_cmark::OffsetIter`] that rewrites each
+/// An iterator adapter over [`document_events`]' events that rewrites each
 /// heading `Start` tag with no explicit id to carry its auto-slug id from
 /// [`heading_slugs`] (computed in the same document order).
 ///
@@ -1019,7 +1094,7 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
     // The text of the open HTML block, which holds no block either, so the next `End` is its own.
     let mut html: Option<String> = None;
 
-    let events = Parser::new_ext(source, options);
+    let events = document_events(source, options).map(|(event, _)| event);
     for event in events {
         if let Some(open) = inline.as_mut() {
             if !matches!(event, Event::End(TagEnd::Paragraph)) {
