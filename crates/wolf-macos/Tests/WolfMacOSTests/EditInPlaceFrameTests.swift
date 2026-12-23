@@ -7,7 +7,7 @@ import XCTest
 @testable import WolfMacOS
 
 /// What the page of an edit pane that edits in place shows of its window's frames
-/// (`specs/markdown-stylesheet.md#active-range`, `specs/edit-in-place.md#presenting-frames`), and
+/// (`specs/edit-in-place-page.md#active-range`, `specs/edit-in-place.md#presenting-frames`), and
 /// the pane's grid sized in the page's cells while it shows the page
 /// (`specs/edit-in-place.md#the-panes-grid`): the slot holds the frame's
 /// rows, typing reaches them, a wrap grows the slot, a retarget moves nothing above, the grid

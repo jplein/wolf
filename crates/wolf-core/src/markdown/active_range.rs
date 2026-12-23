@@ -1,6 +1,6 @@
 //! The page logic of an edit pane that edits in place, [`ACTIVE_RANGE_SCRIPT`]: it hides the
 //! active range's units behind a slot and draws a presented frame's rows in it, as
-//! specs/markdown-stylesheet.md#active-range specifies.
+//! specs/edit-in-place-page.md#active-range specifies.
 //!
 //! The logic is written here once. Each front-end evaluates this source in its page, as it
 //! evaluates its own page functions, and holds no copy of it; [`super::active_range_metrics`]
@@ -21,7 +21,7 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// unless the page defines it already, and touches no node of the document and measures nothing.
 ///
 /// `window.__wolfInPlace` has these functions, whose behaviour
-/// specs/markdown-stylesheet.md#active-range specifies:
+/// specs/edit-in-place-page.md#active-range specifies:
 ///
 /// - `activate(first, last, height)` makes a range of source lines active behind an empty slot.
 /// - `deactivate()` releases the active range.
@@ -120,7 +120,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   });
   let drawn = undrawn();
   // The kept paint string, parsed; the body version the page shows; what the registry holds.
-  // See specs/markdown-stylesheet.md#painting
+  // See specs/edit-in-place-page.md#painting
   let paints = null;
   let shown = null;
   let painted = { names: [], key: null };
@@ -138,7 +138,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     return other;
   };
   // Markup left open can move the end tag off the start's level, so the holder stops before the
-  // first node holding another unit's tag. See specs/markdown-stylesheet.md#hidden-units
+  // first node holding another unit's tag. See specs/edit-in-place-page.md#hidden-units
   const hold = (start, unit, isEnd, holderTag) => {
     let end = start.nextSibling;
     while (end && !isEnd(end) && !holdsOther(end, unit)) {
@@ -165,7 +165,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
           node.getAttribute('data-wolf-unit-end') === tag.unit + ' ' + key
       : (node) => node.nodeType === Node.COMMENT_NODE && node.data === '/wolf-unit ' + tag.unit + ' ' + key;
   // Each unit outside the range that lays out a box, as `{top, bottom, line}`, `line` its first.
-  // See specs/markdown-stylesheet.md#the-view
+  // See specs/edit-in-place-page.md#the-view
   const unitBoxes = () => {
     const key = keyOf();
     const origin = docTop().top;
@@ -345,7 +345,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     parseFloat(getComputedStyle(document.body).getPropertyValue('--wolf-baseline'));
   const unquote = (family) => family.trim().replace(/^["']|["']$/g, '');
   // A code block's face and advance, from a probe the edge rules pass over and removed at once.
-  // See specs/markdown-stylesheet.md#the-cell
+  // See specs/edit-in-place-page.md#the-cell
   const measure = () => {
     const probe = document.createElement('div');
     probe.className = 'wolf-src';
@@ -455,7 +455,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     return box;
   };
   // Writes only what differs from the frame drawn before, so a row whose runs are unchanged
-  // keeps its nodes. See specs/markdown-stylesheet.md#the-rows
+  // keeps its nodes. See specs/edit-in-place-page.md#the-rows
   const draw = (p, cell) => {
     if (!applied.slot) {
       return;
@@ -552,7 +552,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
 
   const TABLE_STRUCTURE = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR']);
   // Whether a text node counts in its unit's rendered text.
-  // See specs/markdown-stylesheet.md#a-units-rendered-text
+  // See specs/edit-in-place-page.md#a-units-rendered-text
   const counts = (node) => {
     const parent = node.parentElement;
     return (
@@ -715,7 +715,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     },
     reapply(before) {
       // A swap that left the page shorter clamps the scroll when it is next read, so the caller
-      // passes the position it read before the swap. See specs/markdown-stylesheet.md#active-range
+      // passes the position it read before the swap. See specs/edit-in-place-page.md#active-range
       const y = Math.round(Number.isFinite(before) ? before : window.scrollY);
       release();
       if (range !== null) {
@@ -757,7 +757,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         repaint();
       }
       // The scroll commands run from running counts, each once, though a presentation is skipped.
-      // See specs/markdown-stylesheet.md#page-rules
+      // See specs/edit-in-place-page.md#page-rules
       const ran = before !== null && p.frame.scroll.seq > before.frame.scroll.seq;
       let target = y;
       let aligned = false;

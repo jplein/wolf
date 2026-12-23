@@ -152,7 +152,7 @@ The FFI-level shape of each contract — the Swift-facing signatures and the opa
 The native widget surfaces are folded from the same notifications and published at the same `flush`:
 
 - `cmdline: Cmdline` — `active`, `firstc`, `prompt`, `content` chunks, `pos` (a byte offset), `indent`, `level`.
-- `pum: Pum` — `visible`, `items` (`word`/`kind`/`menu`/`info`), `selected`, and the anchor `grid`/`row`/`col`, where `grid == -1` anchors to the command line. While the edit pane whose grid it names shows its page, a front-end places it, as everything it places by a cell of that grid, by the box the page's [`cell()`](markdown-stylesheet.md#the-cell) answers for the cell, and as for a cell at the pane's nearest edge while that box is scrolled out of the page's viewport.
+- `pum: Pum` — `visible`, `items` (`word`/`kind`/`menu`/`info`), `selected`, and the anchor `grid`/`row`/`col`, where `grid == -1` anchors to the command line. While the edit pane whose grid it names shows its page, a front-end places it, as everything it places by a cell of that grid, by the box the page's [`cell()`](edit-in-place-page.md#the-cell) answers for the cell, and as for a cell at the pane's nearest edge while that box is scrolled out of the page's viewport.
 - `toast: Toast` — `visible` plus `messages`, each a `kind`, an `id` and styled `lines`.
 
 The remaining facets arrive out-of-band from [`wolf_*` notifications](init-lua-contract.md#setup-helpers), each advancing `generation` and firing the wake when it changes the facet, without bumping `seq`:
@@ -213,7 +213,7 @@ A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`
 
 Core renders each previewed source's body itself whenever the source's `changedtick` or the code highlights' colours change, and publishes it in `Snapshot.preview_bodies`, keyed by `source_bufnr`, with a `version` that rises with every publish. Each body carries the unit table of the text it renders, `units`, and its page tags every unit as [Unit tags](markdown-stylesheet.md#unit-tags) specifies, so a reader of one body holds the table its tags name.
 
-Each body also carries its `projection`, which maps ranges of that text to the rendered text of its page and back, as [The projection](markdown-stylesheet.md#the-projection) specifies.
+Each body also carries its [`projection`](edit-in-place-page.md#the-projection), which maps ranges of that text to the rendered text of its page and back.
 
 An edit pane that edits in place ([Edit in place](pane-model.md#edit-in-place)) shows its Markdown buffer as that same page, with the same head, colours and width rule. For each window of such a pane that shows a named buffer whose `filetype` is `markdown`, the test of the Preview command's gate applied to the window's own buffer, core reports one `InPlaceInfo { source_bufnr, source_path, source_full_width, cursor }` in `Snapshot.in_place`, keyed by window handle as `previews` is.
 

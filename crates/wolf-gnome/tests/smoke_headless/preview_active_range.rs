@@ -1,6 +1,6 @@
 //! The active range's page tests: each runs a fixture of wolf-core's `tests/testdata/active-range/`
 //! in a preview web view built by the app's own constructor, and asserts that `check` finds no
-//! violation of specs/markdown-stylesheet.md#active-range in the page's readings.
+//! violation of specs/edit-in-place-page.md#active-range in the page's readings.
 //!
 //! A fixture's page is the app's, loaded as the stylesheet's DOM tests load theirs, and the
 //! script run in it is the fixture's `scenario_script`: it installs `ACTIVE_RANGE_SCRIPT`, runs

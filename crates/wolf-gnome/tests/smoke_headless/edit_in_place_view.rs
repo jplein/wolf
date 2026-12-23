@@ -1207,7 +1207,7 @@ fn assert_gk_units(smoke: &str) {
 /// the drawn cursor's tops in the viewport, and the units the page shows at the middle of the
 /// viewport's last whole row and of the row two above it. A height names the unit whose box, or
 /// the slot, has the least top of those whose bottom lies below it, the rule the page's view
-/// names a row by (`specs/markdown-stylesheet.md#the-view`).
+/// names a row by (`specs/edit-in-place-page.md#the-view`).
 const GK_SCRIPT_TEMPLATE: &str = r#"(function () {
   var logic = window.__wolfInPlace;
   var m = logic ? logic.metrics() : null;
@@ -1730,8 +1730,9 @@ fn fv_rows(raw: &str) -> Option<Vec<(String, Vec<String>)>> {
 ///   viewport together, which the premise row above checks on every run.
 /// - Neovim draws a blank line inside a charwise selection as one cell in `Visual`, and no
 ///   `Visual` cell on the line holding the cursor at column 0 after `j`, measured on the pinned
-///   Neovim with the probe command of `notes/edit-in-place-plan.md`'s "Visual mode across two
-///   units". R1's premise row checks that no run paints a background before `v`.
+///   Neovim with the probe command of
+///   `notes/edit-in-place-measurements.md#visual-mode-across-two-units`. R1's premise row checks
+///   that no run paints a background before `v`.
 #[test]
 fn a_selection_across_a_units_end_shows_both_units_raw_under_cage() {
     const SMOKE: &str = "a_selection_across_a_units_end_shows_both_units_raw_under_cage";

@@ -7,7 +7,7 @@ import XCTest
 
 @testable import WolfMacOS
 
-/// The active range's page tests (specs/markdown-stylesheet.md#active-range): each previews a
+/// The active range's page tests (specs/edit-in-place-page.md#active-range): each previews a
 /// fixture of wolf-core's `tests/testdata/active-range/` alone in a pane, through the app's own
 /// path from the source buffer to the preview's `WKWebView`, and waits for the page. It then runs
 /// the fixture's scenario, `wolf_ffi_active_range_scenario`, in `PaneContainerView.previewWorld`,

@@ -33,7 +33,7 @@ A new fixture needs no test of its own here, and holds no image or link but a `d
 
 ## The active range's DOM tests
 
-`preview_active_range.rs` runs every fixture of wolf-core's `tests/testdata/active-range/` through the same payload, each in a cage of its own, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation of [Active range](../../../../specs/markdown-stylesheet.md#active-range) in the readings of the fixture's scenario ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_active_range::` runs them.
+`preview_active_range.rs` runs every fixture of wolf-core's `tests/testdata/active-range/` through the same payload, each in a cage of its own, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation of [Active range](../../../../specs/edit-in-place-page.md#active-range) in the readings of the fixture's scenario ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_active_range::` runs them.
 
 Each page's root is capped narrower than the cage's viewport, as an edit-in-place page's root is by default, and a page whose content column starts within the root's padding fails as a premise. `cell.markdown` also runs on a full-width root, whose content column must start within the padding, so `metrics()` is judged on a full-width root as well as a capped one.
 

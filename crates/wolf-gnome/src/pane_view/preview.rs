@@ -626,7 +626,7 @@ impl PaneInner {
     /// Only the last load's finish does this, which ends the full load in flight, of either kind
     /// of page ([`FullLoad::finished`]): the finish of a load another superseded does nothing, as
     /// the page it brought is going. An edit-in-place page takes no saved scroll: it scrolls only
-    /// by the page logic's rules (`specs/markdown-stylesheet.md#page-rules`).
+    /// by the page logic's rules (`specs/edit-in-place-page.md#page-rules`).
     ///
     /// The style goes first, because one changed while the load was in flight is not in
     /// the loaded document's `<html>` tag, and a scroll must land on the capped layout.
@@ -1428,7 +1428,7 @@ fn preview_swap_payload(body: &str) -> Result<String, serde_json::Error> {
 /// The body-swap script, over an already-encoded `literal` carrying the new body's
 /// inner html (see [`preview_swap_payload`]): it hands the decoded body to the page logic's
 /// `swap()`, [`ACTIVE_RANGE_SCRIPT`]'s, which every page web view carries, so the parse is
-/// core's (specs/markdown-stylesheet.md#active-range).
+/// core's (specs/edit-in-place-page.md#active-range).
 fn preview_swap_script(literal: &str) -> String {
     format!(
         "(function () {{ \

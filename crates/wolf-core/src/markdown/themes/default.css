@@ -25,7 +25,7 @@ body.wolf-markdown {
 }
 
 /* An active range's slot paints the body's colour itself, so no container's background shows.
- * See specs/markdown-stylesheet.md#the-slot */
+ * See specs/edit-in-place-page.md#the-slot */
 body.wolf-markdown .wolf-slot {
   background-color: var(--wolf-normal-bg, var(--wolf-theme-bg));
 }
@@ -85,7 +85,7 @@ body.wolf-markdown hr {
 }
 
 /* The search highlights set only the two properties both engines apply in a `::highlight()` rule.
- * See specs/markdown-stylesheet.md#painting */
+ * See specs/edit-in-place-page.md#painting */
 body.wolf-markdown ::highlight(wolf-search) {
   color: var(--wolf-search-fg, var(--wolf-theme-fg));
   background-color: var(--wolf-search-bg, var(--wolf-theme-search-bg));

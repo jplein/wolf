@@ -8,7 +8,7 @@ import XCTest
 @testable import WolfMacOS
 
 /// Where the completion popup anchored to a cell of an edit-in-place pane's grid opens: under the
-/// box the page draws that cell in (`specs/markdown-stylesheet.md#the-cell`), as the page scrolls
+/// box the page draws that cell in (`specs/edit-in-place-page.md#the-cell`), as the page scrolls
 /// and as a presented frame moves it, under a cell on the view's top row while its cell lies
 /// above the view, and, in a plain pane, above the command line at the editor's left edge.
 ///

@@ -1,6 +1,6 @@
 //! The projection of a body: which stretches of each unit's rendered text come from which bytes of
 //! the source, so that a range of the source maps to the text of the page that shows it, and back
-//! (specs/markdown-stylesheet.md#the-projection).
+//! (specs/edit-in-place-page.md#the-projection).
 //!
 //! [`super::render_body_with_projection`] builds a [`Projection`] from the events of the render
 //! that builds the body and its unit table, so the three never disagree. [`Projection::to_page`]
@@ -66,7 +66,7 @@ pub struct SourcePosition {
 }
 
 /// The map from a body's source to the rendered text of its units, as
-/// specs/markdown-stylesheet.md#mapping says.
+/// specs/edit-in-place-page.md#mapping says.
 ///
 /// The default projection holds no line, so it maps every range to nothing: what a body read
 /// from a field map with no projection carries.
@@ -248,7 +248,7 @@ impl Projection {
     }
 }
 
-/// The string the page logic's `paint(s)` takes (specs/markdown-stylesheet.md#painting): body
+/// The string the page logic's `paint(s)` takes (specs/edit-in-place-page.md#painting): body
 /// `version`'s page ranges in named sets, in order, as
 /// `{"version":v,"sets":[{"name":n,"ranges":[[first,last,start,end],…]},…]}` with no spaces.
 #[must_use]

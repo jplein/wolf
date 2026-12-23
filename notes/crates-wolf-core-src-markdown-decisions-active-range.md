@@ -26,7 +26,7 @@ Measured in an offscreen `WKWebView`, a `<details>` opened in one raw-markup blo
 
 WebKit anchors scroll, so a change of the page above the viewport moves `scrollY` with no scroll call. Measured in an offscreen `WKWebView`, at `scrollY` 1500, growing a paragraph above the viewport from 24 to 300 px read 1776 in the same task, and hiding the block at the viewport's top behind a 200 px `div` moved 1510 to 1662.
 
-WebKitGTK anchors too: with the hold removed, the scrolling fixture's retarget from a range above the viewport read `scrollY` 4 px off on both front-ends. So each change scrolls back to the position it read before it, or [Page rules](../specs/markdown-stylesheet.md#page-rules) fails on a retarget.
+WebKitGTK anchors too: with the hold removed, the scrolling fixture's retarget from a range above the viewport read `scrollY` 4 px off on both front-ends. So each change scrolls back to the position it read before it, or [Page rules](../specs/edit-in-place-page.md#page-rules) fails on a retarget.
 
 A swap that leaves the page shorter than its scroll position clamps the scroll at the next read, and the clamp outlives the page growing back. Measured in an offscreen 800 by 600 `WKWebView`, a 4000 px page scrolled to 3400 read 2400 after a 1000 px block was removed, and still 2400 once the block was back; with no read in between, it read 3400.
 

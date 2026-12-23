@@ -1,5 +1,5 @@
 //! Integration tests of the presentation core builds of a window of an edit pane that edits in
-//! place, `markdown::presentation::build`, by specs/markdown-stylesheet.md#the-presentation,
+//! place, `markdown::presentation::build`, by specs/edit-in-place-page.md#the-presentation,
 //! against a real, hermetic Neovim: the grid rows its range takes and none below, a wide
 //! character's run at its own column, the cursor only on its own window's grid, each run's
 //! colours and attributes those of its highlight, on every cell it covers, no run in a row that

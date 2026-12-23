@@ -509,7 +509,7 @@ const PALETTE_TOKENS: [(&str, &str, &str); 12] = [
 ];
 
 /// Each search highlight the theme colours, as `(highlight name, its custom properties' stem)`:
-/// the matches and the current one (specs/markdown-stylesheet.md#painting).
+/// the matches and the current one (specs/edit-in-place-page.md#painting).
 const SEARCH_HIGHLIGHTS: [(&str, &str); 2] =
     [("wolf-search", "search"), ("wolf-cur-search", "cur-search")];
 

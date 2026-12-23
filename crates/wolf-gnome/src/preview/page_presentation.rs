@@ -1,7 +1,7 @@
 //! The page of an edit pane that edits in place: when it is presented its window's frame, whether
 //! its pane counts as focused, the grid its pane takes from the page's answer, the scripts that
 //! tell the page, through `ACTIVE_RANGE_SCRIPT`'s `window.__wolfInPlace`
-//! (`specs/markdown-stylesheet.md#active-range`), where a menu anchored to a cell of the presented
+//! (`specs/edit-in-place-page.md#active-range`), where a menu anchored to a cell of the presented
 //! grid opens and which of the page's answers for that cell it holds, and which of the page's
 //! answers for its view go to core (`specs/edit-in-place.md#the-slice`).
 //!
@@ -412,7 +412,7 @@ pub fn menu_log_line(
 }
 
 /// The script that answers the page's view, the JSON string `view()` answers
-/// (`specs/markdown-stylesheet.md#the-view`), or `null` without the page logic and while it
+/// (`specs/edit-in-place-page.md#the-view`), or `null` without the page logic and while it
 /// answers none.
 pub const VIEW_JS: &str =
     "(function () { var logic = window.__wolfInPlace; return logic ? logic.view() : null; })()";

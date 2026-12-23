@@ -15,7 +15,7 @@ import XCTest
 /// also assert the rules of `specs/markdown-stylesheet.md#colours`,
 /// `specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized`,
 /// `specs/preview-trust.md#4-following-a-clicked-link` and
-/// `specs/markdown-stylesheet.md#page-rules`.
+/// `specs/edit-in-place-page.md#page-rules`.
 ///
 /// A loaded page is `container.previewLoadedWins.contains(win)`. AppKit routes no event
 /// offscreen, so a click's focus message, a wheel and a clicked link are the container's methods

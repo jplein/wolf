@@ -6,7 +6,7 @@ import XCTest
 @testable import WolfMacOS
 
 /// The active range of the page of an edit pane that edits in place
-/// (`specs/markdown-stylesheet.md#active-range`, `specs/edit-in-place.md#presenting-frames`): the
+/// (`specs/edit-in-place-page.md#active-range`, `specs/edit-in-place.md#presenting-frames`): the
 /// page presents the window's frame, its unit hidden behind a slot that holds the frame's rows,
 /// retargets as the cursor moves between units, and a preview's page has none. Each test builds an
 /// `EditInPlaceViewFixture` over `source`, waits for its page, and polls the page's

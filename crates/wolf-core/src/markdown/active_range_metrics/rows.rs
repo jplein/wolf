@@ -1,6 +1,6 @@
 //! The present steps of the active range's check: their grammar, the presentation each composes
-//! from sample rows, and the rules of specs/markdown-stylesheet.md#the-rows and
-//! specs/markdown-stylesheet.md#the-cell that `check` judges against it.
+//! from sample rows, and the rules of specs/edit-in-place-page.md#the-rows and
+//! specs/edit-in-place-page.md#the-cell that `check` judges against it.
 
 use serde::Deserialize;
 

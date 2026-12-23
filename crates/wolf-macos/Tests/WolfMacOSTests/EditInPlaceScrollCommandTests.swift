@@ -18,7 +18,7 @@ import XCTest
 /// test types its key. Paragraph `k` stands on line `2k - 1`, and its unit is `(2k-1)-(2k)`.
 ///
 /// A reading names the unit the page shows at a height of its viewport by the rule the page's
-/// view names it by (`specs/markdown-stylesheet.md#the-view`): of the unit's displayed boxes and
+/// view names it by (`specs/edit-in-place-page.md#the-view`): of the unit's displayed boxes and
 /// the slot, the one whose top is least among those whose bottom lies below the height. The
 /// viewport's rows are the `floor(innerHeight / cell)` whole cells from its top.
 ///

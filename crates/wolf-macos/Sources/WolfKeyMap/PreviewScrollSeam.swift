@@ -526,7 +526,7 @@ public enum PreviewScrollSeam {
   ///     is exact.
   ///  2. **The swap is the page logic's `swap(html)`**, core's `ACTIVE_RANGE_SCRIPT`, which
   ///     every page web view carries, so the parse has one source for both front-ends
-  ///     (specs/markdown-stylesheet.md#active-range). A refused swap answers the falsy
+  ///     (specs/edit-in-place-page.md#active-range). A refused swap answers the falsy
   ///     sentinel.
   ///  3. **After the swap the anchor is resolved AGAIN and re-anchored to
   ///     `beforeTop`.** `getBoundingClientRect()` on the new element forces the

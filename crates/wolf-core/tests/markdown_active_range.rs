@@ -4,7 +4,7 @@
 //!
 //! Pure: no Neovim and no web view. What a real page does under `ACTIVE_RANGE_SCRIPT` is the
 //! front-ends' tests', which run these fixtures' scenarios and judge the readings with `check`
-//! against specs/markdown-stylesheet.md#active-range.
+//! against specs/edit-in-place-page.md#active-range.
 //!
 //! A fixture's present steps draw sample rows the checker composes. Source Code Pro has no glyph
 //! for `ა` (U+10D0), which a CoreText probe of

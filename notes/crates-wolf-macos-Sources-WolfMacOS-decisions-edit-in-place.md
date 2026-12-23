@@ -30,7 +30,7 @@ The synthetic scrollbar is hidden over every pane that hosts a page, of either k
 
 A preview's clicked local file goes to `preview_file`, which in an edit-in-place page would turn the pane into a preview pane and drop its mode. So a page whose `Kind.previewsLinkedFiles` is false sends the file straight to `openDeclinedFile(_:inPane:)`, the fate of a file core declines to preview ([Preview trust §4](../specs/preview-trust.md#4-following-a-clicked-link)): a text file, Markdown included, opens in that pane, which keeps its mode, and its history records an edit.
 
-The link's fragment is dropped, since the page shows the cursor's unit on arrival and scrolls only as [Page rules](../specs/markdown-stylesheet.md#page-rules) says. A same-file `#anchor` scrolls the page as it does in a preview.
+The link's fragment is dropped, since the page shows the cursor's unit on arrival and scrolls only as [Page rules](../specs/edit-in-place-page.md#page-rules) says. A same-file `#anchor` scrolls the page as it does in a preview.
 
 The page still reports its scroll through `set_preview_scroll`. Core's capture saves a preview view only for a window of `previews`, so the report changes neither this pane's saved view nor its history, and the fraction is right should the window turn into a preview pane on the same web view.
 
@@ -48,7 +48,7 @@ The pass decides that before it reads the body, by `PreviewScrollSeam.swapsInPla
 
 `lastPreviewLoads` holds the load the page holds, the present pass's swaps included, so a page that turns a preview's while it shows an older body than the newest loads the newest. Before the window's first frame the page takes the newest body through `PagePresentationSeam.swapJS`, with nothing active.
 
-A wake presents a frame only when its presentation differs from the one the page was last given, `presentedFrames`, which covers a change of the frame, of the rows its range takes, of the cursor and of the pane's focus. `present()` follows the cursor only for a presentation whose `act` differs from that of the one it drew before ([Page rules](../specs/markdown-stylesheet.md#page-rules)), so a repeat would move nothing, and the record spares the page drawing the same frame again. A full load drops the record, and its finish presents unconditionally, since no wake may follow the finish.
+A wake presents a frame only when its presentation differs from the one the page was last given, `presentedFrames`, which covers a change of the frame, of the rows its range takes, of the cursor and of the pane's focus. `present()` follows the cursor only for a presentation whose `act` differs from that of the one it drew before ([Page rules](../specs/edit-in-place-page.md#page-rules)), so a repeat would move nothing, and the record spares the page drawing the same frame again. A full load drops the record, and its finish presents unconditionally, since no wake may follow the finish.
 
 A pane is focused for its presentation when it is the active pane of a key window, by `PagePresentationSeam.isFocused`, the test that hollows a terminal pane's cursor, which the front-end decides for the reason [Terminal panes](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal.md#terminal-panes) gives.
 

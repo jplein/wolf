@@ -1,7 +1,7 @@
 //! The active range's check: a [`Fixture`] lists steps, [`Fixture::scenario_script`] composes
 //! the script that installs [`ACTIVE_RANGE_SCRIPT`] in a loaded preview page, runs the steps and
 //! reads the page before the first and after each, and [`check`] judges those readings against
-//! specs/markdown-stylesheet.md#active-range.
+//! specs/edit-in-place-page.md#active-range.
 //!
 //! Each front-end runs the scenario through its web view's call-async API, which awaits the
 //! script's promise, and passes the string it returns to `check`. The rules are written here
@@ -1495,7 +1495,7 @@ fn step_text(op: &Op) -> String {
     }
 }
 
-/// A section of specs/markdown-stylesheet.md#active-range, or a fixture's premise, which a
+/// A section of specs/edit-in-place-page.md#active-range, or a fixture's premise, which a
 /// [`Violation`] names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rule {
@@ -1532,13 +1532,13 @@ impl Rule {
     /// The rule's section of the spec, as a root-relative path and anchor, or `premise`.
     pub fn anchor(self) -> &'static str {
         match self {
-            Rule::HiddenUnits => "specs/markdown-stylesheet.md#hidden-units",
-            Rule::Slot => "specs/markdown-stylesheet.md#the-slot",
-            Rule::Rows => "specs/markdown-stylesheet.md#the-rows",
-            Rule::Cell => "specs/markdown-stylesheet.md#the-cell",
-            Rule::PageRules => "specs/markdown-stylesheet.md#page-rules",
-            Rule::View => "specs/markdown-stylesheet.md#the-view",
-            Rule::Painting => "specs/markdown-stylesheet.md#painting",
+            Rule::HiddenUnits => "specs/edit-in-place-page.md#hidden-units",
+            Rule::Slot => "specs/edit-in-place-page.md#the-slot",
+            Rule::Rows => "specs/edit-in-place-page.md#the-rows",
+            Rule::Cell => "specs/edit-in-place-page.md#the-cell",
+            Rule::PageRules => "specs/edit-in-place-page.md#page-rules",
+            Rule::View => "specs/edit-in-place-page.md#the-view",
+            Rule::Painting => "specs/edit-in-place-page.md#painting",
             Rule::Premise => "premise",
         }
     }

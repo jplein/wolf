@@ -8,7 +8,7 @@ import XCTest
 @testable import WolfMacOS
 
 /// The page of an edit pane that edits in place, scrolled through an active range taller than
-/// its viewport (`specs/edit-in-place.md#the-slice`, `specs/markdown-stylesheet.md#page-rules`):
+/// its viewport (`specs/edit-in-place.md#the-slice`, `specs/edit-in-place-page.md#page-rules`):
 /// the container hands the page's view to core, so Neovim's window shows the rows the viewport
 /// covers, the answer to a scroll scrolls nothing, and the stream of views it sends settles.
 ///

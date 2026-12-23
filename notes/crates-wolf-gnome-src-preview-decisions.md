@@ -64,7 +64,7 @@ The record belongs to the web view and is cleared with it, as what the pane pres
 
 ## Following the cursor
 
-No GNOME page follows the cursor. A preview keeps its own scroll ([Present limitations](wolf-gnome/present-limitations.md)). An edit-in-place page is presented its frames and scrolls only as [Page rules](../specs/markdown-stylesheet.md#page-rules) says; the cursor's line marker sits inside the hidden active range, whose box reads all zeros, so a follow would scroll the page away from the slot. On macOS, a follow put back for this kind scrolled the page to its top. So no follow script follows a body swap, as macOS's `__wolfUpdate` does for a preview.
+No GNOME page follows the cursor. A preview keeps its own scroll ([Present limitations](wolf-gnome/present-limitations.md)). An edit-in-place page is presented its frames and scrolls only as [Page rules](../specs/edit-in-place-page.md#page-rules) says; the cursor's line marker sits inside the hidden active range, whose box reads all zeros, so a follow would scroll the page away from the slot. On macOS, a follow put back for this kind scrolled the page to its top. So no follow script follows a body swap, as macOS's `__wolfUpdate` does for a preview.
 
 ## The active-range log
 

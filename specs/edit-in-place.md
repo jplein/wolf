@@ -2,7 +2,7 @@
 
 This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, the slice of a tall range that the page's view asks for, and Vim's scroll commands remapped against the page's viewport. A difference between this file and the code is a bug in one of the two.
 
-It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its unit tags, slot, rows, cell and page rules, is in [Active range](markdown-stylesheet.md#active-range). The snapshot fields of an `in_place` window are in [Output: preview](architecture.md#output-preview-core--front-end), and [the `init.lua` contract](init-lua-contract.md) lists every `_G.wolf_*` helper.
+It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell, page rules and projection, is in [Edit-in-place page](edit-in-place-page.md), and its unit tags in [Unit tags](markdown-stylesheet.md#unit-tags). The snapshot fields of an `in_place` window are in [Output: preview](architecture.md#output-preview-core--front-end), and [the `init.lua` contract](init-lua-contract.md) lists every `_G.wolf_*` helper.
 
 ## Which windows edit in place
 
@@ -54,19 +54,19 @@ Core keeps each `wolf_refit` as its window's frame ([Output: render state](archi
 
 ## Presenting frames
 
-The page logic that presents a frame is core's `ACTIVE_RANGE_SCRIPT`, and what it draws of the frame is built by [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs), each as [Active range](markdown-stylesheet.md#active-range) specifies.
+The page logic that presents a frame is core's `ACTIVE_RANGE_SCRIPT`, and what it draws of the frame is built by [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs), each as [Active range](edit-in-place-page.md#active-range) specifies.
 
 The page of an `in_place` window takes the body its window's frame names, and the frame chooses its active range. Each front-end presents the frame of each such window whose page it shows with `present()`, and again whenever the presentation changes, so the slot holds the frame's rows and is as tall as they are. It reads the presentation and the body the frame names in one snapshot read, which macOS makes through wolf-ffi's `in_place_frame`.
 
-A presentation says the user acted when its frame's `act` differs from that of the presentation the page drew before, and `present()` follows the cursor only then ([Page rules](markdown-stylesheet.md#page-rules)).
+A presentation says the user acted when its frame's `act` differs from that of the presentation the page drew before, and `present()` follows the cursor only then ([Page rules](edit-in-place-page.md#page-rules)).
 
 Before the window's first frame its page joins `preview_bodies` as a preview's does ([Output: preview](architecture.md#output-preview-core--front-end)), with nothing active. Once it has a frame, the front-end swaps no body into the page but one a frame names: when the page shows another body, one script swaps the named body in and presents, in one JavaScript task.
 
-Each front-end deactivates the range when its pane stops showing the page, so a preview's page never has one, and the page scrolls only as [Page rules](markdown-stylesheet.md#page-rules) says, following no cursor.
+Each front-end deactivates the range when its pane stops showing the page, so a preview's page never has one, and the page scrolls only as [Page rules](edit-in-place-page.md#page-rules) says, following no cursor.
 
 ## The slice
 
-When the active range is taller than the window, the window shows the slice of it that covers the page's viewport. The page's `view()` ([The view](markdown-stylesheet.md#the-view)) answers where the page is scrolled, and a front-end forwards that string unread as `InputEvent::PageView { win, view }` on the input channel, so it is ordered with the input around it and reaches a session server as an operation. The input pump fuses a run of queued views of one window into the last.
+When the active range is taller than the window, the window shows the slice of it that covers the page's viewport. The page's `view()` ([The view](edit-in-place-page.md#the-view)) answers where the page is scrolled, and a front-end forwards that string unread as `InputEvent::PageView { win, view }` on the input channel, so it is ordered with the input around it and reaches a session server as an operation. The input pump fuses a run of queued views of one window into the last.
 
 A front-end asks the page of an `in_place` window for its view when the page has scrolled, after each `present()`, and each time it takes the page's answer for [the pane's grid](#the-panes-grid) and sends Neovim no resize, since core can read a view sent with a resize against the grid from before it. It asks nothing of a preview's page or of a page whose full load is in flight, keeps at most one ask of a page out, and once that one is answered asks again when it would have asked meanwhile. It forwards no `null` answer, and none equal to the last it forwarded.
 
@@ -98,13 +98,13 @@ Each is mapped in Normal and Visual mode, where a cursor move extends the select
 
 Neovim keeps four running counts for each listed window, which every [refit](#the-refit) reports after `act`: `seq`, the remapped scroll commands typed in the window; `cells`, the cells the scroll commands typed since the last alignment scroll the page by, down positive; `align`, the `seq` of the last `zt`, `zz`, `zb`, `z<CR>`, `z.` or `z-`, `0` before any; and `to`, that alignment's `"top"`, `"middle"` or `"bottom"`, `""` before any.
 
-They run rather than name one command, because a front-end can skip a presentation, and several keys in one input can flush more than once. Core carries them in the frame and its [presentation](markdown-stylesheet.md#the-presentation), and the page runs each command once ([Page rules](markdown-stylesheet.md#page-rules)). Each remapped scroll command refits its window and flushes it, so a key that changes nothing on screen still reaches a frame.
+They run rather than name one command, because a front-end can skip a presentation, and several keys in one input can flush more than once. Core carries them in the frame and its [presentation](edit-in-place-page.md#the-presentation), and the page runs each command once ([Page rules](edit-in-place-page.md#page-rules)). Each remapped scroll command refits its window and flushes it, so a key that changes nothing on screen still reaches a frame.
 
 `Ctrl-E` and `Ctrl-Y` move `cells` by their count, one without, down and up, and move no cursor. `zt`, `zz` and `zb` name the top, the middle and the bottom, and set `cells` to `0`; with a count they first move the cursor to line `count`, clamped, keeping its column. `z<CR>`, `z.` and `z-` do as `zt`, `zz` and `zb` do and end on the line's first non-blank.
 
 ### What Neovim holds of the viewport
 
-`_G.wolf_set_page_view(win, tick, view)` holds `view`, the page's [view](markdown-stylesheet.md#the-view) as the string it answered, for window `win`, with `tick` the frame's tick, replacing the view it held. It ignores a window the list does not hold and a view that does not decode to an object with a non-empty `shows`, and Neovim drops a window's view and counts when the window leaves the list. A view held for another buffer than the window shows counts as none.
+`_G.wolf_set_page_view(win, tick, view)` holds `view`, the page's [view](edit-in-place-page.md#the-view) as the string it answered, for window `win`, with `tick` the frame's tick, replacing the view it held. It ignores a window the list does not hold and a view that does not decode to an object with a non-empty `shows`, and Neovim drops a window's view and counts when the window leaves the list. A view held for another buffer than the window shows counts as none.
 
 When the input pump reaches a view that names its window's frame, by body version and table lines, core calls it with the frame's tick before it asks for [the slice](#the-slice), so a key queued after the view reads it.
 
@@ -132,4 +132,4 @@ Neovim holds the page's last answer, which comes back only once a present or a s
 
 ## The pane's grid
 
-While an edit pane that edits in place shows its page, its grid is sized in the page's cells, the columns and rows `metrics()` answers ([The cell](markdown-stylesheet.md#the-cell)), so a raw line wraps at the page's content column, and it is sized in the native cells again once the pane shows its plain grid.
+While an edit pane that edits in place shows its page, its grid is sized in the page's cells, the columns and rows `metrics()` answers ([The cell](edit-in-place-page.md#the-cell)), so a raw line wraps at the page's content column, and it is sized in the native cells again once the pane shows its plain grid.

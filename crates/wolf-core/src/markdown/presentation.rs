@@ -1,6 +1,6 @@
 //! What the page of an edit pane that edits in place draws of its window's frame: [`build`] turns
 //! one snapshot and a window into the [`Presentation`] that `ACTIVE_RANGE_SCRIPT`'s `present()`
-//! takes, as specs/markdown-stylesheet.md#the-presentation specifies.
+//! takes, as specs/edit-in-place-page.md#the-presentation specifies.
 //!
 //! Neither front-end reads a cell to build it: each passes the string `build` answers to the
 //! page unchanged.

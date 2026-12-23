@@ -165,7 +165,7 @@ The pin needs these, which the measurement found:
 
 ### Height and width
 
-The cell is the page's: the width of one character of the face the rows are set in, and one unit of the page's [baseline grid](../specs/markdown-stylesheet.md#baseline-grid) high. Each front-end sizes the pane's grid in those cells from the page logic's `metrics()`, as [The cell](../specs/markdown-stylesheet.md#the-cell) specifies: columns from the content column and rows from the viewport plus core's `OVERSCAN_ROWS`, so width flows from the page to Neovim.
+The cell is the page's: the width of one character of the face the rows are set in, and one unit of the page's [baseline grid](../specs/markdown-stylesheet.md#baseline-grid) high. Each front-end sizes the pane's grid in those cells from the page logic's `metrics()`, as [The cell](../specs/edit-in-place-page.md#the-cell) specifies: columns from the content column and rows from the viewport plus core's `OVERSCAN_ROWS`, so width flows from the page to Neovim.
 
 Height flows from Neovim to the page. Neovim wraps the text and is the only side that knows how many rows the active range takes. `init.lua` refits after each change that can move the range, on the events [its contract](../specs/edit-in-place.md#the-refit) lists:
 
@@ -180,7 +180,7 @@ Core publishes the notification as the window's frame at the flush that carries 
 
 ### Page rules
 
-[Page rules](../specs/markdown-stylesheet.md#page-rules) holds the rules of decisions 4 and 5 as built, with the reason for whole pixels, and core's page logic applies them. A slot taller than the viewport is scrolled by the least that shows the cursor's row whole, and not at all while that row is in view. A presentation with no cursor, a pane the user is not typing in, scrolls nothing, so an edit in another pane never moves this pane's page.
+[Page rules](../specs/edit-in-place-page.md#page-rules) holds the rules of decisions 4 and 5 as built, with the reason for whole pixels, and core's page logic applies them. A slot taller than the viewport is scrolled by the least that shows the cursor's row whole, and not at all while that row is in view. A presentation with no cursor, a pane the user is not typing in, scrolls nothing, so an edit in another pane never moves this pane's page.
 
 The user chose a retarget that scrolls nothing over one that keeps the entered range's top edge still, which moves everything above that edge on each `j`.
 
@@ -206,12 +206,12 @@ A native grid is drawn by one compositor and the page by another, so the grid re
 
 The user judged both in-page ways by hand on both hosts, holding `j` and `k` through blocks and typing, and both felt good. The canvas showed a thin line of the slot's background at the top or bottom of the edit area on macOS, and the DOM rows showed none on either host. The cause of that line was not measured. The likely one is that a canvas is not snapped to device pixels as a box is, so it sits a fraction of a pixel off a slot whose top is fractional.
 
-The same prototype found the fractional-scroll drift behind decision 5, which [Page rules](../specs/markdown-stylesheet.md#page-rules) states.
+The same prototype found the fractional-scroll drift behind decision 5, which [Page rules](../specs/edit-in-place-page.md#page-rules) states.
 
 What the choice costs:
 
 - The page is a second renderer of grid cells. Each run of cells has to be pinned to its column, because the page's character advance is its own: the prototype's page measured about 7.8 px a character against the Linux host's 8.0 px cell.
-- What the native painters do beyond text has a counterpart in the page, as [The rows](../specs/markdown-stylesheet.md#the-rows) specifies: it draws the cursor's shapes and the hollow cursor of an unfocused pane, pins each run so a glyph from a fallback face moves nothing after it, and draws the [cells drawn from code](../specs/architecture.md#cells-drawn-from-code) from the font's glyphs, since it draws runs.
+- What the native painters do beyond text has a counterpart in the page, as [The rows](../specs/edit-in-place-page.md#the-rows) specifies: it draws the cursor's shapes and the hollow cursor of an unfocused pane, pins each run so a glyph from a fallback face moves nothing after it, and draws the [cells drawn from code](../specs/architecture.md#cells-drawn-from-code) from the font's glyphs, since it draws runs.
 - An active range that fills the viewport redraws a screenful of rows per frame while it scrolls. `present()` of a screenful takes a median of 3 ms in `WKWebView` and 5 ms in WebKitGTK, under half a 60 Hz frame ([Presenting a screenful](#presenting-a-screenful)).
 
 ## Scrolling
@@ -266,7 +266,7 @@ A click on the active range's rows goes to Neovim as a click on the grid cell un
 
 A click on rendered text moves the cursor there, which makes the unit under it the active range. The page resolves the click to a position in its elements, and Wolf maps that to a position in the source. The mapping is a best guess: rendered text leaves out the markup around it, so a click beside a bold word can land on either side of its `**`.
 
-[The projection](../specs/markdown-stylesheet.md#mapping) maps a unit and an offset in its rendered text back to a line and a byte column of the source, which a click needs.
+[The projection](../specs/edit-in-place-page.md#mapping) maps a unit and an offset in its rendered text back to a line and a byte column of the source, which a click needs.
 
 A click on a rendered link follows the link as it does in a preview pane, but for a link to a local file, which is never previewed: it takes the fate [Preview trust §4](../specs/preview-trust.md#4-following-a-clicked-link) gives a file core declines to preview. Alt-click, which is Option-click on macOS, puts the cursor inside the link instead.
 
@@ -285,8 +285,8 @@ The cost is that `ggVG` turns the whole document raw while the selection lasts. 
 Inside the active range the matches are Neovim's own highlights in the grid, which the page draws with the rows. Outside it the text is rendered, so Wolf projects the matches.
 
 1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` sends the list when the search pattern or the text changes.
-2. **Core maps source ranges to rendered text.** Each body carries a projection, built from its render's own events, which turns a match into a unit and UTF-8 byte offsets in that unit's rendered text ([The projection](../specs/markdown-stylesheet.md#the-projection)). The `wl-` markers are too coarse for this.
-3. **The page paints without changing its elements.** The page logic's `paint()` paints core's ranges with the CSS Custom Highlight API, which adds no element, so the stylesheet's selectors and the layout are untouched ([Painting](../specs/markdown-stylesheet.md#painting)).
+2. **Core maps source ranges to rendered text.** Each body carries a projection, built from its render's own events, which turns a match into a unit and UTF-8 byte offsets in that unit's rendered text ([The projection](../specs/edit-in-place-page.md#the-projection)). The `wl-` markers are too coarse for this.
+3. **The page paints without changing its elements.** The page logic's `paint()` paints core's ranges with the CSS Custom Highlight API, which adds no element, so the stylesheet's selectors and the layout are untouched ([Painting](../specs/edit-in-place-page.md#painting)).
 
 Both engines have the API. Run from the repository root, `nix develop --command tools/webview-probe.sh --markdown README.md --js "return 'highlights' in CSS"` prints `true` on the macOS worker, whose `WKWebView` is macOS 27.0.1's, and on the Linux worker, whose WebKitGTK is 2.54.1.
 
