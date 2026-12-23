@@ -58,7 +58,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 ## Launching Neovim
 
-- Core launches Neovim hermetic with swap files on, and speaks untyped `Neovim::call` RPC, never nvim-rs's typed API ([why](../../../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim)). The `wolf` binary, not the library, defaults `WOLF_NVIM_BIN` and the rest of a session server's runtime from beside itself ([why](../../../notes/crates-wolf-core-src-decisions.md#the-binary-finds-its-runtime)).
+- Core locates Neovim only through `WOLF_NVIM_BIN`, launches it hermetic with swap files on, and speaks untyped `Neovim::call` RPC, never nvim-rs's typed API ([why](../../../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim)). The `wolf` binary, not the library, defaults it and the rest of a session server's runtime from beside itself ([why](../../../notes/crates-wolf-core-src-decisions.md#the-binary-finds-its-runtime)).
 
 ## State on disk
 

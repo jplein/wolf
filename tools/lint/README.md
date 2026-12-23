@@ -50,7 +50,7 @@ The documentation rules live in [CLAUDE.md](../../CLAUDE.md); this target enforc
 
 Text inside backticks and fenced code blocks is exempt from the `changelog` and `allcaps` rules, so a doc can name a banned word by writing it as code. There is no `:markdown.fix` ([why](../../CLAUDE.md#markdown)).
 
-`big-readme` takes the paths `README.md` and `./README.md` for the root's, so the checker runs from the checkout root, as both gates run it. `markdown_size_check.sh`, a gate step, fails a file over `big-file`'s limit or a README over `big-readme`'s that grew since `HEAD` or is new there, and reads both limits from `markdown_check.sh`, so one number governs each.
+`big-readme` takes the paths `README.md` and `./README.md` for the root's, so the checker runs from the checkout root, as both gates run it. `markdown_size_check.sh`, a gate step, fails a file over `big-file`'s limit or a README over `big-readme`'s in `HEAD` that grew, or a new one over it, and reads both limits from `markdown_check.sh`, so one number governs each.
 
 The scope is every `.md` file except `CLAUDE.md`, the test fixtures, and `.claude/` outside `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` ([why](../../notes/tools-lint-decisions.md#the-markdown-scope)). Under Bazel that is the union of every package's `markdown_srcs`, the root package's globbing those `.claude/` directories. On Linux, `markdown_all.sh` runs the checker over every such file git knows of, tracked or untracked, skipping any deleted from the worktree; with `--list` it prints that scope for `markdown_size_check.sh` and runs no checker.
 
