@@ -25,6 +25,8 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 ///
 /// - `activate(first, last, height)` makes a range of source lines active behind an empty slot.
 /// - `deactivate()` releases the active range.
+/// - `swap(html)` replaces the body's children with those of `html` parsed as a body, and answers
+///   whether it did.
 /// - `reapply(y)` applies the active range to a body a front-end swapped in.
 /// - `present(presentation, y)` makes a presentation's range active and draws its rows, for a
 ///   presentation [`super::presentation::build`] answers, and runs its frame's scroll commands.
@@ -34,6 +36,8 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 ///   coordinates.
 /// - `view()` answers where the page is scrolled against the presented slot, and what it shows at
 ///   each row around the viewport, as one string.
+/// - `paint(s)` paints the ranges of a string [`super::projection::paint_string`] writes on the
+///   rendered text, with the CSS Custom Highlight API.
 ///
 /// It is a whole script and also valid as statements inside an async function body, so a test
 /// may run it in one script before another, as the DOM tests run it before `MEASURE_SCRIPT`.
@@ -115,6 +119,11 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     cursorKey: null,
   });
   let drawn = undrawn();
+  // The kept paint string, parsed; the body version the page shows; what the registry holds.
+  // See specs/markdown-stylesheet.md#painting
+  let paints = null;
+  let shown = null;
+  let painted = { names: [], key: null };
 
   const restyle = (el, property, value) => {
     applied.styled.push({ el, style: el.getAttribute('style') });
@@ -541,6 +550,123 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     }
   };
 
+  const TABLE_STRUCTURE = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR']);
+  // Whether a text node counts in its unit's rendered text.
+  // See specs/markdown-stylesheet.md#a-units-rendered-text
+  const counts = (node) => {
+    const parent = node.parentElement;
+    return (
+      parent !== null &&
+      !TABLE_STRUCTURE.has(parent.tagName) &&
+      parent.closest('math, .wolf-slot') === null
+    );
+  };
+  const textsOf = (node, out) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (counts(node)) {
+        out.push(node);
+      }
+      return;
+    }
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (counts(n)) {
+        out.push(n);
+      }
+    }
+  };
+  // The text nodes of each unit `wanted` names, in document order, keyed by `F-L`.
+  const unitTexts = (wanted) => {
+    const key = keyOf();
+    const texts = new Map();
+    walk(document.body, (tag) => {
+      if (!wanted.has(tag.unit) || tag.kind === 'raw') {
+        return;
+      }
+      const nodes = texts.get(tag.unit) ?? [];
+      texts.set(tag.unit, nodes);
+      if (tag.kind !== 'run') {
+        textsOf(tag.node, nodes);
+        return;
+      }
+      const isEnd = formEnd(tag, key);
+      for (let n = tag.node.nextSibling; n && !isEnd(n) && !holdsOther(n, tag.unit); n = n.nextSibling) {
+        textsOf(n, nodes);
+      }
+    });
+    return texts;
+  };
+  // The UTF-16 index in `data` of UTF-8 byte offset `bytes`, and the bytes it passed.
+  const indexOf = (data, bytes) => {
+    let b = 0;
+    let i = 0;
+    while (i < data.length && b < bytes) {
+      const c = data.codePointAt(i);
+      b += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+      i += c < 0x10000 ? 1 : 2;
+    }
+    return { i, b };
+  };
+  // A live range over bytes `start` to `end` of the text of `nodes`, or null past its end.
+  const rangeOver = (nodes, start, end) => {
+    let at = 0;
+    let from = null;
+    const range = document.createRange();
+    for (const node of nodes) {
+      const len = indexOf(node.data, Infinity).b;
+      if (from === null && start < at + len) {
+        from = node;
+        range.setStart(node, indexOf(node.data, start - at).i);
+      }
+      if (from !== null && end <= at + len) {
+        range.setEnd(node, indexOf(node.data, end - at).i);
+        return range;
+      }
+      at += len;
+    }
+    return null;
+  };
+  const paintKey = () => JSON.stringify([shown, range && [range.first, range.last]]);
+  // Puts the kept string's ranges in the registry, on the body as it stands.
+  const repaint = () => {
+    const registry = window.CSS && CSS.highlights;
+    if (!registry) {
+      return;
+    }
+    for (const name of painted.names) {
+      registry.delete(name);
+    }
+    painted = { names: [], key: paintKey() };
+    if (paints === null || shown === null || paints.version !== shown) {
+      return;
+    }
+    const wanted = new Set();
+    for (const set of paints.sets) {
+      for (const [first, last] of set.ranges) {
+        wanted.add(first + '-' + last);
+      }
+    }
+    const texts = unitTexts(wanted);
+    paints.sets.forEach((set, index) => {
+      const highlight = new Highlight();
+      highlight.priority = index;
+      for (const [first, last, start, end] of set.ranges) {
+        const nodes = texts.get(first + '-' + last);
+        if (!nodes || start >= end || (range !== null && first <= range.last && last >= range.first)) {
+          continue;
+        }
+        const r = rangeOver(nodes, start, end);
+        if (r !== null) {
+          highlight.add(r);
+        }
+      }
+      if (highlight.size > 0) {
+        registry.set(set.name, highlight);
+        painted.names.push(set.name);
+      }
+    });
+  };
+
   window.__wolfInPlace = {
     activate(first, last, height) {
       const y = Math.round(window.scrollY);
@@ -559,6 +685,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         range = { first, last, height };
         apply();
       }
+      repaint();
       // With no cursor, the row a slot taller than the viewport shows is its first.
       settle(y, { top: 0, bottom: baseline() });
     },
@@ -567,7 +694,24 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       dropRows();
       release();
       range = null;
+      repaint();
       settle(y, null);
+    },
+    swap(html) {
+      const parsed = document.body ? new DOMParser().parseFromString(html, 'text/html').body : null;
+      if (!parsed) {
+        return false;
+      }
+      // A fragment the children move into one by one: spread as arguments, a long body's
+      // thousands of nodes can make the call throw `RangeError`.
+      const frag = document.createDocumentFragment();
+      while (parsed.firstChild) {
+        frag.appendChild(parsed.firstChild);
+      }
+      document.body.replaceChildren(frag);
+      shown = null;
+      repaint();
+      return true;
     },
     reapply(before) {
       // A swap that left the page shorter clamps the scroll when it is next read, so the caller
@@ -577,6 +721,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       if (range !== null) {
         apply();
       }
+      repaint();
       settle(y, null);
     },
     present(p, at) {
@@ -593,6 +738,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       const acted = presented === null || presented.frame.act !== p.frame.act;
       const before = presented;
       presented = p;
+      shown = p.frame.version;
       if (same) {
         if (range.height !== height) {
           range.height = height;
@@ -607,6 +753,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         }
       }
       draw(p, cell);
+      if (painted.key !== paintKey()) {
+        repaint();
+      }
       // The scroll commands run from running counts, each once, though a presentation is skipped.
       // See specs/markdown-stylesheet.md#page-rules
       const ran = before !== null && p.frame.scroll.seq > before.frame.scroll.seq;
@@ -729,6 +878,11 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         shows,
         grown: (range.height - range.rendered) / h,
       });
+    },
+    paint(s) {
+      const parsed = s ? JSON.parse(s) : null;
+      paints = parsed && Array.isArray(parsed.sets) ? parsed : null;
+      repaint();
     },
   };
 })();

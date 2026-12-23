@@ -17,11 +17,16 @@
 //! | AR2 | [`readings_of_other_steps_are_judged_by_no_rule`] |
 //! | AR3 | [`the_present_steps_carry_a_wide_a_lacking_and_a_tab_row`] |
 //! | AR4 | [`a_watched_word_stands_where_it_stood_before_the_first_step`] |
+//! | AR5 | [`a_paint_step_parses_only_with_needles_that_occur_and_count_their_units`] |
+//! | AR6 | [`check_judges_the_painted_ranges_against_the_string`] |
+//! | AR7 | [`the_page_logics_swap_parses_once_into_one_fragment`] |
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::active_range_metrics::{check, CheckError, Fixture, Rule};
+use wolf_core::markdown::unit_table;
 
 /// The variable Bazel names the active-range fixtures' runfiles in, separated by spaces.
 const FIXTURES_ENV: &str = "WOLF_TEST_ACTIVE_RANGE_FIXTURES";
@@ -240,4 +245,242 @@ fn a_watched_word_stands_where_it_stood_before_the_first_step() {
              extra on the left fails a word that stood where it stood"
         );
     }
+}
+
+/// A fixture of two paragraphs whose expectation block presents the first and then runs `paint`,
+/// the step's words given.
+fn painting_fixture(paint: &str) -> String {
+    format!("Alpha bravo.\n\nCharlie delta.\n\n<!-- expect\npresent Alpha 1\npaint {paint}\n-->\n")
+}
+
+/// AR5: a paint step's needle must occur in the text outside the expectation block, and its
+/// expected texts must number the page ranges each occurrence maps to, so a fixture cannot declare
+/// a case the page is never asked to paint, or one whose cut across units it misstates.
+#[test]
+fn a_paint_step_parses_only_with_needles_that_occur_and_count_their_units() {
+    let good = painting_fixture(r"bravo.\n\nCharlie=bravo.|Charlie");
+    let parsed = Fixture::parse(&good).unwrap_or_else(|e| {
+        panic!(
+            "a paint step whose needle runs across two units and names both their texts must \
+             parse, but parse said: {e}"
+        )
+    });
+    assert_eq!(
+        parsed.steps().len(),
+        2,
+        "the fixture declares a present and a paint step, and parsed into {:?}",
+        parsed.steps()
+    );
+
+    let nowhere = painting_fixture("zulu");
+    match Fixture::parse(&nowhere) {
+        Ok(fixture) => panic!(
+            "a paint step whose needle `zulu` occurs nowhere in the text parsed, into {:?}: its \
+             case would paint nothing and pass",
+            fixture.steps()
+        ),
+        Err(e) => assert!(
+            e.contains("zulu"),
+            "a paint step whose needle `zulu` occurs nowhere must fail naming it; parse said: {e}"
+        ),
+    }
+
+    let needle = r"bravo.\n\nCharlie";
+    let fewer = painting_fixture(&format!("{needle}=bravo."));
+    match Fixture::parse(&fewer) {
+        Ok(fixture) => panic!(
+            "a paint step whose needle `{needle}` covers two units, with one expected text, parsed, \
+             into {:?}: the page range of the second unit would be judged against no text",
+            fixture.steps()
+        ),
+        Err(e) => assert!(
+            e.contains(needle) || e.contains("bravo.\n\nCharlie"),
+            "a paint step whose expected texts number fewer than its page ranges must fail naming \
+             its needle `{needle}`; parse said: {e}"
+        ),
+    }
+}
+
+/// The unit, as `F-L`, that holds line `line` of `text`.
+fn unit_holding(text: &str, line: u32) -> String {
+    unit_table(text)
+        .iter()
+        .find(|unit| unit.first_line <= line && line <= unit.last_line)
+        .map(|unit| format!("{}-{}", unit.first_line, unit.last_line))
+        .unwrap_or_else(|| panic!("premise: no unit of the fixture holds line {line}"))
+}
+
+/// AR6: at each reading, `check` takes the registry's sets to be exactly what the latest paint
+/// step's string paints on the body shown, less the units of the range in force, so readings
+/// holding exactly those ranges break no painting rule and one more range breaks it once.
+///
+/// A reading lists in `painted` each highlight the registry holds under a name starting
+/// `wolf-`, as `{"name", "priority", "ranges"}`, each range as `{"text", "unit", "live"}`: its
+/// `toString()`, the `F-L` of the keyed carrier holding its start or `null`, and whether both its
+/// boundary nodes are connected and in `document.body`. A paint step's reading also counts the
+/// mutation records of the body under `paintMutations`.
+#[test]
+fn check_judges_the_painted_ranges_against_the_string() {
+    let text = painting_fixture("delta current delta");
+    let fixture = Fixture::parse(&text)
+        .unwrap_or_else(|e| panic!("premise: the painting fixture must parse: {e}"));
+    let [present, paint] = fixture.steps() else {
+        panic!(
+            "premise: the painting fixture declares a present and a paint step, and parsed into \
+             {:?}",
+            fixture.steps()
+        );
+    };
+    let alpha = unit_holding(&text, 1);
+    let charlie = unit_holding(&text, 3);
+    let range =
+        |text: &str, unit: &str| format!(r#"{{"text":"{text}","unit":"{unit}","live":true}}"#);
+    assert!(
+        EMPTY_READING.ends_with(r#""unsettled":null}"#),
+        "premise: EMPTY_READING ends with its `unsettled` key, which the readings here extend"
+    );
+    let reading = |painted: &[(&str, u32, Vec<String>)], mutations: Option<u32>| {
+        let sets: Vec<String> = painted
+            .iter()
+            .map(|(name, priority, ranges)| {
+                format!(
+                    r#"{{"name":"{name}","priority":{priority},"ranges":[{}]}}"#,
+                    ranges.join(",")
+                )
+            })
+            .collect();
+        let count = mutations
+            .map(|n| format!(r#","paintMutations":{n}"#))
+            .unwrap_or_default();
+        EMPTY_READING.replacen(
+            r#""unsettled":null}"#,
+            &format!(
+                r#""unsettled":null,"painted":[{}]{count}}}"#,
+                sets.join(",")
+            ),
+            1,
+        )
+    };
+    let readings = |painted: &[(&str, u32, Vec<String>)]| {
+        format!(
+            r#"{{"before":{EMPTY_READING},"steps":[{{"step":{},"reading":{}}},{{"step":{},"reading":{}}}]}}"#,
+            Value::String(present.clone()),
+            reading(&[], None),
+            Value::String(paint.clone()),
+            reading(painted, Some(0)),
+        )
+    };
+    let painting = |painted: &[(&str, u32, Vec<String>)]| -> Vec<String> {
+        check(&fixture, &readings(painted))
+            .unwrap_or_else(|e| panic!("check must judge the hand-built readings, but said: {e}"))
+            .into_iter()
+            .filter(|v| v.rule == Rule::Painting)
+            .map(|v| format!("step {:?}: {}", v.step, v.detail))
+            .collect()
+    };
+
+    let exact = [
+        ("wolf-search", 0, vec![range("delta", &charlie)]),
+        ("wolf-cur-search", 1, vec![range("delta", &charlie)]),
+    ];
+    let found = painting(&exact);
+    assert!(
+        found.is_empty(),
+        "readings whose registry holds exactly the string's `delta` in unit {charlie}, in both \
+         sets at their indices' priorities, must break no painting rule, and broke: {found:?}"
+    );
+
+    let extra = [
+        (
+            "wolf-search",
+            0,
+            vec![range("delta", &charlie), range("bravo", &alpha)],
+        ),
+        ("wolf-cur-search", 1, vec![range("delta", &charlie)]),
+    ];
+    let found = painting(&extra);
+    assert_eq!(
+        found.len(),
+        1,
+        "readings whose registry holds `bravo` in unit {alpha}, which the string does not paint and \
+         the range in force hides, beside the string's ranges, must break the painting rule once, \
+         at the paint step, and broke it {} times: {found:?}",
+        found.len()
+    );
+    assert!(
+        found[0].starts_with("step Some(1)"),
+        "the extra range stands at the paint step's reading, step 1, and the painting rule \
+         reported {found:?}"
+    );
+}
+
+/// The page logic's `swap(html)` method, from its opening line to the next method's or the end of
+/// the object that holds it.
+fn swap_method() -> &'static str {
+    let open = "swap(html) {";
+    let starts: Vec<usize> = ACTIVE_RANGE_SCRIPT
+        .match_indices(open)
+        .map(|(at, _)| at)
+        .collect();
+    let [start] = starts.as_slice() else {
+        panic!(
+            "ACTIVE_RANGE_SCRIPT must define `{open}` once, as a method of window.__wolfInPlace, \
+             and holds it {} times",
+            starts.len()
+        );
+    };
+    let rest = &ACTIVE_RANGE_SCRIPT[*start..];
+    let mut end = rest.len();
+    let mut at = rest.find('\n').unwrap_or(rest.len());
+    while at < rest.len() {
+        let line_end = rest[at + 1..].find('\n').map_or(rest.len(), |n| at + 1 + n);
+        let line = &rest[at + 1..line_end];
+        let method = line.starts_with("    ")
+            && line[4..].starts_with(|c: char| c.is_ascii_alphabetic())
+            && line.trim_end().ends_with(") {");
+        if method || line.trim_end() == "  };" {
+            end = at;
+            break;
+        }
+        at = line_end;
+    }
+    &rest[..end]
+}
+
+/// AR7: the page logic's `swap(html)` parses the body once as a document, moves its children into
+/// one fragment with a loop and commits it with one `replaceChildren`, never by spreading the
+/// children as arguments, which a long body's thousands of nodes can make throw `RangeError`.
+#[test]
+fn the_page_logics_swap_parses_once_into_one_fragment() {
+    let method = swap_method();
+    let squeezed: String = method.chars().filter(|c| !c.is_whitespace()).collect();
+    let missing: Vec<&str> = [
+        "DOMParser",
+        "parseFromString(",
+        "'text/html'",
+        "createDocumentFragment",
+        "while(",
+    ]
+    .into_iter()
+    .filter(|want| !squeezed.contains(want))
+    .collect();
+    assert!(
+        missing.is_empty(),
+        "swap(html) must parse the body with a DOMParser as 'text/html' and move its children \
+         into one fragment in a while loop; it lacks {missing:?}:\n{method}"
+    );
+    let commits = squeezed.matches("replaceChildren(").count();
+    assert_eq!(
+        commits, 1,
+        "swap(html) must commit the fragment with one replaceChildren, and holds {commits}:\n{method}"
+    );
+    let spread: Vec<&str> = [".apply(", "Array.from("]
+        .into_iter()
+        .filter(|hazard| squeezed.contains(hazard))
+        .collect();
+    assert!(
+        spread.is_empty(),
+        "swap(html) must not pass the children as arguments, which a long body can make throw \
+         RangeError; it holds {spread:?}:\n{method}"
+    );
 }

@@ -14,8 +14,8 @@ use crate::command::Command;
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::render::{
     Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, InPlaceFrame, MarkdownCursor,
-    ModeInfo, PageScroll, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, RowAt, TabFiles,
-    ThemeColors, ThemeGroup, Viewport, WinBuffer,
+    ModeInfo, PageScroll, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, RowAt, SearchGroup,
+    TabFiles, ThemeColors, ThemeGroup, Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -475,6 +475,13 @@ pub enum RedrawEvent {
         id: u64,
         /// Its RGB attributes.
         attr: HlAttr,
+    },
+    /// `hl_group_set` naming a search group's highlight; no other group's is decoded.
+    HlGroupSet {
+        /// The group.
+        group: SearchGroup,
+        /// The highlight id it draws in.
+        id: u64,
     },
     /// `default_colors_set`.
     DefaultColorsSet(DefaultColors),
@@ -1003,6 +1010,18 @@ fn redraw_event(name: &str, params: Vec<Value>) -> Option<RedrawEvent> {
             grid: params.first().and_then(Value::as_u64)?,
         }),
         "hl_attr_define" => hl_attr_define(params),
+        "hl_group_set" => {
+            // [name, hl_id]
+            let group = match params.first().and_then(Value::as_str)? {
+                "Search" => SearchGroup::Search,
+                "CurSearch" => SearchGroup::CurSearch,
+                _ => return None,
+            };
+            Some(RedrawEvent::HlGroupSet {
+                group,
+                id: params.get(1).and_then(Value::as_u64)?,
+            })
+        }
         "default_colors_set" => {
             // [rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg]
             let rgb = |i: usize| {

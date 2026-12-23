@@ -1492,10 +1492,12 @@ pub(crate) struct RenderedSource {
     pub(crate) body: String,
     /// The unit table of those lines, whose units the body's tags name.
     pub(crate) units: Vec<crate::markdown::Unit>,
+    /// The body's projection.
+    pub(crate) projection: crate::markdown::projection::Projection,
 }
 
-/// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body and its unit table
-/// ([`crate::markdown::render_body_with_units`]) over the RPC handle `nvim`, with the
+/// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body, its unit table and its
+/// projection ([`crate::markdown::render_body_with_projection`]) over the RPC handle `nvim`, with the
 /// `changedtick` of the text it renders.
 ///
 /// Reads the whole buffer and its `changedtick` in one request, [`BUFFER_TEXT_LUA`], so the
@@ -1557,12 +1559,17 @@ pub(crate) async fn render_source_body(
     let blocks = crate::markdown::code_blocks(&source);
     let highlights = highlights.highlights(nvim, &blocks).await;
 
-    let (body, units) = tokio::task::spawn_blocking(move || {
-        crate::markdown::render_body_with_units(&source, &highlights)
+    let rendered = tokio::task::spawn_blocking(move || {
+        crate::markdown::render_body_with_projection(&source, &highlights)
     })
     .await
     .map_err(|e| NvimError::Rpc(format!("the preview render did not finish: {e}")))?;
-    Ok(RenderedSource { tick, body, units })
+    Ok(RenderedSource {
+        tick,
+        body: rendered.body,
+        units: rendered.units,
+        projection: rendered.projection,
+    })
 }
 
 /// Offers `init.lua`'s `wolf_set_unit_table` buffer `bufnr`'s unit table `units`, computed from

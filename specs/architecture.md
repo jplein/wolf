@@ -213,6 +213,8 @@ A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`
 
 Core renders each previewed source's body itself whenever the source's `changedtick` or the code highlights' colours change, and publishes it in `Snapshot.preview_bodies`, keyed by `source_bufnr`, with a `version` that rises with every publish. Each body carries the unit table of the text it renders, `units`, and its page tags every unit as [Unit tags](markdown-stylesheet.md#unit-tags) specifies, so a reader of one body holds the table its tags name.
 
+Each body also carries its `projection`, which maps ranges of that text to the rendered text of its page and back, as [The projection](markdown-stylesheet.md#the-projection) specifies.
+
 An edit pane that edits in place ([Edit in place](pane-model.md#edit-in-place)) shows its Markdown buffer as that same page, with the same head, colours and width rule. For each window of such a pane that shows a named buffer whose `filetype` is `markdown`, the test of the Preview command's gate applied to the window's own buffer, core reports one `InPlaceInfo { source_bufnr, source_path, source_full_width, cursor }` in `Snapshot.in_place`, keyed by window handle as `previews` is.
 
 Each field but `cursor` is read from the buffer the window shows, as a `PreviewInfo`'s is from a preview's source. Its entry goes when the pane flips to plain, becomes a preview or a terminal, or closes, and when the window shows a buffer that is not Markdown, and it comes back with a Markdown buffer. A nameless buffer gets no entry and no body, as a preview of one is no preview pane.

@@ -493,7 +493,7 @@ const LIGHT_MEDIA: &str = "@media (prefers-color-scheme: light)";
 /// Each palette token the theme names on `body.wolf-markdown`, with its dark and its light value:
 /// the colours a page shows while its root carries none of Neovim's. Re-typed, never read from
 /// `themes/default.css`.
-const PALETTE_TOKENS: [(&str, &str, &str); 10] = [
+const PALETTE_TOKENS: [(&str, &str, &str); 12] = [
     ("--wolf-theme-fg", "#d4d4d4", "#1f1f1f"),
     ("--wolf-theme-bg", "#1b1b1b", "#f4f4f4"),
     ("--wolf-theme-heading", "#ffffff", "#111111"),
@@ -504,7 +504,49 @@ const PALETTE_TOKENS: [(&str, &str, &str); 10] = [
     ("--wolf-theme-quote", "#a8a8a8", "#656565"),
     ("--wolf-theme-rule", "#3a3a3a", "#d0d0d0"),
     ("--wolf-theme-th-bg", "#262626", "#eaeaea"),
+    ("--wolf-theme-search-bg", "#4e3317", "#f9f3c3"),
+    ("--wolf-theme-cur-search-bg", "#965a0d", "#fde098"),
 ];
+
+/// Each search highlight the theme colours, as `(highlight name, its custom properties' stem)`:
+/// the matches and the current one (specs/markdown-stylesheet.md#painting).
+const SEARCH_HIGHLIGHTS: [(&str, &str); 2] =
+    [("wolf-search", "search"), ("wolf-cur-search", "cur-search")];
+
+/// Each search highlight's `::highlight()` rule declares exactly a `color` and a
+/// `background-color`, the properties both engines apply in such a rule, each from the custom
+/// property Neovim's group gives, else the palette's own: the body text and the highlight's
+/// background token.
+///
+/// That both engines apply the two, and no `font-weight`, in a `::highlight()` rule was measured
+/// on each with `tools/webview-probe.sh --markdown README.md --js` reading
+/// `getComputedStyle(p, '::highlight(wolf-probe)')` under such a rule.
+#[test]
+fn the_search_highlight_rules_take_their_groups_colours() {
+    let theme = theme_css(PreviewTheme::Default);
+    for (name, stem) in SEARCH_HIGHLIGHTS {
+        let selector = format!("body.wolf-markdown ::highlight({name})");
+        let found = rule_decls(theme, &selector);
+        let want: HashMap<String, String> = [
+            (
+                "color".to_string(),
+                format!("var(--wolf-{stem}-fg, var(--wolf-theme-fg))"),
+            ),
+            (
+                "background-color".to_string(),
+                format!("var(--wolf-{stem}-bg, var(--wolf-theme-{stem}-bg))"),
+            ),
+        ]
+        .into();
+        assert_eq!(
+            found, want,
+            "the theme's `{selector}` must declare only the right's two properties: another \
+             property is one an engine may not apply in a `::highlight()` rule, an empty left \
+             means the rule is gone, and another variable paints `{name}` in another \
+             highlight's or group's colours"
+        );
+    }
+}
 
 /// The Default theme split at [`LIGHT_MEDIA`]: the part before it, and the media block's inside
 /// with its own opening brace dropped, each flat for [`rule_decls`].

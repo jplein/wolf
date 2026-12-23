@@ -21,8 +21,12 @@ use serde_json::Value;
 
 use super::active_range::ACTIVE_RANGE_SCRIPT;
 use super::presentation::Presentation;
+use super::projection::{paint_string, PageRange, SourceRange, CURRENT_SET, SEARCH_SET};
 use super::slice::{PageView, Shown, ViewedFrame};
-use super::{render_body, unit_table};
+use super::{
+    code_blocks, render_body_with_projection, unit_table, BlockHighlight, HighlightSpan,
+    HighlightStyle, RenderedBody,
+};
 use crate::render::RowAt;
 
 mod rows;
@@ -42,6 +46,15 @@ const EVERY_KIND: &str = "every-kind";
 
 /// The expectation-block word that names the words whose display the steps judge.
 const WATCH: &str = "watch";
+
+/// The expectation-block word that renders the pushed body's code blocks highlighted.
+const HIGHLIGHT: &str = "highlight";
+
+/// The colour of every span of a code block the `highlight` word highlights.
+const HIGHLIGHT_COLOR: u32 = 0x00c0_7030;
+
+/// The word of a paint step after which its needles are the current match's.
+const CURRENT: &str = "current";
 
 /// The kinds of tag `every-kind` asks the activations to cover, as [`kind_class`] names them.
 const KINDS: [&str; 8] = ["p", "heading", "pre", "table", "hr", "item", "run", "raw"];
@@ -366,6 +379,52 @@ const watchedReading = () =>
     }
     return { label, shown, total };
   });
+// The keyed unit whose rendered form holds `node`: an element tag around it, or a run's start
+// span before it at some level.
+const carrierOf = (node, key) => {
+  for (let n = node; n && n !== document.body; n = n.parentNode) {
+    if (n.nodeType === Node.ELEMENT_NODE && n.tagName !== 'SPAN') {
+      const unit = unitOf(n.getAttribute('data-wolf-unit'), key);
+      if (unit !== null) {
+        return unit;
+      }
+    }
+    for (let s = n.previousSibling; s; s = s.previousSibling) {
+      if (s.nodeType !== Node.ELEMENT_NODE) {
+        continue;
+      }
+      if (unitOf(s.getAttribute('data-wolf-unit-end'), key) !== null) {
+        break;
+      }
+      const unit = s.tagName === 'SPAN' ? unitOf(s.getAttribute('data-wolf-unit'), key) : null;
+      if (unit !== null) {
+        return unit;
+      }
+    }
+  }
+  return null;
+};
+const onBody = (node) => node.isConnected && document.body.contains(node);
+// Each highlight the registry holds under a `wolf-` name, with each range's text and carrier.
+const paintedReading = () => {
+  const key = keyOf();
+  const sets = [];
+  for (const [name, highlight] of CSS.highlights) {
+    if (!name.startsWith('wolf-')) {
+      continue;
+    }
+    sets.push({
+      name,
+      priority: highlight.priority,
+      ranges: Array.from(highlight, (r) => ({
+        text: r.toString(),
+        unit: carrierOf(r.startContainer, key),
+        live: r instanceof Range && onBody(r.startContainer) && onBody(r.endContainer),
+      })),
+    });
+  }
+  return sets;
+};
 const read = (mutated, cells, unsettled, views) => {
   const body = document.body;
   const style = getComputedStyle(body);
@@ -416,16 +475,11 @@ const read = (mutated, cells, unsettled, views) => {
       .map((f) => f.status),
     unsettled,
     views,
+    painted: paintedReading(),
   };
 };
-const swapBody = () => {
-  const parsed = new DOMParser().parseFromString(PUSHED, 'text/html');
-  const frag = document.createDocumentFragment();
-  while (parsed.body.firstChild) {
-    frag.appendChild(parsed.body.firstChild);
-  }
-  document.body.replaceChildren(frag);
-};
+// The body is swapped in as each front-end swaps a pushed one, through the page logic.
+const swapBody = () => logic.swap(PUSHED);
 // A code face whose `src` holds no font, so its load ends in `error`. Its `swap`, as the page's
 // faces have, makes WebKit read `error` while the load is still in progress too.
 const FAIL_FACE_CSS = `
@@ -446,6 +500,7 @@ for (const step of STEPS) {
   calls.length = 0;
   let unsettled = null;
   let views = null;
+  let paintMutations = null;
   const standing = document.querySelector('.wolf-slot');
   const observer = standing ? new MutationObserver(() => {}) : null;
   if (observer) {
@@ -505,6 +560,17 @@ for (const step of STEPS) {
       fonts: document.fonts.status,
     };
     await document.fonts.ready;
+  } else if (step.op === 'paint') {
+    const watcher = new MutationObserver(() => {});
+    watcher.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    logic.paint(step.string);
+    paintMutations = watcher.takeRecords().length;
+    watcher.disconnect();
   }
   const records = observer ? observer.takeRecords() : [];
   if (observer) {
@@ -512,7 +578,11 @@ for (const step of STEPS) {
   }
   const presented = step.op === 'present' || step.op === 'swap-present';
   const mutated = presented ? records.map(mutation) : [];
-  readings.push({ step: step.text, reading: read(mutated, step.cells, unsettled, views) });
+  const reading = read(mutated, step.cells, unsettled, views);
+  if (paintMutations !== null) {
+    reading.paintMutations = paintMutations;
+  }
+  readings.push({ step: step.text, reading });
 }
 return JSON.stringify({ before, steps: readings });
 "##;
@@ -636,6 +706,25 @@ enum Op {
     },
     /// `fail-face`: the code blocks' face becomes one whose load fails.
     FailFace,
+    /// `paint`: `paint()` of the string the step builds against the pushed body.
+    Paint(Paint),
+}
+
+/// The unit, `F-L`, and the text of each range a paint set paints.
+type Painted = Vec<(String, String)>;
+
+/// A paint step: the string it passes to `paint()`, and what that string paints.
+#[derive(Clone, Debug)]
+struct Paint {
+    /// The body version the string names.
+    version: u64,
+    /// The string, empty for a step with no needle.
+    string: String,
+    /// Each set the string names, in order, with the unit, `F-L`, and the text the fixture
+    /// declares of each of its page ranges.
+    sets: Vec<(&'static str, Painted)>,
+    /// The step's words after `paint` and its version, as the fixture gives them.
+    words: String,
 }
 
 /// An active-range fixture: Markdown that a front-end's test renders whole, and the scenario of
@@ -646,6 +735,8 @@ pub struct Fixture {
     every_kind: bool,
     /// Each word `watch` names, with its line's unit as its first and last line.
     watched: Vec<(String, (u32, u32))>,
+    /// The body the scenario swaps in, rendered with the code blocks `highlight` asks for.
+    pushed: String,
     ops: Vec<Op>,
     steps: Vec<String>,
 }
@@ -663,21 +754,24 @@ impl Fixture {
     ///   every step as before the first, and that the page shows wherever they stand while the
     ///   unit of the label's line shares no line with the range in force, and nowhere while it
     ///   does;
+    /// - `highlight`, at most once, which renders every code block of the pushed body, and of the
+    ///   projection paint steps map against, highlighted: each maximal run of non-space bytes of
+    ///   each line a span of one colour;
     /// - `activate <first>[..<last>] <height> [<premise>]`, the units from the first label's
     ///   unit to the last's behind a slot `<height>` CSS px tall;
     /// - `resize <height> [<premise>]`, the range in force behind a slot of a new height, only
     ///   while an `activate`, `present` or `swap-present` is in force;
     /// - `present <range> <rows> [anchor <a>] [lines <n>] [cursor <row> <col> <shape>
     ///   [<percent>]] [unfocused] [scrolled] [change <k>] [commands <seq> <cells> [<align>
-    ///   <to>]] [<premise>]`, the options in that order, which presents the range as `activate`
-    ///   takes it, `<rows>` rows tall with `<a>` of them above the window, drawing `<n>` lines of
+    ///   <to>]] [version <v>] [<premise>]`, the options in that order, which presents the range as
+    ///   `activate` takes it, `<rows>` rows tall with `<a>` of them above the window, drawing `<n>` lines of
     ///   sample rows, with the cursor at that line and column, of the shape `block`, `vertical` or
     ///   `horizontal` and a bar `<percent>` of the cell, in a pane that is not focused with
     ///   `unfocused`, answering a scroll with `scrolled`, with line `<k>` changed from the same
     ///   step without it, and with the frame's scroll counts `commands` gives, `<cells>` a signed
-    ///   whole number and `<to>` `top`, `middle` or `bottom`, all `0` without it. Its frame's
-    ///   `act` is one more than the largest a step composed before it, or with `scrolled` the
-    ///   latest present step's, `0` when there is none;
+    ///   whole number and `<to>` `top`, `middle` or `bottom`, all `0` without it, for the body
+    ///   version `<v>`, `1` without it. Its frame's `act` is one more than the largest a step
+    ///   composed before it, or with `scrolled` the latest present step's, `0` when there is none;
     /// - `swap-present`, with `present`'s words, which swaps the pushed body into the page and
     ///   presents with the scroll position read before the swap;
     /// - `scroll top`, or `scroll <label>` to the top of the label's unit;
@@ -690,6 +784,15 @@ impl Fixture {
     ///   pushed body in again;
     /// - `fail-face`, which gives the code blocks a face whose load fails, for the steps after it
     ///   too;
+    /// - `paint [version <v>] [<needle>…] [current <needle>…]`, which passes `paint()` the string
+    ///   [`paint_string`] writes for body version `<v>`, `1` without it, with the `wolf-search`
+    ///   set from the needles before `current` and `wolf-cur-search` from those after, or the
+    ///   empty string with no needle. A needle is a word in which `\n` stands for a line feed,
+    ///   `\s` for a space and `\\` for a backslash, optionally followed by `=` and its expected
+    ///   texts in the same escapes, separated by `|`, one per unit the match covers; with no `=`
+    ///   its text is the needle's own, and `needle=` expects none. Every occurrence of the needle
+    ///   in the text outside the block is one source range, mapped against the pushed body's
+    ///   projection;
     /// - `deactivate`.
     ///
     /// A label is a word, a maximal run of ASCII letters and digits, that occurs on exactly one
@@ -709,8 +812,10 @@ impl Fixture {
     /// No step, an unknown word, a label on no line or on several, a first label whose unit
     /// comes after the last's, a bad height, `resize` with no range in force, a present option
     /// out of order or out of range, a `row-` premise of a present step with no cursor,
-    /// `every-kind` or `watch` given twice, `watch` with no label or with an `@N` one, a second
-    /// block or an unclosed one is an error naming it.
+    /// `every-kind`, `watch` or `highlight` given twice, `watch` with no label or with an `@N`
+    /// one, a needle that occurs nowhere outside the block or whose expected texts do not number
+    /// the page ranges each of its occurrences maps to, a bad escape, a second block or an
+    /// unclosed one is an error naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
         let mut outside: Vec<(u32, &str)> = Vec::new();
         let mut block: Vec<&str> = Vec::new();
@@ -747,6 +852,24 @@ impl Fixture {
             return Err(format!("no expectation block opened by `{EXPECT_OPEN}`"));
         }
 
+        if block.iter().filter(|line| **line == HIGHLIGHT).count() > 1 {
+            return Err(format!("`{HIGHLIGHT}` given twice"));
+        }
+        let highlights: Vec<Option<BlockHighlight>> = if block.contains(&HIGHLIGHT) {
+            code_blocks(text)
+                .iter()
+                .map(|code| Some(highlight_runs(&code.text)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let rendered = render_body_with_projection(text, &highlights);
+        let needles = Needles {
+            text,
+            block: block_span(text),
+            rendered: &rendered,
+        };
+
         let units: Vec<(u32, u32)> = unit_table(text)
             .iter()
             .map(|unit| (unit.first_line, unit.last_line))
@@ -760,6 +883,7 @@ impl Fixture {
             source: text.to_string(),
             every_kind: false,
             watched: Vec::new(),
+            pushed: rendered.body.clone(),
             ops: Vec::new(),
             steps: Vec::new(),
         };
@@ -855,6 +979,8 @@ impl Fixture {
                 ("swap", []) => Op::Swap,
                 ("cut", [label]) => Op::Cut(labels.unit(label)?),
                 ("fail-face", []) => Op::FailFace,
+                (HIGHLIGHT, []) => continue,
+                ("paint", words) => Op::Paint(needles.paint(words)?),
                 ("deactivate", []) => {
                     in_force = None;
                     Op::Deactivate
@@ -904,14 +1030,16 @@ impl Fixture {
     /// since measuring starts the code face's load, reads the page, then runs each step and reads
     /// the page after it, and returns the readings as a JSON string for [`check`].
     ///
-    /// A `swap` reads `window.scrollY`, parses the body [`render_body`] writes for the fixture's
-    /// text, with every code block plain, as a front-end parses a pushed body, with no `<body>` tag
-    /// before it, swaps it in with one `replaceChildren`, then calls `reapply` with the position it
-    /// read, as a front-end's own swap does. A `present` calls `present` with the step's
+    /// A `swap` reads `window.scrollY`, swaps in the body [`super::render_body`] writes for the
+    /// fixture's text, with every code block plain unless `highlight` asks otherwise, through the
+    /// page logic's `swap()`, as each front-end swaps a pushed body, then calls `reapply` with the
+    /// position it read, as a front-end's own swap does. A `present` calls `present` with the step's
     /// presentation, and a `swap-present` swaps as `swap` does and then calls `present` with the
     /// position it read.
     /// A `cut` removes every element whose `data-wolf-unit` names the step's unit with the page's
-    /// key. A `fail-face`
+    /// key. A `paint` calls `paint()` with the step's string under a `MutationObserver` on the
+    /// body, and its reading counts the records the observer took as `paintMutations`. A
+    /// `fail-face`
     /// appends a style giving code an `@font-face` with `font-display: swap` whose `data:` URL
     /// holds no font, calls `metrics()`, which starts the face's load, asks it again in the same
     /// task, and awaits `document.fonts.ready`. A `scroll` or a `scroll slot` scrolls through the
@@ -928,6 +1056,11 @@ impl Fixture {
     /// steps composed up to it, and for the row below its last line, column 0; before any
     /// present step, for row 0, column 0. A `fail-face` step's reading also holds what its second
     /// ask answered, with the code face's load statuses and `document.fonts.status` then.
+    ///
+    /// Each reading lists, under `painted`, each highlight the registry holds under a name that
+    /// starts `wolf-`, with its priority and, for each range, its `toString()`, the unit of the
+    /// keyed carrier holding its start or `null`, and whether both its boundary nodes are on the
+    /// body.
     ///
     /// The script reads tags as the page logic does, by the key the body's first node declares.
     /// Each reading counts, for each label `watch` names, its matches as a maximal run of ASCII
@@ -978,6 +1111,9 @@ impl Fixture {
                 Op::FailFace => {
                     serde_json::json!({ "text": text, "op": "fail-face", "cells": cells })
                 }
+                Op::Paint(paint) => serde_json::json!({
+                    "text": text, "op": "paint", "string": paint.string, "cells": cells,
+                }),
             })
             .collect();
         let watched: Vec<Value> = self
@@ -990,7 +1126,7 @@ impl Fixture {
              const PUSHED = {};\n{SCENARIO_TAIL}",
             Value::Array(steps),
             Value::Array(watched),
-            Value::from(render_body(&self.source, &[]))
+            Value::from(self.pushed.as_str())
         )
     }
 
@@ -1099,6 +1235,197 @@ impl Labels<'_> {
     }
 }
 
+/// The highlight `highlight` gives a code block of `text`: each maximal run of non-space bytes of
+/// each line one span of [`HIGHLIGHT_COLOR`].
+fn highlight_runs(text: &str) -> BlockHighlight {
+    let mut spans = Vec::new();
+    for (row, line) in text.split('\n').enumerate() {
+        let mut col = 0;
+        for word in line.split(' ') {
+            if !word.is_empty() {
+                spans.push(HighlightSpan {
+                    row: u32::try_from(row).unwrap_or(u32::MAX),
+                    start_col: u32::try_from(col).unwrap_or(u32::MAX),
+                    end_col: u32::try_from(col + word.len()).unwrap_or(u32::MAX),
+                    style: HighlightStyle {
+                        color: Some(HIGHLIGHT_COLOR),
+                        bold: false,
+                        italic: false,
+                        underline: false,
+                    },
+                });
+            }
+            col += word.len() + 1;
+        }
+    }
+    BlockHighlight { spans }
+}
+
+/// The bytes of `text`'s expectation block, from its opening line's first byte to the end of its
+/// closing line, or none.
+fn block_span(text: &str) -> std::ops::Range<usize> {
+    let mut at = 0;
+    let mut open = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        match open {
+            None if trimmed == EXPECT_OPEN => open = Some(at),
+            Some(start) if trimmed == EXPECT_CLOSE => return start..at + line.len(),
+            _ => {}
+        }
+        at += line.len();
+    }
+    0..0
+}
+
+/// `word` with a needle's escapes read: `\n` a line feed, `\s` a space and `\\` a backslash.
+fn unescape(word: &str, line: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(word.len());
+    let mut chars = word.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('s') => out.push(' '),
+            Some('\\') => out.push('\\'),
+            other => {
+                return Err(format!(
+                    "the escape `\\{}` in `{word}` of `{line}` is none of `\\n`, `\\s` and `\\\\`",
+                    other.map(String::from).unwrap_or_default()
+                ))
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What resolves a paint step's needles: the fixture's text, its expectation block's bytes and
+/// the pushed body.
+struct Needles<'a> {
+    text: &'a str,
+    block: std::ops::Range<usize>,
+    rendered: &'a RenderedBody,
+}
+
+impl Needles<'_> {
+    /// The paint step whose words after `paint` are `words`.
+    fn paint(&self, words: &[&str]) -> Result<Paint, String> {
+        let line = format!("paint {}", words.join(" "));
+        let (version, words) = match words {
+            ["version", v, rest @ ..] => (
+                v.parse::<u64>()
+                    .map_err(|_| format!("the version `{v}` of `{line}` is not a whole number"))?,
+                rest,
+            ),
+            _ => (1, words),
+        };
+        let split = words.iter().position(|w| *w == CURRENT);
+        let (search, current) = match split {
+            Some(at) => (&words[..at], &words[at + 1..]),
+            None => (words, &[][..]),
+        };
+        let mut sets = Vec::new();
+        let mut ranges: Vec<Vec<PageRange>> = Vec::new();
+        for (name, needles) in [(SEARCH_SET, search), (CURRENT_SET, current)] {
+            let mut expected = Vec::new();
+            let mut pages = Vec::new();
+            for needle in needles {
+                for (page, text) in self.needle(needle, &line)? {
+                    expected.push((format!("{}-{}", page.first, page.last), text));
+                    pages.push(page);
+                }
+            }
+            sets.push((name, expected));
+            ranges.push(pages);
+        }
+        let string = if words.is_empty() {
+            String::new()
+        } else {
+            let named: Vec<(&str, &[PageRange])> = sets
+                .iter()
+                .zip(&ranges)
+                .map(|((name, _), pages)| (*name, pages.as_slice()))
+                .collect();
+            paint_string(version, &named)
+        };
+        Ok(Paint {
+            version,
+            string,
+            sets,
+            words: words.join(" "),
+        })
+    }
+
+    /// Each page range the occurrences of `needle` map to, with the text the needle expects of
+    /// it, in order.
+    fn needle(&self, needle: &str, line: &str) -> Result<Vec<(PageRange, String)>, String> {
+        let (find, expect) = match needle.split_once('=') {
+            Some((find, "")) => (unescape(find, line)?, Some(Vec::new())),
+            Some((find, texts)) => (
+                unescape(find, line)?,
+                Some(
+                    texts
+                        .split('|')
+                        .map(|text| unescape(text, line))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+            ),
+            None => (unescape(needle, line)?, None),
+        };
+        let expect = expect.unwrap_or_else(|| vec![find.clone()]);
+        let starts = line_starts(self.text);
+        let mut found = Vec::new();
+        let mut occurrences = 0;
+        for (at, _) in self.text.match_indices(find.as_str()) {
+            let end = at + find.len();
+            if find.is_empty() || (at < self.block.end && end > self.block.start) {
+                continue;
+            }
+            let index = starts.partition_point(|&start| start <= at).max(1) - 1;
+            let base = starts[index];
+            let range = SourceRange {
+                line: u32::try_from(index + 1).unwrap_or(u32::MAX),
+                start: u32::try_from(at - base).unwrap_or(u32::MAX),
+                end: u32::try_from(end - base).unwrap_or(u32::MAX),
+            };
+            let pages = self
+                .rendered
+                .projection
+                .to_page(&self.rendered.units, &[range]);
+            if pages.len() != expect.len() {
+                return Err(format!(
+                    "the needle `{needle}` of `{line}` at byte {at} maps to {} page range(s), \
+                     {pages:?}, and expects {} text(s), {expect:?}",
+                    pages.len(),
+                    expect.len()
+                ));
+            }
+            found.extend(pages.into_iter().zip(expect.iter().cloned()));
+            occurrences += 1;
+        }
+        if occurrences == 0 {
+            return Err(format!(
+                "the needle `{needle}` of `{line}` occurs nowhere in the text outside the block"
+            ));
+        }
+        Ok(found)
+    }
+}
+
+/// The byte offset of each line's first byte in `text`, for the lines Neovim counts.
+fn line_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (at, byte) in text.bytes().enumerate() {
+        if byte == b'\n' && at + 1 < text.len() {
+            starts.push(at + 1);
+        }
+    }
+    starts
+}
+
 fn parse_height(word: &str) -> Result<f64, String> {
     match word.parse::<f64>() {
         Ok(height) if height.is_finite() && height > 0.0 => Ok(height),
@@ -1140,6 +1467,19 @@ fn step_text(op: &Op) -> String {
         Op::Deactivate => "deactivate".to_string(),
         Op::Cut((first, last)) => format!("cut {first}-{last}"),
         Op::FailFace => "fail-face".to_string(),
+        Op::Paint(paint) => {
+            let version = if paint.version == 1 {
+                String::new()
+            } else {
+                format!(" version {}", paint.version)
+            };
+            let words = if paint.words.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", paint.words)
+            };
+            format!("paint{version}{words}")
+        }
         Op::Present {
             swap,
             presentation,
@@ -1180,6 +1520,10 @@ pub enum Rule {
     /// and its `grown` against how far the first unit below the slot moved since the latest
     /// reading with no slot.
     View,
+    /// § Painting: the registry holds the ranges the latest paint string paints on the body
+    /// shown, less those of the range in force, each set under its index's priority, on live
+    /// ranges; and a paint step changes no node and moves no box.
+    Painting,
     /// A fixture's premise: the page sets up the case a step or `every-kind` declares.
     Premise,
 }
@@ -1194,6 +1538,7 @@ impl Rule {
             Rule::Cell => "specs/markdown-stylesheet.md#the-cell",
             Rule::PageRules => "specs/markdown-stylesheet.md#page-rules",
             Rule::View => "specs/markdown-stylesheet.md#the-view",
+            Rule::Painting => "specs/markdown-stylesheet.md#painting",
             Rule::Premise => "premise",
         }
     }
@@ -1317,6 +1662,30 @@ struct Reading {
     /// A `view` step's two answers, each `null` or a string; `null` at any other step.
     #[serde(default)]
     views: Option<Vec<Option<String>>>,
+    /// Each highlight the registry holds under a `wolf-` name.
+    #[serde(default)]
+    painted: Vec<PaintedSet>,
+    /// A paint step's count of the body's mutation records; absent at any other step.
+    #[serde(default)]
+    paint_mutations: Option<u32>,
+}
+
+/// A highlight the registry holds: its name, its priority and its ranges.
+#[derive(Deserialize)]
+struct PaintedSet {
+    name: String,
+    priority: f64,
+    ranges: Vec<PaintedRange>,
+}
+
+/// A range of a registered highlight: its `toString()`, the unit `F-L` of the keyed carrier that
+/// holds its start, and whether both its boundary nodes are on the body.
+#[derive(Deserialize)]
+struct PaintedRange {
+    text: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    unit: Option<String>,
+    live: bool,
 }
 
 /// What a `fail-face` step read when it asked `metrics()` again in the task that started the
@@ -1621,6 +1990,8 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     let mut previous = before;
     // The latest reading with no slot that no swap, cut or failed face came after: `grown`'s.
     let mut unslotted = before.slots.is_empty().then_some(before);
+    let mut painting = Painting::default();
+    painting.judge(&mut judge, None, before, before, false);
     let asked = fixture.asked_cells();
     for (index, ((op, step), asked)) in fixture
         .ops
@@ -1658,16 +2029,30 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 let frame = &presentation.frame;
                 in_force = Some((frame.first, frame.last, Height::Rows(frame.rows)));
                 cut &= !*swap;
+                painting.shown = Some(frame.version);
+                if *swap {
+                    painting.cut.clear();
+                }
                 let held = holds(reading, (frame.first, frame.last));
                 presented = held.then_some(presentation);
                 change = changed.filter(|_| held);
             }
-            Op::Swap => cut = false,
-            Op::Cut(_) => cut = true,
+            Op::Swap => {
+                cut = false;
+                painting.shown = None;
+                painting.cut.clear();
+            }
+            Op::Cut(unit) => {
+                cut = true;
+                painting.cut.push(*unit);
+            }
             Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) => {}
             Op::FailFace => check_failed_face(&mut judge, reading),
+            Op::Paint(paint) => painting.latest = Some(paint),
         }
         let range = in_force.map(|(first, last, _)| (first, last));
+        let painted = matches!(op, Op::Paint(_));
+        painting.judge(&mut judge, range, reading, previous, painted);
         let tags_match = !cut && check_tags_match(&mut judge, reading);
         if tags_match {
             check_hidden(&mut judge, reading, range, matches!(op, Op::Deactivate));
@@ -1710,6 +2095,136 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         previous = reading;
     }
     Ok(judge.found)
+}
+
+/// What [`Rule::Painting`] judges a reading against: the latest paint step, the body version the
+/// page shows, and the units a `cut` removed since the latest swap.
+#[derive(Default)]
+struct Painting<'a> {
+    latest: Option<&'a Paint>,
+    shown: Option<u64>,
+    cut: Vec<(u32, u32)>,
+}
+
+impl Painting<'_> {
+    /// `Painting`: `reading`'s registry holds, set by set, the (unit, text) of each range the
+    /// latest paint step paints when its version is the one shown, but those in a unit sharing a
+    /// line with `range` or cut, and none otherwise, each set at its index's priority and each
+    /// range live; and with `paint_step`, the step changed no node and every tag's box is
+    /// `previous`'s.
+    fn judge(
+        &self,
+        judge: &mut Judge,
+        range: Option<(u32, u32)>,
+        reading: &Reading,
+        previous: &Reading,
+        paint_step: bool,
+    ) {
+        let rule = Rule::Painting;
+        let sets: &[(&str, Painted)] = match self.latest {
+            Some(paint) if self.shown == Some(paint.version) => &paint.sets,
+            _ => &[],
+        };
+        let kept = |unit: &str| {
+            let lines = unit_lines(unit);
+            !range.is_some_and(|range| shares(lines, range))
+                && !self.cut.iter().any(|&cut| lines == Some(cut))
+        };
+        let wanted: Vec<(usize, &str, Painted)> = sets
+            .iter()
+            .enumerate()
+            .map(|(index, (name, ranges))| {
+                let mut ranges: Painted = ranges
+                    .iter()
+                    .filter(|(unit, _)| kept(unit))
+                    .cloned()
+                    .collect();
+                ranges.sort();
+                (index, *name, ranges)
+            })
+            .collect();
+        for set in &reading.painted {
+            let mut held: Painted = set
+                .ranges
+                .iter()
+                .map(|r| {
+                    let unit = r.unit.clone().unwrap_or_else(|| "null".to_string());
+                    (unit, r.text.clone())
+                })
+                .collect();
+            held.sort();
+            let want = wanted.iter().find(|(_, name, _)| *name == set.name);
+            let want_ranges = want.map_or(&[][..], |(_, _, ranges)| ranges.as_slice());
+            if held != want_ranges {
+                judge.fail(
+                    rule,
+                    format!(
+                        "the highlight `{}` holds the (unit, text) ranges {held:?}, wants \
+                         {want_ranges:?}",
+                        set.name
+                    ),
+                );
+            }
+            if let Some((index, _, _)) = want {
+                if set.priority != *index as f64 {
+                    judge.fail(
+                        rule,
+                        format!(
+                            "the highlight `{}` reads the priority {}, wants its set's index {index}",
+                            set.name, set.priority
+                        ),
+                    );
+                }
+            }
+            let dead = set.ranges.iter().filter(|r| !r.live).count();
+            if dead > 0 {
+                judge.fail(
+                    rule,
+                    format!(
+                        "the highlight `{}` holds {dead} range(s) not live on the body's nodes",
+                        set.name
+                    ),
+                );
+            }
+        }
+        for (_, name, ranges) in &wanted {
+            if !ranges.is_empty() && !reading.painted.iter().any(|set| set.name == *name) {
+                judge.fail(
+                    rule,
+                    format!("the registry holds no highlight `{name}`, wants {ranges:?}"),
+                );
+            }
+        }
+        if !paint_step {
+            return;
+        }
+        if reading.paint_mutations != Some(0) {
+            judge.fail(
+                rule,
+                format!(
+                    "the paint step's body took {:?} mutation record(s), wants 0",
+                    reading.paint_mutations
+                ),
+            );
+        }
+        if !same_tags(previous, reading) {
+            judge.fail(rule, "the paint step changed the page's tags".to_string());
+            return;
+        }
+        for (tag, was) in reading.units.iter().zip(&previous.units) {
+            if !same_rect(tag.rect, was.rect) {
+                judge.fail(
+                    rule,
+                    format!(
+                        "{} reads the box {:?} after the paint step, wants its box before it, {:?}",
+                        tag.name(),
+                        tag.rect,
+                        was.rect
+                    ),
+                );
+            }
+        }
+    }
 }
 
 /// `Premise`: after a `fail-face` step, a face of the code blocks' first family reads `error`,
@@ -2348,7 +2863,8 @@ fn check_page(
             Some(left.map_or(first, |(was, _)| was.min(first)))
         }
         Op::Swap | Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) => Some(u32::MAX),
-        Op::Deactivate | Op::Cut(_) | Op::FailFace => None,
+        // `Painting` judges a paint step's boxes.
+        Op::Deactivate | Op::Cut(_) | Op::FailFace | Op::Paint(_) => None,
     };
     if let (Some(upper), true) = (kept_above, tags_kept) {
         for (tag, was) in reading.units.iter().zip(&previous.units) {
@@ -2402,7 +2918,7 @@ fn check_page(
             })
         }
         (Op::Present { .. }, _, None) => Some(held),
-        (Op::Swap | Op::View(_), _, _) => Some(s0),
+        (Op::Swap | Op::View(_) | Op::Paint(_), _, _) => Some(s0),
         (Op::Deactivate, _, _) => Some(held),
         _ => None,
     };
@@ -2424,14 +2940,17 @@ fn check_page(
         );
     }
 
-    if matches!(op, Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_)) {
+    if matches!(
+        op,
+        Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Paint(_)
+    ) {
         if !reading.calls.is_empty() {
             let names: Vec<&str> = reading.calls.iter().map(|c| c.name.as_str()).collect();
             judge.fail(
                 rule,
                 format!(
-                    "the page logic made the scroll call(s) {names:?} on a scroll or a view, \
-                     wants none"
+                    "the page logic made the scroll call(s) {names:?} on a scroll, a view or a \
+                     paint, wants none"
                 ),
             );
         }

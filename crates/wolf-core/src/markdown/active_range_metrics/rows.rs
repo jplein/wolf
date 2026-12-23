@@ -15,7 +15,7 @@ use crate::render::{CursorShape, PageScroll, RowAt};
 const RUN_TOLERANCE_PX: f64 = 0.1;
 
 /// A present step's options, in the order a step must give them.
-const OPTIONS: [&str; 7] = [
+const OPTIONS: [&str; 8] = [
     "anchor",
     "lines",
     "cursor",
@@ -23,6 +23,7 @@ const OPTIONS: [&str; 7] = [
     "scrolled",
     "change",
     "commands",
+    "version",
 ];
 
 /// The share of the cell a bar cursor takes when a step gives none, in percent.
@@ -51,8 +52,8 @@ pub(super) struct Present {
 
 /// Parses the words of a `present` or `swap-present` step after its range: `<rows> [anchor <a>]
 /// [lines <n>] [cursor <row> <col> <shape> [<percent>]] [unfocused] [scrolled] [change <k>]
-/// [commands <seq> <cells> [<align> <to>]] [<premise>]`, the options in that order. `line` is the
-/// step's whole text, which an error quotes.
+/// [commands <seq> <cells> [<align> <to>]] [version <v>] [<premise>]`, the options in that order.
+/// `line` is the step's whole text, which an error quotes.
 pub(super) fn parse_present(
     first: u32,
     last: u32,
@@ -78,6 +79,7 @@ pub(super) fn parse_present(
     let mut scrolled = false;
     let mut change: Option<u32> = None;
     let mut scroll = PageScroll::default();
+    let mut version: u64 = 1;
     let mut premise: Option<Premise> = None;
     while let Some((&word, after)) = rest.split_first() {
         rest = after;
@@ -132,6 +134,7 @@ pub(super) fn parse_present(
             "unfocused" => focused = false,
             "scrolled" => scrolled = true,
             "change" => change = Some(whole(&mut rest, word, line)?),
+            "version" => version = u64::from(whole(&mut rest, word, line)?),
             _ => scroll = commands(&mut rest, line)?,
         }
     }
@@ -187,7 +190,7 @@ pub(super) fn parse_present(
     Ok(Present {
         presentation: Presentation {
             frame: PresentedFrame {
-                version: 1,
+                version,
                 first,
                 last,
                 rows,
@@ -255,7 +258,7 @@ fn whole(rest: &mut &[&str], option: &str, line: &str) -> Result<u32, String> {
 }
 
 /// The canonical text of a present step's words after its range, as [`parse_present`] takes
-/// them, every option written out.
+/// them, every option written out but `commands` with a `seq` of `0` and `version` `1`.
 pub(super) fn present_text(
     p: &Presentation,
     change: Option<usize>,
@@ -299,6 +302,9 @@ pub(super) fn present_text(
             };
             text.push_str(&format!(" {} {to}", scroll.align));
         }
+    }
+    if p.frame.version != 1 {
+        text.push_str(&format!(" version {}", p.frame.version));
     }
     if let Some(premise) = premise {
         text.push(' ');

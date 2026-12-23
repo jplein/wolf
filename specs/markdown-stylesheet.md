@@ -1,6 +1,6 @@
 # Markdown preview stylesheet
 
-This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) and [active range](#active-range) of a page.
+This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags), [active range](#active-range) and [projection](#the-projection) of a page.
 
 A difference between this file and either stylesheet is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
 
@@ -116,7 +116,7 @@ The tags move nothing. No unit is wrapped in an element, an attribute or a comme
 
 The key `K` is 16 lowercase hexadecimal digits that core draws at random once per process, so a document's author cannot know it. The body's first node declares it, `<span class="wolf-src" data-wolf-key="K"><wbr /></span>`, ahead of everything else in the body, where no markup a document carries can stand. It has no `id`, `data-line` or `data-col`, and the marker rule makes it a zero-size inline box, which the edge rules and `MEASURE_SCRIPT` pass over as they pass over a position marker.
 
-A front-end that swaps a body into a page keeps the body's nodes in their order, so the span stays first. The swap parses the body with no `<body>` tag before it. There the `wbr` sets the HTML parser's frameset-ok flag to "not ok", as a full load's `<body>` tag does, so a `<frameset>` that opens a document's markup is ignored rather than taking the body's place ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-key-in-each-tag)).
+A front-end swaps a body into a page through the page logic's `swap()`, which keeps the body's nodes in their order, so the span stays first, and parses the body with no `<body>` tag before it. There the `wbr` sets the HTML parser's frameset-ok flag to "not ok", as a full load's `<body>` tag does, so a `<frameset>` that opens a document's markup is ignored rather than taking the body's place ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-key-in-each-tag)).
 
 A node is a tag only when it carries the key the body's first node declares: an element whose `data-wolf-unit` or `data-wolf-unit-end` reads `F-L K`, or a comment that reads `wolf-unit F-L K` or `/wolf-unit F-L K`. The page logic, and every other script that reads a tag, takes no other node for one, and tells a start span from an element by the element's name, never its class, which a heading's own attributes can set.
 
@@ -128,12 +128,14 @@ The page of an edit pane that edits in place shows the active range, the units u
 
 - `activate(first, last, height)` makes the units that share a line with the 1-based source lines `first` to `last` the active range, behind one slot `height` CSS pixels tall. It releases the range active before, and given the active range again it changes only the slot's height and drops any rows drawn in it.
 - `deactivate()` releases the active range.
+- `swap(html)` replaces the body's children with those of `html` parsed as a document's body, in their order, and answers whether it did. Each front-end swaps a pushed body in through it.
 - `reapply(y)` applies the active range to the body as it stands and holds the scroll position `y`, or `window.scrollY` when `y` is no number. A front-end that swaps a pushed body into the page calls it, or `present()` when it presents a frame on that body, with the `window.scrollY` it read before the swap, in the same JavaScript task as the swap, so no frame shows the new body with nothing active. The position is read first because the body without its slot can leave the page too short for it, and the engine then clamps the scroll.
 - `present(presentation, y)` makes the range of a [presentation](#the-presentation) active behind a slot of its rows, as `activate` does, and draws the rows in the slot, as [The rows](#the-rows) says, in one JavaScript task. It also runs the scroll commands its frame counts, as [Page rules](#page-rules) says. Given the active range again, it changes only what differs. It holds `y` as `reapply` does, so a front-end that swaps a pushed body in before it presents passes the position it read before the swap.
 - `metrics()` answers [the cell](#the-cell) and the grid that fits the page.
 - `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
 - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's coordinates, as [The cell](#the-cell) says.
 - `view()` answers where the page is scrolled against the presented slot, and what it shows at each row around the viewport, as [The view](#the-view) says.
+- `paint(s)` paints core's ranges of the source on the rendered text, as [Painting](#painting) says.
 
 A caller passes whole units, as the [unit table](#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
 
@@ -224,24 +226,60 @@ Every scroll the page makes is `window.scrollTo` with a whole number of CSS pixe
 
 A position in the document's coordinates is measured from the corner of the root's margin box. Each front-end's root style, [`root_style`](../crates/wolf-gnome/src/preview/preview_width.rs) and [`PreviewWidthSeam.rootStyle`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewWidthSeam.swift), may give `html` padding and auto side margins, so `documentElement`'s box is not the document's origin.
 
+## The projection
+
+The page paints ranges of the source, such as search matches, on the rendered text that shows them, while the active range's rows show Neovim's own highlights. Core maps each range to that text, and the page logic paints it with the CSS Custom Highlight API, which adds no element and changes no style, so no box moves ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)).
+
+### A unit's rendered text
+
+A unit's rendered text is the text of the text nodes of its tags' rendered forms, in document order: the subtree of a leaf's own element, and the nodes between a run's spans as [Hidden units](#hidden-units) bounds them. A raw-markup block and an empty item have none. A text node under a `math` element or the slot does not count, nor does a child of a `table`, `thead`, `tbody`, `tfoot` or `tr` element, which holds only the line ends pulldown-cmark writes between rows.
+
+Text the stylesheet generates, such as a list's bullets, is in no text node. An offset into the rendered text counts its UTF-8 bytes.
+
+### Mapping
+
+Each body carries its projection, which the render that builds the body and its unit table builds from the same events. Rendered text that is its source's bytes maps byte for byte: text, inline code's content, a code block's text whether Neovim highlighted it or not, and a soft break's line end when it is one line feed. Other rendered text maps as a whole from the bytes that render it, so a range over any of them covers all of it: a character reference such as `&amp;`, a hard break's line end, a footnote reference's number, and inline code whose content is not its source's bytes.
+
+Text that renders from no byte, such as the line end pulldown-cmark writes after a task list's checkbox, sits at a point of the source, and a range covers it only when it runs across that point. Math, an image's alt text and a checkbox render no text, so a range in them maps to nothing, as does one over markup alone, such as `**` or a link's address.
+
+[`markdown::projection`](../crates/wolf-core/src/markdown/projection.rs) maps a list of source ranges against one body. A source range is a 1-based line and a start and an end byte offset from that line's first byte, the end past the line's end for a range that runs on into later lines. It maps to a page range for each unit whose rendered text it covers, in order: the unit's first and last line, as its tags name them, and the offsets of the first byte it covers and past the last.
+
+It maps a unit and an offset back to a 1-based line and a 0-based byte column, as a range's start to the byte of the character after the offset, and as a range's end to the byte past the character before it, text that maps as a whole to its first byte and past its last. A byte maps to the last line that starts at or before it, and its offset from that line's first byte.
+
+### Painting
+
+`paint(s)` takes the JSON string [`projection::paint_string`](../crates/wolf-core/src/markdown/projection.rs) builds, `{"version":v,"sets":[{"name":n,"ranges":[[first,last,start,end],…]},…]}`, and paints each set's page ranges under the highlight name `n`, with the set's index as its priority, so a later set paints over an earlier one. It finds a unit's rendered form by its keyed tags, as `activate()` does.
+
+The page shows body `v` from a `present()` whose frame names `v` until `swap()` swaps another body in. A string for a body the page does not show paints nothing until the page shows that body, and the page keeps the latest string it was given, so a page loaded anew holds none. An empty string, or one with no range, clears every set.
+
+A range in a unit that shares a line with the active range is not painted, since that unit's rendered form is hidden, nor is one whose unit the page lacks or that runs past its unit's text. In the task of each `swap()`, `activate()`, `deactivate()`, `reapply()` and `present()`, the page paints the kept string again on the nodes it shows, so a released unit is painted with no new string and no frame shows a swapped body without its ranges.
+
+Core names its sets `wolf-search`, the search matches, and `wolf-cur-search`, the current one, listed after them. The theme's `::highlight()` rule for each sets `color` and `background-color` alone, which both engines apply in such a rule, from the [colours](#colours) of `Search` and `CurSearch` ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)).
+
 ## Colours
 
-Every colour the theme declares is the live Neovim colorscheme's, so a preview matches the editor beside it. Each takes the first group of its chain below that sets the channel, and every chain ends at a `Normal` channel, so a colorscheme defines the whole page. Core resolves the chains in one place, `Snapshot::preview_colours` in [`render.rs`](../crates/wolf-core/src/render.rs), from the groups [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) reports and the `Normal` colours the grid fills with.
+Every colour the theme declares is the live Neovim colorscheme's, so a preview matches the editor beside it. Each takes the first group of its chain below that sets the channel, and every chain ends at a `Normal` channel, so a colorscheme defines the whole page. Core resolves the chains in one place, `Snapshot::preview_colours` in [`render.rs`](../crates/wolf-core/src/render.rs), from the groups [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) reports, the `Normal` colours the grid fills with and the grid's `Search` and `CurSearch`.
 
-| Colour                          | Chain                                                                                   | Custom property    |
-| ------------------------------- | --------------------------------------------------------------------------------------- | ------------------ |
-| Body text                       | `Normal` fg                                                                             | `--wolf-normal-fg` |
-| Page background                 | `Normal` bg                                                                             | `--wolf-normal-bg` |
-| Heading level N, 1 to 6         | `@markup.heading.N.markdown` fg, `Normal` fg                                            | `--wolf-hN`        |
-| Link                            | `@markup.link.label.markdown_inline` fg, `@markup.link.markdown_inline` fg, `Normal` fg | `--wolf-link`      |
-| Inline code text                | `@markup.raw.markdown_inline` fg, `Normal` fg                                           | `--wolf-code-fg`   |
-| Inline code background          | `@markup.raw.markdown_inline` bg, then the code block background's chain                | `--wolf-code-bg`   |
-| Code block background           | `OrlandoCodeBlock` bg, `@markup.raw.block.markdown` bg, `Normal` bg                     | `--wolf-pre-bg`    |
-| Block quote text                | `@markup.quote.markdown` fg, `Normal` fg                                                | `--wolf-quote`     |
-| Table cell borders and the rule | `WinSeparator` fg, `Normal` fg                                                          | `--wolf-rule`      |
-| Table header background         | `StatusLine` bg, `Normal` bg                                                            | `--wolf-th-bg`     |
+| Colour                          | Chain                                                                                   | Custom property        |
+| ------------------------------- | --------------------------------------------------------------------------------------- | ---------------------- |
+| Body text                       | `Normal` fg                                                                             | `--wolf-normal-fg`     |
+| Page background                 | `Normal` bg                                                                             | `--wolf-normal-bg`     |
+| Heading level N, 1 to 6         | `@markup.heading.N.markdown` fg, `Normal` fg                                            | `--wolf-hN`            |
+| Link                            | `@markup.link.label.markdown_inline` fg, `@markup.link.markdown_inline` fg, `Normal` fg | `--wolf-link`          |
+| Inline code text                | `@markup.raw.markdown_inline` fg, `Normal` fg                                           | `--wolf-code-fg`       |
+| Inline code background          | `@markup.raw.markdown_inline` bg, then the code block background's chain                | `--wolf-code-bg`       |
+| Code block background           | `OrlandoCodeBlock` bg, `@markup.raw.block.markdown` bg, `Normal` bg                     | `--wolf-pre-bg`        |
+| Block quote text                | `@markup.quote.markdown` fg, `Normal` fg                                                | `--wolf-quote`         |
+| Table cell borders and the rule | `WinSeparator` fg, `Normal` fg                                                          | `--wolf-rule`          |
+| Table header background         | `StatusLine` bg, `Normal` bg                                                            | `--wolf-th-bg`         |
+| Search match text               | `Search` fg, `Normal` fg                                                                | `--wolf-search-fg`     |
+| Search match background         | `Search` bg, `Normal` bg                                                                | `--wolf-search-bg`     |
+| Current match text              | `CurSearch` fg, `Normal` fg                                                             | `--wolf-cur-search-fg` |
+| Current match background        | `CurSearch` bg, `Normal` bg                                                             | `--wolf-cur-search-bg` |
 
 A group is read as Neovim's highlighter reads a capture: through its links, and a treesitter group by the most specific name the colorscheme defines, so `@markup.quote.markdown` falls back to `@markup.quote`. `OrlandoCodeBlock` is the group the vendored orlando plugin paints a fenced block's background in, so code in the preview matches code in the editor, and orlando links it to `CursorLine` when a colorscheme leaves it unset.
+
+`Search` and `CurSearch` are read as the grid draws them: from the attributes of the highlight `hl_group_set` last named for each, with a `reverse` group's two colours swapped once `Normal`'s fill those it leaves unset. So a `CurSearch` set to nothing paints the current match in `Normal`'s colours, as the grid draws it.
 
 A link in `Normal`'s foreground, because no link group sets one, is always underlined, as `--wolf-link-decoration` says; a link in a group's colour keeps `base.css`'s decoration, underlined only on hover. The page's `color-scheme`, which colours its scrollbars, is Neovim's `background`, carried as `--wolf-color-scheme`.
 
@@ -258,5 +296,7 @@ The [active range](#active-range)'s tests run its page logic in the same web vie
 It judges the units each step hides, whether each word its fixture watches shows, the slot, its height and the grid below a presented one, the rows, their runs and the cursor against the presentation, which rows a presentation of one changed row touched, the cell and the grid `metrics()` answers at every reading, and the scroll each step leaves, with the scroll a presentation's commands leave. It also judges the box `cell()` answers for the first cell of each run and for a row the page did not draw, and `metrics()` during and after a step that makes the code face's load fail.
 
 It judges each entry of `view()`'s `shows`, and its `grown` against how far the first unit below the slot moved since the latest reading with no slot.
+
+At every reading it judges the ranges `CSS.highlights` holds against those the latest paint step's string paints by [Painting](#painting), each by its unit, its text against the fixture's and its set's priority, and that each lies on the body's nodes. After a paint step it judges that no node of the body changed and that every unit's box stands where it stood.
 
 wolf-gnome's [`preview_active_range.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_active_range.rs) and wolf-macos's [`PreviewActiveRangeDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run every such fixture on a capped root, and `cell.markdown` on a full-width root too. The stylesheet's DOM tests measure each of their pages with the page logic installed and nothing active.

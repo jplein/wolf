@@ -524,13 +524,10 @@ public enum PreviewScrollSeam {
   ///     existing bounded backward scan to the preceding line. Reading
   ///     `getBoundingClientRect()` here also forces the pending layout, so `beforeTop`
   ///     is exact.
-  ///  2. **The parsed children are moved into a fragment with a `while` loop, then
-  ///     swapped with ONE `replaceChildren(frag)`.** Deliberately NOT
-  ///     `replaceChildren.apply(body, Array.from(…))`: a long README has thousands of
-  ///     top-level children, and `Function.prototype.apply` with a very large argument
-  ///     list can throw `RangeError` — on exactly the documents that flicker worst.
-  ///     `appendChild` into the fragment ADOPTS each node into the live document
-  ///     automatically, so no explicit `document.adoptNode` is needed.
+  ///  2. **The swap is the page logic's `swap(html)`**, core's `ACTIVE_RANGE_SCRIPT`, which
+  ///     every page web view carries, so the parse has one source for both front-ends
+  ///     (specs/markdown-stylesheet.md#active-range). A refused swap answers the falsy
+  ///     sentinel.
   ///  3. **After the swap the anchor is resolved AGAIN and re-anchored to
   ///     `beforeTop`.** `getBoundingClientRect()` on the new element forces the
   ///     post-swap layout (which also clamps `scrollTop` if the document shrank), and
@@ -717,13 +714,7 @@ public enum PreviewScrollSeam {
           var beforeEl = resolve(line, col);
           var beforeTop = beforeEl ? beforeEl.getBoundingClientRect().top : null;
           var beforeY = W.scrollY;
-          var parsed = new DOMParser().parseFromString(html, 'text/html');
-          if (!parsed || !parsed.body) { return 0; }
-          var frag = document.createDocumentFragment();
-          while (parsed.body.firstChild) {
-            frag.appendChild(parsed.body.firstChild);
-          }
-          document.body.replaceChildren(frag);
+          if (!W.__wolfInPlace || !W.__wolfInPlace.swap(html)) { return 0; }
           W.__wolfLine = line;
           W.__wolfCol = col;
           var afterEl = resolve(line, col);

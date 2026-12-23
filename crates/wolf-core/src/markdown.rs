@@ -202,9 +202,9 @@
 //!    source switch, a pending cross-file `#fragment`, a load already in flight) it
 //!    captures the anchor's viewport offset before the reload and restores it
 //!    afterward. On the TYPING path it does not navigate at all: it swaps the body
-//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate` —
-//!    `DOMParser` + `replaceChildren`), re-anchoring in the SAME JavaScript task, so
-//!    typing neither jumps the preview to the top nor flickers.
+//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate`, through the page
+//!    logic's `swap()` in [`active_range::ACTIVE_RANGE_SCRIPT`]), re-anchoring in the SAME
+//!    JavaScript task, so typing neither jumps the preview to the top nor flickers.
 //!
 //!    That body-only swap is sound because every page of a theme carries the one
 //!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the
@@ -273,6 +273,17 @@
 //!   `wl-` marker can return it.
 //! - Every tag names its unit with [`unit_key`], which the body's first node declares, so that
 //!   no markup a document carries passes for a tag.
+//!
+//! The [`projection::Projection`] a body carries counts each unit's rendered text as the page
+//! does (specs/markdown-stylesheet.md#the-projection), so its offsets stay true only while:
+//!
+//! - [`Projector`] sits after [`MathRenderer`] and before [`CodeHighlighter`], so it sees math as
+//!   the markup the page shows and a code block's text before it is hidden in markup;
+//! - an adapter after it that adds, drops or rewrites text, or writes text in raw HTML, records
+//!   that text in the projection too;
+//! - core's own spans, the marker, unit and key spans, hold no text;
+//! - the page logic leaves out of a unit's rendered text exactly what core does not record: text
+//!   under `math` or the slot, and the line ends between a table's rows.
 
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
@@ -294,6 +305,7 @@ pub mod active_range;
 pub mod active_range_metrics;
 pub mod dom_metrics;
 pub mod presentation;
+pub mod projection;
 pub mod slice;
 
 /// The extensions of a Markdown file, compared case-insensitively: what content
@@ -982,7 +994,7 @@ pub fn render_html_with_highlights(
 /// Passing `&[]` makes every block plain.
 ///
 /// The render pipeline is
-/// `offset_iter → HeadingIdAssigner → MathRenderer → CodeHighlighter → UnitBounds → MarkerInjector → ParagraphClasser → UnitAttributes → html::push_html`:
+/// `offset_iter → HeadingIdAssigner → MathRenderer → Projector → CodeHighlighter → UnitBounds → MarkerInjector → ParagraphClasser → UnitAttributes → html::push_html`:
 /// `CodeHighlighter` runs BEFORE `MarkerInjector` so the injector still sees the
 /// real block-level `Start(CodeBlock)` (its flush trigger). The highlighter passes
 /// `Start`/`End` through untouched and swaps only interior `Text` for an
@@ -991,7 +1003,9 @@ pub fn render_html_with_highlights(
 /// `<pre>`. `UnitBounds` adds the unit spans and comments before the injector, whose markers
 /// would otherwise read as a run's inline content. `ParagraphClasser` and `UnitAttributes`
 /// come last because they turn block `Start`s into raw HTML, and `MarkerInjector` must still
-/// see each `Start` to flush and defer markers at it.
+/// see each `Start` to flush and defer markers at it. `Projector` records the projection after
+/// `MathRenderer`, so it sees math as the markup the page shows, and before `CodeHighlighter`,
+/// which would hide a block's text in markup.
 ///
 /// A caller renders text whose final newline ends its last line, as [`unit_table`] counts
 /// lines, so that the tags name the lines of the buffer the text holds.
@@ -1000,18 +1014,31 @@ pub fn render_html_with_highlights(
 /// it carries (specs/markdown-stylesheet.md#the-key).
 #[must_use]
 pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
-    render_body_with_units(source, code_highlights).0
+    render_body_with_projection(source, code_highlights).body
+}
+
+/// A body [`render_body_with_projection`] renders, with the unit table its tags name and its
+/// projection.
+#[derive(Clone, Debug)]
+pub struct RenderedBody {
+    /// The body, as [`render_body`] renders it.
+    pub body: String,
+    /// [`unit_table`] of the source.
+    pub units: Vec<Unit>,
+    /// The map from ranges of the source to the rendered text of the body's units.
+    pub projection: projection::Projection,
 }
 
 /// [`render_body`]'s body of `source` with [`unit_table`]`(source)`, the units its tags name,
-/// from one walk of the source.
+/// and its [`projection::Projection`], from one walk of the source and the render's own events.
 #[must_use]
-pub fn render_body_with_units(
+pub fn render_body_with_projection(
     source: &str,
     code_highlights: &[Option<BlockHighlight>],
-) -> (String, Vec<Unit>) {
+) -> RenderedBody {
     let walk = unit_walk(source);
     let markers = desired_markers(source);
+    let mut builder = projection::Builder::new(source, walk.units.len());
 
     let options = markdown_options();
 
@@ -1021,9 +1048,11 @@ pub fn render_body_with_units(
     // Before MarkerInjector: math becomes `InlineHtml`, which `is_block_start` never matches, so
     // no marker is injected inside a math element.
     let with_math = MathRenderer::new(with_ids);
+    // After MathRenderer and before CodeHighlighter: see `render_body`'s pipeline.
+    let projected = Projector::new(with_math, source, &walk, &mut builder);
     // Before MarkerInjector, which still sees the real `Start(CodeBlock)` it flushes on: the
     // highlighter swaps only interior `Text`.
-    let with_code = CodeHighlighter::new(with_math, code_highlights);
+    let with_code = CodeHighlighter::new(projected, code_highlights);
     // Before MarkerInjector, whose markers would otherwise read as a run's inline content.
     let bounded = UnitBounds::new(with_code, &walk);
     let injector = MarkerInjector::new(bounded, markers, source);
@@ -1037,7 +1066,11 @@ pub fn render_body_with_units(
 
     let mut body = key_span();
     html::push_html(&mut body, tagged);
-    (body, walk.units)
+    RenderedBody {
+        body,
+        units: walk.units,
+        projection: builder.finish(),
+    }
 }
 
 /// The `<head>…</head>` element of every preview page of `theme`, built once per
@@ -1124,6 +1157,10 @@ pub fn preview_colour_properties(colours: &PreviewColours) -> String {
         format!("--wolf-quote:{}", hex(colours.quote)),
         format!("--wolf-rule:{}", hex(colours.rule)),
         format!("--wolf-th-bg:{}", hex(colours.header_background)),
+        format!("--wolf-search-fg:{}", hex(colours.search_text)),
+        format!("--wolf-search-bg:{}", hex(colours.search_background)),
+        format!("--wolf-cur-search-fg:{}", hex(colours.current_text)),
+        format!("--wolf-cur-search-bg:{}", hex(colours.current_background)),
         format!("--wolf-color-scheme:{scheme}"),
     ]
     .join(";")
@@ -1729,6 +1766,135 @@ where
             self.pending.push_back((Event::Html(comment.into()), at));
         }
         self.pending.pop_front()
+    }
+}
+
+/// An iterator adapter that passes [`MathRenderer`]'s events through unchanged and records in a
+/// [`projection::Builder`] the rendered text each yields and the source bytes it comes from, as
+/// specs/markdown-stylesheet.md#mapping says.
+///
+/// It steps a [`LeafWalk`] through the events, as [`UnitBounds`] does, so each stretch's unit is
+/// that of the leaf whose tags carry it. It records nothing inside an image, whose text becomes an
+/// attribute, or inside a raw-markup block, and numbers footnotes as pulldown-cmark 0.12.2's
+/// `HtmlWriter` does: in order of first appearance among references and definitions, those in an
+/// image's alt text included.
+struct Projector<'p, 's, I> {
+    inner: I,
+    source: &'s str,
+    walk: LeafWalk,
+    /// Each leaf's kind and its unit's index, in document order, from [`unit_walk`].
+    leaves: VecDeque<(LeafKind, usize)>,
+    /// The unit of the leaf being walked, `None` before the first or in an untagged leaf.
+    unit: Option<usize>,
+    /// The depth of images the walk is inside.
+    images: usize,
+    /// Whether the walk is inside a raw-markup block.
+    html_block: bool,
+    /// Each footnote label's number, as the HTML writer assigns it.
+    footnotes: HashMap<String, usize>,
+    builder: &'p mut projection::Builder,
+}
+
+impl<'p, 's, 'a, I> Projector<'p, 's, I>
+where
+    I: Iterator<Item = (Event<'a>, Range<usize>)>,
+{
+    fn new(
+        inner: I,
+        source: &'s str,
+        walk: &UnitWalk,
+        builder: &'p mut projection::Builder,
+    ) -> Self {
+        Self {
+            inner,
+            source,
+            walk: LeafWalk::default(),
+            leaves: walk.leaves.iter().copied().collect(),
+            unit: None,
+            images: 0,
+            html_block: false,
+            footnotes: HashMap::new(),
+            builder,
+        }
+    }
+
+    /// The number the HTML writer gives the footnote `label`.
+    fn footnote(&mut self, label: &str) -> usize {
+        let next = self.footnotes.len() + 1;
+        *self.footnotes.entry(label.to_string()).or_insert(next)
+    }
+
+    /// Records the rendered text of `event`, which covers `range`, in `unit`.
+    fn record(&mut self, unit: usize, event: &Event<'_>, range: &Range<usize>) {
+        let slice = self.source.get(range.clone());
+        match event {
+            Event::Text(text) => {
+                if !range.is_empty() && slice == Some(&**text) {
+                    self.builder.exact(unit, range.clone());
+                } else {
+                    self.builder.whole(unit, range.clone(), text.len());
+                }
+            }
+            Event::Code(code) => {
+                // The content is its source's bytes after the opening backticks, or not at all.
+                let content = slice.and_then(|span| {
+                    let ticks = span.len() - span.trim_start_matches('`').len();
+                    span[ticks..].find(&**code).map(|at| ticks + at)
+                });
+                match content {
+                    Some(at) if !code.is_empty() => {
+                        let start = range.start + at;
+                        self.builder.exact(unit, start..start + code.len());
+                    }
+                    _ => self.builder.whole(unit, range.clone(), code.len()),
+                }
+            }
+            Event::SoftBreak if slice == Some("\n") => self.builder.exact(unit, range.clone()),
+            Event::SoftBreak | Event::HardBreak => self.builder.whole(unit, range.clone(), 1),
+            // The writer puts a line feed after the checkbox, which no byte renders.
+            Event::TaskListMarker(_) => self.builder.whole(unit, range.end..range.end, 1),
+            _ => {}
+        }
+    }
+}
+
+impl<'a, I> Iterator for Projector<'_, '_, I>
+where
+    I: Iterator<Item = (Event<'a>, Range<usize>)>,
+{
+    type Item = (Event<'a>, Range<usize>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (event, range) = self.inner.next()?;
+        if let WalkStep::Leaf(..) = self.walk.step(&event, &range) {
+            self.unit = self
+                .leaves
+                .pop_front()
+                .and_then(|(kind, unit)| (kind != LeafKind::Untagged).then_some(unit));
+        }
+        let shown = self.images == 0 && !self.html_block;
+        match &event {
+            Event::Start(Tag::Image { .. }) => self.images += 1,
+            Event::End(TagEnd::Image) => self.images = self.images.saturating_sub(1),
+            Event::Start(Tag::HtmlBlock) => self.html_block = true,
+            Event::End(TagEnd::HtmlBlock) => self.html_block = false,
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                self.footnote(label);
+            }
+            Event::FootnoteReference(label) => {
+                let number = self.footnote(label);
+                if let (true, Some(unit)) = (shown, self.unit) {
+                    let len = number.to_string().len();
+                    self.builder.whole(unit, range.clone(), len);
+                }
+            }
+            _ => {
+                if let (true, Some(unit)) = (shown, self.unit) {
+                    self.record(unit, &event, &range);
+                }
+            }
+        }
+        Some((event, range))
     }
 }
 

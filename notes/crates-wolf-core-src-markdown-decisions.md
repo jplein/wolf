@@ -133,3 +133,5 @@ Which faces a page uses is read from the computed styles of the elements holding
 ## Accepted residuals
 
 A table followed by a block whose `margin-top` exceeds 23px collapses against it and re-exposes that 1px, a constant error that does not accumulate. Images and display MathML have intrinsic heights that no CSS-only rule can snap to the grid, and no JavaScript re-snapping runs in the document. `check` does not excuse the table residual, so no stylesheet fixture puts such a block after a table.
+
+## The projection

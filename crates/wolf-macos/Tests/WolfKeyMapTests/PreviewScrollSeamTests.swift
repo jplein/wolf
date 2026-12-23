@@ -1106,7 +1106,7 @@ final class PreviewScrollSeamTests: XCTestCase {
   /// "no `function` token between `moveTo=function` and the sole `scrollTo(`" analysis
   /// above valid. Do NOT "optimize" a direct `window.scrollTo` / `el.scrollIntoView` into
   /// the swap to save the re-anchor's layout flush: the swap's whole point is that the
-  /// replaceChildren AND the re-anchor happen in ONE JavaScript task, and routing the
+  /// page logic's `swap()` AND the re-anchor happen in ONE JavaScript task, and routing the
   /// re-anchor around `moveTo` would fire an unarmed `scroll` event that the listener
   /// classifies as the USER's, defeating the programmatic-scroll guard. If this test
   /// ever fails because of `__wolfUpdate`, the fix is to keep `__wolfUpdate`'s
@@ -1725,33 +1725,27 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   func testStateScriptJSDefinesTheInPlaceUpdateEntryPoint() {
     let js = PreviewScrollSeam.stateScriptJS()
+    let squeezed = String(js.filter { !$0.isWhitespace })
+    guard let region = inPlaceUpdateRegion(squeezed) else { return }
     XCTAssertTrue(
-      js.contains("__wolfUpdate"),
-      "the injected script must install the in-place update entry point: \(js)")
-    XCTAssertTrue(
-      js.contains("DOMParser"),
-      "the incoming body is parsed with DOMParser — the SAME HTML parser a document "
-        + "load uses, including the foreign-content rules that make `<math>` markup "
-        + "parse correctly: \(js)")
-    XCTAssertTrue(
-      js.contains("parseFromString"),
-      "DOMParser is used via parseFromString: \(js)")
-    XCTAssertTrue(
-      js.contains("text/html"),
-      "the parse MIME type must be `text/html`, not an XML mode — the rendered body "
-        + "is HTML-parser input, and an XML parse would reject it: \(js)")
-    XCTAssertTrue(
-      js.contains("createDocumentFragment"),
-      "the parsed children are collected into a document fragment first: \(js)")
-    XCTAssertTrue(
-      js.contains("replaceChildren"),
-      "the swap itself is ONE replaceChildren, so the whole update — swap and "
-        + "re-anchor — happens in a single JavaScript task and no frame at scrollY 0 "
-        + "can ever be painted: \(js)")
+      region.contains("__wolfInPlace.swap("),
+      "__wolfUpdate must swap the pushed body in through the page logic's `swap()`, the one "
+        + "parse wolf-gnome's swap and the active-range check share "
+        + "(specs/markdown-stylesheet.md#the-key): \(region)")
+    for own in ["DOMParser", "parseFromString"] {
+      XCTAssertFalse(
+        squeezed.contains(own),
+        "the injected script must hold no `\(own)` of its own: the body's parse is the page "
+          + "logic's `swap()` in core, and a second copy here can part from it with no test "
+          + "noticing: \(js)")
+    }
   }
 
   // MARK: - stateScriptJS: the swap must not spread thousands of nodes into apply()
 
+  /// The swap's own loop is the page logic's, which wolf-core's
+  /// `the_page_logics_swap_parses_once_into_one_fragment` reads; this test keeps the seam's own
+  /// script free of the same hazard.
   func testStateScriptJSInPlaceUpdateDoesNotUseApplyForTheSwap() {
     let js = PreviewScrollSeam.stateScriptJS()
     let squeezed = String(js.filter { !$0.isWhitespace })
@@ -1763,17 +1757,6 @@ final class PreviewScrollSeamTests: XCTestCase {
           + "argument list can throw RangeError — which would fail the update on "
           + "exactly the documents that flicker worst: \(js)")
     }
-    guard let region = inPlaceUpdateRegion(squeezed) else { return }
-    XCTAssertTrue(
-      region.contains("while("),
-      "the children are moved with a LOOP instead: \(js)")
-    XCTAssertTrue(
-      region.contains("firstChild"),
-      "the loop drains the parsed body's firstChild until it is empty: \(js)")
-    XCTAssertTrue(
-      region.contains("appendChild("),
-      "appendChild into the fragment ADOPTS each node into the live document "
-        + "automatically, so no explicit document.adoptNode is needed: \(js)")
   }
 
   // MARK: - stateScriptJS: the anchor is read BEFORE the swap (the load-bearing order)
@@ -1792,18 +1775,18 @@ final class PreviewScrollSeamTests: XCTestCase {
     guard let region = inPlaceUpdateRegion(squeezed) else { return }
     guard let firstResolve = region.range(of: "resolve("),
       let measured = region.range(of: "getBoundingClientRect"),
-      let swapped = region.range(of: "replaceChildren")
+      let swapped = region.range(of: ".swap(")
     else {
       return XCTFail(
         "__wolfUpdate must resolve the anchor, measure it with getBoundingClientRect "
-          + "and then swap with replaceChildren: \(region)")
+          + "and then swap through the page logic's swap(): \(region)")
     }
     XCTAssertLessThan(
       firstResolve.lowerBound, measured.lowerBound,
       "the anchor must be RESOLVED before it is measured: \(region)")
     XCTAssertLessThan(
       measured.lowerBound, swapped.lowerBound,
-      "the measurement must happen BEFORE replaceChildren — after the swap the old "
+      "the measurement must happen BEFORE the swap — after it the old "
         + "element is detached and its viewport offset is unrecoverable, so the update "
         + "would have nothing to re-anchor to and the preview would sit wherever the "
         + "new content put it: \(region)")

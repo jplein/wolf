@@ -1,0 +1,1005 @@
+//! Tests of `wolf_core::markdown::projection`, the map a body carries from ranges of its source
+//! to the rendered text of its page and back (specs/markdown-stylesheet.md#the-projection).
+//!
+//! Each test reads a unit's rendered text from the body's HTML alone, through [`unit_texts`],
+//! which applies the spec's definition, and never from the projection under test, so an offset
+//! the projection gives is judged against the characters the page counts.
+//!
+//! PJ1 runs over seeded documents beside `markdown_units.rs`'s partition test, with
+//! pulldown-cmark's own events as the oracle; PJ2 maps named cases; PJ3 pins the string the page
+//! takes; PJ4 maps a footnote reference. The page's paint fixture holds none: the reference's
+//! superscript makes its paragraph taller than the baseline unit, which puts every block below it
+//! off the grid the active range's check judges, as `tools/webview-probe.sh --markdown` reading
+//! such a paragraph's `getBoundingClientRect()` measured, 29.39 px tall against 24.
+//!
+//! Pure: no Neovim and no web view.
+//!
+//! | ID | Test |
+//! | --- | --- |
+//! | PJ1 | [`generated_runs_project_onto_their_rendered_text`] |
+//! | PJ2 | [`named_ranges_map_to_the_text_they_cover`] |
+//! | PJ3 | [`the_paint_string_is_the_specs_json`] |
+//! | PJ4 | [`a_footnote_reference_maps_as_its_whole_number`] |
+
+use std::ops::Range;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use wolf_core::markdown::projection::{
+    paint_string, PageRange, Side, SourcePosition, SourceRange, CURRENT_SET, SEARCH_SET,
+};
+use wolf_core::markdown::{
+    code_blocks, markdown_options, render_body_with_projection, BlockHighlight, HighlightSpan,
+    HighlightStyle, RenderedBody,
+};
+
+/// The rendered text of one unit, as specs/markdown-stylesheet.md#a-units-rendered-text defines
+/// it, read from a body's HTML.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnitText {
+    first: u32,
+    last: u32,
+    text: String,
+}
+
+/// Elements whose start tag has no end tag in the HTML pulldown-cmark and core write.
+const VOID: [&str; 5] = ["br", "hr", "img", "input", "wbr"];
+
+/// Elements whose own text children are only the line ends pulldown-cmark writes between rows.
+const TABLE_STRUCTURE: [&str; 5] = ["table", "thead", "tbody", "tfoot", "tr"];
+
+/// The value of attribute `name` in the start tag `tag`, if it carries one.
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let needle = format!(" {name}=\"");
+    let at = tag.find(&needle)? + needle.len();
+    Some(&tag[at..at + tag[at..].find('"')?])
+}
+
+/// The `(first, last)` lines a tag's value `value` names when it reads `F-L K` with `key`.
+fn keyed(value: &str, key: &str) -> Option<(u32, u32)> {
+    let (unit, found) = value.split_once(' ')?;
+    let (first, last) = unit.split_once('-')?;
+    (found == key).then_some(())?;
+    Some((first.parse().ok()?, last.parse().ok()?))
+}
+
+/// `text` with the character references a body's text holds decoded: the five
+/// pulldown-cmark-escape writes, and any numeric one.
+fn decode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        let Some(semi) = rest.find(';') else { break };
+        let name = &rest[1..semi];
+        let decoded = match name {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "#39" | "apos" => Some('\''),
+            _ => name
+                .strip_prefix("#x")
+                .or_else(|| name.strip_prefix("#X"))
+                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                .or_else(|| name.strip_prefix('#').and_then(|d| d.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[semi + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Each unit's rendered text in `body`, in document order, read as the page reads it: the text of
+/// the text nodes under a leaf's keyed element, or between a run's keyed start and end spans, with
+/// none for a raw-markup block, and no text under `math` or directly under a table's structure.
+/// Tags whose key is not the one the body's first node declares are no tags.
+fn unit_texts(body: &str) -> Vec<UnitText> {
+    let key_attr = "data-wolf-key=\"";
+    let key = body
+        .find(key_attr)
+        .map(|at| &body[at + key_attr.len()..])
+        .and_then(|rest| rest.find('"').map(|end| &rest[..end]))
+        .unwrap_or_else(|| panic!("premise: the body declares no key: {body:?}"));
+    let mut units: Vec<UnitText> = Vec::new();
+    // Open elements: name, and the index in `units` of the unit it carries.
+    let mut stack: Vec<(String, Option<usize>)> = Vec::new();
+    // The run in force: its unit's index, and the depth of the stack its spans stand at.
+    let mut run: Option<(usize, usize)> = None;
+    let mut at = 0;
+    while at < body.len() {
+        let Some(lt) = body[at..].find('<').map(|offset| at + offset) else {
+            break;
+        };
+        if lt > at {
+            let text = &body[at..lt];
+            let excluded = stack.iter().any(|(name, _)| name == "math")
+                || stack
+                    .last()
+                    .is_some_and(|(name, _)| TABLE_STRUCTURE.contains(&name.as_str()));
+            let owner = run
+                .map(|(index, _)| index)
+                .or_else(|| stack.iter().rev().find_map(|(_, unit)| *unit));
+            if let (false, Some(index)) = (excluded, owner) {
+                units[index].text.push_str(&decode(text));
+            }
+        }
+        if body[lt..].starts_with("<!--") {
+            let end = body[lt..]
+                .find("-->")
+                .map_or(body.len(), |offset| lt + offset + 3);
+            let comment = &body[lt + 4..end.saturating_sub(3).max(lt + 4)];
+            if let Some(lines) = comment
+                .strip_prefix("wolf-unit ")
+                .and_then(|value| keyed(value, key))
+            {
+                run = None;
+                units.push(UnitText {
+                    first: lines.0,
+                    last: lines.1,
+                    text: String::new(),
+                });
+                let closing = format!("<!--/wolf-unit {}-{} {key}-->", lines.0, lines.1);
+                at = body[end..]
+                    .find(&closing)
+                    .map_or(body.len(), |offset| end + offset + closing.len());
+                continue;
+            }
+            at = end;
+            continue;
+        }
+        let end = body[lt..]
+            .find('>')
+            .map_or(body.len(), |offset| lt + offset + 1);
+        let tag = &body[lt..end];
+        if let Some(name) = tag.strip_prefix("</") {
+            let name = name.trim_end_matches('>').trim().to_ascii_lowercase();
+            if let Some(open) = stack.iter().rposition(|(open, _)| *open == name) {
+                stack.truncate(open);
+            }
+            if run.is_some_and(|(_, depth)| stack.len() < depth) {
+                run = None;
+            }
+            at = end;
+            continue;
+        }
+        let name: String = tag[1..]
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let start = attr(tag, "data-wolf-unit").and_then(|value| keyed(value, key));
+        let ends = attr(tag, "data-wolf-unit-end").and_then(|value| keyed(value, key));
+        let mut carried = None;
+        if let Some((first, last)) = start {
+            run = None;
+            units.push(UnitText {
+                first,
+                last,
+                text: String::new(),
+            });
+            if name == "span" {
+                run = Some((units.len() - 1, stack.len()));
+            } else {
+                carried = Some(units.len() - 1);
+            }
+        }
+        if ends.is_some() {
+            run = None;
+        }
+        if !(VOID.contains(&name.as_str()) || tag.ends_with("/>")) {
+            stack.push((name, carried));
+        }
+        at = end;
+    }
+    units
+}
+
+/// The byte offset of each line's first byte, for the lines Neovim counts: a final newline ends
+/// the last line and starts none.
+fn line_starts(source: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (at, byte) in source.bytes().enumerate() {
+        if byte == b'\n' && at + 1 < source.len() {
+            starts.push(at + 1);
+        }
+    }
+    starts
+}
+
+/// The 1-based line of byte `at`: the last line that starts at or before it.
+fn line_of(starts: &[usize], at: usize) -> u32 {
+    let index = starts.partition_point(|&start| start <= at).max(1) - 1;
+    u32::try_from(index + 1).expect("a test source has few lines")
+}
+
+/// Byte `at` as the spec's 1-based line and 0-based byte column.
+fn position(starts: &[usize], at: usize) -> SourcePosition {
+    let line = line_of(starts, at);
+    let col = at - starts[line as usize - 1];
+    SourcePosition {
+        line,
+        col: u32::try_from(col).expect("a test line is short"),
+    }
+}
+
+/// The absolute byte range `range` as a source range from its first byte's line.
+fn source_range(starts: &[usize], range: &Range<usize>) -> SourceRange {
+    let line = line_of(starts, range.start);
+    let base = starts[line as usize - 1];
+    let offset = |at: usize| u32::try_from(at - base).expect("a test range is short");
+    SourceRange {
+        line,
+        start: offset(range.start),
+        end: offset(range.end),
+    }
+}
+
+/// The highlight a checker of `text`'s block draws: each maximal run of non-space bytes of each
+/// line one span, in a colour of its own.
+fn highlight_runs(text: &str) -> BlockHighlight {
+    let mut spans = Vec::new();
+    for (row, line) in text.split('\n').enumerate() {
+        let mut col = 0;
+        for word in line.split(' ') {
+            if !word.is_empty() {
+                spans.push(HighlightSpan {
+                    row: u32::try_from(row).expect("a test block is short"),
+                    start_col: u32::try_from(col).expect("a test line is short"),
+                    end_col: u32::try_from(col + word.len()).expect("a test line is short"),
+                    style: HighlightStyle {
+                        color: Some(0x0010_2030 + u32::try_from(spans.len()).unwrap_or(0)),
+                        bold: false,
+                        italic: false,
+                        underline: false,
+                    },
+                });
+            }
+            col += word.len() + 1;
+        }
+    }
+    BlockHighlight { spans }
+}
+
+/// `source` rendered with each code block whose index `highlighted` accepts highlighted by
+/// [`highlight_runs`], and the others plain.
+fn render(source: &str, highlighted: impl Fn(usize) -> bool) -> RenderedBody {
+    let highlights: Vec<Option<BlockHighlight>> = code_blocks(source)
+        .iter()
+        .enumerate()
+        .map(|(index, block)| highlighted(index).then(|| highlight_runs(&block.text)))
+        .collect();
+    render_body_with_projection(source, &highlights)
+}
+
+/// The text of `page` in `texts`, the units' rendered texts, or why there is none.
+fn page_text(texts: &[UnitText], page: &PageRange) -> Result<String, String> {
+    let unit = texts
+        .iter()
+        .find(|unit| unit.first == page.first && unit.last == page.last)
+        .ok_or_else(|| {
+            format!(
+                "it names unit {}-{}, which the body tags nowhere",
+                page.first, page.last
+            )
+        })?;
+    unit.text
+        .get(page.start as usize..page.end as usize)
+        .map(str::to_string)
+        .ok_or_else(|| {
+            format!(
+                "its offsets {}..{} are no byte range on character boundaries of unit {}-{}'s \
+                 rendered text {:?}",
+                page.start, page.end, page.first, page.last, unit.text
+            )
+        })
+}
+
+/// The number of documents PJ1 generates, one per seed from 0.
+const DOCUMENTS: u64 = 5_000;
+
+/// PJ1's container levels, as `markdown_units.rs`'s U12 has them: each the prefix of a block's
+/// first line and that of its later lines; `n` in a footnote label stands for a number.
+const CONTAINERS: [(&str, &str); 5] = [
+    ("- ", "  "),
+    ("1. ", "   "),
+    ("> ", "> "),
+    ("[^n]: ", "    "),
+    ("* ", "\t"),
+];
+
+/// The lines PJ1 puts between blocks: blank, or holding only a quote marker or whitespace.
+const BLANKS: [&str; 4] = ["", ">", "  ", "\t"];
+
+/// The inline pieces of PJ1's paragraphs, each standing alone between spaces.
+const INLINES: [&str; 22] = [
+    "alpha",
+    "beta",
+    "größe",
+    "naïve",
+    "日本",
+    "**bold**",
+    "*em*",
+    "**a *b* c**",
+    "`code`",
+    "`` a`b ``",
+    "[link](#frag)",
+    "[a **b**](https://x.example/p)",
+    "<https://auto.example/q>",
+    "![alt *t*](i.png)",
+    "&amp;",
+    "&#65;",
+    "&lt;x&gt;",
+    "$x$",
+    "$a^2$",
+    "[^1]",
+    "[^2]",
+    "~~gone~~",
+];
+
+/// The SplitMix64 generator, which PJ1 seeds once per document.
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// A number below `n`, which is not 0.
+    fn below(&mut self, n: usize) -> usize {
+        (self.next_u64() % n as u64) as usize
+    }
+
+    /// True about once in `n` draws.
+    fn one_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+
+    /// One of `items`, which is not empty.
+    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len())]
+    }
+}
+
+/// One line of an inline-rich paragraph: one to five pieces, with inline code that runs on into
+/// the next line in some.
+fn inline_line(rng: &mut SplitMix64) -> String {
+    let pieces: Vec<&str> = (0..=rng.below(5)).map(|_| rng.pick(&INLINES)).collect();
+    pieces.join(" ")
+}
+
+/// The lines of one block's body, with no container prefix: an inline-rich paragraph most often,
+/// whose lines end in a soft break, two spaces or a backslash, or a block of another kind.
+fn body(rng: &mut SplitMix64) -> Vec<String> {
+    match rng.below(14) {
+        0..=6 => {
+            let mut lines = Vec::new();
+            for i in 0..=rng.below(3) {
+                let mut line = inline_line(rng);
+                if i > 0 && rng.one_in(4) {
+                    line = format!("de` {line}");
+                    if let Some(last) = lines.last_mut() {
+                        *last = format!("{last} `co");
+                    }
+                }
+                lines.push(line);
+            }
+            let count = lines.len();
+            for line in lines.iter_mut().take(count - 1) {
+                match rng.below(3) {
+                    0 => line.push_str("  "),
+                    1 => line.push('\\'),
+                    _ => {}
+                }
+            }
+            lines
+        }
+        7 => vec![format!("# {}", inline_line(rng))],
+        8 => vec![
+            format!("| {} | b |", rng.pick(&INLINES)),
+            "|---|---|".to_string(),
+            format!("| {} | 2 |", rng.pick(&INLINES)),
+        ],
+        9 => vec![
+            format!("- [ ] {}", inline_line(rng)),
+            format!("- [x] {}", inline_line(rng)),
+        ],
+        10 => vec![
+            "```text".to_string(),
+            "golf hotel".to_string(),
+            "  india & <j>".to_string(),
+            "```".to_string(),
+        ],
+        11 => vec!["    kilo lima".to_string(), "\tmike".to_string()],
+        12 => vec!["<div>".to_string(), "x".to_string(), "</div>".to_string()],
+        _ => vec!["$$".to_string(), "x".to_string(), "$$".to_string()],
+    }
+}
+
+/// The document of `seed`: blank lines, then blocks, each under a chain of containers, with lazy
+/// lines and runs of blank lines after each, and in some documents no final newline.
+fn document(seed: u64) -> String {
+    let mut rng = SplitMix64(seed);
+    let mut source = String::new();
+    for _ in 0..rng.below(3) {
+        source.push_str(rng.pick(&BLANKS));
+        source.push('\n');
+    }
+    for _ in 0..rng.below(8) {
+        let (mut first, mut rest) = (String::new(), String::new());
+        for _ in 0..rng.below(3) {
+            let (level_first, level_rest) = rng.pick(&CONTAINERS);
+            let label = (rng.below(2) + 1).to_string();
+            first.push_str(&level_first.replace('n', &label));
+            rest.push_str(level_rest);
+        }
+        for (i, line) in body(&mut rng).into_iter().enumerate() {
+            if i == 0 {
+                source.push_str(&first);
+            } else if !rng.one_in(6) {
+                source.push_str(&rest);
+            }
+            source.push_str(&line);
+            source.push('\n');
+        }
+        for _ in 0..rng.below(3) {
+            source.push_str(rng.pick(&BLANKS));
+            source.push('\n');
+        }
+    }
+    if rng.one_in(3) && source.ends_with('\n') {
+        source.pop();
+    }
+    source
+}
+
+/// One run PJ1's oracle takes from pulldown-cmark: its source range, the text it renders, and the
+/// source bytes its rendered text's first and last characters come from.
+struct OracleRun {
+    range: Range<usize>,
+    payload: String,
+    from: Range<usize>,
+}
+
+/// Every `Text` and `Code` event of `source` outside an image and an HTML block whose range is not
+/// empty, as pulldown-cmark parses it with `markdown_options()`. A `Code`'s bytes are those of its
+/// content within its range, or the whole range when its content is not a slice of it.
+fn oracle_runs(source: &str) -> Vec<OracleRun> {
+    let mut runs = Vec::new();
+    let mut images = 0usize;
+    let mut html = false;
+    for (event, range) in Parser::new_ext(source, markdown_options()).into_offset_iter() {
+        match &event {
+            Event::Start(Tag::Image { .. }) => images += 1,
+            Event::End(TagEnd::Image) => images = images.saturating_sub(1),
+            Event::Start(Tag::HtmlBlock) => html = true,
+            Event::End(TagEnd::HtmlBlock) => html = false,
+            Event::Text(text) if images == 0 && !html && !range.is_empty() => {
+                runs.push(OracleRun {
+                    from: range.clone(),
+                    range,
+                    payload: text.to_string(),
+                })
+            }
+            Event::Code(code) if images == 0 && !html && !range.is_empty() => {
+                let from = source[range.clone()]
+                    .find(&**code)
+                    .map_or(range.clone(), |offset| {
+                        range.start + offset..range.start + offset + code.len()
+                    });
+                runs.push(OracleRun {
+                    range,
+                    payload: code.to_string(),
+                    from,
+                });
+            }
+            _ => {}
+        }
+    }
+    runs
+}
+
+/// What is wrong with how `rendered`, the body of `source`, projects `run`, or `None`.
+fn run_problem(
+    source: &str,
+    rendered: &RenderedBody,
+    texts: &[UnitText],
+    run: &OracleRun,
+) -> Option<String> {
+    let starts = line_starts(source);
+    let wanted = source_range(&starts, &run.range);
+    let Some(unit) = rendered
+        .units
+        .iter()
+        .find(|unit| unit.first_line <= wanted.line && wanted.line <= unit.last_line)
+    else {
+        return Some(format!(
+            "premise: no unit of the body's table {:?} holds line {}",
+            rendered.units, wanted.line
+        ));
+    };
+    let pages = rendered
+        .projection
+        .to_page(&rendered.units, std::slice::from_ref(&wanted));
+    let [page] = pages.as_slice() else {
+        return Some(format!(
+            "it projects to {} page ranges {pages:?}, where it must give one, in unit {}-{}",
+            pages.len(),
+            unit.first_line,
+            unit.last_line
+        ));
+    };
+    if (page.first, page.last) != (unit.first_line, unit.last_line) {
+        return Some(format!(
+            "it projects to {page:?}, in another unit than {}-{}, which holds its line",
+            unit.first_line, unit.last_line
+        ));
+    }
+    match page_text(texts, page) {
+        Err(why) => return Some(format!("its page range {page:?} reads no text: {why}")),
+        Ok(text) if text != run.payload => {
+            return Some(format!(
+                "its page range {page:?} reads {text:?} of the unit's rendered text, where the \
+                 run renders {:?}",
+                run.payload
+            ))
+        }
+        Ok(_) => {}
+    }
+    let back = (
+        rendered.projection.to_source(
+            &rendered.units,
+            page.first,
+            page.last,
+            page.start,
+            Side::Start,
+        ),
+        rendered
+            .projection
+            .to_source(&rendered.units, page.first, page.last, page.end, Side::End),
+    );
+    let want = (
+        Some(position(&starts, run.from.start)),
+        Some(position(&starts, run.from.end)),
+    );
+    (back != want).then(|| {
+        format!(
+            "its page range {page:?} maps back to (start, end) {back:?}, where the run's rendered \
+             text comes from {want:?}, bytes {:?}",
+            run.from
+        )
+    })
+}
+
+/// PJ1. Over generated documents, every text run pulldown-cmark reports outside an image and an
+/// HTML block, and every inline code's content, projects to exactly one page range, in the unit
+/// holding its line, whose slice of that unit's rendered text is the text it renders; and that
+/// range's start and end map back to the source bytes the text comes from.
+///
+/// Some documents highlight their code blocks, so text a highlight split into spans maps as plain
+/// text does. A run of no source byte, the spaces a tab leaves in a code block's indentation,
+/// renders from no byte and is no case.
+#[test]
+fn generated_runs_project_onto_their_rendered_text() {
+    let mut failures: Vec<(u64, String)> = Vec::new();
+    let mut judged = 0usize;
+    for seed in 0..DOCUMENTS {
+        let source = document(seed);
+        let highlight_all = seed % 2 == 0;
+        let Ok(rendered) =
+            catch_unwind(|| render(&source, |index| highlight_all || index % 3 == 0))
+        else {
+            failures.push((
+                seed,
+                format!("seed {seed}, source {source:?}: the render panicked"),
+            ));
+            continue;
+        };
+        let texts = unit_texts(&rendered.body);
+        for run in oracle_runs(&source) {
+            judged += 1;
+            let problem = catch_unwind(AssertUnwindSafe(|| {
+                run_problem(&source, &rendered, &texts, &run)
+            }))
+            .unwrap_or_else(|_| Some("the projection panicked".to_string()));
+            if let Some(problem) = problem {
+                failures.push((
+                    seed,
+                    format!(
+                        "seed {seed}, source {source:?}: the run {:?} at bytes {:?}: {problem}. \
+                         Units' rendered texts {texts:?}",
+                        run.payload, run.range
+                    ),
+                ));
+            }
+        }
+    }
+    assert!(
+        judged > DOCUMENTS as usize,
+        "premise: the {DOCUMENTS} generated documents hold {judged} text runs, so PJ1 judges \
+         almost none"
+    );
+    let mut seeds: Vec<u64> = failures.iter().map(|&(seed, _)| seed).collect();
+    seeds.dedup();
+    seeds.truncate(20);
+    let shortest = failures
+        .iter()
+        .map(|(_, failure)| failure)
+        .min_by_key(|failure| failure.len());
+    assert!(
+        failures.is_empty(),
+        "{} of {judged} text runs of {DOCUMENTS} generated documents project wrong; failing seeds, \
+         at most 20: {seeds:?}. The failure with the shortest report:\n{}",
+        failures.len(),
+        shortest.map_or("", String::as_str)
+    );
+}
+
+/// One named case of PJ2: a source, a range of it as the first occurrence of `needle`, the texts
+/// its page ranges read, one per unit in order, and for each the unique substring of the source
+/// whose first byte its start maps back to and whose end its end maps back to.
+struct Named {
+    name: &'static str,
+    source: &'static str,
+    needle: &'static str,
+    texts: &'static [&'static str],
+    back: &'static [&'static str],
+    highlighted: bool,
+}
+
+/// The byte range of `needle` in `source`, which holds it exactly once.
+fn unique(source: &str, needle: &str, name: &str) -> Range<usize> {
+    let at = source
+        .find(needle)
+        .unwrap_or_else(|| panic!("premise: case {name}: {needle:?} is not in its source"));
+    assert!(
+        source[at + 1..].find(needle).is_none(),
+        "premise: case {name}: {needle:?} occurs more than once in its source {source:?}"
+    );
+    at..at + needle.len()
+}
+
+/// The cases PJ2 maps, each named after what its range covers.
+const NAMED: [Named; 16] = [
+    Named {
+        name: "a word inside bold",
+        source: "Alpha **bravo** charlie.\n",
+        needle: "bravo",
+        texts: &["bravo"],
+        back: &["bravo"],
+        highlighted: false,
+    },
+    Named {
+        name: "the word and the `**` around it",
+        source: "Alpha **bravo** charlie.\n",
+        needle: "**bravo**",
+        texts: &["bravo"],
+        back: &["bravo"],
+        highlighted: false,
+    },
+    Named {
+        name: "only the `**` before a word",
+        source: "Alpha **bravo** charlie.\n",
+        needle: "**",
+        texts: &[],
+        back: &[],
+        highlighted: false,
+    },
+    Named {
+        name: "inside a link's text",
+        source: "See [delta echo](https://x.example/foxtrot) here.\n",
+        needle: "echo",
+        texts: &["echo"],
+        back: &["echo"],
+        highlighted: false,
+    },
+    Named {
+        name: "inside a link's address",
+        source: "See [delta echo](https://x.example/foxtrot) here.\n",
+        needle: "foxtrot",
+        texts: &[],
+        back: &[],
+        highlighted: false,
+    },
+    Named {
+        name: "across a soft break",
+        source: "Golf\nhotel india.\n",
+        needle: "Golf\nhotel",
+        texts: &["Golf\nhotel"],
+        back: &["Golf\nhotel"],
+        highlighted: false,
+    },
+    Named {
+        name: "across two units",
+        source: "Juliet kilo.\n\nLima mike.\n",
+        needle: "kilo.\n\nLima",
+        texts: &["kilo.", "Lima"],
+        back: &["kilo.", "Lima"],
+        highlighted: false,
+    },
+    Named {
+        name: "in a list item",
+        source: "- November oscar\n- papa\n",
+        needle: "oscar",
+        texts: &["oscar"],
+        back: &["oscar"],
+        highlighted: false,
+    },
+    Named {
+        name: "in a table cell of the second row",
+        source: "| quebec | romeo |\n| --- | --- |\n| sierra | tango |\n",
+        needle: "tango",
+        texts: &["tango"],
+        back: &["tango"],
+        highlighted: false,
+    },
+    Named {
+        name: "in a block quote",
+        source: "> Uniform victor\n",
+        needle: "victor",
+        texts: &["victor"],
+        back: &["victor"],
+        highlighted: false,
+    },
+    Named {
+        name: "in a heading",
+        source: "# Whiskey xray\n",
+        needle: "xray",
+        texts: &["xray"],
+        back: &["xray"],
+        highlighted: false,
+    },
+    Named {
+        name: "inside one span of a highlighted code block",
+        source: "```text\nyankee zulu\n```\n",
+        needle: "anke",
+        texts: &["anke"],
+        back: &["anke"],
+        highlighted: true,
+    },
+    Named {
+        name: "across two spans of a highlighted code block",
+        source: "```text\nyankee zulu\n```\n",
+        needle: "kee zu",
+        texts: &["kee zu"],
+        back: &["kee zu"],
+        highlighted: true,
+    },
+    Named {
+        name: "inside a character reference",
+        source: "Alpha &amp; bravo.\n",
+        needle: "mp",
+        texts: &["&"],
+        back: &["&amp;"],
+        highlighted: false,
+    },
+    Named {
+        name: "in math",
+        source: "Charlie $x^2$ delta.\n",
+        needle: "x^2",
+        texts: &[],
+        back: &[],
+        highlighted: false,
+    },
+    Named {
+        name: "in an image's alt text",
+        source: "Echo ![foxtrot alt](i.png) golf.\n",
+        needle: "foxtrot",
+        texts: &[],
+        back: &[],
+        highlighted: false,
+    },
+];
+
+/// The case PJ2 maps after non-ASCII text in the same unit, so an offset counted in characters or
+/// UTF-16 units lands elsewhere.
+const AFTER_NON_ASCII: Named = Named {
+    name: "after non-ASCII text in the same unit",
+    source: "Größe naïve 日本 hotel.\n",
+    needle: "hotel",
+    texts: &["hotel"],
+    back: &["hotel"],
+    highlighted: false,
+};
+
+/// What is wrong with how `case` maps, or `None`.
+fn named_problem(case: &Named) -> Option<String> {
+    let rendered = render(case.source, |_| case.highlighted);
+    let texts = unit_texts(&rendered.body);
+    let starts = line_starts(case.source);
+    let at = case.source.find(case.needle).unwrap_or_else(|| {
+        panic!(
+            "premise: case {}: {:?} is not in its source",
+            case.name, case.needle
+        )
+    });
+    let range = source_range(&starts, &(at..at + case.needle.len()));
+    let pages = rendered
+        .projection
+        .to_page(&rendered.units, std::slice::from_ref(&range));
+    let read: Vec<Result<String, String>> =
+        pages.iter().map(|page| page_text(&texts, page)).collect();
+    let want: Vec<Result<String, String>> = case
+        .texts
+        .iter()
+        .map(|text| Ok((*text).to_string()))
+        .collect();
+    if read != want {
+        return Some(format!(
+            "{range:?} maps to {pages:?}, reading {read:?} where it must read {:?}; the units' \
+             rendered texts are {texts:?}",
+            case.texts
+        ));
+    }
+    let back: Vec<(Option<SourcePosition>, Option<SourcePosition>)> = pages
+        .iter()
+        .map(|page| {
+            (
+                rendered.projection.to_source(
+                    &rendered.units,
+                    page.first,
+                    page.last,
+                    page.start,
+                    Side::Start,
+                ),
+                rendered.projection.to_source(
+                    &rendered.units,
+                    page.first,
+                    page.last,
+                    page.end,
+                    Side::End,
+                ),
+            )
+        })
+        .collect();
+    let want_back: Vec<(Option<SourcePosition>, Option<SourcePosition>)> = case
+        .back
+        .iter()
+        .map(|from| {
+            let bytes = unique(case.source, from, case.name);
+            (
+                Some(position(&starts, bytes.start)),
+                Some(position(&starts, bytes.end)),
+            )
+        })
+        .collect();
+    (back != want_back).then(|| {
+        format!(
+            "{range:?} maps to {pages:?}, whose (start, end) map back to {back:?}, where they must \
+             map to {want_back:?}, the ends of {:?}",
+            case.back
+        )
+    })
+}
+
+/// PJ2. Each named range maps to the text it covers, one page range per unit it covers and none
+/// where it covers no rendered text, and each page range's ends map back to the bytes that render
+/// its first and last characters: text, a highlighted block's text and a link's text byte for
+/// byte, a character reference as a whole, and markup, a link's address, math and an image's alt
+/// text not at all.
+#[test]
+fn named_ranges_map_to_the_text_they_cover() {
+    let failures: Vec<String> = NAMED
+        .iter()
+        .chain(std::iter::once(&AFTER_NON_ASCII))
+        .filter_map(|case| {
+            catch_unwind(AssertUnwindSafe(|| named_problem(case)))
+                .unwrap_or_else(|_| Some("the render or the projection panicked".to_string()))
+                .map(|problem| format!("{} ({:?}): {problem}", case.name, case.source))
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of the named cases map wrong, each line a case, its source, and what it read against \
+         what it must:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// PJ3. The string the page's `paint()` takes is the JSON the spec writes: the version, then each
+/// set in order by its name, each range as `[first, last, start, end]`, with no spaces.
+#[test]
+fn the_paint_string_is_the_specs_json() {
+    let search = [
+        PageRange {
+            first: 3,
+            last: 4,
+            start: 0,
+            end: 5,
+        },
+        PageRange {
+            first: 9,
+            last: 12,
+            start: 6,
+            end: 10,
+        },
+    ];
+    let current = [PageRange {
+        first: 9,
+        last: 12,
+        start: 6,
+        end: 10,
+    }];
+    let written = paint_string(7, &[(SEARCH_SET, &search), (CURRENT_SET, &current)]);
+    assert_eq!(
+        written,
+        r#"{"version":7,"sets":[{"name":"wolf-search","ranges":[[3,4,0,5],[9,12,6,10]]},{"name":"wolf-cur-search","ranges":[[9,12,6,10]]}]}"#,
+        "paint_string must write specs/markdown-stylesheet.md#painting's JSON; left is what it \
+         wrote. Another key or order is a string the page's paint() reads no set from, and another \
+         set name one the theme's ::highlight() rules do not colour"
+    );
+}
+
+/// PJ4. A footnote reference renders its number, which comes from none of its bytes alone, so a
+/// range over its label, or inside it, maps to the whole number, and the number's ends map back
+/// to the reference's ends.
+#[test]
+fn a_footnote_reference_maps_as_its_whole_number() {
+    let source = "Papa cites[^note] here.\n\n[^note]: The note.\n";
+    let rendered = render(source, |_| false);
+    let texts = unit_texts(&rendered.body);
+    let starts = line_starts(source);
+    let reference = 10..17;
+    assert_eq!(
+        &source[reference.clone()],
+        "[^note]",
+        "premise: bytes 10..17 of the case's source are its reference"
+    );
+    for (what, range) in [("the label", reference.clone()), ("inside it", 12..15)] {
+        let wanted = source_range(&starts, &range);
+        let pages = rendered
+            .projection
+            .to_page(&rendered.units, std::slice::from_ref(&wanted));
+        let read: Vec<Result<String, String>> =
+            pages.iter().map(|page| page_text(&texts, page)).collect();
+        assert_eq!(
+            read,
+            vec![Ok("1".to_string())],
+            "a range over {what} of the footnote reference, {wanted:?}, maps to {pages:?}, and \
+             must read the reference's number `1` alone: none means the reference renders from no \
+             byte, a longer text that its stretch is wrong. The units' rendered texts are {texts:?}"
+        );
+        let page = &pages[0];
+        let back = (
+            rendered.projection.to_source(
+                &rendered.units,
+                page.first,
+                page.last,
+                page.start,
+                Side::Start,
+            ),
+            rendered.projection.to_source(
+                &rendered.units,
+                page.first,
+                page.last,
+                page.end,
+                Side::End,
+            ),
+        );
+        assert_eq!(
+            back,
+            (
+                Some(position(&starts, reference.start)),
+                Some(position(&starts, reference.end))
+            ),
+            "the number's page range {page:?} must map back to the reference's first byte and the \
+             byte past its last, as text that maps as a whole does; left is (start, end)"
+        );
+    }
+}

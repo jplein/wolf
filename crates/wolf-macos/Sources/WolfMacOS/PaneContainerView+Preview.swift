@@ -1125,7 +1125,7 @@ extension PaneContainerView {
 
   /// Recovery after an in-place `__wolfUpdate` did not apply — the call failed, or
   /// the page returned the falsy sentinel (no `__wolfUpdate`, no `document.body`, or
-  /// a `DOMParser` result with no body).
+  /// a swap the page logic refused).
   ///
   /// TERMINATION ARGUMENT: inserting into `previewForcedReloads` is what re-arms this
   /// window for the next coalesced pass (its `(sourceBufnr, bodyVersion)` did not

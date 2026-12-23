@@ -1426,22 +1426,15 @@ fn preview_swap_payload(body: &str) -> Result<String, serde_json::Error> {
 }
 
 /// The body-swap script, over an already-encoded `literal` carrying the new body's
-/// inner html (see [`preview_swap_payload`]).
-///
-/// The children are moved into a `DocumentFragment` by a `while (doc.body.firstChild)`
-/// loop and committed with ONE `replaceChildren(frag)` — deliberately **not**
-/// `replaceChildren.apply(body, Array.from(...))`, which spreads every top-level node
-/// as an argument: a long README has thousands of them, and
-/// `Function.prototype.apply` can throw `RangeError` on exactly the documents where
-/// the swap matters most.
+/// inner html (see [`preview_swap_payload`]): it hands the decoded body to the page logic's
+/// `swap()`, [`ACTIVE_RANGE_SCRIPT`]'s, which every page web view carries, so the parse is
+/// core's (specs/markdown-stylesheet.md#active-range).
 fn preview_swap_script(literal: &str) -> String {
     format!(
         "(function () {{ \
-           var doc = new DOMParser().parseFromString(JSON.parse({literal}), \"text/html\"); \
-           if (!doc.body || !document.body) {{ return; }} \
-           var frag = document.createDocumentFragment(); \
-           while (doc.body.firstChild) {{ frag.appendChild(doc.body.firstChild); }} \
-           document.body.replaceChildren(frag); \
+           var logic = window.__wolfInPlace; \
+           if (!logic) {{ return; }} \
+           logic.swap(JSON.parse({literal})); \
          }})();"
     )
 }
@@ -1634,12 +1627,13 @@ mod tests {
              renders the document's source instead of the document. Script was:\n{script}"
         );
         assert!(
-            script.contains("replaceChildren"),
-            "preview_swap_script no longer commits through `replaceChildren`. The body swap is what \
-             preserves the reader's scroll offset (measured: 2000 px preserved in 24 of 24 against \
-             0 in 24 of 24 for a full `load_html`), and this assertion is what keeps this test from \
-             passing against a script that merely parses the payload and drops it. Script \
-             was:\n{script}"
+            script.contains("window.__wolfInPlace") && script.contains(".swap(JSON.parse("),
+            "preview_swap_script no longer hands the decoded body to the page logic's `swap()`. \
+             The swap's parse is core's, one source for both front-ends and the DOM checker, and \
+             the body swap is what preserves the reader's scroll offset (measured: 2000 px \
+             preserved in 24 of 24 against 0 in 24 of 24 for a full `load_html`); this assertion \
+             is what keeps this test from passing against a script that merely parses the payload \
+             and drops it. Script was:\n{script}"
         );
     }
 }

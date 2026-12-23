@@ -404,6 +404,15 @@ rust_test(
 )
 
 rust_test(
+    name = "markdown_projection",
+    srcs = ["tests/markdown_projection.rs"],
+    crate_root = "tests/markdown_projection.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "markdown_key",
     srcs = ["tests/markdown_key.rs"],
     crate_root = "tests/markdown_key.rs",

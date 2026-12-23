@@ -149,6 +149,29 @@ pub struct HighlightTable {
     /// reader that keeps it beside a grid frame.
     #[serde(with = "crate::session::wire::arc")]
     attrs: Arc<HashMap<u64, HlAttr>>,
+    /// The highlights Neovim's `hl_group_set` last named for the search groups.
+    #[serde(default)]
+    search: SearchGroups,
+}
+
+/// A highlight group whose highlight `hl_group_set` names and core keeps
+/// (specs/markdown-stylesheet.md#colours).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchGroup {
+    /// `Search`, the search matches.
+    Search,
+    /// `CurSearch`, the current search match.
+    CurSearch,
+}
+
+/// The highlight ids `hl_group_set` last named for [`SearchGroup::Search`] and
+/// [`SearchGroup::CurSearch`], `0`, the default highlight, before it names one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SearchGroups {
+    /// `Search`'s highlight id.
+    pub search: u64,
+    /// `CurSearch`'s highlight id.
+    pub cur_search: u64,
 }
 
 impl HighlightTable {
@@ -166,6 +189,20 @@ impl HighlightTable {
     /// Sets the default colors (from `default_colors_set`).
     pub fn set_defaults(&mut self, defaults: DefaultColors) {
         self.defaults = defaults;
+    }
+
+    /// Records that `group` draws in highlight `hl_id`, as `hl_group_set` names it.
+    pub fn set_search_group(&mut self, group: SearchGroup, hl_id: u64) {
+        match group {
+            SearchGroup::Search => self.search.search = hl_id,
+            SearchGroup::CurSearch => self.search.cur_search = hl_id,
+        }
+    }
+
+    /// The highlight ids the search groups draw in.
+    #[must_use]
+    pub fn search_groups(&self) -> SearchGroups {
+        self.search
     }
 
     /// Resolves `hl_id` into a paint-ready [`ResolvedStyle`], applying defaults
@@ -562,6 +599,14 @@ pub struct PreviewColours {
     pub rule: Rgb,
     /// A table header's background.
     pub header_background: Rgb,
+    /// A search match's text.
+    pub search_text: Rgb,
+    /// A search match's background.
+    pub search_background: Rgb,
+    /// The current search match's text.
+    pub current_text: Rgb,
+    /// The current search match's background.
+    pub current_background: Rgb,
     /// Whether Neovim's `&background` is `dark`, which gives the page's `color-scheme`.
     pub dark: bool,
 }
@@ -741,6 +786,11 @@ pub struct PreviewBody {
     /// (specs/markdown-stylesheet.md#unit-tags). Behind an `Arc`, so a clone copies no unit.
     #[serde(with = "crate::session::wire::arc")]
     pub units: Arc<Vec<crate::markdown::Unit>>,
+    /// The map from ranges of the text the body renders to the rendered text of its units
+    /// (specs/markdown-stylesheet.md#the-projection). Behind an `Arc`, as `units` is; a field map
+    /// without it reads as the default projection, which maps every range to nothing.
+    #[serde(default, with = "crate::session::wire::arc")]
+    pub projection: Arc<crate::markdown::projection::Projection>,
 }
 
 /// The cursor position in a SOURCE Markdown buffer, as reported by the
@@ -1575,6 +1625,10 @@ impl Snapshot {
     /// A preview page's colours, each resolved down its fallback chain to `Normal`'s, as
     /// `specs/markdown-stylesheet.md#colours` gives them: `None` until Neovim has reported
     /// `Normal`'s foreground and background and a `wolf_theme`.
+    ///
+    /// The search colours are the highlights the grid draws `Search` and `CurSearch` in,
+    /// resolved as [`HighlightTable::resolve`] resolves a cell's: `Normal`'s fill what a group
+    /// leaves unset, and a `reverse` group's two are swapped.
     #[must_use]
     pub fn preview_colours(&self) -> Option<PreviewColours> {
         let text = self.highlights.defaults.fg?;
@@ -1584,6 +1638,9 @@ impl Snapshot {
         let link = groups.link_label.fg.or(groups.link.fg);
         let code_block = groups.code_block.bg.or(groups.raw_block.bg);
         let block_background = code_block.unwrap_or(background);
+        let ids = self.highlights.search_groups();
+        let search = self.highlights.resolve(ids.search);
+        let current = self.highlights.resolve(ids.cur_search);
         Some(PreviewColours {
             text,
             background,
@@ -1596,6 +1653,10 @@ impl Snapshot {
             quote: groups.quote.fg.unwrap_or(text),
             rule: groups.separator.fg.unwrap_or(text),
             header_background: groups.status_line.bg.unwrap_or(background),
+            search_text: search.fg.unwrap_or(text),
+            search_background: search.bg.unwrap_or(background),
+            current_text: current.fg.unwrap_or(text),
+            current_background: current.bg.unwrap_or(background),
             dark,
         })
     }

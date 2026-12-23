@@ -4,8 +4,8 @@
 //! holds for its buffer, with the unit table of the buffer's text it carries; their coming and
 //! going with the pane's mode, the window's buffer and filetype, the window closing and a
 //! nameless buffer; the body a preview shares; the window's own cursor; the Markdown
-//! notifications Neovim sends; a Neovim restart; the page's images; and the body's unit table and
-//! tags as the buffer's lines change.
+//! notifications Neovim sends; a Neovim restart; the page's images; the body's unit table and
+//! tags as the buffer's lines change; and the projection it carries of the buffer's text.
 //!
 //! Every core of the binary reads the edit-in-place setting from the binary's hermetic
 //! `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run and writes the
@@ -46,6 +46,7 @@ use common::{
     preview_in_another_pane, probe_values, self_sigkill, set_setting, split_by_op, start_panes,
     start_served_panes, sync_settle, type_str, FlushWaiter, Panes,
 };
+use wolf_core::markdown::projection::{PageRange, SourceRange};
 use wolf_core::markdown::{preview_page, unit_key, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
 use wolf_core::{
@@ -1023,6 +1024,74 @@ fn unit_table_case<C: CoreApi>(start: fn() -> Panes<C>) {
         missing.is_empty(),
         "the body whose table is [(1, 2), (3, 6)] must tag the paragraph's unit through the \
          appended sixth line; it lacks {missing:?}. Body: {html}"
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// The paragraph I14 appends after [`DOC_TEXT`] and a blank line, as its seventh line.
+const BOLD_LINE: &str = "Delta **echo** foxtrot.";
+
+/// I14.
+#[test]
+fn the_body_carries_its_buffers_projection() {
+    projection_case(start_panes);
+}
+
+/// I14 through a session server, whose client receives the projection inside the body.
+#[test]
+fn the_body_carries_its_buffers_projection_through_server() {
+    projection_case(start_served_panes);
+}
+
+/// I14's body: once a paragraph with a bold word is appended to [`DOC`] in place, the published
+/// body's projection maps the word's bytes in the source to its unit and its offsets in that
+/// unit's rendered text, past the `**` before it, which renders no text.
+fn projection_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let _lock = hold_setting();
+    let Case {
+        core, waiter, win, ..
+    } = start_case(true, start);
+    let b = open_doc(&core, &waiter, win);
+    wait_page(&core, &waiter, win, b, "on doc.md");
+    ex_command(&core, &format!("call append('$', ['', '{BOLD_LINE}'])"));
+    let strong = "<strong>echo</strong>";
+    poll_synced(
+        &core,
+        &waiter,
+        &format!("buffer {b}'s body to hold {strong:?} once {BOLD_LINE:?} is line 7"),
+        |c| units_of(c, b),
+        |u| {
+            u.as_ref()
+                .is_some_and(|(units, html)| html.contains(strong) && units.last() == Some(&(7, 7)))
+        },
+    );
+    let body = core
+        .preview_body(b)
+        .expect("premise: the body polled for above stays published");
+    let word = BOLD_LINE
+        .find("echo")
+        .and_then(|at| u32::try_from(at).ok())
+        .expect("premise: the appended line holds the word");
+    let range = SourceRange {
+        line: 7,
+        start: word,
+        end: word + 4,
+    };
+    let pages = body
+        .projection
+        .to_page(&body.units, std::slice::from_ref(&range));
+    let want = [PageRange {
+        first: 7,
+        last: 7,
+        start: 6,
+        end: 10,
+    }];
+    assert_eq!(
+        pages, want,
+        "the published body's projection must map {range:?}, `echo` in {BOLD_LINE:?}, to unit 7-7 \
+         at bytes 6..10 of its rendered text `Delta echo foxtrot.`; left is what it gave. None \
+         means the body carries no projection of its text, or a client received none, and other \
+         offsets that the `**` before the word was counted"
     );
     core.shutdown().expect("shutdown should be Ok");
 }

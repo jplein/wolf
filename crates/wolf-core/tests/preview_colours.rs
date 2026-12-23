@@ -16,6 +16,11 @@
 //! - With `g:colors_name` set, `:set background=light` sources the colorscheme again, under the
 //!   new `background`.
 //!
+//! `Search` and `CurSearch` are read as the grid draws them, from the highlight Neovim's
+//! `hl_group_set` last named for each, so a plain `:hi` of either reaches the page with no
+//! `ColorScheme`; `tools/nvim-probe.sh --ui 40x8 --wolf --only hl_group_set,hl_attr_define --ex
+//! 'hi Search guifg=#123456 guibg=#abcdef'` prints the `hl_group_set` such a change sends.
+//!
 //! [`install_scheme`] refuses a scheme that sets one colour twice, so a colour taken from the
 //! wrong group names that group in a failure. The `wolf_theme` notification arrives out of band,
 //! so each case polls the snapshot ([`wait_for_colours`]).
@@ -39,6 +44,10 @@
 //! | P12 | [`set_background_re_reports_the_colours_through_server`] |
 //! | P13 | [`a_code_block_group_linked_at_a_markdown_filetype_is_reported_through_server`] |
 //! | P14 | [`a_markdown_filetype_with_nothing_changed_sends_nothing_through_server`] |
+//! | P15 | [`the_search_colours_are_the_grids_search_groups`] |
+//! | P16 | [`a_reverse_or_empty_search_group_resolves_as_the_grid_draws_it`] |
+//! | P17 | [`the_search_colours_are_the_grids_search_groups_through_server`] |
+//! | P18 | [`a_reverse_or_empty_search_group_resolves_as_the_grid_draws_it_through_server`] |
 
 mod common;
 
@@ -86,6 +95,12 @@ const SEPARATOR: &str = "WinSeparator";
 /// The group of the table header's background.
 const STATUS_LINE: &str = "StatusLine";
 
+/// The group of the search matches.
+const SEARCH: &str = "Search";
+
+/// The group of the current search match.
+const CUR_SEARCH: &str = "CurSearch";
+
 /// `Normal`'s `(fg, bg)` in [`full_scheme`].
 const NORMAL_COLOURS: (u32, u32) = (0x00d0_d1d2, 0x0010_1112);
 
@@ -122,6 +137,18 @@ const SEPARATOR_COLOURS: (u32, u32) = (0x007f_7f8c, 0x003f_3f4c);
 
 /// [`STATUS_LINE`]'s `(fg, bg)` in [`full_scheme`].
 const STATUS_LINE_COLOURS: (u32, u32) = (0x000c_0b05, 0x00c2_bfa5);
+
+/// [`SEARCH`]'s `(fg, bg)` in [`full_scheme`].
+const SEARCH_COLOURS: (u32, u32) = (0x005a_5a03, 0x001a_1a03);
+
+/// [`CUR_SEARCH`]'s `(fg, bg)` in [`full_scheme`].
+const CUR_SEARCH_COLOURS: (u32, u32) = (0x005b_5b04, 0x001b_1b04);
+
+/// The colours P15 gives [`SEARCH`] after the scheme, with a plain `:hi`.
+const SEARCH_CHANGED: (u32, u32) = (0x005c_5c05, 0x001c_1c05);
+
+/// The one colour P16 gives a `reverse` [`SEARCH`], its foreground.
+const SEARCH_REVERSED_FG: u32 = 0x0042_4207;
 
 /// P4's `@markup.heading` foreground, the parent of every heading group.
 const HEADING_PARENT_FG: u32 = 0x00cd_5c5c;
@@ -194,6 +221,8 @@ fn full_scheme(tone: fn(u32) -> u32) -> Vec<Def> {
         toned(QUOTE, QUOTE_COLOURS),
         toned(SEPARATOR, SEPARATOR_COLOURS),
         toned(STATUS_LINE, STATUS_LINE_COLOURS),
+        toned(SEARCH, SEARCH_COLOURS),
+        toned(CUR_SEARCH, CUR_SEARCH_COLOURS),
     ]);
     defs
 }
@@ -213,6 +242,10 @@ fn full_colours(tone: fn(u32) -> u32, dark: bool) -> PreviewColours {
         quote: colour(QUOTE_COLOURS.0),
         rule: colour(SEPARATOR_COLOURS.0),
         header_background: colour(STATUS_LINE_COLOURS.1),
+        search_text: colour(SEARCH_COLOURS.0),
+        search_background: colour(SEARCH_COLOURS.1),
+        current_text: colour(CUR_SEARCH_COLOURS.0),
+        current_background: colour(CUR_SEARCH_COLOURS.1),
         dark,
     }
 }
@@ -329,6 +362,19 @@ fn fields(colours: &PreviewColours, defs: &[Def]) -> Vec<(String, String)> {
         (
             "header_background".to_string(),
             named(colours.header_background, defs),
+        ),
+        ("search_text".to_string(), named(colours.search_text, defs)),
+        (
+            "search_background".to_string(),
+            named(colours.search_background, defs),
+        ),
+        (
+            "current_text".to_string(),
+            named(colours.current_text, defs),
+        ),
+        (
+            "current_background".to_string(),
+            named(colours.current_background, defs),
         ),
         ("dark".to_string(), colours.dark.to_string()),
     ]);
@@ -510,6 +556,8 @@ fn normal_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
             QUOTE,
             SEPARATOR,
             STATUS_LINE,
+            SEARCH,
+            CUR_SEARCH,
         ]
         .map(unset),
     );
@@ -528,6 +576,10 @@ fn normal_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
         quote: text,
         rule: text,
         header_background: background,
+        search_text: text,
+        search_background: background,
+        current_text: text,
+        current_background: background,
         dark: true,
     };
     wait_for_colours(
@@ -540,8 +592,9 @@ fn normal_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// P3. With every group a chain reads set `{}`, every text colour is `Normal`'s foreground, every
-/// background `Normal`'s background, and a link, in `Normal`'s colour, is underlined.
+/// P3. With every group a chain reads set `{}`, `Search` and `CurSearch` among them, every text
+/// colour is `Normal`'s foreground, every background `Normal`'s background, and a link, in
+/// `Normal`'s colour, is underlined.
 #[test]
 fn each_colour_falls_back_to_normal() {
     let (core, waiter) = common::start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
@@ -796,4 +849,113 @@ fn a_markdown_filetype_with_nothing_changed_sends_nothing() {
 fn a_markdown_filetype_with_nothing_changed_sends_nothing_through_server() {
     let (client, waiter) = common::start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
     unchanged_filetype_case(client, waiter);
+}
+
+/// P15's body: the scheme's `Search` and `CurSearch` give the four search colours, and a plain
+/// `:hi Search` after it changes the matches' two and leaves the current match's.
+fn search_groups_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
+    let defs = full_scheme(dark_tone);
+    let _scheme = install_scheme(&core, &defs, None);
+    wait_for_colours(
+        &core,
+        &waiter,
+        "every group of every chain set, Search and CurSearch with colours of their own",
+        full_colours(dark_tone, true),
+        &defs,
+    );
+
+    ex_command(
+        &core,
+        &format!(
+            "lua vim.api.nvim_set_hl(0, '{SEARCH}', {{ fg = {:#08x}, bg = {:#08x} }})",
+            SEARCH_CHANGED.0, SEARCH_CHANGED.1
+        ),
+    );
+    let mut all = defs.clone();
+    all.push(both("Search, changed", SEARCH_CHANGED));
+    let changed = PreviewColours {
+        search_text: Rgb::from_packed(SEARCH_CHANGED.0),
+        search_background: Rgb::from_packed(SEARCH_CHANGED.1),
+        ..full_colours(dark_tone, true)
+    };
+    wait_for_colours(
+        &core,
+        &waiter,
+        "Search changed by nvim_set_hl with no ColorScheme, CurSearch left as the scheme set it",
+        changed,
+        &all,
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// P15. The scheme's `Search` gives the matches' text and background, and `CurSearch` the current
+/// match's, each its own and not the other's; a later change to `Search` alone, with no
+/// `ColorScheme`, reaches the matches' colours and leaves the current match's.
+#[test]
+fn the_search_colours_are_the_grids_search_groups() {
+    let (core, waiter) = common::start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    search_groups_case(core, waiter);
+}
+
+/// P17. P15 through a session server.
+#[test]
+fn the_search_colours_are_the_grids_search_groups_through_server() {
+    let (client, waiter) = common::start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    search_groups_case(client, waiter);
+}
+
+/// P16's body: a `reverse` `Search` with a foreground alone, and a `CurSearch` set `{}`.
+fn reverse_and_empty_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
+    let mut defs = full_scheme(dark_tone);
+    replace(
+        &mut defs,
+        Def {
+            group: SEARCH,
+            fg: Some(SEARCH_REVERSED_FG),
+            bg: None,
+        },
+    );
+    replace(&mut defs, unset(CUR_SEARCH));
+    let _scheme = install_scheme(&core, &defs, None);
+    ex_command(
+        &core,
+        &format!(
+            "lua vim.api.nvim_set_hl(0, '{SEARCH}', {{ fg = {SEARCH_REVERSED_FG:#08x}, reverse = \
+             true }})"
+        ),
+    );
+    let text = Rgb::from_packed(NORMAL_COLOURS.0);
+    let background = Rgb::from_packed(NORMAL_COLOURS.1);
+    let want = PreviewColours {
+        search_text: background,
+        search_background: Rgb::from_packed(SEARCH_REVERSED_FG),
+        current_text: text,
+        current_background: background,
+        ..full_colours(dark_tone, true)
+    };
+    wait_for_colours(
+        &core,
+        &waiter,
+        "Search reverse with a fg alone, so Normal's bg fills its bg before the swap, and \
+         CurSearch set {}",
+        want,
+        &defs,
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// P16. A `reverse` `Search` that sets only a foreground draws its matches in `Normal`'s
+/// background on that foreground, `Normal`'s filling the channel it leaves unset before the swap,
+/// as the grid draws them; and a `CurSearch` set `{}` draws the current match in `Normal`'s colours.
+#[test]
+fn a_reverse_or_empty_search_group_resolves_as_the_grid_draws_it() {
+    let (core, waiter) = common::start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    reverse_and_empty_case(core, waiter);
+}
+
+/// P18. P16 through a session server.
+#[test]
+fn a_reverse_or_empty_search_group_resolves_as_the_grid_draws_it_through_server() {
+    let (client, waiter) = common::start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    reverse_and_empty_case(client, waiter);
 }

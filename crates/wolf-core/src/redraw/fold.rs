@@ -498,6 +498,7 @@ pub(super) fn apply_redraw_event(
             snap.windows.remove(&grid);
         }
         RedrawEvent::HlAttrDefine { id, attr } => snap.highlights.define(id, attr),
+        RedrawEvent::HlGroupSet { group, id } => snap.highlights.set_search_group(group, id),
         RedrawEvent::DefaultColorsSet(defaults) => default_colors_set(snap, defaults),
         RedrawEvent::ModeInfoSet(infos) => snap.mode_infos = infos,
         RedrawEvent::ModeChange { mode_idx } => snap.cursor.mode_idx = mode_idx,
