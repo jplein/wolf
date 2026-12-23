@@ -24,6 +24,7 @@
 //! | PJ4 | [`a_footnote_reference_maps_as_its_whole_number`] |
 //! | PJ5 | [`named_positions_map_beside_their_text`] |
 
+use std::io::Write as _;
 use std::ops::Range;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -314,7 +315,7 @@ fn page_text(texts: &[UnitText], page: &PageRange) -> Result<String, String> {
 const DOCUMENTS: u64 = 5_000;
 
 /// PJ1's container levels, as `markdown_units.rs`'s U12 has them: each the prefix of a block's
-/// first line and that of its later lines; `n` in a footnote label stands for a number.
+/// first line and that of its later lines; `n` in a footnote label stands for one of [`LABELS`].
 const CONTAINERS: [(&str, &str); 5] = [
     ("- ", "  "),
     ("1. ", "   "),
@@ -323,11 +324,18 @@ const CONTAINERS: [(&str, &str); 5] = [
     ("* ", "\t"),
 ];
 
+/// The labels `n` stands for in PJ1's footnotes: numbers past nine, so that a reference to the
+/// tenth label a document numbers renders two digits, and a word.
+const LABELS: [&str; 13] = [
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "note",
+];
+
 /// The lines PJ1 puts between blocks: blank, or holding only a quote marker or whitespace.
 const BLANKS: [&str; 4] = ["", ">", "  ", "\t"];
 
-/// The inline pieces of PJ1's paragraphs, each standing alone between spaces.
-const INLINES: [&str; 22] = [
+/// The inline pieces of PJ1's paragraphs, each standing alone between spaces: `n` in a footnote
+/// reference stands for one of [`LABELS`], and no definition names `none`.
+const INLINES: [&str; 27] = [
     "alpha",
     "beta",
     "größe",
@@ -347,9 +355,14 @@ const INLINES: [&str; 22] = [
     "&lt;x&gt;",
     "$x$",
     "$a^2$",
-    "[^1]",
-    "[^2]",
+    "[^n]",
+    "[^none]",
     "~~gone~~",
+    "\\*lit\\*",
+    "\\[a](b)",
+    "a\\\\b",
+    "\\q",
+    "`c\\*d`",
 ];
 
 /// The SplitMix64 generator, which PJ1 seeds once per document.
@@ -380,17 +393,41 @@ impl SplitMix64 {
     }
 }
 
+/// One of [`INLINES`], with `n` in a footnote reference replaced by one of [`LABELS`].
+fn piece(rng: &mut SplitMix64) -> String {
+    match rng.pick(&INLINES) {
+        "[^n]" => format!("[^{}]", rng.pick(&LABELS)),
+        other => other.to_string(),
+    }
+}
+
 /// One line of an inline-rich paragraph: one to five pieces, with inline code that runs on into
 /// the next line in some.
 fn inline_line(rng: &mut SplitMix64) -> String {
-    let pieces: Vec<&str> = (0..=rng.below(5)).map(|_| rng.pick(&INLINES)).collect();
+    let pieces: Vec<String> = (0..=rng.below(5)).map(|_| piece(rng)).collect();
     pieces.join(" ")
 }
 
+/// A run of footnote definitions, one a line: every label of [`LABELS`], in an order the draws
+/// shuffle, defining an inline-rich line, so that a document holding the run numbers ten or more
+/// footnotes.
+fn definitions(rng: &mut SplitMix64) -> Vec<String> {
+    let mut labels = LABELS;
+    for i in (1..labels.len()).rev() {
+        labels.swap(i, rng.below(i + 1));
+    }
+    labels
+        .iter()
+        .map(|label| format!("[^{label}]: {}", inline_line(rng)))
+        .collect()
+}
+
 /// The lines of one block's body, with no container prefix: an inline-rich paragraph most often,
-/// whose lines end in a soft break, two spaces or a backslash, or a block of another kind.
+/// whose lines end in a soft break, two spaces, a backslash or an escaped one, and whose last line
+/// ends in a backslash in some; or a block of another kind, a run of footnote definitions among
+/// them.
 fn body(rng: &mut SplitMix64) -> Vec<String> {
-    match rng.below(14) {
+    match rng.below(15) {
         0..=6 => {
             let mut lines = Vec::new();
             for i in 0..=rng.below(3) {
@@ -405,19 +442,23 @@ fn body(rng: &mut SplitMix64) -> Vec<String> {
             }
             let count = lines.len();
             for line in lines.iter_mut().take(count - 1) {
-                match rng.below(3) {
+                match rng.below(4) {
                     0 => line.push_str("  "),
                     1 => line.push('\\'),
+                    2 => line.push_str("\\\\"),
                     _ => {}
                 }
+            }
+            if rng.one_in(4) {
+                lines[count - 1].push('\\');
             }
             lines
         }
         7 => vec![format!("# {}", inline_line(rng))],
         8 => vec![
-            format!("| {} | b |", rng.pick(&INLINES)),
+            format!("| {} | b |", piece(rng)),
             "|---|---|".to_string(),
-            format!("| {} | 2 |", rng.pick(&INLINES)),
+            format!("| {} | 2 |", piece(rng)),
         ],
         9 => vec![
             format!("- [ ] {}", inline_line(rng)),
@@ -431,7 +472,8 @@ fn body(rng: &mut SplitMix64) -> Vec<String> {
         ],
         11 => vec!["    kilo lima".to_string(), "\tmike".to_string()],
         12 => vec!["<div>".to_string(), "x".to_string(), "</div>".to_string()],
-        _ => vec!["$$".to_string(), "x".to_string(), "$$".to_string()],
+        13 => vec!["$$".to_string(), "x".to_string(), "$$".to_string()],
+        _ => definitions(rng),
     }
 }
 
@@ -448,8 +490,8 @@ fn document(seed: u64) -> String {
         let (mut first, mut rest) = (String::new(), String::new());
         for _ in 0..rng.below(3) {
             let (level_first, level_rest) = rng.pick(&CONTAINERS);
-            let label = (rng.below(2) + 1).to_string();
-            first.push_str(&level_first.replace('n', &label));
+            let label = rng.pick(&LABELS);
+            first.push_str(&level_first.replace('n', label));
             rest.push_str(level_rest);
         }
         for (i, line) in body(&mut rng).into_iter().enumerate() {
@@ -470,6 +512,38 @@ fn document(seed: u64) -> String {
         source.pop();
     }
     source
+}
+
+/// The backslash escapes PJ1's pieces and line ends write, each by what it stands before and the
+/// source text that holds it.
+const ESCAPES: [(&str, &str); 6] = [
+    ("`*`, which it escapes", "\\*lit\\*"),
+    ("`[`, which it escapes", "\\[a](b)"),
+    ("a backslash, which it escapes", "a\\\\b"),
+    ("a letter, which it does not escape", "\\q"),
+    ("a `*` in inline code, where it is literal", "`c\\*d`"),
+    ("a backslash at a line's end, which it escapes", "\\\\\n"),
+];
+
+/// The start of a footnote reference as pulldown-cmark's HTML writer writes it, up to its label.
+const FOOTNOTE_REFERENCE: &str = "<sup class=\"footnote-reference\"><a href=\"#";
+
+/// The label and the number of each footnote reference in `body`, as the HTML writer wrote them.
+fn footnote_numbers(body: &str) -> Vec<(&str, &str)> {
+    let mut found = Vec::new();
+    let mut rest = body;
+    while let Some(at) = rest.find(FOOTNOTE_REFERENCE) {
+        rest = &rest[at + FOOTNOTE_REFERENCE.len()..];
+        let Some((label, after)) = rest.split_once("\">") else {
+            break;
+        };
+        let Some((number, _)) = after.split_once("</a>") else {
+            break;
+        };
+        found.push((label, number));
+        rest = after;
+    }
+    found
 }
 
 /// One run PJ1's oracle takes from pulldown-cmark: its source range, the text it renders, and the
@@ -598,12 +672,24 @@ fn run_problem(
 /// Some documents highlight their code blocks, so text a highlight split into spans maps as plain
 /// text does. A run of no source byte, the spaces a tab leaves in a code block's indentation,
 /// renders from no byte and is no case.
+///
+/// Some documents number ten or more footnotes, so that some reference renders a number of two
+/// digits other than its label, and a run after it in its unit lands where only that number's
+/// length puts it. The pieces and line ends write each escape of [`ESCAPES`], and some paragraphs
+/// end in a backslash, which renders itself. It asserts as a premise that some document holds
+/// each case, and writes how many do to stderr.
 #[test]
 fn generated_runs_project_onto_their_rendered_text() {
     let mut failures: Vec<(u64, String)> = Vec::new();
     let mut judged = 0usize;
+    let mut escaped = [0usize; ESCAPES.len()];
+    let mut ending = 0usize;
+    let mut two_digit = 0usize;
     for seed in 0..DOCUMENTS {
         let source = document(seed);
+        for (count, (_, text)) in escaped.iter_mut().zip(ESCAPES) {
+            *count += usize::from(source.contains(text));
+        }
         let highlight_all = seed % 2 == 0;
         let Ok(rendered) =
             catch_unwind(|| render(&source, |index| highlight_all || index % 3 == 0))
@@ -615,7 +701,19 @@ fn generated_runs_project_onto_their_rendered_text() {
             continue;
         };
         let texts = unit_texts(&rendered.body);
-        for run in oracle_runs(&source) {
+        two_digit += usize::from(
+            footnote_numbers(&rendered.body)
+                .iter()
+                .any(|&(label, number)| number.len() == 2 && number != label),
+        );
+        let runs = oracle_runs(&source);
+        ending += usize::from(runs.iter().any(|run| {
+            let through = &source[..run.range.end];
+            through.ends_with('\\')
+                && !through.ends_with("\\\\")
+                && source[run.range.end..].starts_with('\n')
+        }));
+        for run in runs {
             judged += 1;
             let problem = catch_unwind(AssertUnwindSafe(|| {
                 run_problem(&source, &rendered, &texts, &run)
@@ -633,6 +731,25 @@ fn generated_runs_project_onto_their_rendered_text() {
             }
         }
     }
+    let cases: Vec<(&str, usize)> = ESCAPES
+        .iter()
+        .zip(escaped)
+        .map(|(&(what, _), count)| (what, count))
+        .chain([
+            ("a backslash ending a paragraph", ending),
+            ("a two-digit footnote number not its label", two_digit),
+        ])
+        .collect();
+    // Straight to stderr, which libtest does not capture, so a passing run prints it too.
+    let _ = writeln!(
+        std::io::stderr(),
+        "PJ1: of {DOCUMENTS} generated documents, these many hold each case: {cases:?}"
+    );
+    assert!(
+        cases.iter().all(|&(_, count)| count > 0),
+        "premise: some of the {DOCUMENTS} generated documents must hold each case, so that PJ1 \
+         judges the runs around it; these many hold each: {cases:?}"
+    );
     assert!(
         judged > DOCUMENTS as usize,
         "premise: the {DOCUMENTS} generated documents hold {judged} text runs, so PJ1 judges \

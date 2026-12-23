@@ -51,7 +51,7 @@ import XCTest
 /// | ES6 | `testAJumpInsideTheBlockDrawsTheRowsThePageFollowsTo` |
 /// | ES7 | `testAHeightChangeThatKeepsTheGridForwardsTheNewHeight` |
 /// | ES8 | `testAPageWithAFullLoadInFlightIsAskedNothing` |
-/// | ES9 | `testHoldingJDownTheBlockDrawsTheCursorsRowAtEveryWake` |
+/// | ES9 | `testHoldingJDownTheBlockDrawsTheCursorAndItsRowAtEveryWake` |
 /// | ES10 | `testAKindChangeRoundTripNamesANewerBodyInThePagesView` |
 @MainActor
 final class EditInPlaceScrollTests: XCTestCase {
@@ -700,10 +700,24 @@ final class EditInPlaceScrollTests: XCTestCase {
 
   // MARK: - ES9
 
+  /// What the presentation the container last handed the pane's page holds of the cursor: its
+  /// row, or that it holds none, or that the page was handed none.
+  private func handedCursor(_ fixture: Fixture) -> String {
+    guard let handed = fixture.container.presentedFrames[fixture.win] else {
+      return "the page was handed no presentation"
+    }
+    let object = (try? JSONSerialization.jsonObject(with: Data(handed.utf8))) as? [String: Any]
+    guard let cursor = object?["cursor"] as? [String: Any] else {
+      return "the presentation the page was handed holds no cursor"
+    }
+    return "the presentation the page was handed holds the cursor at row \(cursor["row"] ?? "?")"
+  }
+
   /// ES9. Holding `j` down the block from its first row, every reading of the page taken after a
-  /// render wake draws text in the row at the drawn cursor's top, while the cursor reaches the
-  /// window's last row with rows of the range below it.
-  func testHoldingJDownTheBlockDrawsTheCursorsRowAtEveryWake() {
+  /// render wake that shows the slot draws the cursor, and text in the row at the cursor's top,
+  /// while the cursor reaches the window's last row with rows of the range below it. It prints
+  /// how many readings showed the slot and how many of those drew no cursor.
+  func testHoldingJDownTheBlockDrawsTheCursorAndItsRowAtEveryWake() {
     guard case (let fixture, _)? = blockFixture() else { return }
     defer { fixture.shutdown() }
     guard let page = fixture.pageGrid(), let grid = fixture.gridCells() else {
@@ -715,6 +729,7 @@ final class EditInPlaceScrollTests: XCTestCase {
     }
     var blank: [String] = []
     var judged = 0
+    var cursorless = 0
     var atEdge = false
     for n in 1...(page.rows + 10) {
       fixture.type("j")
@@ -726,10 +741,15 @@ final class EditInPlaceScrollTests: XCTestCase {
       {
         atEdge = true
       }
-      guard let reading = readViewport(fixture).reading, let top = reading.cursorTop else {
+      guard let reading = readViewport(fixture).reading else { continue }
+      judged += 1
+      guard let top = reading.cursorTop else {
+        cursorless += 1
+        blank.append(
+          "after j \(n), on line \(Int(blockLine) + n), the page drew no cursor, and"
+            + " \(handedCursor(fixture)), in \(reading.summary)")
         continue
       }
-      judged += 1
       let at = reading.rows.filter { abs($0.top - top) <= Fixture.tolerance }
       if !at.contains(where: { !$0.text.isEmpty }) {
         blank.append(
@@ -737,18 +757,22 @@ final class EditInPlaceScrollTests: XCTestCase {
             + " \(at.map(\.text).debugDescription) in \(reading.summary)")
       }
     }
+    print(
+      "EditInPlaceScrollTests ES9 readings: \(judged) showed the slot, \(cursorless) of them drew"
+        + " no cursor")
     guard atEdge, judged > 0 else {
       XCTFail(
         "premise: some j must put the cursor on the window's last row, \(grid.rows - 1), with rows"
-          + " of the range below it, and some reading must draw a cursor; that happened: \(atEdge),"
-          + " and \(judged) readings drew a cursor")
+          + " of the range below it, and some reading must show the slot; that happened:"
+          + " \(atEdge), and \(judged) readings showed it")
       return
     }
     XCTAssertEqual(
       blank, [],
-      "every reading after a wake through \(page.rows + 10) j's down the block must draw the"
-        + " cursor's row with its text, within \(Fixture.tolerance) px of the cursor's top; of"
-        + " \(judged) readings that drew a cursor, these drew no row there or an empty one")
+      "every reading after a wake through \(page.rows + 10) j's down the block that shows the slot"
+        + " must draw the cursor and the cursor's row with its text, within \(Fixture.tolerance) px"
+        + " of the cursor's top; of \(judged) such readings, these drew no cursor, no row there or"
+        + " an empty one")
   }
 
   // MARK: - ES10

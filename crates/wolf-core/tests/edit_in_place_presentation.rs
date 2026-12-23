@@ -844,6 +844,9 @@ fn line_texts(p: &Value) -> Vec<Option<String>> {
 /// it, against `before`, waits for a frame with another anchor, and asserts as a premise that
 /// the view landed at `anchor`. Returns the snapshot that holds that frame, the frame and the
 /// window's grid rows.
+///
+/// The view must cover a row `before`'s frame does not paint, or core asks no slice
+/// (specs/edit-in-place.md#the-slice) and the wait times out naming no cause.
 fn slice_at(case: &Case, before: &InPlaceFrame, anchor: usize) -> (Snapshot, InPlaceFrame, usize) {
     let rows = grid_in(&case.core.read_snapshot(), case.win).rows;
     let top = anchor + (OVERSCAN_ROWS / 2) as usize;

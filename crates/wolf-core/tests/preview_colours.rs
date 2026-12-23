@@ -904,7 +904,8 @@ fn the_search_colours_are_the_grids_search_groups_through_server() {
     search_groups_case(client, waiter);
 }
 
-/// P16's body: a `reverse` `Search` with a foreground alone, and a `CurSearch` set `{}`.
+/// P16's body: a `reverse` `Search` with a foreground alone, and a `CurSearch` with colours of its
+/// own that a plain `nvim_set_hl` then sets `{}`.
 fn reverse_and_empty_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
     let mut defs = full_scheme(dark_tone);
     replace(
@@ -915,7 +916,6 @@ fn reverse_and_empty_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
             bg: None,
         },
     );
-    replace(&mut defs, unset(CUR_SEARCH));
     let _scheme = install_scheme(&core, &defs, None);
     ex_command(
         &core,
@@ -926,19 +926,34 @@ fn reverse_and_empty_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
     );
     let text = Rgb::from_packed(NORMAL_COLOURS.0);
     let background = Rgb::from_packed(NORMAL_COLOURS.1);
-    let want = PreviewColours {
+    let own = PreviewColours {
         search_text: background,
         search_background: Rgb::from_packed(SEARCH_REVERSED_FG),
-        current_text: text,
-        current_background: background,
         ..full_colours(dark_tone, true)
     };
     wait_for_colours(
         &core,
         &waiter,
         "Search reverse with a fg alone, so Normal's bg fills its bg before the swap, and \
-         CurSearch set {}",
-        want,
+         CurSearch with colours of its own",
+        own,
+        &defs,
+    );
+
+    ex_command(
+        &core,
+        &format!("lua vim.api.nvim_set_hl(0, '{CUR_SEARCH}', {{}})"),
+    );
+    let cleared = PreviewColours {
+        current_text: text,
+        current_background: background,
+        ..own
+    };
+    wait_for_colours(
+        &core,
+        &waiter,
+        "CurSearch then set {} by nvim_set_hl with no ColorScheme, Search left as it was",
+        cleared,
         &defs,
     );
     core.shutdown().expect("shutdown should be Ok");
@@ -946,7 +961,8 @@ fn reverse_and_empty_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
 
 /// P16. A `reverse` `Search` that sets only a foreground draws its matches in `Normal`'s
 /// background on that foreground, `Normal`'s filling the channel it leaves unset before the swap,
-/// as the grid draws them; and a `CurSearch` set `{}` draws the current match in `Normal`'s colours.
+/// as the grid draws them; and a `CurSearch` with colours of its own draws the current match in
+/// them, and once it is set `{}`, in `Normal`'s.
 #[test]
 fn a_reverse_or_empty_search_group_resolves_as_the_grid_draws_it() {
     let (core, waiter) = common::start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
