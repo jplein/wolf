@@ -69,6 +69,7 @@ What it cannot show:
 - The page has no base URI, so a relative image or link loads nothing.
 - On macOS no animation frame runs in a window never shown, so a step that awaits `requestAnimationFrame` times out. Under `cage` frames run.
 - No input event reaches the page.
+- In `WKWebView`, `performance.now()` answers whole milliseconds, so two readings less than a millisecond apart are equal and a step times nothing finer. On macOS, `nix develop --command tools/webview-probe.sh --markdown README.md --js 'const a = performance.now(); let b = a; while (b === a) { b = performance.now(); } return [a, b]'` printed two whole numbers a millisecond apart, `[1096,1097]`, which differ from run to run.
 
 [`lint/webview_probe_test.sh`](lint/webview_probe_test.sh) tests it in both platforms' gates.
 

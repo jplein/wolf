@@ -149,3 +149,15 @@ A `::highlight()` rule computes with no highlight registered, so the stylesheet'
 ```sh
 nix develop --command tools/webview-probe.sh --markdown README.md --js "const s = document.createElement('style'); s.textContent = 'body.wolf-markdown ::highlight(wolf-probe) { color: rgb(4, 5, 6); background-color: rgb(7, 8, 9); }'; document.head.appendChild(s); const p = document.querySelector('p'); const c = getComputedStyle(p, '::highlight(wolf-probe)'); return [CSS.highlights.size, c.color, c.backgroundColor];"
 ```
+
+## Counts across a restart
+
+The page logic reads counts that a restarted Neovim starts again: the scroll commands' running counts ([The running counts](runtime-nvim-decisions.md#the-running-counts)), the count of clicks on rendered text, and the `seq` of the tentative match's sends. Against the counts of the presentation drawn before the restart, the new Neovim's first commands and clicks would run nothing until its counts passed the old ones.
+
+So `present()` runs the scroll commands of a frame whose `seq` is below the drawn one's as if the drawn counts were `0`. It takes a click count that fell below the drawn one as a click when it is above `0`, since a count of `0` is a Neovim that has had no click.
+
+`paint()` runs a command whose `seq` differs from the last it ran, rather than one above it, because a restarted Neovim numbers its sends from `1` again. It also forgets that `seq` at a string with no `scroll` member, where it already drops its position, so a new count that comes back to the forgotten number still runs.
+
+No rule rests on a front-end replacing its pages at a restart. Each front-end that restarts Neovim drops every page it holds, macOS through `resetAfterRestart()` and GNOME through `reset_after_restart`, but macOS keys a page by window handle, which a fresh Neovim reuses. Whether another client of the session keeps its page across its server's restart is unmeasured.
+
+One residual stands: a command or a click is skipped when its count equals the drawn one at the first frame, or the `seq` the first string, of the restarted Neovim that the page sees.

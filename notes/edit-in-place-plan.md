@@ -230,13 +230,13 @@ When the active range fits, its rows are elements of the page and scroll with it
 
 The third step keeps the display consistent. A late frame shows as blank rows at an edge once the overscan runs out, and text is never drawn at the wrong offset. Neovim also moves the view itself, as when it drops `skipcol` to 0 with the cursor on the first cell of a view that starts inside a wrapped line, and the frame's anchor places the rows where the view lands.
 
-The page never paints the window's first row while rows of the range lie above it, nor its last while rows lie below it. Neovim marks a view that starts inside a wrapped line with `<<<` in the first cells of its first row, and a last line that does not fit with `@@@`, so core gives those rows no runs and the slot keeps their height ([The marker rows](crates-wolf-core-src-markdown-decisions-active-range.md#the-marker-rows)).
+Neovim marks a view that starts inside a wrapped line with `<<<` in the first cells of its first row, and ends with `@@@` a last row that shows a line the window's end cuts. Core gives a row no runs only where Neovim put a marker, and draws the cursor's row past `<<<`, so the page paints every other row and the slot keeps the marked rows' height ([The marker rows](crates-wolf-core-src-markdown-decisions-active-range.md#the-marker-rows)).
 
 The rows sit at a pixel position in the page and only their content is quantised to grid rows, so the page scrolls smoothly.
 
 ### When Neovim scrolls
 
-Pressing `j` on the slice's last row makes Neovim scroll the unit window. The frame carries the new anchor, so the page draws the rows in the right place. The page then scrolls to bring the cursor into view, which yields a slice request matching what Neovim shows.
+Pressing `j` on the slice's last row makes Neovim scroll the unit window. The frame carries the new anchor, so the page draws the rows in the right place. The page then scrolls to bring the cursor into view. The viewport's rows then lie in the window, which paints them, so core asks for no slice.
 
 This does not loop. The slice request depends only on the page's scroll position, and the page follows the cursor only when its row is outside the viewport and the presentation says the user acted: its frame's `act`, the refit's count of the user's acts, differs from the one the page drew before. What counts as an act is in [The refit](../specs/edit-in-place.md#the-refit), and what carries the act of the presentation before in [Page rules](../specs/edit-in-place-page.md#page-rules).
 

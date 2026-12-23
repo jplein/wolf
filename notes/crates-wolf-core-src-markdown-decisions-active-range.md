@@ -153,7 +153,19 @@ It printed `{"units":1591,"median":1,"max":2,"height":41808}`.
 
 ## The marker rows
 
-Neovim marks a view that starts inside a wrapped line with `<<<` in its first row, and a last line that does not fit with `@@@` at the end of its last row. Measured with `tools/nvim-probe.sh --ui 80x24 --wolf`, a slice that started inside a line of 250 `x` drew `<<<xxx…` in grid row 0, and one whose last row cut such a line drew `@@@` in columns 77 to 79 of row 23. Core leaves those rows empty, rather than the page skipping them, so wolf-core's suite checks the rule against a real Neovim.
+Neovim marks a view that starts inside a wrapped line, one whose `skipcol` is above `0`, with `<<<` in the first three cells of its first row. It ends with `@@@` a last row that shows a line below the view's first that the window's end cuts. Core gives a row no runs only where Neovim put a marker, rather than the page skipping rows, so wolf-core's suite checks the rule against a real Neovim.
+
+The measurements are premises of [`edit_in_place_presentation.rs`](../crates/wolf-core/tests/edit_in_place_presentation.rs), which quote their commands: P3 for both markers, P6 and P7 for a cursor in a `<<<` row, and P8 for a line taller than the window.
+
+`init.lua` reports `cut` because nothing else in the frame says where a line ends inside the window. Its anchor and rows say only that range rows lie below the window, and in P3 they do both after `3G`, whose last row is a whole `code 06`, and after the slice at anchor 1, whose last row is a long line's first, ended with `@@@`. A row's cells cannot tell the marker from text either, since a code line can hold `@@@`.
+
+So the refit asks `nvim_win_text_height` from the view's top, `start_vcol` its `skipcol`, with the window's height as `max_height`. `cut` is set when that answers more rows than the window holds and ends on a line below the view's first, and that matched Neovim's `@@@` in every view of P3 and P8.
+
+The `end_row` clause is there because a top line taller than the window draws no `@@@`: P8's command with `--only ''`, `--ex "$CUT"` before `--keys 3G` and `--eval 'luaeval("_G.cut()")'` after each key step printed `[3,0,24,6,3,1]`, `[7,0,20,6,7,1]` and `[7,160,16,6,7,601]`, and only the first view ends in `@@@`.
+
+The cursor can stand in a `<<<` row. With the cursor in cell 3 or past, Neovim keeps `skipcol` and the cursor stands on row 0; in cell 2 (P6), or on the view's first cell (P7), it drops `skipcol` to `0`. So `presentation::build` draws the cursor's row from the column past the marker, `MARKER_CELLS` in `presentation.rs`, and the page never shows `<<<`.
+
+The cursor never stands in a row Neovim ends with `@@@`. Moved onto a cut line that fits, the cursor has Neovim scroll the line whole into view, as P3's third view shows, and a line taller than the window becomes the top line, which draws no `@@@` (P8). So the last row needs no exception for the cursor. `slice::request` counts the same marked rows as unpainted, the cursor's included, which at worst asks for a slice core could have skipped.
 
 ## The slice request
 

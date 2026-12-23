@@ -242,7 +242,7 @@ nix develop --command tools/nvim-probe.sh --ui 40x12 --wolf --only wolf_refit,st
 
 Neovim reports running counts of the scroll commands rather than the last command, because a front-end can skip a presentation: `presentPageFrames` in [`PaneContainerView+Preview.swift`](../crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Preview.swift) presents the snapshot it reads on a wake.
 
-Several keys can also reach one flush, as `jj<C-e>` above did, so a count keeps a held `Ctrl-E` whole where the last command would drop the ones before it. `seq` makes each command run once, and counts that restart from `0` with a new Neovim run nothing, since the page runs only a `seq` above the one it drew. How the page runs them is in [Scroll commands](crates-wolf-core-src-markdown-decisions-active-range.md#scroll-commands).
+Several keys can also reach one flush, as `jj<C-e>` above did, so a count keeps a held `Ctrl-E` whole where the last command would drop the ones before it. `seq` makes each command run once, and the page counts from `0` a `seq` below the one it drew, as a new Neovim's restarted counts are ([Counts across a restart](crates-wolf-core-src-markdown-decisions.md#counts-across-a-restart)). How the page runs them is in [Scroll commands](crates-wolf-core-src-markdown-decisions-active-range.md#scroll-commands).
 
 ### The step keys
 

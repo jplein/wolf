@@ -178,7 +178,7 @@ t.sort((a, b) => a - b);
 return { rows: m.rows, median: t[20], max: t[39] };
 ```
 
-`nix develop --command tools/webview-probe.sh --size 1000x1400 --markdown present-cost.md --js-file cost.js`, run three times, answered 63 rows with a median of 3 ms and maxima of 4 to 5 ms in `WKWebView` on macOS, and a median of 5 ms and a maximum of 8 ms in WebKitGTK on the Linux worker. At `--size 1200x2400`, 104 rows, `WKWebView`'s median was 4 ms and its maximum 6 ms. Half a 60 Hz frame is 8.3 ms.
+`nix develop --command tools/webview-probe.sh --size 1000x1400 --markdown present-cost.md --js-file cost.js`, run three times, answered 63 rows with a median of 3 ms and maxima of 4 to 5 ms in `WKWebView` on macOS, and a median of 5 ms and a maximum of 8 ms in WebKitGTK on the Linux worker. At `--size 1200x2400`, 104 rows, `WKWebView`'s median was 4 ms and its maximum 6 ms. Half a 60 Hz frame is 8.3 ms. The `WKWebView` figures are whole milliseconds, since its `performance.now()` answers no finer ([The web-view probe](../tools/README.md#the-web-view-probe)).
 
 ## Search matches
 
