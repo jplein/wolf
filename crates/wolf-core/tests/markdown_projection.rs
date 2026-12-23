@@ -9,8 +9,16 @@
 //! pulldown-cmark's own events as the oracle; PJ2 maps named cases; PJ3 pins the string the page
 //! takes; PJ4 maps a footnote reference. The page's paint fixture holds none: the reference's
 //! superscript makes its paragraph taller than the baseline unit, which puts every block below it
-//! off the grid the active range's check judges, as `tools/webview-probe.sh --markdown` reading
-//! such a paragraph's `getBoundingClientRect()` measured, 29.39 px tall against 24.
+//! off the grid the active range's check judges. From the repository root this printed
+//! `[24,29.390625,24,24]` in `WKWebView` and `[24,29.328125,24,24]` in WebKitGTK, the second
+//! paragraph the reference's:
+//!
+//! ```sh
+//! p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
+//! printf 'One line.\n\nA reference.[^1]\n\nAnother line.\n\n[^1]: The note.\n' >"$p/fn.md"
+//! nix develop --command tools/webview-probe.sh --markdown "$p/fn.md" \
+//!   --js "return [...document.querySelectorAll('p')].map((p) => p.getBoundingClientRect().height)"
+//! ```
 //!
 //! Pure: no Neovim and no web view.
 //!

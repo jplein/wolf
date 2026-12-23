@@ -519,8 +519,8 @@ const SEARCH_HIGHLIGHTS: [(&str, &str); 2] =
 /// background token.
 ///
 /// That both engines apply the two, and no `font-weight`, in a `::highlight()` rule was measured
-/// on each with `tools/webview-probe.sh --markdown README.md --js` reading
-/// `getComputedStyle(p, '::highlight(wolf-probe)')` under such a rule.
+/// on each by the probe that notes/crates-wolf-core-src-markdown-decisions.md#the-projection
+/// quotes whole, with what it printed.
 #[test]
 fn the_search_highlight_rules_take_their_groups_colours() {
     let theme = theme_css(PreviewTheme::Default);
