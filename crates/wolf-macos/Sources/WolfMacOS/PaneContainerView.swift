@@ -120,7 +120,7 @@ final class PaneContainerView: NSView {
   var previewWebViews: [Int64: WKWebView] = [:]
   /// The kind of page each window hosts, rebuilt every wake by `syncPreviewWebViews` with
   /// `previewNamesByGrid`. Read by `drawScrollbars` and the paint key to hide the synthetic
-  /// scrollbar beside a page, and by the wheel, click-focus and link paths.
+  /// scrollbar beside a page, and by the wheel, press, click-focus and link paths.
   var pageKinds: [Int64: PageHostSeam.Kind] = [:]
   /// The version of the body each window's page was last handed, by a swap or a full load.
   var pageBodyVersions: [Int64: UInt64] = [:]
@@ -137,6 +137,9 @@ final class PaneContainerView: NSView {
   /// The asks of each edit-in-place page's view and the answer last forwarded to core, which a
   /// kind change and a full load drop.
   var pageViews: [Int64: PagePresentationSeam.ViewAsks] = [:]
+  /// The asks of each edit-in-place page's `hit()` and the presses, drags and releases that wait
+  /// for them, which the web view's teardown drops.
+  var pageHits: [Int64: PagePresentationSeam.HitAsks] = [:]
   /// The completion popup's anchor to a cell of an edit-in-place page's grid and the page's
   /// answers for it, anchored nowhere while the popup is hidden or placed above the command line.
   var cellAnchor = PagePresentationSeam.CellAnchor()

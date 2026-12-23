@@ -156,6 +156,28 @@ final class PreviewViewFixture {
   }
 }
 
+/// A `WKNavigationAction` whose type, URL and modifier flags the test chooses, so a page's
+/// navigation delegate can be asked about a navigation no page produced.
+///
+/// Premise, measured on this worker: a subclass overriding `navigationType` and `request` builds
+/// with `super.init()`, and its `targetFrame` is `nil`.
+final class StubNavigationAction: WKNavigationAction {
+  private let stubType: WKNavigationType
+  private let stubURL: URL
+  private let stubFlags: NSEvent.ModifierFlags
+
+  init(_ type: WKNavigationType, _ url: URL, modifierFlags: NSEvent.ModifierFlags = []) {
+    stubType = type
+    stubURL = url
+    stubFlags = modifierFlags
+    super.init()
+  }
+
+  override var navigationType: WKNavigationType { stubType }
+  override var request: URLRequest { URLRequest(url: stubURL) }
+  override var modifierFlags: NSEvent.ModifierFlags { stubFlags }
+}
+
 /// Runs render wakes of `container` until window `win`'s page has finished loading, and returns
 /// whether it did within `PreviewViewFixture.pageTimeout`; when it did not, it fails the calling
 /// test with a `premise:` message.

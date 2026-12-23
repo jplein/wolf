@@ -7,25 +7,6 @@ import XCTest
 
 @testable import WolfMacOS
 
-/// A `WKNavigationAction` whose type and URL the test chooses, so the preview's delegate can be
-/// asked about a navigation no page produced.
-///
-/// Premise, measured on this worker: a subclass overriding `navigationType` and `request` builds
-/// with `super.init()`, and its `targetFrame` is `nil`.
-private final class StubNavigationAction: WKNavigationAction {
-  private let stubType: WKNavigationType
-  private let stubURL: URL
-
-  init(_ type: WKNavigationType, _ url: URL) {
-    stubType = type
-    stubURL = url
-    super.init()
-  }
-
-  override var navigationType: WKNavigationType { stubType }
-  override var request: URLRequest { URLRequest(url: stubURL) }
-}
-
 /// A preview's `WKWebView` over a real core keeps a previewed document's script off and its pane
 /// on the document the container loaded (specs/preview-trust.md).
 ///

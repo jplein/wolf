@@ -7,6 +7,8 @@ typedef struct __swift_bridge__$FfiKeyEvent { uint8_t kind; uint32_t ch; uint8_t
 typedef struct __swift_bridge__$Option$FfiKeyEvent { bool is_some; __swift_bridge__$FfiKeyEvent val; } __swift_bridge__$Option$FfiKeyEvent;
 typedef struct __swift_bridge__$FfiMouseEvent { uint8_t button; uint8_t action; uint64_t grid; uint32_t row; uint32_t col; bool ctrl; bool shift; bool alt; } __swift_bridge__$FfiMouseEvent;
 typedef struct __swift_bridge__$Option$FfiMouseEvent { bool is_some; __swift_bridge__$FfiMouseEvent val; } __swift_bridge__$Option$FfiMouseEvent;
+typedef struct __swift_bridge__$FfiPageMouse { uint8_t button; uint8_t action; uint32_t clicks; bool ctrl; bool shift; bool alt; } __swift_bridge__$FfiPageMouse;
+typedef struct __swift_bridge__$Option$FfiPageMouse { bool is_some; __swift_bridge__$FfiPageMouse val; } __swift_bridge__$Option$FfiPageMouse;
 typedef struct __swift_bridge__$FfiScrollEvent { uint8_t direction; uint64_t grid; uint32_t row; uint32_t col; } __swift_bridge__$FfiScrollEvent;
 typedef struct __swift_bridge__$Option$FfiScrollEvent { bool is_some; __swift_bridge__$FfiScrollEvent val; } __swift_bridge__$Option$FfiScrollEvent;
 typedef struct __swift_bridge__$FfiGridSize { uint16_t cols; uint16_t rows; } __swift_bridge__$FfiGridSize;
@@ -802,6 +804,7 @@ void* __swift_bridge__$WolfCoreHandle$previews(void* self);
 void* __swift_bridge__$WolfCoreHandle$in_place(void* self);
 void* __swift_bridge__$WolfCoreHandle$in_place_frame(void* self, int64_t win, bool focused);
 void __swift_bridge__$WolfCoreHandle$page_view(void* self, int64_t win, void* view);
+void __swift_bridge__$WolfCoreHandle$page_mouse(void* self, int64_t win, void* hit, struct __swift_bridge__$FfiPageMouse ev);
 bool __swift_bridge__$WolfCoreHandle$history_can_back(void* self, int64_t win);
 bool __swift_bridge__$WolfCoreHandle$history_can_forward(void* self, int64_t win);
 void __swift_bridge__$WolfCoreHandle$history_back(void* self, int64_t win);

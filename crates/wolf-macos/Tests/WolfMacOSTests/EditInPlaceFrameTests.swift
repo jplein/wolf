@@ -60,7 +60,7 @@ final class EditInPlaceFrameTests: XCTestCase {
   private let charlie = ["Charlie paragraph", ""]
 
   /// The computed background of an element that paints none.
-  private let transparent = "rgba(0, 0, 0, 0)"
+  private let transparent = Fixture.transparent
 
   // MARK: - Helpers
 
@@ -886,56 +886,13 @@ final class EditInPlaceFrameTests: XCTestCase {
 
   // MARK: - EF14
 
-  /// `Visual`'s background as the page computes a run's, `rgb(r, g, b)`, read from Neovim through
-  /// a typed `writefile`; `nil`, with the test failed as a premise, when it never lands or is no
-  /// `#rrggbb`. It types a command line, so it runs before any selection.
-  private func visualBackground(_ fixture: Fixture) -> String? {
-    let path = (fixture.probePath as NSString).deletingLastPathComponent + "/visual.txt"
-    try? FileManager.default.removeItem(atPath: path)
-    fixture.base.typeEx(
-      "call writefile([synIDattr(synIDtrans(hlID('Visual')), 'bg#')], '\(path)')")
-    var hex = ""
-    _ = fixture.base.wake(until: {
-      hex =
-        (try? String(contentsOfFile: path, encoding: .utf8))?
-        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      return !hex.isEmpty
-    })
-    let digits = hex.dropFirst()
-    guard hex.hasPrefix("#"), digits.count == 6, let value = Int(digits, radix: 16) else {
-      XCTFail("premise: Neovim must write `Visual`'s background as #rrggbb; it wrote \(hex)")
-      return nil
-    }
-    return "rgb(\(value >> 16), \((value >> 8) & 0xff), \(value & 0xff))"
-  }
-
-  /// Each slot row's `data-row` and the computed background of each of its runs that paints one,
-  /// read from the page with no wake; `nil` when the page answers no such list.
-  private func paintedRows(_ fixture: Fixture) -> [(row: String, backgrounds: [String])]? {
-    guard
-      let raw = fixture.evaluateInPage(
-        "return JSON.stringify(Array.from(document.querySelectorAll('.wolf-slot .wolf-row'),"
-          + " (row) => [row.getAttribute('data-row'), Array.from(row.children,"
-          + " (run) => getComputedStyle(run).backgroundColor).filter((bg) => bg !== '"
-          + transparent + "')]));"),
-      let rows = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [[Any]]
-    else { return nil }
-    var painted: [(row: String, backgrounds: [String])] = []
-    for entry in rows {
-      guard entry.count == 2, let row = entry[0] as? String, let backgrounds = entry[1] as? [String]
-      else { return nil }
-      painted.append((row, backgrounds))
-    }
-    return painted
-  }
-
   /// EF14. `v` then `j` from a unit's last line presents both units raw, the selected blank line
   /// in `Visual`'s background, moves no block above the upper unit at any wake, and Escape
   /// presents the cursor's unit alone, rendering the one the selection started in.
   func testVThenJAcrossAUnitsEndShowsBothUnitsRawAndEscRendersTheLeftOne() {
     guard let fixture = loadedFixture() else { return }
     defer { fixture.shutdown() }
-    guard let visual = visualBackground(fixture), fixture.moveCursor(to: 49),
+    guard let visual = fixture.visualBackground(), fixture.moveCursor(to: 49),
       awaitPresented(
         fixture, unit: "48-49", rows: ["Filler paragraph 20.", ""], "on line 49") != nil
     else { return }
@@ -957,7 +914,7 @@ final class EditInPlaceFrameTests: XCTestCase {
           + " \(String(describing: start.reading?.units["50-51"]))")
       return
     }
-    let unpainted = paintedRows(fixture)
+    let unpainted = fixture.paintedRows()
     guard let unpainted, unpainted.allSatisfy({ $0.backgrounds.isEmpty }) else {
       XCTFail(
         "premise: before `v` no run in the slot may paint a background, so one after `j` is the"
@@ -1001,7 +958,7 @@ final class EditInPlaceFrameTests: XCTestCase {
       "after `v` then `j` from line 49 the page must hide exactly 48-49 and 50-51, the units of"
         + " the selection's start and of the cursor, behind a slot 4 cells tall holding \(both);"
         + " the reading is \(selected.summary). 50-51 alone hidden is the cursor's unit alone")
-    let painted = paintedRows(fixture)
+    let painted = fixture.paintedRows()
     let visualRows = painted?.filter { $0.backgrounds.contains(visual) }.map(\.row)
     XCTAssertEqual(
       visualRows, ["1"],

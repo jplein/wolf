@@ -15,6 +15,8 @@ import XCTest
 /// | PH4 | `testOnlyAPreviewPageKeepsTheKeyboard` |
 /// | PH5 | `testOnlyAPreviewPageForwardsAScrollToNeovim` |
 /// | PH6 | `testOnlyAPreviewPagePreviewsALinkedFile` |
+/// | PH7 | `testOnlyAPreviewPageForwardsAPressToNeovim` |
+/// | PH8 | `testAnEditInPlacePageFollowsNoLinkClickedWithOption` |
 final class PageHostSeamTests: XCTestCase {
 
   /// A preview's source document.
@@ -114,5 +116,35 @@ final class PageHostSeamTests: XCTestCase {
       PageHostSeam.Kind.editInPlace.previewsLinkedFiles,
       "a clicked local file must not preview in an edit-in-place page, which would turn its"
         + " pane into a preview pane and drop its mode")
+  }
+
+  /// PH7: a press over a preview pane goes on to Neovim, and none over an edit-in-place pane
+  /// does, its page taking its clicks.
+  func testOnlyAPreviewPageForwardsAPressToNeovim() {
+    XCTAssertTrue(
+      PageHostSeam.Kind.preview.forwardsPress,
+      "a press over a preview pane that reaches the container must go on to Neovim, which places"
+        + " its scratch grid's cursor")
+    XCTAssertFalse(
+      PageHostSeam.Kind.editInPlace.forwardsPress,
+      "a press over an edit-in-place pane outside its page, as on its statusbar strip, must not"
+        + " reach Neovim, which would place the cursor at a cell of the grid the page hides")
+  }
+
+  /// PH8: a preview's page follows every clicked link, and an edit-in-place page follows none
+  /// clicked with Option, whose press puts the cursor inside the link.
+  func testAnEditInPlacePageFollowsNoLinkClickedWithOption() {
+    let cases: [(kind: PageHostSeam.Kind, option: Bool, want: Bool)] = [
+      (.preview, false, true), (.preview, true, true),
+      (.editInPlace, false, true), (.editInPlace, true, false),
+    ]
+    for c in cases {
+      XCTAssertEqual(
+        c.kind.followsLink(option: c.option), c.want,
+        "a \(c.kind) page clicked on a link with Option \(c.option ? "held" : "up") must"
+          + " \(c.want ? "" : "not ")follow it: an edit-in-place page that follows an"
+          + " Option-click leaves the file its cursor was just put in, and one that follows no"
+          + " plain click loses its links")
+    }
   }
 }

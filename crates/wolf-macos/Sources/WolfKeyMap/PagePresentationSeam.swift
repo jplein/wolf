@@ -11,7 +11,8 @@ import Foundation
 /// with which body, and when it is handed core's match string, and reads no cell nor string
 /// (`specs/edit-in-place.md#search-matches`). It also decides where a menu anchored to a cell of
 /// the presented grid opens and which of the page's answers for that cell it holds, and which of
-/// the page's answers for its view goes to core (`specs/edit-in-place.md#the-slice`).
+/// the page's answers for its view goes to core (`specs/edit-in-place.md#the-slice`), and which
+/// press, drag or release the page posts asks its `hit()` next (`specs/edit-in-place.md#clicks`).
 public enum PagePresentationSeam {
   /// A grid's size in cells.
   public struct GridSize: Equatable {
@@ -336,6 +337,143 @@ public enum PagePresentationSeam {
       let again = stale
       stale = false
       return (forward, again)
+    }
+  }
+
+  /// The `WKScriptMessageHandler` name ``mouseScriptJS`` posts to. It differs from every other
+  /// handler name on a page's content controller, where a duplicate replaces the other handler.
+  public static let mouseHandlerName = "wolfPageMouse"
+
+  /// The document-start script that posts each press, drag and release of the primary button over
+  /// the page to ``mouseHandlerName`` at once, in the capture phase, as ``pageMouse(_:)`` decodes
+  /// it. A drag is a move with the button held after a press it posted, and each event carries
+  /// that press's click count (`specs/edit-in-place.md#clicks`).
+  public static let mouseScriptJS =
+    "(function () {\n"
+    + "  var held = false;\n"
+    + "  var clicks = 1;\n"
+    + "  var post = function (a, e) {\n"
+    + "    var h = window.webkit && window.webkit.messageHandlers"
+    + " && window.webkit.messageHandlers.\(mouseHandlerName);\n"
+    + "    if (h) {\n"
+    + "      h.postMessage({ a: a, x: e.clientX, y: e.clientY, n: clicks, c: e.ctrlKey,"
+    + " s: e.shiftKey, o: e.altKey });\n"
+    + "    }\n"
+    + "  };\n"
+    + "  document.addEventListener('mousedown', function (e) {\n"
+    + "    if (e.button !== 0) { return; }\n"
+    + "    held = true;\n"
+    + "    clicks = e.detail;\n"
+    + "    post(\(MouseAction.press.rawValue), e);\n"
+    + "  }, true);\n"
+    + "  document.addEventListener('mousemove', function (e) {\n"
+    + "    if (held && (e.buttons & 1)) { post(\(MouseAction.drag.rawValue), e); }\n"
+    + "  }, true);\n"
+    + "  document.addEventListener('mouseup', function (e) {\n"
+    + "    if (e.button !== 0 || !held) { return; }\n"
+    + "    held = false;\n"
+    + "    post(\(MouseAction.release.rawValue), e);\n"
+    + "  }, true);\n"
+    + "})();"
+
+  /// A press, a drag or a release of the primary button over a page, at a point in its viewport's
+  /// coordinates, as ``mouseScriptJS`` posts it.
+  public struct PageMouse: Equatable {
+    /// Which of the three it is.
+    public let action: MouseAction
+    /// The point's left offset, in CSS pixels.
+    public let x: Double
+    /// The point's top offset, in CSS pixels.
+    public let y: Double
+    /// The click count of the press this event belongs to: `2` for a double click.
+    public let clicks: UInt32
+    /// Whether Control was held.
+    public let ctrl: Bool
+    /// Whether Shift was held.
+    public let shift: Bool
+    /// Whether Option was held.
+    public let alt: Bool
+
+    public init(
+      action: MouseAction, x: Double, y: Double, clicks: UInt32, ctrl: Bool, shift: Bool,
+      alt: Bool
+    ) {
+      self.action = action
+      self.x = x
+      self.y = y
+      self.clicks = clicks
+      self.ctrl = ctrl
+      self.shift = shift
+      self.alt = alt
+    }
+  }
+
+  /// The event ``mouseScriptJS`` posted as `body`, a message's body, or `nil` for a body of any
+  /// other shape, which asks nothing.
+  public static func pageMouse(_ body: Any?) -> PageMouse? {
+    guard let object = body as? [String: Any],
+      let a = object["a"] as? NSNumber, let action = MouseAction(rawValue: a.uint8Value),
+      let x = object["x"] as? NSNumber, let y = object["y"] as? NSNumber,
+      let n = object["n"] as? NSNumber, let ctrl = object["c"] as? Bool,
+      let shift = object["s"] as? Bool, let alt = object["o"] as? Bool
+    else { return nil }
+    return PageMouse(
+      action: action, x: x.doubleValue, y: y.doubleValue, clicks: UInt32(clamping: n.intValue),
+      ctrl: ctrl, shift: shift, alt: alt)
+  }
+
+  /// The key of the `callAsyncJavaScript` argument holding the left offset ``hitJS`` asks about.
+  public static let xArgumentName = "x"
+
+  /// The key of the `callAsyncJavaScript` argument holding the top offset ``hitJS`` asks about.
+  public static let yArgumentName = "y"
+
+  /// The `callAsyncJavaScript` function body that answers what the page draws at the point
+  /// ``xArgumentName``, ``yArgumentName`` of its viewport, the string `hit()` answers, or `null`
+  /// without the page logic and while it answers none.
+  public static let hitJS =
+    "if (!window.__wolfInPlace) { return null; }\n"
+    + "return window.__wolfInPlace.hit(\(xArgumentName), \(yArgumentName));"
+
+  /// What a container holds of its asks of one edit-in-place page's `hit()` (``hitJS``): whether
+  /// an ask is out, and the events posted since, in order, which wait for it, with how many asks
+  /// went, which a test counts.
+  ///
+  /// A drag posted while a drag waits last takes its place, since `hit()` on rendered text takes
+  /// longer the longer the page; no press or release is dropped, since core's gesture needs both.
+  /// See notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-press-on-the-page
+  public struct HitAsks: Equatable {
+    public private(set) var asking = false
+    public private(set) var waiting: [PageMouse] = []
+    public private(set) var asks = 0
+
+    public init() {}
+
+    /// The page posted `mouse`: answers it to ask about now, when no ask is out, and otherwise
+    /// keeps it waiting.
+    public mutating func add(_ mouse: PageMouse) -> PageMouse? {
+      guard asking else {
+        asking = true
+        asks += 1
+        return mouse
+      }
+      if mouse.action == .drag, waiting.last?.action == .drag {
+        waiting[waiting.count - 1] = mouse
+      } else {
+        waiting.append(mouse)
+      }
+      return nil
+    }
+
+    /// The ask that was out is answered: answers the event that waits first, to ask about next,
+    /// or `nil` when none waits.
+    public mutating func answered() -> PageMouse? {
+      guard !waiting.isEmpty else {
+        asking = false
+        return nil
+      }
+      asks += 1
+      return waiting.removeFirst()
     }
   }
 }

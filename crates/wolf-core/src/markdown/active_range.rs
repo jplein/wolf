@@ -503,9 +503,13 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         ['text-transform', 'none'],
         ['-webkit-user-select', 'none'],
         ['user-select', 'none'],
+        ['cursor', 'text'],
       ]) {
         put(container, property, value);
       }
+      // Cancels a press, so a drag from the rows selects no page text.
+      // See specs/edit-in-place-page.md#the-rows
+      container.addEventListener('mousedown', (e) => e.preventDefault());
       drawn.container = container;
     }
     const container = drawn.container;

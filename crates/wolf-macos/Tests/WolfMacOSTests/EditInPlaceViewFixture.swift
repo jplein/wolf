@@ -19,8 +19,9 @@ import XCTest
 ///
 /// It also reads what the edit-in-place tests compare: a window's page as a `PageRead`, its
 /// rendered text through `renderedText`, the frame core holds for the window as a `CoreFrame`,
-/// and the pane's grid as Neovim holds it, as the page's `metrics()` answers it and as the native
-/// cells give it.
+/// the pane's grid as Neovim holds it, as the page's `metrics()` answers it and as the native
+/// cells give it, and `Visual`'s background and the slot rows' paint; and it dispatches a mouse
+/// event in a page.
 @MainActor
 final class EditInPlaceViewFixture {
   /// The fixture the container, window and core come from.
@@ -467,6 +468,91 @@ final class EditInPlaceViewFixture {
   /// judges it.
   func presents(_ reading: PageReading, unit: String, rows: [String], win: Int64? = nil) -> Bool {
     notPresented(PageRead(reading: reading, raw: ""), unit: unit, rows: rows, win: win) == nil
+  }
+
+  // MARK: - The rows' paint
+
+  /// The computed background of an element that paints none.
+  static let transparent = "rgba(0, 0, 0, 0)"
+
+  /// `Visual`'s background as the page computes a run's, `rgb(r, g, b)`, read from Neovim through
+  /// a typed `writefile`; `nil`, with the test failed as a premise, when it never lands or is no
+  /// `#rrggbb`. It types a command line, so it runs before any selection.
+  func visualBackground(file: StaticString = #filePath, line: UInt = #line) -> String? {
+    let path = (probePath as NSString).deletingLastPathComponent + "/visual.txt"
+    try? FileManager.default.removeItem(atPath: path)
+    base.typeEx("call writefile([synIDattr(synIDtrans(hlID('Visual')), 'bg#')], '\(path)')")
+    var hex = ""
+    _ = base.wake(until: {
+      hex =
+        (try? String(contentsOfFile: path, encoding: .utf8))?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      return !hex.isEmpty
+    })
+    let digits = hex.dropFirst()
+    guard hex.hasPrefix("#"), digits.count == 6, let value = Int(digits, radix: 16) else {
+      XCTFail(
+        "premise: Neovim must write `Visual`'s background as #rrggbb; it wrote \(hex)", file: file,
+        line: line)
+      return nil
+    }
+    return "rgb(\(value >> 16), \((value >> 8) & 0xff), \(value & 0xff))"
+  }
+
+  /// Each slot row's `data-row` and the computed background of each of its runs that paints one,
+  /// read from the page with no wake; `nil` when the page answers no such list.
+  func paintedRows() -> [(row: String, backgrounds: [String])]? {
+    guard
+      let raw = evaluateInPage(
+        "return JSON.stringify(Array.from(document.querySelectorAll('.wolf-slot .wolf-row'),"
+          + " (row) => [row.getAttribute('data-row'), Array.from(row.children,"
+          + " (run) => getComputedStyle(run).backgroundColor).filter((bg) => bg !== '"
+          + Self.transparent + "')]));"),
+      let rows = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [[Any]]
+    else { return nil }
+    var painted: [(row: String, backgrounds: [String])] = []
+    for entry in rows {
+      guard entry.count == 2, let row = entry[0] as? String, let backgrounds = entry[1] as? [String]
+      else { return nil }
+      painted.append((row, backgrounds))
+    }
+    return painted
+  }
+
+  // MARK: - The page's mouse
+
+  /// Dispatches a `MouseEvent` of `type`, `mousedown`, `mousemove` or `mouseup`, of the primary
+  /// button at the point `x`, `y` of window `win`'s viewport, the pane's own when `nil`, on the
+  /// element `elementFromPoint` answers there, or on `document` when it answers none. It holds
+  /// the button but for a `mouseup`, has a click count of 1, and holds Option when `alt` is set.
+  ///
+  /// Answers `dispatchEvent`'s answer, `false` when a listener cancelled the event, or `nil`,
+  /// with the calling test failed as a premise, when the page answers none. A dispatched event
+  /// runs no default action, so it starts no selection and follows no link.
+  @discardableResult
+  func dispatchMouse(
+    _ type: String, x: Double, y: Double, alt: Bool = false, win: Int64? = nil,
+    file: StaticString = #filePath, line: UInt = #line
+  ) -> Bool? {
+    let win = win ?? self.win
+    guard let web = container.previewWebViews[win] else {
+      XCTFail(
+        "premise: window \(win) hosts no web view to dispatch a \(type) in", file: file, line: line)
+      return nil
+    }
+    let buttons = type == "mouseup" ? 0 : 1
+    let script = """
+      const target = document.elementFromPoint(\(x), \(y)) ?? document;
+      const event = new MouseEvent('\(type)', {
+        clientX: \(x), clientY: \(y), button: 0, buttons: \(buttons), detail: 1,
+        altKey: \(alt), bubbles: true, cancelable: true, view: window,
+      });
+      return String(target.dispatchEvent(event));
+      """
+    guard let answer = evaluateInLoadedPage(script, in: web, file: file, line: line) else {
+      return nil
+    }
+    return answer == "true"
   }
 
   // MARK: - Core's frame

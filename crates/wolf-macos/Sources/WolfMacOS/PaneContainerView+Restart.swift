@@ -63,6 +63,7 @@ extension PaneContainerView {
     presentedFrames.removeAll()
     pagePaints.removeAll()
     pageViews.removeAll()
+    pageHits.removeAll()
     pageGridSizes.removeAll()
     pageShapesAsked.removeAll()
     cellAnchor.clear()

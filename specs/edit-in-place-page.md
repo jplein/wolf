@@ -60,7 +60,7 @@ A presentation carries every row of its range that the grid holds, never only th
 
 ### The rows
 
-The rows are set in the face and at the size of a code block's text, as `base.css` sets `pre`, with no ligatures and no kerning and with white space kept, and each row is one unit of the baseline grid, `--wolf-baseline`, tall. The page's own text selection does not select them, since a selection in raw source is Neovim's Visual mode.
+The rows are set in the face and at the size of a code block's text, as `base.css` sets `pre`, with no ligatures and no kerning and with white space kept, and each row is one unit of the baseline grid, `--wolf-baseline`, tall. The page's own text selection does not select them, and a press on them starts none, since a selection in raw source is Neovim's Visual mode. The pointer over them is the text cursor.
 
 The slot holds one `div.wolf-rows`, and it holds a `div.wolf-row` for each row of `lines`, row `k` at `anchor + k` cells below the slot's top, with a `span` for each run. A row of the range that `lines` does not hold, as when the range is taller than the window, is left empty, and so is each row above `anchor`.
 

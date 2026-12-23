@@ -351,6 +351,53 @@ extension __swift_bridge__$Option$FfiMouseEvent {
         }
     }
 }
+public struct FfiPageMouse {
+    public var button: UInt8
+    public var action: UInt8
+    public var clicks: UInt32
+    public var ctrl: Bool
+    public var shift: Bool
+    public var alt: Bool
+
+    public init(button: UInt8,action: UInt8,clicks: UInt32,ctrl: Bool,shift: Bool,alt: Bool) {
+        self.button = button
+        self.action = action
+        self.clicks = clicks
+        self.ctrl = ctrl
+        self.shift = shift
+        self.alt = alt
+    }
+
+    @inline(__always)
+    func intoFfiRepr() -> __swift_bridge__$FfiPageMouse {
+        { let val = self; return __swift_bridge__$FfiPageMouse(button: val.button, action: val.action, clicks: val.clicks, ctrl: val.ctrl, shift: val.shift, alt: val.alt); }()
+    }
+}
+extension __swift_bridge__$FfiPageMouse {
+    @inline(__always)
+    func intoSwiftRepr() -> FfiPageMouse {
+        { let val = self; return FfiPageMouse(button: val.button, action: val.action, clicks: val.clicks, ctrl: val.ctrl, shift: val.shift, alt: val.alt); }()
+    }
+}
+extension __swift_bridge__$Option$FfiPageMouse {
+    @inline(__always)
+    func intoSwiftRepr() -> Optional<FfiPageMouse> {
+        if self.is_some {
+            return self.val.intoSwiftRepr()
+        } else {
+            return nil
+        }
+    }
+
+    @inline(__always)
+    static func fromSwiftRepr(_ val: Optional<FfiPageMouse>) -> __swift_bridge__$Option$FfiPageMouse {
+        if let v = val {
+            return __swift_bridge__$Option$FfiPageMouse(is_some: true, val: v.intoFfiRepr())
+        } else {
+            return __swift_bridge__$Option$FfiPageMouse(is_some: false, val: __swift_bridge__$FfiPageMouse())
+        }
+    }
+}
 public struct FfiScrollEvent {
     public var direction: UInt8
     public var grid: UInt64
@@ -1634,6 +1681,10 @@ extension WolfCoreHandleRef {
 
     public func page_view<GenericIntoRustString: IntoRustString>(_ win: Int64, _ view: GenericIntoRustString) {
         __swift_bridge__$WolfCoreHandle$page_view(ptr, win, { let rustString = view.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+    }
+
+    public func page_mouse<GenericIntoRustString: IntoRustString>(_ win: Int64, _ hit: GenericIntoRustString, _ ev: FfiPageMouse) {
+        __swift_bridge__$WolfCoreHandle$page_mouse(ptr, win, { let rustString = hit.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), ev.intoFfiRepr())
     }
 
     public func history_can_back(_ win: Int64) -> Bool {

@@ -202,13 +202,15 @@ A string with a new `seq` differs from the one before, so a front-end hands it t
 
 ## Clicks
 
-A front-end forwards what the page's [`hit(x, y)`](edit-in-place-page.md#what-is-under-a-point) answers at the pointer for each press, drag and release of a mouse button over the page of an `in_place` window, unread, as `InputEvent::PageMouse { win, hit, button, action, clicks, ctrl, shift, alt }` on the input channel. So it is ordered with the keys around it and reaches a session server as input ([The driver](sessions.md#the-driver)). `clicks` is the front-end's count of the press's clicks.
+A front-end forwards what the page's [`hit(x, y)`](edit-in-place-page.md#what-is-under-a-point) answers at the pointer for each press, drag and release of the primary button over the page of an `in_place` window, unread, as `InputEvent::PageMouse { win, hit, button, action, clicks, ctrl, shift, alt }` on the input channel. So it is ordered with the keys around it and reaches a session server as input ([The driver](sessions.md#the-driver)). A drag is a move with the button held after the press, and `clicks` is the front-end's count of the press's clicks.
+
+It keeps one ask of a page's `hit()` out at a time, and each event that comes meanwhile waits for it, in order, a drag in the place of a drag that waits last, since `hit()` on rendered text takes longer the longer the page ([measurement](../notes/edit-in-place-measurements.md#clicks)). It forwards nothing from a preview's page. A press on the pane outside its page, as on its statusbar strip, only focuses the pane, since Neovim would place the cursor at a cell of the grid the page hides.
 
 The input pump reads each against the published snapshot when it reaches it. It holds one gesture from a press of the left button to its release, whose press decides what the gesture does. Any other button does nothing, since a right press, with `mousemodel` at Neovim's `popup_setpos`, opens a menu that waits on a key ([measurement](../notes/edit-in-place-measurements.md#clicks)).
 
 - A press on a cell, whose answer names the window's frame by body version and table lines, goes to Neovim through `nvim_input_mouse` on the window's grid at that cell, with Neovim's click count, `2` to `4`, for `clicks` above `1`. Each drag on a cell of that grid and the release go there too, a release off the cells at the last cell sent, so a press places the cursor, a drag selects and a double click selects a word, as in a plain grid.
 - A press on rendered text, whose answer names the body the window's frame names, makes a click of a release with no drag since. A drag that starts there is the page's own text selection and moves no cursor.
-- A press on a link with Alt held, which is Option on macOS, is one on rendered text, and one without does nothing, since the front-end follows the link.
+- A press on a link with Alt held, which is Option on macOS, is one on rendered text, and one without does nothing, since the front-end follows the link. A front-end follows no link clicked with Alt held.
 - A press whose answer is `null` or does not parse, or names a frame or body the window does not show, starts a gesture that does nothing.
 
 A click moves the window's cursor to the source position the [projection](edit-in-place-page.md#mapping) maps the press's unit and offset to, as a range's start, through `_G.wolf_page_click(win, tick, unit_first, line, col, top)`. `tick` is the body's, `unit_first` the unit's first line in the body's table and `top` the press's.

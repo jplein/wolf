@@ -28,10 +28,22 @@ public enum PageHostSeam {
     /// (`specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized`).
     public var forwardsScroll: Bool { self == .preview }
 
+    /// Whether a press over the pane that reaches the container goes on to Neovim, with its drag
+    /// and release. Over a preview pane it places its scratch grid's cursor; over an
+    /// edit-in-place pane none does, its page taking its clicks, so a press there, on the
+    /// statusbar strip or a divider band, only focuses the pane
+    /// (`specs/edit-in-place.md#clicks`).
+    public var forwardsPress: Bool { self == .preview }
+
     /// Whether a clicked local file previews in the page's pane. In an edit-in-place page it
     /// takes the fate of a file core declines to preview instead, since `preview_file` would turn
     /// the pane into a preview pane and drop its mode.
     public var previewsLinkedFiles: Bool { self == .preview }
+
+    /// Whether a clicked link is followed, `option` whether Option was held. A preview's page
+    /// follows every one; an edit-in-place page follows none clicked with Option, whose press
+    /// goes to core and puts the cursor inside the link (`specs/edit-in-place.md#clicks`).
+    public func followsLink(option: Bool) -> Bool { self == .preview || !option }
   }
 
   /// The Markdown document a page renders, copied out of a bridged row.

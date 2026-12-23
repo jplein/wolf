@@ -255,7 +255,8 @@ extension PaneContainerView {
 
   /// Click-to-focus AND position the cursor: focus the window of the pane under
   /// the click, then send a LEFT/PRESS at the clicked grid cell (under nvim's
-  /// `mouse=a` this positions the cursor; a following drag extends a selection).
+  /// `mouse=a` this positions the cursor; a following drag extends a selection). A pane whose
+  /// page takes its clicks (`PageHostSeam.Kind.forwardsPress` is false) is focused alone.
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
 
@@ -286,6 +287,7 @@ extension PaneContainerView {
         terminalDrag = (id, MouseButton.left.rawValue)
         return
       }
+      if let kind = pageKinds[binding.win], !kind.forwardsPress { return }
       if let grid = binding.boundGrid {
         let cell = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forGrid: grid))
           .cellAt(x: Double(point.x), y: Double(point.y))

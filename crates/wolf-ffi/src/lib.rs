@@ -96,7 +96,8 @@ use discriminants::{
 // Re-export the bridge's transparent structs so rlib consumers (the Rust tests) can name them;
 // the opaque types and `wolf_ffi_start` are already crate-root `pub` items.
 pub use ffi::{
-    FfiColor, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent, FfiViewport,
+    FfiColor, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiPageMouse, FfiScrollEvent,
+    FfiViewport,
 };
 
 /// How long [`wolf_ffi_app_state_flush`] blocks waiting for the state writer
@@ -140,6 +141,18 @@ mod ffi {
         grid: u64,
         row: u32,
         col: u32,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+    }
+
+    // A press, drag or release over an edit-in-place page from Swift; `button`/`action` per
+    // `mod mouse_button`/`mod mouse_action`, `clicks` the press's click count.
+    #[swift_bridge(swift_repr = "struct")]
+    struct FfiPageMouse {
+        button: u8,
+        action: u8,
+        clicks: u32,
         ctrl: bool,
         shift: bool,
         alt: bool,
@@ -640,6 +653,9 @@ mod ffi {
         // Hands core `view`, what window `win`'s edit-in-place page answered to `view()`, unread;
         // a no-op when the core is gone.
         fn page_view(&self, win: i64, view: String);
+        // Hands core `hit`, what window `win`'s edit-in-place page answered to `hit()` at the
+        // pointer, unread with `ev`; a no-op on an unknown discriminant or a gone core.
+        fn page_mouse(&self, win: i64, hit: String, ev: FfiPageMouse);
         // Whether pane `win` can go Back in its navigation history; a snapshot read with no RPC.
         // False for an unknown window, a never-navigated pane, the terminal drawer, or a gone core.
         fn history_can_back(&self, win: i64) -> bool;

@@ -497,6 +497,17 @@ extension PaneContainerView {
         injectionTime: .atDocumentStart,
         forMainFrameOnly: true, in: Self.previewWorld))
 
+    // The page's presses, drags and releases, posted at once, which an edit-in-place page asks
+    // `hit()` about and a preview's ignores (`pageMouse(win:_:)`).
+    config.userContentController.add(
+      PageMouseHandler(win: win, container: self), contentWorld: Self.previewWorld,
+      name: PagePresentationSeam.mouseHandlerName)
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: PagePresentationSeam.mouseScriptJS,
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true, in: Self.previewWorld))
+
     // Core's page logic, on every page since Edit and Preview keep the web view; only an
     // edit-in-place page is presented a frame (`presentPageFrames(_:)`).
     config.userContentController.addUserScript(
@@ -829,6 +840,7 @@ extension PaneContainerView {
     pageGridSizes[win] = nil
     pageShapesAsked[win] = nil
     forgetPageRecords(win: win)
+    pageHits[win] = nil
     if cellAnchor.cell?.win == win {
       cellAnchor.clear()
     }

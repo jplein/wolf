@@ -10,7 +10,8 @@ import XCTest
 /// presentation carries, when a page is asked its grid and what is sent of its answer, the scripts
 /// that tell the page, the box a page's answer for a cell decodes to, and where a menu anchored
 /// to a cell of the presented grid opens and which of the page's answers it holds, and when a
-/// page is asked its view and which answer goes to core. Whether the page draws what it is given
+/// page is asked its view and which answer goes to core, and which press, drag or release the
+/// page posts asks its `hit()` next. Whether the page draws what it is given
 /// is the question of `EditInPlaceFrameTests` in `WolfMacOSTests`, and what core does with a view
 /// that of `EditInPlaceScrollTests`.
 ///
@@ -31,6 +32,9 @@ import XCTest
 /// | PP13 | `testThePageScrollChannelPostsUnderAnUnsharedName` |
 /// | PP14 | `testAPageIsHandedAMatchStringOnlyWhenOneDiffersFromTheOneItHolds` |
 /// | PP15 | `testThePaintScriptsHandTheStringToThePageLogic` |
+/// | PP16 | `testThePagePressChannelPostsUnderAnUnsharedName` |
+/// | PP17 | `testAPostedPressDecodesAndAnyOtherBodyDecodesToNil` |
+/// | PP18 | `testOneHitAskIsOutAndADragWaitingLastGivesWayToTheNext` |
 final class PagePresentationSeamTests: XCTestCase {
 
   /// The shape the grid cases start from.
@@ -517,5 +521,114 @@ final class PagePresentationSeamTests: XCTestCase {
         + "window.__wolfInPlace.present(P, y);\n"
         + "return 1;",
       "the swap that presents without painting must hold no paint call")
+  }
+
+  // MARK: - PP16
+
+  /// PP16. The page's presses post under a name of their own on the content controller every
+  /// page handler shares, and the ask of `hit()` passes its two arguments to the page logic.
+  func testThePagePressChannelPostsUnderAnUnsharedName() {
+    let name = PagePresentationSeam.mouseHandlerName
+    for other in [
+      PreviewSeam.clickFocusHandlerName, PreviewScrollSeam.stateHandlerName,
+      PreviewCopySeam.selectionHandlerName, PagePresentationSeam.scrollHandlerName,
+    ] {
+      XCTAssertNotEqual(
+        name, other,
+        "the page's press channel shares one WKUserContentController with \(other), where a"
+          + " duplicate name replaces the other handler and kills a channel with no error")
+    }
+    XCTAssertTrue(
+      PagePresentationSeam.mouseScriptJS.contains("window.webkit.messageHandlers.\(name)"),
+      "the press script must post to window.webkit.messageHandlers.\(name); it reads"
+        + " \(PagePresentationSeam.mouseScriptJS.debugDescription)")
+    XCTAssertEqual(
+      [PagePresentationSeam.xArgumentName, PagePresentationSeam.yArgumentName], ["x", "y"],
+      "the hit ask's argument names are the keys its caller's arguments use")
+    XCTAssertEqual(
+      PagePresentationSeam.hitJS,
+      "if (!window.__wolfInPlace) { return null; }\n"
+        + "return window.__wolfInPlace.hit(x, y);",
+      "the hit ask must answer the page logic's hit(x, y) at its two arguments, and null without"
+        + " the page logic, which core reads as a press on nothing")
+  }
+
+  // MARK: - PP17
+
+  /// PP17. A body of the shape the press script posts decodes to its event, and a body of any
+  /// other shape to `nil`, which asks nothing. The bodies are dictionaries of `NSNumber`s, as
+  /// WebKit hands over a posted object.
+  func testAPostedPressDecodesAndAnyOtherBodyDecodesToNil() {
+    let posted: [String: Any] = [
+      "a": NSNumber(value: 1), "x": NSNumber(value: 10.5), "y": NSNumber(value: 20),
+      "n": NSNumber(value: 2), "c": NSNumber(value: false), "s": NSNumber(value: true),
+      "o": NSNumber(value: false),
+    ]
+    XCTAssertEqual(
+      PagePresentationSeam.pageMouse(posted as NSDictionary),
+      PagePresentationSeam.PageMouse(
+        action: .release, x: 10.5, y: 20, clicks: 2, ctrl: false, shift: true, alt: false),
+      "the body \(posted) must decode to a release at (10.5, 20) of a double click with Shift"
+        + " held; another action sends core another gesture step, and nil drops the release")
+
+    var unknown = posted
+    unknown["a"] = NSNumber(value: firstUnknownDiscriminant(MouseAction.bridgeTable))
+    var noAlt = posted
+    noAlt["o"] = nil
+    var textX = posted
+    textX["x"] = "10" as NSString
+    let refused: [(body: Any?, what: String)] = [
+      (unknown as NSDictionary, "an action past mod mouse_action's constants"),
+      (noAlt as NSDictionary, "no Option key"),
+      (textX as NSDictionary, "a left offset that is a string"),
+      ("press" as NSString, "a string, no dictionary"),
+      (nil, "no body"),
+    ]
+    for c in refused {
+      XCTAssertNil(
+        PagePresentationSeam.pageMouse(c.body),
+        "a body of \(c.what), \(String(describing: c.body)), must decode to nil, asking nothing;"
+          + " an event means the container asks the page about a press it never posted")
+    }
+  }
+
+  // MARK: - PP18
+
+  /// PP18. One ask of `hit()` is out at a time; what is posted meanwhile waits in order, a drag
+  /// in the place of a drag that waits last, and a press or a release is never dropped.
+  func testOneHitAskIsOutAndADragWaitingLastGivesWayToTheNext() {
+    typealias Mouse = PagePresentationSeam.PageMouse
+    let at = { (action: MouseAction, x: Double) in
+      Mouse(action: action, x: x, y: 40, clicks: 1, ctrl: false, shift: false, alt: false)
+    }
+    let press = at(.press, 10)
+    let d1 = at(.drag, 20)
+    let d2 = at(.drag, 30)
+    let release = at(.release, 30)
+    let press2 = at(.press, 50)
+    var asks = PagePresentationSeam.HitAsks()
+    XCTAssertEqual(
+      asks.add(press), press,
+      "a press with no ask out must be asked about at once; nil means no press reaches core")
+    for (mouse, what) in [(d1, "a drag"), (d2, "a second drag"), (release, "the release")] {
+      XCTAssertNil(
+        asks.add(mouse),
+        "\(what), \(mouse), posted while an ask is out must wait; an event means two asks are"
+          + " out, and their answers may reach core out of order")
+    }
+    let next = [asks.answered(), asks.answered(), asks.answered()]
+    XCTAssertEqual(
+      next, [d2, release, nil],
+      "the answers must ask about the second drag, which took the first's place, then the"
+        + " release, then nothing; left is what each answered() gave. The first drag means drags"
+        + " queue without bound, and the release missing means a drag took its place")
+    XCTAssertEqual(
+      asks.add(press2), press2,
+      "a press after the last answer, no ask being out, must be asked about at once; nil means"
+        + " the asks stay marked out and the page's presses never reach core again")
+    XCTAssertEqual(
+      asks.asks, 4,
+      "four asks went, for the press, the second drag, the release and the next press; left is"
+        + " the asks counted")
   }
 }

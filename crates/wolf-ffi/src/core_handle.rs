@@ -13,9 +13,9 @@ use crate::{
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiEndReply, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize,
     FfiHistoryEntry, FfiInPlace, FfiInPlaceFrame, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent,
-    FfiOpenItem, FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiPushedBody,
-    FfiScrollEvent, FfiSearch, FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo, FfiToast,
-    FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
+    FfiOpenItem, FfiPageMouse, FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum,
+    FfiPushedBody, FfiScrollEvent, FfiSearch, FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo,
+    FfiToast, FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
 use wolf_core::markdown::{presentation, preview_colour_properties, projection};
@@ -1827,6 +1827,20 @@ impl WolfCoreHandle {
         })
     }
 
+    /// Hands core `hit`, what window `win`'s edit-in-place page answered to `hit(x, y)` at the
+    /// pointer, unread with `ev` as [`InputEvent::PageMouse`], as specs/edit-in-place.md#clicks
+    /// says. A no-op on an unrecognized button or action discriminant, or once the core is shut
+    /// down.
+    pub fn page_mouse(&self, win: i64, hit: String, ev: FfiPageMouse) {
+        guarded(Some(self), (), || {
+            if let Some(event) = page_mouse_from_ffi(win, hit, &ev) {
+                if let Some(core) = self.core.borrow().as_ref() {
+                    core.send_input(event);
+                }
+            }
+        })
+    }
+
     /// Whether pane `win` has an older entry to go Back to in its per-pane
     /// navigation history.
     ///
@@ -2314,21 +2328,9 @@ fn terminal_target_from_ffi(win: i64, target: u8) -> Option<TerminalTarget> {
 /// modules. `grid` / `row` / `col` are forwarded verbatim (grid-local under
 /// `ext_multigrid`).
 pub(crate) fn mouse_event_from_ffi(ev: &FfiMouseEvent) -> Option<MouseEvent> {
-    let button = match ev.button {
-        mouse_button::LEFT => MouseButton::Left,
-        mouse_button::RIGHT => MouseButton::Right,
-        mouse_button::MIDDLE => MouseButton::Middle,
-        _ => return None,
-    };
-    let action = match ev.action {
-        mouse_action::PRESS => MouseAction::Press,
-        mouse_action::RELEASE => MouseAction::Release,
-        mouse_action::DRAG => MouseAction::Drag,
-        _ => return None,
-    };
     Some(MouseEvent {
-        button,
-        action,
+        button: mouse_button_from_ffi(ev.button)?,
+        action: mouse_action_from_ffi(ev.action)?,
         grid: ev.grid,
         row: ev.row,
         col: ev.col,
@@ -2336,6 +2338,43 @@ pub(crate) fn mouse_event_from_ffi(ev: &FfiMouseEvent) -> Option<MouseEvent> {
         shift: ev.shift,
         alt: ev.alt,
     })
+}
+
+/// Maps `ev` and `hit`, what window `win`'s edit-in-place page answered under the pointer, into
+/// an [`InputEvent::PageMouse`], or `None` if `ev`'s `button` or `action` carries an
+/// unrecognized discriminant. `hit` is carried unread.
+pub(crate) fn page_mouse_from_ffi(win: i64, hit: String, ev: &FfiPageMouse) -> Option<InputEvent> {
+    Some(InputEvent::PageMouse {
+        win,
+        hit,
+        button: mouse_button_from_ffi(ev.button)?,
+        action: mouse_action_from_ffi(ev.action)?,
+        clicks: ev.clicks,
+        ctrl: ev.ctrl,
+        shift: ev.shift,
+        alt: ev.alt,
+    })
+}
+
+/// The [`MouseButton`] of a [`mouse_button`] discriminant, or `None` for an unrecognized one or
+/// for `NONE`, which only [`WolfCoreHandle::terminal_mouse`] takes.
+pub(crate) fn mouse_button_from_ffi(button: u8) -> Option<MouseButton> {
+    match button {
+        mouse_button::LEFT => Some(MouseButton::Left),
+        mouse_button::RIGHT => Some(MouseButton::Right),
+        mouse_button::MIDDLE => Some(MouseButton::Middle),
+        _ => None,
+    }
+}
+
+/// The [`MouseAction`] of a [`mouse_action`] discriminant, or `None` for an unrecognized one.
+pub(crate) fn mouse_action_from_ffi(action: u8) -> Option<MouseAction> {
+    match action {
+        mouse_action::PRESS => Some(MouseAction::Press),
+        mouse_action::RELEASE => Some(MouseAction::Release),
+        mouse_action::DRAG => Some(MouseAction::Drag),
+        _ => None,
+    }
 }
 
 /// Maps an [`FfiScrollEvent`] into a [`wolf_core::ScrollEvent`], or `None` if the

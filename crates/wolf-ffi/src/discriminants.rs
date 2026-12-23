@@ -289,12 +289,13 @@ pub(crate) mod focus_dir {
 }
 
 /// The mouse-button discriminants packed into
-/// [`FfiMouseEvent::button`](crate::FfiMouseEvent::button), mirroring the variant order of
+/// [`FfiMouseEvent::button`](crate::FfiMouseEvent::button) and
+/// [`FfiPageMouse::button`](crate::FfiPageMouse::button), mirroring the variant order of
 /// [`wolf_core::MouseButton`].
 ///
 /// The single source of truth shared with the Swift `MouseButton` and
 /// the `tests/mouse_scroll.rs` discriminant contract, consumed by
-/// [`mouse_event_from_ffi`](crate::core_handle::mouse_event_from_ffi).
+/// [`mouse_button_from_ffi`](crate::core_handle::mouse_button_from_ffi).
 pub(crate) mod mouse_button {
     discriminants! {
         u8;
@@ -310,12 +311,13 @@ pub(crate) mod mouse_button {
 }
 
 /// The mouse-action discriminants packed into
-/// [`FfiMouseEvent::action`](crate::FfiMouseEvent::action), mirroring the variant order of
+/// [`FfiMouseEvent::action`](crate::FfiMouseEvent::action) and
+/// [`FfiPageMouse::action`](crate::FfiPageMouse::action), mirroring the variant order of
 /// [`wolf_core::MouseAction`].
 ///
 /// The single source of truth shared with the Swift `MouseAction` and
 /// `tests/mouse_scroll.rs`, consumed by
-/// [`mouse_event_from_ffi`](crate::core_handle::mouse_event_from_ffi).
+/// [`mouse_action_from_ffi`](crate::core_handle::mouse_action_from_ffi).
 pub(crate) mod mouse_action {
     discriminants! {
         u8;
