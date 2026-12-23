@@ -38,8 +38,8 @@
 //! only when the tree's shape, the drawer or the zoom changed, never for a weight alone, since a
 //! rebuild destroys every paned, the one a drag is moving included.
 //!
-//! Every split, close, focus, zoom, drawer toggle, divider drag and placed file goes to core as
-//! an operation, and one sent outside a wake reads the layout at once
+//! Every split, close, focus, zoom, drawer toggle, divider drag, pane drag and placed file goes to
+//! core as an operation, and one sent outside a wake reads the layout at once
 //! ([`PaneInner::apply_layout`]).
 //!
 //! ## Layout restore
@@ -118,6 +118,7 @@ use crate::frame_stats::Bucket;
 use crate::grid_canvas::GridCanvas;
 use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
+use crate::pane_drag::PaneDrag;
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
@@ -131,6 +132,7 @@ use crate::{grid_size_for, CellMetrics};
 
 mod cmdline;
 mod divider;
+mod drag;
 mod paint;
 mod pointer;
 mod preview;
@@ -141,6 +143,7 @@ use cmdline::strip_height;
 use divider::{
     build_drawer_paned, build_layout_widget, reapply_drawer_divider, BuildCtx, DividerGuard,
 };
+use drag::HeldPress;
 use paint::PaneSample;
 use statusbar_font::{strip_font, ui_font_family};
 
@@ -411,6 +414,11 @@ struct PaneInner {
     /// [`crate::scrollbar`] gives — an indicator that never claimed to take any
     /// beats a control that visibly refuses it.
     pum_area: gtk::DrawingArea,
+    /// The fill over a pane drag's drop target, a child of the tab page's `gtk::Overlay`
+    /// placed in the `container`'s space, as the popup is, and shown only while a drag is over
+    /// a target.
+    /// `can_target(false)`, so it takes no pointer event from the panes under it.
+    drop_area: gtk::DrawingArea,
     /// How many lines back from the newest the toast is scrolled.
     toast_scroll: Cell<usize>,
     /// The toast's own carried sub-threshold scroll remainder.
@@ -488,6 +496,10 @@ struct PaneInner {
     /// The pane area's size in cells last sent as `PaneOp::SetArea`, so
     /// [`Self::resize_global`] sends one only when it changes.
     sent_area: Cell<Option<(u16, u16)>>,
+    /// The pane drag a press arms, by [`crate::pane_drag`]'s rules.
+    pane_drag: Cell<PaneDrag>,
+    /// The press a pane drag holds back, until it comes up as a click or the drag ends.
+    held_press: Cell<Option<HeldPress>>,
 }
 
 /// A pane [`PaneInner::readiness`] counts: its id, its grid and the size it last requested.
@@ -1118,6 +1130,16 @@ impl PaneInner {
                     }
                 });
             }
+            {
+                // GTK cancels the sequence when a rebuild unparents the area, and on another
+                // button's press, which `drag-end` follows with no button.
+                let weak = weak.clone();
+                gesture.connect_cancel(move |_g, _sequence| {
+                    if let Some(inner) = weak.upgrade() {
+                        inner.cancel_pane_drag();
+                    }
+                });
+            }
             gesture.connect_drag_end(move |g, off_x, off_y| {
                 if let Some(inner) = weak.upgrade() {
                     inner.on_pane_release(pane_id, off_x, off_y, g);
@@ -1225,7 +1247,7 @@ impl PaneInner {
     /// (`specs/pane-model.md#focus`), and parks GTK keyboard focus on the PERSISTENT cmdline
     /// strip.
     ///
-    /// Reached from an area's primary press ([`Self::on_pane_press`]) and from a press in
+    /// Reached from an area's primary press ([`Self::press_pane`]) and from a press in
     /// a preview's page, through the web view's click gesture that
     /// [`Self::sync_preview_view`] connects.
     ///
@@ -1420,6 +1442,13 @@ impl PaneHandle {
         self.inner.pum_area.clone()
     }
 
+    /// The fill over a pane drag's drop target, a child of the tab page's `gtk::Overlay` below
+    /// the empty state, the toast and the popup.
+    #[must_use]
+    pub fn drop_widget(&self) -> gtk::DrawingArea {
+        self.inner.drop_area.clone()
+    }
+
     /// Reacts to a render wake (see [`PaneInner::on_render_wake`]).
     pub fn on_render_wake(&self) {
         // `pane.wake`: once per refreshed tab, also reached from launch and restart, so its count may
@@ -1602,6 +1631,12 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
         .visible(false)
         .can_target(false)
         .build();
+    let drop_area = gtk::DrawingArea::builder()
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Start)
+        .visible(false)
+        .can_target(false)
+        .build();
 
     let pane_area = gtk::Box::new(gtk::Orientation::Vertical, 0);
     pane_area.set_hexpand(true);
@@ -1636,6 +1671,7 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
         cmdline_area: cmdline_area.clone(),
         toast_area: toast_area.clone(),
         pum_area: pum_area.clone(),
+        drop_area: drop_area.clone(),
         toast_scroll: Cell::new(0),
         toast_scroll_acc: Cell::new(ScrollAccumulator::new()),
         toast_lines: Cell::new(0),
@@ -1657,6 +1693,8 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
         pending_terminal: RefCell::new(None),
         sent_global: Cell::new(None),
         sent_area: Cell::new(None),
+        pane_drag: Cell::new(PaneDrag::new()),
+        held_press: Cell::new(None),
     });
 
     {
@@ -1695,6 +1733,27 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
             glib::Propagation::Stop
         });
         toast_area.add_controller(scroll);
+    }
+    drop_area.set_draw_func(|_area, cr, w, h| {
+        drag::paint_drop_fill(cr, f64::from(w), f64::from(h));
+    });
+    {
+        // Capture phase, around the strip an armed press focuses: Escape cancels a pane drag before
+        // the window's own key controller forwards it to Neovim.
+        let weak = Rc::downgrade(&inner);
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_keys, keyval, _keycode, _state| {
+            let taken = weak
+                .upgrade()
+                .is_some_and(|inner| inner.cancel_pane_drag_on_key(keyval));
+            if taken {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        inner.container.add_controller(keys);
     }
 
     PaneHandle { inner }

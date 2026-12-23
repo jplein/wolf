@@ -192,6 +192,7 @@ mod lighthouse;
 mod new_tab;
 mod open_folder;
 mod packaged;
+mod pane_drag;
 mod panes;
 mod pointer;
 mod pointer_harness;
@@ -732,6 +733,14 @@ exit_bands! {
     /// The exit codes of `packaged::packaged_terminfo_scenario`'s second leg, past its first
     /// leg's 11, 31 and 40.
     PK_TI_EXITS = 41..=44;
+    /// The exit codes `pane_drag::PDA_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    PDA_EXITS = 45..=52;
+    /// The exit codes `pane_drag::PDB_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40, up to
+    /// its click's release; the rest are [`PDB_HOLD_EXITS`].
+    PDB_EXITS = 53..=56;
+    /// The exit codes of `pane_drag::PDB_BODY`'s `wtype` holding Ctrl+Alt, below
+    /// [`DD_EXITS`], since [`PDB_EXITS`] fills the codes up to [`SS_LATE_EXITS`].
+    PDB_HOLD_EXITS = 69..=70;
 }
 
 /// No two scenario exit bands share a code, so an exit code names one scenario's leg.

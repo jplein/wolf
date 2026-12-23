@@ -40,6 +40,11 @@
 //! event carrying the whole step count; and, while the program tracks the mouse and the
 //! tab holds the focus, buttonless motion. Only the primary press focuses the pane.
 //!
+//! A press that arms a pane drag ([`crate::pane_drag`]) sends nothing: `drag.rs` holds it back,
+//! and when it comes up as a click delivers it, with the modifiers of its press, then its
+//! release. While a press is held or a pane dragged, the wheel and a terminal pane's buttonless
+//! motion send nothing either.
+//!
 //! While the picker or the empty state is up, the pointer picks the overlay child
 //! rather than a pane `DrawingArea`, so none of these controllers run — no
 //! `is_open()` guard is needed here (do not add one).
@@ -132,15 +137,8 @@ impl PaneInner {
         })
     }
 
-    /// Press: FOCUS FIRST, then the mouse event, then pin the drag grid + button.
-    ///
-    /// The ordering is guaranteed rather than hoped for: `focus_win` and `send_mouse`
-    /// are enqueued on the SAME ordered input channel, so nvim sees the focus change
-    /// before the press.
-    ///
-    /// The gesture takes every button, for terminal panes ([`Self::on_terminal_press`]); an
-    /// editor pane returns at once on any button but the primary, before focusing anything
-    /// and without pinning, so it stays primary-only.
+    /// The gesture's press at pane-local `(x, y)`: held back when it arms a pane drag
+    /// ([`Self::hold_pane_press`]), else the pane's at once ([`Self::press_pane`]).
     pub(super) fn on_pane_press(
         self: &Rc<Self>,
         pane_id: PaneId,
@@ -151,8 +149,34 @@ impl PaneInner {
         // The press is the ONE callback that reads the live button; every later
         // one reuses this number (see `send_pane_mouse`).
         let button = g.current_button();
+        let state = g.current_event_state();
+        if self.hold_pane_press(pane_id, button, (x, y), state) {
+            return;
+        }
+        self.press_pane(pane_id, button, (x, y), state);
+    }
+
+    /// Press: FOCUS FIRST, then the mouse event, then pin the drag grid + button.
+    ///
+    /// The ordering is guaranteed rather than hoped for: `focus_win` and `send_mouse`
+    /// are enqueued on the SAME ordered input channel, so nvim sees the focus change
+    /// before the press.
+    ///
+    /// The gesture takes every button, for terminal panes ([`Self::on_terminal_press`]); an
+    /// editor pane returns at once on any button but the primary, before focusing anything
+    /// and without pinning, so it stays primary-only.
+    ///
+    /// `at` is pane-local, and `state` the modifiers the press is sent with: the gesture's own,
+    /// or those of a press a pane drag held back.
+    pub(super) fn press_pane(
+        self: &Rc<Self>,
+        pane_id: PaneId,
+        button: u32,
+        at: (f64, f64),
+        state: gdk::ModifierType,
+    ) {
         if let Some(session) = self.pane_terminal(pane_id) {
-            self.on_terminal_press(pane_id, session, button, (x, y), g);
+            self.on_terminal_press(pane_id, session, button, at, state);
             return;
         }
         if button != gdk::BUTTON_PRIMARY {
@@ -163,7 +187,7 @@ impl PaneInner {
         let Some(target) = self.grid_and_dims(pane_id) else {
             return;
         };
-        self.send_pane_mouse(target, MouseAction::Press, button, x, y, g);
+        self.send_pane_mouse(target, MouseAction::Press, button, at.0, at.1, state);
         if let Some(p) = self.panes.borrow().get(&pane_id) {
             p.drag_grid.set(Some(target.grid));
             p.drag_button.set(Some(button));
@@ -179,6 +203,9 @@ impl PaneInner {
         off_y: f64,
         g: &gtk::GestureDrag,
     ) {
+        if self.follow_pane_drag(pane_id, off_x, off_y, g) {
+            return;
+        }
         if let Some((session, button, x, y)) = self.terminal_drag_point(pane_id, off_x, off_y, g) {
             let button = terminal_input::mouse_button(button);
             let state = g.current_event_state();
@@ -189,24 +216,31 @@ impl PaneInner {
         let Some((target, button, x, y)) = self.drag_point(pane_id, off_x, off_y, g) else {
             return;
         };
-        self.send_pane_mouse(target, MouseAction::Drag, button, x, y, g);
+        let state = g.current_event_state();
+        self.send_pane_mouse(target, MouseAction::Drag, button, x, y, state);
     }
 
-    /// Release at the current point, then unpin the drag grid and button.
+    /// Release at the current point, then unpin the drag grid and button. A pane drag's
+    /// release is its own ([`Self::release_pane_drag`]), but for a held press that comes up as a
+    /// click, which is delivered first and whose release then goes on as any other.
     pub(super) fn on_pane_release(
-        &self,
+        self: &Rc<Self>,
         pane_id: PaneId,
         off_x: f64,
         off_y: f64,
         g: &gtk::GestureDrag,
     ) {
+        if self.release_pane_drag() {
+            return;
+        }
         if let Some((session, button, x, y)) = self.terminal_drag_point(pane_id, off_x, off_y, g) {
             let button = terminal_input::mouse_button(button);
             let state = g.current_event_state();
             let kind = TerminalMouseKind::Release;
             self.send_terminal_mouse(pane_id, session, kind, button, (x, y), state);
         } else if let Some((target, button, x, y)) = self.drag_point(pane_id, off_x, off_y, g) {
-            self.send_pane_mouse(target, MouseAction::Release, button, x, y, g);
+            let state = g.current_event_state();
+            self.send_pane_mouse(target, MouseAction::Release, button, x, y, state);
         }
         // Unpin even when the send was skipped, so a failed lookup cannot strand a
         // stale grid (or button) into the NEXT drag.
@@ -218,15 +252,16 @@ impl PaneInner {
     }
 
     /// A press on terminal pane `pane_id` showing `session`: the primary button also focuses
-    /// the pane, then primary, middle and secondary each send a press and pin the session and
-    /// the button for the drag. Core decides between the program's mouse tracking and a selection.
+    /// the pane, then primary, middle and secondary each send a press, with the modifiers of
+    /// `state`, and pin the session and the button for the drag. Core decides between the
+    /// program's mouse tracking and a selection.
     fn on_terminal_press(
         self: &Rc<Self>,
         pane_id: PaneId,
         session: TerminalId,
         button: u32,
         at: (f64, f64),
-        g: &gtk::GestureDrag,
+        state: gdk::ModifierType,
     ) {
         let Some(mouse_button) = terminal_input::mouse_button(button) else {
             return;
@@ -234,7 +269,6 @@ impl PaneInner {
         if button == gdk::BUTTON_PRIMARY {
             self.on_pane_clicked(pane_id);
         }
-        let state = g.current_event_state();
         let kind = TerminalMouseKind::Press;
         self.send_terminal_mouse(pane_id, session, kind, Some(mouse_button), at, state);
         if let Some(p) = self.panes.borrow().get(&pane_id) {
@@ -370,8 +404,9 @@ impl PaneInner {
     /// ever reported `0` the seam would refuse it, the `Release` would be dropped
     /// silently, and nvim would be stranded mid-drag in visual mode. Pinning costs one
     /// `Cell` and removes that failure mode entirely. The MODIFIERS, by contrast, are
-    /// re-read LIVE on every callback, so a modifier pressed or released mid-drag takes
-    /// effect at once. Both still go through the one pure seam, which is why the pinned
+    /// `state`, which each callback re-reads LIVE, so a modifier pressed or released
+    /// mid-drag takes effect at once; only a press a pane drag held back is sent with the
+    /// modifiers of its press. Both still go through the one pure seam, which is why the pinned
     /// value is the raw GDK NUMBER rather than an already-translated
     /// `wolf_core::MouseButton`: the seam stays the single place that decides which
     /// buttons are forwarded and how the modifier bits map.
@@ -382,9 +417,9 @@ impl PaneInner {
         button: u32,
         x: f64,
         y: f64,
-        g: &gtk::GestureDrag,
+        state: gdk::ModifierType,
     ) {
-        let Some(input) = mouse::mouse_input(button, g.current_event_state()) else {
+        let Some(input) = mouse::mouse_input(button, state) else {
             return;
         };
         // GTK gives pane-local coordinates, `cell_at` wants grid-local; a press in the strip or a gutter
@@ -428,7 +463,7 @@ impl PaneInner {
     ///
     /// **This method NEVER changes focus** — no `focus_win`, no `PaneOp::Focus`,
     /// no `grab_focus`. Scrolling a background pane must leave the keyboard exactly
-    /// where it was.
+    /// where it was. While a pane drag holds a press or drags a pane, it sends nothing.
     pub(super) fn on_pane_scroll(
         &self,
         pane_id: PaneId,
@@ -436,6 +471,9 @@ impl PaneInner {
         unit: gdk::ScrollUnit,
         state: gdk::ModifierType,
     ) {
+        if self.pane_drag_active() {
+            return;
+        }
         if let Some(session) = self.pane_terminal(pane_id) {
             self.on_terminal_scroll(pane_id, session, dy, unit, state);
             return;
@@ -534,8 +572,8 @@ impl PaneInner {
     }
 
     /// Records the last widget-local pointer position for the scroll handler, and over a
-    /// terminal pane with no drag pinned sends the motion as [`terminal_input::sends_motion`]
-    /// answers.
+    /// terminal pane with no drag pinned and no pane drag active sends the motion as
+    /// [`terminal_input::sends_motion`] answers.
     pub(super) fn record_pointer(&self, pane_id: PaneId, x: f64, y: f64, state: gdk::ModifierType) {
         let session = {
             let panes = self.panes.borrow();
@@ -543,7 +581,7 @@ impl PaneInner {
                 return;
             };
             p.pointer.set((x, y));
-            if p.drag_terminal.get().is_some() {
+            if p.drag_terminal.get().is_some() || self.pane_drag_active() {
                 return;
             }
             p.terminal.get()

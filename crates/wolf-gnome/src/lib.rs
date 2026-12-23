@@ -10,6 +10,8 @@
 //! - [`grid_size_for`]: the pixel-to-grid geometry the window's resize handler uses.
 //! - [`cell_at`]: a widget-local pointer position to the grid cell it lands on.
 //! - [`mouse`]: GDK button and scroll events to Neovim's mouse grammar.
+//! - [`mod@pane_drag`]: which press arms a pane drag, when it starts, and what its release, Escape
+//!   and a cancelled gesture do.
 //! - [`cursor`]: the cursor's geometry and mode-aware colours.
 //! - [`mod@cell_metrics_math`]: the cell height and baseline the configured `line-height` drives.
 //! - [`mod@editor_inset`]: the chrome around a pane's text grid, as arithmetic.
@@ -100,7 +102,7 @@
 //! saved through `wolf_core::InputEvent::Save` / `InputEvent::SaveBufferAs` — the primary
 //! menu's Save and Save As items and `Ctrl+Shift+S`, with Save As (and Save on a
 //! nameless buffer) presenting a native dialog of its own
-//! ([`mod@save_ui`]). Click-to-position, drag-to-select and
+//! ([`mod@save_ui`]). Click-to-position, drag-to-select, a pane drag and
 //! vertical scroll ARE wired (per-pane, in [`pane_view`]); horizontal scroll, the
 //! non-primary buttons over an editor pane and kinetic scrolling are not. Theming is
 //! ONE-DIRECTIONAL: the configured `appearance` is resolved against the desktop's
@@ -170,6 +172,7 @@ mod overlay_style;
 #[path = "overlays/palette.rs"]
 pub mod palette;
 pub mod pane_damage;
+pub mod pane_drag;
 pub mod pane_view;
 pub mod persistence;
 #[path = "overlays/picker.rs"]

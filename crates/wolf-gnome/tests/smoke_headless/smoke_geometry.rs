@@ -457,10 +457,10 @@ pub(crate) fn assert_probe_cell_and_pane_origin_at(
          column {col}, but both must be >= {MIN_PROBE_CELL}. `(1, 1)` is exactly where the cursor \
          already was, so a `(1, 1)` readback means THE PRESS NEVER REACHED NEOVIM and every delta \
          below would be measuring a no-op. Check, in order: (1) \
-         `pane_view/pointer.rs::on_pane_press` \
-         still calls `self.send_pane_mouse(target, MouseAction::Press, button, x, y, g)`; (2) the \
-         `gtk::GestureDrag` built in `pane_view.rs::make_pane_area` still has \
-         `set_button(gdk::BUTTON_PRIMARY)` and the injected button is still \
+         `pane_view/pointer.rs::press_pane` still calls \
+         `self.send_pane_mouse(target, MouseAction::Press, button, at.0, at.1, state)`; (2) \
+         the `gtk::GestureDrag` built in `pane_view.rs::make_pane_area` still takes every \
+         button, `set_button(0)`, and the injected button is still \
          {POINTER_BUTTON_LEFT}; (3) \
          `pane_view/pointer.rs::grid_and_dims` resolved a grid at all (an \
          unbound pane sends nothing); (4) the helper really delivered — its stderr is echoed by \

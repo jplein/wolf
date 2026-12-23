@@ -983,7 +983,7 @@ fn click_positions_the_cursor_under_cage() {
          ({PROBE_X}, {PROBE_Y}) -> line {l0}, column {c0} (raw {raw0:?}); target click \
          ({target_x}, {target_y}) -> line {l1}, column {c1} (raw {raw1:?}); cell_w {}, cell_h {}; \
          derived pane origin ({origin_x}, {origin_y}). A delta of ZERO means the press never \
-         reached Neovim at all — check `pane_view/pointer.rs::on_pane_press` still calls \
+         reached Neovim at all — check `pane_view/pointer.rs::press_pane` still calls \
          `send_pane_mouse`. A WRONG NON-ZERO delta means the pixel->cell scale disagrees between \
          this test and the app — check that WOLF_FONT_PT = {SMOKE_FONT_PT} really reached the app \
          (`app::font_pt_override` feeding `config_seam::resolve_font_pt`) and that the \
@@ -1224,7 +1224,7 @@ fn drag_selects_a_range_under_cage() {
          plus `<LeftRelease>` at a DIFFERENT cell enters charwise visual mode WITHOUT any \
          `<LeftDrag>`, with identical marks and cursor. So an empty mode here means Neovim \
          received neither the press nor the release as a mouse event — check \
-         `pane_view/pointer.rs::on_pane_press` and `on_pane_release` still call `send_pane_mouse`. \
+         `pane_view/pointer.rs::press_pane` and `on_pane_release` still call `send_pane_mouse`. \
          A DIFFERENT non-empty mode (`V` linewise, CTRL-V blockwise) would instead mean the \
          encoded modifiers are wrong. Raw readback was {raw_a:?}; PNG kept at {}.",
         out_png.display()

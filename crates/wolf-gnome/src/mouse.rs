@@ -72,6 +72,10 @@ pub struct MouseInput {
 /// `"A-"`, in that fixed order), so forwarding it would be meaningless. Any other
 /// modifier bit (`LOCK_MASK` for Caps Lock, the button masks, …) is outside that
 /// grammar and is likewise ignored.
+///
+/// A primary press with [`crate::pane_drag::DRAG_MODIFIERS`] held, in a tab whose pane may be
+/// dragged, is the pane drag's: the pane view holds it back and hands it here only when it
+/// comes up as a click, then its release.
 #[must_use]
 pub fn mouse_input(button: u32, state: gdk::ModifierType) -> Option<MouseInput> {
     if button != gdk::BUTTON_PRIMARY {
