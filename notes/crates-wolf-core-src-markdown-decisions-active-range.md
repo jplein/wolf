@@ -161,7 +161,11 @@ The measurements are premises of [`edit_in_place_presentation.rs`](../crates/wol
 
 So the refit asks `nvim_win_text_height` from the view's top, `start_vcol` its `skipcol`, with the window's height as `max_height`. `cut` is set when that answers more rows than the window holds and ends on a line below the view's first, and that matched Neovim's `@@@` in every view of P3 and P8.
 
-The `end_row` clause is there because a top line taller than the window draws no `@@@`: P8's command with `--only ''`, `--ex "$CUT"` before `--keys 3G` and `--eval 'luaeval("_G.cut()")'` after each key step printed `[3,0,24,6,3,1]`, `[7,0,20,6,7,1]` and `[7,160,16,6,7,601]`, and only the first view ends in `@@@`.
+The `end_row` clause is there because a top line taller than the window draws no `@@@`. With `$TALL` and `$CUT` as `edit_in_place_presentation.rs`'s module doc gives them, this command printed `[3,0,24,6,3,1]`, `[7,0,20,6,7,1]` and `[7,160,16,6,7,601]`, and of those views only the first ends in `@@@` (P8):
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x12 --wolf --only '' --ex 'edit doc.md' --ex "$TALL" --ex 'lua wolf_set_in_place({ vim.api.nvim_get_current_win() })' --eval 'luaeval("wolf_set_unit_table(vim.api.nvim_get_current_buf(), vim.b.changedtick, {{1, 2}, {3, 25}, {26, 26}})")' --ex "$CUT" --keys 3G --eval 'luaeval("_G.cut()")' --keys 7G --eval 'luaeval("_G.cut()")' --keys 15gj --eval 'luaeval("_G.cut()")'
+```
 
 The cursor can stand in a `<<<` row. With the cursor in cell 3 or past, Neovim keeps `skipcol` and the cursor stands on row 0; in cell 2 (P6), or on the view's first cell (P7), it drops `skipcol` to `0`. So `presentation::build` draws the cursor's row from the column past the marker, `MARKER_CELLS` in `presentation.rs`, and the page never shows `<<<`.
 
