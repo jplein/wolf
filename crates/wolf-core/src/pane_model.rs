@@ -1,13 +1,14 @@
 //! The pane model: each tab's tree of editor panes, every pane's binding to a Neovim window, its
 //! grid and its terminal, the active pane, the zoom, the terminal drawer and its share, the
-//! restore of a saved tab, the rebinding after a Neovim restart, and the other-pane and
-//! file-open targets.
+//! restore of a saved tab, the rebinding after a Neovim restart, the other-pane and file-open
+//! targets, and a pane drag's drop target.
 //!
 //! `specs/pane-model.md` is the contract. The model is pure: no
 //! IO, no RPC and no lock. [`WolfCore::sync_panes`](crate::WolfCore::sync_panes) hands it one
 //! owned [`View`] of core per step and carries out the [`PaneEffect`]s it returns, feeding the
 //! answers of the blocking ones back in; the model's state is published as a [`PaneLayout`].
 
+mod drag;
 mod focus;
 mod restore;
 mod targets;
@@ -26,6 +27,7 @@ use crate::open_channel::OpenWait;
 use crate::render::WinBuffer;
 use crate::terminal::TerminalId;
 
+pub use drag::{drop_target, may_drag_pane, DropTarget, DROP_ZONE_SHARE};
 pub use focus::{
     bottom_most_leaf, drawer_up_target, focus_target, pick_initial_window, DrawerState, FocusHold,
     PendingFocus,
@@ -33,7 +35,7 @@ pub use focus::{
 pub use targets::{
     other_pane_target, terminal_restore, OtherPaneTarget, OtherSide, TerminalRestore,
 };
-pub use tree::{PaneRect, PaneTree};
+pub use tree::{PaneEdge, PaneRect, PaneTree};
 pub use zoom::{
     focus_origin, restore_targets, zoomed_after, zoomed_other_pane_target, RestoreTarget,
     RestoreTargets, ZoomEvent,
@@ -254,6 +256,16 @@ pub enum PaneOp {
     },
     /// Set the drawer's share of the pane area's height.
     ResizeDrawer(f64),
+    /// Move tree pane `pane` to `edge` of tree pane `target`, the tree becoming what
+    /// [`PaneTree::moved`] gives; refused while a pane is zoomed, and where `moved` refuses it.
+    Move {
+        /// The pane moved.
+        pane: PaneId,
+        /// The pane split to take it.
+        target: PaneId,
+        /// The edge of `target` that `pane` goes to.
+        edge: PaneEdge,
+    },
     /// Make this pane active, unzooming when the zoom hides it, and move Neovim to its window.
     Focus(PaneId),
     /// Zoom the active pane, or unzoom.
@@ -549,6 +561,12 @@ impl PaneModel {
             PaneOp::ResizeDrawer(share) => {
                 if let Some(share) = drawer_share(share, self.area.1) {
                     self.drawer_share = share;
+                }
+            }
+            PaneOp::Move { pane, target, edge } => {
+                let moved = self.tree.as_ref().and_then(|t| t.moved(pane, target, edge));
+                if let Some(tree) = moved.filter(|_| self.zoomed.is_none()) {
+                    self.tree = Some(tree);
                 }
             }
             PaneOp::Focus(pane) => self.focus_pane(pane, None, view, &mut fx),

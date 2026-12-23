@@ -1,6 +1,7 @@
 //! Headless tests of core's pane tree, `wolf_core::PaneTree`: splitting, removing with the
-//! survivors' proportions kept, the geometric neighbour, the verbatim restore from a
-//! `LayoutNode`, the pair fraction a divider drag writes, and the smallest pane a resize keeps.
+//! survivors' proportions kept, a move to another pane's edge and the moves it refuses, the
+//! geometric neighbour, the verbatim restore from a `LayoutNode`, the pair fraction a divider
+//! drag writes, and the smallest pane a resize keeps.
 //!
 //! A close keeps the survivors' proportions, and a divider drag moves one adjacent pair and no
 //! other weight. The smallest-pane cases are those of
@@ -10,7 +11,7 @@
 //! `Horizontal` stacks them and divides height.
 
 use wolf_core::{
-    FocusDir, LayoutNode, PaneId, PaneRect, PaneTree, SplitOrientation, MIN_PANE_COLS,
+    FocusDir, LayoutNode, PaneEdge, PaneId, PaneRect, PaneTree, SplitOrientation, MIN_PANE_COLS,
     MIN_PANE_ROWS,
 };
 
@@ -51,6 +52,17 @@ type ResizeRow = (
     f64,
     (u16, u16),
     f64,
+);
+
+/// A `moved` row: what it is, the fixture, the pane moved, its target, the edge, and the layout
+/// after the move.
+type MoveRow = (
+    &'static str,
+    LayoutNode,
+    PaneId,
+    PaneId,
+    PaneEdge,
+    LayoutNode,
 );
 
 fn approx(a: f64, b: f64) -> bool {
@@ -119,6 +131,32 @@ fn rect_of(rects: &[(PaneId, PaneRect)], id: PaneId) -> PaneRect {
 
 fn rect_is(r: PaneRect, x: f64, y: f64, w: f64, h: f64) -> bool {
     approx(r.x, x) && approx(r.y, y) && approx(r.w, w) && approx(r.h, h)
+}
+
+/// Whether `got` and `want` hold the same splits along the same orientations, the same leaves in
+/// the same order, and weights within [`EPS`] of each other.
+fn same_layout(got: &LayoutNode, want: &LayoutNode) -> bool {
+    match (got, want) {
+        (LayoutNode::Leaf(g), LayoutNode::Leaf(w)) => g == w,
+        (
+            LayoutNode::Split {
+                orientation: go,
+                weights: gw,
+                children: gc,
+            },
+            LayoutNode::Split {
+                orientation: wo,
+                weights: ww,
+                children: wc,
+            },
+        ) => {
+            go == wo
+                && approx_all(gw, ww)
+                && gc.len() == wc.len()
+                && gc.iter().zip(wc).all(|(g, w)| same_layout(g, w))
+        }
+        _ => false,
+    }
 }
 
 /// T1: a same-orientation split inserts a flat sibling after its target and re-equalizes the
@@ -717,5 +755,251 @@ fn resize_spans_the_pair_not_the_whole_area() {
         "a Vertical split nested in the right half of 80 columns spans 40, so 0.01 must clamp \
          to 10 of 40, 0.25; got {applied} and {got:?}. 0.125 means the split's extent in the \
          area was ignored"
+    );
+}
+
+/// T7: a move takes its pane out as a close does, the survivors keeping their proportions and a
+/// one-child split collapsing into its slot, then splits its target on the edge with it: beside
+/// it in a split of the edge's orientation, at half the target's weight each, which leaves every
+/// other weight as it was, or else nested with it as a pair at half each.
+#[test]
+fn a_move_closes_up_its_source_and_splits_its_target_at_half() {
+    let three = || split_node(V, &[0.2, 0.3, 0.5], vec![leaf(P1), leaf(P2), leaf(P3)]);
+    let pair = || split_node(V, &[0.3, 0.7], vec![leaf(P1), leaf(P2)]);
+    let rows: [MoveRow; 8] = [
+        (
+            "a: 1 to the left of 3 in a row at [0.2, 0.3, 0.5]",
+            three(),
+            P1,
+            P3,
+            PaneEdge::Left,
+            split_node(
+                V,
+                &[0.375, 0.3125, 0.3125],
+                vec![leaf(P2), leaf(P1), leaf(P3)],
+            ),
+        ),
+        (
+            "b: 1 to the right of 2 in the same row",
+            three(),
+            P1,
+            P2,
+            PaneEdge::Right,
+            split_node(
+                V,
+                &[0.1875, 0.1875, 0.625],
+                vec![leaf(P2), leaf(P1), leaf(P3)],
+            ),
+        ),
+        (
+            "c: 1 below 3 in the same row",
+            three(),
+            P1,
+            P3,
+            PaneEdge::Bottom,
+            split_node(
+                V,
+                &[0.375, 0.625],
+                vec![
+                    leaf(P2),
+                    split_node(HZ, &[0.5, 0.5], vec![leaf(P3), leaf(P1)]),
+                ],
+            ),
+        ),
+        (
+            "d: 1 above 3 in the same row",
+            three(),
+            P1,
+            P3,
+            PaneEdge::Top,
+            split_node(
+                V,
+                &[0.375, 0.625],
+                vec![
+                    leaf(P2),
+                    split_node(HZ, &[0.5, 0.5], vec![leaf(P1), leaf(P3)]),
+                ],
+            ),
+        ),
+        (
+            "e: 3 out of the right column onto the top of 1",
+            split_node(
+                V,
+                &[0.4, 0.6],
+                vec![
+                    leaf(P1),
+                    split_node(HZ, &[0.25, 0.75], vec![leaf(P2), leaf(P3)]),
+                ],
+            ),
+            P3,
+            P1,
+            PaneEdge::Top,
+            split_node(
+                V,
+                &[0.4, 0.6],
+                vec![
+                    split_node(HZ, &[0.5, 0.5], vec![leaf(P3), leaf(P1)]),
+                    leaf(P2),
+                ],
+            ),
+        ),
+        (
+            "f: 3 out of a column root onto the right of 2 in its top row",
+            split_node(
+                HZ,
+                &[0.5, 0.5],
+                vec![
+                    split_node(V, &[0.5, 0.5], vec![leaf(P1), leaf(P2)]),
+                    leaf(P3),
+                ],
+            ),
+            P3,
+            P2,
+            PaneEdge::Right,
+            split_node(V, &[0.5, 0.25, 0.25], vec![leaf(P1), leaf(P2), leaf(P3)]),
+        ),
+        (
+            "g: 1 to the right of 2 in a pair at [0.3, 0.7]",
+            pair(),
+            P1,
+            P2,
+            PaneEdge::Right,
+            split_node(V, &[0.5, 0.5], vec![leaf(P2), leaf(P1)]),
+        ),
+        (
+            "g: 1 below 2 in the same pair",
+            pair(),
+            P1,
+            P2,
+            PaneEdge::Bottom,
+            split_node(HZ, &[0.5, 0.5], vec![leaf(P2), leaf(P1)]),
+        ),
+    ];
+    for (desc, fixture, pane, target, edge, want) in rows {
+        let got = tree_from(&fixture)
+            .moved(pane, target, edge)
+            .map(|t| t.layout());
+        assert!(
+            got.as_ref().is_some_and(|g| same_layout(g, &want)),
+            "{desc}: moved({pane}, {target}, {edge:?}) of {fixture:?} must give {want:?}, not \
+             {got:?}. None means the move was refused; the same panes at other weights mean the \
+             target's weight was not halved or the source's neighbours not rescaled; other \
+             nesting means the edge's split was put in the wrong place"
+        );
+    }
+}
+
+/// T8: a move is refused, `None`, for a pane or target the tree does not hold, a pane moved
+/// onto itself, and a move that leaves every split's orientation and children as they were,
+/// whatever it would do to the weights; a move across a column is the control.
+#[test]
+fn a_move_is_refused_off_the_tree_onto_itself_or_where_nothing_changes() {
+    let pair = tree_from(&split_node(V, &[0.3, 0.7], vec![leaf(P1), leaf(P2)]));
+    let lone = PaneTree::new(P1);
+    let row = tree_from(&split_node(
+        V,
+        &[0.2, 0.3, 0.5],
+        vec![leaf(P1), leaf(P2), leaf(P3)],
+    ));
+    let column = tree_from(&split_node(
+        V,
+        &[0.5, 0.5],
+        vec![
+            leaf(P1),
+            split_node(HZ, &[0.5, 0.5], vec![leaf(P2), leaf(P3)]),
+        ],
+    ));
+    let refused: [(&str, &PaneTree, PaneId, PaneId, PaneEdge); 12] = [
+        ("1: onto itself", &pair, P1, P1, PaneEdge::Right),
+        ("2: a pane off the tree", &pair, ABSENT, P2, PaneEdge::Left),
+        (
+            "3: a target off the tree",
+            &pair,
+            P1,
+            ABSENT,
+            PaneEdge::Left,
+        ),
+        ("4: a lone pane onto itself", &lone, P1, P1, PaneEdge::Left),
+        (
+            "4: a lone pane onto a target off the tree",
+            &lone,
+            P1,
+            ABSENT,
+            PaneEdge::Right,
+        ),
+        (
+            "5: 1 to the left of 2, its right neighbour, at [0.3, 0.7]; applied it would even \
+             the weights to [0.5, 0.5]",
+            &pair,
+            P1,
+            P2,
+            PaneEdge::Left,
+        ),
+        (
+            "6: 1 to the left of 2 in the row",
+            &row,
+            P1,
+            P2,
+            PaneEdge::Left,
+        ),
+        (
+            "6: 2 to the right of 1 in the row",
+            &row,
+            P2,
+            P1,
+            PaneEdge::Right,
+        ),
+        (
+            "6: 2 to the left of 3 in the row",
+            &row,
+            P2,
+            P3,
+            PaneEdge::Left,
+        ),
+        (
+            "6: 3 to the right of 2 in the row",
+            &row,
+            P3,
+            P2,
+            PaneEdge::Right,
+        ),
+        (
+            "7: 2 above 3, already above it",
+            &column,
+            P2,
+            P3,
+            PaneEdge::Top,
+        ),
+        (
+            "7: 3 below 2, already below it",
+            &column,
+            P3,
+            P2,
+            PaneEdge::Bottom,
+        ),
+    ];
+    for (desc, tree, pane, target, edge) in refused {
+        let got = tree.moved(pane, target, edge).map(|t| t.layout());
+        assert!(
+            got.is_none(),
+            "{desc}: moved({pane}, {target}, {edge:?}) of {:?} must be refused, None, not \
+             {got:?}",
+            tree.layout()
+        );
+    }
+    let want = split_node(
+        V,
+        &[0.5, 0.5],
+        vec![
+            leaf(P1),
+            split_node(HZ, &[0.5, 0.5], vec![leaf(P3), leaf(P2)]),
+        ],
+    );
+    let got = column.moved(P2, P3, PaneEdge::Bottom).map(|t| t.layout());
+    assert!(
+        got.as_ref().is_some_and(|g| same_layout(g, &want)),
+        "8: control: moved(2, 3, Bottom) of {:?} must swap the column to {want:?}, not {got:?}. \
+         None means a move that changes the column was refused as one that changes nothing",
+        column.layout()
     );
 }

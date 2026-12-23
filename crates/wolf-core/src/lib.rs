@@ -176,12 +176,12 @@ pub use open_channel::{
 };
 pub use palette::{rank_palette, PaletteRow, PaletteRowKind, PaletteWindow};
 pub use pane_model::{
-    bottom_most_leaf, drawer_up_target, focus_origin, focus_target, other_pane_target,
-    pick_initial_window, restore_targets, terminal_restore, zoomed_after, zoomed_other_pane_target,
-    DrawerState, FocusHold, LayoutNode, OtherPaneTarget, OtherSide, PaneBinding, PaneId,
-    PaneLayout, PaneOp, PaneRect, PaneTree, PendingFocus, RestorePhase, RestoreTarget,
-    RestoreTargets, TerminalRestore, ZoomEvent, DRAWER_SHARE, MAX_RESTORE_DEPTH,
-    MAX_RESTORE_LEAVES, MIN_PANE_COLS, MIN_PANE_ROWS,
+    bottom_most_leaf, drawer_up_target, drop_target, focus_origin, focus_target, may_drag_pane,
+    other_pane_target, pick_initial_window, restore_targets, terminal_restore, zoomed_after,
+    zoomed_other_pane_target, DrawerState, DropTarget, FocusHold, LayoutNode, OtherPaneTarget,
+    OtherSide, PaneBinding, PaneEdge, PaneId, PaneLayout, PaneOp, PaneRect, PaneTree, PendingFocus,
+    RestorePhase, RestoreTarget, RestoreTargets, TerminalRestore, ZoomEvent, DRAWER_SHARE,
+    DROP_ZONE_SHARE, MAX_RESTORE_DEPTH, MAX_RESTORE_LEAVES, MIN_PANE_COLS, MIN_PANE_ROWS,
 };
 pub use pane_status::{pane_status, PaneStatus, NO_NAME};
 pub use pump::SAVE_AS_AFTER_RESTART;

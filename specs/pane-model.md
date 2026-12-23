@@ -21,6 +21,7 @@ Both front-ends read the layout, and neither keeps a pane tree of its own.
 - **Split** and **Close** act on the active pane: a focus of its window is queued first, so they act on it even while Neovim's current window lags it. Neovim decides: a split arrives as a split intent, and a close as the window going.
 - **Resize** moves one divider of the tree, named by the split's child indices from the root and the divider's index, as [Sizes](#sizes) says.
 - **Resize Drawer** sets the drawer's share of the pane area's height, as [Sizes](#sizes) says.
+- **Move** takes a tree pane out, its neighbours closing up as on a close, and splits another tree pane on one of its edges with it, the two at half of that pane's space each, as [Moving a pane](#moving-a-pane) and [Sizes](#sizes) say. It changes no window in Neovim. It is refused while a pane is zoomed, for the drawer or any pane not in the tree, for a pane moved onto itself, and where it would leave every split's orientation and children as they were.
 - **Focus** makes a pane active at once, unzooming when the zoom hides it, and moves Neovim to its window, as [Focus](#focus) and [Zoom](#zoom) say.
 - **Toggle Zoom** and **Toggle Drawer** are [Zoom Pane](#zoom) and [Toggle Terminal](#the-drawer).
 - **Set Area** records the pane area's size in cells, which a resize keeps the smallest pane in.
@@ -39,11 +40,19 @@ A pane's grid binds once a flush reports it. A pane's terminal session is the on
 
 ## Sizes
 
-A close keeps the survivors' proportions: each split's remaining weights are scaled back to a sum of 1. A split of the same orientation as the frame holding its pane adds a sibling right after that pane and evens the row or column out; a split across it nests the pane and the new one at half each.
+A close keeps the survivors' proportions: each split's remaining weights are scaled back to a sum of 1. A split of the same orientation as the frame holding its pane adds a sibling right after that pane and evens the row or column out; a split across it nests the pane and the new one at half each. A move to a left or right edge puts the moved pane beside its target in a `Vertical` split holding the target, and one to a top or bottom edge in a `Horizontal` one, the two taking half the target's weight each; otherwise it nests the two at half each.
 
 A resize moves one adjacent pair: the left or top child takes the requested fraction of the pair's combined weight, and every other weight stays. Each side keeps at least `MIN_PANE_COLS` columns or `MIN_PANE_ROWS` rows of the pane area, which a pair too small for both sides answers with the midpoint, and no weight reaches zero. The pair's span in cells is its split's extent in the pane area along the split's axis, times the pair's share of the split. Before the pane area's size is set, only the arithmetic floor applies, and a fraction that is not finite is refused.
 
 The drawer's share starts at `DRAWER_SHARE`, a third, the height `init.lua` opens the drawer at. A resize of it is clamped as a stacked pair of the tree above and the drawer below would be across the whole pane area, and a share that is not finite is refused. Neither the drawer closing nor a Neovim restart resets the share.
+
+## Moving a pane
+
+A front-end moves a pane by a drag within its tab, and core decides where it drops. A drag starts only where `may_drag_pane` allows it: on a tree pane, never the drawer, with no pane zoomed and another pane in the tree. While it lasts, the front-end asks `drop_target` for the target under the pointer, from the published layout, each pane's rectangle in the pointer's coordinate space, the dragged pane and the pointer, and draws the rectangle the target carries.
+
+A target is an edge of the tree pane under the pointer, never the drawer's or the dragged pane's own. Each edge's zone runs along it, the pane's full height at its left and right edges and its full width at its top and bottom, and reaches `DROP_ZONE_SHARE` of the pane's width or height inwards. Of the edges whose zone holds the pointer, the nearest is the target, and the middle of a pane, in no zone, has none. An edge whose Move would be refused is no target either, as for `A` over the left edge of `B`, its right neighbour, where the move would leave the tree as it was.
+
+The rectangle a target carries is the half of its pane on that edge, where the dropped pane goes. A drop on a target sends Move with the dragged pane, the target's pane and its edge, and a drop with no target does nothing.
 
 ## Focus
 

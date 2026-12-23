@@ -2,17 +2,18 @@
 //! geometry the focus and other-pane rules resolve over.
 //!
 //! A [`Frame`] is a leaf or a split of two or more children along a [`SplitOrientation`], with a
-//! parallel `weights` vector. [`PaneTree::split`] and [`PaneTree::remove`] keep the invariants: a
-//! split has at least two children, one weight each, summing to 1, and no split sits directly
-//! under a split of the same orientation. [`PaneTree::from_layout`] validates the first two and
-//! copies the rest as given, so a restore's depth-first leaf order is the saved one.
+//! parallel `weights` vector. [`PaneTree::split`], [`PaneTree::remove`] and [`PaneTree::moved`]
+//! keep the invariants: a split has at least two children, one weight each, summing to 1, and no
+//! split sits directly under a split of the same orientation. [`PaneTree::from_layout`] validates
+//! the first two and copies the rest as given, so a restore's depth-first leaf order is the saved
+//! one.
 
 use crate::layout::{FocusDir, SplitOrientation};
 use crate::pane_model::{LayoutNode, PaneId, MIN_PANE_COLS, MIN_PANE_ROWS};
 
-/// The weight each child of a fresh two-child split starts at, and the fraction a pair too small
-/// for two smallest panes gets.
-const HALF: f64 = 0.5;
+/// The weight each child of a fresh two-child split starts at, the share of its target's slot
+/// each side of a move takes, and the fraction a pair too small for two smallest panes gets.
+pub(super) const HALF: f64 = 0.5;
 
 /// The arithmetic floor on a pair fraction, on either side, so no weight reaches zero.
 const MIN_PAIR_FRACTION: f64 = 1e-6;
@@ -35,6 +36,32 @@ pub struct PaneRect {
     pub w: f64,
     /// Height.
     pub h: f64,
+}
+
+/// An edge of a pane, which a move puts another pane beside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PaneEdge {
+    /// The left edge.
+    Left,
+    /// The right edge.
+    Right,
+    /// The top edge.
+    Top,
+    /// The bottom edge.
+    Bottom,
+}
+
+impl PaneEdge {
+    /// The orientation of the split that puts a pane beside this edge, and whether that pane
+    /// comes first in it.
+    fn split_beside(self) -> (SplitOrientation, bool) {
+        match self {
+            Self::Left => (SplitOrientation::Vertical, true),
+            Self::Right => (SplitOrientation::Vertical, false),
+            Self::Top => (SplitOrientation::Horizontal, true),
+            Self::Bottom => (SplitOrientation::Horizontal, false),
+        }
+    }
 }
 
 /// One node of the tree.
@@ -118,6 +145,24 @@ impl PaneTree {
         if remove_in(&mut self.root, pane) {
             normalize(&mut self.root);
         }
+    }
+
+    /// The tree with the leaf `pane` moved to `edge` of the leaf `target`: `pane` leaves as
+    /// [`remove`](Self::remove) takes it, then the two share `target`'s slot at half each. In a
+    /// split holding `target` that is `Vertical` for a left or right edge, or `Horizontal` for a
+    /// top or bottom one, `pane` becomes its sibling; otherwise the two nest as a new pair.
+    ///
+    /// `None` when either is no leaf, they are one pane, or the move leaves every split's
+    /// orientation and children as they were, whatever it does to the weights.
+    #[must_use]
+    pub fn moved(&self, pane: PaneId, target: PaneId, edge: PaneEdge) -> Option<Self> {
+        if pane == target || !self.contains(pane) || !self.contains(target) {
+            return None;
+        }
+        let mut tree = self.clone();
+        tree.remove(pane);
+        split_on_edge(&mut tree.root, target, pane, edge);
+        (!same_arrangement(&tree.root, &self.root)).then_some(tree)
     }
 
     /// Every leaf, depth-first.
@@ -533,6 +578,76 @@ fn normalize(frame: &mut Frame) {
         }
     } else {
         equalize(weights);
+    }
+}
+
+/// Splits the leaf `target` under `frame` with `new_pane` on `edge`, the two at half of
+/// `target`'s slot, as [`PaneTree::moved`] says. Answers whether it found `target`.
+fn split_on_edge(frame: &mut Frame, target: PaneId, new_pane: PaneId, edge: PaneEdge) -> bool {
+    let (orientation, first) = edge.split_beside();
+    let pair = || Frame::Split {
+        orientation,
+        children: if first {
+            vec![Frame::Leaf(new_pane), Frame::Leaf(target)]
+        } else {
+            vec![Frame::Leaf(target), Frame::Leaf(new_pane)]
+        },
+        weights: vec![HALF, HALF],
+    };
+    let Frame::Split {
+        orientation: own,
+        children,
+        weights,
+    } = frame
+    else {
+        let found = matches!(frame, Frame::Leaf(id) if *id == target);
+        if found {
+            *frame = pair();
+        }
+        return found;
+    };
+    let Some(i) = children
+        .iter()
+        .position(|c| matches!(c, Frame::Leaf(id) if *id == target))
+    else {
+        return children
+            .iter_mut()
+            .any(|child| split_on_edge(child, target, new_pane, edge));
+    };
+    if *own == orientation {
+        let half = weights[i] * HALF;
+        weights[i] = half;
+        let at = if first { i } else { i + 1 };
+        children.insert(at, Frame::Leaf(new_pane));
+        weights.insert(at, half);
+    } else {
+        children[i] = pair();
+    }
+    true
+}
+
+/// Whether `a` and `b` hold the same splits along the same orientations and the same leaves in
+/// the same order, whatever their weights.
+fn same_arrangement(a: &Frame, b: &Frame) -> bool {
+    match (a, b) {
+        (Frame::Leaf(x), Frame::Leaf(y)) => x == y,
+        (
+            Frame::Split {
+                orientation: oa,
+                children: ca,
+                ..
+            },
+            Frame::Split {
+                orientation: ob,
+                children: cb,
+                ..
+            },
+        ) => {
+            oa == ob
+                && ca.len() == cb.len()
+                && ca.iter().zip(cb).all(|(x, y)| same_arrangement(x, y))
+        }
+        _ => false,
     }
 }
 

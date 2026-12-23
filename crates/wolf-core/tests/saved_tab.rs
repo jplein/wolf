@@ -43,8 +43,8 @@ use wolf_core::app_state::{
     TabContent, TabEntry, WindowEntry,
 };
 use wolf_core::{
-    AppStateStore, Liveness, PaneId, PaneLayout, PaneOp, RestorePhase, SplitOrientation, TabId,
-    TerminalTarget, WindowCursor, WindowId, WolfCore, DRAWER_SHARE,
+    AppStateStore, LayoutNode, Liveness, PaneEdge, PaneId, PaneLayout, PaneOp, RestorePhase,
+    SplitOrientation, TabId, TerminalTarget, WindowCursor, WindowId, WolfCore, DRAWER_SHARE,
 };
 
 /// How long a test waits for the store's writer.
@@ -759,6 +759,157 @@ fn a_restore_writes_what_was_saved() {
         "once the restore is {phase:?} and its panes can be captured, the restored tab must \
          still write the saved tab, views included. A difference in a leaf's cursor means its \
          view was not seeded, or was seeded onto another leaf"
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Whether `root` is `(c - a) | b` as a tab writes it: a `Vertical` layout at halves of a
+/// `Horizontal` one at halves, of the edit panes of `c` above `a`, then the edit pane of `b`,
+/// whatever the panes' views.
+fn moved_root_is(root: Option<&Node>, [c, a, b]: [&str; 3]) -> bool {
+    let halves = |w: &[f64]| w.len() == 2 && w.iter().all(|w| (w - 0.5).abs() < EPS);
+    let edits = |node: &Node, file: &str| match node {
+        Node::Pane(Pane::Edit { path, .. }) => path == file,
+        _ => false,
+    };
+    let Some(Node::Layout(Layout {
+        orientation: PaneOrientation::Vertical,
+        weights,
+        children,
+    })) = root
+    else {
+        return false;
+    };
+    let [Node::Layout(Layout {
+        orientation: PaneOrientation::Horizontal,
+        weights: column,
+        children: stacked,
+    }), right] = children.as_slice()
+    else {
+        return false;
+    };
+    halves(weights)
+        && halves(column)
+        && edits(right, b)
+        && matches!(stacked.as_slice(), [top, bottom] if edits(top, c) && edits(bottom, a))
+}
+
+/// SV30: a layout a Move made is written as it is, and a tab restored from what it wrote shows
+/// that layout, each pane on its file.
+#[test]
+fn a_moved_layout_survives_a_save_and_restore() {
+    let s = start_saving();
+    let (first, first_win) = s.first();
+    let (a, b, c) = (
+        write_md(&s.cwd, "a.md"),
+        write_md(&s.cwd, "b.md"),
+        write_md(&s.cwd, "c.md"),
+    );
+    edit_in(&s.core, &s.waiter, first_win, &a);
+    let (second, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Vertical);
+    let layout = focus_pane_now(&s.core, &s.waiter, second);
+    edit_in(&s.core, &s.waiter, pane_window(&layout, second), &b);
+    let (third, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Horizontal);
+    let layout = focus_pane_now(&s.core, &s.waiter, third);
+    edit_in(&s.core, &s.waiter, pane_window(&layout, third), &c);
+    let column = |l: &PaneLayout| {
+        matches!(&l.root, Some(LayoutNode::Split { orientation: SplitOrientation::Vertical, children, .. })
+            if children.len() == 2
+                && children[0] == LayoutNode::Leaf(first)
+                && matches!(&children[1], LayoutNode::Split { orientation: SplitOrientation::Horizontal, children: stacked, .. }
+                    if stacked == &vec![LayoutNode::Leaf(second), LayoutNode::Leaf(third)]))
+    };
+    assert!(
+        column(&layout),
+        "premise: the splits must give A | (B - C), A={first}, B={second}, C={third}; the root \
+         reads {:?}",
+        layout.root
+    );
+
+    s.core.pane_op(PaneOp::Move {
+        pane: third,
+        target: first,
+        edge: PaneEdge::Top,
+    });
+    let halves = |children: Vec<LayoutNode>| LayoutNode::Split {
+        orientation: SplitOrientation::Horizontal,
+        weights: vec![0.5, 0.5],
+        children,
+    };
+    let want = LayoutNode::Split {
+        orientation: SplitOrientation::Vertical,
+        weights: vec![0.5, 0.5],
+        children: vec![
+            halves(vec![LayoutNode::Leaf(third), LayoutNode::Leaf(first)]),
+            LayoutNode::Leaf(second),
+        ],
+    };
+    let moved = s.core.pane_layout();
+    assert_eq!(
+        moved.root,
+        Some(want.clone()),
+        "premise: C={third} moved onto A={first}'s top edge must give (C - A) | B, {want:?}"
+    );
+
+    let files = [c.as_str(), a.as_str(), b.as_str()];
+    s.core.capture_views();
+    let saved = s.poll_written(
+        "the written root to be (c.md - a.md) | b.md, at halves, once the move is made. A | \
+         (B - C)'s files mean the move was not written",
+        |tab| moved_root_is(tab.content.root.as_ref(), files),
+    );
+    let cwd = s.cwd.clone();
+    s.core.shutdown().expect("shutdown should be Ok");
+
+    let (core, waiter) = start_core_at(cwd);
+    let (store, _state) = attach_store_as(&core, saved.id);
+    core.seed_tab(saved.clone());
+    core.restore_panes(&saved.content);
+    poll_until(
+        &waiter,
+        "the restore to end Restored and the restored tab to write (c.md - a.md) | b.md at \
+         halves again",
+        || {
+            let tab = written(&core, &store);
+            (core.pane_layout().restore, tab)
+        },
+        |(phase, tab)| {
+            *phase == RestorePhase::Restored
+                && tab
+                    .as_ref()
+                    .is_some_and(|t| moved_root_is(t.content.root.as_ref(), files))
+        },
+    );
+    let restored = core.pane_layout();
+    let leaves = restored.leaves();
+    let nested = matches!(&restored.root, Some(LayoutNode::Split { orientation: SplitOrientation::Vertical, children, .. })
+        if children.len() == 2
+            && matches!(&children[0], LayoutNode::Split { orientation: SplitOrientation::Horizontal, children: stacked, .. }
+                if stacked.len() == 2 && stacked.iter().all(|n| matches!(n, LayoutNode::Leaf(_))))
+            && matches!(children[1], LayoutNode::Leaf(_)));
+    assert!(
+        nested,
+        "the restored tree must be (x - y) | z, as the move left it; it reads {:?}. Two panes \
+         side by side in the left slot mean the saved orientation was restored as another",
+        restored.root
+    );
+    poll_until(
+        &waiter,
+        "the restored panes' windows, depth-first, to show c.md, a.md and b.md",
+        || {
+            leaves
+                .iter()
+                .map(|&p| window_file(&core, pane_window(&restored, p)))
+                .collect::<Vec<_>>()
+        },
+        |shown| {
+            shown
+                == &[
+                    Some("c.md".to_owned()),
+                    Some("a.md".to_owned()),
+                    Some("b.md".to_owned()),
+                ]
+        },
     );
     core.shutdown().expect("shutdown should be Ok");
 }

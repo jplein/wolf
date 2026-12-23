@@ -581,6 +581,15 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+rust_test(
+    name = "pane_drop_target",
+    srcs = ["tests/pane_drop_target.rs"],
+    crate_root = "tests/pane_drop_target.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
 wolf_nvim_test(
     name = "pane_model_layout",
     # Medium: the last-pane case waits out a settle for a close that must not happen.
@@ -598,6 +607,13 @@ wolf_nvim_test(
 wolf_nvim_test(
     name = "pane_model_zoom",
     # Medium: each case starts a core of its own, and some wait out `NEGATIVE_SETTLE`.
+    size = "medium",
+)
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "pane_model_move",
+    # Medium: each case starts a core of its own, and the refusals wait on the drawer's shell.
     size = "medium",
 )
 
