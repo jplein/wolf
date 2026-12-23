@@ -114,4 +114,6 @@ Resize flows per pane through the geometry seam into `resize_grid` and then resi
 
 That gesture runs in the capture phase, because WebKitGTK's own click gesture claims every press in the bubble phase and would deny a bubble-phase gesture before it began. It never claims the sequence: a claim stops the press before WebKit sees it, and the link click and the drag selection go with it. It sends Neovim no mouse event, since the pointer is over the page rather than the grid, and with WebKit owning the sequence no drag or release would follow, leaving Neovim's mouse mid-drag.
 
+An edit-in-place page's own script posts its presses, drags and releases instead, which reach Neovim through core ([A press on the page](../crates-wolf-gnome-src-pane_view-decisions.md#a-press-on-the-page)).
+
 **Do not route the press to the area with `set_can_target(false)` on the view.** It kills scrolling and link following together, and with them most of what makes the pane a page rather than a picture.

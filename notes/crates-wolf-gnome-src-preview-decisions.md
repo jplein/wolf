@@ -24,7 +24,7 @@ A preview pane and an edit pane that edits in place differ in where their docume
 
 GTK needs no keyboard answer, which [`PageHostSeam.swift`](../crates/wolf-macos/Sources/WolfKeyMap/PageHostSeam.swift) carries: this front-end's keys are window-global, and a page's web view never takes focus, so every key reaches Neovim over either kind of page.
 
-The page covers its pane below the statusbar strip, so a wheel or a press over the page is WebKit's. Over the strip the drawing area's controllers would forward to Neovim: a wheel would scroll the hidden grid and move its cursor, and a primary press would place the cursor at the grid's first row, though no click places this pane's cursor. So an edit-in-place pane's area forwards no press, drag or wheel, and a press there only focuses the pane.
+The page covers its pane below the statusbar strip, so a wheel or a press over the page is WebKit's. Over the strip the drawing area's controllers would forward to Neovim: a wheel would scroll the hidden grid and move its cursor, and a primary press would place the cursor at the grid's first row, though only a click on the page places this pane's cursor. So an edit-in-place pane's area forwards no press, drag or wheel, and a press there only focuses the pane.
 
 The page reports its scroll to core as a preview's does, and core keeps it, but core's capture saves a scroll only for a preview window, and the pane's history records none for an edit entry. An edit-in-place pane's saved view is its cursor and top line, as any edit pane's.
 
@@ -66,6 +66,18 @@ A grid answer that sends Neovim a resize asks nothing, since core could read a v
 
 The record goes with the web view, and also at a kind change and at a full load, with the page's other records. A pane that shows a preview drops its mode ([Edit in place](../specs/pane-model.md#edit-in-place)), so its window leaves the list `wolf_set_in_place` holds, and Neovim then drops the window's view ([What Neovim holds of the viewport](../specs/edit-in-place.md#what-neovim-holds-of-the-viewport)). The answer last forwarded then no longer says what Neovim holds. An answer that arrives once the page is a preview's is taken as none, so nothing is forwarded for it.
 
+## A press on an edit-in-place page
+
+The page's own script, `PAGE_MOUSE_JS`, posts each press, drag and release, as macOS's does ([A press on the page](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-press-on-the-page)), since no gesture of the pane sees a drag or a release over the page ([A press on the page](crates-wolf-gnome-src-pane_view-decisions.md#a-press-on-the-page)). It posts each in the viewport's coordinates, which `hit()` takes: under `cage` the page read each press at the point of the view the pane's gesture saw ([measurement](edit-in-place-measurements-clicks.md#webkitgtks-pointer-events)).
+
+`HitAsks` keeps one ask of `hit()` out and holds what comes meanwhile, a drag in the place of a drag that waits last, for the reason macOS's note gives. Its asks go with the view alone, as macOS's do, and the pane asks every drag, since it reads no answer and core alone tells the page's own selection from a click.
+
+The script posts no drag at the point it last posted. After a press that focuses its pane, WebKitGTK sends the page moves at the press's own point with the button held, and core would take a press on rendered text that a drag followed for the page's selection, so a click that activates a pane would place no cursor ([measurement](edit-in-place-measurements-clicks.md#a-press-that-focuses-the-pane)).
+
+A drag that starts on rendered text is left to WebKit, which makes the page's selection, and core makes no click of a press a drag followed. No Copy on this front-end reads that selection ([Present limitations](wolf-gnome/present-limitations.md)). A press on the slot's rows starts no selection, since the page logic cancels it: under `cage` a drag from a cancelled press selected nothing where it crossed rendered text, and one from an uncancelled press selected that text ([measurement](edit-in-place-measurements-clicks.md#webkitgtks-pointer-events)).
+
+WebKitGTK raises a navigation for a link clicked with Alt held, its `modifiers()` carrying `GDK_ALT_MASK`, as the same measurement shows. So `on_preview_link` acts on no such link of an edit-in-place page, `PageKind::follows_link`'s answer, whose press went to core and puts the cursor inside the link.
+
 ## Following the cursor
 
 No GNOME page follows the cursor. A preview keeps its own scroll ([Present limitations](wolf-gnome/present-limitations.md)). An edit-in-place page is presented its frames and scrolls only as [Page rules](../specs/edit-in-place-page.md#page-rules) says; the cursor's line marker sits inside the hidden active range, whose box reads all zeros, so a follow would scroll the page away from the slot. On macOS, a follow put back for this kind scrolled the page to its top. So no follow script follows a body swap, as macOS's `__wolfUpdate` does for a preview.
@@ -76,7 +88,7 @@ A reading answered by the script that changes a page's active range shows the pa
 
 A smoke reads a page at other moments through the test-only page-script action, `coordinator::SMOKE_PAGE_SCRIPT_ACTION`.
 
-Each placement of a completion popup anchored to a grid cell writes a `wolf-menu:` line too, holding where the popup went, where the grid's own cells put its cell, the view's bounds and the page's last answer with a reading, which `edit_in_place_menu.rs` reads. Each view a pane forwards to core writes a `wolf-page-view:` line, which `edit_in_place_view.rs` counts. With the log unset, nothing is read and the scripts are the bare ones.
+Each placement of a completion popup anchored to a grid cell writes a `wolf-menu:` line too, holding where the popup went, where the grid's own cells put its cell, the view's bounds and the page's last answer with a reading, which `edit_in_place_menu.rs` reads. Each view a pane forwards to core writes a `wolf-page-view:` line, which `edit_in_place_view.rs` counts, and each press, drag and release a `wolf-page-mouse:` line with the page's answer, which `edit_in_place_click.rs` reads. With the log unset, nothing is read and the scripts are the bare ones.
 
 ## A clicked local file in an edit-in-place page
 

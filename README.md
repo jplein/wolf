@@ -12,6 +12,8 @@ Each editor pane keeps its own back/forward history of the files you visited in 
 
 Both front-ends surface it as two toolbar buttons and as Back and Forward items in the window's menu, with keyboard equivalents: `⌘[` and `⌘]` on macOS, `Alt+Left` and `Alt+Right` on Linux. The macOS History menu also lists the pane's recent files so you can jump straight to one; the Linux menu carries no such list.
 
+An edit pane can edit a Markdown file in place: it shows the document rendered, with the block under the cursor, or every block a Visual selection covers, as raw source that you type into. Toggle Edit in Place, from the command palette, `:WolfToggleEditInPlace` or the macOS View menu, flips the active edit pane and sets the mode new edit panes take. The page scrolls under the wheel, Vim's scroll commands act on what it shows, search matches show on the rendered text, and a click places the cursor. See [Edit in place](specs/pane-model.md#edit-in-place).
+
 ## System requirements
 
 - Linux: Only NixOS is supported. The Rust core (and the GTK front-end) build with Cargo under Nix.

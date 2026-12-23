@@ -708,4 +708,4 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 
 ## Clicks
 
-The measurements behind a click on the page, Neovim's mouse input, the caret functions' answers, a point in the root's margin and what `hit()` costs, are in [Clicks on an edit-in-place page](edit-in-place-measurements-clicks.md).
+The measurements behind a click on the page, Neovim's mouse input, the caret functions' answers, a point in the root's margin, WebKitGTK's pointer events and what `hit()` costs, are in [Clicks on an edit-in-place page](edit-in-place-measurements-clicks.md).

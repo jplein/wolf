@@ -1,10 +1,10 @@
 # Edit in place plan
 
-Last verified at commit `3eab87ca88c181f37fb046328c8a4ccc7f2c9cf7`.
+Last verified at commit `05adb391a0b6576b1f783ae9bc5766765ede106d`.
 
 A plan for editing Markdown in place: the document is shown rendered, and the block under the cursor is shown as raw source, which the page draws from a Neovim character grid. It is a planning report. No source file changes with it, and each claim about the code was checked against the commit above.
 
-It records the decisions taken, the design that follows from them and what is still open, and [Edit in place measurements](edit-in-place-measurements.md) holds the measurements behind them. It names modules and not line numbers, and it names the specs to change but changes none.
+It records the decisions taken, the design that follows from them and what is still open, and [Edit in place measurements](edit-in-place-measurements.md) holds the measurements behind them. It names modules and not line numbers, and changes no spec.
 
 ## Goal
 
@@ -45,13 +45,13 @@ Each is settled. The sections after this one hold the design and the reasons.
 
 ## What exists
 
-- `runtime/nvim/init.lua` sends `wolf_markdown_cursor` with the source buffer, a 1-based line, a 0-based character column and the window, from `CursorMoved`, `CursorMovedI`, `BufEnter` and `BufWinEnter`. Core folds it into `Snapshot::markdown_cursors`, and the preview scrolls to follow it.
-- `wolf_core::markdown` renders the page with pulldown-cmark, whose offset iterator reports each event's source byte range. It places `wl-{L}-{C}` marker spans, one per line and one per `MARKER_COLUMN_STRIDE` columns, described in the module's doc comment.
-- Core attaches to Neovim as an `ext_multigrid` UI, so each window has its own grid.
+- `runtime/nvim/init.lua` sends `wolf_markdown_cursor` as [`wolf_setup_preview`](../specs/init-lua-contract.md#wolf_setup_previewchan) says, and core folds it into `Snapshot::markdown_cursors`, which macOS's preview scrolls to follow.
+- `wolf_core::markdown` renders the page with pulldown-cmark, whose offset iterator reports each event's source byte range, and places the `wl-{L}-{C}` markers that [Output: preview](../specs/architecture.md#output-preview-core--front-end) pairs with the cursor's column.
+- Core attaches to Neovim as an `ext_multigrid` UI, so each window has its own grid ([UI extensions](../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes)).
 - Neovim highlights Markdown with treesitter. That is a second Markdown parser, separate from pulldown-cmark, and the two can disagree at the edges of a block.
 - [Decision 5 of the architecture spec](../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized) gives scrolling to Neovim: gestures are forwarded as line steps and the grid is sized to the viewport.
 - `init.lua` sets `wrap`, `linebreak` and `smoothscroll`.
-- Each front-end swaps a body core pushes into the live page rather than loading the page again, `__wolfUpdate` on macOS, and the macOS preview re-anchors its scroll in the swap's JavaScript task.
+- Each front-end swaps a body core pushes into the live page through the page logic's `swap(html)` rather than loading the page again ([Active range](../specs/edit-in-place-page.md#active-range)), macOS's preview inside its `__wolfUpdate`, which re-anchors its scroll in the same JavaScript task.
 
 ## The pane
 
@@ -238,7 +238,7 @@ The rows sit at a pixel position in the page and only their content is quantised
 
 Pressing `j` on the slice's last row makes Neovim scroll the unit window. The frame carries the new anchor, so the page draws the rows in the right place. The page then scrolls to bring the cursor into view, which yields a slice request matching what Neovim shows.
 
-This does not loop. The slice request depends only on the page's scroll position, and the page follows the cursor only when its row is outside the viewport and the presentation says the user acted: its frame's `act`, the refit's count of the user's acts, differs from the one the page drew before. A slice's own cursor move, a body rendered again, a change of focus and an edit in another pane count no act ([The refit](../specs/edit-in-place.md#the-refit)).
+This does not loop. The slice request depends only on the page's scroll position, and the page follows the cursor only when its row is outside the viewport and the presentation says the user acted: its frame's `act`, the refit's count of the user's acts, differs from the one the page drew before. What counts as an act is in [The refit](../specs/edit-in-place.md#the-refit), and what carries the act of the presentation before in [Page rules](../specs/edit-in-place-page.md#page-rules).
 
 ### Scrolling leaves the active range alone
 
@@ -251,14 +251,6 @@ When the active range is scrolled out of view, the slot keeps its height, so the
 ### Vim's scroll commands
 
 These commands are defined against Neovim's window, whose top line is pinned to the active range and not to the user's viewport, so `H` goes to the first line of a range that fits, wherever the viewport is. Wolf remaps them against the page's viewport, at every unit size, as [Vim's scroll commands](../specs/edit-in-place.md#vims-scroll-commands) specifies.
-
-| Commands                               | Meaning here                                            | Can change the active range |
-| -------------------------------------- | ------------------------------------------------------- | --------------------------- |
-| `Ctrl-E`, `Ctrl-Y`, `zz`, `zt`, `zb`   | scroll the page                                         | no                          |
-| `Ctrl-D`, `Ctrl-U`, `Ctrl-F`, `Ctrl-B` | move the cursor by a viewport-sized step                | yes                         |
-| `H`, `M`, `L`                          | move the cursor to the viewport's top, middle or bottom | yes                         |
-
-The page keeps no margin of rows around the cursor when it follows, as `scrolloff` is 0 in the unit window.
 
 ## Clicks
 
@@ -286,7 +278,7 @@ The cost is that `ggVG` turns the whole document raw while the selection lasts. 
 
 Inside the active range the matches are Neovim's own highlights in the grid, which the page draws with the rows. Outside it the text is rendered, so Wolf projects the matches.
 
-1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` checks each buffer a window that edits in place shows on `SafeState`, and sends its list, at most `MATCH_LIMIT` matches nearest the cursor, when the pattern, the case options or the text changes. Core pairs a list only with a body rendered at its tick ([Search matches](../specs/edit-in-place.md#search-matches), [measurement](edit-in-place-measurements.md#search-matches)).
+1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` checks each buffer a window that edits in place shows on `SafeState`, and sends its list, at most `MATCH_LIMIT` matches nearest the cursor, when whether Neovim highlights matches changes, or while it does, when the pattern, the case options or the text changes. Core pairs a list only with a body rendered at its tick ([Search matches](../specs/edit-in-place.md#search-matches), [measurement](edit-in-place-measurements.md#search-matches)).
 2. **Core maps source ranges to rendered text.** Each body carries a projection, built from its render's own events, which turns a match into a unit and UTF-8 byte offsets in that unit's rendered text ([The projection](../specs/edit-in-place-page.md#the-projection)). The `wl-` markers are too coarse for this.
 3. **The page paints without changing its elements.** The page logic's `paint()` paints core's ranges with the CSS Custom Highlight API, which adds no element, so the stylesheet's selectors and the layout are untouched ([Painting](../specs/edit-in-place-page.md#painting)).
 
@@ -306,25 +298,25 @@ A `:` line holds both options too, since with `incsearch` alone `:%s/pat` still 
 
 ### Smaller questions
 
-- **Dragging.** A drag across rendered text is the page's own text selection, starts no Visual selection and moves no cursor. Whether it should start one is open.
-- **A retarget by click.** A retarget made by a click keeps the clicked unit's top edge where it was in the viewport, since the pointer is on it, where a retarget by keyboard scrolls nothing ([Page rules](../specs/edit-in-place-page.md#page-rules)). The user has yet to confirm it.
-- **The cursor off screen.** Whether the page shows that the cursor is out of view, and in which direction.
-- **Raw list items.** Whether the page shifts a raw item's rows so its text lines up with its rendered siblings.
-- **Wrapping in tables.** Whether the unit window sets `nowrap` for a table, and scrolls sideways.
+- **Dragging.** A drag that starts on rendered text is the page's own text selection on both front-ends, starts no Visual selection and moves no cursor ([Clicks](../specs/edit-in-place.md#clicks)). Copy reads it on macOS and not on GNOME ([Present limitations](wolf-gnome/present-limitations.md)). The user has yet to confirm it, and whether it should start a Visual selection is open.
+- **A retarget by click.** As built, a retarget made by a click keeps the clicked unit's top edge where it was in the viewport, since the pointer is on it, where a retarget by keyboard scrolls nothing ([Page rules](../specs/edit-in-place-page.md#page-rules)). The user has yet to confirm it.
+- **The cursor off screen.** Whether the page shows that the cursor is out of view, and in which direction. Nothing shows it, and the page scrolls back to the cursor at the next key that acts ([Page rules](../specs/edit-in-place-page.md#page-rules)).
+- **Raw list items.** Whether the page shifts a raw item's rows so its text lines up with its rendered siblings. The rows start at the source's first column ([The slot](../specs/edit-in-place-page.md#the-slot)), so they do not.
+- **Wrapping in tables.** Whether the unit window sets `nowrap` for a table, and scrolls sideways. `init.lua` sets `wrap` for every window, so a table's raw rows wrap at the content column.
+- **A click that activates a pane on macOS.** WebKitGTK sends moves at a press's own point after a press that focuses its pane, so GNOME's script posts no drag at the point it last posted ([measurement](edit-in-place-measurements-clicks.md#a-press-that-focuses-the-pane)). macOS's has no such check, and whether `WKWebView` sends such moves is unmeasured, since its tests dispatch synthetic events.
 - **Cursor in a tall range.** Keeping the cursor still while a tall active range scrolls needs a hidden window for the cursor and another for the slice. It is left out unless the moving cursor proves unwelcome. The same pair of windows would fill the empty slot rows a selection taller than the viewport leaves away from the window's view.
-- **Autocmd coverage.** `CursorMoved` does not fire for every cursor move. A frame whose anchor lies outside the active range should not be presented, as a guard.
 
 ## Specs and docs to change
 
-What is left of step 9, GNOME forwarding its page's mouse events, is specified in [Clicks](../specs/edit-in-place.md#clicks). A helper a step adds takes a heading under [On-demand helpers](../specs/init-lua-contract.md#on-demand-helpers) in `specs/init-lua-contract.md`, linking the section of the spec that owns it.
+Nothing: the specs the steps named hold what they built.
 
 ## Order
 
-Steps 1 to 4 are done: step 1 by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](edit-in-place-measurements.md#three-candidate-windows), and steps 2 to 4 in the tree. Step 5 is built on both front-ends, where the page draws each frame's rows, the pane's grid is sized in the page's cells, and a menu anchored to a cell of that grid opens at the box the page answers for the cell.
+Steps 1 to 9 are done. Step 1 was done by a prototype and a probe outside this repository, whose findings are [Presentation](#presentation) and [Three candidate windows](edit-in-place-measurements.md#three-candidate-windows), and steps 2 to 4 in the tree. Step 5 is built on both front-ends, where the page draws each frame's rows, the pane's grid is sized in the page's cells, and a menu anchored to a cell of that grid opens at the box the page answers for the cell.
 
 Step 6 is built on both front-ends: core, `init.lua` and the page logic hold the page's view, the slice, the cursor's rule during a scroll, the follow rule and the remapped scroll commands, and both front-ends forward the view. Step 7 is built in `init.lua`: the range over a selection, the `ModeChanged` refit, the held range rows and a slice that moves no cursor in a selection, which both front-ends draw as they draw any range.
 
-Step 8 is built: core maps source ranges to a page's rendered text and back, the page logic paints them in `Search`'s and `CurSearch`'s colours, and both front-ends hand each edit-in-place page the string of Neovim's matches, which carries the tentative match while a search pattern is typed. Step 9 is built on macOS: the page logic's `hit(x, y)`, the `PageMouse` route, what core does for each kind of target, `wolf_page_click` and the retarget a click makes, with macOS forwarding a page's presses, drags and releases. GNOME sends none yet.
+Step 8 is built: core maps source ranges to a page's rendered text and back, the page logic paints them in `Search`'s and `CurSearch`'s colours, and both front-ends hand each edit-in-place page the string of Neovim's matches, which carries the tentative match while a search pattern is typed. Step 9 is built on both front-ends: the page logic's `hit(x, y)`, the `PageMouse` route, what core does for each kind of target, `wolf_page_click` and the retarget a click makes, with each front-end forwarding its page's presses, drags and releases.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.

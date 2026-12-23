@@ -22,6 +22,12 @@ The toast and the popup are therefore children of the tab page's existing `gtk::
 
 **Answering a `confirm` dialog needs both fields drawn at once.** Its question is a `confirm`-kind message and its options line is `Cmdline::prompt`; the strip draws the prompt and the toast draws the question, and a front-end showing only one of them leaves the dialog unanswerable. Dismissal belongs to core and must not be reproduced here — an invalid key re-prompts, so a front-end that hid the toast on the keypress would leave the user answering a question it had already erased.
 
+## A press on the page
+
+A press on a page is its web view's, so the view carries a primary-button `gtk::GestureClick` in the capture phase, which runs the pane's focus path and never claims the sequence ([Window structure](wolf-gnome/window-structure.md)). WebKit's own gesture owns the sequence, so no gesture of the pane follows a press over the page with its drag or release, and the gesture sends Neovim nothing.
+
+The page's own capture listeners see all three, so an edit-in-place page's script posts them and the pane hands core what the page's `hit()` answers under each ([A press on an edit-in-place page](crates-wolf-gnome-src-preview-decisions.md#a-press-on-an-edit-in-place-page)). The capture gesture sees the press first, so the pane's focus request is queued before the press reaches core.
+
 ## A cell of the page
 
 The page draws an edit-in-place pane's rows in its own cells, `anchor + row` page cells below the slot's top, so the grid's own cell arithmetic puts a cell where the plain grid would draw it, which may be pages away. Only the page knows the box, and its answer is asynchronous, as every script a web view evaluates is.
