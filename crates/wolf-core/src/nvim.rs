@@ -1036,7 +1036,8 @@ impl NvimProcess {
     ///
     /// Calls `_G.wolf_setup_scroll_rows` (defined in `runtime/nvim/init.lua`) with this
     /// channel's id. It counts every window at once and notifies `wolf_scroll_rows`, then
-    /// follows each scroll and recounts after a change, and defines `_G.wolf_scroll_to_row`.
+    /// follows each scroll and recounts after a change, and defines `_G.wolf_scroll_to_row` and
+    /// `_G.wolf_recount_scroll_rows`.
     pub async fn setup_scroll_rows(&self) -> Result<(), NvimError> {
         let info = self
             .nvim

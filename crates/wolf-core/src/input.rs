@@ -329,7 +329,7 @@ pub enum InputEvent {
     /// [`Snapshot::scroll_rows`](crate::Snapshot::scroll_rows) counts it, is its first visible
     /// row (delegated to the init.lua `wolf_scroll_to_row` helper, which scrolls by Neovim's own
     /// `<C-e>` and `<C-y>`, so the cursor moves as a scroll moves it, and does nothing for an
-    /// invalid window). Sent by [`crate::WolfCore::scroll_to_row`].
+    /// invalid or floating window). Sent by [`crate::WolfCore::scroll_to_row`].
     ScrollToRow {
         /// The target Neovim window handle.
         win: i64,
