@@ -170,7 +170,7 @@ An empty tab's empty state covers the whole editor area, and a refusal of a rout
 
 Terminal and preview web views then go below `overlayFloor`, the empty state when there is one, and not below the toast. AppKit puts a view inserted below a sibling directly under it: in a scratch program, after the toast, the empty state below it, a terminal below the empty state and a web view below the toast, `subviews` read `terminal, empty, web, toast`, a web view over the empty state.
 
-A pane drag's fill, `PaneDropOverlayView`, is inserted below `overlayFloor` each time it shows, so it lies above every terminal and web view, one added since the last drag included.
+A pane drag's fill, `PaneDropOverlayView`, is inserted below `overlayFloor` each time it shows, so it lies above every terminal and web view, one added since the last drag included. Its ghost, `PaneDragGhostView`, is inserted below `overlayFloor` after the fill at each motion, so it lies above the fill too. AppKit moves a subview inserted again to directly under the sibling it names: in a scratch program, the fill and then the ghost inserted again below the floor read `fill, ghost, floor`.
 
 ## Present limitations
 

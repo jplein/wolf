@@ -36,6 +36,7 @@ Its subdirectories are folders of this module, not modules, and this README cove
 - A terminal view or a preview web view a [zoom](../../../../specs/pane-model.md#zoom) hides is kept with `isHidden` set, never removed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
 - A click that focuses a pane goes through `focusClickedPane`, which sends `pane_focus` ([Focus](../../../../specs/pane-model.md#focus), [why](../../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
 - A pane drag starts from a left press on a pane's title strip, or anywhere in it but its scrollbar's strip with Command, that `may_drag_pane` allows, moved past `PaneDragSeam.threshold` ([Moving a pane](../../../../specs/pane-model.md#moving-a-pane)). The view holds the press back until then, and delivers it as a click when the button comes up short, so no mouse event of a drag, a wheel's or another button's included, reaches Neovim or a terminal ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-pane-drag)).
+- Once a press becomes a drag, its ghost, a `PaneDragGhostView` copy of the dragged pane's title strip at `PaneDragSeam.ghostOpacity`, follows the pointer where `PaneDragSeam.ghost` places it, clipped to the pane area and hidden outside the window, takes no mouse event, and goes at a drop, Escape, a release over no target or a crash-restart.
 - A pane's scrollbar is a control, measured in an editor window's [screen rows](../../../../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-asks-it-to-scroll) or a terminal's scrollback rows. A press or the pointer's motion on its strip at the pane's right edge, and a drag of its thumb, is the bar's: it focuses no pane and never reaches Neovim or a terminal as a mouse event ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-scrollbar.md#the-scrollbar-is-a-control)).
 - A site that refuses or fails a user action says why through `PaneContainerView.refuse(_:)`, and a programming error or developer diagnostic through `NSLog` alone.
 
@@ -55,7 +56,7 @@ Its subdirectories are folders of this module, not modules, and this README cove
 
 ## Overlays and chrome
 
-- Terminal and preview web views go below `PaneContainerView.overlayFloor`, a pane drag's fill directly below it each time it shows, and the empty state below the toast ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-empty-state-below-the-toast)).
+- Terminal and preview web views go below `PaneContainerView.overlayFloor`, a pane drag's ghost directly below it with the drop target's fill under the ghost, and the empty state below the toast ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-empty-state-below-the-toast)).
 - A view whose layer takes a dynamic system colour re-resolves it in `viewDidChangeEffectiveAppearance()`, inside `performAsCurrentDrawingAppearance`.
 - No window or view sets its own `appearance`: each inherits the `NSApp.appearance` that `AppDelegate` forces from Wolf's resolved appearance ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-titlebar)).
 - Only `MainWindow` sets the toolbar's sidebar control selection, through `SidebarToolbarSeam` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toolbar)).
