@@ -82,6 +82,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 - One matcher, `rank.rs`'s, ranks the file pickers, the buffer picker and the palette.
 - A tree view reads the published `FileSearchState::tree`, never the free `children_of`.
+- A pane drag takes whether it may start from `may_drag_pane` and its drop target from `drop_target`, and a front-end tests no pane's edges itself ([Moving a pane](../../../specs/pane-model.md#moving-a-pane)).
 - `cell_shapes` defines the shapes of [the characters drawn from code](../../../specs/architecture.md#cells-drawn-from-code) once, in pixels relative to the cell; its sextant and octant tables follow the characters' Unicode names ([why](../../../notes/crates-wolf-core-src-decisions.md#cells-drawn-from-code)).
 
 ## Preview
