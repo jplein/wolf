@@ -36,6 +36,8 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 ///   coordinates.
 /// - `view()` answers where the page is scrolled against the presented slot, and what it shows at
 ///   each row around the viewport, as one string.
+/// - `hit(x, y)` answers what the page draws at a point in the viewport's coordinates, as one
+///   string.
 /// - `paint(s)` paints the ranges of a string [`super::projection::paint_string`] writes on the
 ///   rendered text, with the CSS Custom Highlight API, and runs the scroll command the string
 ///   carries.
@@ -169,6 +171,48 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
           node.nodeType === Node.ELEMENT_NODE &&
           node.getAttribute('data-wolf-unit-end') === tag.unit + ' ' + key
       : (node) => node.nodeType === Node.COMMENT_NODE && node.data === '/wolf-unit ' + tag.unit + ' ' + key;
+  // The range of a tag's rendered form: a run's or a raw-markup block's nodes up to its end, as
+  // `hold` takes them, else the element's contents.
+  const formOf = (tag, key) => {
+    const form = document.createRange();
+    if (tag.kind !== 'run' && tag.kind !== 'raw') {
+      form.selectNodeContents(tag.node);
+      return form;
+    }
+    form.setStartAfter(tag.node);
+    const isEnd = formEnd(tag, key);
+    let end = tag.node.nextSibling;
+    while (end && !isEnd(end) && !holdsOther(end, tag.unit)) {
+      end = end.nextSibling;
+    }
+    if (end) {
+      form.setEndBefore(end);
+    } else {
+      form.setEnd(tag.node.parentNode, tag.node.parentNode.childNodes.length);
+    }
+    return form;
+  };
+  // The client box a tag lays out, as `{top, bottom}`, or null for none.
+  // See specs/edit-in-place-page.md#the-view
+  const tagBox = (tag, key) => {
+    if (tag.kind === 'run' || tag.kind === 'raw') {
+      const rects = Array.from(formOf(tag, key).getClientRects()).filter((r) => r.width > 0 || r.height > 0);
+      if (rects.length === 0) {
+        return null;
+      }
+      return {
+        top: Math.min(...rects.map((r) => r.top)),
+        bottom: Math.max(...rects.map((r) => r.bottom)),
+      };
+    }
+    const shown =
+      tag.kind === 'item'
+        ? getComputedStyle(tag.node).listStyleType !== 'none'
+        : tag.node.getClientRects().length > 0;
+    return shown ? tag.node.getBoundingClientRect() : null;
+  };
+  // Whether a tag lies outside the active range, so the page shows its rendered form.
+  const outside = (tag) => range === null || tag.lines[0] > range.last || tag.lines[1] < range.first;
   // Each unit outside the range that lays out a box, as `{top, bottom, line}`, `line` its first.
   // See specs/edit-in-place-page.md#the-view
   const unitBoxes = () => {
@@ -176,39 +220,10 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     const origin = docTop().top;
     const units = new Map();
     walk(document.body, (tag) => {
-      if (range !== null && tag.lines[0] <= range.last && tag.lines[1] >= range.first) {
+      if (!outside(tag)) {
         return;
       }
-      let box = null;
-      if (tag.kind === 'run' || tag.kind === 'raw') {
-        const form = document.createRange();
-        form.setStartAfter(tag.node);
-        const isEnd = formEnd(tag, key);
-        let end = tag.node.nextSibling;
-        while (end && !isEnd(end) && !holdsOther(end, tag.unit)) {
-          end = end.nextSibling;
-        }
-        if (end) {
-          form.setEndBefore(end);
-        } else {
-          form.setEnd(tag.node.parentNode, tag.node.parentNode.childNodes.length);
-        }
-        const rects = Array.from(form.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
-        if (rects.length > 0) {
-          box = {
-            top: Math.min(...rects.map((r) => r.top)),
-            bottom: Math.max(...rects.map((r) => r.bottom)),
-          };
-        }
-      } else {
-        const shown =
-          tag.kind === 'item'
-            ? getComputedStyle(tag.node).listStyleType !== 'none'
-            : tag.node.getClientRects().length > 0;
-        if (shown) {
-          box = tag.node.getBoundingClientRect();
-        }
-      }
+      const box = tagBox(tag, key);
       if (box === null) {
         return;
       }
@@ -612,6 +627,17 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     }
     return { i, b };
   };
+  const utf8Bytes = (data) => indexOf(data, Infinity).b;
+  // The caret position nearest a point in the viewport's coordinates, as `{node, index}`, or null.
+  // See specs/edit-in-place-page.md#what-is-under-a-point
+  const caretAt = (x, y) => {
+    if (document.caretPositionFromPoint) {
+      const c = document.caretPositionFromPoint(x, y);
+      return c && { node: c.offsetNode, index: c.offset };
+    }
+    const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    return r && { node: r.startContainer, index: r.startOffset };
+  };
   // A live range over bytes `start` to `end` of the text of `nodes`, or null past its end.
   const rangeOver = (nodes, start, end) => {
     let at = 0;
@@ -814,13 +840,19 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
       // The scroll commands run from running counts, each once, though a presentation is skipped.
       // See specs/edit-in-place-page.md#page-rules
+      const clamp = (v) => Math.min(Math.max(v, 0), scrollMax());
       const ran = before !== null && p.frame.scroll.seq > before.frame.scroll.seq;
       let target = y;
       let aligned = false;
+      // A click's retarget keeps the clicked unit's top under the pointer; deleting the `target =`
+      // line gives it the keyboard's rule. See specs/edit-in-place-page.md#page-rules
+      const clicked = before !== null && p.frame.click.seq > before.frame.click.seq;
+      if (clicked && applied.slot) {
+        target = clamp(Math.round(docBox(applied.slot).top - p.frame.click.top));
+      }
       if (ran) {
         const realigned = ran && p.frame.scroll.align > before.frame.scroll.align;
         const cells = realigned ? p.frame.scroll.cells : p.frame.scroll.cells - before.frame.scroll.cells;
-        const clamp = (v) => Math.min(Math.max(v, 0), scrollMax());
         if (realigned && p.cursor && applied.slot) {
           const rowTop = docBox(applied.slot).top + (p.frame.anchor + p.cursor.row) * cell.height;
           const placed = {
@@ -934,6 +966,91 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         shows,
         grown: (range.height - range.rendered) / h,
       });
+    },
+    hit(x, y) {
+      if (presented === null) {
+        return null;
+      }
+      const shownFrame = presented.frame;
+      const frame = { version: shownFrame.version, first: shownFrame.first, last: shownFrame.last };
+      const body = document.body;
+      const style = getComputedStyle(body);
+      const outer = body.getBoundingClientRect();
+      const left = outer.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+      const right = outer.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+      // A caret function shifts a point in the root's margin, so one beside the column is taken at
+      // its nearer edge. See notes/edit-in-place-measurements.md#clicks
+      const px = Math.min(Math.max(x, left), right - 0.5);
+      const standing = applied.slot !== null && applied.slot.isConnected && drawn.cell !== null;
+      const slot = standing ? applied.slot.getBoundingClientRect() : null;
+      if (slot !== null && y >= slot.top && y < slot.bottom && px >= slot.left && px < slot.right) {
+        const k = Math.floor((y - slot.top) / drawn.cell.height) - presented.frame.anchor;
+        if (k < 0 || !drawn.rows[k]) {
+          return null;
+        }
+        let col = Math.max(0, Math.floor((px - slot.left) / drawn.cell.width));
+        const runs = presented.lines[k] || [];
+        if (runs.length > 0) {
+          const tail = runs[runs.length - 1];
+          col = Math.min(col, tail.col + tail.cells - 1);
+        }
+        return JSON.stringify({ frame, cell: { row: k, col } });
+      }
+      const caret = caretAt(px, y);
+      if (caret === null || caret.node === null) {
+        return null;
+      }
+      const { node, index } = caret;
+      const key = keyOf();
+      const forms = [];
+      walk(document.body, (tag) => {
+        if (outside(tag)) {
+          forms.push({ tag, form: formOf(tag, key) });
+        }
+      });
+      const texts = unitTexts(new Set(forms.map((f) => f.tag.unit)));
+      const bytes = (unit) => (texts.get(unit) || []).reduce((n, t) => n + utf8Bytes(t.data), 0);
+      // The innermost form holding the position, as a nested item's comes after its parent's.
+      const holding = forms.filter((f) => f.form.isPointInRange(node, index)).pop();
+      let unit = null;
+      let offset = 0;
+      if (holding) {
+        unit = holding.tag;
+        const nodes = texts.get(unit.unit) || [];
+        const point = document.createRange();
+        point.setStart(node, index);
+        for (const n of nodes) {
+          if (n === node || point.comparePoint(n, 0) >= 0) {
+            break;
+          }
+          offset += utf8Bytes(n.data);
+        }
+        if (nodes.includes(node)) {
+          offset += utf8Bytes(node.data.slice(0, index));
+        }
+      }
+      // A position no form holds is the next unit's first with rendered text, else the last's.
+      const next = holding
+        ? null
+        : forms.find((f) => f.form.comparePoint(node, index) < 0 && bytes(f.tag.unit) > 0) || null;
+      if (next !== null) {
+        unit = next.tag;
+      } else if (!holding) {
+        const prior = forms.filter((f) => f.form.comparePoint(node, index) > 0 && bytes(f.tag.unit) > 0);
+        if (prior.length === 0) {
+          return null;
+        }
+        unit = prior[prior.length - 1].tag;
+        offset = bytes(unit.unit);
+      }
+      const [first, last] = unit.lines;
+      const link = (node.nodeType === Node.TEXT_NODE ? node.parentElement : node).closest('a[href]') !== null;
+      const boxes = forms
+        .filter((f) => f.tag.unit === unit.unit)
+        .map((f) => tagBox(f.tag, key))
+        .filter((b) => b !== null);
+      const top = Math.min(...boxes.map((b) => b.top));
+      return JSON.stringify({ frame, text: { first, last, offset, top, link } });
     },
     paint(s) {
       const parsed = s ? JSON.parse(s) : null;

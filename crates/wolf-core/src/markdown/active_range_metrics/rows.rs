@@ -7,7 +7,7 @@ use serde::Deserialize;
 use super::{eq, Judge, Premise, Reading, Rect, Rule, TOLERANCE_PX};
 use crate::markdown::active_range::OVERSCAN_ROWS;
 use crate::markdown::presentation::{Presentation, PresentedCursor, PresentedFrame, Run};
-use crate::render::{CursorShape, PageScroll, RowAt};
+use crate::render::{CursorShape, PageClick, PageScroll, RowAt};
 
 /// How far apart a run's x position or width, or any edge of the cursor's box, may read from the
 /// cell's multiple and still be equal: the cell's width and a bar's share of it are fractional,
@@ -15,7 +15,7 @@ use crate::render::{CursorShape, PageScroll, RowAt};
 const RUN_TOLERANCE_PX: f64 = 0.1;
 
 /// A present step's options, in the order a step must give them.
-const OPTIONS: [&str; 8] = [
+const OPTIONS: [&str; 9] = [
     "anchor",
     "lines",
     "cursor",
@@ -23,6 +23,7 @@ const OPTIONS: [&str; 8] = [
     "scrolled",
     "change",
     "commands",
+    "click",
     "version",
 ];
 
@@ -52,7 +53,8 @@ pub(super) struct Present {
 
 /// Parses the words of a `present` or `swap-present` step after its range: `<rows> [anchor <a>]
 /// [lines <n>] [cursor <row> <col> <shape> [<percent>]] [unfocused] [scrolled] [change <k>]
-/// [commands <seq> <cells> [<align> <to>]] [version <v>] [<premise>]`, the options in that order.
+/// [commands <seq> <cells> [<align> <to>]] [click <seq>] [version <v>] [<premise>]`, the options in
+/// that order. `click` sets the frame's click count, whose `top` the scenario sets.
 /// `line` is the step's whole text, which an error quotes.
 pub(super) fn parse_present(
     first: u32,
@@ -79,6 +81,7 @@ pub(super) fn parse_present(
     let mut scrolled = false;
     let mut change: Option<u32> = None;
     let mut scroll = PageScroll::default();
+    let mut click = PageClick::default();
     let mut version: u64 = 1;
     let mut premise: Option<Premise> = None;
     while let Some((&word, after)) = rest.split_first() {
@@ -134,6 +137,7 @@ pub(super) fn parse_present(
             "unfocused" => focused = false,
             "scrolled" => scrolled = true,
             "change" => change = Some(whole(&mut rest, word, line)?),
+            "click" => click.seq = u64::from(whole(&mut rest, word, line)?),
             "version" => version = u64::from(whole(&mut rest, word, line)?),
             _ => scroll = commands(&mut rest, line)?,
         }
@@ -163,6 +167,11 @@ pub(super) fn parse_present(
                 "the change {k} of `{line}` is not below its lines, {lines}"
             ));
         }
+    }
+    if premise == Some(Premise::Moved) && click.seq == 0 {
+        return Err(format!(
+            "the premise `moved` of `{line}` is about a click, and it gives no `click`"
+        ));
     }
     if premise.is_some_and(Premise::is_row) && cursor.is_none() {
         return Err(format!(
@@ -197,6 +206,7 @@ pub(super) fn parse_present(
                 anchor,
                 act: 0,
                 scroll,
+                click,
             },
             lines,
             cursor,
@@ -258,7 +268,8 @@ fn whole(rest: &mut &[&str], option: &str, line: &str) -> Result<u32, String> {
 }
 
 /// The canonical text of a present step's words after its range, as [`parse_present`] takes
-/// them, every option written out but `commands` with a `seq` of `0` and `version` `1`.
+/// them, every option written out but `commands` and `click` with a `seq` of `0` and `version`
+/// `1`.
 pub(super) fn present_text(
     p: &Presentation,
     change: Option<usize>,
@@ -302,6 +313,9 @@ pub(super) fn present_text(
             };
             text.push_str(&format!(" {} {to}", scroll.align));
         }
+    }
+    if p.frame.click.seq > 0 {
+        text.push_str(&format!(" click {}", p.frame.click.seq));
     }
     if p.frame.version != 1 {
         text.push_str(&format!(" version {}", p.frame.version));

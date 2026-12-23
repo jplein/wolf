@@ -705,3 +705,5 @@ This ran against Neovim 0.12.7 with `--clean --headless` and no UI attached. Two
 | `:split`           | splits the last window that is not a float, and never the float    |
 | `:edit other.md`   | the float shows `other.md`, and the window under it keeps its file |
 | `:q`               | closes the float, and the window under it stays open               |
+
+## Clicks

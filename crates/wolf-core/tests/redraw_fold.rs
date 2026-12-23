@@ -664,6 +664,7 @@ fn frame_of(bufnr: i64) -> InPlaceFrame {
         act: 0,
         body_version: 0,
         scroll: Default::default(),
+        click: Default::default(),
     }
 }
 

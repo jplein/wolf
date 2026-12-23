@@ -27,7 +27,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
 use tokio::task::{JoinError, JoinHandle};
 
-use crate::input::{self, CallResult, InputEvent, Nvim, Rpc};
+use crate::input::{self, CallResult, InputEvent, Nvim, PageGesture, Rpc};
 use crate::liveness;
 use crate::nav_history::HistoryStep;
 use crate::nvim::decode_waits_on_user;
@@ -131,6 +131,8 @@ pub(crate) struct Pump {
     pub(crate) focus_ledger: SharedFocusLedger,
     /// The panes' navigation history, which a [`Queued::History`] moves at its turn.
     pub(crate) nav_history: NavHistoryCell,
+    /// The pointer's gesture over a page that edits in place, from a press to its release.
+    pub(crate) page_gesture: PageGesture,
 }
 
 impl Pump {
@@ -241,7 +243,8 @@ impl Pump {
             wake: &self.wake,
             rpc_timeout: self.rpc_timeout,
         };
-        let outcome = input::apply_batch(&mut driver, &self.snapshot, batch).await;
+        let outcome =
+            input::apply_batch(&mut driver, &self.snapshot, &mut self.page_gesture, batch).await;
         if outcome.answered && self.shared_handle.read().generation == target.generation {
             liveness::clear_not_responding(&self.liveness, &self.wake);
         }
@@ -435,7 +438,10 @@ impl Driver<'_> {
             if event.is_toast_dismissing() {
                 snapshot.clear_dismissable_toast().await;
             }
-            if let Err(e) = input::apply(&mut nvim, &snapshot, &event).await {
+            // A `PageMouse` is never fast input, so none is released and none needs the gesture.
+            if let Err(e) =
+                input::apply(&mut nvim, &snapshot, &mut PageGesture::default(), &event).await
+            {
                 tracing::warn!("released input apply failed: {e}");
             }
         }))

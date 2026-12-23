@@ -638,6 +638,7 @@ impl WolfCore {
             rpc_timeout,
             focus_ledger: focus_ledger.clone(),
             nav_history: nav_history.clone(),
+            page_gesture: Default::default(),
         };
         runtime.spawn(pump.run());
 
@@ -725,11 +726,11 @@ impl WolfCore {
     ///
     /// The event is stamped with the current restart generation. Typing
     /// ([`Key`](InputEvent::Key), [`Paste`](InputEvent::Paste),
-    /// [`Mouse`](InputEvent::Mouse) or [`Scroll`](InputEvent::Scroll)) still
-    /// queued when a [`restart_nvim`](Self::restart_nvim) swaps in the fresh nvim
-    /// is dropped, never delivered to it, and a [`SaveBufferAs`](InputEvent::SaveBufferAs)
-    /// is refused as [`send_input_pinned`](Self::send_input_pinned) says; other state
-    /// input still applies.
+    /// [`Mouse`](InputEvent::Mouse), [`Scroll`](InputEvent::Scroll) or
+    /// [`PageMouse`](InputEvent::PageMouse)) still queued when a
+    /// [`restart_nvim`](Self::restart_nvim) swaps in the fresh nvim is dropped, never delivered
+    /// to it, and a [`SaveBufferAs`](InputEvent::SaveBufferAs) is refused as
+    /// [`send_input_pinned`](Self::send_input_pinned) says; other state input still applies.
     pub fn send_input(&self, event: InputEvent) {
         self.enqueue(Queued::Input(event));
     }

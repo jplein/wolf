@@ -487,6 +487,97 @@ const read = (mutated, cells, unsettled, views) => {
 };
 // The body is swapped in as each front-end swaps a pushed one, through the page logic.
 const swapBody = () => logic.swap(PUSHED);
+// The first box of `needle` in one text node of the body outside the slot, in the viewport.
+const needleBox = (needle) => {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const at = node.data.indexOf(needle);
+    if (at < 0 || (node.parentElement && node.parentElement.closest('.wolf-slot'))) {
+      continue;
+    }
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + needle.length);
+    const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
+    return rects.length > 0 ? rects[0] : null;
+  }
+  return null;
+};
+// Each displayed unit's box in the viewport, as `{unit, top, bottom}`, in document order.
+const unitRects = () => {
+  const d = origin();
+  const units = [];
+  for (const tag of tags(document.body)) {
+    if (!tag.displayed || tag.rect === null) {
+      continue;
+    }
+    const top = tag.rect.top + d.top;
+    const bottom = tag.rect.bottom + d.top;
+    const was = units.find((u) => u.unit === tag.unit);
+    if (was) {
+      was.top = Math.min(was.top, top);
+      was.bottom = Math.max(was.bottom, bottom);
+    } else {
+      units.push({ unit: tag.unit, top, bottom });
+    }
+  }
+  return units;
+};
+// The point a hit step asks `hit()` about in the viewport, the heights a `gap` or `below` point
+// lies between, and what `hit()` answers there.
+const hitReading = (step) => {
+  const root = document.documentElement.getBoundingClientRect();
+  const outer = document.body.getBoundingClientRect();
+  const style = getComputedStyle(document.body);
+  const left = outer.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+  const right = outer.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+  const middle = (left + right) / 2;
+  let point = null;
+  let between = null;
+  if (step.kind === 'cell') {
+    const box = logic.cell(step.row, step.col);
+    const slot = document.querySelector('.wolf-slot');
+    const cell = logic.metrics();
+    if (box) {
+      point = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    } else if (slot && cell) {
+      const r = slot.getBoundingClientRect();
+      point = {
+        x: r.left + (step.col + 0.5) * cell.width,
+        y: r.top + (step.anchor + step.row + 0.5) * cell.height,
+      };
+    }
+  } else if (step.kind === 'gap') {
+    const units = unitRects();
+    const at = units.findIndex((u) => u.unit === step.unit);
+    if (at > 0) {
+      between = [units[at - 1].bottom, units[at].top];
+    }
+  } else if (step.kind === 'below') {
+    const units = unitRects();
+    if (units.length > 0) {
+      between = [Math.max(...units.map((u) => u.bottom)), Math.min(window.innerHeight, root.bottom)];
+    }
+  } else {
+    const box = needleBox(step.needle);
+    if (box) {
+      const x = { left: root.left / 2, right: (root.right + window.innerWidth) / 2 }[step.kind];
+      point = { x: x ?? box.left + box.width / 2, y: box.top + box.height / 2 };
+    }
+  }
+  if (between !== null) {
+    point = { x: middle, y: (between[0] + between[1]) / 2 };
+  }
+  return {
+    x: point && point.x,
+    y: point && point.y,
+    between,
+    answer: point ? logic.hit(point.x, point.y) : null,
+    rootLeft: root.left,
+    rootRight: root.right,
+    innerWidth: window.innerWidth,
+  };
+};
 // A code face whose `src` holds no font, so its load ends in `error`. Its `swap`, as the page's
 // faces have, makes WebKit read `error` while the load is still in progress too.
 const FAIL_FACE_CSS = `
@@ -503,11 +594,17 @@ logic.metrics();
 await document.fonts.ready;
 const before = read([], [[0, 0]], null, null);
 const readings = [];
+// The top the latest text hit answered, which a present step's click carries.
+let hitTop = 0;
 for (const step of STEPS) {
   calls.length = 0;
   let unsettled = null;
   let views = null;
   let paintMutations = null;
+  let hit = null;
+  if (step.presentation && step.presentation.frame.click.seq > 0) {
+    step.presentation.frame.click.top = hitTop;
+  }
   const standing = document.querySelector('.wolf-slot');
   const observer = standing ? new MutationObserver(() => {}) : null;
   if (observer) {
@@ -578,6 +675,15 @@ for (const step of STEPS) {
     logic.paint(step.string);
     paintMutations = watcher.takeRecords().length;
     watcher.disconnect();
+  } else if (step.op === 'hit') {
+    hit = hitReading(step);
+    let answer = null;
+    try {
+      answer = hit.answer === null ? null : JSON.parse(hit.answer);
+    } catch (e) {}
+    if (answer && answer.text && typeof answer.text.top === 'number') {
+      hitTop = answer.text.top;
+    }
   }
   const records = observer ? observer.takeRecords() : [];
   if (observer) {
@@ -588,6 +694,9 @@ for (const step of STEPS) {
   const reading = read(mutated, step.cells, unsettled, views);
   if (paintMutations !== null) {
     reading.paintMutations = paintMutations;
+  }
+  if (hit !== null) {
+    reading.hit = hit;
   }
   readings.push({ step: step.text, reading });
 }
@@ -613,6 +722,9 @@ enum Premise {
     RowBelow,
     /// As [`Premise::RowInView`], with that row above the viewport's top.
     RowAbove,
+    /// A present step's click: the slot's viewport top at the scroll position before the step
+    /// lies more than a pixel from the top the latest text hit answered, so its retarget scrolls.
+    Moved,
 }
 
 impl Premise {
@@ -625,6 +737,7 @@ impl Premise {
             "row-in-view" => Premise::RowInView,
             "row-below" => Premise::RowBelow,
             "row-above" => Premise::RowAbove,
+            "moved" => Premise::Moved,
             _ => return None,
         })
     }
@@ -638,6 +751,7 @@ impl Premise {
             Premise::RowInView => "row-in-view",
             Premise::RowBelow => "row-below",
             Premise::RowAbove => "row-above",
+            Premise::Moved => "moved",
         }
     }
 
@@ -715,6 +829,74 @@ enum Op {
     FailFace,
     /// `paint`: `paint()` of the string the step builds against the pushed body.
     Paint(Paint),
+    /// `hit`: `hit(x, y)` at the point the step names.
+    Hit(Hit),
+}
+
+/// A hit step: where it points and what it wants `hit()` to answer there.
+#[derive(Clone, Debug)]
+struct Hit {
+    /// What the step points at.
+    at: HitAt,
+    /// The step's words after `hit`, as the fixture gives them.
+    words: String,
+}
+
+/// Where a hit step points.
+#[derive(Clone, Debug)]
+enum HitAt {
+    /// `hit cell <row> <col>`: the centre of a cell of the presented grid, whose presentation's
+    /// `anchor` the step carries for a row the page drew none for.
+    Cell { row: usize, col: usize, anchor: u32 },
+    /// `hit <kind> <needle>`: a point the needle's text decides, with the needle's text and the
+    /// page range it maps to.
+    Text {
+        kind: TextHit,
+        find: String,
+        page: PageRange,
+    },
+}
+
+/// Where a text hit step points, against its needle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextHit {
+    /// `at`: the centre of the needle's first box.
+    At,
+    /// `link`: as `at`, on a link.
+    Link,
+    /// `left`: in the root's left margin, at the needle's height.
+    Left,
+    /// `right`: in the root's right margin, at the needle's height.
+    Right,
+    /// `gap`: the column's centre, between the needle's unit and the unit before it.
+    Gap,
+    /// `below`: the column's centre, below the lowest unit.
+    Below,
+}
+
+impl TextHit {
+    fn parse(word: &str) -> Option<TextHit> {
+        Some(match word {
+            "at" => TextHit::At,
+            "link" => TextHit::Link,
+            "left" => TextHit::Left,
+            "right" => TextHit::Right,
+            "gap" => TextHit::Gap,
+            "below" => TextHit::Below,
+            _ => return None,
+        })
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            TextHit::At => "at",
+            TextHit::Link => "link",
+            TextHit::Left => "left",
+            TextHit::Right => "right",
+            TextHit::Gap => "gap",
+            TextHit::Below => "below",
+        }
+    }
 }
 
 /// The unit, `F-L`, and the text of each range a paint set paints.
@@ -773,15 +955,18 @@ impl Fixture {
     ///   while an `activate`, `present` or `swap-present` is in force;
     /// - `present <range> <rows> [anchor <a>] [lines <n>] [cursor <row> <col> <shape>
     ///   [<percent>]] [unfocused] [scrolled] [change <k>] [commands <seq> <cells> [<align>
-    ///   <to>]] [version <v>] [<premise>]`, the options in that order, which presents the range as
-    ///   `activate` takes it, `<rows>` rows tall with `<a>` of them above the window, drawing `<n>` lines of
-    ///   sample rows, with the cursor at that line and column, of the shape `block`, `vertical` or
-    ///   `horizontal` and a bar `<percent>` of the cell, in a pane that is not focused with
+    ///   <to>]] [click <seq>] [version <v>] [<premise>]`, the options in that order, which
+    ///   presents the range as `activate` takes it, `<rows>` rows tall with `<a>` of them above
+    ///   the window, drawing `<n>` lines of sample rows, with the cursor at that line and column,
+    ///   of the shape `block`, `vertical` or `horizontal` and a bar `<percent>` of the cell, in a
+    ///   pane that is not focused with
     ///   `unfocused`, answering a scroll with `scrolled`, with line `<k>` changed from the same
     ///   step without it, and with the frame's scroll counts `commands` gives, `<cells>` a signed
-    ///   whole number and `<to>` `top`, `middle` or `bottom`, all `0` without it, for the body
+    ///   whole number and `<to>` `top`, `middle` or `bottom`, all `0` without it, with the frame's
+    ///   click count `<seq>`, whose `top` is the latest text hit's, `0` without it, for the body
     ///   version `<v>`, `1` without it. Its frame's `act` is one more than the largest a step
-    ///   composed before it, or with `scrolled` the latest present step's, `0` when there is none;
+    ///   composed before it, or with `scrolled` or `click` the latest present step's, `0` when
+    ///   there is none;
     /// - `swap-present`, with `present`'s words, which swaps the pushed body into the page and
     ///   presents with the scroll position read before the swap;
     /// - `scroll top`, or `scroll <label>` to the top of the label's unit;
@@ -806,6 +991,17 @@ impl Fixture {
     ///   with no `=` its text is the needle's own, and `needle=` expects none. Every occurrence of
     ///   the needle in the text outside the block is one source range, mapped against the pushed
     ///   body's projection;
+    /// - `hit cell <row> <col>`, while a present step is in force, which asks `hit()` at the centre
+    ///   of that cell, `<row>` and `<col>` whole numbers, or for a row the page drew none of, of
+    ///   the cell that many rows below the slot's top;
+    /// - `hit <kind> <needle>`, `<kind>` one of `at`, `link`, `left`, `right`, `gap` and `below`,
+    ///   which asks `hit()` at a point the needle's first box outside the slot decides: its centre
+    ///   for `at` and `link`, at its height halfway into the root's left or right margin for
+    ///   `left` and `right`, at the column's centre halfway between the needle's unit's top and
+    ///   the bottom of the unit before it for `gap`, and at the column's centre halfway below the
+    ///   lowest unit for `below`. A hit needle is a word in paint needles' escapes that occurs once
+    ///   in the text outside the block and maps to one page range through the pushed body's
+    ///   projection;
     /// - `deactivate`.
     ///
     /// A label is a word, a maximal run of ASCII letters and digits, that occurs on exactly one
@@ -814,7 +1010,9 @@ impl Fixture {
     /// A premise is `in-view`, `below`, `above` or `taller`, where the slot lies against the
     /// viewport at the scroll position before the step, or `row-in-view`, `row-below` or
     /// `row-above`, where a slot no whole position shows whole has the cursor's row, or for
-    /// `activate` and `resize` its first row. A view premise is `above-slot`, `in-slot` or
+    /// `activate` and `resize` its first row, or for a present step with `click` `moved`, where
+    /// the slot's top stands more than a pixel from the latest text hit's top before the step. A
+    /// view premise is `above-slot`, `in-slot` or
     /// `below-slot`: the viewport's top above the slot's top, from its top to its bottom, or
     /// below its bottom.
     ///
@@ -824,7 +1022,10 @@ impl Fixture {
     ///
     /// No step, an unknown word, a label on no line or on several, a first label whose unit
     /// comes after the last's, a bad height, `resize` with no range in force, a present option
-    /// out of order or out of range, a `row-` premise of a present step with no cursor,
+    /// out of order or out of range, a `row-` premise of a present step with no cursor, `moved`
+    /// without `click` or anywhere else, a `click` with no text hit before it, `hit cell` with no
+    /// present step in force, a hit needle that occurs other than once or maps to other than one
+    /// page range,
     /// `every-kind`, `watch` or `highlight` given twice, `watch` with no label or with an `@N`
     /// one, a needle that occurs nowhere outside the block or whose expected texts do not number
     /// the page ranges each of its occurrences maps to, a bad escape, a second block or an
@@ -904,6 +1105,9 @@ impl Fixture {
         let mut watching = false;
         let mut latest_act: Option<u64> = None;
         let mut largest_act: u64 = 0;
+        // The anchor of the present step in force, and whether a text hit came before.
+        let mut presented_anchor: Option<u32> = None;
+        let mut text_hit = false;
         for line in block {
             let words: Vec<&str> = line.split_whitespace().collect();
             let Some((&first, rest)) = words.split_first() else {
@@ -938,6 +1142,7 @@ impl Fixture {
                 ("activate", [range, height, premise @ ..]) if premise.len() <= 1 => {
                     let (first, last) = labels.range(range)?;
                     in_force = Some((first, last));
+                    presented_anchor = None;
                     Op::Activate {
                         first,
                         last,
@@ -949,6 +1154,7 @@ impl Fixture {
                     let Some((first, last)) = in_force else {
                         return Err(format!("`{line}` with no `activate` in force"));
                     };
+                    presented_anchor = None;
                     Op::Activate {
                         first,
                         last,
@@ -961,7 +1167,14 @@ impl Fixture {
                     let (from, to) = labels.range(range)?;
                     in_force = Some((from, to));
                     let mut present = rows::parse_present(from, to, words, line)?;
-                    let act = if present.scrolled {
+                    let clicked = present.presentation.frame.click.seq > 0;
+                    if clicked && !text_hit {
+                        return Err(format!(
+                            "`{line}` gives a `click` with no text hit before it"
+                        ));
+                    }
+                    presented_anchor = Some(present.presentation.frame.anchor);
+                    let act = if present.scrolled || clicked {
                         latest_act.unwrap_or(0)
                     } else {
                         largest_act + 1
@@ -994,8 +1207,37 @@ impl Fixture {
                 ("fail-face", []) => Op::FailFace,
                 (HIGHLIGHT, []) => continue,
                 ("paint", words) => Op::Paint(needles.paint(words)?),
+                ("hit", ["cell", row, col]) => {
+                    let Some(anchor) = presented_anchor else {
+                        return Err(format!("`{line}` with no present step in force"));
+                    };
+                    let whole = |word: &str| {
+                        word.parse::<usize>()
+                            .map_err(|_| format!("`{word}` of `{line}` is not a whole number"))
+                    };
+                    Op::Hit(Hit {
+                        at: HitAt::Cell {
+                            row: whole(row)?,
+                            col: whole(col)?,
+                            anchor,
+                        },
+                        words: rest.join(" "),
+                    })
+                }
+                ("hit", [kind, needle]) => {
+                    let Some(kind) = TextHit::parse(kind) else {
+                        return Err(format!("the unknown step `{line}`"));
+                    };
+                    let (find, page) = needles.hit(needle, line)?;
+                    text_hit = true;
+                    Op::Hit(Hit {
+                        at: HitAt::Text { kind, find, page },
+                        words: rest.join(" "),
+                    })
+                }
                 ("deactivate", []) => {
                     in_force = None;
+                    presented_anchor = None;
                     Op::Deactivate
                 }
                 _ => return Err(format!("the unknown step `{line}`")),
@@ -1017,10 +1259,12 @@ impl Fixture {
     /// Each step's canonical text, in order: `activate F-L H[ premise]` for an `activate` or a
     /// `resize`, `F-L` the range's first and last line and `H` the height in Rust's `{}` form,
     /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ scrolled][ change
-    /// K][ commands SEQ CELLS[ ALIGN TO]][ premise]` for a `present`, every option written out
-    /// but `commands`, which is written only with a `SEQ` above `0`, the same after
-    /// `swap-present` for one, `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
-    /// `fail-face` or `deactivate`. The scenario's readings name their steps by these texts.
+    /// K][ commands SEQ CELLS[ ALIGN TO]][ click SEQ][ version V][ premise]` for a `present`,
+    /// every option written out but `commands` and `click`, each written only with a `SEQ` above
+    /// `0`, and `version`, written only when not `1`, the same after `swap-present` for one,
+    /// `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
+    /// `fail-face`, `hit` with its words as given, or `deactivate`. The scenario's readings name
+    /// their steps by these texts.
     pub fn steps(&self) -> &[String] {
         &self.steps
     }
@@ -1069,6 +1313,12 @@ impl Fixture {
     /// steps composed up to it, and for the row below its last line, column 0; before any
     /// present step, for row 0, column 0. A `fail-face` step's reading also holds what its second
     /// ask answered, with the code face's load statuses and `document.fonts.status` then.
+    ///
+    /// A `hit` step computes its point in the viewport from the page as it stands, asks `hit()`
+    /// there, and its reading holds the point, the heights a `gap` or `below` point lies between,
+    /// the answer, the root's left and right edges and the viewport's width. A present step with
+    /// a click count sets its frame's click `top` to the `top` of the latest text answer `hit()`
+    /// gave, `0` before any.
     ///
     /// Each reading lists, under `painted`, each highlight the registry holds under a name that
     /// starts `wolf-`, with its priority and, for each range, its `toString()`, the unit of the
@@ -1126,6 +1376,20 @@ impl Fixture {
                 }
                 Op::Paint(paint) => serde_json::json!({
                     "text": text, "op": "paint", "string": paint.string, "cells": cells,
+                }),
+                Op::Hit(Hit {
+                    at: HitAt::Cell { row, col, anchor },
+                    ..
+                }) => serde_json::json!({
+                    "text": text, "op": "hit", "kind": "cell", "row": row, "col": col,
+                    "anchor": anchor, "cells": cells,
+                }),
+                Op::Hit(Hit {
+                    at: HitAt::Text { kind, find, page },
+                    ..
+                }) => serde_json::json!({
+                    "text": text, "op": "hit", "kind": kind.word(), "needle": find,
+                    "unit": format!("{}-{}", page.first, page.last), "cells": cells,
                 }),
             })
             .collect();
@@ -1377,6 +1641,53 @@ impl Needles<'_> {
         })
     }
 
+    /// The text of hit needle `needle` and the one page range it maps to: it occurs once in the
+    /// text outside the block, and that occurrence maps to one page range.
+    fn hit(&self, needle: &str, line: &str) -> Result<(String, PageRange), String> {
+        let find = unescape(needle, line)?;
+        let occurrences = self
+            .text
+            .match_indices(find.as_str())
+            .filter(|&(at, _)| !(at < self.block.end && at + find.len() > self.block.start))
+            .count();
+        if find.is_empty() || occurrences != 1 {
+            return Err(format!(
+                "the hit needle `{needle}` of `{line}` occurs {occurrences} time(s) outside the \
+                 block, not once"
+            ));
+        }
+        let ranges = self
+            .rendered
+            .projection
+            .to_page(&self.rendered.units, &[self.source_range(&find)?]);
+        match ranges.as_slice() {
+            [page] => Ok((find, *page)),
+            _ => Err(format!(
+                "the hit needle `{needle}` of `{line}` maps to {} page range(s), {ranges:?}, not \
+                 one",
+                ranges.len()
+            )),
+        }
+    }
+
+    /// The source range of the occurrence of `find` outside the block, which occurs once there.
+    fn source_range(&self, find: &str) -> Result<SourceRange, String> {
+        let at = self
+            .text
+            .match_indices(find)
+            .map(|(at, _)| at)
+            .find(|&at| !(at < self.block.end && at + find.len() > self.block.start))
+            .ok_or_else(|| format!("`{find}` occurs nowhere outside the block"))?;
+        let starts = line_starts(self.text);
+        let index = starts.partition_point(|&start| start <= at).max(1) - 1;
+        let base = starts[index];
+        Ok(SourceRange {
+            line: u32::try_from(index + 1).unwrap_or(u32::MAX),
+            start: u32::try_from(at - base).unwrap_or(u32::MAX),
+            end: u32::try_from(at + find.len() - base).unwrap_or(u32::MAX),
+        })
+    }
+
     /// Each page range the occurrences of `needle` map to, with the text the needle expects of
     /// it, in order.
     fn needle(&self, needle: &str, line: &str) -> Result<Vec<(PageRange, String)>, String> {
@@ -1497,6 +1808,7 @@ fn parse_premise(word: Option<&str>) -> Result<Option<Premise>, String> {
     match word {
         None => Ok(None),
         Some(word) => Premise::parse(word)
+            .filter(|&premise| premise != Premise::Moved)
             .map(Some)
             .ok_or_else(|| format!("the unknown premise `{word}`")),
     }
@@ -1525,6 +1837,7 @@ fn step_text(op: &Op) -> String {
         Op::Deactivate => "deactivate".to_string(),
         Op::Cut((first, last)) => format!("cut {first}-{last}"),
         Op::FailFace => "fail-face".to_string(),
+        Op::Hit(hit) => format!("hit {}", hit.words),
         Op::Paint(paint) => {
             let version = if paint.version == 1 {
                 String::new()
@@ -1582,6 +1895,9 @@ pub enum Rule {
     /// shown, less those of the range in force, each set under its index's priority, on live
     /// ranges; and a paint step changes no node and moves no box.
     Painting,
+    /// § What is under a point: what `hit()` answers at a cell of the slot, on a word, a link, in
+    /// a margin, between blocks and below the document.
+    Hit,
     /// A fixture's premise: the page sets up the case a step or `every-kind` declares.
     Premise,
 }
@@ -1597,6 +1913,7 @@ impl Rule {
             Rule::PageRules => "specs/edit-in-place-page.md#page-rules",
             Rule::View => "specs/edit-in-place-page.md#the-view",
             Rule::Painting => "specs/edit-in-place-page.md#painting",
+            Rule::Hit => "specs/edit-in-place-page.md#what-is-under-a-point",
             Rule::Premise => "premise",
         }
     }
@@ -1726,6 +2043,28 @@ struct Reading {
     /// A paint step's count of the body's mutation records; absent at any other step.
     #[serde(default)]
     paint_mutations: Option<u32>,
+    /// What a hit step asked `hit()` and what it answered; absent at any other step.
+    #[serde(default)]
+    hit: Option<HitReading>,
+}
+
+/// What a hit step read: the point it asked about in the viewport, `null` when it found none, the
+/// heights a `gap` or `below` point lies between, the answer, and the root's left and right edges
+/// and the viewport's width.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HitReading {
+    #[serde(deserialize_with = "Option::deserialize")]
+    x: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    y: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    between: Option<[f64; 2]>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    answer: Option<String>,
+    root_left: f64,
+    root_right: f64,
+    inner_width: f64,
 }
 
 /// A highlight the registry holds: its name, its priority and its ranges.
@@ -1966,6 +2305,8 @@ fn check_premise(
         Premise::RowInView => lo > hi && s0 <= rt && rb <= s0 + height,
         Premise::RowBelow => lo > hi && rb > s0 + height,
         Premise::RowAbove => lo > hi && rt < s0,
+        // `check_page` judges a click's premise against the hit's top.
+        Premise::Moved => true,
     };
     if !holds {
         judge.fail(
@@ -2054,6 +2395,8 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     let mut painting = Painting::default();
     painting.judge(&mut judge, None, before, before, false);
     let mut scrolls = PaintScrolls::default();
+    // The top the latest text hit answered, which a click's present step carries.
+    let mut click_top: Option<f64> = None;
     let asked = fixture.asked_cells();
     for (index, ((op, step), asked)) in fixture
         .ops
@@ -2108,7 +2451,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 cut = true;
                 painting.cut.push(*unit);
             }
-            Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) => {}
+            Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_) => {}
             Op::FailFace => check_failed_face(&mut judge, reading),
             Op::Paint(paint) => painting.latest = Some(paint),
         }
@@ -2135,6 +2478,11 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         if let Op::View(premise) = op {
             check_view(&mut judge, reading, presented, *premise, unslotted);
         }
+        if let Op::Hit(hit) = op {
+            if let Some(top) = check_hit(&mut judge, hit, reading, presented) {
+                click_top = Some(top);
+            }
+        }
         if matches!(
             op,
             Op::Swap | Op::Present { swap: true, .. } | Op::Cut(_) | Op::FailFace
@@ -2159,7 +2507,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             previous,
             reading,
             tags_kept,
-            was_presented,
+            (was_presented, click_top),
         );
         previous = reading;
     }
@@ -2695,6 +3043,14 @@ fn check_view(
         );
         return;
     };
+    check_keys(
+        judge,
+        rule,
+        "view()",
+        answer,
+        &["frame", "top", "height", "shows", "grown"],
+        None,
+    );
     let view: PageView = match serde_json::from_str(answer) {
         Ok(view) => view,
         Err(e) => {
@@ -2737,6 +3093,256 @@ fn check_view(
         check_shows(judge, reading, rect, frame.rows, &view.shows);
         if let Some(reference) = reference {
             check_grown(judge, reading, reference, rect, view.grown);
+        }
+    }
+}
+
+/// `rule`: `answer`, what `name` answered, is a JSON object whose keys are exactly `keys`, and
+/// whose `frame`, when `keys` names one, is an object whose keys are exactly `version`, `first`
+/// and `last`, and with `frame` given names it. Answers the object when it is one.
+fn check_keys(
+    judge: &mut Judge,
+    rule: Rule,
+    name: &str,
+    answer: &str,
+    keys: &[&str],
+    frame: Option<ViewedFrame>,
+) -> Option<serde_json::Map<String, Value>> {
+    let sorted = |mut keys: Vec<String>| {
+        keys.sort();
+        keys
+    };
+    let want = |keys: &[&str]| sorted(keys.iter().map(|&key| key.to_owned()).collect());
+    let object = match serde_json::from_str::<Value>(answer) {
+        Ok(Value::Object(object)) => object,
+        _ => {
+            judge.fail(
+                rule,
+                format!("{name} answers {answer:?}, which is no JSON object"),
+            );
+            return None;
+        }
+    };
+    let read = sorted(object.keys().cloned().collect());
+    if read != want(keys) {
+        judge.fail(
+            rule,
+            format!("{name} answers the keys {read:?}, wants exactly {keys:?}"),
+        );
+    }
+    let frame_keys = ["version", "first", "last"];
+    if !keys.contains(&"frame") {
+        return Some(object);
+    }
+    match object.get("frame") {
+        Some(Value::Object(read)) => {
+            let read_keys = sorted(read.keys().cloned().collect());
+            if read_keys != want(&frame_keys) {
+                judge.fail(
+                    rule,
+                    format!(
+                        "{name}'s frame holds the keys {read_keys:?}, wants exactly {frame_keys:?}"
+                    ),
+                );
+            }
+            let named = serde_json::from_value::<ViewedFrame>(Value::Object(read.clone())).ok();
+            if let Some(frame) = frame.filter(|&frame| named != Some(frame)) {
+                judge.fail(
+                    rule,
+                    format!("{name} names the frame {read:?}, wants the presentation's {frame:?}"),
+                );
+            }
+        }
+        other => judge.fail(
+            rule,
+            format!("{name}'s frame reads {other:?}, wants an object of {frame_keys:?}"),
+        ),
+    }
+    Some(object)
+}
+
+/// `Hit` and the step's `Premise`: with `presented` in force, `hit()` answers at the step's point
+/// what specs/edit-in-place-page.md#what-is-under-a-point says, the keys of each object exactly
+/// those it names, and `null` with none in force or for a cell on a row of no line of
+/// `presented`. A `left` or `right` point lies in the root's margin, and a `gap` or `below` point
+/// between the boxes it names. Answers the top a text answer reads.
+fn check_hit(
+    judge: &mut Judge,
+    hit: &Hit,
+    reading: &Reading,
+    presented: Option<&Presentation>,
+) -> Option<f64> {
+    let rule = Rule::Hit;
+    let Some(read) = &reading.hit else {
+        judge.fail(rule, "the step read no answer of hit()".to_string());
+        return None;
+    };
+    let (Some(x), Some(y)) = (read.x, read.y) else {
+        judge.fail(
+            Rule::Premise,
+            "the step found no point to ask hit() about".to_string(),
+        );
+        return None;
+    };
+    let kind = match &hit.at {
+        HitAt::Text { kind, .. } => Some(*kind),
+        HitAt::Cell { .. } => None,
+    };
+    let in_margin = match kind {
+        Some(TextHit::Left) => Some(read.root_left > 1.0),
+        Some(TextHit::Right) => Some(read.inner_width - read.root_right > 1.0),
+        _ => None,
+    };
+    if in_margin == Some(false) {
+        judge.fail(
+            Rule::Premise,
+            format!(
+                "the root reads {}..{} in a viewport {} wide, so the point ({x}, {y}) lies in no \
+                 margin of it",
+                read.root_left, read.root_right, read.inner_width
+            ),
+        );
+    }
+    if matches!(kind, Some(TextHit::Gap | TextHit::Below))
+        && !read
+            .between
+            .is_some_and(|[upper, lower]| upper < y && y < lower)
+    {
+        judge.fail(
+            Rule::Premise,
+            format!(
+                "the point's height {y} lies outside the boxes' gap {:?}",
+                read.between
+            ),
+        );
+    }
+    let at = format!("at ({x}, {y})");
+    let lines = presented.map(|p| p.lines.as_slice());
+    let want_null = match (&hit.at, lines) {
+        (_, None) => true,
+        (HitAt::Cell { row, .. }, Some(lines)) => *row >= lines.len(),
+        _ => false,
+    };
+    let (Some(p), Some(answer)) = (presented.filter(|_| !want_null), &read.answer) else {
+        if want_null != read.answer.is_none() {
+            judge.fail(
+                rule,
+                format!(
+                    "hit() answers {:?} {at}, wants {}",
+                    read.answer,
+                    if want_null {
+                        "null"
+                    } else {
+                        "the point's answer"
+                    }
+                ),
+            );
+        }
+        return None;
+    };
+    let frame = ViewedFrame {
+        version: p.frame.version,
+        first: p.frame.first,
+        last: p.frame.last,
+    };
+    let (member, keys): (&str, &[&str]) = match &hit.at {
+        HitAt::Cell { .. } => ("cell", &["row", "col"]),
+        HitAt::Text { .. } => ("text", &["first", "last", "offset", "top", "link"]),
+    };
+    let object = check_keys(
+        judge,
+        rule,
+        "hit()",
+        answer,
+        &["frame", member],
+        Some(frame),
+    )?;
+    let inner = object.get(member)?.to_string();
+    let inner = check_keys(
+        judge,
+        rule,
+        &format!("hit()'s {member}"),
+        &inner,
+        keys,
+        None,
+    )?;
+    let number = |key: &str| inner.get(key).and_then(Value::as_f64);
+    match &hit.at {
+        HitAt::Cell { row, col, .. } => {
+            let runs = &p.lines[*row];
+            let col = runs
+                .last()
+                .map_or(*col, |tail| (*col).min(tail.col + tail.cells - 1));
+            let read = (number("row"), number("col"));
+            if read != (Some(*row as f64), Some(col as f64)) {
+                judge.fail(
+                    rule,
+                    format!("hit() answers the cell {read:?} {at}, wants ({row}, {col})"),
+                );
+            }
+            None
+        }
+        HitAt::Text { kind, page, .. } => {
+            let unit = (number("first"), number("last"));
+            if unit != (Some(f64::from(page.first)), Some(f64::from(page.last))) {
+                judge.fail(
+                    rule,
+                    format!(
+                        "hit() answers the unit {unit:?} {at}, wants {}-{}",
+                        page.first, page.last
+                    ),
+                );
+            }
+            let offset = number("offset").unwrap_or(f64::NAN);
+            let (start, end) = (f64::from(page.start), f64::from(page.end));
+            let (holds, wants) = match kind {
+                TextHit::At | TextHit::Link => (start < offset && offset < end, "inside"),
+                TextHit::Left | TextHit::Gap => (offset == start, "at the start of"),
+                TextHit::Right | TextHit::Below => (offset == end, "at the end of"),
+            };
+            if !holds {
+                judge.fail(
+                    rule,
+                    format!(
+                        "hit() answers the offset {offset} {at}, wants one {wants} the needle's \
+                         {start}..{end}"
+                    ),
+                );
+            }
+            let link = inner.get("link").and_then(Value::as_bool);
+            let want_link = match kind {
+                TextHit::At => Some(false),
+                TextHit::Link => Some(true),
+                _ => None,
+            };
+            if want_link.is_some() && link != want_link {
+                judge.fail(
+                    rule,
+                    format!("hit() answers the link {link:?} {at}, wants {want_link:?}"),
+                );
+            }
+            let name = format!("{}-{}", page.first, page.last);
+            let least = reading
+                .units
+                .iter()
+                .filter(|tag| tag.unit == name && tag.displayed)
+                .filter_map(|tag| tag.rect)
+                .map(|rect| rect.top + reading.origin.top)
+                .reduce(f64::min);
+            let top = number("top");
+            match (top, least) {
+                (Some(top), Some(least)) if (top - least).abs() <= TOLERANCE_PX => Some(top),
+                _ => {
+                    judge.fail(
+                        rule,
+                        format!(
+                            "hit() answers the top {top:?} {at}, wants the least top of the \
+                             unit's displayed tags in the viewport, {least:?}"
+                        ),
+                    );
+                    top
+                }
+            }
         }
     }
 }
@@ -2898,9 +3504,11 @@ fn commanded(
 
 /// `PageRules` and the step's `Premise`: what keeps its box across the step, the scroll position
 /// after it, a whole `scrollY`, and every scroll call a whole-pixel `scrollTo`. A present step
-/// first runs its frame's scroll commands against `before`, the presentation the page drew
-/// before, as [`commanded`] gives, and with a cursor then follows it only when it acted, its
-/// `act` differing from `before`'s or with none, and no alignment ran; otherwise it holds.
+/// whose click count rose over that of `before`, the presentation the page drew before, first
+/// scrolls so the slot's top stands at `click_top`, the latest text hit's top, in the viewport.
+/// It then runs its frame's scroll commands against `before`, as [`commanded`] gives, and with a
+/// cursor then follows it only when it acted, its `act` differing from `before`'s or with none,
+/// and no alignment ran; otherwise it holds.
 fn check_page(
     judge: &mut Judge,
     op: &Op,
@@ -2908,7 +3516,7 @@ fn check_page(
     previous: &Reading,
     reading: &Reading,
     tags_kept: bool,
-    before: Option<&Presentation>,
+    (before, click_top): (Option<&Presentation>, Option<f64>),
 ) {
     let rule = Rule::PageRules;
     let s0 = previous.scroll_y;
@@ -2918,7 +3526,17 @@ fn check_page(
     };
     let (from, aligned, acted) = match op {
         Op::Present { presentation, .. } => {
-            let (from, aligned) = commanded(presentation, before, s0, slot, reading);
+            let clicked =
+                before.is_some_and(|was| presentation.frame.click.seq > was.frame.click.seq);
+            let start = match (clicked, slot, click_top) {
+                // Math.round's half rounds up, where f64::round's rounds away from zero.
+                (true, Some(rect), Some(top)) => ((rect.top - top) + 0.5)
+                    .floor()
+                    .min(reading.scroll_max)
+                    .max(0.0),
+                _ => s0,
+            };
+            let (from, aligned) = commanded(presentation, before, start, slot, reading);
             let acted = before.is_none_or(|was| was.frame.act != presentation.frame.act);
             (from, aligned, acted)
         }
@@ -2931,7 +3549,7 @@ fn check_page(
             let first = presentation.frame.first;
             Some(left.map_or(first, |(was, _)| was.min(first)))
         }
-        Op::Swap | Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) => Some(u32::MAX),
+        Op::Swap | Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_) => Some(u32::MAX),
         // `Painting` judges a paint step's boxes.
         Op::Deactivate | Op::Cut(_) | Op::FailFace | Op::Paint(_) => None,
     };
@@ -2975,6 +3593,18 @@ fn check_page(
             if let Some(premise) = premise {
                 check_premise(judge, premise, s0, height, rect, row, (lo, hi));
             }
+            if premise == Some(Premise::Moved) {
+                let at = rect.top - s0;
+                if click_top.is_none_or(|top| (at - top).abs() <= 1.0) {
+                    judge.fail(
+                        Rule::Premise,
+                        format!(
+                            "the slot's top stands at {at} in the viewport before the step, and \
+                             the click's top reads {click_top:?}, which is not `moved`"
+                        ),
+                    );
+                }
+            }
             let still = matches!(
                 op,
                 Op::Present { presentation, .. }
@@ -2987,7 +3617,7 @@ fn check_page(
             })
         }
         (Op::Present { .. }, _, None) => Some(held),
-        (Op::Swap | Op::View(_), _, _) => Some(s0),
+        (Op::Swap | Op::View(_) | Op::Hit(_), _, _) => Some(s0),
         (Op::Deactivate, _, _) => Some(held),
         _ => None,
     };
@@ -3013,14 +3643,17 @@ fn check_page(
     if matches!(op, Op::Paint(_)) {
         return;
     }
-    if matches!(op, Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_)) {
+    if matches!(
+        op,
+        Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_)
+    ) {
         if !reading.calls.is_empty() {
             let names: Vec<&str> = reading.calls.iter().map(|c| c.name.as_str()).collect();
             judge.fail(
                 rule,
                 format!(
-                    "the page logic made the scroll call(s) {names:?} on a scroll or a view, \
-                     wants none"
+                    "the page logic made the scroll call(s) {names:?} on a scroll, a view or a \
+                     hit, wants none"
                 ),
             );
         }

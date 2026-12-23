@@ -633,6 +633,12 @@ wolf_nvim_test(
     size = "medium",
 )
 
+wolf_nvim_test(
+    name = "edit_in_place_click",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
 wolf_nvim_test(name = "pane_buffers")
 
 wolf_nvim_test(name = "buffer_switch")

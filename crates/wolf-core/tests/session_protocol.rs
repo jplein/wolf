@@ -42,12 +42,12 @@ use wolf_core::{
     Cell, Cmdline, CmdlineChunk, Command, EditMode, FileEntry, Grid, GridFrame, HlAttr,
     InPlaceBodies, InPlaceFrame, InPlaceInfo, InputEvent, Key, KeyEvent, LayoutNode, Liveness,
     MarkdownCursor, Message, MouseAction, MouseButton, MouseEvent, NavHistory, NavTarget,
-    OtherSide, PageScroll, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, Pum, PumItem,
-    RestorePhase, Rgb, RowAt, ScrollDirection, ScrollEvent, SearchMatch, SearchOptions, SessionId,
-    Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand,
-    TerminalCursor, TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind,
-    TerminalScrollEvent, TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo,
-    WindowCursor, DRAWER_SHARE,
+    OtherSide, PageClick, PageScroll, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo,
+    Pum, PumItem, RestorePhase, Rgb, RowAt, ScrollDirection, ScrollEvent, SearchMatch,
+    SearchOptions, SessionId, Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell,
+    TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle, TerminalId,
+    TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar, TerminalTarget,
+    Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor, DRAWER_SHARE,
 };
 
 /// A path with a space and non-ASCII letters.
@@ -172,6 +172,18 @@ fn every_call() -> Vec<Call> {
     vec![
         Call::SendInput {
             event: InputEvent::Key(key),
+        },
+        Call::SendInput {
+            event: InputEvent::PageMouse {
+                win: i64::MIN,
+                hit: r#"{"frame":{"version":1,"first":2,"last":3},"text":{"first":2,"last":3,"offset":4,"top":-0.5,"link":true}} 狼"#.to_owned(),
+                button: MouseButton::Right,
+                action: MouseAction::Release,
+                clicks: u32::MAX,
+                ctrl: true,
+                shift: false,
+                alt: true,
+            },
         },
         Call::SendInputPinned {
             generation: u64::MAX,
@@ -638,6 +650,10 @@ fn extreme_frame() -> InPlaceFrame {
             cells: i64::MIN,
             align: u64::MAX,
             to: Some(RowAt::Bottom),
+        },
+        click: PageClick {
+            seq: u64::MAX,
+            top: -0.015625,
         },
     }
 }
@@ -1356,7 +1372,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 23,
+        PROTOCOL_VERSION, 24,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

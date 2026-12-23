@@ -7,10 +7,12 @@
 //!
 //! PJ1 runs over seeded documents beside `markdown_units.rs`'s partition test, with
 //! pulldown-cmark's own events as the oracle; PJ2 maps named cases; PJ3 pins the string the page
-//! takes, and IP3 that string with a scroll command; PJ4 maps a footnote reference. The page's
-//! paint fixture holds none: the reference's superscript makes its paragraph taller than the
-//! baseline unit, which puts every block below it off the grid the active range's check judges.
-//! From the repository root this printed
+//! takes, and IP3 that string with a scroll command; PJ4 maps a footnote reference; PJ5 maps
+//! named carets back to the source, as a click on the page does.
+//!
+//! The page's paint fixture holds no footnote reference: the reference's superscript makes its
+//! paragraph taller than the baseline unit, which puts every block below it off the grid the
+//! active range's check judges. From the repository root this printed
 //! `[24,29.390625,24,24]` in `WKWebView` and `[24,29.328125,24,24]` in WebKitGTK, the second
 //! paragraph the reference's:
 //!
@@ -30,6 +32,7 @@
 //! | PJ3 | [`the_paint_string_is_the_specs_json`] |
 //! | IP3 | [`the_scrolled_paint_string_is_the_specs_json`] |
 //! | PJ4 | [`a_footnote_reference_maps_as_its_whole_number`] |
+//! | PJ5 | [`named_positions_map_beside_their_text`] |
 
 use std::ops::Range;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -1044,4 +1047,146 @@ fn a_footnote_reference_maps_as_its_whole_number() {
              byte past its last, as text that maps as a whole does; left is (start, end)"
         );
     }
+}
+
+/// One named case of PJ5: a caret in a unit's rendered text, given by the rendered text before
+/// it, which occurs once among the units' texts, and the unique substring of the source the caret
+/// maps beside, to its first byte or past its last.
+struct Beside {
+    name: &'static str,
+    source: &'static str,
+    before: &'static str,
+    at: &'static str,
+    past: bool,
+    highlighted: bool,
+}
+
+/// The carets PJ5 maps, each named after where it stands.
+const BESIDE: [Beside; 7] = [
+    Beside {
+        name: "before a bold word",
+        source: "Alpha **bravo** charlie.\n",
+        before: "Alpha ",
+        at: "bravo",
+        past: false,
+        highlighted: false,
+    },
+    Beside {
+        name: "after a bold word",
+        source: "Alpha **bravo** charlie.\n",
+        before: "Alpha bravo",
+        at: " charlie.",
+        past: false,
+        highlighted: false,
+    },
+    Beside {
+        name: "at the end of a soft-broken line",
+        source: "Golf hotel.\nIndia juliet.\n",
+        before: "Golf hotel.",
+        at: "\nIndia",
+        past: false,
+        highlighted: false,
+    },
+    Beside {
+        name: "at the end of a unit's last line",
+        source: "Golf hotel.\nIndia juliet.\n",
+        before: "Golf hotel.\nIndia juliet.",
+        at: "juliet.",
+        past: true,
+        highlighted: false,
+    },
+    Beside {
+        name: "inside a link's text",
+        source: "See [delta echo](https://x.example/foxtrot) here.\n",
+        before: "See delta ec",
+        at: "ho]",
+        past: false,
+        highlighted: false,
+    },
+    Beside {
+        name: "inside a table cell of the second row",
+        source: "| quebec | romeo |\n| --- | --- |\n| sierra | tango |\n",
+        before: "tan",
+        at: "go |",
+        past: false,
+        highlighted: false,
+    },
+    Beside {
+        name: "inside a span of a highlighted code block",
+        source: "```text\nyankee zulu\n```\n",
+        before: "yankee zu",
+        at: "lu",
+        past: false,
+        highlighted: true,
+    },
+];
+
+/// What is wrong with where `case`'s caret maps, or `None`.
+fn beside_problem(case: &Beside) -> Option<String> {
+    let rendered = render(case.source, |_| case.highlighted);
+    let texts = unit_texts(&rendered.body);
+    let found: Vec<(&UnitText, usize)> = texts
+        .iter()
+        .flat_map(|unit| {
+            unit.text
+                .match_indices(case.before)
+                .map(move |(at, _)| (unit, at))
+        })
+        .collect();
+    let [(unit, at)] = found[..] else {
+        panic!(
+            "premise: case {}: {:?} occurs {} times among the units' rendered texts {texts:?}, \
+             where it must occur once",
+            case.name,
+            case.before,
+            found.len()
+        );
+    };
+    let offset = u32::try_from(at + case.before.len()).expect("a test unit's text is short");
+    let starts = line_starts(case.source);
+    let bytes = unique(case.source, case.at, case.name);
+    let want = position(&starts, if case.past { bytes.end } else { bytes.start });
+    let got =
+        rendered
+            .projection
+            .to_source(&rendered.units, unit.first, unit.last, offset, Side::Start);
+    (got != Some(want)).then(|| {
+        format!(
+            "offset {offset} of unit {}-{}'s rendered text {:?}, after {:?}, maps to {got:?}, \
+             where it must map to {want:?}, {} {:?}",
+            unit.first,
+            unit.last,
+            unit.text,
+            case.before,
+            if case.past {
+                "past the last byte of"
+            } else {
+                "the first byte of"
+            },
+            case.at
+        )
+    })
+}
+
+/// PJ5. A caret in a unit's rendered text maps with [`Side::Start`] beside the text it stands
+/// at: before a bold word to the word's first byte, inside its `**`, and after it to the byte
+/// after the closing `**`; at a soft-broken line's end to the line feed, and at the unit's end
+/// past its last character; and inside a link's text, a table cell and a highlighted code block
+/// to the byte the caret stands before.
+#[test]
+fn named_positions_map_beside_their_text() {
+    let failures: Vec<String> = BESIDE
+        .iter()
+        .filter_map(|case| {
+            beside_problem(case)
+                .map(|problem| format!("{} ({:?}): {problem}", case.name, case.source))
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of the named carets map wrong, each line a case, its source, and where its caret \
+         mapped against where it must:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

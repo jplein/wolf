@@ -22,7 +22,7 @@ pub struct ViewedFrame {
 
 impl ViewedFrame {
     /// Whether this names `frame`'s active range.
-    fn names(&self, frame: &InPlaceFrame) -> bool {
+    pub(crate) fn names(&self, frame: &InPlaceFrame) -> bool {
         (frame.body_version, frame.table_first, frame.table_last)
             == (self.version, self.first, self.last)
     }

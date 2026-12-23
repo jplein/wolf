@@ -105,11 +105,13 @@ Each update carries the entries or matches past those last sent, with `complete`
 
 ### The driver
 
-The driver is the attached client that last attached, sent `drive` or sent input, and when it detaches, the remaining client that did one of these last becomes the driver. Input is a key, text, a paste, or a mouse or scroll event, for Neovim or a terminal. The server makes the sender of input the driver before it applies the input, so a command it raises, such as the file picker's, reaches the client that typed it. An `end` claims nothing, and neither does a connection whose hello attached nothing.
+The driver is the attached client that last attached, sent `drive` or sent input, and when it detaches, the remaining client that did one of these last becomes the driver. Input is a key, text, a paste, or a mouse or scroll event, for Neovim, a terminal or a page that edits in place. The server makes the sender of input the driver before it applies the input, so a command it raises, such as the file picker's, reaches the client that typed it. An `end` claims nothing, and neither does a connection whose hello attached nothing.
 
 The server sends `driver` with `true` to a client that becomes the driver and with `false` to one that stops being it, and a client reads itself the driver until told otherwise.
 
 The session takes its sizes and appearance from the driver: the server drops those another client sends, by `resize`, `resize_grid`, `resize_terminal`, `set_background`, a `pane_op` of `SetArea` or the matching `send_input` event. A client keeps the last of each its front-end gave it, sends each while it drives, and sends them again as it becomes the driver, those of closed grids and ended terminals aside, before it reads itself the driver.
+
+The server drops a page's view, the `send_input` of a `PageView`, from a client that does not drive too, since a page sends its view with no act of the user's, which must not take the drive. A client keeps no view to send again as it becomes the driver, so Neovim holds the view the last driver's page sent until the new driver's page sends one ([The slice](edit-in-place.md#the-slice)).
 
 A tab whose client does not drive paints the session at the driver's sizes, clipped or padded, and its client sends `drive` when the tab gains focus, its window main in the active application on macOS and active on GNOME.
 

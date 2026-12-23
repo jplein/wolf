@@ -39,7 +39,7 @@ use crate::terminal::{
 /// of a body a snapshot carries, which a client's page logic reads. A raise also edits the
 /// version `frozen_messages_are_the_contracts_bytes` in
 /// `crates/wolf-core/tests/session_protocol.rs` pins.
-pub const PROTOCOL_VERSION: u32 = 23;
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -423,8 +423,8 @@ impl Call {
     }
 }
 
-/// The [`DriverRole`] of a `send_input` of `event`: typing is input, a resize and the
-/// appearance are the driver's.
+/// The [`DriverRole`] of a `send_input` of `event`: typing is input, a resize, the appearance
+/// and a page's view are the driver's, since a page sends its view with no act of the user's.
 fn input_role(event: &InputEvent) -> DriverRole {
     if event.is_typing() {
         return DriverRole::Input;
@@ -433,6 +433,7 @@ fn input_role(event: &InputEvent) -> DriverRole {
         InputEvent::Resize { .. }
         | InputEvent::ResizeGrid { .. }
         | InputEvent::SetBackground { .. } => DriverRole::DriverOnly,
+        InputEvent::PageView { .. } => DriverRole::DriverOnly,
         _ => DriverRole::Other,
     }
 }
@@ -1068,4 +1069,42 @@ fn take(entries: &mut Vec<(Value, Value)>, key: &str) -> Option<Value> {
 /// The error of an unknown message name.
 pub(crate) fn unknown(name: &str) -> SessionError {
     SessionError::Protocol(format!("an unknown message {name:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{MouseAction, MouseButton};
+
+    #[test]
+    fn a_page_view_is_the_drivers_and_a_page_mouse_is_input() {
+        let view = Call::SendInput {
+            event: InputEvent::PageView {
+                win: 1000,
+                view: "null".to_owned(),
+            },
+        };
+        assert_eq!(
+            view.driver_role(),
+            DriverRole::DriverOnly,
+            "a page's view must be dropped from a client that does not drive"
+        );
+        let mouse = Call::SendInput {
+            event: InputEvent::PageMouse {
+                win: 1000,
+                hit: "null".to_owned(),
+                button: MouseButton::Left,
+                action: MouseAction::Press,
+                clicks: 1,
+                ctrl: false,
+                shift: false,
+                alt: false,
+            },
+        };
+        assert_eq!(
+            mouse.driver_role(),
+            DriverRole::Input,
+            "a page's mouse event must make its sender the driver"
+        );
+    }
 }

@@ -202,6 +202,10 @@ Moves a window's view to the slice of its active range that the page's viewport 
 
 Holds the page's view of a window that edits in place, which the remapped scroll commands read, as [Vim's scroll commands](edit-in-place.md#vims-scroll-commands) says.
 
+#### `wolf_page_click(win, tick, unit_first, line, col, top)`
+
+Moves a window's cursor to where a click on its page's rendered text landed, and counts the click, as [Clicks](edit-in-place.md#clicks) says.
+
 #### `wolf_close_tab()`
 
 Close Tab's check, [`wolf_refuse_unsaved`](#wolf_refuse_unsaved), which `:qa` runs too. It returns `false` when the check refused with E37 or E162, and otherwise notifies `close_tab` and returns `true`. It ends no wait, so it must not reuse `do_quit`: Close Tab closes no window, so the shutdown's `1` answers each wait, as [§6](cli-and-file-open.md#6-waiting) gives, and `EDITOR="wolf --wait"` sees a failed editor.

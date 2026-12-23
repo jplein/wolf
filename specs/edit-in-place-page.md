@@ -1,6 +1,6 @@
 # Edit-in-place page
 
-This spec owns the page logic of an edit pane that edits in place, core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), and what core builds for it to draw: the [active range](#active-range) the page shows as raw source, the slot that stands in its place and the rows drawn there, the page's cell, its view and its scrolling, and the [projection](#the-projection) of ranges of the source onto its rendered text. A difference between this file and the code is a bug in one of the two.
+This spec owns the page logic of an edit pane that edits in place, core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), and what core builds for it to draw: the [active range](#active-range) the page shows as raw source, the slot that stands in its place and the rows drawn there, the page's cell, its view, what lies under a point and its scrolling, and the [projection](#the-projection) of ranges of the source onto its rendered text. A difference between this file and the code is a bug in one of the two.
 
 It links what it does not own. The unit tags the page finds a unit's nodes by are in [Unit tags](markdown-stylesheet.md#unit-tags), and the colours it paints ranges in are in [Colours](markdown-stylesheet.md#colours). What passes between `init.lua`, core and a front-end for such a pane, the frames the page presents included, is in [Edit in place](edit-in-place.md).
 
@@ -17,6 +17,7 @@ The page of an edit pane that edits in place shows the active range, the units u
 - `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
 - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's coordinates, as [The cell](#the-cell) says.
 - `view()` answers where the page is scrolled against the presented slot, and what it shows at each row around the viewport, as [The view](#the-view) says.
+- `hit(x, y)` answers what the page draws at a point in the viewport's coordinates, a cell of the presented grid or a position in a unit's rendered text, as one string, as [What is under a point](#what-is-under-a-point) says.
 - `paint(s)` paints core's ranges of the source on the rendered text and runs the scroll command the string carries, as [Painting](#painting) says.
 
 A caller passes whole units, as the [unit table](markdown-stylesheet.md#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
@@ -46,6 +47,9 @@ Its left edge and width are the content column's, the body's content box, whatev
 Core's [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs) builds what `present()` takes from one snapshot, an edit-in-place window and whether its pane is focused, which the caller gives. It answers one JSON string, which a front-end writes into its script as the argument unchanged, since JSON is a JavaScript expression, and reads no cell itself. A window with no frame or no grid has none. The object holds:
 
 - `frame`: the window's frame ([The frame](edit-in-place.md#the-frame)) as `version`, the version of the body it names, `first` and `last`, the range's first and last line in that body's table, `rows`, the range's rows, `anchor`, how many of them lie above the window's first row, `act`, the frame's count of the user's acts ([The refit](edit-in-place.md#the-refit)), and `scroll`, its running counts of the remapped scroll commands as `{seq, cells, align, to}` ([The page commands](edit-in-place.md#the-page-commands)), `to` `null` before any alignment.
+
+  Its `click` is `{seq, top}`, the frame's count of [clicks](edit-in-place.md#clicks) on the page's rendered text and the top, in the viewport's coordinates, of the unit the last one landed on, as the page answered it.
+
 - `lines`: row `k` of the window's grid for each `k` from `0` while `anchor + k` is below `rows` and the grid holds row `k`, so no row below the range. Row `0` has no runs while `anchor` is above `0`, and the last row none while rows of the range lie below the window, since Neovim marks those rows with `<<<` and `@@@`. A row is a list of runs, each with `col`, the column it starts at, `cells`, the cells it covers, its `text`, its colours `fg`, `bg` and `sp`, and its `bold`, `italic`, `underline`, `undercurl` and `strikethrough`.
 - `cursor`: while `Snapshot.cursor` is on the window's grid and on a row of `lines`, its `row` and `col`, its `shape`, `Block`, `Vertical` or `Horizontal`, the `percentage` of the cell a bar takes, the cell's `text`, `bold` and `italic`, and the `fill` and `glyph` colours a front-end's own cursor takes there; `null` otherwise.
 - `focused`, as the caller gives it.
@@ -88,6 +92,16 @@ A unit's box is the union of its tags' boxes: a displayed element leaf's element
 
 It names the range and not its anchor or `act`, so it answers the same string while the scroll position, the viewport, the presented range and the page's layout stand, and a caller can drop a repeat without reading it. A reader ignores a member it does not know, so members can be added. What core does with it is in [The slice](edit-in-place.md#the-slice) and [What Neovim holds of the viewport](edit-in-place.md#what-neovim-holds-of-the-viewport).
 
+### What is under a point
+
+`hit(x, y)` answers what the page draws at the point `x`, `y` in the viewport's coordinates, as one JSON string, or `null` when it has drawn no presentation since the last `activate()` or `deactivate()`. It first moves `x` into the content column, the body's content box, so a point beside the column is taken at the column's nearer edge ([measurement](../notes/edit-in-place-measurements.md#clicks)).
+
+A point in the slot answers `{frame, cell: {row, col}}`, the row and column of the window's grid whose box [`cell(row, col)`](#the-cell) answers holds it, `col` at most the last cell a run of the row covers when it has runs. A point in the slot on a row the page drew none for is on nothing, and answers `null`.
+
+Any other point answers `{frame, text: {first, last, offset, top, link}}` for the caret position nearest it, as `document.caretPositionFromPoint` answers it, or `document.caretRangeFromPoint` where that is missing. `first` and `last` name the unit whose rendered form holds the position, `offset` is its offset in that unit's [rendered text](#a-units-rendered-text), `top` is the top of the unit's box, as [The view](#the-view) bounds it, in the viewport's coordinates, and `link` is whether it lies inside an `a` element with an `href`.
+
+A position that no unit's form holds, as between two blocks, is the first of the next unit with rendered text, or the last of the one before when none follows, so a point below the document's end answers its last position. `frame` is the drawn presentation's `version`, `first` and `last`, as `view()` names it, and what core does with the answer is in [Clicks](edit-in-place.md#clicks).
+
 ### Page rules
 
 Each function that changes the page holds the scroll position across its change, scrolling back to it when the engine's scroll anchoring or clamping moved it. So the change scrolls nothing: everything above the range it changes, on a retarget above the upper of the range left and the range entered, keeps its place on screen, and a slot whose height changes grows or shrinks downward. Going down, a retarget's new slot therefore stands lower or higher than its rendered form stood, by the difference between the left range's rendered height and its slot's height.
@@ -96,7 +110,9 @@ Each function that changes the page holds the scroll position across its change,
 
 A slot that no whole scroll position shows whole, as one taller than the viewport, is scrolled by the least whole number of pixels that shows the cursor's row whole, and not at all while that row is in view; for `activate()`, which has no cursor, that row is the slot's first, one cell tall. A presentation with no cursor, which is a pane the user is not typing in, scrolls nothing, whatever the slot's size, so an edit in another pane never moves this pane's page.
 
-A presentation says the user acted when its frame's `act` differs from that of the presentation `present()` drew before, or when it drew none since the last `activate()` or `deactivate()`. One that answers a scroll, a body rendered again, a change of focus, a late highlight or an edit in another pane carries the `act` of the one before, so it scrolls nothing, as one with no cursor does.
+A presentation says the user acted when its frame's `act` differs from that of the presentation `present()` drew before, or when it drew none since the last `activate()` or `deactivate()`. One that answers a scroll, a click on rendered text, a body rendered again, a change of focus, a late highlight or an edit in another pane carries the `act` of the one before, so it scrolls nothing, as one with no cursor does.
+
+A presentation whose frame's `click.seq` is above that of the presentation `present()` drew before follows a click on rendered text, and `present()` first scrolls so the slot's top stands at the click's `top` in the viewport: to `round(slotTop - top)`, with `slotTop` in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`. So the clicked unit's top edge stays under the pointer, where a retarget by keyboard holds the scroll position. The scroll commands and the cursor-follow rule apply from that position.
 
 `present()` runs the scroll commands its frame counts ([The page commands](edit-in-place.md#the-page-commands)) before it follows the cursor. They run nothing when it drew no presentation since the last `activate()` or `deactivate()`, or when the frame's `seq` is not above that presentation's.
 

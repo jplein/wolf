@@ -5,14 +5,14 @@
 //! Neither front-end reads a cell to build it: each passes the string `build` answers to the
 //! page unchanged.
 
-use crate::render::{CursorShape, Grid, PageScroll, Rgb, Snapshot};
+use crate::render::{CursorShape, Grid, PageClick, PageScroll, Rgb, Snapshot};
 
 /// The share of the cell a bar cursor takes, in percent, when its mode gives none: the default
 /// both front-ends' own cursors use.
 const DEFAULT_BAR_PERCENTAGE: u32 = 25;
 
 /// What the page draws of one window's frame, which `present()` takes as JSON.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Presentation {
     /// The window's frame.
     pub frame: PresentedFrame,
@@ -28,7 +28,7 @@ pub struct Presentation {
 }
 
 /// A window's [`InPlaceFrame`](crate::InPlaceFrame), as the page reads it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PresentedFrame {
     /// The [`PreviewBody::version`](crate::PreviewBody::version) of the body the frame names.
     pub version: u64,
@@ -46,6 +46,9 @@ pub struct PresentedFrame {
     /// The frame's [`InPlaceFrame::scroll`](crate::InPlaceFrame::scroll), whose commands
     /// `present()` runs once each.
     pub scroll: PageScroll,
+    /// The frame's [`InPlaceFrame::click`](crate::InPlaceFrame::click), whose retarget
+    /// `present()` makes once.
+    pub click: PageClick,
 }
 
 /// Cells of one row that the page draws as one element, pinned to the column it starts at.
@@ -140,6 +143,7 @@ fn presentation(snapshot: &Snapshot, win: i64, focused: bool) -> Option<Presenta
             anchor: frame.anchor,
             act: frame.act,
             scroll: frame.scroll,
+            click: frame.click,
         },
         lines,
         cursor: on_grid.then(|| cursor(snapshot, grid)),

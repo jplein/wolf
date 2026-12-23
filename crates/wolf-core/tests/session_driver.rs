@@ -2,10 +2,10 @@
 //! (`specs/sessions.md`, "The driver"): input making its sender the driver while a call that is
 //! not input claims nothing, the session's sizes and appearance following the driver and dropped
 //! from a client that does not drive, the pane area a client that does not drive gives dropped,
-//! a command reaching the client that typed it, a terminal's mouse and scroll events read at their
-//! sender's cell size, an `end` that claims nothing, whether a client's own or one from a
-//! connection that only ends the session, and a terminal shown while either client shows it
-//! (`specs/sessions.md`, "Operations").
+//! a command reaching the client that typed it, a page's mouse event claiming the driver as input,
+//! a terminal's mouse and scroll events read at their sender's cell size, an `end` that claims
+//! nothing, whether a client's own or one from a connection that only ends the session, and a
+//! terminal shown while either client shows it (`specs/sessions.md`, "Operations").
 //!
 //! Each case runs a `SessionServer` in process with a `SessionClient` A on its first connection,
 //! and a second `SessionClient` B or a [`RawConnection`] R. R reads its messages in order and
@@ -47,9 +47,10 @@ use common::{
 use wolf_core::session::protocol::{Call, ClientMessage, ServerMessage};
 use wolf_core::session::{end_session, identify};
 use wolf_core::{
-    ClientOptions, Command, CoreApi, Key, LayoutNode, MouseButton, PaneLayout, PaneOp,
-    ScrollDirection, ServerOptions, SessionClient, SessionServer, SplitOrientation, TerminalId,
-    TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalTarget, MIN_PANE_COLS,
+    ClientOptions, Command, CoreApi, InputEvent, Key, LayoutNode, MouseAction, MouseButton,
+    PaneLayout, PaneOp, ScrollDirection, ServerOptions, SessionClient, SessionServer,
+    SplitOrientation, TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent,
+    TerminalTarget, MIN_PANE_COLS,
 };
 
 /// How long a case watches for something that must not arrive, after what it waits for arrived.
@@ -617,6 +618,50 @@ fn the_pane_area_follows_the_driver() {
     );
 
     drop(raw);
+    served.end();
+}
+
+/// DR10. A mouse event over a page that edits in place is input, so a client that does not drive
+/// becomes the driver when it sends one, as DR1's key makes it. The press answers no target on
+/// the page, `null`, so it makes the driver and applies nothing.
+#[test]
+fn a_page_click_makes_its_sender_the_driver() {
+    let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
+    let (b, b_waiter) = client_of(&served.server);
+    let a = &served.client;
+    poll_drivers(
+        &b_waiter,
+        a,
+        &b,
+        (false, true),
+        "premise: with B attached after A, A not to drive and B to drive, as (A, B)",
+    );
+
+    let win = a
+        .read_snapshot()
+        .active_win
+        .expect("premise: the first flush names an active window");
+    a.send_input(InputEvent::PageMouse {
+        win,
+        hit: "null".to_owned(),
+        button: MouseButton::Left,
+        action: MouseAction::Press,
+        clicks: 1,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    });
+    poll_drivers(
+        &served.waiter,
+        a,
+        &b,
+        (true, false),
+        "after A, which did not drive, sent a press over a page, A to drive and B not, as (A, B); \
+         (false, true) is a page's mouse event taken for no input",
+    );
+
+    drop(b);
+    drop(b_waiter);
     served.end();
 }
 

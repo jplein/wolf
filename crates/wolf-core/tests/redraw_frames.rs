@@ -639,6 +639,7 @@ fn a_frame() -> InPlaceFrame {
         act: 0,
         body_version: 0,
         scroll: Default::default(),
+        click: Default::default(),
     }
 }
 

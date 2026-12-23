@@ -685,7 +685,7 @@ pub struct InPlaceInfo {
 /// view starts (`specs/edit-in-place.md#the-refit`).
 ///
 /// Keyed in [`Snapshot::in_place_frames`] by the WINDOW handle. Every line is 1-based.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct InPlaceFrame {
     /// The buffer the window shows, its [`InPlaceInfo::source_bufnr`].
     pub source_bufnr: i64,
@@ -719,6 +719,9 @@ pub struct InPlaceFrame {
     /// The window's running counts of Vim's scroll commands, which the page runs
     /// (`specs/edit-in-place.md#vims-scroll-commands`).
     pub scroll: PageScroll,
+    /// The window's count of clicks on its page's rendered text, which the page scrolls for once
+    /// (`specs/edit-in-place.md#clicks`).
+    pub click: PageClick,
 }
 
 /// Where an alignment of the z family puts the cursor's row in the page's viewport.
@@ -747,6 +750,18 @@ pub struct PageScroll {
     pub align: u64,
     /// Where that alignment puts the cursor's row, `None` before any.
     pub to: Option<RowAt>,
+}
+
+/// A window's running count of clicks on its page's rendered text that moved the cursor, which
+/// every refit reports, so the page makes each click's retarget once
+/// (`specs/edit-in-place.md#clicks`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PageClick {
+    /// How many clicks on the page's rendered text have moved the window's cursor.
+    pub seq: u64,
+    /// The top of the unit the last one landed on, in the viewport's CSS pixels, as the page
+    /// answered it.
+    pub top: f64,
 }
 
 /// The bodies core holds for one buffer an [`in_place`](Snapshot::in_place) window shows,

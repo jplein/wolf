@@ -83,6 +83,7 @@ declare_helpers! {
     OpenPreview => "wolf_open_preview",
     OpenSplitLeft => "wolf_open_split_left",
     OpenTerminal => "wolf_open_terminal",
+    PageClick => "wolf_page_click",
     PathCmd => "wolf_path_cmd",
     PreviewBuffer => "wolf_preview_buffer",
     PreviewFile => "wolf_preview_file",

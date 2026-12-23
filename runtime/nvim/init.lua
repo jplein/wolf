@@ -459,6 +459,9 @@ local own_scrolloff = {}
 -- See specs/edit-in-place.md#vims-scroll-commands
 local page_views = {}
 local page_scrolls = {}
+-- Each listed window's count of clicks on its page's rendered text, with the last one's top.
+-- See specs/edit-in-place.md#clicks
+local page_clicks = {}
 
 function _G.wolf_set_in_place(wins)
 	local set = {}
@@ -469,6 +472,7 @@ function _G.wolf_set_in_place(wins)
 		if not set[win] then
 			page_views[win] = nil
 			page_scrolls[win] = nil
+			page_clicks[win] = nil
 		end
 	end
 	-- Each write fires the OptionSet handler, which records a window own_scrolloff holds: so a
@@ -834,6 +838,7 @@ local function refit(win, can_act)
 	end
 	refit_left[win] = refit_state(win)
 	local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
+	local click = page_clicks[win] or { seq = 0, top = 0 }
 	vim.rpcnotify(
 		refit_chan,
 		"wolf_refit",
@@ -852,7 +857,9 @@ local function refit(win, can_act)
 		scroll.seq,
 		scroll.cells,
 		scroll.align,
-		scroll.to
+		scroll.to,
+		click.seq,
+		click.top
 	)
 	return true
 end
@@ -1209,6 +1216,32 @@ local function units_at_tick(buf, tick)
 		return units
 	end
 	return nil
+end
+
+-- Moves a listed window's cursor to where a click on its page's rendered text landed.
+-- See specs/edit-in-place.md#clicks
+function _G.wolf_page_click(win, tick, unit_first, line, col, top)
+	if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+		return
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	local target = line
+	for _, unit in ipairs(units_at_tick(buf, tick) or {}) do
+		if unit.table_first == unit_first then
+			target = math.min(unit.first + (line - unit_first), unit.last)
+			break
+		end
+	end
+	target = math.min(math.max(target, 1), vim.api.nvim_buf_line_count(buf))
+	if vim.api.nvim_get_current_win() ~= win and not pcall(vim.api.nvim_set_current_win, win) then
+		return
+	end
+	if selecting(win) then
+		vim.cmd("normal! \27")
+	end
+	vim.api.nvim_win_set_cursor(win, { target, col })
+	page_clicks[win] = { seq = (page_clicks[win] or { seq = 0 }).seq + 1, top = top }
+	refit_and_flush({ win })
 end
 
 -- The buffer line the entry `index` of the held view `viewed` names in `win`.
