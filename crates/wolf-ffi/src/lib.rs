@@ -3680,7 +3680,7 @@ pub fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPr
 
 /// The stylesheet fixtures of wolf-core's `tests/testdata/stylesheet/`, each by its file stem,
 /// which [`wolf_ffi_dom_fixture`] and [`wolf_ffi_dom_check`] serve.
-const DOM_FIXTURES: [(&str, &str); 10] = [
+const DOM_FIXTURES: [(&str, &str); 11] = [
     (
         "authored-attribute",
         include_str!("../../wolf-core/tests/testdata/stylesheet/authored-attribute.markdown"),
@@ -3720,6 +3720,10 @@ const DOM_FIXTURES: [(&str, &str); 10] = [
     (
         "colours",
         include_str!("../../wolf-core/tests/testdata/stylesheet/colours.markdown"),
+    ),
+    (
+        "superscripts",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/superscripts.markdown"),
     ),
 ];
 

@@ -721,6 +721,10 @@ const HEADING_MARGINS: &[(&str, i32, i32)] = &[
 ///   is also where the reason it must be zero rather than 24 is written down.
 ///   `pre code` (`padding: 0`) is asserted directly by
 ///   [`pre_sits_on_the_baseline_grid`] for its `font-size: inherit` instead.
+/// - **`sup` and `sub`** — their `line-height: 0` is trivially on grid, and
+///   their `vertical-align` is a shift inside the line box, which no grid
+///   dimension measures. Each declaration is pinned instead, by
+///   [`superscripts_declare_their_size_zero_leading_and_shift`].
 /// - **`img`** — `height: auto` is the accepted intrinsic-height drift (the
 ///   accepted residuals in notes/crates-wolf-core-src-markdown-decisions.md#accepted-residuals).
 ///   It is unparseable as px by construction, and there is no CSS-only way to snap
@@ -1455,6 +1459,159 @@ fn inline_code_declares_zero_leading_so_it_cannot_grow_a_line_box() {
          `normal`, which leaves the union term in place exactly as a missing \
          declaration does. `Some(n)` for n != 0 means the code element was given \
          leading back: {decls:?}"
+    );
+}
+
+/// `(selector, vertical-align)` for the superscript rules of
+/// specs/markdown-stylesheet.md#superscript-leading, re-typed here as [`HEADING_MARGINS`] is,
+/// so a changed shift in `base.css` fails
+/// [`superscripts_declare_their_size_zero_leading_and_shift`] instead of moving the expectation.
+const SCRIPT_SHIFTS: &[(&str, &str)] = &[
+    ("body.wolf-markdown sup", "0.35em"),
+    ("body.wolf-markdown sub", "-0.15em"),
+];
+
+/// The size every superscript rule of [`SCRIPT_SHIFTS`] declares, re-typed from the spec.
+const SCRIPT_FONT_SIZE: &str = "0.75em";
+
+/// Each superscript rule declares zero leading, so a line holding one keeps its block's height,
+/// a size below the text's, and its own shift, which keeps its box inside its line. The DOM
+/// tests measure what these values lay out; this pins each value as declared.
+#[test]
+fn superscripts_declare_their_size_zero_leading_and_shift() {
+    let css = rendered_stylesheet();
+    for &(selector, shift) in SCRIPT_SHIFTS {
+        // The full selector, as for inline code: a declaration moved onto another rule fails.
+        let decls = rule_decls(&css, selector);
+        assert_eq!(
+            decls.get("line-height").and_then(|v| px(v)),
+            Some(0),
+            "`{selector}` must declare `line-height: 0`. `None` with no `line-height` key means \
+             the rule or its declaration is gone; `None` with the key a non-px value such as \
+             `normal`; `Some(n)` for n != 0 leading given back, which grows the line. Found: \
+             {decls:?}"
+        );
+        assert_eq!(
+            decls.get("font-size").map(String::as_str),
+            Some(SCRIPT_FONT_SIZE),
+            "`{selector}` must declare `font-size: {SCRIPT_FONT_SIZE}`, the size the spec gives \
+             a superscript. `None` means the rule or its declaration is gone; another value a \
+             size the DOM tests' readings of its box were not taken at. Found: {decls:?}"
+        );
+        assert_eq!(
+            decls.get("vertical-align").map(String::as_str),
+            Some(shift),
+            "`{selector}` must declare `vertical-align: {shift}`, the shift the spec gives it. \
+             `None` means the rule or its declaration is gone, which leaves the engine's own \
+             shift; another value a shift the DOM tests' readings of its box were not taken at. \
+             Found: {decls:?}"
+        );
+    }
+}
+
+/// The names of the elements in each `<math>` element of `body`, the `math` elements included.
+fn formula_elements(body: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut rest = body;
+    while let Some(open) = rest.find("<math") {
+        let close = rest[open..]
+            .find("</math>")
+            .map_or(rest.len(), |at| open + at);
+        let mut formula = &rest[open..close];
+        while let Some(at) = formula.find('<') {
+            formula = &formula[at + 1..];
+            let name: String = formula
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            if !name.is_empty() {
+                names.insert(name);
+            }
+        }
+        rest = &rest[close..];
+        if rest.starts_with("</math>") {
+            rest = &rest["</math>".len()..];
+        }
+    }
+    names
+}
+
+/// The type selector each selector entry ends in, over every rule of `css` with an entry that
+/// ends in a `sup` or a `sub`: the elements such a rule selects.
+fn superscript_rule_types(css: &str) -> HashSet<String> {
+    let css = strip_comments(css);
+    let mut types = HashSet::new();
+    let mut rest = css.as_str();
+    while let Some(open) = rest.find('{') {
+        let selectors = &rest[..open];
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else { break };
+        rest = &after[close + 1..];
+
+        let entries: Vec<String> = selectors.split(',').map(normalize_ws).collect();
+        let selects_a_script = entries.iter().any(|entry| {
+            let last = entry.rsplit([' ', '>', '+', '~']).next().unwrap_or("");
+            last == "sup" || last == "sub"
+        });
+        if !selects_a_script {
+            continue;
+        }
+        for entry in &entries {
+            let last = entry.rsplit([' ', '>', '+', '~']).next().unwrap_or("");
+            let name: String = last
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            types.insert(if name.is_empty() {
+                last.to_string()
+            } else {
+                name
+            });
+        }
+    }
+    types
+}
+
+/// A formula is MathML, whose scripts are elements of their own, so no element of a rendered
+/// formula is one the superscript rules select.
+#[test]
+fn no_element_of_a_rendered_formula_is_one_the_superscript_rules_select() {
+    let source = r"alfa has $a^2$ and $x_i$ and $x_i^2$ inline.
+
+$$\sum_{i=1}^{n} x_i^2$$
+
+bravo after.
+";
+    let html = render_html(source, PreviewTheme::Default);
+    let at = html
+        .find("<body")
+        .unwrap_or_else(|| panic!("the rendered document must have a <body>"));
+    let body = &html[at..];
+    let in_formulas = formula_elements(body);
+    for script in ["msup", "msub", "msubsup", "munderover"] {
+        assert!(
+            in_formulas.contains(script),
+            "premise: the formulas must render a `{script}`, or this test cannot see a rule \
+             that selects one. Read: {in_formulas:?}"
+        );
+    }
+
+    let selected = superscript_rule_types(style_block(&html));
+    for element in ["sup", "sub"] {
+        assert!(
+            selected.contains(element),
+            "premise: the stylesheet must hold a rule with an entry ending in `{element}`, or \
+             this test reads no superscript rule. Read: {selected:?}"
+        );
+    }
+
+    let mut shared: Vec<&String> = in_formulas.intersection(&selected).collect();
+    shared.sort();
+    assert!(
+        shared.is_empty(),
+        "the superscript rules select {shared:?}, which a rendered formula holds, so they \
+         restyle a formula that math.css lays out. The rules select {selected:?}; the formulas \
+         hold {in_formulas:?}"
     );
 }
 

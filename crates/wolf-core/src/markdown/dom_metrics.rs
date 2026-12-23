@@ -23,7 +23,9 @@ use serde::Deserialize;
 ///
 /// It walks the body's blocks in pre-order, ignoring the `.wolf-src` position markers and
 /// descending into block quotes, lists and list items, and reports each block's border box,
-/// margins, paddings, indent, alignment, leading, face, first code element and line boxes. It
+/// margins, paddings, indent, alignment, leading, face, first code element and line boxes, and
+/// the box of each superscript and subscript whose nearest block it is, with whether a point at
+/// the centre of a link in one hits that link, or `null` for none in the viewport. It
 /// reports every declared face's `FontFace` status beside `document.fonts.check()`, the
 /// (first family, style) pairs computed for elements holding text of their own, and as `scheme`
 /// whether the page renders in its `light` or its `dark` colour scheme. It reports the root's
@@ -70,6 +72,29 @@ const lineBoxes = (el) => {
   }
   return lines;
 };
+const scripts = (el) =>
+  Array.from(el.querySelectorAll('sup, sub'))
+    .filter((script) => {
+      let up = script.parentElement;
+      while (up !== el && !isBlock(up)) {
+        up = up.parentElement;
+      }
+      return up === el;
+    })
+    .map((script) => {
+      const link = script.querySelector('a');
+      let hit = null;
+      if (link) {
+        const r = link.getBoundingClientRect();
+        const x = (r.left + r.right) / 2;
+        const y = (r.top + r.bottom) / 2;
+        if (x >= 0 && x < innerWidth && y >= 0 && y < innerHeight) {
+          const at = document.elementFromPoint(x, y);
+          hit = at !== null && link.contains(at);
+        }
+      }
+      return { tag: script.tagName.toLowerCase(), ...box(script), hit };
+    });
 const CONTAINERS = ['blockquote', 'ul', 'ol', 'li'];
 const blocks = [];
 const walk = (parentElement, parent) => {
@@ -111,6 +136,7 @@ const walk = (parentElement, parent) => {
           }
         : null,
       lines: Array.from(el.children).some(isBlock) ? null : lineBoxes(el),
+      scripts: scripts(el),
     });
     if (CONTAINERS.includes(tag)) {
       walk(el, index);
@@ -477,6 +503,10 @@ pub enum Rule {
     BorderCompensation,
     /// § Inline code leading: a line carrying inline code keeps the body's line height.
     InlineCodeLeading,
+    /// § Superscript leading: a line holding a superscript or subscript keeps its block's line
+    /// height, each one's box stands inside its line outside a heading, and a point at the centre
+    /// of a link in one hits the link.
+    SuperscriptLeading,
     /// § Edge rules: an unpadded body, with its first and last blocks flush with its edges.
     EdgeRules,
     /// § Faces: each block's family and weight, and each bundled face the page uses loaded.
@@ -494,6 +524,7 @@ impl Rule {
             Rule::SceneBreaks => "specs/markdown-stylesheet.md#scene-breaks",
             Rule::BorderCompensation => "specs/markdown-stylesheet.md#border-compensation",
             Rule::InlineCodeLeading => "specs/markdown-stylesheet.md#inline-code-leading",
+            Rule::SuperscriptLeading => "specs/markdown-stylesheet.md#superscript-leading",
             Rule::EdgeRules => "specs/markdown-stylesheet.md#edge-rules",
             Rule::Faces => "specs/markdown-stylesheet.md#faces",
             Rule::Colours => "specs/markdown-stylesheet.md#colours",
@@ -621,6 +652,15 @@ struct Code {
 }
 
 #[derive(Deserialize)]
+struct Script {
+    tag: String,
+    #[serde(flatten)]
+    rect: Rect,
+    #[serde(deserialize_with = "Option::deserialize")]
+    hit: Option<bool>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Block {
     #[serde(deserialize_with = "Option::deserialize")]
@@ -657,6 +697,7 @@ struct Block {
     code: Option<Code>,
     #[serde(deserialize_with = "Option::deserialize")]
     lines: Option<Vec<Rect>>,
+    scripts: Vec<Script>,
 }
 
 impl Block {
@@ -823,6 +864,7 @@ pub fn check(fixture: &Fixture, metrics: &str) -> Result<Vec<Violation>, CheckEr
         }
         check_borders(&mut judge, i, is_first, Some(i) == last);
         check_inline_code(&mut judge, i);
+        check_scripts(&mut judge, i);
         check_block_faces(&mut judge, i);
     }
     check_page_faces(&mut judge, fixture);
@@ -1119,6 +1161,66 @@ fn check_inline_code(judge: &mut Judge, i: usize) {
             code.rect.top, code.rect.bottom, block.rect.top, block.rect.bottom
         );
         judge.fail(rule, name, detail);
+    }
+}
+
+/// `SuperscriptLeading`: a block holding a superscript or subscript is as tall as its lines at
+/// its own leading; each one's box stands inside the line its middle is on, but in a heading,
+/// whose own text's box can be taller than its line; and a point at the centre of a link in one
+/// hits that link.
+fn check_scripts(judge: &mut Judge, i: usize) {
+    let rule = Rule::SuperscriptLeading;
+    let block = &judge.metrics.blocks[i];
+    if block.scripts.is_empty() {
+        return;
+    }
+    if let Some(lines) = &block.lines {
+        let content = match (block.padding_top, block.padding_bottom) {
+            (Some(top), Some(bottom)) => Some(block.rect.bottom - block.rect.top - top - bottom),
+            _ => None,
+        };
+        let want = block.line_height.map(|h| lines.len() as f64 * h);
+        let keeps = matches!((content, want), (Some(content), Some(want)) if eq(content, want));
+        if !keeps {
+            let name = judge.name(i);
+            let detail = format!(
+                "content height reads {content:?}, wants {} line(s) at its line-height, {want:?}",
+                lines.len()
+            );
+            judge.fail(rule, name, detail);
+        }
+    }
+    let content_top = match (block.border_top, block.padding_top) {
+        (Some(border), Some(padding)) => Some(block.rect.top + border + padding),
+        _ => None,
+    };
+    let leading = block.line_height.filter(|&h| h > 0.0);
+    if let (false, Some(top), Some(leading)) = (block.is_heading(), content_top, leading) {
+        for script in &block.scripts {
+            let middle = (script.rect.top + script.rect.bottom) / 2.0;
+            let line_top = top + ((middle - top) / leading).floor() * leading;
+            let line_bottom = line_top + leading;
+            if script.rect.top < line_top - TOLERANCE_PX
+                || script.rect.bottom > line_bottom + TOLERANCE_PX
+            {
+                let name = judge.name(i);
+                let detail = format!(
+                    "the {} box reads {}..{}, outside its line's {line_top}..{line_bottom}",
+                    script.tag, script.rect.top, script.rect.bottom
+                );
+                judge.fail(rule, name, detail);
+            }
+        }
+    }
+    for script in &block.scripts {
+        if script.hit == Some(false) {
+            let name = judge.name(i);
+            let detail = format!(
+                "a point at the centre of the {}'s link hits another element",
+                script.tag
+            );
+            judge.fail(rule, name, detail);
+        }
     }
 }
 

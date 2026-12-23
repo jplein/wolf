@@ -48,6 +48,11 @@
 //! | K34 | [`a_page_whose_blocks_are_not_the_fixtures_is_an_error`] |
 //! | K35 | [`an_opening_heading_with_a_top_margin_breaks_the_grid_and_the_edge_rules`] |
 //! | K36 | [`parse_requires_one_blocks_line_with_its_tags`] |
+//! | K37 | [`a_line_with_a_script_taller_than_its_lines_breaks_superscript_leading`] |
+//! | K38 | [`a_script_box_above_its_line_breaks_superscript_leading`] |
+//! | K39 | [`a_script_box_below_its_line_breaks_superscript_leading`] |
+//! | K40 | [`a_script_link_a_point_misses_breaks_superscript_leading`] |
+//! | K41 | [`a_script_box_past_a_headings_line_breaks_nothing`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -299,6 +304,12 @@ fn line(top: f64, bottom: f64, left: f64, right: f64) -> Value {
     json!({ "top": top, "bottom": bottom, "left": left, "right": right })
 }
 
+/// A `sup` or `sub` of a block's `scripts`, `tag`, with its box from `top` to `bottom` and
+/// `hit`, whether a point at the centre of its link hits that link, `None` for no link in view.
+fn script(tag: &str, top: f64, bottom: f64, hit: Option<bool>) -> Value {
+    json!({ "tag": tag, "top": top, "bottom": bottom, "left": 200.0, "right": 206.0, "hit": hit })
+}
+
 /// One block of `MEASURE_SCRIPT`'s JSON: a body paragraph's readings, with `overrides`'
 /// keys replacing them.
 fn block(
@@ -335,6 +346,7 @@ fn block(
         "rows": null,
         "code": null,
         "lines": null,
+        "scripts": [],
     });
     let fields = block.as_object_mut().expect("a block is an object");
     for (key, value) in overrides.as_object().expect("overrides are an object") {
@@ -447,7 +459,11 @@ fn conforming_page() -> Value {
             "foxtrot",
             356.0,
             380.0,
-            json!({ "marginBottom": 24.0, "lines": [line(357.0, 379.0, 20.0, 300.0)] }),
+            json!({
+                "marginBottom": 24.0,
+                "lines": [line(357.0, 379.0, 20.0, 300.0)],
+                "scripts": [script("sup", 357.0, 373.5, Some(true))],
+            }),
         ),
         block(
             None,
@@ -961,21 +977,22 @@ fn a_code_box_shorter_than_its_font_breaks_inline_code_leading() {
 }
 
 /// K28: from the conforming page, a paragraph off the spec table's font size, line height or
-/// top margin breaks the baseline grid, at that paragraph.
+/// top margin breaks the baseline grid, at that paragraph. The paragraph holds a superscript, so
+/// off its line height it breaks superscript leading too: its height is then other than its one
+/// line at its own leading.
 #[test]
 fn a_paragraph_off_the_table_breaks_the_baseline_grid() {
-    for (case, key, value) in [
-        ("K28 (a), font-size 15", "fontSize", 15.0),
-        ("K28 (b), line-height 25", "lineHeight", 25.0),
-        ("K28 (c), margin-top 24", "marginTop", 24.0),
+    let grid = (Rule::BaselineGrid, "body>p #7 \"foxtrot\"");
+    let alone = [grid];
+    let both = [grid, (Rule::SuperscriptLeading, "body>p #7 \"foxtrot\"")];
+    for (case, key, value, expected) in [
+        ("K28 (a), font-size 15", "fontSize", 15.0, &alone[..]),
+        ("K28 (b), line-height 25", "lineHeight", 25.0, &both[..]),
+        ("K28 (c), margin-top 24", "marginTop", 24.0, &alone[..]),
     ] {
         let mut page = conforming_page();
         page["blocks"][7][key] = json!(value);
-        assert_breaks(
-            case,
-            &page,
-            &[(Rule::BaselineGrid, "body>p #7 \"foxtrot\"")],
-        );
+        assert_breaks(case, &page, expected);
     }
 }
 
@@ -1168,4 +1185,72 @@ fn parse_requires_one_blocks_line_with_its_tags() {
              another Err names another fault."
         );
     }
+}
+
+/// K37: from the conforming page, a one-line paragraph holding a superscript and taller than its
+/// line breaks superscript leading, and the grid at its bottom.
+#[test]
+fn a_line_with_a_script_taller_than_its_lines_breaks_superscript_leading() {
+    let mut page = conforming_page();
+    page["blocks"][7]["bottom"] = json!(385.375);
+    assert_breaks(
+        "K37",
+        &page,
+        &[
+            (Rule::BaselineGrid, "body>p #7 \"foxtrot\""),
+            (Rule::SuperscriptLeading, "body>p #7 \"foxtrot\""),
+        ],
+    );
+}
+
+/// K38: from the conforming page, a superscript box reaching above the top of its line breaks
+/// superscript leading, at its paragraph.
+#[test]
+fn a_script_box_above_its_line_breaks_superscript_leading() {
+    let mut page = conforming_page();
+    page["blocks"][7]["scripts"][0]["top"] = json!(355.0);
+    assert_breaks(
+        "K38, the sup's box from 355 in a line from 356",
+        &page,
+        &[(Rule::SuperscriptLeading, "body>p #7 \"foxtrot\"")],
+    );
+}
+
+/// K39: from the conforming page, a superscript box reaching below the bottom of its line breaks
+/// superscript leading, at its paragraph.
+#[test]
+fn a_script_box_below_its_line_breaks_superscript_leading() {
+    let mut page = conforming_page();
+    page["blocks"][7]["scripts"][0]["bottom"] = json!(381.0);
+    assert_breaks(
+        "K39, the sup's box to 381 in a line to 380",
+        &page,
+        &[(Rule::SuperscriptLeading, "body>p #7 \"foxtrot\"")],
+    );
+}
+
+/// K40: from the conforming page, a superscript whose link a point at its centre misses breaks
+/// superscript leading, at its paragraph.
+#[test]
+fn a_script_link_a_point_misses_breaks_superscript_leading() {
+    let mut page = conforming_page();
+    page["blocks"][7]["scripts"][0]["hit"] = json!(false);
+    assert_breaks(
+        "K40, the sup's link missed by a point at its centre",
+        &page,
+        &[(Rule::SuperscriptLeading, "body>p #7 \"foxtrot\"")],
+    );
+}
+
+/// K41: from the conforming page, a superscript box past its line's top in a heading breaks
+/// nothing, since a heading's own text's box may stand past its line.
+#[test]
+fn a_script_box_past_a_headings_line_breaks_nothing() {
+    let mut page = conforming_page();
+    page["blocks"][11]["scripts"] = json!([script("sup", 522.5, 542.4, None)]);
+    assert_breaks(
+        "K41, the h3's sup from 522.5 in a line from 524",
+        &page,
+        &[],
+    );
 }

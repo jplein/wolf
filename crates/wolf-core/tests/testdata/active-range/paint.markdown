@@ -1,4 +1,4 @@
-<div data-wolf-unit="34-35 0123456789abcdef">&#122;ulu</div>
+<div data-wolf-unit="36-37 0123456789abcdef">&#122;ulu</div>
 
 # Alpha heading
 
@@ -15,7 +15,9 @@ Juliet shows ![kilo alt](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABC
 Lima runs on
 mike across a soft break.
 
-November has &amp; a reference.
+November has &amp; a reference.[^n]
+
+[^n]: Quebec is the note.
 
 Oscar has $x^2$ papa after math.
 
@@ -36,7 +38,7 @@ zulu closes the page.
 <!-- expect
 highlight
 swap-present Alpha 2
-paint Alpha charlie **echo**=echo **= foxtrot hotel india= kilo= on\nmike amp=& x^2= papa Romeo Victor Whiskey ankee xray\syankee bold.\n\nDelta=bold.|Delta zulu current charlie
+paint Alpha charlie **echo**=echo **= foxtrot hotel india= kilo= on\nmike amp=& x^2= reference.[^n]=reference.1 papa Romeo Victor Whiskey ankee xray\syankee bold.\n\nDelta=bold.|Delta zulu current charlie
 present Golf 2
 paint version 2 charlie foxtrot hotel Victor current papa
 swap-present Bravo 2 version 2

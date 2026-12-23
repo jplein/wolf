@@ -145,6 +145,20 @@ body.wolf-markdown a:hover {
   text-decoration: underline;
 }
 
+/* Zero leading, as for code, so the line keeps its height, and shifts that keep the box inside it.
+ * See specs/markdown-stylesheet.md#superscript-leading */
+body.wolf-markdown sup {
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: 0.35em;
+}
+
+body.wolf-markdown sub {
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: -0.15em;
+}
+
 body.wolf-markdown code {
   font-family:
     "Source Code Pro", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,

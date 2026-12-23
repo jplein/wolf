@@ -1,6 +1,6 @@
 # Markdown preview stylesheet
 
-This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) of a page.
+This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code and of superscripts, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) of a page.
 
 The page logic of an edit pane that edits in place, core's `ACTIVE_RANGE_SCRIPT`, which shows the active range as raw source and paints ranges of the source on the rendered text, is specified in [Edit-in-place page](edit-in-place-page.md).
 
@@ -87,6 +87,28 @@ Do not undo it either way. Giving `pre code`, or the highlight spans inside it, 
 
 The declared-value sweep in `markdown_render.rs` cannot see this excess, which exists only in the laid-out box, so the [DOM tests](#tests), which measure that box, are the evidence that the grid holds line by line.
 
+## Superscript leading
+
+A superscript or a subscript costs the grid through where `vertical-align` puts its box. Without the rules below, a `sup` computes `vertical-align: super` and keeps the inherited 24px line-height around the baseline that shift raises, so its line box grows, and every later block shifts with it.
+
+From the repository root this printed each paragraph's height and the reference's `vertical-align` and `line-height`, with the rules and then with them deleted from the page, the second paragraph the reference's: `[[24,24,24,24],"4.2px","0px"]` and `[[24,29.390625,24,24],"super","24px"]` in `WKWebView`, and `[[24,24,24,24],"4.2px","0px"]` and `[[24,29.328125,24,24],"super","24px"]` in WebKitGTK.
+
+```sh
+p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
+printf 'One line.\n\nA reference.[^1]\n\nAnother line.\n\n[^1]: The note.\n' >"$p/fn.md"
+nix develop --command tools/webview-probe.sh --markdown "$p/fn.md" \
+  --js "const sup = getComputedStyle(document.querySelector('sup')); return [[...document.querySelectorAll('p')].map((p) => p.getBoundingClientRect().height), sup.verticalAlign, sup.lineHeight]" \
+  --js "for (const sheet of document.styleSheets) { for (let i = sheet.cssRules.length - 1; i >= 0; i -= 1) { if (/ su[bp]$/.test(sheet.cssRules[i].selectorText ?? '')) { sheet.deleteRule(i); } } } const sup = getComputedStyle(document.querySelector('sup')); return [[...document.querySelectorAll('p')].map((p) => p.getBoundingClientRect().height), sup.verticalAlign, sup.lineHeight]"
+```
+
+`base.css` gives `sup` and `sub` `font-size: 0.75em` and `line-height: 0`, and shifts them by `vertical-align` lengths, `0.35em` up for `sup` and `0.15em` down for `sub`. With no leading the box adds nothing to its line's height at those shifts, so a line holding one is as tall as it is without one: a paragraph's, a list item's, a block quote's, a table cell's and each heading level's, as [Baseline grid](#baseline-grid) gives them. The [DOM tests](#tests) check it on both engines at a block's first line, partway through a wrapped paragraph and with two references on one line.
+
+The shifts are bounded by the line. Outside a heading, a superscript's or subscript's box, the content area its font gives it, stays inside its own line's box, so it reaches into neither the line above nor the one below, which the [DOM tests](#tests) check in a paragraph, a list item and a definition's label. In a heading the box can rise past its line's top, as an h3's own text's box overflows both its line's edges, and that a heading's superscript glyphs stay inside the line is a reading of their ink in `WKWebView` and in WebKitGTK that no test repeats.
+
+A reference's link keeps the link colour, and a point at its centre hits it, which the [DOM tests](#tests) check. A footnote definition's label, the `sup` before the note's blocks, stands on a line of its own above the note's first block, and that line is one B tall. A render keeps a `sup` or a `sub` an author writes as inline HTML, and the rules style it as they style a footnote's. A formula is MathML, whose scripts are elements such as `msup`, `msub` and `munderover`, so neither rule selects an element of it.
+
+Do not undo it either way. Giving either element leading again, its own or the inherited 24px, grows its line, and a shift past what keeps the box inside its line reaches into the next one, which the [DOM tests](#tests) report. Why these declarations and not others, with what the rejected ones read, is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
+
 ## Edge rules
 
 The first block needs margin-top 0 and the last margin-bottom 0, because the body has no padding. An unreset 24px top margin on the opening block either collapses out through the body's top edge, since nothing blocks parent-child collapsing, and displaces the whole document 24px, or, if a leading anchor's anonymous block box blocks the collapse, sits inside the body between that box and the heading.
@@ -158,6 +180,8 @@ Each front-end puts the properties, as `preview_colour_properties` in [`markdown
 The stylesheet's tests are the DOM tests. `MEASURE_SCRIPT` in [`dom_metrics.rs`](../crates/wolf-core/src/markdown/dom_metrics.rs) reads a loaded preview page's laid-out blocks, their computed styles, its faces and its elements' colours, and `check` there judges that reading against this spec's rules for a fixture of `crates/wolf-core/tests/testdata/stylesheet/`, each violation naming its section here. Each fixture declares the top-level blocks its page renders, and `check` judges no page whose blocks differ, so an empty body or an extra wrapper fails though it may break no rule.
 
 Each front-end runs every fixture in its own preview web view: wolf-gnome's [`preview_dom.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_dom.rs) in WebKitGTK, and wolf-macos's [`PreviewStylesheetDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift) in the app's `WKWebView`, reaching `check` through wolf-ffi. The macOS tests also run the colours fixture with no colour on the root in both the light and the dark colour scheme, so `check` judges both of the theme's palettes. `markdown_render.rs` checks the declared values.
+
+`superscripts.markdown` holds a footnote reference on a paragraph's first line, partway through a wrapped paragraph, twice on one line, in a list item, a block quote, a table and each heading level, beside the definitions and an authored `sup` and `sub`. Its first link is a reference's, so the colour check of a link, which reads the page's first, judges that one. `markdown_render.rs` checks each declaration of [Superscript leading](#superscript-leading), and that no element of a rendered formula is one those rules select.
 
 The [active range](edit-in-place-page.md#active-range)'s tests run its page logic in the same web views. For a fixture of `crates/wolf-core/tests/testdata/active-range/`, `scenario_script` in [`active_range_metrics.rs`](../crates/wolf-core/src/markdown/active_range_metrics.rs) composes one script that installs `ACTIVE_RANGE_SCRIPT`, runs the fixture's steps and reads the page after each, and `check` there judges the readings against the rules of [Edit-in-place page](edit-in-place-page.md), each violation naming its section.
 

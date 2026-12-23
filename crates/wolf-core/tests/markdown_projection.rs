@@ -10,18 +10,8 @@
 //! takes, and IP3 that string with a scroll command; PJ4 maps a footnote reference; PJ5 maps
 //! named carets back to the source, as a click on the page does.
 //!
-//! The page's paint fixture holds no footnote reference: the reference's superscript makes its
-//! paragraph taller than the baseline unit, which puts every block below it off the grid the
-//! active range's check judges. From the repository root this printed
-//! `[24,29.390625,24,24]` in `WKWebView` and `[24,29.328125,24,24]` in WebKitGTK, the second
-//! paragraph the reference's:
-//!
-//! ```sh
-//! p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
-//! printf 'One line.\n\nA reference.[^1]\n\nAnother line.\n\n[^1]: The note.\n' >"$p/fn.md"
-//! nix develop --command tools/webview-probe.sh --markdown "$p/fn.md" \
-//!   --js "return [...document.querySelectorAll('p')].map((p) => p.getBoundingClientRect().height)"
-//! ```
+//! `paint.markdown`, the page's paint fixture, paints a range over a footnote reference on both
+//! engines, on the grid specs/markdown-stylesheet.md#superscript-leading keeps.
 //!
 //! Pure: no Neovim and no web view.
 //!
