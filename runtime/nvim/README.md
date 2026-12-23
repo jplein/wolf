@@ -89,7 +89,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 - `:bunload`, the ranged or counted forms of `:bd` and `:bw` (`:3bd`, `:%bd`) and a scripted `bdelete` reach Neovim's own commands, which close the tab's last pane beside the drawer.
 - A quit, close or split that another command runs, such as `vim.cmd`, `:execute`, `:global`, `:windo` or a `<Cmd>` map, reaches Neovim's own command: a split gets no pane, and a quit of the last window exits Neovim.
 - The remapped `H`, `M` and `L` add no jump, so `<C-o>` does not return from one.
-- The search matches a page paints differ from Neovim's own highlight, as [Search matches](../../specs/edit-in-place.md#search-matches) says.
+- The search matches a page paints, and the pattern a tentative match is found for, differ from Neovim's own, as [Search matches](../../specs/edit-in-place.md#search-matches) and [While the pattern is typed](../../specs/edit-in-place.md#while-the-pattern-is-typed) say.
 - A `:qa` that a session server refuses for a running program has already ended the tab's waits with `0`, since the server refuses after `do_quit` has notified it.
 - `:q!` on a pane that is not the tab's last hides its buffer with the changes, where Neovim's own unloads it, so a later `:q!` on the last pane refuses on that buffer with E162.
 - The tabpage lockout is best-effort: obscure typed variants, user abbreviations of the `:tab*` commands and scripted `nvim_*` tabpage calls are not caught.
