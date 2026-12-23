@@ -13,7 +13,7 @@ The rationale for the conventions below is in [the decisions of wolf-core's test
 
 Each file's `//!` doc says what it covers.
 
-Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; commands, Ex interception, the layout intents and core's pane model; the name lists of the `init.lua` contract; and liveness, restart and saving.
+Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; a window's rows for its scrollbar and the scrolls a scrollbar asks for; commands, Ex interception, the layout intents and core's pane model; the name lists of the `init.lua` contract; and liveness, restart and saving.
 
 Further, they cover the captive runtime's behaviour, such as autoread, modelines, spell and the user's runtime and parsers; the file search, content search and terminal sessions; the state on disk, with the tabs and recent folders of another machine, its migration and several processes writing it, and each core's saved tab; the Markdown preview, its links and images; and opening files and the `wolf` command.
 

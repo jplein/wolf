@@ -66,6 +66,8 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 
 **`wolf_current_file` skips a notification identical to the last it sent** ([why](../../notes/runtime-nvim-decisions.md#current-file-notifications)).
 
+**A window's rows for its scrollbar are counted in `init.lua` by `nvim_win_text_height`, and no scroll counts the whole document** ([costs](../../notes/wolf-core/scroll-rows.md)). `wolf_scroll_to_row` scrolls by Neovim's own `<C-e>` and `<C-y>`, never by a view restore, as [its entry](../../specs/init-lua-contract.md#wolf_scroll_to_rowwin-row) gives.
+
 **The Markdown cursor and dirty notifications go only to a [previewed](../../specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer, and once when a preview of it opens** ([why](../../notes/runtime-nvim-decisions.md#markdown-notifications)).
 
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).

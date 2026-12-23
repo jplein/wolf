@@ -42,7 +42,7 @@ The pane's statusbar strip, its editor padding, its text grid and its scrollbar 
 
 Every pixel-to-grid conversion routes through [`editor_inset.rs`](../../crates/wolf-gnome/src/editor_inset.rs)'s arithmetic either way. Under a preview, whose page spans the pane below the strip, the padding is the page's ([why](../crates-wolf-gnome-src-preview-decisions.md#the-previews-content-width)).
 
-**The scrollbar is painted rather than a `gtk::Scrollbar`, and three reasons hold independently of the strip's.** A `gtk::Scrollbar` is a control: it carries a `gtk::Adjustment` and accepts input, so shipping one invites a thumb drag with no feedback path into Neovim, and a control that visibly refuses input is worse than an indicator that never claimed to take any.
+**The scrollbar is painted rather than a `gtk::Scrollbar`, and three reasons hold independently of the strip's.** A `gtk::Scrollbar` is a control: it carries a `gtk::Adjustment` and accepts input, so shipping one invites a thumb drag that this front-end sends no scroll for, and a control that visibly refuses input is worse than an indicator that never claimed to take any.
 
 A widget child would ride the pane's host overlay, re-parented into a freshly rebuilt tree on each layout change, inside the region the focus regime below warns about. And macOS's fade rides a repeating 30 Hz timer, which "Threading and the wake" forbids — so the bar is always visible, which is why only the thumb is drawn and never a track — GNOME's own idiom is an overlay indicator with no trough at rest.
 
