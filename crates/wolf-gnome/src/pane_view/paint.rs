@@ -23,7 +23,7 @@ use crate::layout::PaneId;
 use crate::pane_damage;
 use crate::render::{draw_glyph, draw_text_line, set_source, FALLBACK_BG, FALLBACK_FG};
 use crate::scrollbar::{self, ScrollbarGeometry};
-use crate::statusbar_layout;
+use crate::statusbar_layout::{self, StatusbarText};
 use crate::terminal::canvas::TerminalCanvas;
 use crate::CellMetrics;
 
@@ -323,41 +323,12 @@ impl PaneInner {
         let rect = self.pane_grid_rect_for(width, height, self.pane_cap(*full_width));
         let text = statusbar_layout::statusbar_text(fg, bg, *active);
 
-        // The whole strip, save to restore. Recorded for a PREVIEW pane too, which
+        // The whole strip. Recorded for a PREVIEW pane too, which
         // is why `count(draw.status) >= count(draw.grid)`.
         let status_start = frame_metrics::begin();
-        cr.save().expect("cairo save failed before the statusbar");
-        cr.rectangle(0.0, 0.0, width, self.statusbar.height);
-        cr.clip();
-        let primary_font = if text.primary_bold {
-            &self.statusbar_primary_bold
-        } else {
-            &self.statusbar_primary
-        };
         // `rect.x` and not a separate inset: the strip's text and the grid's text
         // share ONE origin by construction (see `editor_inset`'s module docs).
-        draw_text_line(
-            cr,
-            primary_font,
-            rect.x,
-            self.statusbar.primary_line_top,
-            &status.filename,
-            text.primary,
-        );
-        // An unnamed buffer has no path line at all, rather than a blank one that still
-        // consumes its box.
-        if !status.display_path.is_empty() {
-            draw_text_line(
-                cr,
-                &self.statusbar_secondary,
-                rect.x,
-                self.statusbar.secondary_line_top,
-                &status.display_path,
-                text.secondary,
-            );
-        }
-        cr.restore()
-            .expect("cairo restore failed after the statusbar");
+        self.draw_strip(cr, width, rect.x, status, text);
         frame_metrics::end(Bucket::DrawStatus, status_start);
 
         if let Some(frame) = paint.terminal.as_deref() {
@@ -420,6 +391,76 @@ impl PaneInner {
         {
             fill_thumb(cr, bar.thumb, bg, self.scrollbar_alpha());
         }
+    }
+
+    /// Paints pane `pane_id`'s title strip as [`Self::draw_pane`] paints it, the editor
+    /// background included, along the top of `cr`, for a pane drag's ghost; nothing while the
+    /// pane has no widgets or no core is live.
+    pub(super) fn draw_strip_copy(&self, cr: &cairo::Context, pane_id: PaneId) {
+        let Some((width, height)) = self
+            .panes
+            .borrow()
+            .get(&pane_id)
+            .map(|p| (f64::from(p.area.width()), f64::from(p.area.height())))
+        else {
+            return;
+        };
+        let sample = {
+            let core_ref = self.core.borrow();
+            let Some(core) = core_ref.as_ref() else {
+                return;
+            };
+            self.read_pane(&**core, pane_id).sample
+        };
+        let (fg, bg) = sample.colors;
+        set_source(cr, bg);
+        cr.rectangle(0.0, 0.0, width, self.statusbar.height);
+        cr.fill().expect("cairo strip copy fill failed");
+        let rect = self.pane_grid_rect_for(width, height, self.pane_cap(sample.full_width));
+        let text = statusbar_layout::statusbar_text(fg, bg, sample.active);
+        self.draw_strip(cr, width, rect.x, &sample.status, text);
+    }
+
+    /// Draws a pane's statusbar strip, `width` wide along the top of `cr` and clipped to it:
+    /// `status`'s lines in `text`'s colours and weight, from `text_x`, the grid's text origin.
+    fn draw_strip(
+        &self,
+        cr: &cairo::Context,
+        width: f64,
+        text_x: f64,
+        status: &PaneStatus,
+        text: StatusbarText,
+    ) {
+        cr.save().expect("cairo save failed before the statusbar");
+        cr.rectangle(0.0, 0.0, width, self.statusbar.height);
+        cr.clip();
+        let primary_font = if text.primary_bold {
+            &self.statusbar_primary_bold
+        } else {
+            &self.statusbar_primary
+        };
+        draw_text_line(
+            cr,
+            primary_font,
+            text_x,
+            self.statusbar.primary_line_top,
+            &status.filename,
+            text.primary,
+        );
+        // An unnamed buffer has no path line at all, rather than a blank one that still
+        // consumes its box.
+        if !status.display_path.is_empty() {
+            draw_text_line(
+                cr,
+                &self.statusbar_secondary,
+                text_x,
+                self.statusbar.secondary_line_top,
+                &status.display_path,
+                text.secondary,
+            );
+        }
+        cr.restore()
+            .expect("cairo restore failed after the statusbar");
     }
 }
 

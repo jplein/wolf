@@ -1,8 +1,10 @@
 //! The pane drag smokes. A primary press on a pane's title strip, or anywhere in its text grid
 //! with Ctrl+Alt held, dragged onto another pane's edge moves the pane there, as
 //! `specs/pane-model.md#moving-a-pane` gives; a release over no target, Escape and another
-//! button mid-drag each change nothing. No mouse event, wheel or Escape of a drag reaches
-//! Neovim, and a Ctrl+Alt click with no movement still does.
+//! button mid-drag each change nothing. While a pane is dragged, a ghost of its title strip
+//! lies at the pointer above the drop target's fill, and it goes when the drag ends. No mouse
+//! event, wheel or Escape of a drag reaches Neovim, and a Ctrl+Alt click with no movement still
+//! does.
 //!
 //! Each smoke splits the launch pane with `<C-w>v` into L and R, side by side, and reads the
 //! layout from Neovim. A move changes no Neovim window, but core sizes each grid to its pane,
@@ -18,14 +20,20 @@
 //! | PS7 | a strip drag released over no target, after passing over one, moves nothing | behaviour |
 //! | PS8 | Escape mid-drag reaches no Neovim mapping, and the release then moves nothing | behaviour |
 //! | PS9 | another button pressed mid-drag cancels it, so the release moves nothing | behaviour |
+//! | PS10 | after a release over no target, L's half reads as before any drag | behaviour |
+//! | PS11 | after Escape and its release, L's half reads as before any drag | behaviour |
+//! | PS12 | after another button and its release, L's half reads as before any drag | behaviour |
 //! | PS3 | a strip drag of R released over L's bottom edge stacks the two panes | behaviour |
 //! | PS4 | R went to L's bottom edge: a click there lands in R | behaviour |
 //! | PS5 | the wheel during the drag scrolled neither window | behaviour |
 //! | PS6 | the drop target's half is tinted blue during the drag, and the other pane is not | behaviour |
+//! | PS13 | the band under the pointer is half-tinted during the drag: the ghost | behaviour |
 //! | PM1 | two distinct windows side by side; every injected point inside the extents | premise |
 //! | PM2 | a Ctrl+Alt click with no movement reaches Neovim as its press, then its release | behaviour |
 //! | PM3 | a Ctrl+Alt drag of L from its grid onto R's bottom edge stacks the two panes | behaviour |
 //! | PM4 | no Ctrl+Alt mouse event of that drag reached Neovim | behaviour |
+//! | PM5 | the band under the pointer is half-tinted during the Ctrl+Alt drag | behaviour |
+//! | PM6 | after the drop, that band holds one colour, so no ghost outlived the drag | behaviour |
 
 use super::pointer::{BASELINE_TOLERANCE_CELLS, MIN_DRAG_CELLS, SCROLL_AXIS_VALUE};
 use super::terminal::drawer_paned_at;
@@ -44,9 +52,10 @@ const POINTER_BUTTON_RIGHT: &str = "273";
 /// reads no modifiers on a loaded host means raise this or [`HOLD_MS`], never an assertion.
 const MOD_SETTLE: &str = "0.8";
 
-/// How long, in milliseconds, the background `wtype` holds Ctrl+Alt: [`MOD_SETTLE`] and a
-/// drag's paced events, about three seconds together, with room under load.
-const HOLD_MS: &str = "4000";
+/// How long, in milliseconds, the background `wtype` holds Ctrl+Alt: [`MOD_SETTLE`], a drag's
+/// paced events and the settle before smoke B's capture during its drag, about four seconds
+/// together, with room under load.
+const HOLD_MS: &str = "5000";
 
 /// The seconds smoke B waits after a Ctrl+Alt drag before its layout readback. A mapping's
 /// `writefile` runs before that readback, which Neovim takes after the drag's mouse events, so
@@ -69,6 +78,31 @@ const FILL_TINT_FLOOR: f64 = 0.9;
 /// band's rows. A run on the code before the drag existed read none tinted in it, and none in
 /// the target band.
 const FILL_TINT_CEILING: f64 = 0.02;
+
+/// How far inside the ghost's top and bottom rows a ghost band starts and ends, and how far
+/// above the ghost's top the fill's bands end. It clears the half pixel each of a strip press's
+/// row and the pointer's row is rounded by, and a fractional strip height.
+const GHOST_ROW_INSET_PX: f64 = 4.0;
+
+/// The most a pixel's `b - r` may be to count as under the ghost, which it must also bring to
+/// [`FILL_TINT_MARGIN`].
+///
+/// The ghost is the strip's copy at `wolf_gnome::pane_drag::GHOST_OPACITY`, `0.5`, painted
+/// over the fill. Over any grey, blended in sRGB values as [`FILL_TINT_MARGIN`]'s doc gives,
+/// that leaves exactly `b - r = 0.5 * 153 = 76.5` under the ghost, against the fill's own `153`
+/// beside it. This is midway, and an opaque copy's grey reads below the margin.
+const GHOST_TINT_MAX: i32 = 115;
+
+/// The fewest of a ghost band's pixels that must count as under the ghost. The ghost covers
+/// the whole band, so every pixel is expected under it; glyph edges blended in colour are the
+/// slack.
+const GHOST_TINT_FLOOR: f64 = 0.9;
+
+/// The mean `b - r` the fill alone must give over smoke A's target band: the premise that the
+/// renderer blends in sRGB values, which [`GHOST_TINT_MAX`] rests on. Over a grey that is
+/// exactly `153`, to which a pixel's own `b - r` adds `0.4` of itself; blending in linear light
+/// gives at least `85`, below the range.
+const FILL_EXCESS_RANGE: (f64, f64) = (148.0, 165.0);
 
 /// The shell helpers [`PDA_BODY`] and [`PDB_BODY`] use, placed after [`POINTER_PREAMBLE`] and before the body.
 ///
@@ -142,6 +176,7 @@ fill_buffer
 pd_split
 nvim_ex "noremap <Esc> <Cmd>call writefile(['esc'], '$ESC_LOG', 'a')<CR>"
 pd_layout "$G0" 45 ' %d %d' ', g:pdl, g:pdr'
+grim "$CLEAN_PNG"
 
 # $1 $2 is the last point before the release; R's strip is pressed first.
 strip_drag_to() {
@@ -157,6 +192,7 @@ hstep motion "$L_X" "$MID_Y"
 hstep release "$BTN_LEFT"
 sleep "$MOVE_SETTLE"
 pd_layout "$G7" 46
+grim "$AFTER7_PNG"
 
 # --- leg 8: over L's bottom zone, Escape, a motion still inside it, released ----------------
 strip_drag_to "$L_X" "$BOTTOM_Y"
@@ -166,6 +202,7 @@ hstep motion "$L_BOTTOM2_X" "$BOTTOM_Y"
 hstep release "$BTN_LEFT"
 sleep "$MOVE_SETTLE"
 pd_layout "$G8" 47
+grim "$AFTER8_PNG"
 if [ -e "$ESC_LOG" ]; then
     mv "$ESC_LOG" "$ESC_DRAG_LOG"
 fi
@@ -178,6 +215,7 @@ hstep motion "$L_BOTTOM2_X" "$BOTTOM_Y"
 hstep release "$BTN_LEFT"
 sleep "$MOVE_SETTLE"
 pd_layout "$G9" 48
+grim "$AFTER9_PNG"
 
 # --- leg 3: through L's middle to its bottom zone, the wheel, a capture, released -----------
 strip_drag_to "$L_X" "$MID_Y"
@@ -252,9 +290,12 @@ hstep press "$BTN_LEFT"
 hstep motion "$L_START_X" "$PROBE_Y"
 hstep motion "$R_X" "$MID_Y"
 hstep motion "$R_X" "$BOTTOM_Y"
+sleep "$SETTLE"
+grim "$DRAG_PNG"
 hstep release "$BTN_LEFT"
 wait "$mod_pid" || exit 69
 sleep "$LEAK_SETTLE"
+grim "$DROP_PNG"
 pd_layout "$G1" 54
 for f in "$PRESS_LOG" "$DRAG_LOG" "$RELEASE_LOG"; do
     if [ -e "$f" ]; then
@@ -369,6 +410,20 @@ impl DragModel {
     /// The row of a title-strip press: the strip's middle.
     fn strip_y(&self) -> f64 {
         self.y0 + self.strip_h / 2.0
+    }
+
+    /// The rows a drag's ghost spans, top then bottom, during a drag whose last motion is at
+    /// row `pointer_y`.
+    ///
+    /// A strip press at [`Self::strip_y`], the strip's middle row, keeps the point it grabbed
+    /// under the pointer, and a Ctrl+Alt press below the strip puts the pointer at the ghost's
+    /// vertical middle, as `wolf_gnome::pane_drag::ghost` places it, so both centre the ghost
+    /// on the pointer's row.
+    fn ghost_rows(&self, pointer_y: f64) -> (f64, f64) {
+        (
+            pointer_y - self.strip_h / 2.0,
+            pointer_y + self.strip_h / 2.0,
+        )
     }
 
     /// Asserts that each zone point lies in its edge's zone and nearer that edge than any
@@ -600,21 +655,22 @@ fn assert_side_by_side(smoke: &str, id: &str, g0: &Layout, ids: &[i64]) {
     );
 }
 
-/// The pixels the fill is read from in a capture taken during smoke A's leg 3: the target
-/// band inside L's bottom half and the control band in R at the same rows.
+/// The pixels the fill is read from in a capture taken during smoke A's leg 3, with the
+/// pointer at `bottom_y`: the target band inside L's bottom half and the control band in R at
+/// the same rows.
 ///
-/// Rows run from L's half line, plus the pane's own gutter, to [`BAND_BOTTOM_CLEARANCE_PX`]
-/// above the output's bottom edge, which clears the command-line strip; columns are inset
-/// [`BAND_X_INSET_PX`] inside each half, which clears the handle between them and the
-/// gutters.
-fn fill_bands(model: &DragModel, smoke: &str) -> (SampleRect, SampleRect) {
-    let output_h = exact_f64(CAGE_OUTPUT_H_EXPECTED, "CAGE_OUTPUT_H_EXPECTED");
+/// Rows run from L's half line, plus the pane's own gutter, to [`GHOST_ROW_INSET_PX`] above the
+/// ghost's top, so no pixel of the ghost is read as the fill's; columns are inset
+/// [`BAND_X_INSET_PX`] inside each half, which clears the handle between them and the gutters.
+fn fill_bands(model: &DragModel, bottom_y: i64, smoke: &str) -> (SampleRect, SampleRect) {
     let y0 = model.mid_y() + wolf_gnome::editor_inset::EDITOR_PADDING_PX;
-    let y1 = output_h - BAND_BOTTOM_CLEARANCE_PX;
+    let (ghost_top, _) = model.ghost_rows(exact_f64(bottom_y, "the bottom-zone row"));
+    let y1 = ghost_top - GHOST_ROW_INSET_PX;
     assert!(
         y0 < y1 && y1 <= model.y1,
         "{smoke}: the fill bands' rows {y0}..{y1} must be non-empty and end inside the pane \
-         area, which ends at {}; L's bottom half, which the fill covers, spans {}..{}.",
+         area, which ends at {}; L's bottom half, which the fill covers, spans {}..{}, and the \
+         ghost's top is at {ghost_top}.",
         model.y1,
         model.mid_y(),
         model.y1
@@ -629,6 +685,53 @@ fn fill_bands(model: &DragModel, smoke: &str) -> (SampleRect, SampleRect) {
         band(model.x0, model.mid_x, "the target band"),
         band(model.mid_x, model.x1, "the control band"),
     )
+}
+
+/// The pixels a drag's ghost is read from with the pointer at row `pointer_y` over the half
+/// whose columns are `half`, the half the ghost lies over in smoke A and in smoke B.
+///
+/// A press at one half's centre column with the pointer at the other's puts the ghost over the
+/// other half's columns to within the handle between them, since the ghost keeps the press's
+/// offset from the strip's left edge, half a pane's width. Columns are inset
+/// [`BAND_X_INSET_PX`] inside `half`; rows run from [`GHOST_ROW_INSET_PX`] inside the ghost's
+/// top to as far inside its bottom, or to [`BAND_BOTTOM_CLEARANCE_PX`] above the output's
+/// bottom edge where that is higher.
+fn ghost_band(model: &DragModel, half: (f64, f64), pointer_y: i64, smoke: &str) -> SampleRect {
+    let output_h = exact_f64(CAGE_OUTPUT_H_EXPECTED, "CAGE_OUTPUT_H_EXPECTED");
+    let (top, bottom) = model.ghost_rows(exact_f64(pointer_y, "the pointer's row"));
+    let y0 = top + GHOST_ROW_INSET_PX;
+    let y1 = (bottom - GHOST_ROW_INSET_PX).min(output_h - BAND_BOTTOM_CLEARANCE_PX);
+    assert!(
+        y0 < y1 && top > model.mid_y(),
+        "{smoke}: the ghost band's rows {y0}..{y1}, inside the ghost's {top}..{bottom}, must be \
+         non-empty and lie below the half line at {}, in the bottom half the fill covers. \
+         Model: {model:?}.",
+        model.mid_y()
+    );
+    let what = "the ghost band";
+    SampleRect {
+        x0: pixel_index(half.0 + BAND_X_INSET_PX, what),
+        x1: pixel_index(half.1 - BAND_X_INSET_PX, what),
+        y0: pixel_index(y0, what),
+        y1: pixel_index(y1, what),
+    }
+}
+
+/// The pixels of L's half that smoke A compares before the legs and after each cancelled one:
+/// columns inset [`BAND_X_INSET_PX`] inside the half, rows from the pane area's top to
+/// [`BAND_BOTTOM_CLEARANCE_PX`] above the output's bottom edge.
+///
+/// It holds L's strip, L's grid and where each cancelled leg's last motion put the ghost, and
+/// no Neovim cursor, which stays in R.
+fn pane_band(model: &DragModel) -> SampleRect {
+    let output_h = exact_f64(CAGE_OUTPUT_H_EXPECTED, "CAGE_OUTPUT_H_EXPECTED");
+    let what = "the pane band";
+    SampleRect {
+        x0: pixel_index(model.x0 + BAND_X_INSET_PX, what),
+        x1: pixel_index(model.mid_x - BAND_X_INSET_PX, what),
+        y0: pixel_index(model.y0, what),
+        y1: pixel_index(output_h - BAND_BOTTOM_CLEARANCE_PX, what),
+    }
 }
 
 /// The share of `rect`'s pixels in `capture` whose blue exceeds both their red and their
@@ -647,9 +750,78 @@ fn tinted_fraction(capture: &Capture, rect: SampleRect, what: &str) -> f64 {
     band_fraction(hits, rect.pixels(), what)
 }
 
+/// How many of a band's pixels read each level of `b - r`, the fill's tint: the fill alone, the
+/// fill under the ghost, or neither.
+#[derive(Clone, Copy, Debug)]
+struct TintLevels {
+    /// Below [`FILL_TINT_MARGIN`]: a grey with no fill under it, or an opaque copy over one.
+    untinted: usize,
+    /// From [`FILL_TINT_MARGIN`] to [`GHOST_TINT_MAX`]: half-tinted, the ghost over the fill.
+    half: usize,
+    /// Above [`GHOST_TINT_MAX`]: fully tinted, the fill with nothing over it.
+    full: usize,
+}
+
+impl TintLevels {
+    /// The levels of `rect`'s pixels in `capture`.
+    fn of(capture: &Capture, rect: SampleRect) -> Self {
+        let mut levels = Self {
+            untinted: 0,
+            half: 0,
+            full: 0,
+        };
+        for y in rect.y0..rect.y1 {
+            for x in rect.x0..rect.x1 {
+                let (r, _, b) = capture.pixel(x, y);
+                let excess = i32::from(b) - i32::from(r);
+                if excess < FILL_TINT_MARGIN {
+                    levels.untinted += 1;
+                } else if excess <= GHOST_TINT_MAX {
+                    levels.half += 1;
+                } else {
+                    levels.full += 1;
+                }
+            }
+        }
+        levels
+    }
+
+    /// The share of the band's pixels that are half-tinted.
+    fn half_tinted_fraction(&self, what: &str) -> f64 {
+        band_fraction(self.half, self.untinted + self.half + self.full, what)
+    }
+}
+
+/// The mean of `b - r` over `rect`'s pixels in `capture`.
+fn mean_blue_excess(capture: &Capture, rect: SampleRect, what: &str) -> f64 {
+    let mut sum = 0.0;
+    for y in rect.y0..rect.y1 {
+        for x in rect.x0..rect.x1 {
+            let (r, _, b) = capture.pixel(x, y);
+            sum += f64::from(i32::from(b) - i32::from(r));
+        }
+    }
+    // `band_fraction` refuses an empty band; this is the sum over its pixel count.
+    sum * band_fraction(1, rect.pixels(), what)
+}
+
+/// How many of `rect`'s pixels differ in colour between the captures `a` and `b`.
+fn differing_pixels(a: &Capture, b: &Capture, rect: SampleRect) -> usize {
+    let mut differing = 0;
+    for y in rect.y0..rect.y1 {
+        for x in rect.x0..rect.x1 {
+            if a.pixel(x, y) != b.pixel(x, y) {
+                differing += 1;
+            }
+        }
+    }
+    differing
+}
+
 /// **A title-strip drag of a pane onto another pane's edge moves it there; a release over no
 /// target, Escape and another button each cancel the drag; and while a pane is dragged no
-/// wheel or Escape reaches Neovim, and the drop target's half is filled.**
+/// wheel or Escape reaches Neovim, the drop target's half is filled, and a ghost of the
+/// dragged pane's strip lies at the pointer above the fill and goes when the drag ends.**
 ///
 /// ## The scenario
 ///
@@ -667,7 +839,18 @@ fn tinted_fraction(capture: &Capture, rect: SampleRect, what: &str) -> f64 {
 /// After the drop, a click at L's bottom-zone point names the pane there, and a wheel there
 /// with no drag, then an Escape, are the controls that show either reaches Neovim at all.
 ///
-/// The fill is read during leg 3, over L's bottom half, against R at the same rows.
+/// The fill and the ghost are read in `DRAG_PNG`, captured during leg 3 with the pointer at
+/// L's bottom-zone point: the fill over L's bottom half above the ghost's rows, against R at
+/// the same rows, and the ghost in its rows. The fill alone and the ghost over it read apart
+/// by their tint, as [`GHOST_TINT_MAX`] gives, and a part of the ghost band fully tinted means
+/// the ghost lies off the pointer's row.
+///
+/// `CLEAN_PNG`, captured after G0's readback, before any drag, is compared over L's half with
+/// `AFTER7_PNG`, `AFTER8_PNG` and `AFTER9_PNG`, each captured after its cancelled leg's
+/// readback. Each leg's last motion is over L, so a pixel that differs there is something
+/// drawn over L that outlived the drag, such as the ghost or the fill. Nothing else drawn there
+/// changes across the legs, and a run on the code before the ghost read no pixel differing in
+/// any of the three, so none may.
 ///
 /// ## Order
 ///
@@ -680,7 +863,9 @@ fn a_title_strip_drag_moves_a_pane_under_cage() {
     let model = DragModel::at_launch();
     model.assert_zones(SMOKE);
     let points = Points::of(&model);
-    let (target_band, control_band) = fill_bands(&model, SMOKE);
+    let (target_band, control_band) = fill_bands(&model, points.bottom_y, SMOKE);
+    let ghost_band = ghost_band(&model, (model.x0, model.mid_x), points.bottom_y, SMOKE);
+    let pane_band = pane_band(&model);
 
     let runtime_dir = require_smoke_env();
     let cwd = make_temp_cwd();
@@ -695,6 +880,9 @@ fn a_title_strip_drag_moves_a_pane_under_cage() {
     let esc_log = read("esc");
     let esc_drag_log = read("esc_drag");
     let drag_png = runtime_dir.join("wolf_gnome_pane_drag_a_drag.png");
+    let png = |name: &str| runtime_dir.join(format!("wolf_gnome_pane_drag_a_{name}.png"));
+    let clean_png = png("clean");
+    let after_pngs = [png("after7"), png("after8"), png("after9")];
     let out_png = runtime_dir.join("wolf_gnome_pane_drag_a_smoke.png");
     for path in [
         &g0,
@@ -708,7 +896,11 @@ fn a_title_strip_drag_moves_a_pane_under_cage() {
         &esc_drag_log,
         &drag_png,
         &out_png,
-    ] {
+    ]
+    .into_iter()
+    .chain([&clean_png])
+    .chain(&after_pngs)
+    {
         clear_evidence(path, SMOKE);
     }
 
@@ -727,7 +919,11 @@ fn a_title_strip_drag_moves_a_pane_under_cage() {
         .env("WHEEL", &wheel)
         .env("ESC_LOG", &esc_log)
         .env("ESC_DRAG_LOG", &esc_drag_log)
-        .env("DRAG_PNG", &drag_png);
+        .env("DRAG_PNG", &drag_png)
+        .env("CLEAN_PNG", &clean_png)
+        .env("AFTER7_PNG", &after_pngs[0])
+        .env("AFTER8_PNG", &after_pngs[1])
+        .env("AFTER9_PNG", &after_pngs[2]);
     let status = cmd
         .status()
         .expect("failed to spawn `cage` for the headless pane drag scenario");
@@ -749,18 +945,40 @@ fn a_title_strip_drag_moves_a_pane_under_cage() {
     let read_esc_drag = esc_drag_log
         .exists()
         .then(|| read_trimmed(&esc_drag_log, SMOKE));
-    let fractions = drag_png.exists().then(|| {
-        let capture = decode_capture(&drag_png, SMOKE, "leg 3's drag");
+    let drag = drag_png
+        .exists()
+        .then(|| decode_capture(&drag_png, SMOKE, "leg 3's drag"));
+    let fractions = drag.as_ref().map(|capture| {
         (
-            tinted_fraction(&capture, target_band, "the target band"),
-            tinted_fraction(&capture, control_band, "the control band"),
+            tinted_fraction(capture, target_band, "the target band"),
+            tinted_fraction(capture, control_band, "the control band"),
         )
+    });
+    let fill_excess = drag
+        .as_ref()
+        .map(|capture| mean_blue_excess(capture, target_band, "the target band"));
+    let ghost_levels = drag
+        .as_ref()
+        .map(|capture| TintLevels::of(capture, ghost_band));
+    let ghost_share = ghost_levels.map(|levels| levels.half_tinted_fraction("the ghost band"));
+    let clean = clean_png
+        .exists()
+        .then(|| decode_capture(&clean_png, SMOKE, "the capture before the legs"));
+    let pane_diffs = after_pngs.each_ref().map(|after| {
+        let clean = clean.as_ref()?;
+        let after = after
+            .exists()
+            .then(|| decode_capture(after, SMOKE, "a cancelled leg's capture"))?;
+        Some(differing_pixels(clean, &after, pane_band))
     });
     println!(
         "{SMOKE} readings: G0 {read_g0:?}, G7 {read_g7:?}, G8 {read_g8:?}, G9 {read_g9:?}, G3 \
          {read_g3:?}, POS {read_pos:?}, WHEEL {read_wheel:?}, ESC {read_esc:?}, ESC_DRAG \
          {read_esc_drag:?}, tinted (target, control) {fractions:?} over {target_band:?} and \
-         {control_band:?}; model {model:?}, points {points:?}"
+         {control_band:?}, the target band's mean b - r {fill_excess:?}, the \
+         ghost band {ghost_band:?} at levels {ghost_levels:?}, half-tinted {ghost_share:?}, \
+         pixels of {pane_band:?} unlike the capture before the legs after legs 7, 8 and 9 \
+         {pane_diffs:?}; model {model:?}, points {points:?}"
     );
 
     // --- PS1 ---------------------------------------------------------------------------
@@ -826,6 +1044,26 @@ fn a_title_strip_drag_moves_a_pane_under_cage() {
         g0.r
     );
 
+    // --- PS10, PS11 and PS12 -----------------------------------------------------------
+    for ((id, leg), (diff, after)) in [
+        ("PS10", "leg 7's release over no target"),
+        ("PS11", "leg 8's Escape and release"),
+        ("PS12", "leg 9's other button and release"),
+    ]
+    .into_iter()
+    .zip(pane_diffs.into_iter().zip(&after_pngs))
+    {
+        let diff = require(diff, SMOKE, status, &format!("{id}'s captures"), PDA_CODES);
+        assert!(
+            diff == 0,
+            "{SMOKE}: {id}: after {leg}, {diff} pixels of L's half {pane_band:?} differ from the \
+             capture before the legs; want none. Any means something drawn over L's half by the \
+             drag outlived it. The captures are {} and {}.",
+            clean_png.display(),
+            after.display()
+        );
+    }
+
     // --- PS3 ---------------------------------------------------------------------------
     let g3 = require(read_g3, SMOKE, status, "PS3's G3", PDA_CODES);
     assert!(
@@ -879,11 +1117,42 @@ fn a_title_strip_drag_moves_a_pane_under_cage() {
         drag_png.display()
     );
 
+    // --- PS13 --------------------------------------------------------------------------
+    let excess = require(fill_excess, SMOKE, status, "PS13's capture", PDA_CODES);
+    assert!(
+        (FILL_EXCESS_RANGE.0..=FILL_EXCESS_RANGE.1).contains(&excess),
+        "{SMOKE}: PS13: the premise: during leg 3's drag the fill alone gives the target band \
+         {target_band:?} a mean b - r of {excess:.1}; want it in {FILL_EXCESS_RANGE:?}, about \
+         153 as blending in sRGB values gives over a grey. Outside it the renderer blends \
+         otherwise, and GHOST_TINT_MAX does not part the ghost over the fill from the fill \
+         alone. The capture is {}.",
+        drag_png.display()
+    );
+    let levels = require(ghost_levels, SMOKE, status, "PS13's capture", PDA_CODES);
+    let share = levels.half_tinted_fraction("the ghost band");
+    assert!(
+        share >= GHOST_TINT_FLOOR,
+        "{SMOKE}: PS13: during leg 3's drag, with the pointer at L's bottom-zone point ({}, {}), \
+         {share:.3} of the ghost band {ghost_band:?} is half-tinted; want at least \
+         {GHOST_TINT_FLOOR}. Its pixels read {} untinted, {} half-tinted and {} fully tinted: b \
+         - r below {FILL_TINT_MARGIN}, up to {GHOST_TINT_MAX}, and above it. Fully tinted \
+         throughout is the fill with nothing over it, no ghost or one below the fill; untinted, \
+         an opaque copy; a part of each, a ghost off the pointer's row. The capture is {}.",
+        points.l_x,
+        points.bottom_y,
+        levels.untinted,
+        levels.half,
+        levels.full,
+        drag_png.display()
+    );
+
     assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
 }
 
 /// **A Ctrl+Alt drag of a pane from its text grid onto another pane's edge moves it there,
-/// and sends Neovim no mouse event; a Ctrl+Alt click with no movement still reaches Neovim.**
+/// and sends Neovim no mouse event; a Ctrl+Alt click with no movement still reaches Neovim;
+/// and a ghost of the dragged pane's strip lies at the pointer during the drag and goes with
+/// the drop.**
 ///
 /// ## The scenario
 ///
@@ -898,10 +1167,19 @@ fn a_title_strip_drag_moves_a_pane_under_cage() {
 /// read Control and Alt on its press, which was measured; PM2 measures it again through Wolf
 /// on every run, since a click it passes carries both modifiers to Neovim.
 ///
+/// `DRAG_PNG` is captured during the drag, a settle after its last motion, with the pointer at
+/// R's bottom-zone point and Ctrl+Alt still held, and `DROP_PNG` a settle after the release.
+/// The ghost is read in its rows over R's half, as [`ghost_band`] gives, which also places a
+/// ghost from a press in L's grid there. The buffer is empty and both panes show it, so before
+/// the move's rebuild and after it that band holds only the editor's background, right of each
+/// window's `~` column and its cursor; a ghost left after the drop shows its strip's text there.
+/// A run on the code before the ghost read no pixel of the band unlike its bottom-right one
+/// after the drop, so none may be.
+///
 /// ## Order
 ///
-/// PM1, PM2, PM3 and PM4, the scenario's own exit codes read first with PM2's, then the exit
-/// status.
+/// The `readings:` line first, then PM1 to PM6 in turn, the scenario's own exit codes read
+/// first with PM2's, then the exit status.
 #[test]
 fn a_ctrl_alt_drag_moves_a_pane_under_cage() {
     const SMOKE: &str = "a_ctrl_alt_drag_moves_a_pane_under_cage";
@@ -909,6 +1187,7 @@ fn a_ctrl_alt_drag_moves_a_pane_under_cage() {
     let model = DragModel::at_launch();
     model.assert_zones(SMOKE);
     let points = Points::of(&model);
+    let ghost_band = ghost_band(&model, (model.mid_x, model.x1), points.bottom_y, SMOKE);
 
     let runtime_dir = require_smoke_env();
     let cwd = make_temp_cwd();
@@ -928,10 +1207,21 @@ fn a_ctrl_alt_drag_moves_a_pane_under_cage() {
         drag_copy(&drag_log),
         drag_copy(&release_log),
     ];
+    let drag_png = runtime_dir.join("wolf_gnome_pane_drag_b_drag.png");
+    let drop_png = runtime_dir.join("wolf_gnome_pane_drag_b_drop.png");
     let out_png = runtime_dir.join("wolf_gnome_pane_drag_b_smoke.png");
-    for path in [&g0, &g1, &press_log, &drag_log, &release_log, &out_png]
-        .into_iter()
-        .chain(&copies)
+    for path in [
+        &g0,
+        &g1,
+        &press_log,
+        &drag_log,
+        &release_log,
+        &out_png,
+        &drag_png,
+        &drop_png,
+    ]
+    .into_iter()
+    .chain(&copies)
     {
         clear_evidence(path, SMOKE);
     }
@@ -947,7 +1237,9 @@ fn a_ctrl_alt_drag_moves_a_pane_under_cage() {
         .env("G1", &g1)
         .env("PRESS_LOG", &press_log)
         .env("DRAG_LOG", &drag_log)
-        .env("RELEASE_LOG", &release_log);
+        .env("RELEASE_LOG", &release_log)
+        .env("DRAG_PNG", &drag_png)
+        .env("DROP_PNG", &drop_png);
     let status = cmd
         .status()
         .expect("failed to spawn `cage` for the headless Ctrl+Alt pane drag scenario");
@@ -966,9 +1258,24 @@ fn a_ctrl_alt_drag_moves_a_pane_under_cage() {
         .iter()
         .filter_map(|copy| read_log(copy).map(|text| (copy.display().to_string(), text)))
         .collect();
+    let ghost_levels = drag_png.exists().then(|| {
+        TintLevels::of(
+            &decode_capture(&drag_png, SMOKE, "the Ctrl+Alt drag"),
+            ghost_band,
+        )
+    });
+    let ghost_share = ghost_levels.map(|levels| levels.half_tinted_fraction("the ghost band"));
+    let left_over = drop_png.exists().then(|| {
+        let capture = decode_capture(&drop_png, SMOKE, "the drop");
+        let corner = capture.pixel(ghost_band.x1 - 1, ghost_band.y1 - 1);
+        ghost_band.pixels() - capture.count_exactly(ghost_band, corner)
+    });
     println!(
         "{SMOKE} readings: G0 {read_g0:?}, G1 {read_g1:?}, press {:?}, drag {:?}, release \
-         {:?}, the drag's logs {leaked:?}, exit {status}; model {model:?}, points {points:?}",
+         {:?}, the drag's logs {leaked:?}, exit {status}, the ghost band \
+         {ghost_band:?} at levels {ghost_levels:?} during the drag, half-tinted \
+         {ghost_share:?}, and with {left_over:?} pixels unlike its bottom-right one after the \
+         drop; model {model:?}, points {points:?}",
         read_log(&press_log),
         read_log(&drag_log),
         read_log(&release_log)
@@ -1041,6 +1348,37 @@ fn a_ctrl_alt_drag_moves_a_pane_under_cage() {
         "{SMOKE}: PM4: the Ctrl+Alt drag's mouse events reached Neovim's mappings, which \
          logged {leaked:?} (file, lines); want none of a drag's press, motion or release to \
          reach Neovim."
+    );
+
+    // --- PM5 ---------------------------------------------------------------------------
+    let levels = require(ghost_levels, SMOKE, status, "PM5's capture", PDB_CODES);
+    let share = levels.half_tinted_fraction("the ghost band");
+    assert!(
+        share >= GHOST_TINT_FLOOR,
+        "{SMOKE}: PM5: during the Ctrl+Alt drag of L from its grid, with the pointer at R's \
+         bottom-zone point ({}, {}), {share:.3} of the ghost band {ghost_band:?} is \
+         half-tinted; want at least {GHOST_TINT_FLOOR}. Its pixels read {} untinted, {} \
+         half-tinted and {} fully tinted: b - r below {FILL_TINT_MARGIN}, up to \
+         {GHOST_TINT_MAX}, and above it. Fully tinted throughout is the fill with nothing over \
+         it; a part of each, a ghost off the pointer's row or off the press's fraction of the \
+         pane's width. The capture is {}.",
+        points.r_x,
+        points.bottom_y,
+        levels.untinted,
+        levels.half,
+        levels.full,
+        drag_png.display()
+    );
+
+    // --- PM6 ---------------------------------------------------------------------------
+    let left_over = require(left_over, SMOKE, status, "PM6's capture", PDB_CODES);
+    assert!(
+        left_over == 0,
+        "{SMOKE}: PM6: after the drop, {left_over} pixels of the ghost band {ghost_band:?} \
+         differ from its bottom-right pixel; want none, the editor's background throughout. \
+         Any means something drawn during the drag outlived the drop there. The captures during the drag and after the drop are {} and {}.",
+        drag_png.display(),
+        drop_png.display()
     );
 
     assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);

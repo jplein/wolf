@@ -1,9 +1,10 @@
 //! Tests for `wolf_gnome::pane_drag`, a pane drag's decisions: which press arms one, when its
-//! motion starts it, and what its release, Escape and a cancelled gesture do.
+//! motion starts it, what its release, Escape and a cancelled gesture do, and where its ghost
+//! lies.
 //!
 //! The cases mirror `crates/wolf-macos/Tests/WolfKeyMapTests/PaneDragSeamTests.swift` and keep
 //! its ids and fixture values; PD10, that file's bridge decode, has no counterpart here, and
-//! PD12 to PD14 are this front-end's alone. Every expected value is written out by hand, never
+//! PD17 to PD19 are this front-end's alone. Every expected value is written out by hand, never
 //! computed by the code under test.
 //!
 //! Pure: no display, no Neovim and no compositor. Whether the pane view feeds the seam GTK's
@@ -11,7 +12,7 @@
 
 use gdk::ModifierType;
 use wolf_core::{DropTarget, PaneEdge, PaneId, PaneRect};
-use wolf_gnome::pane_drag::{on_title_strip, PaneDrag, Phase, Press, Release};
+use wolf_gnome::pane_drag::{ghost, on_title_strip, Ghost, PaneDrag, Phase, Press, Release};
 
 /// The pane every press lands on.
 const PANE: PaneId = 1;
@@ -391,7 +392,122 @@ fn only_a_held_press_or_a_drag_is_active() {
     );
 }
 
-/// PD12: a gesture GTK cancels drops a held press and a drag with nothing delivered, so the
+// --- PD12 to PD16: the ghost -----------------------------------------------------------------
+
+/// The right pane's title strip, in a 960 by 640 pane area whose window's titlebar is 32 tall.
+const GHOST_STRIP: PaneRect = rect(480.0, 0.0, 480.0, 40.0);
+
+/// The pane area every ghost is clipped to.
+const AREA: PaneRect = rect(0.0, 0.0, 960.0, 640.0);
+
+/// The window the pane area lies in, its titlebar included.
+const WINDOW: PaneRect = rect(0.0, -32.0, 960.0, 672.0);
+
+/// A press on [`GHOST_STRIP`], a quarter of its width and height in.
+const ON_STRIP: (f64, f64) = (600.0, 10.0);
+
+/// A rectangle from its components.
+const fn rect(x: f64, y: f64, w: f64, h: f64) -> PaneRect {
+    PaneRect { x, y, w, h }
+}
+
+/// The ghost of a press at `press` with the pointer at `pointer`, over [`AREA`] in `window`.
+fn ghost_in(press: (f64, f64), pointer: (f64, f64), window: PaneRect) -> Option<Ghost> {
+    ghost(press, GHOST_STRIP, pointer, AREA, window)
+}
+
+/// PD12: a drag pressed on the title strip keeps the point it grabbed under the pointer.
+#[test]
+fn a_strip_drags_ghost_keeps_the_grabbed_point_under_the_pointer() {
+    let placed = rect(180.0, 190.0, 480.0, 40.0);
+    assert_eq!(
+        ghost_in(ON_STRIP, (300.0, 200.0), WINDOW),
+        Some(Ghost {
+            rect: placed,
+            visible: placed
+        }),
+        "a press 120 by 10 into the strip must put the ghost's corner 120 by 10 up and left of \
+         the pointer at (300, 200), the strip's size and wholly shown. A corner 20 above the \
+         pointer means the strip's press was taken for a Ctrl+Alt press"
+    );
+}
+
+/// PD13: a Ctrl+Alt drag pressed in the pane below its strip keeps the press's fraction of the
+/// pane's width and puts the pointer at the strip's vertical middle.
+#[test]
+fn a_ctrl_alt_drags_ghost_keeps_the_fraction_and_centres_the_pointer() {
+    let placed = rect(180.0, 180.0, 480.0, 40.0);
+    assert_eq!(
+        ghost_in((600.0, 300.0), (300.0, 200.0), WINDOW),
+        Some(Ghost {
+            rect: placed,
+            visible: placed
+        }),
+        "a press a quarter of the pane's width in, below the strip, must put the ghost's left \
+         edge a quarter of its width left of the pointer at (300, 200) and its middle on the \
+         pointer's y. A top 300 above the pointer means the press kept its grabbed point"
+    );
+}
+
+/// PD14: the pane area clips a ghost reaching past each of its edges, the whole copy kept.
+#[test]
+fn the_pane_area_clips_the_ghost_at_each_edge() {
+    let cases = [
+        ("left", (20.0, 200.0), rect(0.0, 190.0, 380.0, 40.0)),
+        ("right", (950.0, 200.0), rect(830.0, 190.0, 130.0, 40.0)),
+        ("top", (300.0, 5.0), rect(180.0, 0.0, 480.0, 35.0)),
+        ("bottom", (300.0, 630.0), rect(180.0, 620.0, 480.0, 20.0)),
+    ];
+    for (edge, pointer, visible) in cases {
+        let placed = rect(pointer.0 - 120.0, pointer.1 - 10.0, 480.0, 40.0);
+        assert_eq!(
+            ghost_in(ON_STRIP, pointer, WINDOW),
+            Some(Ghost {
+                rect: placed,
+                visible
+            }),
+            "a ghost reaching past the pane area's {edge} edge must show only {visible:?} of \
+             {placed:?}"
+        );
+    }
+}
+
+/// PD15: no ghost shows while the pointer is outside the window, even where the pane area
+/// would show part of it.
+#[test]
+fn no_ghost_shows_with_the_pointer_outside_the_window() {
+    for pointer in [(-5.0, 200.0), (965.0, 200.0), (300.0, 645.0)] {
+        assert_eq!(
+            ghost_in(ON_STRIP, pointer, WINDOW),
+            None,
+            "the pointer at {pointer:?}, outside the window {WINDOW:?}, must show no ghost; a \
+             ghost means the pane area's clip alone decided"
+        );
+    }
+}
+
+/// PD16: a ghost wholly outside the pane area shows nothing, though the pointer is in the
+/// window, and one partly over the area shows that part.
+#[test]
+fn a_ghost_wholly_outside_the_pane_area_shows_nothing() {
+    let wide = rect(-500.0, -32.0, 1460.0, 672.0);
+    assert_eq!(
+        ghost_in(ON_STRIP, (-400.0, 200.0), wide),
+        None,
+        "a ghost left of the pane area, under a pointer over a sidebar, must show nothing; a \
+         ghost means an empty clip was shown"
+    );
+    assert_eq!(
+        ghost_in(ON_STRIP, (-200.0, 200.0), wide),
+        Some(Ghost {
+            rect: rect(-320.0, 190.0, 480.0, 40.0),
+            visible: rect(0.0, 190.0, 160.0, 40.0),
+        }),
+        "a ghost reaching into the pane area from a sidebar must show the part inside it"
+    );
+}
+
+/// PD17: a gesture GTK cancels drops a held press and a drag with nothing delivered, so the
 /// release that follows is no drag's; with no drag there is nothing to drop.
 #[test]
 fn a_cancelled_gesture_drops_a_held_press_and_a_drag() {
@@ -414,7 +530,7 @@ fn a_cancelled_gesture_drops_a_held_press_and_a_drag() {
     );
 }
 
-/// PD13: the title strip is the statusbar strip along the pane's top: its top edge is in it,
+/// PD18: the title strip is the statusbar strip along the pane's top: its top edge is in it,
 /// its bottom edge and anything above the pane are not.
 #[test]
 fn the_title_strip_is_the_statusbar_strip() {
@@ -435,7 +551,7 @@ fn the_title_strip_is_the_statusbar_strip() {
     }
 }
 
-/// PD14: only the primary button arms a drag, though the pane's gesture takes every button.
+/// PD19: only the primary button arms a drag, though the pane's gesture takes every button.
 #[test]
 fn only_the_primary_button_arms_a_drag() {
     for (name, button) in [

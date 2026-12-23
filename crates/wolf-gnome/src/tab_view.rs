@@ -991,13 +991,14 @@ impl TabsInner {
             panes.request_layout_rebuild(wolf_core::app_state::restored_tab(&saved.content));
         }
 
-        // Stacking per `window::build`: a pane drag's fill, empty state, message toast, completion popup.
+        // Stacking per `window::build`: a pane drag's fill and ghost, empty state, toast, popup.
         // The transient and crash overlays are window-overlay children, so they paint above all of these.
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&panes.widget()));
         let empty_state = shell::build_empty_state();
         let empty_style = EmptyStateStyle::install(wolf_tab_id, &empty_state);
         overlay.add_overlay(&panes.drop_widget());
+        overlay.add_overlay(&panes.ghost_widget());
         overlay.add_overlay(&empty_state);
         overlay.add_overlay(&panes.toast_widget());
         overlay.add_overlay(&panes.pum_widget());

@@ -420,6 +420,14 @@ struct PaneInner {
     /// a target.
     /// `can_target(false)`, so it takes no pointer event from the panes under it.
     drop_area: gtk::DrawingArea,
+    /// A pane drag's ghost of the dragged pane's title strip, a child of the tab page's
+    /// `gtk::Overlay` above the fill, placed in the `container`'s space as the fill is and shown
+    /// only while a pane is dragged.
+    /// `can_target(false)`, so it takes no pointer event from the panes under it.
+    ghost_area: gtk::DrawingArea,
+    /// The pane the ghost copies, and where its strip's top-left corner lies in `ghost_area`;
+    /// `None` while no ghost is shown.
+    ghost: Cell<Option<(PaneId, (f64, f64))>>,
     /// How many lines back from the newest the toast is scrolled.
     toast_scroll: Cell<usize>,
     /// The toast's own carried sub-threshold scroll remainder.
@@ -1476,6 +1484,13 @@ impl PaneHandle {
         self.inner.drop_area.clone()
     }
 
+    /// A pane drag's ghost of the dragged pane's title strip, a child of the tab page's
+    /// `gtk::Overlay` above the fill and below the empty state, the toast and the popup.
+    #[must_use]
+    pub fn ghost_widget(&self) -> gtk::DrawingArea {
+        self.inner.ghost_area.clone()
+    }
+
     /// Reacts to a render wake (see [`PaneInner::on_render_wake`]).
     pub fn on_render_wake(&self) {
         // `pane.wake`: once per refreshed tab, also reached from launch and restart, so its count may
@@ -1664,6 +1679,12 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
         .visible(false)
         .can_target(false)
         .build();
+    let ghost_area = gtk::DrawingArea::builder()
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Start)
+        .visible(false)
+        .can_target(false)
+        .build();
 
     let pane_area = gtk::Box::new(gtk::Orientation::Vertical, 0);
     pane_area.set_hexpand(true);
@@ -1699,6 +1720,8 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
         toast_area: toast_area.clone(),
         pum_area: pum_area.clone(),
         drop_area: drop_area.clone(),
+        ghost_area: ghost_area.clone(),
+        ghost: Cell::new(None),
         toast_scroll: Cell::new(0),
         toast_scroll_acc: Cell::new(ScrollAccumulator::new()),
         toast_lines: Cell::new(0),
@@ -1770,6 +1793,14 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
     drop_area.set_draw_func(|_area, cr, w, h| {
         drag::paint_drop_fill(cr, f64::from(w), f64::from(h));
     });
+    {
+        let weak = Rc::downgrade(&inner);
+        ghost_area.set_draw_func(move |_area, cr, _w, _h| {
+            if let Some(inner) = weak.upgrade() {
+                inner.draw_ghost(cr);
+            }
+        });
+    }
     {
         // Capture phase, around the strip an armed press focuses: Escape cancels a pane drag before
         // the window's own key controller forwards it to Neovim.

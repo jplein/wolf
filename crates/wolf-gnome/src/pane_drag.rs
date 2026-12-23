@@ -1,5 +1,6 @@
-//! A pane drag's decisions: which press arms one, when its motion starts it, and what its
-//! release, Escape and a cancelled gesture do, as `specs/pane-model.md#moving-a-pane` gives.
+//! A pane drag's decisions: which press arms one, when its motion starts it, what its release,
+//! Escape and a cancelled gesture do, as `specs/pane-model.md#moving-a-pane` gives, and where
+//! its ghost of the dragged pane's title strip lies.
 //!
 //! Whether a pane may be dragged and where it drops are core's [`wolf_core::may_drag_pane`] and
 //! [`wolf_core::drop_target`], which the pane view asks and passes in. The view holds an armed
@@ -8,7 +9,7 @@
 //! with no drag.
 
 use gdk::ModifierType;
-use wolf_core::{DropTarget, PaneId};
+use wolf_core::{DropTarget, PaneId, PaneRect};
 
 /// The fill over a drop target, in sRGB, drawn at [`DROP_FILL_OPACITY`].
 pub const DROP_FILL_RGB: (u8, u8, u8) = (0, 136, 255);
@@ -16,6 +17,10 @@ pub const DROP_FILL_RGB: (u8, u8, u8) = (0, 136, 255);
 /// The opacity of [`DROP_FILL_RGB`] over a drop target, at which the pane's text stays faintly
 /// visible through it.
 pub const DROP_FILL_OPACITY: f64 = 0.6;
+
+/// The opacity of a drag's ghost, the copy of the dragged pane's title strip under the pointer,
+/// at which the panes under it show through at half strength.
+pub const GHOST_OPACITY: f64 = 0.5;
 
 /// The modifiers that arm a drag anywhere in a pane: Control and Alt together. Not Super, since
 /// GNOME's window manager takes a Super drag to move the whole window.
@@ -26,6 +31,15 @@ pub const DRAG_MODIFIERS: ModifierType = ModifierType::CONTROL_MASK.union(Modifi
 #[must_use]
 pub fn on_title_strip(y: f64, strip_height: f64) -> bool {
     (0.0..strip_height).contains(&y)
+}
+
+/// Where a drag's ghost of the dragged pane's title strip lies, as [`ghost`] places it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ghost {
+    /// The whole copy, the strip's size, where the pointer puts it.
+    pub rect: PaneRect,
+    /// The part of `rect` inside the pane area, which the view shows.
+    pub visible: PaneRect,
 }
 
 /// A press, as the pane view hands it to [`PaneDrag::press`].
@@ -193,4 +207,57 @@ impl PaneDrag {
     pub fn cancel(&mut self) -> bool {
         std::mem::take(&mut self.phase) != Phase::Idle
     }
+}
+
+/// The ghost of a drag pressed at `press` on the pane whose title strip is `strip`, with the
+/// pointer at `pointer`, clipped to `pane_area`: `None` while the pointer is outside `window`,
+/// or the ghost wholly outside the pane area. All of them share the pane view's space.
+///
+/// A press on the strip keeps the point it grabbed under the pointer. A press elsewhere in the
+/// pane, which only [`DRAG_MODIFIERS`] arm, keeps its offset from the strip's left edge, and so
+/// the pointer's fraction of the pane's width, which the strip spans, and puts the pointer at
+/// the strip's vertical middle.
+#[must_use]
+pub fn ghost(
+    press: (f64, f64),
+    strip: PaneRect,
+    pointer: (f64, f64),
+    pane_area: PaneRect,
+    window: PaneRect,
+) -> Option<Ghost> {
+    if !holds(window, pointer) {
+        return None;
+    }
+    let grab_y = if holds(strip, press) {
+        press.1 - strip.y
+    } else {
+        strip.h / 2.0
+    };
+    let rect = PaneRect {
+        x: pointer.0 - (press.0 - strip.x),
+        y: pointer.1 - grab_y,
+        w: strip.w,
+        h: strip.h,
+    };
+    let left = rect.x.max(pane_area.x);
+    let top = rect.y.max(pane_area.y);
+    let right = (rect.x + rect.w).min(pane_area.x + pane_area.w);
+    let bottom = (rect.y + rect.h).min(pane_area.y + pane_area.h);
+    if left < right && top < bottom {
+        let visible = PaneRect {
+            x: left,
+            y: top,
+            w: right - left,
+            h: bottom - top,
+        };
+        Some(Ghost { rect, visible })
+    } else {
+        None
+    }
+}
+
+/// Whether `rect` holds `point`, its left and top edges included and its right and bottom ones
+/// not, as [`on_title_strip`] decides a press on the strip.
+fn holds(rect: PaneRect, point: (f64, f64)) -> bool {
+    (rect.x..rect.x + rect.w).contains(&point.0) && (rect.y..rect.y + rect.h).contains(&point.1)
 }

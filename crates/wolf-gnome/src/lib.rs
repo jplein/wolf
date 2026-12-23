@@ -10,8 +10,8 @@
 //! - [`grid_size_for`]: the pixel-to-grid geometry the window's resize handler uses.
 //! - [`cell_at`]: a widget-local pointer position to the grid cell it lands on.
 //! - [`mouse`]: GDK button and scroll events to Neovim's mouse grammar.
-//! - [`mod@pane_drag`]: which press arms a pane drag, when it starts, and what its release, Escape
-//!   and a cancelled gesture do.
+//! - [`mod@pane_drag`]: which press arms a pane drag, when it starts, what its release, Escape
+//!   and a cancelled gesture do, and where its ghost lies.
 //! - [`cursor`]: the cursor's geometry and mode-aware colours.
 //! - [`mod@cell_metrics_math`]: the cell height and baseline the configured `line-height` drives.
 //! - [`mod@editor_inset`]: the chrome around a pane's text grid, as arithmetic.
