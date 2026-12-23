@@ -13,6 +13,7 @@ Its parts hold the rest:
 - [Terminal panes](wolf-gnome/terminal-panes.md)
 - [Pane weights and dividers](wolf-gnome/pane-weights-and-dividers.md)
 - [The pane drag](wolf-gnome/the-pane-drag.md)
+- [The scrollbar](wolf-gnome/the-scrollbar.md)
 - [The accelerator namespace](wolf-gnome/the-accelerator-namespace.md)
 - [Application state](wolf-gnome/application-state.md)
 - [Crash and stall recovery](wolf-gnome/crash-and-stall-recovery.md)
@@ -48,7 +49,7 @@ A tab's core is not `Send`. Each lives only on the main thread in its tab's `Rc<
 
 The window-level widgets, the header bar, the overlays and the sidebar, hold no cell: they resolve the selected tab's at call time, so a switch retargets them with no setter to forget. Every core borrow is taken and dropped in its own statement, because closing a tab takes its core out and the window's close-request handler takes every tab's, each with a `borrow_mut().take()`, and an outstanding borrow on either path is a panic rather than a warning.
 
-Nothing polls but a reconnecting tab. No timer is periodic and no timer drives a read but its retry: neither a redraw, a liveness read, nor a state snapshot is scheduled by the clock. A periodic liveness poll in particular is rejected — it would let a lossy wake transport still raise the crash overlay eventually, buying insurance by destroying the evidence the crash smoke exists to gather.
+Nothing polls but a reconnecting tab. No timer is periodic, and none drives a read but its retry and a scrollbar's fade, whose redraws read the snapshot as any paint does and stop once the bars are hidden: no liveness read is scheduled by the clock. A periodic liveness poll in particular is rejected — it would let a lossy wake transport still raise the crash overlay eventually, buying insurance by destroying the evidence the crash smoke exists to gather.
 
 The frame-time instrument holds to the same property with its flag set, which is what shapes its cadence ([Frame-time instrumentation](wolf-gnome/frame-time-instrumentation.md)), and so does the [readiness probe](#the-readiness-file), which is checked on events the window already receives.
 
@@ -61,6 +62,8 @@ The reconnect retry is the exception ([Ended or lost](crates-wolf-gnome-src-deci
 The search panel's trailing refresh is also what lets the main loop paint and deliver Escape while `rg` streams: a drain that rebuilt the rows on every wake would never yield while `rg` outran it.
 
 The sidebar's reveal scroll is a frame-clock tick rather than a timer: a reveal arms it, it removes itself on the second frame after the latest reveal, and it never keeps running while the tree is unmapped ([The sidebar reveal](crates-wolf-gnome-src-sidebar-decisions.md#the-sidebar-reveal)).
+
+A scrollbar's fade is a one-shot timer and then a frame-clock tick. A wheel scroll, a press on a bar, a thumb's release or the pointer leaving a strip arms the timer for the fade's delay in place of any it armed before, and the timer adds the tick while GTK's animations are on, which repaints the panes until their bars are hidden or held. A thumb drag's tick runs from its press to its release ([The scrollbar](wolf-gnome/the-scrollbar.md#the-fade)).
 
 The asynchronous callbacks are not timers either. `gdk::Clipboard::read_text_async` resolves on the main thread some turns after the paste chord, and its closure holds a `Weak` to the shell and reads the core through the same `Option`, so a read landing after the close handler has taken the core out performs nothing rather than panicking.
 
@@ -112,6 +115,10 @@ A weight is a proportion of width everywhere it appears, and a divider drag move
 ## The pane drag
 
 A press that arms a pane drag is held back until it moves past GTK's threshold or comes up as a click, its modifier is Ctrl+Alt because GNOME's window manager takes Super, and a preview's page keeps its own Ctrl+Alt press. [The pane drag](wolf-gnome/the-pane-drag.md) gives the reasons and what GTK cancels.
+
+## The scrollbar
+
+A pane's scrollbar is a control the pane's gesture tries before a pane drag's press, a press on its track follows GTK's `gtk-primary-button-warps-slider`, and its fade is GTK's overlay scrollbars', shown by the macOS bar's rule. [The scrollbar](wolf-gnome/the-scrollbar.md) gives the reasons, and what GTK's own range and indicators do that it does not.
 
 ## The accelerator namespace
 

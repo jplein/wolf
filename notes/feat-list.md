@@ -41,7 +41,7 @@ A packaged smoke launches the store binary under `cage` with every devShell expo
 | Mouse input (click to position, drag to select)                                                       | `feat/mac-panes` (`9051f0f`) / `linux-feat/mouse-scroll`                      | [x]   | [x]   |
 | Scroll / trackpad input                                                                               | `feat/mac-panes` (`9051f0f`, `4b7fdc5`) / `linux-feat/mouse-scroll`           | [x]   | [x]   |
 | Synthetic per-pane scrollbars                                                                         | `feat/mac-panes` (`9051f0f`) / `linux-feat/grid-geometry`                     | [x]   | [x]   |
-| Scrollbar in screen rows, with a thumb drag, a track click and the bar shown on hover                 | `regina/task/drag-and-scroll/5`                                               | [x]   | [ ]   |
+| Scrollbar in screen rows, with a thumb drag, a track click and the bar shown on hover                 | `regina/task/drag-and-scroll/5` / `regina/task/drag-and-scroll/6`             | [x]   | [x]   |
 | Max column width (`PaneContainerView.maxGridCols` / `editor_inset::MAX_GRID_COLS` cap, centered grid) | `feat/mac-panes` (`b6f545c`) / `linux-feat/grid-geometry`                     | [x]   | [x]   |
 | "Use full width for content" toggle                                                                   | `feat/use-whole-width` / `linux-feat/grid-geometry`                           | [x]   | [x]   |
 | Text attributes: bold / italic / underline                                                            | `feat/paint-special-attributes` (`0cdaedd`)                                   | [x]   | [x]   |
@@ -63,7 +63,7 @@ Both front-ends draw `undercurl` as a wave, take the underline's colour from `sp
 
 Horizontal scroll, non-primary buttons over an editor pane and kinetic scrolling are handled on neither platform, so they are gaps against other editors rather than against macOS. A terminal pane forwards the middle and secondary buttons to its session on both.
 
-The content cap, its centred grid, the full-width toggle and the synthetic scrollbar land together on Linux, with two deliberate divergences from macOS. Only the thumb is drawn and it never fades, because a fade needs the periodic timer [Threading and the wake](crates-wolf-gnome-src-decisions.md#threading-and-the-wake) forbids. And the centring offset is floored to whole device pixels, because a half-pixel `cr.translate` resamples every glyph and this front-end has no HiDPI story.
+The content cap, its centred grid, the full-width toggle and the synthetic scrollbar land together on Linux, with two deliberate divergences from macOS. Only the scrollbar's thumb is drawn, never its track, and the bar fades as GTK's overlay scrollbars do ([The scrollbar](wolf-gnome/the-scrollbar.md#the-fade)). And the centring offset is floored to whole device pixels, because a half-pixel `cr.translate` resamples every glyph and this front-end has no HiDPI story.
 
 Pointer input is verified at two levels — the seams through a live Neovim, and cage smokes injecting real pointer events into the running application via [`wolf-pointer-inject`](../tools/wolf-pointer-inject/README.md). What that leaves unproven is listed in [What is still unproven](crates/wolf-gnome/tests/what-is-still-unproven-pointer-and-drawing.md).
 
@@ -90,7 +90,7 @@ GTK paints a one-row bottom strip carrying the command line — its dialog `prom
 
 A toast shows as many lines as fit half the space above the strip, and a scroll gesture over it pages back through the older ones without reaching Neovim. Key-driven paging is not a rejected alternative but an impossible one: any key is dismissing input for a non-prompt toast, so a paging key would destroy what it paged. A `confirm` dialog is answerable because its question and its options line are on screen at the same time — the question is a `confirm`-kind message and the options line is the command line's `prompt` — and core, not either front-end, decides when that toast goes.
 
-Two divergences from macOS are deliberate. The popup accepts no input at all, matching the synthesized scrollbar's rule that an indicator beats a control that visibly refuses. And the selected completion row is drawn in reverse video out of the snapshot's own colours rather than a theme accent, since every colour on these surfaces comes from the snapshot and a theme accent colour is not something this front-end can obtain — resolving a light/dark preference gives it no palette.
+Two divergences from macOS are deliberate. The popup accepts no input at all, since an indicator that never claimed any beats a control that visibly refuses it. And the selected completion row is drawn in reverse video out of the snapshot's own colours rather than a theme accent, since every colour on these surfaces comes from the snapshot and a theme accent colour is not something this front-end can obtain — resolving a light/dark preference gives it no palette.
 
 ## Navigation and file access
 
