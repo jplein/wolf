@@ -22,6 +22,8 @@ A Bazel test action cannot run git on the checkout, write into the source tree, 
 
 Hand-run greps miss sites: [retro-fixes-5](retrospectives/retro-fixes-5.md) records a sweep of wolf-gnome's macOS mentions in which they missed two, so the rule is a gate. `crates/wolf-gnome/tests/` is out of its scope because no sweep has reviewed the mentions there.
 
+The `NS` pattern is `\bNS[A-Z]` written so BSD and GNU grep agree: `NSOutlineView` is a hit and `DNSServer` is not.
+
 An allowlist entry is keyed by its line's trimmed text. A line number would break on any edit above the site, and the bare match would excuse every later `macOS` in the same file, while an edit to the listed line itself fails, which is the point.
 
 ## Empty trees
@@ -29,6 +31,8 @@ An allowlist entry is keyed by its line's trimmed text. A line number would brea
 Under Bazel a checker's sources arrive only through `data`, so a broken data list would hand it an empty tree, which would pass. That is why the wording check and the test-source checks exit 2 when the tree holds none of a kind of file they read.
 
 ## The test-source checks
+
+`nvim_test_macro` reads only a file directly under `tests/`, because one in a subdirectory is a module of a test, and keeps its names per crate, because a wolf-ffi target stages nothing for a wolf-core file.
 
 `falsifier_text`'s header rule reads only header rows, because a body cell may read `edit`, and only tests, because a `src/` table may have a real `edit` column. Its record rule matches labels, never the word, because test-design prose names falsifiers too.
 

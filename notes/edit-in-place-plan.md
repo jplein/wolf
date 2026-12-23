@@ -46,7 +46,7 @@ Each is settled. The sections after this one hold the design and the reasons.
 ## What exists
 
 - `runtime/nvim/init.lua` sends `wolf_markdown_cursor` as [`wolf_setup_preview`](../specs/init-lua-contract.md#wolf_setup_previewchan) says, and core folds it into `Snapshot::markdown_cursors`, which macOS's preview scrolls to follow.
-- `wolf_core::markdown` renders the page with pulldown-cmark, whose offset iterator reports each event's source byte range, and places the `wl-{L}-{C}` markers that [Output: preview](../specs/architecture.md#output-preview-core--front-end) pairs with the cursor's column.
+- `wolf_core::markdown` renders the page with pulldown-cmark, whose offset iterator reports each event's source byte range, and places the `wl-{L}-{C}` markers that [Cursor position](../specs/preview.md#cursor-position) pairs with the cursor's column.
 - Core attaches to Neovim as an `ext_multigrid` UI, so each window has its own grid ([UI extensions](../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes)).
 - Neovim highlights Markdown with treesitter. That is a second Markdown parser, separate from pulldown-cmark, and the two can disagree at the edges of a block.
 - [Decision 5 of the architecture spec](../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized) gives scrolling to Neovim: gestures are forwarded as line steps and the grid is sized to the viewport.
@@ -121,7 +121,7 @@ Core offers `init.lua` the unit table of each body it publishes for a buffer an 
 
 Neovim moves the marks as text is inserted and deleted, so the boundaries stay right between renders. Measured through the lookup on the pinned Neovim, `o` on a unit's last line, `<CR>` inside a paragraph or a table, `dd` inside a unit and `u` after each leave the cursor's unit with its lines as the buffer stands, and its lines in the table unchanged. So `<CR>` inside a table grows that unit's mark at once, and the range the refit reads grows with it.
 
-During fast typing a table whose tick is not the buffer's is dropped, and the marks carry on until one matches ([why](runtime-nvim-decisions.md#unit-tables)). `crates/wolf-core/tests/edit_in_place_marks.rs` holds those measurements as tests.
+During fast typing a table whose tick is not the buffer's is dropped, and the marks carry on until one matches ([why](runtime-nvim-decisions-edit-in-place.md#unit-tables)). `crates/wolf-core/tests/edit_in_place_marks.rs` holds those measurements as tests.
 
 Meanwhile a page shows the body its window's frame names, the one whose table Neovim last took, with the frame's range active. The newest body waits until a table is taken, and the next frame names that table's body ([why](wolf-core/preview.md#a-frame-names-its-body)). A preview of the buffer shows the newest body throughout.
 
@@ -278,7 +278,7 @@ The cost is that `ggVG` turns the whole document raw while the selection lasts. 
 
 Inside the active range the matches are Neovim's own highlights in the grid, which the page draws with the rows. Outside it the text is rendered, so Wolf projects the matches.
 
-1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` checks each buffer a window that edits in place shows on `SafeState`, and sends its list, at most `MATCH_LIMIT` matches nearest the cursor, when whether Neovim highlights matches changes, or while it does, when the pattern, the case options or the text changes. Core pairs a list only with a body rendered at its tick ([Search matches](../specs/edit-in-place.md#search-matches), [measurement](edit-in-place-measurements.md#search-matches)).
+1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` checks each buffer a window that edits in place shows on `SafeState`, and sends its list, at most `MATCH_LIMIT` matches nearest the cursor, when whether Neovim highlights matches changes, or while it does, when the pattern, the case options or the text changes. Core pairs a list only with a body rendered at its tick ([Search matches](../specs/edit-in-place.md#search-matches), [measurement](edit-in-place-measurements-search.md#search-matches)).
 2. **Core maps source ranges to rendered text.** Each body carries a projection, built from its render's own events, which turns a match into a unit and UTF-8 byte offsets in that unit's rendered text ([The projection](../specs/edit-in-place-page.md#the-projection)). The `wl-` markers are too coarse for this.
 3. **The page paints without changing its elements.** The page logic's `paint()` paints core's ranges with the CSS Custom Highlight API, which adds no element, so the stylesheet's selectors and the layout are untouched ([Painting](../specs/edit-in-place-page.md#painting)).
 
@@ -288,7 +288,7 @@ A match with no rendered text, such as one inside a link's address or one coveri
 
 ### Incremental search
 
-With `incsearch` on, Neovim scrolls the window to the tentative match while the pattern is typed, and fires no `CursorMoved` until Enter ([measurement](edit-in-place-measurements.md#the-view-during-incremental-search)). The unit window would show lines from elsewhere in the buffer, with nothing telling `init.lua` to retarget.
+With `incsearch` on, Neovim scrolls the window to the tentative match while the pattern is typed, and fires no `CursorMoved` until Enter ([measurement](edit-in-place-measurements-search.md#the-view-during-incremental-search)). The unit window would show lines from elsewhere in the buffer, with nothing telling `init.lua` to retarget.
 
 So while a command line entered from a window that shows its page is open, `init.lua` holds `incsearch` and `inccommand` off, and Wolf shows the tentative match, as [The tentative match](../specs/edit-in-place.md#the-tentative-match) specifies. On each change of a `/` or `?` line, `init.lua` sends the matches of the pattern typed so far with the current one, which the page paints through the projection and scrolls to. The cursor and the active range stay where they are until Enter, and on `<Esc>` the page scrolls back.
 

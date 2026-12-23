@@ -31,3 +31,4 @@ An edit pane can edit a Markdown file in place: it shows the document rendered, 
 - See [Command lifecycle](specs/command-lifecycle.md) for where a command is configured and how it reaches Neovim.
 - See [Edit in place](specs/edit-in-place.md) for what passes between Neovim, core and a front-end for a pane that edits in place.
 - See [Edit-in-place page](specs/edit-in-place-page.md) for what the page of a pane that edits in place shows raw, how it scrolls and what it paints.
+- See [Preview](specs/preview.md) for what core hands a front-end for a preview pane or an edit-in-place page: the windows' entries, the bodies, the page, the preview commands, the content width and the cursor a page follows.

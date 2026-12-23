@@ -2,7 +2,7 @@
 
 `init.lua` is the captive Neovim's configuration, and the globals it defines are [the `_G.wolf_*` contract](../../specs/init-lua-contract.md). [`spawn`](../../crates/wolf-core/src/nvim.rs) in `nvim.rs` launches it, and its doc comment gives the environment it exports. The rationale for the decisions below is in [its decisions file](../../notes/runtime-nvim-decisions.md).
 
-`init.lua` self-locates its own directory and loads the sibling trees the `.app` bundle places beside it, `orlando/`, `lighthouse/`, `nvim-treesitter/`, `parsers/` and `nvim-treesitter-textobjects/`, of which the wolf-gnome and `wolf` packages install the first two. Those two blocks are strict no-ops wherever their sibling is absent, as in a checkout.
+`init.lua` self-locates its own directory and loads the sibling trees the `.app` bundle places beside it, of which the wolf-gnome and `wolf` packages install `orlando/` and `lighthouse/`. Those two blocks are strict no-ops wherever their sibling is absent, as in a checkout.
 
 The two treesitter trees resolve sibling first and environment second ([why](../../notes/runtime-nvim-decisions.md#sibling-first)). With no sibling, the nvim-treesitter tree comes from `WOLF_NVIM_TREESITTER_DIR` and the compiled grammars from `WOLF_PARSERS_DIR`, which the Linux devShell exports ([`build.md`](../../build.md)). A path that does not exist is never prepended.
 
@@ -14,7 +14,7 @@ A send to core names its notification or request as a string literal after the c
 
 A buffer whose full or resolved path is too long for `SWAP_NAME_MAX` gets `noswapfile` from the `WolfSwap` autocmds, and gets swap back on a rename to a short path unless a swap already exists there ([mechanism](../../notes/runtime/nvim/init.lua.md#long-path-swaps)).
 
-**`'shortmess'` carries `A`, so an existing swap raises no prompt and no notice**, as [§8](../../specs/application-state.md#8-one-neovim-per-tab) gives, and Neovim takes the next swap name. The `WolfSwap` autocmds drop it for one load of a dead owner's `.swp`, since `A` also skips `SwapExists` ([mechanism](../../notes/runtime/nvim/init.lua.md#dead-owner-re-arm)).
+**`'shortmess'` carries `A`, so an existing swap raises no prompt and no notice**, as [§8](../../specs/application-state.md#8-one-neovim-per-tab) gives, and Neovim takes the next swap name. The `WolfSwap` autocmds drop it for one load of a dead owner's `.swp` ([mechanism](../../notes/runtime/nvim/init.lua.md#dead-owner-re-arm)).
 
 **The `SwapExists` autocmd never lets the blocking E325 prompt show**: a dead owner's swap is recovered with `v:swapchoice = "r"` and then deleted, and any other is edited past with `"e"`. It fires only on the file-load path, so the naming path is defended by name avoidance, below.
 
@@ -22,7 +22,7 @@ A buffer whose full or resolved path is too long for `SWAP_NAME_MAX` gets `noswa
 
 **Modelines are off, so a document sets no option** ([why](../../notes/runtime-nvim-decisions.md#modelines)).
 
-**Neovim's built-in EditorConfig plugin stays on, and a project's `.editorconfig` applies each property as EditorConfig defines it, with two exceptions.** `trim_trailing_whitespace` spares Markdown, where two trailing spaces are a hard break, and `spelling_language` wins over the `en` that `WolfSpell` sets ([mechanism](../../notes/captive-nvim-options.md#editorconfig-overrides)).
+**Neovim's built-in EditorConfig plugin stays on, with two exceptions.** `trim_trailing_whitespace` spares Markdown, where two trailing spaces are a hard break, and `spelling_language` wins over the `en` that `WolfSpell` sets ([mechanism](../../notes/captive-nvim-options.md#editorconfig-overrides)).
 
 **`wildoptions` carries `pum`, so command-line completion arrives as a vertical popup** in `ext_popupmenu`, never the horizontal wildmenu.
 
@@ -38,7 +38,7 @@ A buffer whose full or resolved path is too long for `SWAP_NAME_MAX` gets `noswa
 
 **A missing spell file is offered through Wolf's own `SpellFileMissing` handler, which replaces the spellfile plugin's.** It defers the download prompt until the core call that raised the event has returned, and asks once per language in each Neovim ([why](../../notes/runtime-nvim-decisions.md#spell-file-downloads)).
 
-**`init_user.lua` loads last, and its errors warn instead of failing startup**, so a user setting overrides one that `init.lua` makes as it loads. It cannot override what the `wolf_setup_*` steps install once core has attached, such as the `<C-w>` chords, or the options `init.lua`'s autocommands set per buffer, such as `'spell'`.
+**`init_user.lua` loads last, and its errors warn instead of failing startup**, so a user setting overrides one that `init.lua` makes as it loads. It cannot override what the `wolf_setup_*` steps install once core has attached, or the options `init.lua`'s autocommands set per buffer.
 
 A user file that never returns fails the tab's start once core's time limit elapses ([why](../../notes/wolf-core/threading.md#liveness-and-restart)).
 
@@ -52,33 +52,31 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **A quit that closes the tab ends the waits of every buffer of the tab before it notifies `close_tab` or `wolf_end_session`** ([mechanism](../../notes/runtime/nvim/init.lua.md#waits-end-before-the-tab-closes)).
 
-**`:bd` and `:bw` are intercepted, because beside the drawer they would close the tab's last pane** ([why](../../notes/runtime-nvim-decisions.md#bd-and-bw)). Neovim's own command then runs, so other windows close as Neovim closes them.
+**`:bd` and `:bw` are intercepted** ([why](../../notes/runtime-nvim-decisions.md#bd-and-bw)). Neovim's own command then runs, so other windows close as Neovim closes them.
 
 **Tabpage navigation and creation chords map to `<Nop>`, and the typed `:tab*` commands expand to an empty command line, because a tab's Neovim holds one tabpage ([Input: events](../../specs/architecture.md#input-events-front-end--core)).** `:tcd`, `:lcd` and `:cd` stay open on purpose: the whole-word abbreviations never catch them, and core's `Chdir` applies `:tcd`.
 
 **`wolf_windows` emits are coalesced through `vim.schedule`, and only `wolf_sync_windows` emits synchronously** ([why](../../notes/runtime-nvim-decisions.md#buffer-emits)). A `BufDelete`'s `wolf_open_files` is scheduled past the delete too ([why](../../specs/init-lua-contract.md#wolf_setup_open_fileschan)).
 
-**After a background `nvim_win_set_buf`, `wolf_emit_current_file` is load-bearing and `wolf_emit_windows` is hardening**, since the bind fires `BufEnter` and `BufWinEnter` with the target window current ([measurement](../../notes/runtime/nvim/init.lua.md#buffer-tracking-emits), [why](../../notes/runtime-nvim-decisions.md#background-binds)).
+**After a background `nvim_win_set_buf`, `wolf_emit_current_file` is load-bearing and `wolf_emit_windows` is hardening** ([measurement](../../notes/runtime/nvim/init.lua.md#buffer-tracking-emits), [why](../../notes/runtime-nvim-decisions.md#background-binds)).
 
 **`wolf_current_file` skips a notification identical to the last it sent** ([why](../../notes/runtime-nvim-decisions.md#current-file-notifications)).
 
-**The Markdown cursor and dirty notifications go only to a buffer [a page shows](../../specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent), a preview's or an edit-in-place window's, and once when a page of it opens** ([why](../../notes/runtime-nvim-decisions.md#markdown-notifications)).
+**The Markdown cursor and dirty notifications go only to a buffer [a page shows](../../specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent), and once when a page of it opens** ([why](../../notes/runtime-nvim-decisions.md#markdown-notifications)).
 
-**Core gives `init.lua` the windows of the panes that edit in place through [`wolf_set_in_place`](../../specs/edit-in-place.md#which-windows-edit-in-place), and `init.lua` keeps them as one list that each call replaces.** The list holds windows and never buffers ([why](../../notes/runtime-nvim-decisions.md#in-place-windows)).
+**Core gives `init.lua` the windows of the panes that edit in place through [`wolf_set_in_place`](../../specs/edit-in-place.md#which-windows-edit-in-place), a list of windows and never of buffers** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#in-place-windows)).
 
-**A [unit table](../../specs/edit-in-place.md#the-unit-marks) at another `changedtick` than the buffer's is dropped, never adjusted, and the buffer keeps the marks it has** ([why](../../notes/runtime-nvim-decisions.md#unit-tables)).
+**A [unit table](../../specs/edit-in-place.md#the-unit-marks) at another `changedtick` than the buffer's is dropped, never adjusted, and the buffer keeps the marks it has, which go at the window scan that finds no in-place window showing it, never at a window event** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#unit-tables)).
 
-**A buffer's unit marks go at the window scan that finds no in-place window showing it, never at a window event** ([why](../../notes/runtime-nvim-decisions.md#unit-tables)).
+**The [refit](../../specs/edit-in-place.md#the-refit) pins each listed window to its active range and holds its `scrolloff` at `0` while listed, and one that no redraw follows makes Neovim flush through `nvim__redraw`** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-refit)).
 
-**The [refit](../../specs/edit-in-place.md#the-refit) pins each listed window to its active range and holds its `scrolloff` at `0` while listed, and one that no redraw follows makes Neovim flush through `nvim__redraw`** ([why](../../notes/runtime-nvim-decisions.md#the-refit)).
+**A refit counts the user's acts in a window as [The refit](../../specs/edit-in-place.md#the-refit) says, and every refit records the window's buffer, cursor and `changedtick`, one that cannot count an act too** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#acts)).
 
-**A refit counts the user's acts in a window as [The refit](../../specs/edit-in-place.md#the-refit) says, and every refit records the window's buffer, cursor and `changedtick`, one that cannot count an act too** ([why](../../notes/runtime-nvim-decisions.md#acts)).
+**[`wolf_show_slice`](../../specs/edit-in-place.md#the-slice) moves the cursor before it sets the view, and in a selection moves none** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-slice)).
 
-**[`wolf_show_slice`](../../specs/edit-in-place.md#the-slice) moves the cursor before it sets the view, and in a selection moves none** ([why](../../notes/runtime-nvim-decisions.md#the-slice)).
+**The [remapped scroll commands](../../specs/edit-in-place.md#vims-scroll-commands) are global mappings, defined as `init.lua` loads, that decide by the current window** ([why](../../notes/runtime-nvim-decisions-scroll-commands.md#the-scroll-commands)).
 
-**The [remapped scroll commands](../../specs/edit-in-place.md#vims-scroll-commands) are global mappings, defined as `init.lua` loads, that decide by the current window** ([why](../../notes/runtime-nvim-decisions.md#the-scroll-commands)).
-
-**Each in-place buffer's [search matches](../../specs/edit-in-place.md#search-matches) are checked on `SafeState`, which follows every command that can change them, several of which fire no other event when run over RPC.** They are sent only in the cases [When the matches are sent](../../specs/edit-in-place.md#when-the-matches-are-sent) lists, never on every `SafeState` ([measurement](../../notes/edit-in-place-measurements.md#search-matches)).
+**Each in-place buffer's [search matches](../../specs/edit-in-place.md#search-matches) are checked on `SafeState`** and sent only as [When the matches are sent](../../specs/edit-in-place.md#when-the-matches-are-sent) says ([measurement](../../notes/edit-in-place-measurements-search.md#search-matches)).
 
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 
@@ -89,8 +87,8 @@ A user file that never returns fails the tab's start once core's time limit elap
 - `:bunload`, the ranged or counted forms of `:bd` and `:bw` (`:3bd`, `:%bd`) and a scripted `bdelete` reach Neovim's own commands, which close the tab's last pane beside the drawer.
 - A quit, close or split that another command runs, such as `vim.cmd`, `:execute`, `:global`, `:windo` or a `<Cmd>` map, reaches Neovim's own command: a split gets no pane, and a quit of the last window exits Neovim.
 - The remapped `H`, `M` and `L` add no jump, so `<C-o>` does not return from one.
-- The search matches a page paints, and the pattern a tentative match is found for, differ from Neovim's own, as [Search matches](../../specs/edit-in-place.md#search-matches) and [While the pattern is typed](../../specs/edit-in-place.md#while-the-pattern-is-typed) say.
-- A `:qa` that a session server refuses for a running program has already ended the tab's waits with `0`, since the server refuses after `do_quit` has notified it.
+- The search matches a page paints and its tentative match differ from Neovim's own ([Search matches](../../specs/edit-in-place.md#search-matches), [While the pattern is typed](../../specs/edit-in-place.md#while-the-pattern-is-typed)).
+- A `:qa` that a session server refuses for a running program has already ended the tab's waits with `0`.
 - `:q!` on a pane that is not the tab's last hides its buffer with the changes, where Neovim's own unloads it, so a later `:q!` on the last pane refuses on that buffer with E162.
 - The tabpage lockout is best-effort: obscure typed variants, user abbreviations of the `:tab*` commands and scripted `nvim_*` tabpage calls are not caught.
 - Crash recovery of unsaved edits is best-effort. A SIGKILL or OOM skips Neovim's `preserve_exit`, so only edits synced to the swap before the kill are recoverable.
@@ -100,4 +98,4 @@ A user file that never returns fails the tab's start once core's time limit elap
 - `nvim-treesitter-textobjects` ships bundled and inert: it is on `runtimepath` with no setup and no keymaps. It deliberately has no environment fallback ([why](../../notes/runtime-nvim-decisions.md#textobjects)).
 - A spell language with no installed spell file, such as one a project's EditorConfig names, checks nothing until its file is downloaded.
 - `:saveas` of a buffer that has a swap, onto a name where a crashed session left a swap, shows that swap's `ATTENTION` text as a toast. It is never a prompt ([why](../../notes/runtime/nvim/init.lua.md#dead-owner-re-arm)).
-- When two tabs hold unsaved edits to one file and both Neovims die, the relaunch never offers the second tab's `.swo`, since the dead-owner re-arm checks only the `.swp` name ([why](../../notes/runtime/nvim/init.lua.md#dead-owner-re-arm)).
+- When two tabs hold unsaved edits to one file and both Neovims die, the relaunch never offers the second tab's `.swo` ([why](../../notes/runtime/nvim/init.lua.md#dead-owner-re-arm)).

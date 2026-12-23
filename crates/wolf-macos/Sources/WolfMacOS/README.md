@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS
 
-The AppKit application: windows, views, menus, and the coordinator that owns the tabs, each with its own captive Neovim. It holds only what needs a window; the decisions it acts on live in the pure [`WolfKeyMap/`](../WolfKeyMap/README.md) seam.
+The AppKit application: windows, views, menus, and `AppDelegate`, the coordinator of launch and restore, the live tabs, the window state and the menus' actions. It holds only what needs a window; the decisions it acts on live in the pure [`WolfKeyMap/`](../WolfKeyMap/README.md) seam.
 
 [`WolfMacOSTests`](../../Tests/WolfMacOSTests/README.md) tests this module offscreen and lists what only a person checks. The rationale for the decisions below is in [WolfMacOS's decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md), which links its parts.
 
@@ -8,16 +8,14 @@ The AppKit application: windows, views, menus, and the coordinator that owns the
 
 Its subdirectories are folders of this module, not modules.
 
-- `AppDelegate` is the coordinator: launch and restore, the live tabs, the window state and the menus' actions.
 - `AppMenu` and `CommandDispatcher` follow [the command lifecycle](../../../../specs/command-lifecycle.md).
 - `AppDelegate.menuNeedsUpdate` sets Toggle Edit in Place's checkmark as the View menu opens, and `validateMenuItem` never reads it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toggle-edit-in-place-checkmark)).
 - [`Pickers/`](Pickers/README.md) holds the overlays a tab opens over its editor.
 
 ## Tabs and threads
 
-- A tab's teardown shuts its `TabCore`'s core down, or detaches a tab on a session ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-neovim-per-tab)).
-- Everything here runs on the main thread, every `WolfCoreHandle` call included, so `WindowRegistry` and `FrameMetrics` take no lock. A wake callback, which [defers](../../../wolf-ffi/src/README.md#wakes) to the main queue, and a call that can wait past a frame run off it, but not launch's calls or a tab's attach ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
-- A per-core wake resolves its token through `WindowRegistry`, and does nothing once its tab has closed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
+- A tab's teardown shuts its `TabCore`'s core down, or on a session detaches ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-neovim-per-tab)).
+- Everything here runs on the main thread, every `WolfCoreHandle` call included, so `WindowRegistry` and `FrameMetrics` take no lock. A wake callback, which [defers](../../../wolf-ffi/src/README.md#wakes) to the main queue, and a call that can wait past a frame run off it, but not launch's calls or a tab's attach, and a per-core wake resolves its token through `WindowRegistry` and does nothing once its tab has closed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
 - Tab focus and the stacking order follow the main window, not the key one ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#tab-focus-follows-the-main-window)).
 
 ## Closing tabs and windows
@@ -34,25 +32,23 @@ Its subdirectories are folders of this module, not modules.
 - A new input to `draw` joins `PanePaintKey` or `ViewPaintKey`, or a render wake leaves it stale on screen ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#what-a-render-wake-repaints)).
 - A painter fills a whole row's backgrounds before it draws the row's glyphs ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and a drawing subview of `PaneContainerView` clips to its bounds ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-terminal.md#terminal-panes)).
 - A terminal view or a preview web view a [zoom](../../../../specs/pane-model.md#zoom) hides is kept with `isHidden` set, never removed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
-- A click that focuses a pane goes through `focusClickedPane`, which sends `pane_focus` ([Focus](../../../../specs/pane-model.md#focus), [why](../../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
+- A click focuses a pane only through `focusClickedPane` ([Focus](../../../../specs/pane-model.md#focus), [why](../../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
 - A refused or failed user action says why through `PaneContainerView.refuse(_:)`, and a programming error or diagnostic through `NSLog` alone.
 
 ## Terminal panes
 
 - A terminal pane's content is painted by its own `TerminalPaneView`, a subview of `PaneContainerView`, which still paints the pane's statusbar and scrollbar ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-terminal.md#terminal-panes)).
 - A terminal pane's keys go through the input method, and an editor pane's never do ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)).
-- The terminal drawer is a full-width strip below core's published tree, and no leaf, neighbour or split of it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-terminal.md#terminal-panes)).
 
 ## Previews
 
 - A preview's web view follows [Preview trust](../../../../specs/preview-trust.md).
 - `WolfKeyMap`'s `PageHostSeam` and `PreviewScrollSeam`, `PaneContainerView+Preview.swift`, `PreviewScrollStateHandler` and `PreviewNavigationDelegate` share a model of how a document reaches its web view; read [it](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view) before changing any of them.
-- An edit pane that edits in place hosts its page through the preview's code, so every rule here for a preview's web view holds for its web view. A behaviour that differs by kind of page is a `PageHostSeam.Kind` answer, never a copy of the hosting ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
-- An edit-in-place page gives the keyboard back to `PaneContainerView` after a click's focus and at every wake ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-keyboard)), `scrollWheel` and `mouseDown` send Neovim no wheel or press over its pane ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-wheel-and-the-synthetic-scrollbar)), and a local file clicked in it never goes to `preview_file` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-clicked-local-link)).
-- An edit-in-place page shows its window's frames and core's match string as [Presenting frames](../../../../specs/edit-in-place.md#presenting-frames) says ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-active-range)).
-- While a pane shows its edit-in-place page, `syncGridSizes` leaves its grid alone, which is sized as [The pane's grid](../../../../specs/edit-in-place.md#the-panes-grid) says ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-grid)).
+- An edit pane that edits in place hosts its page through the preview's code, so every rule here for a preview's web view holds for it. A behaviour that differs by kind of page is a `PageHostSeam.Kind` answer, never a copy of the hosting ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
+- An edit-in-place page gives the keyboard back to `PaneContainerView` after a click's focus and at every wake ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-keyboard)).
+- An edit-in-place page shows its window's frames and core's match string as [Presenting frames](../../../../specs/edit-in-place.md#presenting-frames) says ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-active-range)), and `syncGridSizes` leaves its pane's grid alone ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-grid)).
 - An edit-in-place page's view goes to core as [The slice](../../../../specs/edit-in-place.md#the-slice) says, its scroll posted at once to `PageScrollHandler`, never through the scroll-state report ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-view)), and its presses as [Clicks](../../../../specs/edit-in-place.md#clicks) says ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-press-on-the-page)).
-- A completion popup anchored to a cell of an edit-in-place page's grid opens under the box the page's [`cell()`](../../../../specs/edit-in-place-page.md#the-cell) answers, through `PagePresentationSeam.CellAnchor`, and so does a later view placed by a cell of that grid ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-cell-of-the-page)).
+- A view placed by a cell of an edit-in-place page's grid, a completion popup included, goes through `PagePresentationSeam.CellAnchor` to the box the page's [`cell()`](../../../../specs/edit-in-place-page.md#the-cell) answers ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-cell-of-the-page)).
 - A preview's web view spans its pane below the statusbar strip, and its page caps its own content ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width)).
 - A responder between a preview's web view and the window passes every command it does not handle on to `super` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview)).
 
@@ -86,9 +82,8 @@ Its subdirectories are folders of this module, not modules.
 
 ## Sessions
 
-- Folder tabs attach to session servers unless the bundle has no `bin/wolf`, and every other tab's core runs in a session server inside the app ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#modes)).
-- A wake first acts on `AttachSeam.wakeAction`: an ended session closes its tab unasked, and a lost connection replaces the tab on the same session, else offers Start Again ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#ended-or-lost)).
-- Launch attaches folder tabs one at a time before any window shows, and restarts those of another version one at a time once the windows show ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#launch-reattaches-one-tab-at-a-time)). Open Folder reads the project state before it opens a session ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#open-folder-reads-the-project-state-first)).
-- A route whose attach meets a session of another version restarts it through `restartSession` and runs again once, and its prompt's window closing before the person answers is Cancel ([Versions](../../../../specs/sessions.md#versions), [why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#a-session-of-another-version)).
+- A wake first acts on `AttachSeam.wakeAction`, which closes the tab of an ended session and reattaches or offers Start Again for a lost one ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#ended-or-lost)).
+- Launch attaches folder tabs one at a time before any window shows ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#launch-reattaches-one-tab-at-a-time)). Open Folder reads the project state before it opens a session ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#open-folder-reads-the-project-state-first)).
+- A route whose attach meets a session of another version restarts it through `restartSession`, as [Versions](../../../../specs/sessions.md#versions) says, and its prompt's window closing before the person answers is Cancel ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#a-session-of-another-version)).
 - Open Folder, a request from outside Wolf and the launch's directory check count only the tabs of their path's machine ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#tabs-of-another-machine)).
-- A tab paints its session at the driver's sizes, clipped or padded, and claims the driver as `TabFocusSeam.claimant` gives ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#the-driver)).
+- A tab claims the [driver](../../../../specs/sessions.md#the-driver) as `TabFocusSeam.claimant` gives ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#the-driver)).

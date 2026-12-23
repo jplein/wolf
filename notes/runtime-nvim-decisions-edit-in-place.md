@@ -1,0 +1,100 @@
+# runtime/nvim decisions: windows that edit in place
+
+Last verified at commit `81580b08a835de115ca36befff675437b863839c`.
+
+A part of [the decisions of `runtime/nvim/`](runtime-nvim-decisions.md), the rationale behind the decisions of [`runtime/nvim/README.md`](../runtime/nvim/README.md) that concern a window that edits in place: which windows those are, their unit tables, the refit and the acts it counts, and the slice. Those of its scroll commands are in [another part](runtime-nvim-decisions-scroll-commands.md).
+
+## In-place windows
+
+`init.lua` cannot see the pane model, which is core's, so core tells it which windows edit in place. It lists windows because two panes on one buffer can differ in mode. A list replaced whole needs no per-window cleanup when a pane closes or flips, and a fresh Neovim starts with none. A split copies no window variable, measured on the pinned Neovim as `exists("w:foo")` reading `0` after `let w:foo = 1` and `:split`, so a window variable would have to be set anew on every split, where the list is what core already holds.
+
+## Unit tables
+
+A table names the lines of the text its tick names. Text past that tick has moved those lines, and the marks moved with each edit as it landed, so they describe the text better than the stale table can. Adjusting a table would mean replaying the edits since its tick onto it, work Neovim's extmarks have already done, and a replay that differed from them by one line would put a line in two units or in none. A dropped table costs only the wait for the next: a typed edit sends `wolf_markdown_dirty`, which makes core render the buffer again.
+
+Core learns which buffers are in place only from `wolf_windows`, and forgets what it offered a buffer at the report that no longer shows it in place, so that the buffer is offered its table again when it comes back. Marks cleared at any other point, as at `WinClosed`, would leave a buffer that core believes marked with none until its next render.
+
+## The refit
+
+The pane's own window is the unit window, pinned to the active range, as [Which window](edit-in-place-plan.md#which-window) chose over a float and a grid resized to the range. `scrolloff` is `0` while a window is listed because a nonzero one leaves the top line above the range's first line after a jump, as that measurement found for `scrolloff=3`.
+
+On the pinned Neovim, `:split` copies the window's local `scrolloff` into the new window, and `WinNew` fires with the new window current and `winnr('#')` the window split, so a split of a listed window takes that window's own value rather than keep `0` once it leaves the list. `:set scrolloff` clears the current window's local value where `:setglobal` leaves it, and a set made inside `OptionSet` does not fire it again. A set `wolf_set_in_place` makes from an RPC call does fire it, so the helper writes each window's value while `own_scrolloff` holds no entry for that window.
+
+With a UI attached to the pinned Neovim, a notification sent from an `nvim_exec_lua` that changes nothing on screen is followed by no `flush`, nor is one after `:redraw`, `nvim__redraw({ flush = true })` or `nvim__redraw({ cursor = true, flush = true })`, while `nvim__redraw({ win = <win>, valid = true, flush = true })` sends a `win_viewport` and a `flush`. A refit from an RPC call, a report or `SafeState` therefore ends with that call, or a table taken with the view unchanged would wait for the next key. `nvim__redraw` is experimental, so a Neovim upgrade checks it again.
+
+The refits from `CursorMoved`, `CursorMovedI`, `ModeChanged`, `TextChanged`, `TextChangedI`, `TextChangedP` and `WinScrolled` flush nothing themselves: each runs before Neovim draws the change, and with a UI attached the notification, then the change's rows, arrived in one flush for `o`, typing that wraps, `<CR>` in Insert mode, `dd`, `u`, `J`, `j`, `G`, a search and Neovim's own `<C-e>`. A resize through `nvim_ui_try_resize_grid` fires none of `WinScrolled`, `WinResized`, `VimResized` and `OptionSet`, but `SafeState` runs after it is drawn and before the flush.
+
+An edit made while the completion menu is open fires `TextChangedP` alone. Measured with a UI client attached as core attaches, after `<C-n>` every key typed in Insert mode fired `TextChangedP` and neither of the others, so with the refit listening only to those a line that wrapped left the frame's `rows` short of the grid until `<Esc>`. With `TextChangedP` among the events, every key's refit arrived before its flush.
+
+`ModeChanged` is among the events because a selection's ends can change with no other event: `<Esc>` in Visual mode moves no cursor and fires none of the others, so without it the range stayed on the selection until the next key. `d` and `gv` fire `ModeChanged` first, after the edit or the move, so its refit is the one that counts the act. Measured with `tools/nvim-probe.sh --ui` on a list document, each of `v`, `j`, `<Esc>`, `gv`, `d` and `o` sent one refit, and `<Esc>` and `d` each reached the collapsed range's frame in the flush that carried its `mode_change`.
+
+An autocommand's refit sends nothing while the window stands as its last refit left it ([The refit](../specs/edit-in-place.md#the-refit)), since every key otherwise sent the same `wolf_refit` twice: the `CursorMoved` refit's pin of the top line fires `WinScrolled`, whose refit repeated it, and `d` fires `CursorMoved`, `ModeChanged` and `TextChanged` together. With the skip, each key of [Visual mode across two units](edit-in-place-measurements.md#visual-mode-across-two-units) sends one.
+
+The refit after each `wolf_windows` report runs once the report is sent, because core takes a frame only for a window whose `in_place` entry shows the frame's buffer, and a frame sent before the report that lists the window is dropped. A line no mark covers, as one `ggO` opens above the first unit, widens the range to it: without the widening the refit reported a top line of 2 over a view of line 1.
+
+A line opened with `O` above a unit's first line belongs to the unit above until the next table, by the gravity of [the marks](../specs/edit-in-place.md#the-unit-marks): `2GOx<Esc>` under a heading gave the heading's unit, its lines 1 to 2.
+
+## Acts
+
+The page follows the cursor only for a presentation that says the user acted ([Page rules](../specs/edit-in-place-page.md#page-rules)), and only the refit sees which event moved the cursor. A `CursorMoved` refit is no act on its own: measured with `tools/nvim-probe.sh --ui` on two listed windows on one buffer, a focus change sent the windows report's refits, then `wolf_markdown_cursor` and a `CursorMoved` refit of the entered window, its cursor unchanged. So an act also needs the window's buffer, cursor or `changedtick` to differ from what its previous refit recorded.
+
+Every refit records, `refit_and_flush`'s and `WinScrolled`'s too, so the cursor the slice helper moves is recorded by the helper's own refit, and the `CursorMoved` that follows finds nothing new. Through the real helper, [The slice helper](#the-slice-helper) shows `act` holding at 1 across four slices that each moved the cursor. A `TextChanged` refit counts only for the current window, since an edit fires it for every window on the buffer, another pane's included.
+
+Core counting the `Key`, `Paste` and `Mouse` events it sends was set aside. Core counts when it sends, so a presentation built from a snapshot published before the key's flush would carry the new count with the old cursor, and the key's own frame no new count. A session client replays the redraw fold, which cannot read the pump.
+
+## The slice
+
+The cursor moves first because a `gj` from outside the view scrolls the view. Measured with the probe's UI mode, `winrestview` first and `22gj` after it settled the view at top line 17, not the 20 asked; with the cursor moved first, every case settled as asked. Moved by `gj` and `gk`, the cursor keeps the mode: after `3Gi` the mode stayed `i`.
+
+In a selection the helper moves no cursor. The cursor is an end of the selection, and the active range runs to it, so a move would change both, and scrolling never changes the active range ([Page rules](../specs/edit-in-place-page.md#page-rules)). Measured with the probe on a selection of 20,000 lines made by `ggVG`, an ask whose `low` to `high` held the cursor's row set the view in 6 ms, with the rows [held](runtime/nvim/init.lua.md#held-range-rows), and two asks away from the cursor left the cursor, the mode `V`, the view and the frame unchanged.
+
+The `skipcol` of a view that starts inside a wrapped line is the rows into the line times the window's width less its `textoff`, whatever `linebreak` does: Neovim's own `<C-e>` twice on a wrapped line of a 40-column window gave `skipcol` 40 and then 80, and a view at `skipcol` 40 counts 1 row of that line above it, though `linebreak` ends the line's first row at column 37.
+
+### The slice helper
+
+This ran through `tools/nvim-probe.sh` on macOS, with Wolf's runtime, on a 40 by 12 window whose code block, lines 3 to 45, takes 49 rows, two of its lines wrapping into 4 rows each. Each `wolf_show_slice` asks for an anchor and the rows the cursor may land on: mid range, inside a wrapped line, at the end and at the start.
+
+````sh
+nix develop --command tools/nvim-probe.sh --ui 40x12 --wolf \
+  --only wolf_refit,wolf_markdown_cursor,flush \
+  --ex 'edit slice.md' \
+  --ex 'call setline(1, ["# Slice", "", "```text"] + map(range(1, 40), {_, n -> index([10, 25], n) >= 0 ? printf("wrap%02d ", n) . repeat("word ", 30) : printf("code %02d", n)}) + ["```", "", "end"])' \
+  --ex 'lua wolf_set_in_place({ vim.api.nvim_get_current_win() })' \
+  --eval 'luaeval("wolf_set_unit_table(vim.api.nvim_get_current_buf(), vim.b.changedtick, {{1, 2}, {3, 45}, {46, 46}})")' \
+  --keys 3G \
+  --ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 20, 22, 29)' --eval 'winsaveview()' \
+  --ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 11, 13, 20)' --eval 'winsaveview()' \
+  --ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 37, 48, 48)' --eval 'winsaveview()' \
+  --ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 0, 0, 0)' --eval 'winsaveview()'
+````
+
+From the `true` that `wolf_set_unit_table` answered on, it printed this, the order of `winsaveview()`'s keys varying between runs:
+
+```text
+true
+wolf_markdown_cursor [2,3,0,1000]
+wolf_refit [1000,2,4,3,45,3,45,49,3,0,0,1,0,0,0,""]
+flush
+wolf_refit [1000,2,4,3,45,3,45,49,20,0,20,1,0,0,0,""]
+flush
+wolf_markdown_cursor [2,22,0,1000]
+flush
+{"coladd":0,"lnum":22,"curswant":0,"skipcol":0,"col":0,"leftcol":0,"topfill":0,"topline":20}
+wolf_refit [1000,2,4,3,45,3,45,49,13,40,11,1,0,0,0,""]
+flush
+wolf_markdown_cursor [2,20,0,1000]
+flush
+{"coladd":0,"lnum":20,"curswant":0,"skipcol":40,"col":0,"leftcol":0,"topfill":0,"topline":13}
+wolf_refit [1000,2,4,3,45,3,45,49,34,0,37,1,0,0,0,""]
+flush
+wolf_markdown_cursor [2,45,0,1000]
+flush
+{"coladd":0,"lnum":45,"curswant":0,"skipcol":0,"col":0,"leftcol":0,"topfill":0,"topline":34}
+wolf_refit [1000,2,4,3,45,3,45,49,3,0,0,1,0,0,0,""]
+flush
+wolf_markdown_cursor [2,3,0,1000]
+flush
+{"coladd":0,"lnum":3,"curswant":0,"skipcol":0,"col":0,"leftcol":0,"topfill":0,"topline":3}
+```
+
+Every slice settled as asked, at anchors 20, 11, 37 and 0, with the cursor on range rows 22, 20, 48 and 0. The helper's own refit sends the new anchor in a flush of its own, and the `CursorMoved` and `WinScrolled` refits that follow send nothing, since the window stands as that refit left it, so `act` holds at 1. On an empty line `virtcol(".", 1)` answers `[1,1]`, so the helper counts a blank line's row.

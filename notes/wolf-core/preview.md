@@ -50,7 +50,7 @@ A render keeps only its own blocks' answers, which bounds the cache to one docum
 
 ## The pushed body
 
-Core renders the body of each buffer a page shows, a previewed source or an edit-in-place window's own buffer, itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Output: preview](../../specs/architecture.md#output-preview-core--front-end)).
+Core renders the body of each buffer a page shows, a previewed source or an edit-in-place window's own buffer, itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Previews and their bodies](../../specs/preview.md#previews-and-their-bodies)).
 
 The head, which inlines about 2.2 MB of fonts, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load loads the page `markdown::preview_page` composes around the body, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
 
@@ -82,7 +82,7 @@ The renderer records, per buffer, the version it last offered and the version wh
 
 A body is left out as having the table Neovim holds only while the renderer records a take for its buffer and the snapshot's `in_place_bodies` names the body as the buffer's marks. Both are needed: the renderer's record goes with the forget under the offer lock, so a take written to the snapshot after that forget never suppresses an offer, and a restart empties the snapshot's.
 
-`Effects::perform` calls `PreviewRenderer::windows_reported` after it publishes each windows report, which forgets the offers of buffers no in-place window shows. `init.lua` clears a buffer's marks at exactly the window scan that report carried ([why](../runtime-nvim-decisions.md#unit-tables)), so a buffer that leaves and comes back is offered again even when two reports land between two passes, which a pass reading only the latest snapshot would miss.
+`Effects::perform` calls `PreviewRenderer::windows_reported` after it publishes each windows report, which forgets the offers of buffers no in-place window shows. `init.lua` clears a buffer's marks at exactly the window scan that report carried ([why](../runtime-nvim-decisions-edit-in-place.md#unit-tables)), so a buffer that leaves and comes back is offered again even when two reports land between two passes, which a pass reading only the latest snapshot would miss.
 
 The offer lock is taken before a snapshot read and never while a snapshot guard is held, so a pass reads the windows and records its offers with no forget between them.
 
@@ -127,7 +127,7 @@ The cursor rides the report too, so a pane that becomes in place, or a window th
 
 ## A frame is published at a flush
 
-A frame describes its window's grid rows, so it is published with them: the fold keeps each `wolf_refit` in its working copy, and `flush` publishes it with the redraw state, where a facet would publish it at once beside the rows of the moment before. `init.lua`'s refit runs before Neovim draws the change that fired it, or makes Neovim flush, so its notification precedes the flush that carries its rows ([why](../runtime-nvim-decisions.md#the-refit)).
+A frame describes its window's grid rows, so it is published with them: the fold keeps each `wolf_refit` in its working copy, and `flush` publishes it with the redraw state, where a facet would publish it at once beside the rows of the moment before. `init.lua`'s refit runs before Neovim draws the change that fired it, or makes Neovim flush, so its notification precedes the flush that carries its rows ([why](../runtime-nvim-decisions-edit-in-place.md#the-refit)).
 
 The fold takes a frame only for a window whose `in_place` entry shows the frame's buffer, so a snapshot never holds a frame for a window `in_place` lacks. `init.lua` refits every listed window after each `wolf_windows` report, so a frame dropped for arriving before the report that lists its window is replaced. A report that drops an entry, or shows another buffer in its window, drops the frame from the fold and the published snapshot at once, as it drops a body, and a restart starts both over with none until the next table's refit.
 
@@ -135,7 +135,7 @@ A buffer switch in a listed window that leaves its `wolf_windows` report to `vim
 
 ## A frame names its body
 
-A frame's lines are lines of the table Neovim's marks came from. Neovim drops a table whose tick is not the buffer's ([unit tables](../runtime-nvim-decisions.md#unit-tables)), so while the user types the newest body's table is often another, which can number the units differently. A page that made the frame's lines active in the newest body would hide the wrong blocks, so each frame names, by `body_version`, the body whose table numbers its lines: the newest core holds at the frame's tick.
+A frame's lines are lines of the table Neovim's marks came from. Neovim drops a table whose tick is not the buffer's ([unit tables](../runtime-nvim-decisions-edit-in-place.md#unit-tables)), so while the user types the newest body's table is often another, which can number the units differently. A page that made the frame's lines active in the newest body would hide the wrong blocks, so each frame names, by `body_version`, the body whose table numbers its lines: the newest core holds at the frame's tick.
 
 Core holds that body in `Snapshot.in_place_bodies` while a frame names it, so a reader gets a frame and its body from one snapshot. It also holds the body whose table Neovim took, the marks: the take's refits reach core as notifications the redraw handler folds, while the answer reaches the renderer, which can publish a newer body before the refit's flush, and that flush must still find the taken table's body.
 

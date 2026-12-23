@@ -96,19 +96,19 @@ The `fail-face` step's face has `font-display: swap`, as the page's own faces do
 
 ## Following the cursor
 
-A presentation that answers a scroll must not scroll the page. The window is taller than the viewport by the overscan, and once the range has scrolled out of view the cursor stays on its first or last row, so a follow there would pull the page back against the gesture. The refit counts the user's acts ([Acts](runtime-nvim-decisions.md#acts)), and the page compares the count.
+A presentation that answers a scroll must not scroll the page. The window is taller than the viewport by the overscan, and once the range has scrolled out of view the cursor stays on its first or last row, so a follow there would pull the page back against the gesture. The refit counts the user's acts ([Acts](runtime-nvim-decisions-edit-in-place.md#acts)), and the page compares the count.
 
 A count compared with the presentation drawn before, and not a flag, keeps a presentation drawn again from scrolling a second time. A front-end presents again after a re-render, a change of focus or a late highlight, and a flag set by the act would still be set then. The page drew nothing before the first presentation after `activate()` or `deactivate()`, so that one follows.
 
 ## Scroll commands
 
-`present()` runs a frame's [scroll commands](../specs/edit-in-place.md#the-page-commands) from Neovim's running counts, against the presentation it drew before, for the reasons [The running counts](runtime-nvim-decisions.md#the-running-counts) gives. It runs nothing when it drew none since the last `activate()` or `deactivate()`, because the counts run from Neovim's start and the page has nothing to take them from.
+`present()` runs a frame's [scroll commands](../specs/edit-in-place.md#the-page-commands) from Neovim's running counts, against the presentation it drew before, for the reasons [The running counts](runtime-nvim-decisions-scroll-commands.md#the-running-counts) gives. It runs nothing when it drew none since the last `activate()` or `deactivate()`, because the counts run from Neovim's start and the page has nothing to take them from.
 
 With a reference of zero counts in place of none, the present with `commands 12 5` after `commands.markdown`'s `deactivate` scrolled to the maximum, `scrollY` 1504 where the rule wants 1480.
 
 An alignment scrolls by the frame's whole `cells`, since an alignment sets `cells` to `0` in Neovim and so every cell counted since was typed after it. Each step of a scroll is clamped to the page's maximum, and not left to the engine's clamp of the last `scrollTo`, so cells typed after an alignment past the end count from where the page can stand. With the clamp removed, `commands.markdown`'s step that aligns past the maximum and then scrolls a cell up read `scrollY` 1528 where the rule wants 1504.
 
-An alignment places the cursor's row itself, so no follow runs after one, which would move the row it placed, as when cells that rode in the same presentation took the row out of view. The follow keeps no margin of rows around the cursor: Wolf's runtime leaves `scrolloff` at Neovim's `0`, as [How the keys are built](runtime-nvim-decisions.md#how-the-keys-are-built) read it, so a plain window keeps none either.
+An alignment places the cursor's row itself, so no follow runs after one, which would move the row it placed, as when cells that rode in the same presentation took the row out of view. The follow keeps no margin of rows around the cursor: Wolf's runtime leaves `scrolloff` at Neovim's `0`, as [How the keys are built](runtime-nvim-decisions-scroll-commands.md#how-the-keys-are-built) read it, so a plain window keeps none either.
 
 ## What the view shows
 
@@ -149,7 +149,7 @@ nix develop --command tools/webview-probe.sh --size 800x1000 --markdown "$p/big.
 
 It printed `{"units":1591,"median":1,"max":2,"height":41808}`.
 
-`grown` lets Neovim place a step's target below the slot where the unit will stand once the retarget renders the range left ([The step keys](runtime-nvim-decisions.md#the-step-keys)). The page measures it as the change the slot made to the body's height when `apply()` places the slot, because the range's rendered form lays out no box while it is hidden, and so cannot be read once the slot stands.
+`grown` lets Neovim place a step's target below the slot where the unit will stand once the retarget renders the range left ([The step keys](runtime-nvim-decisions-scroll-commands.md#the-step-keys)). The page measures it as the change the slot made to the body's height when `apply()` places the slot, because the range's rendered form lays out no box while it is hidden, and so cannot be read once the slot stands.
 
 ## The marker rows
 

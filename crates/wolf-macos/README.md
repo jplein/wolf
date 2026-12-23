@@ -65,4 +65,6 @@ The app listens on the [`wolf` command](../../specs/cli-and-file-open.md)'s chan
 
 ## Sessions
 
-The app attaches each folder tab to a [session](../../specs/sessions.md) server, which it starts from the bundled `bin/wolf` as `wolf internal-server`, and runs an empty tab's core in a session server inside the app, as it runs every tab's when the bundle has no executable `bin/wolf` ([application-state §8](../../specs/application-state.md#8-one-neovim-per-tab)). Quitting leaves the folder tabs' servers running for the next launch, and End Session or `wolf delete-session` ends one. `Sources/WolfMacOS/` has [the rules](Sources/WolfMacOS/README.md#sessions).
+The app attaches each folder tab to a [session](../../specs/sessions.md) server, which it starts from the bundled `bin/wolf` as `wolf internal-server`, and runs an empty tab's core in a session server inside the app, as it runs every tab's when the bundle has no executable `bin/wolf` ([application-state §8](../../specs/application-state.md#8-one-neovim-per-tab), [why](../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#modes)).
+
+Quitting leaves the folder tabs' servers running for the next launch, and End Session or `wolf delete-session` ends one. `Sources/WolfMacOS/` has [the rules](Sources/WolfMacOS/README.md#sessions).

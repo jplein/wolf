@@ -203,7 +203,7 @@ nix develop --command tools/webview-probe.sh --markdown README.md --js "const s 
 
 ## Counts across a restart
 
-The page logic reads counts that a restarted Neovim starts again: the scroll commands' running counts ([The running counts](runtime-nvim-decisions.md#the-running-counts)), the count of clicks on rendered text, and the `seq` of the tentative match's sends. Against the counts of the presentation drawn before the restart, the new Neovim's first commands and clicks would run nothing until its counts passed the old ones.
+The page logic reads counts that a restarted Neovim starts again: the scroll commands' running counts ([The running counts](runtime-nvim-decisions-scroll-commands.md#the-running-counts)), the count of clicks on rendered text, and the `seq` of the tentative match's sends. Against the counts of the presentation drawn before the restart, the new Neovim's first commands and clicks would run nothing until its counts passed the old ones.
 
 So `present()` runs the scroll commands of a frame whose `seq` is below the drawn one's as if the drawn counts were `0`. It takes a click count that fell below the drawn one as a click when it is above `0`, since a count of `0` is a Neovim that has had no click.
 

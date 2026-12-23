@@ -92,7 +92,7 @@ No test tells a resize, whose view the next present asks, from a view asked at o
 
 A kind change and a full load drop it with the page's other records. A pane that shows a preview drops its mode ([Edit in place](../specs/pane-model.md#edit-in-place)), so its window leaves the list `wolf_set_in_place` holds, and Neovim then drops the window's view ([What Neovim holds of the viewport](../specs/edit-in-place.md#what-neovim-holds-of-the-viewport)). The answer last forwarded then no longer says what Neovim holds. A view that the page that comes back forwards again, though equal to the last, goes once, so the slice request's reasoning stands.
 
-The cost is a scroll Neovim makes itself. With the command of [The slice helper](runtime-nvim-decisions.md#the-slice-helper), its `--only` set to `wolf_refit,flush` and its `wolf_show_slice` steps replaced by `--ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 20, 22, 29)' --eval 'winsaveview()' --ex 'exe "normal! \<C-e>"' --eval 'winsaveview()'`, the refit after Neovim's own `<C-e>` moved the anchor from 20 to 21 with `act` staying 1. The page follows nothing, so its view stays as it was, and core asks no slice for it.
+The cost is a scroll Neovim makes itself. With the command of [The slice helper](runtime-nvim-decisions-edit-in-place.md#the-slice-helper), its `--only` set to `wolf_refit,flush` and its `wolf_show_slice` steps replaced by `--ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 20, 22, 29)' --eval 'winsaveview()' --ex 'exe "normal! \<C-e>"' --eval 'winsaveview()'`, the refit after Neovim's own `<C-e>` moved the anchor from 20 to 21 with `act` staying 1. The page follows nothing, so its view stays as it was, and core asks no slice for it.
 
 ## A press on the page
 

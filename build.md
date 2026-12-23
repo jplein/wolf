@@ -74,6 +74,8 @@ cargo nextest run --locked --workspace --no-fail-fast
 cargo test --locked --workspace --doc --no-fail-fast
 ```
 
+A `cargo test` that names several `--test` binaries stops at the first of them that fails unless it is given `--no-fail-fast`, as the gate's commands are.
+
 `cargo test` also runs the rustdoc doctests in `src/**`, which neither `rust_test` nor `cargo nextest run` does, so the gate runs them in a `doctest` step of their own. A doctest is therefore Linux-only coverage, the exact mirror of the Bazel wiring gap under [Running the tests](#running-the-tests): a fenced or indented block in a `//!` or `///` comment compiles as Rust unless it is tagged `text` or `ignore`, and a prose list that only looks like code fails there and nowhere else.
 
 What each target covers lives with the tests: [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md), [`wolf-gnome/tests`](crates/wolf-gnome/tests/README.md). The GTK end-to-end smokes run in that suite, and [Running the smokes](crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) says what they need, what to build first and how many run at once.
@@ -90,11 +92,9 @@ nix develop --command cargo run --release -p wolf-gnome
 nix develop --command ./target/release/wolf-gnome  # no cargo in the process tree; what a profiling session wants
 ```
 
-The profile is optimized, unwinding, and carries the line tables a profiler and a release panic backtrace need to resolve a `file:line`. The per-key reasons, and the list of keys deliberately left unset, are in [the `Cargo.toml` notes](notes/Cargo.toml.md#release-profile), which the comment above `[profile.release]` links — read them before retuning anything.
+The profile is optimized, unwinding, and carries the line tables a profiler and a release panic backtrace need to resolve a `file:line`. Read the per-key reasons in [the `Cargo.toml` notes](notes/Cargo.toml.md#release-profile) before retuning anything.
 
-No cargo step of [the verification gate](#the-verification-gate) builds this profile into `target/release`. `cargo test`, `cargo clippy --workspace --all-targets` and `cargo build --workspace --all-targets` all select `dev` and `test`, so an optimized build never sweeps into an ordinary run — the Linux counterpart of `WolfRelease`'s `manual` tag.
-
-The Linux gate's `package` and `package-wolf` steps build it only inside the Nix builds of [the packages](#the-nix-package), which reuse nothing from `target/`, and `package-smokes` launches the application's binary. `cargo test --release` reuses the `target/release` artifacts, for the reason those notes give.
+No cargo step of [the verification gate](#the-verification-gate) builds this profile into `target/release`, so an optimized build never sweeps into an ordinary run: the Linux gate builds it only inside the Nix builds of [the packages](#the-nix-package). `cargo test --release` reuses the `target/release` artifacts, for the reason those notes give.
 
 Two commands are the release evidence:
 
@@ -146,7 +146,7 @@ A NixOS configuration consumes the flake as an input:
 }
 ```
 
-The `follows` line is not optional in practice. The application loads the host's graphics driver from `/run/opengl-driver`, and that driver needs a glibc at least as new as the system's. Built against an older `nixpkgs` than the host, the window still draws but WebKit's web process aborts with `Could not create default EGL display: EGL_BAD_PARAMETER`, leaving the Markdown preview blank. A `result` built from this repository's own lock has the same exposure, so run `nix flake update nixpkgs` when it falls behind the host.
+The `follows` line is not optional in practice: built against an older `nixpkgs` than the host, the application leaves the Markdown preview blank ([why](notes/flake.nix.md#single-nixpkgs-input)). A `result` built from this repository's own lock has the same exposure, so run `nix flake update nixpkgs` when it falls behind the host.
 
 That update moves Neovim, ripgrep and nvim-treesitter too, so run [the full verification gate](#the-verification-gate) after it. A consumer's `follows` line likewise makes the package take all three from the host's `nixpkgs` rather than the revision this repository tested.
 
@@ -233,11 +233,9 @@ APP="${ZIP%.zip}_archive-root/Wolf.app"
 
 `:WolfRelease` produces the same bundle as `:Wolf` with the whole graph — Swift, Rust, and the treesitter parsers — built at `-c opt`, without `-c opt` on the command line. Build this for real use, for installing, and for any performance measurement. The rule, and the reason it is a transition rather than an alias, are documented in [`crates/wolf-macos/release.bzl`](crates/wolf-macos/release.bzl) and [wolf-macos's decisions](notes/crates-wolf-macos-decisions.md#why-wolfrelease-is-a-custom-rule).
 
-**Resolve the path from `cquery` every time; `bazel-bin` holds neither bundle.** `bazel-bin` symlinks the bin directory of the top-level configuration, and `macos_application` builds below a transition of its own, so `:Wolf` resolves under a `-fastbuild-macos-` output directory and `:WolfRelease` under an `-opt-macos-` one. Both names embed a platform hash that is not a stable contract, so use the command rather than a literal path.
+**Resolve the path from `cquery` every time; `bazel-bin` holds neither bundle**, for the reason the docstring of [`release.bzl`](crates/wolf-macos/release.bzl) gives. The unzipped bundle is an undeclared sibling of `Wolf.zip`, which Bazel does not track, so if it is ever missing, `ditto -x -k "$ZIP" "${ZIP%.zip}_archive-root"` recreates it.
 
-For both targets `macos_application` declares `Wolf.zip` as its output; the unzipped bundle under `<name>_archive-root/` is an undeclared sibling that the bundling and signing action leaves in the same directory. Nothing tracks it, so if it is ever missing, `ditto -x -k "$ZIP" "${ZIP%.zip}_archive-root"` recreates it.
-
-`WolfRelease` is tagged [`manual`](#running-the-tests), so its first build is a full rebuild in a second configuration — every Rust crate, both Swift modules, the treesitter parsers, actool, code signing — which roughly doubles the on-disk output footprint. Incremental rebuilds within either configuration are unaffected.
+`WolfRelease` is tagged [`manual`](#running-the-tests), so its first build is a full rebuild in a second configuration, which roughly doubles the on-disk output footprint.
 
 Nothing automated guards the transition, and a broken one silently launches a working `-Onone` app; the docstring of [`release.bzl`](crates/wolf-macos/release.bzl) gives the two checks that tell.
 
@@ -247,7 +245,7 @@ Nothing automated guards the transition, and a broken one silently launches a wo
 bazel run //crates/wolf-macos:InstallWolf
 ```
 
-Builds `:WolfRelease` and installs it to `~/Applications/Wolf.app`, replacing any bundle already there. Because the installer depends on `:WolfRelease` rather than on `:Wolf`, the installed app is always the optimized one; there is no separate build step to forget and no way to install an `-Onone` bundle by mistake. How it extracts and registers the bundle is in [its notes](notes/crates/wolf-macos/install_wolf.sh.md).
+Builds `:WolfRelease` and installs it to `~/Applications/Wolf.app`, replacing any bundle already there. Because the installer depends on `:WolfRelease` rather than on `:Wolf`, the installed app is always the optimized one. How it extracts and registers the bundle is in [its notes](notes/crates/wolf-macos/install_wolf.sh.md).
 
 ### Regenerating the swift-bridge bindings
 
@@ -285,8 +283,6 @@ Run the built binary by its path from the directory a relative `PATH` should res
 On macOS, `:Wolf` and `:WolfRelease` bundle it at `Wolf.app/Contents/Resources/bin/wolf`, through the `:wolf_cli_tree` copy of `//crates/wolf-core:wolf`, and the app's Install `wolf` Command links `/usr/local/bin/wolf` to it ([`crates/wolf-macos`](crates/wolf-macos/README.md#the-wolf-command-and-finder)).
 
 The command reaches Wolf through a socket in `state_dir()`, which `WOLF_STATE_DIR` overrides, and both apps listen on it from launch. With nothing listening, `wolf [PATH]`, `open-file`, `new-window` and `new-tab` launch `Wolf.app` on macOS by bundle identifier unless `WOLF_STATE_DIR` is set, and on Linux they start the `wolf-gnome` beside the command, whatever `WOLF_STATE_DIR` says; with no `wolf-gnome` there they exit `2` saying Wolf is not running.
-
-A `list-` or `get-` command never launches Wolf and reports no window, and a `close-` or `focus-` command exits `2` ([why](notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)).
 
 ## Running the pinned Neovim
 
@@ -361,9 +357,7 @@ Targets tagged `manual` are excluded from wildcard expansion: the optimized `//c
 
 Tests run in the default configuration, not `-c opt`: test there and ship the optimized build ([why](notes/crates-wolf-macos-decisions.md#tests-run-in-the-default-configuration)).
 
-Bazel does not discover test files, or any other file. A new `tests/*.rs` runs only once it is wired into a target in the owning `BUILD.bazel`, and until then it is a silent macOS-only gap that `cargo test` hides. A Swift test file runs from the directory whose `*.swift` its target's `srcs` globs. A non-Rust asset a module `include_str!`s likewise needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
-
-The rule is in [`CLAUDE.md`](CLAUDE.md); the runfiles and tags each kind of Rust test needs are in the "Adding a test file" sections of [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md) and [`wolf-vt/tests`](crates/wolf-vt/tests/README.md), and the Swift targets' globs are described in [`wolf-macos/Tests`](crates/wolf-macos/Tests/README.md#adding-a-test-file).
+Bazel does not discover test files, or any other file: [Test discovery](notes/test-discovery.md) says where each suite's files are wired, and the "Adding a test file" sections of [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md) and [`wolf-vt/tests`](crates/wolf-vt/tests/README.md) give the runfiles and tags each kind of Rust test needs. A non-Rust asset a module `include_str!`s likewise needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
 
 What each target covers belongs with the code it tests:
 
@@ -385,13 +379,11 @@ What each target covers belongs with the code it tests:
 nix develop --command ./tools/wolf-macos-app-smoke.sh  # outside it
 ```
 
-It builds `//crates/wolf-macos:Wolf` and launches the real bundle twice, checking the drained Ex-command route and a zoom across quit and relaunch; the module docstring of [`tools/wolf-macos-app-smoke.py`](tools/wolf-macos-app-smoke.py) has what it covers. Run it after changing that route, Zoom Pane, state persistence or the launch restore.
+It builds `//crates/wolf-macos:Wolf` and launches the real bundle twice, checking the drained Ex-command route and a zoom across quit and relaunch; the module docstring of [`tools/wolf-macos-app-smoke.py`](tools/wolf-macos-app-smoke.py) has what it covers, its exit codes and the run directory a failure keeps. Run it after changing that route, Zoom Pane, state persistence or the launch restore.
 
 It is not a Bazel target and no gate runs it, because `bazel test //...` and a gate must never take over the desktop. It refuses with exit 2 outside this user's unlocked GUI session, and [its notes](notes/tools/wolf-macos-app-smoke.sh.md#why-these-refusals) list every refusal. Running it inside tmux is fine.
 
 **It takes over the desktop for a few minutes.** It needs an unlocked screen, opens Wolf windows and drives them, so type nothing into them until it exits.
-
-Its exit codes, and the run directory a failure keeps, are in the module docstring of `tools/wolf-macos-app-smoke.py`.
 
 ## Repinning a vendored asset
 
@@ -414,9 +406,7 @@ Every third-party asset the app bundles or links, and the Zig that builds libgho
 
 Every bump has the same four steps, and each package README gives the exact commands for its own archive layout: change the version or commit in that package's `extensions.bzl`, recompute and update the sha256, regenerate and commit `MODULE.bazel.lock` (a plain build does this, since `.bazelrc` sets `--lockfile_mode=update`), then re-run that package's test.
 
-Some of them move together. `//bazel/nvim-treesitter` and `//bazel/treesitter-parsers` are bumped in one change, with the re-runs [its README](bazel/nvim-treesitter/README.md) lists, plus `//crates/wolf-ffi:treesitter_parser_abi`, the proof that a shipped parser is ABI-compatible with the pinned Neovim.
-
-The libghostty-vt release is pinned twice, in `//bazel/ghostty-vt` and as `wolfGhosttyVtPin` in `flake.nix`, and a bump changes both. A bump to a release that needs another Zig minor also moves `//bazel/zig` and the flake's `zig_0_17`; [Building libghostty-vt](specs/terminal-panes.md#building-libghostty-vt) owns that rule.
+Some of them move together, as the READMEs of [`//bazel/nvim-treesitter`](bazel/nvim-treesitter/README.md), [`//bazel/treesitter-parsers`](bazel/treesitter-parsers/README.md) and [`//bazel/ghostty-vt`](bazel/ghostty-vt/README.md) say.
 
 ## Logging (`WOLF_LOG`)
 
@@ -431,7 +421,7 @@ The default `warn` level surfaces the RPC-timeout warning naming the wedged call
 
 ## Frame-time instrumentation
 
-Both front-ends carry an off-by-default measurement of the keystroke-to-pixel path, over the same three variables: `WOLF_FRAME_STATS=1` arms it, `WOLF_FRAME_STATS_INTERVAL` sets the report period in seconds, and `WOLF_FRAME_STATS_FILE` appends every report to a file as well as writing it to stderr. The line prefix and the column layout are identical on both, so two reports `diff` as text. Reports are activity-gated, so an idle application prints the enabled header and nothing more.
+Both front-ends carry an off-by-default measurement of the keystroke-to-pixel path, over the same three variables: `WOLF_FRAME_STATS=1` arms it, `WOLF_FRAME_STATS_INTERVAL` sets the report period in seconds, and `WOLF_FRAME_STATS_FILE` appends every report to a file as well as writing it to stderr. Reports are activity-gated, so an idle application prints the enabled header and nothing more.
 
 [Measuring frame times](notes/build-recipes.md#measuring-frame-times) has each platform's capture commands, and where its buckets are documented.
 
@@ -483,7 +473,7 @@ nix develop --command ./gates.sh    # after a flake.nix edit
 
 Outside the dev shell it needs only `nix`, and enters the shell itself. Inside a direnv environment loaded before a `flake.nix` edit it runs with the stale tools, so after such an edit run it through `nix develop --command`. It takes no arguments, and runs every doc-lint rule; with `WOLF_GATES_DOCS_PENDING=1` in its environment, as regina's implementation gate sets it, the `doc-lint` step skips `doc-anchor` ([why](notes/gates.sh.md#doc-anchor)).
 
-With `WOLF_GATES_BASE` naming a commit, as regina's implementation gate sets it, `gates.sh` first runs `tools/lint/markdown_only.sh` on the change since that commit, tracked and untracked files alike. When every changed path is Markdown outside a `testdata/` or `fixtures/` directory, only the steps that read Markdown run: `prettier`, `prettier-claude`, `regina-sections`, `markdown`, `markdown-size` and `doc-lint`. Any other change, and a variable that is unset or names no commit, runs every step ([why](notes/gates.sh.md#markdown-only-changes)).
+With `WOLF_GATES_BASE` naming a commit, as regina's implementation gate sets it, a change of Markdown alone since that commit, tracked and untracked files alike, runs only the steps that read Markdown, and any other change every step ([which steps, and why](notes/gates.sh.md#markdown-only-changes)).
 
 The `local-hop` step runs `local_hop` optimized, on both platforms, and fails when the hop through a session server is over `HOP_LIMIT` in each of its `ATTEMPTS` runs ([why](notes/gates.sh.md#local-hop)).
 
@@ -491,7 +481,7 @@ The `markdown-size` step judges the working tree against `HEAD`, so it sees a do
 
 The gate refuses a lockfile it would rewrite, through Bazel's `--lockfile_mode=error` and cargo's `--locked`. After a dependency change, build once outside the gate and commit the refreshed lockfiles ([why](notes/gates.sh.md#lockfiles)).
 
-Every gate runs even after one fails, and stdout carries a `<gate> <exit-status>` line as each one finishes, or `<gate> skipped`. After each package step, passed or failed, stdout also carries its store path or libtest result lines, prefixed with the step's name ([why](notes/gates.sh.md#package-gates)). Then, for each failed gate, a block runs from `--- <gate> (exit <n>): <log> ---` to `--- end <gate> ---`, holding the gate's log, or for a long log an excerpt and its last 150 lines. The last line is `logs: <dir>`, and each gate's whole output is in `target/gates/<gate>.log`.
+Every gate runs even after one fails, and stdout carries a `<gate> <exit-status>` line as each one finishes, or `<gate> skipped`, a package step's store path or test results ([why](notes/gates.sh.md#package-gates)), then a block from `--- <gate> (exit <n>): <log> ---` to `--- end <gate> ---` for each failed gate ([what it holds](notes/gates.sh.md#failure-output)). The last line is `logs: <dir>`, and each gate's whole output is in `target/gates/<gate>.log`.
 
 The exit status is 0 when every gate passed and 1 when any failed. It is 2 for a setup error before any gate ran: an argument, an unknown platform, no `nix` outside the dev shell, a `nix develop` that failed or whose shell does not export the `WOLF_DEV_SHELL` marker, or, on macOS, an Xcode whose `xcrun` cannot find `swift-format`. An interrupt ends it with 130, and a `TERM` with 143.
 

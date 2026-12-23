@@ -74,7 +74,7 @@ Each page's root is capped narrower than the cage's viewport, and a page whose c
 - **Frozen evidence is asserted before the exit status.** A frozen file that tells one cause from another is read before `status.success()`, guarded on its existence.
 - A smoke runs a script in a page through the test-only `smoke-page-script` action, which `WOLF_SMOKE_PAGE_SCRIPT` arms, over the cage's bus as `edit_in_place_view.rs` does, and waits for its answer line ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#evidence)).
 - Run 2 of a relaunch smoke reads what it restored live, from Neovim or the page ([why](../../../../notes/wolf-gnome/application-state.md#restoring-the-extras)).
-- **Exit codes carry meaning**: each cause has a code of its own. A scenario's band is declared in `main.rs`'s `exit_bands!` table, which `exit_bands_do_not_overlap` guards.
+- **Exit codes carry meaning**, with the line a scenario echoes as it exits. `main.rs`'s `exit_bands!` table, which `exit_bands_do_not_overlap` guards, declares each scenario's band and is full, so a new scenario declares none and reuses the shared preamble's codes and its helpers', as `edit_in_place_click.rs` does.
 - A smoke closes a tab by its close button or a middle-click only once the tab is unmodified, typing `:set nomodified` in it first.
 - A smoke clicks a pane before typing into it, and never moves to it with a focus chord.
 
@@ -98,9 +98,9 @@ A failing smoke keeps its runtime directory, with its captures and `cage.log`, a
 
 **`WOLF_GEOMETRY_LOG=1`** in the test's environment makes each smoke print its cage log's `wolf-geometry:` lines as it ends, in [`window.rs`](../../src/window.rs)'s format.
 
-**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write to its cage log, in [`page_presentation.rs`](../../src/preview/page_presentation.rs)'s format, a `wolf-active-range:` line for each script that changes an edit-in-place page's active range, with the page's reading after it, a `wolf-menu:` line for each placement of a completion popup anchored to a grid cell, a `wolf-page-view:` line for each view a pane forwards to core, and a `wolf-page-mouse:` line for each press, drag and release it forwards. A smoke that reads them sets it on its own command and prints them as readings.
+**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write to its cage log the lines `ACTIVE_RANGE_LOG_ENV`'s doc in [`page_presentation.rs`](../../src/preview/page_presentation.rs) lists, of an edit-in-place page's active range, popup, views and presses. A smoke that reads them sets it on its own command and prints them as readings.
 
-**`capture_row_hits`** reads a kept capture through the pixel smokes' own `decode_capture` and prints a colour's per-row hits, run as its doc in `capture.rs` says.
+**`capture_row_hits`** prints a kept capture's per-row hits of a colour, run as its doc in `capture.rs` says.
 
 **A hung smoke hangs rather than fails**: a scenario's trailing `wait "$app_pid"` has no timeout. Libtest's `has been running for over 60 seconds` line also names a smoke waiting for a slot, or slow under load.
 

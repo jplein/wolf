@@ -9,9 +9,9 @@ Last verified at commit `18aeac9940654a279985621d05dd73a77452768e`.
 - **Search ranges painted on an edit-in-place page.** The search smoke, [`edit_in_place_search.rs`](../../../../crates/wolf-gnome/tests/smoke_headless/edit_in_place_search.rs), and the active range's DOM tests read the highlight registry and `getComputedStyle`, never a painted pixel. No test holds authored markup that shifts a unit's offsets ([The adapter's place](../../../crates-wolf-core-src-markdown-decisions-projection.md#the-adapters-place)).
 - **The tentative match on an edit-in-place page, in part.** No test reaches these parts of [The tentative match](../../../../specs/edit-in-place.md#the-tentative-match):
   - the cursor put back as a `:` line closes after a slice moved it, which `a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back` in wolf-core's [`edit_in_place_frames.rs`](../../../../crates/wolf-core/tests/edit_in_place_frames.rs) shows for a `/` line;
-  - the slice's `:noautocmd` in Insert mode, where a `:normal!` fires `ModeChanged` as it does in Command-line mode ([measurement](../../../edit-in-place-measurements.md#the-view-in-command-line-mode));
+  - the slice's `:noautocmd` in Insert mode, where a `:normal!` fires `ModeChanged` as it does in Command-line mode ([measurement](../../../edit-in-place-measurements-search.md#the-view-in-command-line-mode));
   - a current match with no rendered text, which scrolls nothing by construction, since no step of the active range's DOM fixtures paints one;
-  - the whole cost of one keystroke's send, which was not timed ([What a keystroke costs](../../../edit-in-place-measurements.md#what-a-keystroke-costs)).
+  - the whole cost of one keystroke's send, which was not timed ([What a keystroke costs](../../../edit-in-place-measurements-search.md#what-a-keystroke-costs)).
 
   No smoke tells a `"back"` sent as a `/` line closes by `<CR>` from none, since the present that follows the retarget brings the slot into view from either position. `return_moves_the_cursor_and_the_frame_to_the_match_and_sends_the_own_matches` in wolf-core's [`edit_in_place_incsearch.rs`](../../../../crates/wolf-core/tests/edit_in_place_incsearch.rs) counts Neovim's sends instead.
 

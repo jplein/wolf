@@ -7,24 +7,22 @@ nix develop --command cargo test -p wolf-gnome
 nix develop --command cargo test -p wolf-gnome --test <file stem>
 ```
 
-The devShell is not optional: it supplies GTK, exports `WOLF_NVIM_BIN` and `WOLF_RG_BIN`, and pins the font stack, which makes Pango measurement and Cairo rasterization reproducible enough to assert on pixels. The rationale for the decisions below is in [the decisions of wolf-gnome's tests](../../../notes/crates-wolf-gnome-tests-decisions.md).
+The devShell is not optional, for the reasons [Activating the dev environment](../../../build.md#activating-the-dev-environment) gives. The rationale for the decisions below is in [the decisions of wolf-gnome's tests](../../../notes/crates-wolf-gnome-tests-decisions.md).
 
 ## What the tests cover
 
 Each file's `//!` doc says what it covers.
 
-Most test the library's pure code, with no display, Neovim or compositor: keys; the drawer divider's and the `gtk::Paned` chain's arithmetic, pane damage and a wake's passes; the preview's links, width, colours and scroll report; which page a pane hosts, and for an edit-in-place page its window's frame, its pane's grid, the scripts that tell the page, a menu anchored to a cell of the page, and the view and the presses sent to core.
-
-The pure tests also cover the sidebar's search panel, the overlay list and the pickers; tabs, Close Window and Quit; the titlebar and the command line; the saved state, the launch restore, Open Folder, a request from outside Wolf and the `wolf` command; terminal panes; the session and remote seams; Save As; the About text; and the frame-time instrument with nothing armed.
+Most test the library's pure code, with no display, Neovim or compositor: keys; the layout's arithmetic, pane damage and a wake's passes; the preview; the page a pane hosts and, for an edit-in-place page, its frames, grid, scripts, menus, view and presses; the sidebar, the overlays and the pickers; tabs and windows; the titlebar and the command line; the saved state and opening files; terminal panes; the session and remote seams; Save As; the About text; and the frame-time instrument with nothing armed.
 
 The rest cover what pure code cannot reach:
 
 - **A real Neovim**, with no display: typed keys and input-method commits, the pointer seams, the refusal toast, Toggle Edit in Place and a saved tab's modes on a tab's core, the automatic restart's limit, a tab's core on an in-process session server, and one on another machine through the real broker and relay behind a stand-in for `ssh`, which needs the `wolf` beside the app (`cargo build -p wolf-core --bin wolf`); and the guard that keeps every real-Neovim test off the user's Wolf state.
 - **An offscreen paint** onto a Cairo image surface, in the pinned fonts: the grid, the toast, the popup, the command line and its caret, a terminal pane's canvas over a real session, the symbols face's fallback, the characters drawn in place of the font, and the strikethrough.
 - **Files in the repository**: the release profile and the binary it builds, `flake.nix` against the Bazel side's vendored pins and treesitter languages and the packaged smokes' scrub lists, the Linux shell's export of the packages' dependency build, and the file picker's source, which must rank with the bounded ranker.
-- **The installed packages**: `packaged_layout.rs` reads the tree `nix build .#wolf-gnome` installs, from `WOLF_PACKAGE_OUT`, `bin/wolf`'s runtime beside it included, and `packaged_wolf.rs` the `wolf` package's, from `WOLF_PACKAGE_WOLF_OUT`, and runs a remote session's searches and an image against its server through a stand-in for `ssh`. Each is a different artifact from the checkout build. Their tests are `#[ignore]`d, and the commands of [The Nix package](../../../build.md#the-nix-package) and [The `wolf` package](../../../build.md#the-wolf-package) build the packages and run them.
+- **The installed packages**: `packaged_layout.rs` reads the tree `nix build .#wolf-gnome` installs, from `WOLF_PACKAGE_OUT`, `bin/wolf`'s runtime beside it included, and `packaged_wolf.rs` the `wolf` package's, from `WOLF_PACKAGE_WOLF_OUT`, and runs a remote session's searches and an image against its server through a stand-in for `ssh`. Their tests are `#[ignore]`d, and the commands of [The Nix package](../../../build.md#the-nix-package) and [The `wolf` package](../../../build.md#the-wolf-package) build the packages and run them.
   - Both files check that each package's binaries keep their symbol table and crate list, and that its closure holds no Rust toolchain, vendored crate or dependency build.
-- **The real window**: [`smoke_headless/`](smoke_headless/README.md) launches the built app under `cage`. Its edit-in-place smokes read the page, the slot's rows, the popup over it and the grid the pane takes, after a full-width flip, a scroll, Vim's scroll commands, a typed search, a click and a relaunch. In [its DOM tests](smoke_headless/README.md#the-stylesheets-dom-tests) it checks the preview stylesheet and the active range's page logic in the laid-out DOM of a web view the app's constructor builds, and its load smokes read what such a view reports of a full load that another supersedes.
+- **The real window**: [`smoke_headless/`](smoke_headless/README.md) launches the built app under `cage`. Its edit-in-place smokes read the page, the slot's rows, the popup over it and the pane's grid, and [its DOM tests](smoke_headless/README.md#the-stylesheets-dom-tests) check the preview stylesheet and the active range's page logic in the laid-out DOM of a web view the app builds, and its load smokes a full load that another supersedes.
 
 A measured gap, something the code does that no test observes, is recorded in the part of its subject that [What is still unproven](../../../notes/crates/wolf-gnome/tests/what-is-still-unproven.md) links, under `notes/`. Read that part before ticking a behaviour as covered, and add to it when a smoke is found not to discriminate.
 
@@ -46,7 +44,7 @@ A measured gap, something the code does that no test observes, is recorded in th
 
 ## The shared harness — `common/mod.rs`
 
-`common/mod.rs` re-exports the helpers wolf-core's, wolf-ffi's and wolf-gnome's tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) points to their rules. It also defines the helpers of the edit-in-place tests, among them `hold_setting`, which takes the binary's own lock on the edit-in-place setting for a case that writes it, and `start_tab`, which starts a tab's core over a session server inside the test.
+`common/mod.rs` re-exports the helpers wolf-core's, wolf-ffi's and wolf-gnome's tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) points to their rules. It also defines the helpers of the edit-in-place tests, among them `hold_setting`, which takes the binary's own lock on the edit-in-place setting for a case that writes it.
 
 A file with `mod common;` never defines a name the module defines or re-exports, and a helper with another contract takes another name; [`shared-helpers`](../../../tools/lint/README.md#shared_helpers) fails it.
 
@@ -54,7 +52,7 @@ A file with `mod common;` never defines a name the module defines or re-exports,
 
 What this front-end does that is deliberately not smoked, and what covers it instead where anything does ([why](../../../notes/crates-wolf-gnome-tests-decisions.md#deliberate-test-gaps)).
 
-- **The primary menu popover.** The action namespace's tests check that every item names a declared action and carries its command's title from the registry, and the accelerator smokes activate items' actions by their chords. The `:WolfCloseWindow` smokes perform Close Window through the command drain, and the two-window smoke reaches New Window's action through the palette and Quit's through `Ctrl+Shift+Q`. No smoke activates `win.close-tab`, though the Close Tab smoke runs its `UiAction` from the palette.
+- **The primary menu popover.** The action namespace's tests check that every item names a declared action with its command's title, and the smokes reach items' actions by their chords, the command drain and the palette. No smoke activates `win.close-tab`, though the Close Tab smoke runs its `UiAction` from the palette.
 - **The About dialog**, reachable only from that popover. The tests of [`about.rs`](../src/about.rs) and `about_notices.rs` assert its text's licence phrases, `actions.rs` pins its row and `command_action.rs` its `UiAction`.
 - **A click on the header bar's Back and Forward buttons.** The Alt+Left smoke drives the action Back activates, and the tables of [`nav_ui.rs`](../src/nav_ui.rs) cover the buttons' sensitivity and per-pane rules. [`smoke_headless/sidebar_toggles.rs`](smoke_headless/sidebar_toggles.rs) does click the sidebar's toggle group.
 - **The toggle group's insensitivity in a project-less window.** No smoke clicks the group there, and nothing asserts that `apply_selected_tab` desensitizes it.
