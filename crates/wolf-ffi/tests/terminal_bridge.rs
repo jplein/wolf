@@ -58,6 +58,8 @@ const BUTTON_LEFT: u8 = 0;
 const SCROLL_UP: u8 = 0;
 /// No `terminal_mods` bit.
 const NO_MODS: u8 = 0;
+/// The scrollback offset `terminal_scroll_to` moves to, neither the top nor the bottom.
+const SCROLL_TO_OFFSET: u64 = 10;
 
 /// `terminal_cursor_style::BAR`.
 const CURSOR_BAR: u8 = 1;
@@ -411,6 +413,47 @@ fn wheel_scrolls_the_viewport_through_scrollback() {
         at_bottom - 5,
         "a wheel scroll up of 5 lines must lower the offset by 5. Unchanged means the scroll was \
          sent down (scroll_dir::UP mapped to Down) or dropped"
+    );
+
+    handle.shutdown();
+}
+
+/// TB1. `terminal_scroll_to` moves the viewport to a row offset of the scrollback, which the
+/// scrollbar accessors report.
+#[test]
+fn scroll_to_moves_the_viewport_to_an_offset() {
+    let Some(handle) = start() else {
+        return;
+    };
+    let id = open(
+        &handle,
+        0,
+        TARGET_WINDOW,
+        "i=1; while [ $i -le 200 ]; do echo L$i; i=$((i+1)); done; exec sleep 600",
+    );
+    let bottom = wait_frame(&handle, id, "L200 on screen", |frame| {
+        has_row(frame, "L200")
+    });
+    let at_bottom = bottom.scrollbar_total() - bottom.scrollbar_len();
+    assert!(
+        at_bottom > SCROLL_TO_OFFSET && bottom.scrollbar_offset() == at_bottom,
+        "premise: 200 lines in 24 rows must leave the viewport at the bottom of more than \
+         {SCROLL_TO_OFFSET} rows of scrollback: offset {}, total {}, len {}",
+        bottom.scrollbar_offset(),
+        bottom.scrollbar_total(),
+        bottom.scrollbar_len()
+    );
+
+    handle.terminal_scroll_to(id, SCROLL_TO_OFFSET);
+    let frame = poll_frame(&handle, id, |frame| {
+        frame.scrollbar_offset() == SCROLL_TO_OFFSET
+    })
+    .unwrap_or_else(|last| last);
+    assert_eq!(
+        frame.scrollbar_offset(),
+        SCROLL_TO_OFFSET,
+        "terminal_scroll_to({id}, {SCROLL_TO_OFFSET}) must move the viewport to that offset. \
+         {at_bottom} means the call never reached the session"
     );
 
     handle.shutdown();

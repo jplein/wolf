@@ -272,8 +272,8 @@ final class PaneContainerView: NSView {
   var previewLoadedWins: Set<Int64> = []
   /// The source basename of each preview pane, keyed by the pane's bound GRID,
   /// rebuilt every wake by `syncPreviewWebViews`. Consulted by `paintStatusbar`
-  /// (to show `Preview: <name>`) and `drawScrollbars` (to suppress the synthetic
-  /// scrollbar over a web-view pane).
+  /// (to show `Preview: <name>`) and `scrollbar(of:at:)` (to give a web-view pane no
+  /// scrollbar).
   var previewNamesByGrid: [UInt64: String] = [:]
   /// The cwd/home-relative source display path of each preview pane, keyed by the
   /// pane's bound GRID, rebuilt every wake by `syncPreviewWebViews` from
@@ -338,7 +338,8 @@ final class PaneContainerView: NSView {
   var pendingTerminalKey: NSEvent?
   /// The terminal pane and button a press started a drag with, until its release.
   var terminalDrag: (pane: PaneId, button: UInt8)?
-  /// The area that reports pointer motion, for a program tracking the mouse.
+  /// The area that reports pointer motion and the pointer's leaving the view, for a program
+  /// tracking the mouse and the scrollbars' hover.
   var motionTrackingArea: NSTrackingArea?
 
   /// The grid a press/drag is targeting, set by `pressPane` and cleared by
@@ -352,10 +353,18 @@ final class PaneContainerView: NSView {
   var lastScrollGrid: UInt64?
 
   /// The live "Show scroll bars" system setting (`.legacy` = always visible;
-  /// `.overlay` = on-scroll then fade). Updated via the system notification.
+  /// `.overlay` = while held or after a scroll, then fade). Updated via the system notification.
   var scrollerStyle: NSScroller.Style = NSScroller.preferredScrollerStyle
-  /// When the most recent scroll happened, driving the `.overlay` fade.
-  var lastScrollTime: Date = .distantPast
+  /// When the last scroll, press or release on a scrollbar, or the pointer's leaving one's strip
+  /// happened, driving the `.overlay` fade.
+  var lastScrollbarActivity: Date = .distantPast
+  /// The scrollbar thumb a press holds, until its release: its pane, what the bar scrolls, and
+  /// the drag.
+  var scrollbarDrag: (pane: PaneId, target: ScrollbarTarget, drag: ScrollbarDrag)?
+  /// Runs `scrollbarFrame()` at the screen's frame interval while a thumb is held.
+  var scrollbarFrameTimer: Timer?
+  /// Whether the pointer is over a scrollbar's strip.
+  var scrollbarHovered = false
   /// What each shown pane's paint read, and the view's key, as the last render wake sampled
   /// them; `nil` before the first. `invalidateDamage()` compares the next sample with it.
   var paintedView: GridDamage.View<ViewPaintKey, PanePaintKey>?
@@ -432,6 +441,7 @@ final class PaneContainerView: NSView {
   deinit {
     NotificationCenter.default.removeObserver(self)
     scrollbarFadeTimer?.invalidate()
+    scrollbarFrameTimer?.invalidate()
   }
 
   /// Top-left origin so grid row/col map directly to (x, y) in points.

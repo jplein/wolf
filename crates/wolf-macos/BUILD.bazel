@@ -92,6 +92,7 @@ swift_library(
         "Sources/WolfKeyMap/RestartSeam.swift",
         "Sources/WolfKeyMap/ScrollAccumulator.swift",
         "Sources/WolfKeyMap/ScrollbarGeometry.swift",
+        "Sources/WolfKeyMap/ScrollbarSeam.swift",
         "Sources/WolfKeyMap/SessionPickerSeam.swift",
         "Sources/WolfKeyMap/ShortcutSeam.swift",
         "Sources/WolfKeyMap/Sidebar/SearchBudgetSeam.swift",

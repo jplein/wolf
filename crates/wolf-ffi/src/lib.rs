@@ -97,7 +97,7 @@ use discriminants::{
 // the opaque types and `wolf_ffi_start` are already crate-root `pub` items.
 pub use ffi::{
     FfiColor, FfiDropTarget, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent,
-    FfiScrollEvent, FfiViewport,
+    FfiScrollEvent, FfiScrollRows, FfiViewport,
 };
 
 /// How long [`wolf_ffi_app_state_flush`] blocks waiting for the state writer
@@ -171,6 +171,15 @@ mod ffi {
         botline: u64,
         curline: u64,
         linecount: u64,
+    }
+
+    // A window's document in screen rows, as `Snapshot.scroll_rows` holds it: the document's rows,
+    // the rows above the window's first visible row and its height.
+    #[swift_bridge(swift_repr = "struct")]
+    struct FfiScrollRows {
+        total: u64,
+        above: u64,
+        height: u64,
     }
 
     // The cursor as an editor grid frame holds it: all 0 unless `visible`, which only the frame of
@@ -353,6 +362,8 @@ mod ffi {
         fn cursor_grid(&self) -> u64;
         // The viewport of the window drawing into `grid`; all 0 when none does or the core is gone.
         fn grid_viewport(&self, grid: u64) -> FfiViewport;
+        // Window `win`'s document in screen rows; all 0 when no count holds it or the core is gone.
+        fn scroll_rows_for_win(&self, win: i64) -> FfiScrollRows;
         // Grid `grid`'s published frame, shared rather than copied; the empty frame (stamp 0, 0x0) for
         // an absent grid or a gone core.
         fn grid_frame(&self, grid: u64) -> FfiGridFrame;
@@ -366,6 +377,9 @@ mod ffi {
         // Forwards via `nvim_input_mouse("wheel", …)`; a no-op on an unrecognized direction
         // discriminant.
         fn send_scroll(&self, ev: FfiScrollEvent);
+        // Makes screen row `row` of window `win`'s document its first visible row, as a scrollbar
+        // asks; an invalid or floating window does nothing.
+        fn scroll_to_row(&self, win: i64, row: u64);
         fn resize(&self, cols: u16, rows: u16);
         // Resizes a single window `grid` (in cells); nvim echoes the authoritative
         // size back via `grid_resize`.
@@ -707,6 +721,9 @@ mod ffi {
         fn terminal_mouse(&self, id: u64, kind: u8, button: u8, x: f64, y: f64, mods: u8);
         // A wheel scroll of `lines`; `direction` per `mod scroll_dir`, the rest as terminal_mouse.
         fn terminal_scroll(&self, id: u64, direction: u8, lines: u16, x: f64, y: f64, mods: u8);
+        // Makes row `offset` of session `id`'s scrollback, as its frame's scrollbar counts rows,
+        // the first it shows, as a scrollbar asks; an offset past the bottom shows the bottom.
+        fn terminal_scroll_to(&self, id: u64, offset: u64);
         // Pane focus or window activation, reported to a program that set mode 1004.
         fn terminal_focus(&self, id: u64, gained: bool);
         // Marks session `id` shown while a pane on screen displays it; a hidden one publishes no
@@ -1291,8 +1308,7 @@ mod ffi {
         // The flat, row-major grid of resolved cells (`cols * rows` entries).
         // `FfiCell` is opaque (Vec support is generated for opaque types).
         fn cells(&self) -> Vec<FfiCell>;
-        // The viewport's first visible buffer line (0-based, per `win_viewport`), for the synthetic
-        // scrollbar; 0 when this grid has no window.
+        // The viewport's first visible buffer line (0-based, per `win_viewport`); 0 when no window.
         fn topline(&self) -> u64;
         // One past the viewport's last visible buffer line; 0 when no window.
         fn botline(&self) -> u64;
@@ -4295,6 +4311,17 @@ impl FfiViewport {
             botline: 0,
             curline: 0,
             linecount: 0,
+        }
+    }
+}
+
+impl FfiScrollRows {
+    /// All `0`, as for a window no count holds.
+    fn empty() -> Self {
+        Self {
+            total: 0,
+            above: 0,
+            height: 0,
         }
     }
 }

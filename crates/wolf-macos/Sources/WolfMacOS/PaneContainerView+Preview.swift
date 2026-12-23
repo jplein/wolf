@@ -94,7 +94,7 @@ extension PaneContainerView {
   /// whenever `body_version()` moves (the live-on-change gate; core renders a keystroke
   /// burst on its own cadence). The pane's grid is
   /// recorded in `previewNamesByGrid` so `paintStatusbar` shows `Preview: <name>`
-  /// and `drawScrollbars` suppresses the synthetic scrollbar. Web views for
+  /// and `scrollbar(of:at:)` gives the pane no scrollbar. Web views for
   /// windows that are no longer previews (or closed) are removed.
   ///
   /// A preview whose pane zoom hides stays live: its web view is kept, or created,

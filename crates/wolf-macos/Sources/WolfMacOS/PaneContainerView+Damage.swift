@@ -30,7 +30,7 @@ struct PanePaintKey: Equatable {
   let filename: String
   let path: String
   let active: Bool
-  /// The scrollbar's viewport, as `drawScrollbars` reads it.
+  /// The rows the scrollbar projects, as `scrollbar(of:at:)` reads them.
   let scrollbar: [UInt64]
 }
 
@@ -124,8 +124,8 @@ extension PaneContainerView {
         terminal.scrollbar_offset(), terminal.scrollbar_len(), terminal.scrollbar_total(),
       ]
     } else {
-      let viewport = handle.grid_viewport(grid)
-      scrollbar = [viewport.topline, viewport.botline, viewport.linecount]
+      let rows = handle.scroll_rows_for_win(panes[id]?.win ?? 0)
+      scrollbar = [rows.total, rows.above, rows.height]
     }
     let occluded = isGridOccluded(paneRect: paneRect, grid: grid, win: panes[id]?.win ?? 0)
     return PanePaintKey(

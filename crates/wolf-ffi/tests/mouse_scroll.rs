@@ -13,6 +13,8 @@
 //!   * `FfiFrame::{topline, botline, curline, linecount}() -> u64` viewport
 //!     accessors (read from `snapshot.windows[grid].viewport` in
 //!     `from_snapshot_grid`)
+//!   * `WolfCoreHandle::scroll_rows_for_win(win)` and `scroll_to_row(win, row)`, a
+//!     window's document in screen rows and a scroll to one of them
 //!
 //! The `grid: u64` threads through `wolf_core::{MouseEvent, ScrollEvent}` to
 //! `nvim_input_mouse`; the discriminants live in the `mod mouse_button` /
@@ -67,6 +69,14 @@ const DRAG_COL: u32 = 4;
 /// How many discrete wheel events to send per scroll direction. A handful guarantees
 /// `topline` moves past the few-line nudge nvim applies per `wheel` event.
 const SCROLL_BURST: usize = 5;
+
+// -- Screen rows ----------------------------------------------------------------
+/// The rows `:put` leaves: the startup buffer's empty line and the 80 it puts, each five
+/// characters, so none wraps and each is one row.
+const PUT_ROWS: u64 = 81;
+/// The row `scroll_to_row` makes the window's first: inside the document and past its first
+/// screen, with a screen of rows below it.
+const SCROLL_TO_ROW: u64 = 20;
 
 /// Clamps a grid-local `(row, col)` into the live grid `[0, rows-1] x [0, cols-1]`
 /// so a fixture cell never lands outside the (possibly smaller-than-default) grid.
@@ -243,6 +253,69 @@ fn mouse_scroll_click_drag_and_wheel() {
     );
 
     // --- 8. Shutdown: clean teardown ----------------------------------------
+    handle.shutdown();
+    drop(tmp);
+}
+
+/// FS1. `scroll_rows_for_win` reports a window's document in screen rows, `scroll_to_row`
+/// makes one of them the window's first visible row, and a window no count holds reads all 0.
+#[test]
+fn scroll_rows_follow_a_scroll_to_row() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    let handle = start_attached(tmp.path());
+    let windows = poll_last(|| live_windows(&handle), |windows| !windows.is_empty());
+    let Some(&(_, win)) = windows.first() else {
+        panic!("premise: an editor window should be live (got {windows:?})");
+    };
+
+    send_ex_command(&handle, ":put =map(range(1,80), 'printf(''%05d'', v:val)')");
+    let filled = poll_last(
+        || handle.scroll_rows_for_win(win),
+        |rows| rows.total == PUT_ROWS,
+    );
+    assert_eq!(
+        filled.total, PUT_ROWS,
+        "scroll_rows_for_win({win}) must count the {PUT_ROWS} one-row lines :put leaves. 0 means \
+         it reads no entry of Snapshot.scroll_rows for the window"
+    );
+    assert!(
+        filled.height > 0 && filled.height + SCROLL_TO_ROW < filled.total,
+        "premise: the window must be shorter than its document by more than {SCROLL_TO_ROW} rows: \
+         height {}, total {}",
+        filled.height,
+        filled.total
+    );
+
+    send_ex_command(&handle, ":1");
+    let top = poll_last(|| handle.scroll_rows_for_win(win), |rows| rows.above == 0);
+    assert_eq!(
+        top.above, 0,
+        "premise: after :1 the window must show its first row, with no row above it"
+    );
+
+    handle.scroll_to_row(win, SCROLL_TO_ROW);
+    let scrolled = poll_last(
+        || handle.scroll_rows_for_win(win),
+        |rows| rows.above == SCROLL_TO_ROW,
+    );
+    assert_eq!(
+        (scrolled.above, scrolled.total, scrolled.height),
+        (SCROLL_TO_ROW, filled.total, filled.height),
+        "scroll_to_row({win}, {SCROLL_TO_ROW}) must leave {SCROLL_TO_ROW} rows above the window, \
+         its total and height unchanged; left is (above, total, height). An unmoved above means \
+         the row never reached core, and a height in above that the fields are crossed"
+    );
+
+    let none = handle.scroll_rows_for_win(-1);
+    assert_eq!(
+        (none.total, none.above, none.height),
+        (0, 0, 0),
+        "a window handle no count holds must read all 0, not another window's rows"
+    );
+
     handle.shutdown();
     drop(tmp);
 }

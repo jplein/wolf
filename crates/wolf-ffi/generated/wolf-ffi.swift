@@ -455,6 +455,47 @@ extension __swift_bridge__$Option$FfiViewport {
         }
     }
 }
+public struct FfiScrollRows {
+    public var total: UInt64
+    public var above: UInt64
+    public var height: UInt64
+
+    public init(total: UInt64,above: UInt64,height: UInt64) {
+        self.total = total
+        self.above = above
+        self.height = height
+    }
+
+    @inline(__always)
+    func intoFfiRepr() -> __swift_bridge__$FfiScrollRows {
+        { let val = self; return __swift_bridge__$FfiScrollRows(total: val.total, above: val.above, height: val.height); }()
+    }
+}
+extension __swift_bridge__$FfiScrollRows {
+    @inline(__always)
+    func intoSwiftRepr() -> FfiScrollRows {
+        { let val = self; return FfiScrollRows(total: val.total, above: val.above, height: val.height); }()
+    }
+}
+extension __swift_bridge__$Option$FfiScrollRows {
+    @inline(__always)
+    func intoSwiftRepr() -> Optional<FfiScrollRows> {
+        if self.is_some {
+            return self.val.intoSwiftRepr()
+        } else {
+            return nil
+        }
+    }
+
+    @inline(__always)
+    static func fromSwiftRepr(_ val: Optional<FfiScrollRows>) -> __swift_bridge__$Option$FfiScrollRows {
+        if let v = val {
+            return __swift_bridge__$Option$FfiScrollRows(is_some: true, val: v.intoFfiRepr())
+        } else {
+            return __swift_bridge__$Option$FfiScrollRows(is_some: false, val: __swift_bridge__$FfiScrollRows())
+        }
+    }
+}
 public struct FfiGridCursor {
     public var visible: Bool
     public var row: UInt16
@@ -1236,6 +1277,10 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$grid_viewport(ptr, grid).intoSwiftRepr()
     }
 
+    public func scroll_rows_for_win(_ win: Int64) -> FfiScrollRows {
+        __swift_bridge__$WolfCoreHandle$scroll_rows_for_win(ptr, win).intoSwiftRepr()
+    }
+
     public func grid_frame(_ grid: UInt64) -> FfiGridFrame {
         FfiGridFrame(ptr: __swift_bridge__$WolfCoreHandle$grid_frame(ptr, grid))
     }
@@ -1254,6 +1299,10 @@ extension WolfCoreHandleRef {
 
     public func send_scroll(_ ev: FfiScrollEvent) {
         __swift_bridge__$WolfCoreHandle$send_scroll(ptr, ev.intoFfiRepr())
+    }
+
+    public func scroll_to_row(_ win: Int64, _ row: UInt64) {
+        __swift_bridge__$WolfCoreHandle$scroll_to_row(ptr, win, row)
     }
 
     public func resize(_ cols: UInt16, _ rows: UInt16) {
@@ -1734,6 +1783,10 @@ extension WolfCoreHandleRef {
 
     public func terminal_scroll(_ id: UInt64, _ direction: UInt8, _ lines: UInt16, _ x: Double, _ y: Double, _ mods: UInt8) {
         __swift_bridge__$WolfCoreHandle$terminal_scroll(ptr, id, direction, lines, x, y, mods)
+    }
+
+    public func terminal_scroll_to(_ id: UInt64, _ offset: UInt64) {
+        __swift_bridge__$WolfCoreHandle$terminal_scroll_to(ptr, id, offset)
     }
 
     public func terminal_focus(_ id: UInt64, _ gained: Bool) {

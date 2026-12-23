@@ -163,11 +163,12 @@ extension PaneContainerView {
     handle.terminal_mouse(session, kind, button, px.x, px.y, terminalMods(event))
   }
 
-  /// The terminal pane under `event`'s pointer, if the pane there is one.
+  /// The terminal pane under `event`'s pointer, if the pane there is one and the pointer is off
+  /// its scrollbar's strip, whose presses and motion are the bar's.
   private func terminalPane(at event: NSEvent) -> PaneId? {
     let point = convert(event.locationInWindow, from: nil)
     guard let pane = paneRects().first(where: { $0.1.contains(point) })?.0,
-      terminalByPane[pane] != nil
+      terminalByPane[pane] != nil, scrollbar(at: point) == nil
     else { return nil }
     return pane
   }
@@ -239,15 +240,17 @@ extension PaneContainerView {
     super.updateTrackingAreas()
     if let area = motionTrackingArea { removeTrackingArea(area) }
     let area = NSTrackingArea(
-      rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self,
-      userInfo: nil)
+      rect: .zero,
+      options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+      owner: self, userInfo: nil)
     addTrackingArea(area)
     motionTrackingArea = area
   }
 
-  /// Reports pointer motion with no button held to a terminal pane's program that tracks
-  /// the mouse.
+  /// Follows pointer motion with no button held onto or off a scrollbar's strip, and reports it
+  /// to a terminal pane's program that tracks the mouse.
   override func mouseMoved(with event: NSEvent) {
+    hoverScrollbar(at: convert(event.locationInWindow, from: nil))
     guard let pane = terminalPane(at: event), let session = terminalByPane[pane],
       handle.terminal_frame(session).mouse_tracking()
     else { return }
@@ -256,8 +259,13 @@ extension PaneContainerView {
     )
   }
 
-  /// A divider or the drawer's edge grabbed, a pane drag's press held back, or else a press
-  /// into the pane under it.
+  /// The pointer left the view, and so every scrollbar's strip.
+  override func mouseExited(with event: NSEvent) {
+    hoverScrollbar(at: nil)
+  }
+
+  /// A divider or the drawer's edge grabbed, a scrollbar pressed, a pane drag's press held back,
+  /// or else a press into the pane under it.
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
 
@@ -276,6 +284,8 @@ extension PaneContainerView {
       draggingDrawerEdge = true
       return
     }
+    // Before a pane drag's press, so a Command press on a scrollbar is the bar's.
+    if pressScrollbar(at: point) { return }
     if holdPanePress(event, at: point) { return }
     pressPane(event)
   }
@@ -307,9 +317,9 @@ extension PaneContainerView {
     }
   }
 
-  /// Moves a grabbed divider or drawer edge, follows a pane drag, or else extends the press
-  /// into a drag (visual selection under `mouse=a`), keeping the target on the pane the press
-  /// started in even when the pointer leaves it.
+  /// Moves a grabbed divider, drawer edge or scrollbar thumb, follows a pane drag, or else extends
+  /// the press into a drag (visual selection under `mouse=a`), keeping the target on the pane the
+  /// press started in even when the pointer leaves it.
   override func mouseDragged(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
 
@@ -355,6 +365,7 @@ extension PaneContainerView {
       return
     }
 
+    if dragScrollbar(to: point) { return }
     if movePaneDrag(to: point) { return }
     if terminalMotion(event, button: MouseButton.left.rawValue) { return }
     guard let grid = mouseDragGrid, let rect = paneRect(forGrid: grid) else { return }
@@ -363,8 +374,8 @@ extension PaneContainerView {
     handle.send_mouse(mouseEvent(MouseAction.drag.rawValue, grid: grid, cell: cell, event: event))
   }
 
-  /// Ends a divider or drawer-edge drag, or a pane drag's held press or drag, or else the press
-  /// into a pane.
+  /// Ends a divider, drawer-edge or thumb drag, or a pane drag's held press or drag, or else the
+  /// press into a pane.
   override func mouseUp(with event: NSEvent) {
     // Finish a divider drag: clear it and persist the resized layout.
     if activeDivider != nil {
@@ -378,6 +389,7 @@ extension PaneContainerView {
       onLayoutChanged?()
       return
     }
+    if releaseScrollbar() { return }
     if releasePaneDrag(event) { return }
     releasePane(event)
   }

@@ -196,7 +196,7 @@ final class TerminalViewFixture {
     return true
   }
 
-  /// A left-button mouse event of `type` at `point` in the container's coordinates, with
+  /// A mouse event of `type` at `point` in the container's coordinates, with
   /// `modifierFlags` held, as the window delivers one; `nil`, with the test failed, when AppKit
   /// cannot make it.
   func mouseEvent(

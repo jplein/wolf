@@ -8,7 +8,7 @@ import XCTest
 
 /// An editor pane over a live core: its rows and its block cursor paint, sampled through
 /// `OffscreenRenderer`, and a render wake marks the container for display exactly when the
-/// wake changed a row or the cursor.
+/// wake changed a row, the cursor or the rows its scrollbar projects.
 ///
 /// A capture's `cacheDisplay(in:to:)` draws the whole view, whatever was invalidated, so no
 /// pixel shows which rects a wake repainted. The wake tests read the invalidation instead,
@@ -53,6 +53,16 @@ final class EditorPaneRepaintTests: XCTestCase {
   /// The `:lua` line of R3b and R3c: `abc`, the cursor on `a`.
   private static let abcLine =
     "lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'abc'}) vim.api.nvim_win_set_cursor(0,{1,0})"
+
+  /// The `:lua` line of R4: 200 lines of 10 `W`, none wrapping, the cursor on the first.
+  private static let shortLinesLine =
+    "lua local l={} for i=1,200 do l[i]=string.rep('W',10) end"
+    + " vim.api.nvim_buf_set_lines(0,0,-1,false,l) vim.api.nvim_win_set_cursor(0,{1,0})"
+
+  /// The `:lua` line R4 types next: line 151, below the window, replaced by one of 2000 `W`,
+  /// which wraps onto more rows than it held, leaving the line count as it was.
+  private static let wrapBelowLine =
+    "lua vim.api.nvim_buf_set_lines(0,150,151,false,{string.rep('W',2000)})"
 
   /// The shown pane's grid, and where its cells paint in the container.
   private struct Pane {
@@ -350,16 +360,22 @@ final class EditorPaneRepaintTests: XCTestCase {
         + " editor repaints the whole window on every wake")
   }
 
-  /// Loads `abc` with the cursor on `a`, wakes until the grid's stamp holds across a wake, then
-  /// wakes and captures once; the pane and its stamp, or `nil` with the test failed.
+  /// Loads `abc` with the cursor on `a` and settles, as `settle` does.
   private func settleOnAbc(_ fixture: TerminalViewFixture) -> (Pane, UInt64, CALayer)? {
-    guard
-      let (pane, _) = load(
-        fixture, Self.abcLine, "row 0 reading abc with the cursor on a",
-        until: { _, read in
-          rowText(0, of: read).hasPrefix("abc") && read.cursorRow == 0 && read.cursorCol == 0
-        })
-    else { return nil }
+    settle(
+      fixture, Self.abcLine, "row 0 reading abc with the cursor on a",
+      until: { _, read in
+        rowText(0, of: read).hasPrefix("abc") && read.cursorRow == 0 && read.cursorCol == 0
+      })
+  }
+
+  /// Loads `line` until `holds`, as `load` does, wakes until the grid's stamp holds across a
+  /// wake, then wakes and captures once; the pane and its stamp, or `nil` with the test failed.
+  private func settle(
+    _ fixture: TerminalViewFixture, _ line: String, _ what: String,
+    until holds: (Pane, Oracle) -> Bool
+  ) -> (Pane, UInt64, CALayer)? {
+    guard let (pane, _) = load(fixture, line, what, until: holds) else { return nil }
     let handle = fixture.handle
     var stamp = handle.grid_frame(pane.grid).stamp()
     let settled = fixture.wake {
@@ -434,5 +450,47 @@ final class EditorPaneRepaintTests: XCTestCase {
       layer.needsDisplay(),
       "a wake after the cursor moved must mark the container for display; unmarked, the block"
         + " stays drawn on a and never appears on b")
+  }
+
+  /// R4: a wake after rows below the window grew, with no visible row, cursor or line count
+  /// changed, marks the container for display, since its scrollbar's thumb shrank.
+  func testRowsBelowTheWindowThatWrapMarkTheViewForDisplay() {
+    guard let fixture = TerminalViewFixture() else { return }
+    defer { fixture.shutdown() }
+    let handle = fixture.handle
+    let container = fixture.container
+    guard
+      let (pane, before, layer) = settle(
+        fixture, Self.shortLinesLine, "200 one-row lines with the cursor on the first",
+        until: { _, read in
+          handle.scroll_rows_for_win(container.activeWin).total == 200
+            && rowText(0, of: read).hasPrefix("WWWWWWWWWW") && read.cursorRow == 0
+            && read.cursorCol == 0
+        })
+    else { return }
+
+    fixture.typeEx(Self.wrapBelowLine)
+    var rows = handle.scroll_rows_for_win(container.activeWin)
+    let grew = fixture.live.waitFor(timeout: TerminalViewFixture.timeout) {
+      rows = handle.scroll_rows_for_win(container.activeWin)
+      return rows.total > 200
+    }
+    XCTAssertTrue(
+      grew,
+      "premise: 2000 W on line 151 must wrap onto more rows than the 200 the lines held; total"
+        + " reads \(rows.total)")
+    let read = oracle(fixture, pane)
+    let after = handle.grid_frame(pane.grid).stamp()
+    XCTAssertTrue(
+      after == before && read.cursorRow == 0 && read.cursorCol == 0,
+      "premise: a change below the window must leave the grid's stamp \(before) and the cursor"
+        + " at (0, 0), or a row or the cursor, not the rows, could mark the view: stamp \(after),"
+        + " cursor (\(read.cursorRow), \(read.cursorCol))")
+    guard grew, after == before, read.cursorRow == 0, read.cursorCol == 0 else { return }
+    container.onRenderWake()
+    XCTAssertTrue(
+      layer.needsDisplay(),
+      "a wake after the document's rows grew to \(rows.total) must mark the container for"
+        + " display; unmarked, the scrollbar keeps the thumb of 200 rows")
   }
 }

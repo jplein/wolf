@@ -10,10 +10,6 @@ extension PaneContainerView {
   private static let scrollbarTrackAlpha: CGFloat = 0.12
   /// Thumb opacity at full visibility.
   private static let scrollbarThumbAlpha: CGFloat = 0.45
-  /// How long an `.overlay` scrollbar stays fully visible after a scroll (s).
-  private static let scrollbarOverlayFadeDelay: TimeInterval = 0.9
-  /// How long an `.overlay` scrollbar takes to fade out after the delay (s).
-  private static let scrollbarOverlayFadeDuration: TimeInterval = 0.4
   /// Repaint cadence while an `.overlay` scrollbar is fading (s).
   private static let scrollbarOverlayFadeTick: TimeInterval = 1.0 / 30.0
 
@@ -365,38 +361,23 @@ extension PaneContainerView {
 
   // MARK: - Synthetic scrollbars
 
-  /// Draws a synthetic, non-interactive scrollbar in each pane's right padding
-  /// gutter, driven by that grid's `win_viewport` (topline/botline/linecount).
+  /// Draws each pane's scrollbar in its right padding gutter, where `scrollbar(of:at:)` places
+  /// it.
   ///
   /// Custom-drawn (not `NSScroller` subviews) so it composites cleanly into the
   /// single flat painting view. The track and thumb rectangles come from
-  /// `WolfKeyMap.ScrollbarGeometry`; the visibility, fade and colours stay here,
-  /// because they read AppKit state. It follows the system "Show scroll bars"
-  /// setting: `.legacy` is always visible (with a faint track); `.overlay` fades in
-  /// on scroll and out after a delay. The bar is position-only, with no thumb-drag.
+  /// `WolfKeyMap.ScrollbarGeometry`; the colours stay here, and the opacity follows
+  /// `WolfKeyMap.ScrollbarFade` by the system "Show scroll bars" setting: `.legacy` is always
+  /// visible (with a faint track); `.overlay` shows while the pointer is over a bar or holds
+  /// a thumb, and after a scroll, then fades out after a delay.
   private func drawScrollbars(_ rects: [(PaneId, CGRect)], ctx: CGContext) {
     let alpha = currentScrollbarAlpha()
     guard alpha > 0 else { return }
 
     for (id, paneRect) in rects {
-      guard needsToDraw(paneRect), let grid = panes[id]?.boundGrid else { continue }
-      // A preview pane hosts a WKWebView (with its own scrolling), so suppress
-      // the synthetic scrollbar over it.
-      if previewNamesByGrid[grid] != nil { continue }
-      let viewport: (top: UInt64, bottom: UInt64, count: UInt64)
-      if let session = terminalByPane[id] {
-        let frame = handle.terminal_frame(session)
-        let offset = frame.scrollbar_offset()
-        viewport = (offset, offset + frame.scrollbar_len(), frame.scrollbar_total())
-      } else {
-        let editor = handle.grid_viewport(grid)
-        viewport = (editor.topline, editor.botline, editor.linecount)
+      guard needsToDraw(paneRect), let bar = scrollbar(of: id, at: paneRect)?.bar else {
+        continue
       }
-      guard
-        let bar = ScrollbarGeometry(
-          paneRect: rect(from: paneRect), gridRect: rect(from: gridRect(ofPane: paneRect)),
-          topline: viewport.top, botline: viewport.bottom, linecount: viewport.count)
-      else { continue }
 
       let radius = CGFloat(ScrollbarGeometry.thickness / 2)
       if scrollerStyle == .legacy {
@@ -418,25 +399,20 @@ extension PaneContainerView {
     ctx.fillPath()
   }
 
-  /// The current scrollbar opacity: 1 always for `.legacy`; for `.overlay`, 1
-  /// while within the fade delay after the last scroll, then ramping to 0 over the
-  /// fade duration.
-  private func currentScrollbarAlpha() -> CGFloat {
-    guard scrollerStyle == .overlay else { return 1.0 }
-    let elapsed = Date().timeIntervalSince(lastScrollTime)
-    if elapsed < Self.scrollbarOverlayFadeDelay {
-      return 1.0
-    }
-    let fade = (elapsed - Self.scrollbarOverlayFadeDelay) / Self.scrollbarOverlayFadeDuration
-    return CGFloat(max(0.0, 1.0 - fade))
+  /// The current scrollbar opacity, by `ScrollbarFade`.
+  func currentScrollbarAlpha() -> CGFloat {
+    CGFloat(
+      ScrollbarFade.alpha(
+        overlay: scrollerStyle == .overlay, held: scrollbarHeld,
+        elapsed: Date().timeIntervalSince(lastScrollbarActivity)))
   }
 
   /// Marks scroll activity (so the `.overlay` scrollbar shows) and arms the fade
-  /// tick timer; a no-op repaint trigger for `.legacy` (always visible).
+  /// tick timer unless a bar is held; a no-op repaint trigger for `.legacy` (always visible).
   func scrollbarActivity() {
-    lastScrollTime = Date()
+    lastScrollbarActivity = Date()
     needsDisplay = true
-    guard scrollerStyle == .overlay, scrollbarFadeTimer == nil else { return }
+    guard scrollerStyle == .overlay, !scrollbarHeld, scrollbarFadeTimer == nil else { return }
     scrollbarFadeTimer = Timer.scheduledTimer(
       withTimeInterval: Self.scrollbarOverlayFadeTick, repeats: true
     ) { [weak self] _ in
@@ -444,10 +420,11 @@ extension PaneContainerView {
     }
   }
 
-  /// One `.overlay` fade tick: repaint, and stop the timer once fully faded.
+  /// One `.overlay` fade tick: repaint, and stop the timer once fully faded, or once a bar is
+  /// held, whose end arms it again.
   private func scrollbarFadeTick() {
     needsDisplay = true
-    if currentScrollbarAlpha() <= 0 {
+    if scrollbarHeld || currentScrollbarAlpha() <= 0 {
       scrollbarFadeTimer?.invalidate()
       scrollbarFadeTimer = nil
     }

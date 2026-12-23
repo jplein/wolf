@@ -13,6 +13,8 @@ typedef struct __swift_bridge__$FfiGridSize { uint16_t cols; uint16_t rows; } __
 typedef struct __swift_bridge__$Option$FfiGridSize { bool is_some; __swift_bridge__$FfiGridSize val; } __swift_bridge__$Option$FfiGridSize;
 typedef struct __swift_bridge__$FfiViewport { uint64_t topline; uint64_t botline; uint64_t curline; uint64_t linecount; } __swift_bridge__$FfiViewport;
 typedef struct __swift_bridge__$Option$FfiViewport { bool is_some; __swift_bridge__$FfiViewport val; } __swift_bridge__$Option$FfiViewport;
+typedef struct __swift_bridge__$FfiScrollRows { uint64_t total; uint64_t above; uint64_t height; } __swift_bridge__$FfiScrollRows;
+typedef struct __swift_bridge__$Option$FfiScrollRows { bool is_some; __swift_bridge__$FfiScrollRows val; } __swift_bridge__$Option$FfiScrollRows;
 typedef struct __swift_bridge__$FfiGridCursor { bool visible; uint16_t row; uint16_t col; uint8_t shape; uint32_t cell_percentage; uint32_t fill; uint32_t glyph; } __swift_bridge__$FfiGridCursor;
 typedef struct __swift_bridge__$Option$FfiGridCursor { bool is_some; __swift_bridge__$FfiGridCursor val; } __swift_bridge__$Option$FfiGridCursor;
 typedef struct __swift_bridge__$FfiDropTarget { bool found; uint64_t pane; uint8_t edge; double x; double y; double w; double h; } __swift_bridge__$FfiDropTarget;
@@ -661,11 +663,13 @@ struct __swift_bridge__$FfiColor __swift_bridge__$WolfCoreHandle$default_fg(void
 struct __swift_bridge__$FfiColor __swift_bridge__$WolfCoreHandle$default_bg(void* self);
 uint64_t __swift_bridge__$WolfCoreHandle$cursor_grid(void* self);
 struct __swift_bridge__$FfiViewport __swift_bridge__$WolfCoreHandle$grid_viewport(void* self, uint64_t grid);
+struct __swift_bridge__$FfiScrollRows __swift_bridge__$WolfCoreHandle$scroll_rows_for_win(void* self, int64_t win);
 void* __swift_bridge__$WolfCoreHandle$grid_frame(void* self, uint64_t grid);
 uint64_t __swift_bridge__$WolfCoreHandle$snapshot_generation(void* self);
 void __swift_bridge__$WolfCoreHandle$send_key(void* self, struct __swift_bridge__$FfiKeyEvent ev);
 void __swift_bridge__$WolfCoreHandle$send_mouse(void* self, struct __swift_bridge__$FfiMouseEvent ev);
 void __swift_bridge__$WolfCoreHandle$send_scroll(void* self, struct __swift_bridge__$FfiScrollEvent ev);
+void __swift_bridge__$WolfCoreHandle$scroll_to_row(void* self, int64_t win, uint64_t row);
 void __swift_bridge__$WolfCoreHandle$resize(void* self, uint16_t cols, uint16_t rows);
 void __swift_bridge__$WolfCoreHandle$resize_grid(void* self, uint64_t grid, uint16_t cols, uint16_t rows);
 void* __swift_bridge__$WolfCoreHandle$drain_intents(void* self);
@@ -786,6 +790,7 @@ void __swift_bridge__$WolfCoreHandle$terminal_text(void* self, uint64_t id, void
 void __swift_bridge__$WolfCoreHandle$terminal_paste(void* self, uint64_t id, void* text);
 void __swift_bridge__$WolfCoreHandle$terminal_mouse(void* self, uint64_t id, uint8_t kind, uint8_t button, double x, double y, uint8_t mods);
 void __swift_bridge__$WolfCoreHandle$terminal_scroll(void* self, uint64_t id, uint8_t direction, uint16_t lines, double x, double y, uint8_t mods);
+void __swift_bridge__$WolfCoreHandle$terminal_scroll_to(void* self, uint64_t id, uint64_t offset);
 void __swift_bridge__$WolfCoreHandle$terminal_focus(void* self, uint64_t id, bool gained);
 void __swift_bridge__$WolfCoreHandle$set_terminal_shown(void* self, uint64_t id, bool shown);
 void __swift_bridge__$WolfCoreHandle$resize_terminal(void* self, uint64_t id, uint16_t cols, uint16_t rows, uint32_t cell_w_px, uint32_t cell_h_px);

@@ -14,9 +14,9 @@ use crate::{
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiDropTarget, FfiEndReply, FfiFileSearch, FfiFrame, FfiGridFrame,
     FfiGridSize, FfiHistoryEntry, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem,
-    FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch,
-    FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer,
-    FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
+    FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent,
+    FfiScrollRows, FfiSearch, FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo, FfiToast,
+    FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
 use wolf_core::markdown::preview_colour_properties;
@@ -84,6 +84,17 @@ impl WolfCoreHandle {
                 if let Some(core) = self.core.borrow().as_ref() {
                     core.send_scroll(scroll);
                 }
+            }
+        })
+    }
+
+    /// Makes screen row `row` of window `win`'s document its first visible row, as a scrollbar's
+    /// drag or click asks, through [`WolfCore::scroll_to_row`]. A no-op once the core is shut
+    /// down.
+    pub fn scroll_to_row(&self, win: i64, row: u64) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.scroll_to_row(win, row);
             }
         })
     }
@@ -162,8 +173,8 @@ impl WolfCoreHandle {
         })
     }
 
-    /// The viewport of the window drawing into `grid`, for the synthesized scrollbar; all `0`
-    /// when no window does or the core is shut down.
+    /// The viewport of the window drawing into `grid`; all `0` when no window does or the core is
+    /// shut down.
     #[must_use]
     pub fn grid_viewport(&self, grid: u64) -> FfiViewport {
         guarded(Some(self), FfiViewport::empty(), || {
@@ -177,6 +188,25 @@ impl WolfCoreHandle {
                 botline: viewport.botline,
                 curline: viewport.curline,
                 linecount: viewport.linecount,
+            }
+        })
+    }
+
+    /// Window `win`'s document in screen rows, its [`wolf_core::Snapshot::scroll_rows`] entry,
+    /// which a scrollbar is measured in; all `0` when no count holds the window or the core is
+    /// shut down.
+    #[must_use]
+    pub fn scroll_rows_for_win(&self, win: i64) -> FfiScrollRows {
+        guarded(Some(self), FfiScrollRows::empty(), || {
+            let borrow = self.core.borrow();
+            let rows = borrow
+                .as_ref()
+                .and_then(|core| core.read_snapshot().scroll_rows.get(&win).copied())
+                .unwrap_or_default();
+            FfiScrollRows {
+                total: rows.total,
+                above: rows.above,
+                height: rows.height,
             }
         })
     }
@@ -2126,6 +2156,17 @@ impl WolfCoreHandle {
                         alt: mods & terminal_mods::ALT != 0,
                     },
                 );
+            }
+        })
+    }
+
+    /// Moves session `id`'s viewport so that row `offset` of its scrollback is its first, as a
+    /// scrollbar's drag or click asks, through [`WolfCore::terminal_scroll_to`]. A no-op for an
+    /// unknown id or once the core is shut down.
+    pub fn terminal_scroll_to(&self, id: u64, offset: u64) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.terminal_scroll_to(TerminalId(id), offset);
             }
         })
     }
