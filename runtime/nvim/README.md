@@ -68,6 +68,8 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 
 **A window's rows for its scrollbar are counted in `init.lua` by `nvim_win_text_height`, and no scroll counts the whole document** ([costs](../../notes/wolf-core/scroll-rows.md)). `wolf_scroll_to_row` scrolls by Neovim's own `<C-e>` and `<C-y>`, never by a view restore, as [its entry](../../specs/init-lua-contract.md#wolf_scroll_to_rowwin-row) gives.
 
+**No scroll leaves a window past its last screen, and no key is mapped for it**: the row tracking scrolls a window back by Neovim's own `<C-y>` before the redraw, on `WinScrolled`, a change to its text and a `SafeState` check, as [its entry](../../specs/init-lua-contract.md#wolf_setup_scroll_rowschan) gives ([why](../../notes/runtime-nvim-decisions.md#the-scroll-limit)).
+
 **The Markdown cursor and dirty notifications go only to a [previewed](../../specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer, and once when a preview of it opens** ([why](../../notes/runtime-nvim-decisions.md#markdown-notifications)).
 
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
@@ -81,6 +83,7 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 - The command history holds a routed line as `:WolfEx <line>`, which runs the same when recalled.
 - A `:qa` that a session server refuses for a running program has already ended the tab's waits with `0`, since the server refuses after `do_quit` has notified it.
 - `:q!` on a pane that is not the tab's last hides its buffer with the changes, where Neovim's own unloads it, so a later `:q!` on the last pane refuses on that buffer with E162.
+- `wolf_scroll_to_row` in insert mode moves a cursor past the end of its line onto the line's last character, as its `:normal!` does, so the next typed character lands before it ([measurement](../../notes/wolf-core/scroll-rows.md#what-stops-a-scroll-at-the-last-screen)).
 - The tabpage lockout is best-effort: obscure typed variants, user abbreviations of the `:tab*` commands and scripted `nvim_*` tabpage calls are not caught.
 - Crash recovery of unsaved edits is best-effort. A SIGKILL or OOM skips Neovim's `preserve_exit`, so only edits synced to the swap before the kill are recoverable.
 - A file whose full or resolved path is longer than `SWAP_NAME_MAX` has no swap, so its unsaved edits are not crash-recoverable and a startup `Untitled.md` there is not claimed against a sibling Neovim. A stale swap under a shared cut name is kept, so a forcing Save As onto a sibling with that cut name fails with E768 until the swap is removed by hand.

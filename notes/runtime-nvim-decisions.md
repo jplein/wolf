@@ -1,6 +1,6 @@
 # Decisions of `runtime/nvim/`
 
-Last verified at commit `c387ce60d4a194641d655c5d0c540af52f60e883`.
+Last verified at commit `88b10801c5e5adba6d663162fc4095e5c8cb8bcb`.
 
 The rationale for the decisions in [`runtime/nvim/README.md`](../runtime/nvim/README.md). The measurements behind the options are in [the captive Neovim's options](captive-nvim-options.md), those behind the command-line routing in [its own note](captive-nvim-command-line.md), and the mechanisms in [the `init.lua` mirror](runtime/nvim/init.lua.md).
 
@@ -59,6 +59,14 @@ What every window shows, its full width and its preview source travel in one `wo
 ## Current-file notifications
 
 One `:edit` of an unloaded file fires three of `wolf_current_file`'s events with the same state, and of a loaded one two, each a notification core must decode and compare with what it holds. The skip stays exact because core applies notifications in order and a restart starts both sides over.
+
+## The scroll limit
+
+Neovim has no option that stops a scroll at a window's last screen: near the end, `<C-e>`, the wheel, `<C-f>`, `zt` and `zz` scroll a window past it, up to its last row at the top. So the row tracking scrolls a window back while it shows rows past the end, by `<C-y>` for the reason `wolf_scroll_to_row` scrolls by `<C-e>` and `<C-y>`. It counts those rows afresh, since the counts lag an edit and a fold opened with no edit, which would stop a scroll short of the end.
+
+`WinScrolled` fires before the redraw, but a clamp there alone lets an overshoot reach the UI: Neovim records each window's view before it runs the callback, so after the callback scrolls a window back, a scroll that returns it to the recorded view fires none. The `SafeState` check catches that scroll before the redraw ([measurement](wolf-core/scroll-rows.md#what-stops-a-scroll-at-the-last-screen)).
+
+No key is mapped to stop at the limit, since with the check no flushed frame of `<C-e>`, `<ScrollWheelDown>`, `<C-d>` or `<C-f>` shows past it, and a user's own mapping of a key stays the user's. A pane grown taller waits for the count, since a grid resize fires no event and `wolf_recount_scroll_rows` schedules the count.
 
 ## Markdown notifications
 
