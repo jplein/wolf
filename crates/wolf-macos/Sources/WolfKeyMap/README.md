@@ -15,6 +15,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 ## Conventions
 
+- `wolf_key_map` in [`../../BUILD.bazel`](../../BUILD.bazel) lists this module's sources one by one, subdirectories included, so a new file joins its `srcs`. A file left out compiles into nothing, and a test of it fails to build with its type not in scope.
 - Pane geometry is `Double` and the `Rect` of `PaneLayout.swift`, never `CGFloat` or `CGRect`. Only the window-state seams under `Persistence/` import CoreGraphics, for a window's frame.
 - A seam takes the home directory, a directory check, a privileged step or a scheduled run as a value or a closure, so a test passes a value or runs the closure by hand.
 - A mirror of a `wolf-ffi` discriminant module is an enum conforming to `BridgeDiscriminant`, never a constant: one case per constant, named its lowerCamelCase, whose raw value is the constant's value. `BridgeDiscriminantTests` checks every mirror against its module ([Discriminants](../../../wolf-ffi/src/README.md#discriminants)).
@@ -35,6 +36,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 - `PaneLayout` is the tree core's [pane model](../../../../specs/pane-model.md) publishes, decoded from the bridge's columns, and its pixel geometry; it changes no tree. The drawer is outside it, and `DrawerLayout` splits the pane area between the tree and the drawer ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#the-drawer-is-outside-the-pane-tree)).
 - `PaneGeometry`'s column cap places everything a pane paints: its grid at `paintOffsetX`, its statusbar text through `StatusbarTextSpan`, the occlusion test, and a preview's page through `PreviewWidthSeam`. Each rests on the cap `PaneContainerView.geometry(for:fullWidth:)` applies to `gridRect(ofPane:)`, so they change together ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#one-column-cap-places-a-panes-content)).
+- `PaneDragSeam` decides which press arms a pane drag, when it starts, and what its release and Escape do. Whether a pane may be dragged and where it drops are core's `may_drag_pane` and `drop_target`, which the view asks and passes in ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#a-pane-drag-holds-its-press)).
 
 ## Rendering and wakes
 

@@ -138,6 +138,12 @@ Hidden terminal views and preview web views are kept with `isHidden` set, never 
 
 The view never sends `pane_focus` for a pane the zoom hides, which core would answer by unzooming ([Zoom](../specs/pane-model.md#zoom)). `mouseDown` hit-tests `paneRects()`, which holds only the shown panes, and `focusPreviewPane(win:)` answers a click in a preview web view, which AppKit never delivers to a hidden view.
 
+## A pane drag
+
+A drag's decisions are `PaneDragSeam`'s ([why](crates-wolf-macos-Sources-WolfKeyMap-decisions.md#a-pane-drag-holds-its-press)). While it holds a press or drags a pane, the wheel and a right or middle press do nothing, so no mouse event reaches Neovim or a terminal until the drag ends.
+
+A preview's `WKWebView` takes AppKit's mouse events itself, so `PreviewWebView` asks its container to hold a left press, passes on the motion and release of one it holds, and takes back through `super` a press the container finds to be a click. Measured in a scratch program, `mouseDown(with:)` and `mouseUp(with:)` called on a `WKWebView` deliver `mousedown` and `click` to its page. A Command-click on a link reaches the navigation delegate as `.linkActivated` with the main frame its target, which `PreviewNavigationDelegate` follows as it follows a plain click.
+
 ## Nerd Font icons
 
 Every grid face, in the Neovim grid and the terminal panes alike, falls back to the bundled [Symbols Nerd Font Mono](../bazel/nerd-fonts-symbols/README.md) for a glyph it lacks, so the Private Use Area icons that prompts, `ls` replacements and Neovim plugins print render under any configured family, as in Ghostty. The cascade list is built in [`CellMetrics`](../crates/wolf-macos/Sources/WolfMacOS/CellMetrics.swift).
@@ -163,6 +169,8 @@ The painter reads the device scale from the context, as `abs(convertToDeviceSpac
 An empty tab's empty state covers the whole editor area, and a refusal of a route that acted in that tab, such as Open Recent whose session cannot be opened, shows in that tab's toast. So `PaneContainerView.addEmptyState(_:)` inserts the empty state below `toastView`, and the stacking runs panes, terminal and web views, empty state, toast, command line, completion popup, crash overlay, as GNOME's does.
 
 Terminal and preview web views then go below `overlayFloor`, the empty state when there is one, and not below the toast. AppKit puts a view inserted below a sibling directly under it: in a scratch program, after the toast, the empty state below it, a terminal below the empty state and a web view below the toast, `subviews` read `terminal, empty, web, toast`, a web view over the empty state.
+
+A pane drag's fill, `PaneDropOverlayView`, is inserted below `overlayFloor` each time it shows, so it lies above every terminal and web view, one added since the last drag included.
 
 ## Present limitations
 

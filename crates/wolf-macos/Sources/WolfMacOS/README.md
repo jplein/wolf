@@ -35,6 +35,7 @@ Its subdirectories are folders of this module, not modules, and this README cove
 - A painter fills a whole row's backgrounds before it draws the row's glyphs ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and a drawing subview of `PaneContainerView` clips to its bounds ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
 - A terminal view or a preview web view a [zoom](../../../../specs/pane-model.md#zoom) hides is kept with `isHidden` set, never removed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
 - A click that focuses a pane goes through `focusClickedPane`, which sends `pane_focus` ([Focus](../../../../specs/pane-model.md#focus), [why](../../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
+- A pane drag starts from a left press on a pane's title strip, or anywhere in it with Command, that `may_drag_pane` allows, moved past `PaneDragSeam.threshold` ([Moving a pane](../../../../specs/pane-model.md#moving-a-pane)). The view holds the press back until then, and delivers it as a click when the button comes up short, so no mouse event of a drag, a wheel's or another button's included, reaches Neovim or a terminal ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-pane-drag)).
 - A site that refuses or fails a user action says why through `PaneContainerView.refuse(_:)`, and a programming error or developer diagnostic through `NSLog` alone.
 
 ## Terminal panes
@@ -49,10 +50,11 @@ Its subdirectories are folders of this module, not modules, and this README cove
 - `WolfKeyMap`'s `PreviewScrollSeam`, `PaneContainerView+Preview.swift`, `PreviewScrollStateHandler` and `PreviewNavigationDelegate` share a model of how a document reaches its web view; read [it](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view) before changing any of them.
 - A preview's web view spans its pane below the statusbar strip, and its page caps its own content ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width)).
 - A responder between a preview's web view and the window passes every command it does not handle on to `super` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview)).
+- A preview's web view is a `PreviewWebView`, which hands its container a press that arms a pane drag and takes back one that turns out a click ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-pane-drag)).
 
 ## Overlays and chrome
 
-- Terminal and preview web views go below `PaneContainerView.overlayFloor`, and the empty state below the toast ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-empty-state-below-the-toast)).
+- Terminal and preview web views go below `PaneContainerView.overlayFloor`, a pane drag's fill directly below it each time it shows, and the empty state below the toast ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-empty-state-below-the-toast)).
 - A view whose layer takes a dynamic system colour re-resolves it in `viewDidChangeEffectiveAppearance()`, inside `performAsCurrentDrawingAppearance`.
 - No window or view sets its own `appearance`: each inherits the `NSApp.appearance` that `AppDelegate` forces from Wolf's resolved appearance ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-titlebar)).
 - Only `MainWindow` sets the toolbar's sidebar control selection, through `SidebarToolbarSeam` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toolbar)).

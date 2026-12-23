@@ -57,3 +57,9 @@ AppKit tints a selected source-list label only while its row view is emphasized,
 `RestoreSeam.SavedTab` and `SavedPaneNode` project a saved tab for the views, and hold only what the views restore: no terminal's number or name, and no count of started terminals. Every commit writes a launch's orphan back until a later attach opens it, and a write of its projection would drop those fields, so a restored session would forget its terminals' names and number them again ([application-state §5](../specs/application-state.md#5-restoring-at-launch)).
 
 So the orphan carries the `FfiAppTab` launch read, which holds every field, and `wolf_ffi_app_state_add_loaded_tab` pushes it whole. Mirroring the fields in the projection instead would keep a second model of the saved tab to extend with every field the Rust one gains. GNOME carries its orphans whole too, as `TabEntry::Saved` from `state_seam::unopened_window`.
+
+## A pane drag holds its press
+
+A press that arms a pane drag is held back rather than sent and taken back, because Neovim moves its cursor and a terminal's program acts on a press at once, and none of a drag's events may reach either. A press released short of `PaneDragSeam.threshold` is then delivered with its release, so a click on a title strip, or with Command, does what it does with no drag, at the release rather than the press.
+
+AppKit has no system drag threshold, so the seam names its own, compared along each axis as the drag tracker of Apple's LightTable sample compares its own. Escape cancels a held press or a drag and is taken, so Neovim never sees it; with no drag, Escape is Neovim's.
