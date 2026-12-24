@@ -1,5 +1,5 @@
-/* PreviewTheme::Default: colors only, over base.css. `hr` is painted by `border-top-color`, never
- * `background-color`. See specs/markdown-stylesheet.md#border-compensation */
+/* PreviewTheme::Traditional: colors only, over base.css. `hr` is painted by `border-top-color`,
+ * never `background-color`. See specs/markdown-stylesheet.md#border-compensation */
 
 /* Each colour is Neovim's, from a custom property on the root element, else this palette's own.
  * See specs/markdown-stylesheet.md#colours */

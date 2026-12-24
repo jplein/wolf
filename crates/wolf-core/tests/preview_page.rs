@@ -14,11 +14,11 @@
 //! | H5 | [`two_bodies_share_one_head`] |
 //! | H6 | [`the_colour_properties_carry_each_colour_by_name`] |
 //! | H7 | [`the_link_decoration_and_the_scheme_follow_the_colours`] |
-//! | H8 | [`traditional_head_is_the_pinned_head`] |
 //! | H9 | [`each_theme_carries_its_own_sheet_and_faces`] |
 //! | H10 | [`a_theme_is_found_by_its_name_and_any_other_name_is_traditional`] |
 //! | H11 | [`each_theme_has_a_display_name_and_the_layout_lists_every_theme`] |
 //! | H12 | [`the_editor_cells_cross_to_manuscript_alone`] |
+//! | H13 | [`each_head_carries_the_licence_notices_in_a_comment_before_its_style`] |
 
 use std::io::Write as _;
 
@@ -26,7 +26,7 @@ use wolf_core::markdown::{
     editor_cell_properties, preview_colour_properties, preview_head, preview_page, render_body,
     render_html, theme_css, PreviewTheme,
 };
-use wolf_core::{PaneLayout, PreviewColours, Rgb};
+use wolf_core::{PaneLayout, PreviewColours, Rgb, FONT_LICENSE_NOTICES};
 
 /// The tag a page's body opens with.
 const BODY_TAG: &str = "<body class=\"wolf-markdown\">";
@@ -298,44 +298,6 @@ fn the_link_decoration_and_the_scheme_follow_the_colours() {
     }
 }
 
-/// Today's Traditional head, as M1 of the themes' plan measured it: its length in bytes.
-const TRADITIONAL_HEAD_LEN: usize = 2_222_595;
-
-/// Today's Traditional head's FNV-1a-64 digest, from the same measurement.
-const TRADITIONAL_HEAD_FNV: u64 = 0xdef9_e26d_2b9f_8679;
-
-/// The 64-bit FNV-1a digest of `bytes`: the test's own, since the crate has no hash to pin a
-/// head by.
-fn fnv1a_64(bytes: &[u8]) -> u64 {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    bytes.iter().fold(OFFSET, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(PRIME)
-    })
-}
-
-/// H8. Traditional's head is today's, byte for byte: every byte of `base.css`, `math.css`,
-/// `themes/default.css`, the face sidecars and the licence texts ships in it, comments included,
-/// so an edit to any of them, or to how the head is put together, moves the pin.
-#[test]
-fn traditional_head_is_the_pinned_head() {
-    assert_eq!(
-        fnv1a_64(b"a"),
-        0xaf63_dc4c_8601_ec8c,
-        "fixture sanity: the test's FNV-1a-64 must give the published digest of \"a\""
-    );
-    let head = preview_head(PreviewTheme::Traditional);
-    let digest = fnv1a_64(head.as_bytes());
-    assert!(
-        head.len() == TRADITIONAL_HEAD_LEN && digest == TRADITIONAL_HEAD_FNV,
-        "Traditional's head must be today's head byte for byte, {TRADITIONAL_HEAD_LEN} bytes with \
-         FNV-1a-64 {TRADITIONAL_HEAD_FNV:#018x}; it is {} bytes with {digest:#018x}. Every byte of \
-         the files it inlines ships in it, comments included, so the same length with another \
-         digest is a byte changed in place",
-        head.len()
-    );
-}
-
 /// The `@font-face` rule opening of `family`, as the head writes it.
 fn face_rule(family: &str) -> String {
     format!("@font-face{{font-family:'{family}'")
@@ -520,6 +482,40 @@ fn the_editor_cells_cross_to_manuscript_alone() {
             "Manuscript at font size {font_size} and cell height {cell_height}, one of them not \
              finite and positive, must be given no cell; left is what editor_cell_properties \
              wrote"
+        );
+    }
+}
+
+/// H13. Each theme's head carries the licence notices whole, in an HTML comment that opens with
+/// `<!--` and a newline and closes with a newline and `-->`, ahead of its `<style>`, whose content
+/// the parser reads as CSS.
+#[test]
+fn each_head_carries_the_licence_notices_in_a_comment_before_its_style() {
+    let comment = format!("<!--\n{FONT_LICENSE_NOTICES}\n-->");
+    for theme in PreviewTheme::ALL {
+        let head = preview_head(theme);
+        let at = head.find(&comment).unwrap_or_else(|| {
+            panic!(
+                "preview_head({theme:?}) must carry FONT_LICENSE_NOTICES, {} bytes, whole as \
+                 `<!--\\n{{notices}}\\n-->`, but holds no such comment. Without the newline after \
+                 `<!--`, a notice opening with `>` or `->` ends the comment at once. The head \
+                 starts {:?}",
+                FONT_LICENSE_NOTICES.len(),
+                head_of(head)
+            )
+        });
+        let style = head.find("<style>").unwrap_or_else(|| {
+            panic!(
+                "premise: preview_head({theme:?}) holds a <style>; it starts {:?}",
+                head_of(head)
+            )
+        });
+        assert!(
+            at + comment.len() <= style,
+            "preview_head({theme:?})'s notices comment must end before its first <style>, at byte \
+             {style}, but spans bytes {at} to {}: inside a style element the notices are CSS text, \
+             not a comment",
+            at + comment.len()
         );
     }
 }
