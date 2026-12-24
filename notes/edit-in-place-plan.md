@@ -1,6 +1,6 @@
 # Edit in place plan
 
-Last verified at commit `05adb391a0b6576b1f783ae9bc5766765ede106d`.
+Last verified at commit `8d3e512d993baf3476e9dd46094378220946342e`.
 
 A plan for editing Markdown in place: the document is shown rendered, and the block under the cursor is shown as raw source, which the page draws from a Neovim character grid. It is a planning report. No source file changes with it, and each claim about the code was checked against the commit above.
 
@@ -37,7 +37,7 @@ Each is settled. The sections after this one hold the design and the reasons.
 9. Neovim owns the slot's height. The page owns its width.
 10. In Visual mode every selected unit is raw.
 11. Search matches outside the active range are projected onto the rendered text.
-12. `incsearch` and `inccommand` are off while a command line entered from a window that shows its page is open, and Wolf shows the tentative match itself.
+12. `incsearch` and `inccommand` are off while a command line entered from a window that shows its page is open, and the page shows nothing of the pattern until the line closes.
 13. Underneath, editing in place is a third kind of content pane. To the user it is an edit pane in a mode.
 14. One durable setting per machine, flipped by Toggle Edit in Place, decides the mode of an edit pane as it is made.
 15. A click on rendered text moves the cursor to the best guess at the source position under it.
@@ -288,11 +288,11 @@ A match with no rendered text, such as one inside a link's address or one coveri
 
 ### Incremental search
 
-With `incsearch` on, Neovim scrolls the window to the tentative match while the pattern is typed, and fires no `CursorMoved` until Enter ([measurement](edit-in-place-measurements-search.md#the-view-during-incremental-search)). The unit window would show lines from elsewhere in the buffer, with nothing telling `init.lua` to retarget.
+With `incsearch` on, Neovim scrolls the window to the match while the pattern is typed, and fires no `CursorMoved` until Enter ([measurement](edit-in-place-measurements-search.md#the-view-during-incremental-search)). The unit window would show lines from elsewhere in the buffer, with nothing telling `init.lua` to retarget.
 
-So while a command line entered from a window that shows its page is open, `init.lua` holds `incsearch` and `inccommand` off, and Wolf shows the tentative match, as [The held options](../specs/edit-in-place.md#the-held-options) specifies. On each change of a `/` or `?` line, `init.lua` sends the matches of the pattern typed so far with the current one, which the page paints through the projection and scrolls to. The cursor and the active range stay where they are until Enter, and on `<Esc>` the page scrolls back.
+So while a command line entered from a window that shows its page is open, `init.lua` holds `incsearch` and `inccommand` off, as [The held options](../specs/edit-in-place.md#the-held-options) specifies, and the page shows nothing of the pattern until the line closes. The cursor and the active range stay where they are until Enter.
 
-A `:` line holds both options too, since with `incsearch` alone `:%s/pat` still moves the window's view to the first match, and `inccommand` draws its preview in the window's rows, so a live preview for `:s` is left out. A current match inside the active range is a window-local match in `CurSearch`, which the range's rows draw. Wolf reads the pattern out of the command line itself, and ends it at a terminator inside `[]`, where Neovim reads on.
+A `:` line holds both options too, since with `incsearch` alone `:%s/pat` still moves the window's view to the first match, and `inccommand` draws its preview in the window's rows, so a live preview for `:s` is left out.
 
 ## Open questions
 
@@ -316,7 +316,7 @@ Steps 1 to 9 are done. Step 1 was done by a prototype and a probe outside this r
 
 Step 6 is built on both front-ends: core, `init.lua` and the page logic hold the page's view, the slice, the cursor's rule during a scroll, the follow rule and the remapped scroll commands, and both front-ends forward the view. Step 7 is built in `init.lua`: the range over a selection, the `ModeChanged` refit, the held range rows and a slice that moves no cursor in a selection, which both front-ends draw as they draw any range.
 
-Step 8 is built: core maps source ranges to a page's rendered text and back, the page logic paints them in `Search`'s and `CurSearch`'s colours, and both front-ends hand each edit-in-place page the string of Neovim's matches, which carries the tentative match while a search pattern is typed. Step 9 is built on both front-ends: the page logic's `hit(x, y)`, the `PageMouse` route, what core does for each kind of target, `wolf_page_click` and the retarget a click makes, with each front-end forwarding its page's presses, drags and releases.
+Step 8 is built: core maps source ranges to a page's rendered text and back, the page logic paints them in `Search`'s colours, and both front-ends hand each edit-in-place page the string of Neovim's matches. Step 9 is built on both front-ends: the page logic's `hit(x, y)`, the `PageMouse` route, what core does for each kind of target, `wolf_page_click` and the retarget a click makes, with each front-end forwarding its page's presses, drags and releases.
 
 1. Prototype the presentation on both hosts, and measure the candidates for [the unit window](#which-window).
 2. The unit table in core, with its partition property test.
@@ -325,5 +325,5 @@ Step 8 is built: core maps source ranges to a page's rendered text and back, the
 5. The unit window: extmark tracking, retargeting, the refit, the range's rows drawn in the page, and what is anchored to a cell placed at the page's box of that cell.
 6. Page-owned scrolling, the slice and the remapped scroll commands.
 7. Visual mode's active range.
-8. Projection, then search highlight and the tentative match.
+8. Projection, then search highlight.
 9. Clicks, since a click on rendered text reads the projection's mapping the other way.

@@ -1,6 +1,6 @@
 # wolf-core/src/markdown decisions: the projection
 
-Last verified at commit `7c3829f53339cfcc1f3dda66039d1ab6e58fd2d4`.
+Last verified at commit `8d3e512d993baf3476e9dd46094378220946342e`.
 
 A part of [the decisions of `src/markdown/`](crates-wolf-core-src-markdown-decisions.md#the-projection), the rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md) that concern the projection of a body and its painting.
 
@@ -54,16 +54,10 @@ It moves the parsed body's children into one fragment in a loop and commits one 
 
 ## The search colours
 
-Core reads `Search` and `CurSearch` from Neovim's `hl_group_set` events, which name the highlight each group draws in, and resolves each id as the grid does, so the page paints a match as the grid beside it does: a `reverse` group's colours swapped and a cleared `CurSearch` in `Normal`'s colours. Among its events this printed `hl_group_set ["Search",36]` and `hl_group_set ["CurSearch",19]` at attach, and after the `:hi` an `hl_attr_define` of id 59 with both colours before `hl_group_set ["Search",59]`:
+Core reads `Search` from Neovim's `hl_group_set` events, which name the highlight the group draws in, and resolves that id as the grid does, so the page paints a match as the grid beside it does, a `reverse` group's colours swapped. Among its events this printed `hl_group_set ["Search",36]` at attach, and after the `:hi` an `hl_attr_define` of id 59 with both colours before `hl_group_set ["Search",59]`:
 
 ```sh
 nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only hl_group_set,hl_attr_define --eval '"mark"' --ex 'hi Search guifg=#123456 guibg=#abcdef' --eval '"after-search"'
 ```
 
-With `CurSearch` cleared, this defined id 38 with neither colour, and the same keys under `--hl --only grid_line` drew `grid_line 2 0 0 [["foo",38],[" bar ",0],["foo",36]]` after `n`, the current match in 38 and the other in `Search`'s 36:
-
-```sh
-nix develop --command tools/nvim-probe.sh --ui 30x4 --wolf --only hl_attr_define --ex 'call setline(1, ["foo bar foo"])' --ex 'set hlsearch' --keys '/foo<CR>' --ex 'hi clear CurSearch' --keys 'n' --eval '"x"'
-```
-
-The palettes' fallbacks follow the vendored Lighthouse at its pinned `d3dc28fd`, which sets only a background for each group, so the text takes the palette's foreground. `colors/lighthouse.lua` gives `Search` `{ bg = search2BG }` and links `CurSearch` to `IncSearch`, `{ bg = search1BG }`.
+The palettes' fallbacks follow the vendored Lighthouse at its pinned `d3dc28fd`, which sets only a background for `Search`, so the text takes the palette's foreground. `colors/lighthouse.lua` gives `Search` `{ bg = search2BG }`.

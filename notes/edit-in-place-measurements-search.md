@@ -1,8 +1,8 @@
 # Search on an edit-in-place page
 
-Last verified at commit `447a157ccc4865b7be0375f573ff1bdb7a3239a0`.
+Last verified at commit `8d3e512d993baf3476e9dd46094378220946342e`.
 
-It holds the measurements behind the search matches an edit-in-place page paints and its tentative match: which events follow each search command, what a send of the matches and a window's match string cost, what `matchbufline()` finds, a write's tick, and the view while a search pattern is typed. Each ran as the opening of [Edit in place measurements](edit-in-place-measurements.md) says of that note's.
+It holds the measurements behind the search matches an edit-in-place page paints and the options a command line from its window holds: which events follow each search command, what a send of the matches and a window's match string cost, what `matchbufline()` finds, a write's tick, and the view while a search pattern is typed. Each ran as the opening of [Edit in place measurements](edit-in-place-measurements.md) says of that note's.
 
 ## Search matches
 
@@ -284,7 +284,7 @@ A three-row float showed lines 100 to 102 of a 2,000-line buffer, and the typed 
 | `incsearch`   | the window's top line moves to 899, with no `CursorMoved` | the view returns to line 100 | cursor on 900, `CursorMoved` fires |
 | `noincsearch` | no frame is sent                                          | unchanged                    | cursor on 900, `CursorMoved` fires |
 
-### The probes of the tentative match
+### The probes of a held line
 
 These ran through `tools/nvim-probe.sh` on macOS, from the repository root, against Wolf's runtime of commit `5396b912cc3fcb5785b17918fa2641c577062316`, which holds neither option. A later runtime holds both itself for a window listed in place, so there the first command below prints the held behaviour, and `hold.lua`, holding after `init.lua`, leaves `'incsearch'` off once the line closes. The scripts, given in full under [The probe scripts](#the-probe-scripts), are written into one scratch directory:
 
@@ -391,39 +391,6 @@ nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' \
 
 It printed `11`: the search ran from line 1, column 0, and so skipped the `alpha` under that cursor.
 
-#### A window-local match
-
-`chg.lua` adds `matchaddpos("CurSearch", …)` on line 5 in `CmdlineChanged`, and flushes with `nvim__redraw` while `g:probe_redraw` is 1:
-
-```sh
-for r in 0 1; do
-  nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --hl --only grid_line,cmdline_show,flush \
-    --lua "$p/doc.lua" --lua "$p/table.lua" --lua "$p/hold.lua" --lua "$p/chg.lua" \
-    --ex "let g:probe_redraw = $r" --keys 5G --eval '"typed"' --keys '/pa' --eval '"after"'
-done
-```
-
-With 0 the keys' flush carried `cmdline_show` alone, and `grid_line 2 0 0 [["pa",59]]` came only in the flush the probe asks for after the step. With 1 each key's flush carried its `grid_line`. A `matchdelete` in a later step redraws the row, in id 38:
-
-```sh
-nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --hl --only grid_line,flush \
-  --lua "$p/doc.lua" --lua "$p/table.lua" --keys 5G --lua "$p/hl.lua" --lua "$p/redraw.lua" \
-  --eval '"del"' --ex 'lua vim.fn.matchdelete(_G.mid)' --eval '"after"'
-```
-
-After `"del"` it printed `grid_line 2 0 0 [["para",38]]` and `flush`.
-
-#### The pattern Neovim searches for
-
-```sh
-nix develop --command tools/nvim-probe.sh --ex 'call setline(1, ["x", "ab", "a?b", "a/b", "a[/]b", "zz"])' \
-  --keys 'G' --keys '?a\?b<CR>' --eval '[line("."), getreg("/")]' \
-  --keys 'gg' --keys '/a[/]b<CR>' --eval '[line("."), getreg("/")]' \
-  --keys 'gg' --keys '/a\/b/e<CR>' --eval '[line("."), col("."), getreg("/")]'
-```
-
-It printed `[3,"a?b"]`, `[4,"a[/]b"]` and `[4,3,"a\\/b"]`: in a `?` line `\?` stands for `?`, a terminator inside `[]` does not end the pattern, and `/e` is an offset.
-
 #### Which matches Neovim highlights
 
 ```sh
@@ -436,33 +403,6 @@ done
 ```
 
 After `:nohlsearch`, `/alp` drew rows 0, 2 and 3 as `[["alp",59]]`, `[["alp",19]]` and `[["alp",36]]`, the current match on row 2 in its own id. With `nohlsearch` it drew row 2 alone, as `[["alp",19]]`. So Neovim's own incremental search highlights every match while `'hlsearch'` is on, whatever `v:hlsearch` reads.
-
-#### Overlapping matches
-
-These ran under a runtime that holds both options. `line.lua` lists one unit, the line `g:line`, in place, and `linetable.lua` gives it its table. Each case ran from one end of the line:
-
-```sh
-for line in aaa aaaa; do for c in 1 ${#line}; do for d in / '?'; do echo "== $line col $((c-1)) ${d}aa"; nix develop --command tools/nvim-probe.sh --ui 40x6 --wolf --only wolf_search_matches \
-  --ex "let g:line = \"$line\"" --lua "$p/line.lua" --lua "$p/linetable.lua" --ex "call cursor(1, $c)" \
-  --keys "${d}aa" --eval '"typed"' --keys '<CR>' --eval '[line("."), col(".") - 1]'; done; done; done
-```
-
-Each case's reading is the `current` of the last `wolf_search_matches` before `"typed"`, as a line, a byte and a length, beside the cursor after `<CR>`, as a line and a 0-based byte:
-
-| Case                    | Current   | After `<CR>` |
-| ----------------------- | --------- | ------------ |
-| `aaa`, column 0, `/aa`  | `[1,0,2]` | `[1,0]`      |
-| `aaa`, column 0, `?aa`  | `[1,0,2]` | `[1,0]`      |
-| `aaa`, column 2, `/aa`  | `[1,0,2]` | `[1,0]`      |
-| `aaa`, column 2, `?aa`  | `[1,0,2]` | `[1,0]`      |
-| `aaaa`, column 0, `/aa` | `[1,2,2]` | `[1,2]`      |
-| `aaaa`, column 0, `?aa` | `[1,2,2]` | `[1,2]`      |
-| `aaaa`, column 3, `/aa` | `[1,0,2]` | `[1,0]`      |
-| `aaaa`, column 3, `?aa` | `[1,2,2]` | `[1,2]`      |
-
-So under Wolf's runtime the current match is where `<CR>` lands in each case. `--eval '&cpoptions'` under `--wolf` printed `"aABceFs_"`: while `'cpoptions'` holds `c`, Neovim's own search goes on past a match at the cursor from that match's end, and so skips overlapping matches as `matchbufline()` does.
-
-The same command with `--ex 'set cpoptions-=c'` before its `--ex "let g:line …"` read every current match as above, and the cursor after `<CR>`, in the table's order, as `[1,1]`, `[1,1]`, `[1,0]`, `[1,1]`, `[1,1]`, `[1,2]`, `[1,0]` and `[1,2]`. So without `c` four cases differ: `aaa` from column 0 for both directions, `aaa` from column 2 for `?aa`, and `aaaa` from column 0 for `/aa`.
 
 #### A nested line
 
@@ -482,10 +422,6 @@ nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --lua "$p/d
 ```
 
 It printed `[0,"enter:::1 … leave:::false:set noincsearch"]`: the line runs after `CmdlineLeave`, so a `:set` typed in it outlasts the restore.
-
-#### What a keystroke costs
-
-Each change of the line searches at once, with no deferral. By [What one send costs](#what-one-send-costs), a bounded send stays under half a 60 Hz frame on both workers, and Neovim runs `CmdlineChanged` for each change in order, so no stale search queues ahead of a newer pattern. The scan for the current match is the second part of a tentative send, and its worst case, a whole buffer with no match, is the `zzz` case there. The whole send was not timed.
 
 #### The probe scripts
 
@@ -565,38 +501,5 @@ local g = vim.api.nvim_create_augroup("ProbeRestore", { clear = true })
 vim.api.nvim_create_autocmd("CmdlineLeave", { group = g, callback = function()
   if vim.v.event.cmdtype == "/" then vim.api.nvim_win_set_cursor(0, { 1, 0 }) end
 end })
-EOF
-cat > "$p/chg.lua" <<'EOF'
-local g = vim.api.nvim_create_augroup("ProbeChg", { clear = true })
-vim.api.nvim_create_autocmd("CmdlineChanged", { group = g, callback = function()
-  if _G.mid then pcall(vim.fn.matchdelete, _G.mid) end
-  _G.mid = vim.fn.matchaddpos("CurSearch", { { 5, 1, #vim.fn.getcmdline() } }, 10, -1, { window = vim.api.nvim_get_current_win() })
-  if vim.g.probe_redraw == 1 then
-    vim.api.nvim__redraw({ win = vim.api.nvim_get_current_win(), valid = true, flush = true })
-  end
-end })
-EOF
-cat > "$p/line.lua" <<'EOF'
--- One unit, the line `g:line`, listed in place.
-vim.cmd("edit doc.md")
-vim.api.nvim_buf_set_lines(0, 0, -1, false, { vim.g.line })
-wolf_set_in_place({ vim.api.nvim_get_current_win() })
-EOF
-cat > "$p/linetable.lua" <<'EOF'
-return wolf_set_unit_table(vim.api.nvim_get_current_buf(), vim.b.changedtick, { { 1, 1 } })
-EOF
-```
-
-The `matchdelete` run used these:
-
-```sh
-cat > "$p/hl.lua" <<'EOF'
-local win = vim.api.nvim_get_current_win()
-_G.mid = vim.fn.matchaddpos("CurSearch", { { 5, 1, 4 } }, 10, -1, { window = win })
-return { _G.mid, vim.fn.mode(1) }
-EOF
-cat > "$p/redraw.lua" <<'EOF'
-vim.api.nvim__redraw({ win = vim.api.nvim_get_current_win(), valid = true, flush = true })
-return "redrawn"
 EOF
 ```
