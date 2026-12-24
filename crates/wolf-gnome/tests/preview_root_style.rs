@@ -69,8 +69,6 @@ const COLOURS: PreviewColours = PreviewColours {
     header_background: rgb(0xc2, 0xbf, 0xa5),
     search_text: rgb(0x5a, 0x5a, 0x03),
     search_background: rgb(0x1a, 0x1a, 0x03),
-    current_text: rgb(0x5b, 0x5b, 0x04),
-    current_background: rgb(0x1b, 0x1b, 0x04),
     dark: true,
 };
 

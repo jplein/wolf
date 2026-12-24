@@ -325,7 +325,7 @@ fn unit_holding(text: &str, line: u32) -> String {
 /// mutation records of the body under `paintMutations`.
 #[test]
 fn check_judges_the_painted_ranges_against_the_string() {
-    let text = painting_fixture("delta current delta");
+    let text = painting_fixture("delta");
     let fixture = Fixture::parse(&text)
         .unwrap_or_else(|e| panic!("premise: the painting fixture must parse: {e}"));
     let [present, paint] = fixture.steps() else {
@@ -383,25 +383,19 @@ fn check_judges_the_painted_ranges_against_the_string() {
             .collect()
     };
 
-    let exact = [
-        ("wolf-search", 0, vec![range("delta", &charlie)]),
-        ("wolf-cur-search", 1, vec![range("delta", &charlie)]),
-    ];
+    let exact = [("wolf-search", 0, vec![range("delta", &charlie)])];
     let found = painting(&exact);
     assert!(
         found.is_empty(),
-        "readings whose registry holds exactly the string's `delta` in unit {charlie}, in both \
-         sets at their indices' priorities, must break no painting rule, and broke: {found:?}"
+        "readings whose registry holds exactly the string's `delta` in unit {charlie}, in its \
+         set at its index's priority, must break no painting rule, and broke: {found:?}"
     );
 
-    let extra = [
-        (
-            "wolf-search",
-            0,
-            vec![range("delta", &charlie), range("bravo", &alpha)],
-        ),
-        ("wolf-cur-search", 1, vec![range("delta", &charlie)]),
-    ];
+    let extra = [(
+        "wolf-search",
+        0,
+        vec![range("delta", &charlie), range("bravo", &alpha)],
+    )];
     let found = painting(&extra);
     assert_eq!(
         found.len(),

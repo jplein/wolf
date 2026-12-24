@@ -79,10 +79,6 @@ final class PreviewStylesheetDomTests: XCTestCase {
         "Search", "fg = 0x5a5a03, bg = 0x1a1a03",
         ["--wolf-search-fg:#5a5a03", "--wolf-search-bg:#1a1a03"]
       ),
-      (
-        "CurSearch", "fg = 0x5b5b04, bg = 0x1b1b04",
-        ["--wolf-cur-search-fg:#5b5b04", "--wolf-cur-search-bg:#1b1b04"]
-      ),
     ]
 
   /// With a colour set on `Normal` and on each chain's first group, the container's root style

@@ -1,6 +1,6 @@
 # Edit in place
 
-This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, the slice of a tall range a page's view asks for, Vim's scroll commands remapped against the page's viewport, the search matches its page paints with the tentative match while a search is typed, and its clicks. A difference between this file and the code is a bug in one of the two.
+This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, the slice of a tall range a page's view asks for, Vim's scroll commands remapped against the page's viewport, the search matches its page paints, the options a command line entered from it holds, and its clicks. A difference between this file and the code is a bug in one of the two.
 
 It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell, page rules and projection, is in [Edit-in-place page](edit-in-place-page.md), and its unit tags in [Unit tags](markdown-stylesheet.md#unit-tags). The snapshot fields of an `in_place` window are in [Preview](preview.md), and [the `init.lua` contract](init-lua-contract.md) lists every `_G.wolf_*` helper.
 
@@ -164,49 +164,25 @@ A list holds at most `MATCH_LIMIT` matches, a constant of `init.lua`, those of n
 
 It sends a buffer's list when what the list is found from differs from what it was found from at the last send: while Neovim highlights matches, the pattern, `'ignorecase'`, `'smartcase'` and the `changedtick`, and while it highlights none, only that, so an edit then sends nothing.
 
-A cursor move changes none of these, so it sends nothing, and a list cut at `MATCH_LIMIT` stays as it was found. A buffer the window scan drops forgets its last send, so it sends again when it comes back, and so does one whose [held search command line](#the-tentative-match) closes by `<CR>`.
+A cursor move changes none of these, so it sends nothing, and a list cut at `MATCH_LIMIT` stays as it was found. A buffer the window scan drops forgets its last send, so it sends again when it comes back.
 
 ### What core answers
 
-Core keeps each buffer's latest list, its matches in buffer order, with its tick and the [tentative match](#the-tentative-match) it carries as `Snapshot.search_matches`, keyed by buffer, for a buffer an `in_place` entry shows, and drops it with the buffer's last such entry. A session client folds the notification as its server does.
+Core keeps each buffer's latest list, its matches in buffer order, with its tick as `Snapshot.search_matches`, keyed by buffer, for a buffer an `in_place` entry shows, and drops it with the buffer's last such entry. A session client folds the notification as its server does.
 
 For a window with a [frame](#the-frame), [`projection::search_paint`](../crates/wolf-core/src/markdown/projection.rs) answers the string the page's [`paint()`](edit-in-place-page.md#painting) takes: its buffer's matches, mapped through the projection of the body the frame names, in the set `wolf-search`. It maps them only against a body rendered at their own tick, so a highlight never lands on text an edit has moved: while that body is at another tick it answers none, and the page keeps the string it was given before. A window with no frame has none.
 
-A buffer with no match, and no current one, answers the body's string with no range at any tick, so `:nohlsearch` clears the page at once. The string depends on nothing but the matches and that body, so a cursor move leaves it as it was. Without a tentative match it holds no current match, since the match under the cursor lies in the active range, whose rows draw Neovim's own `CurSearch`, and [What the page is told](#what-the-page-is-told) says what one adds.
+A buffer with no match answers the body's string with no range at any tick, so `:nohlsearch` clears the page at once. The string depends on nothing but the matches and that body, so a cursor move leaves it as it was. It holds no current match, since the match under the cursor lies in the active range, whose rows draw Neovim's own `CurSearch`.
 
-## The tentative match
-
-While a search pattern is typed in a window that shows its page, the page shows the match the search would land on. Neovim's own `'incsearch'` would move the window's view to that match with no refit, so the window would show lines from outside its active range ([measurement](../notes/edit-in-place-measurements-search.md#the-view-during-incremental-search)).
-
-### The held options
+## The held options
 
 A `/`, `?` or `:` command line entered from a window that shows its page, one that [`wolf_set_in_place`](#which-windows-edit-in-place) lists whose buffer took a [unit table](#the-unit-marks), holds the global `'incsearch'` and `'inccommand'` off until it closes, by `<CR>`, `<Esc>` or any other way. It then gives each the value it had when the line opened, before the line runs, so a `:set` typed in the line sets the user's value. A command line entered from any other window, or opened inside the held one, as by `<C-r>=`, changes neither.
 
-A `:` line holds both, since with `'incsearch'` on `:%s/pat` moves the window's view to the first match, and `'inccommand'` draws the substitution's preview in the window's rows. Each is set with `:noautocmd`, so no `OptionSet` fires and no window measures its range's rows again for them.
+Neovim's own `'incsearch'` would move the window's view to the match while the pattern is typed, with no refit, so the window would show lines from outside its active range ([measurement](../notes/edit-in-place-measurements-search.md#the-view-during-incremental-search)). A `:` line holds both, since with `'incsearch'` on `:%s/pat` moves the window's view to the first match, and `'inccommand'` draws the substitution's preview in the window's rows. Each is set with `:noautocmd`, so no `OptionSet` fires and no window measures its range's rows again for them.
 
-### While the pattern is typed
+As the line closes, before it runs, the cursor goes back to where it stood when the line opened. The slice of a range taller than the window moves the cursor, since in Command-line mode a redraw takes a window's view back to its cursor ([measurement](../notes/edit-in-place-measurements-search.md#the-view-during-incremental-search)), so `<CR>` searches from where the line opened.
 
-On each change of a held `/` or `?` line, at once ([cost](../notes/edit-in-place-measurements-search.md#what-one-send-costs)), `init.lua` notifies `wolf_search_matches` for the window's buffer with the matches of the pattern typed so far and their tentative match, as `(buf, tick, matches, win, seq, to, current, row)`. `win` is the window, `seq` a count that rises with every such send, `to` `"match"`, `current` the current match as a line, a byte offset and a byte length, or empty for none, and `row` its row in the window's active range, or `-1`.
-
-The pattern is the line up to the first terminator, the line's `/` or `?`, that no backslash escapes, so `/alp/e` searches for `alp` and `/a\/b` for `a/b`, and in a `?` line an escaped `?` stands for itself, as Neovim reads it. A terminator inside a `[]` collection ends the pattern too, where Neovim's own search reads on. An empty pattern, and one that `matchbufline()` raises on, such as `\(`, finds no match and shows no error.
-
-`matches` holds the pattern's matches as [Search matches](#search-matches) finds a list, at most `MATCH_LIMIT` nearest the cursor's line when the line opened, while `'hlsearch'` is on, whatever `v:hlsearch` reads, and none while it is off, as Neovim's own incremental search highlights them.
-
-The current match is the first that starts after the cursor's position when the line opened for `/`, and the last that starts before it for `?`, among the non-empty matches `matchbufline()` finds. With none there, it is the buffer's first for `/` and its last for `?` while `'wrapscan'` is on, and none while it is off. Once `'cpoptions'` lacks its default `c`, Neovim's own search can land elsewhere: from column 0 of a line `aaa`, `/aa` lands at column 1, where the current match is at column 0 ([measurement](../notes/edit-in-place-measurements-search.md#overlapping-matches)).
-
-When the current match's line lies in the window's active range, `row` counts the range's rows above the one that holds its first byte, and `init.lua` adds a window-local match of it in `CurSearch` and flushes the window, so the range's rows draw it. No refit runs, so the cursor, the active range and the frame stay as they were, but for [the slice](#the-slice) of a range taller than the window, which keeps the range.
-
-### When the line closes
-
-The window-local match goes, and the cursor goes back to where it stood when the line opened, before the line runs. The slice of a range taller than the window moves the cursor, since in Command-line mode a redraw takes a window's view back to its cursor ([measurement](../notes/edit-in-place-measurements-search.md#the-view-during-incremental-search)), so `<CR>` searches from where the line opened.
-
-After `<Esc>`, or any other way out that abandons the line, `init.lua` sends the buffer's own matches as Search matches finds them, with the tentative match `to` `"back"`, a new `seq` and no current match. After `<CR>` it sends nothing, and the next `SafeState` sends the buffer's own matches with no tentative match. A line that sent no tentative match sends nothing as it closes.
-
-### What the page is told
-
-Core keeps a send's tentative match with the buffer's matches. For the window it names, [`projection::search_paint`](../crates/wolf-core/src/markdown/projection.rs) adds the current match in the set `wolf-cur-search`, after `wolf-search`, and the scroll command `{seq, to, row}`, `row` `null` for none, which the page's [`paint()`](edit-in-place-page.md#painting) runs once. Any other window that shows the buffer is answered its matches alone. A current match is mapped only against a body at its tick, as a list that holds a match is.
-
-A string with a new `seq` differs from the one before, so a front-end hands it to the page as it hands any string that changes, and does nothing else for a tentative match.
+The page shows nothing of a pattern while the line is open, and paints the last search's matches as [Search matches](#search-matches) says.
 
 ## Clicks
 

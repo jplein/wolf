@@ -162,7 +162,7 @@ fn main() {
     core.send_input(key(Key::Enter));
     let matches = wait_for(&core, &rx, "the buffer's matches and its string", |s| {
         let found = s.search_matches.get(&bufnr)?;
-        let done = !found.ranges.is_empty() && found.tentative.is_none();
+        let done = !found.ranges.is_empty();
         (done && search_paint(s, win).is_some()).then_some(found.ranges.len())
     });
     if matches >= PARAGRAPHS {

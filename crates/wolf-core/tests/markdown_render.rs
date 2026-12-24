@@ -493,7 +493,7 @@ const LIGHT_MEDIA: &str = "@media (prefers-color-scheme: light)";
 /// Each palette token the theme names on `body.wolf-markdown`, with its dark and its light value:
 /// the colours a page shows while its root carries none of Neovim's. Re-typed, never read from
 /// `themes/default.css`.
-const PALETTE_TOKENS: [(&str, &str, &str); 12] = [
+const PALETTE_TOKENS: [(&str, &str, &str); 11] = [
     ("--wolf-theme-fg", "#d4d4d4", "#1f1f1f"),
     ("--wolf-theme-bg", "#1b1b1b", "#f4f4f4"),
     ("--wolf-theme-heading", "#ffffff", "#111111"),
@@ -505,13 +505,11 @@ const PALETTE_TOKENS: [(&str, &str, &str); 12] = [
     ("--wolf-theme-rule", "#3a3a3a", "#d0d0d0"),
     ("--wolf-theme-th-bg", "#262626", "#eaeaea"),
     ("--wolf-theme-search-bg", "#4e3317", "#f9f3c3"),
-    ("--wolf-theme-cur-search-bg", "#965a0d", "#fde098"),
 ];
 
-/// Each search highlight the theme colours, as `(highlight name, its custom properties' stem)`:
-/// the matches and the current one (specs/edit-in-place-page.md#painting).
-const SEARCH_HIGHLIGHTS: [(&str, &str); 2] =
-    [("wolf-search", "search"), ("wolf-cur-search", "cur-search")];
+/// Each search highlight the theme colours, as `(highlight name, its custom properties' stem)`
+/// (specs/edit-in-place-page.md#painting).
+const SEARCH_HIGHLIGHTS: [(&str, &str); 1] = [("wolf-search", "search")];
 
 /// Each search highlight's `::highlight()` rule declares exactly a `color` and a
 /// `background-color`, the properties both engines apply in such a rule, each from the custom

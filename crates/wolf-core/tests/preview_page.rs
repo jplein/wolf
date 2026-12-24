@@ -52,8 +52,6 @@ const COLOURS: PreviewColours = PreviewColours {
     header_background: rgb(0x0a, 0xd0, 0x07),
     search_text: rgb(0x0a, 0xe0, 0x08),
     search_background: rgb(0x0a, 0xe1, 0x09),
-    current_text: rgb(0x0a, 0xe2, 0x0b),
-    current_background: rgb(0x0a, 0xe3, 0x0c),
     dark: true,
 };
 
@@ -64,7 +62,7 @@ const COLOURS_PROPERTIES: &str = "--wolf-normal-fg:#01020a;--wolf-normal-bg:#0b0
      --wolf-h6:#600a06;--wolf-link:#0a7001;--wolf-link-decoration:none;--wolf-code-fg:#0a8002;\
      --wolf-code-bg:#0a9003;--wolf-pre-bg:#0aa004;--wolf-quote:#0ab005;--wolf-rule:#0ac006;\
      --wolf-th-bg:#0ad007;--wolf-search-fg:#0ae008;--wolf-search-bg:#0ae109;\
-     --wolf-cur-search-fg:#0ae20b;--wolf-cur-search-bg:#0ae30c;--wolf-color-scheme:dark";
+     --wolf-color-scheme:dark";
 
 /// An [`Rgb`] of three channels.
 const fn rgb(r: u8, g: u8, b: u8) -> Rgb {

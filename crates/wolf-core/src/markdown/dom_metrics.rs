@@ -239,8 +239,6 @@ for (const [name, prop] of [
   ['hr', 'borderTopColor'],
   ['p::highlight(wolf-search)', 'color'],
   ['p::highlight(wolf-search)', 'backgroundColor'],
-  ['p::highlight(wolf-cur-search)', 'color'],
-  ['p::highlight(wolf-cur-search)', 'backgroundColor'],
 ]) {
   // A name with `::` reads its element's pseudo-element, keyed by the whole name.
   const [selector, pseudo] = name.split('::');
@@ -323,7 +321,7 @@ const EVERY_COLOUR: &str = "every-colour";
 /// Each colour [`Rule::Colours`] judges: the element as [`MEASURE_SCRIPT`] names it under
 /// `colours`, its computed style property, and the custom property of the page's root that gives
 /// it.
-const COLOUR_READINGS: [(&str, &str, &str); 23] = [
+const COLOUR_READINGS: [(&str, &str, &str); 21] = [
     ("root", "colorScheme", "--wolf-color-scheme"),
     ("body", "color", "--wolf-normal-fg"),
     ("body", "backgroundColor", "--wolf-normal-bg"),
@@ -349,22 +347,12 @@ const COLOUR_READINGS: [(&str, &str, &str); 23] = [
         "backgroundColor",
         "--wolf-search-bg",
     ),
-    (
-        "p::highlight(wolf-cur-search)",
-        "color",
-        "--wolf-cur-search-fg",
-    ),
-    (
-        "p::highlight(wolf-cur-search)",
-        "backgroundColor",
-        "--wolf-cur-search-bg",
-    ),
 ];
 
 /// Each custom property's value in the theme's dark and light palettes, as WebKit computes it:
 /// what a page whose root carries none of them shows. Re-typed from `themes/default.css`, never
 /// read from it.
-const PALETTE: [(&str, &str, &str); 21] = [
+const PALETTE: [(&str, &str, &str); 19] = [
     ("--wolf-color-scheme", "light dark", "light dark"),
     ("--wolf-normal-fg", "rgb(212, 212, 212)", "rgb(31, 31, 31)"),
     ("--wolf-normal-bg", "rgb(27, 27, 27)", "rgb(244, 244, 244)"),
@@ -384,16 +372,6 @@ const PALETTE: [(&str, &str, &str); 21] = [
     ("--wolf-th-bg", "rgb(38, 38, 38)", "rgb(234, 234, 234)"),
     ("--wolf-search-fg", "rgb(212, 212, 212)", "rgb(31, 31, 31)"),
     ("--wolf-search-bg", "rgb(78, 51, 23)", "rgb(249, 243, 195)"),
-    (
-        "--wolf-cur-search-fg",
-        "rgb(212, 212, 212)",
-        "rgb(31, 31, 31)",
-    ),
-    (
-        "--wolf-cur-search-bg",
-        "rgb(150, 90, 13)",
-        "rgb(253, 224, 152)",
-    ),
 ];
 
 /// What a fixture's expectation block says of one paragraph.

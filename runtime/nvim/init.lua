@@ -968,10 +968,9 @@ local function shows_page(win)
 	return in_place_wins[win] == true and unit_tables[vim.api.nvim_win_get_buf(win)] ~= nil
 end
 
--- The command line held from a window that shows its page, nil for none, and the count of its
--- tentative sends. See specs/edit-in-place.md#the-tentative-match
+-- The command line held from a window that shows its page, nil for none.
+-- See specs/edit-in-place.md#the-held-options
 local held_line = nil
-local tentative_seq = 0
 local HELD_TYPES = { ["/"] = true, ["?"] = true, [":"] = true }
 
 -- Sets global option `name` to `value` with no OptionSet, whose handler drops every held row.
@@ -995,183 +994,18 @@ local function hold_line()
 	end
 	held_line = {
 		level = vim.v.event.cmdlevel,
-		kind = kind,
 		win = win,
-		buf = vim.api.nvim_win_get_buf(win),
 		cursor = vim.api.nvim_win_get_cursor(win),
 		incsearch = vim.o.incsearch,
 		inccommand = vim.o.inccommand,
-		match = nil,
-		sent = false,
 	}
 	set_quietly("incsearch", false)
 	set_quietly("inccommand", "")
 end
 
--- The pattern a search command line `line` of type `kind` searches for: up to the first `kind`
--- that no backslash escapes, a `\?` of a `?` line read as `?`.
-local function typed_pattern(line, kind)
-	local out = {}
-	local i, last = 1, #line
-	while i <= last do
-		local c = line:sub(i, i)
-		if c == kind then
-			break
-		end
-		if c == "\\" and i < last then
-			local after = line:sub(i + 1, i + 1)
-			out[#out + 1] = (kind == "?" and after == "?") and after or (c .. after)
-			i = i + 2
-		else
-			out[#out + 1] = c
-			i = i + 1
-		end
-	end
-	return table.concat(out)
-end
-
--- The first of `found`'s matches of some text that `keep` accepts, or with `backward` the last,
--- as a line, a byte offset and a length, or nil.
-local function pick_match(found, backward, keep)
-	local from, to, step = 1, #found, 1
-	if backward then
-		from, to, step = #found, 1, -1
-	end
-	for i = from, to, step do
-		local match = found[i]
-		if #match.text > 0 and (keep == nil or keep(match)) then
-			return { match.lnum, match.byteidx, #match.text }
-		end
-	end
-	return nil
-end
-
--- The first match of `pattern` in `buf` after position `at`, or with `backward` the last before
--- it, wrapping as 'wrapscan' says. See specs/edit-in-place.md#while-the-pattern-is-typed
-local function current_match(buf, pattern, at, backward)
-	local last = vim.api.nvim_buf_line_count(buf)
-	local line, col = at[1], at[2]
-	local hit = pick_match(vim.fn.matchbufline(buf, pattern, line, line), backward, function(match)
-		if backward then
-			return match.byteidx < col
-		end
-		return match.byteidx > col
-	end)
-	if hit ~= nil then
-		return hit
-	end
-	-- Lines `lo` to `hi` in rounds of MATCH_ROUND, from `lo` up, or with `backward` from `hi` down.
-	local function scan(lo, hi)
-		if lo > hi then
-			return nil
-		end
-		if backward then
-			for to = hi, lo, -MATCH_ROUND do
-				local found = vim.fn.matchbufline(buf, pattern, math.max(lo, to - MATCH_ROUND + 1), to)
-				local picked = pick_match(found, true)
-				if picked ~= nil then
-					return picked
-				end
-			end
-		else
-			for from = lo, hi, MATCH_ROUND do
-				local found = vim.fn.matchbufline(buf, pattern, from, math.min(hi, from + MATCH_ROUND - 1))
-				local picked = pick_match(found, false)
-				if picked ~= nil then
-					return picked
-				end
-			end
-		end
-		return nil
-	end
-	if backward then
-		hit = scan(1, line - 1)
-	else
-		hit = scan(line + 1, last)
-	end
-	if hit ~= nil or not vim.o.wrapscan then
-		return hit
-	end
-	if backward then
-		return scan(line, last)
-	end
-	return scan(1, line)
-end
-
--- The row of `win`'s active range that holds match `current`'s first byte, -1 outside the range.
-local function match_row(win, buf, current)
-	local range = active_range(win, buf)
-	if range == nil or current[1] < range.first or current[1] > range.last then
-		return -1
-	end
-	return vim.api.nvim_win_call(win, function()
-		local held = held_rows(win, range)
-		local line = current[1]
-		local vcol = vim.fn.virtcol({ line, current[2] + 1 }, 1)[1]
-		local span = { start_row = line - 1, end_row = line - 1, end_vcol = vcol }
-		return rows_above(win, held, line) + vim.api.nvim_win_text_height(win, span).all - 1
-	end)
-end
-
--- Shows the current match in the held window's rows while `row` puts it in the active range, and
--- flushes, since a window-local match sends no row until the next redraw.
-local function show_current(held, current, row)
-	local changed = false
-	if held.match ~= nil then
-		pcall(vim.fn.matchdelete, held.match, held.win)
-		held.match = nil
-		changed = true
-	end
-	if row >= 0 then
-		local pos = { { current[1], current[2] + 1, current[3] } }
-		held.match = vim.fn.matchaddpos("CurSearch", pos, 10, -1, { window = held.win })
-		changed = true
-	end
-	if changed then
-		vim.api.nvim__redraw({ win = held.win, valid = true, flush = true })
-	end
-end
-
--- Sends the held window's buffer's matches `flat` with the tentative match: a scroll `to` "match"
--- or "back", the current match or none, and its range row or -1.
-local function notify_tentative(chan, held, flat, to, current, row)
-	tentative_seq = tentative_seq + 1
-	held.sent = true
-	local tick = vim.api.nvim_buf_get_changedtick(held.buf)
-	vim.rpcnotify(chan, "wolf_search_matches", held.buf, tick, flat, held.win, tentative_seq, to, current or {}, row)
-end
-
--- Sends the matches of the pattern typed so far in a held search line, with the current one.
--- See specs/edit-in-place.md#while-the-pattern-is-typed
-local function send_tentative(chan)
-	local held = held_line
-	if held == nil or held.level ~= vim.v.event.cmdlevel or held.kind == ":" then
-		return
-	end
-	if not vim.api.nvim_win_is_valid(held.win) or not vim.api.nvim_buf_is_valid(held.buf) then
-		return
-	end
-	local pattern = typed_pattern(vim.fn.getcmdline(), held.kind)
-	local flat, current = {}, nil
-	if pattern ~= "" then
-		-- A pattern that does not compile raises, and so finds no match.
-		local ok, found, at = pcall(function()
-			local compiled = match_pattern(pattern)
-			local list = vim.o.hlsearch and find_matches(held.buf, compiled, held.cursor[1]) or {}
-			return list, current_match(held.buf, compiled, held.cursor, held.kind == "?")
-		end)
-		if ok then
-			flat, current = found, at
-		end
-	end
-	local row = current ~= nil and match_row(held.win, held.buf, current) or -1
-	show_current(held, current, row)
-	notify_tentative(chan, held, flat, "match", current, row)
-end
-
--- Gives back a held line's options and cursor before the line runs, then its buffer's matches.
--- See specs/edit-in-place.md#when-the-line-closes
-local function release_line(chan)
+-- Gives back a held line's options and cursor before the line runs.
+-- See specs/edit-in-place.md#the-held-options
+local function release_line()
 	local held = held_line
 	if held == nil or vim.v.event.cmdlevel ~= held.level then
 		return
@@ -1179,22 +1013,9 @@ local function release_line(chan)
 	held_line = nil
 	set_quietly("incsearch", held.incsearch)
 	set_quietly("inccommand", held.inccommand)
-	if held.match ~= nil then
-		pcall(vim.fn.matchdelete, held.match, held.win)
-	end
 	local valid = vim.api.nvim_win_is_valid(held.win)
 	if valid and not vim.deep_equal(vim.api.nvim_win_get_cursor(held.win), held.cursor) then
 		vim.api.nvim_win_set_cursor(held.win, held.cursor)
-	end
-	if not held.sent or not vim.api.nvim_buf_is_valid(held.buf) then
-		return
-	end
-	if vim.v.event.abort then
-		local key, flat = own_matches(held.buf)
-		matches_sent[held.buf] = key
-		notify_tentative(chan, held, flat, "back", nil, -1)
-	else
-		matches_sent[held.buf] = nil
 	end
 end
 
@@ -3865,10 +3686,9 @@ function _G.wolf_setup_preview(chan)
 	})
 	-- Follows every command that can change a buffer's matches, several of which fire no other.
 	vim.api.nvim_create_autocmd("SafeState", { group = group, callback = function() send_matches(chan) end })
-	-- See specs/edit-in-place.md#the-tentative-match
+	-- See specs/edit-in-place.md#the-held-options
 	vim.api.nvim_create_autocmd("CmdlineEnter", { group = group, callback = function() hold_line() end })
-	vim.api.nvim_create_autocmd("CmdlineChanged", { group = group, callback = function() send_tentative(chan) end })
-	vim.api.nvim_create_autocmd("CmdlineLeave", { group = group, callback = function() release_line(chan) end })
+	vim.api.nvim_create_autocmd("CmdlineLeave", { group = group, callback = function() release_line() end })
 	-- An option such as 'wrap' or 'number' changes the rows a line takes with no edit.
 	vim.api.nvim_create_autocmd("OptionSet", {
 		group = group,

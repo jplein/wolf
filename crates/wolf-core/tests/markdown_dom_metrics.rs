@@ -130,7 +130,7 @@ fn fixtures() -> Vec<(String, String)> {
 /// Each colour the colour rule judges, re-typed from the spec's Colours table: the element as
 /// `MEASURE_SCRIPT` names it under `colours`, its computed style property, and the root's custom
 /// property that gives it.
-const COLOUR_READINGS: [(&str, &str, &str); 23] = [
+const COLOUR_READINGS: [(&str, &str, &str); 21] = [
     ("root", "colorScheme", "--wolf-color-scheme"),
     ("body", "color", "--wolf-normal-fg"),
     ("body", "backgroundColor", "--wolf-normal-bg"),
@@ -156,22 +156,12 @@ const COLOUR_READINGS: [(&str, &str, &str); 23] = [
         "backgroundColor",
         "--wolf-search-bg",
     ),
-    (
-        "p::highlight(wolf-cur-search)",
-        "color",
-        "--wolf-cur-search-fg",
-    ),
-    (
-        "p::highlight(wolf-cur-search)",
-        "backgroundColor",
-        "--wolf-cur-search-bg",
-    ),
 ];
 
 /// The colour custom properties [`conforming_page`]'s root carries, each distinct from every
 /// other and from its palette value: the property, its value on the root, and what WebKit
 /// computes from it.
-const CARRIED: [Row; 21] = [
+const CARRIED: [Row; 19] = [
     ("--wolf-color-scheme", "dark", "dark"),
     ("--wolf-normal-fg", "#d0d1d2", "rgb(208, 209, 210)"),
     ("--wolf-normal-bg", "#101112", "rgb(16, 17, 18)"),
@@ -191,13 +181,11 @@ const CARRIED: [Row; 21] = [
     ("--wolf-th-bg", "#c2bfa5", "rgb(194, 191, 165)"),
     ("--wolf-search-fg", "#5a5a03", "rgb(90, 90, 3)"),
     ("--wolf-search-bg", "#1a1a03", "rgb(26, 26, 3)"),
-    ("--wolf-cur-search-fg", "#5b5b04", "rgb(91, 91, 4)"),
-    ("--wolf-cur-search-bg", "#1b1b04", "rgb(27, 27, 4)"),
 ];
 
 /// Each colour property's palette value as WebKit computes it, dark then light: what a page
 /// whose root carries none of them shows. Re-typed from `themes/default.css`.
-const PALETTE: [Row; 21] = [
+const PALETTE: [Row; 19] = [
     ("--wolf-color-scheme", "light dark", "light dark"),
     ("--wolf-normal-fg", "rgb(212, 212, 212)", "rgb(31, 31, 31)"),
     ("--wolf-normal-bg", "rgb(27, 27, 27)", "rgb(244, 244, 244)"),
@@ -217,16 +205,6 @@ const PALETTE: [Row; 21] = [
     ("--wolf-th-bg", "rgb(38, 38, 38)", "rgb(234, 234, 234)"),
     ("--wolf-search-fg", "rgb(212, 212, 212)", "rgb(31, 31, 31)"),
     ("--wolf-search-bg", "rgb(78, 51, 23)", "rgb(249, 243, 195)"),
-    (
-        "--wolf-cur-search-fg",
-        "rgb(212, 212, 212)",
-        "rgb(31, 31, 31)",
-    ),
-    (
-        "--wolf-cur-search-bg",
-        "rgb(150, 90, 13)",
-        "rgb(253, 224, 152)",
-    ),
 ];
 
 /// The layout declarations a front-end's root style carries ahead of any colour.

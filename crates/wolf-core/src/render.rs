@@ -149,7 +149,7 @@ pub struct HighlightTable {
     /// reader that keeps it beside a grid frame.
     #[serde(with = "crate::session::wire::arc")]
     attrs: Arc<HashMap<u64, HlAttr>>,
-    /// The highlights Neovim's `hl_group_set` last named for the search groups.
+    /// The highlight Neovim's `hl_group_set` last named for `Search`.
     #[serde(default)]
     search: SearchGroups,
 }
@@ -160,18 +160,14 @@ pub struct HighlightTable {
 pub enum SearchGroup {
     /// `Search`, the search matches.
     Search,
-    /// `CurSearch`, the current search match.
-    CurSearch,
 }
 
-/// The highlight ids `hl_group_set` last named for [`SearchGroup::Search`] and
-/// [`SearchGroup::CurSearch`], `0`, the default highlight, before it names one.
+/// The highlight id `hl_group_set` last named for [`SearchGroup::Search`], `0`, the default
+/// highlight, before it names one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SearchGroups {
     /// `Search`'s highlight id.
     pub search: u64,
-    /// `CurSearch`'s highlight id.
-    pub cur_search: u64,
 }
 
 impl HighlightTable {
@@ -195,11 +191,10 @@ impl HighlightTable {
     pub fn set_search_group(&mut self, group: SearchGroup, hl_id: u64) {
         match group {
             SearchGroup::Search => self.search.search = hl_id,
-            SearchGroup::CurSearch => self.search.cur_search = hl_id,
         }
     }
 
-    /// The highlight ids the search groups draw in.
+    /// The highlight id `Search` draws in.
     #[must_use]
     pub fn search_groups(&self) -> SearchGroups {
         self.search
@@ -603,10 +598,6 @@ pub struct PreviewColours {
     pub search_text: Rgb,
     /// A search match's background.
     pub search_background: Rgb,
-    /// The current search match's text.
-    pub current_text: Rgb,
-    /// The current search match's background.
-    pub current_background: Rgb,
     /// Whether Neovim's `&background` is `dark`, which gives the page's `color-scheme`.
     pub dark: bool,
 }
@@ -790,21 +781,6 @@ pub struct SearchMatches {
     /// match.
     #[serde(with = "crate::session::wire::arc")]
     pub ranges: Arc<Vec<crate::markdown::projection::SourceRange>>,
-    /// The tentative match of a search pattern typed in a window that shows the buffer's page,
-    /// `None` outside such a command line (specs/edit-in-place.md#the-tentative-match).
-    pub tentative: Option<TentativeMatch>,
-}
-
-/// The tentative match of a search pattern typed in a window that shows its page
-/// (specs/edit-in-place.md#the-tentative-match).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TentativeMatch {
-    /// The window the command line was entered from.
-    pub win: i64,
-    /// The current match, `None` for none.
-    pub current: Option<crate::markdown::projection::SourceRange>,
-    /// What that window's page is told to scroll to.
-    pub scroll: crate::markdown::projection::PaintScroll,
 }
 
 /// A previewed source's body as core last rendered it: the inner HTML of the preview page's
@@ -1235,8 +1211,7 @@ pub struct Snapshot {
     /// Per-source-buffer search matches, keyed by the SOURCE buffer number, for each buffer an
     /// [`in_place`](Self::in_place) entry shows. Updated out-of-band from the redraw stream via
     /// the `wolf_search_matches` notification (see [`crate::redraw`]): each emit upserts one
-    /// buffer's entry, and the entry goes with the buffer's last `in_place` entry. An entry also
-    /// carries the tentative match of a search pattern typed in such a window. Because it is
+    /// buffer's entry, and the entry goes with the buffer's last `in_place` entry. Because it is
     /// not a redraw frame, updating it does NOT bump `seq`. Defaults to empty.
     pub search_matches: HashMap<i64, SearchMatches>,
     /// Per-source-buffer rendered preview body, keyed by the SOURCE Markdown buffer number
@@ -1685,9 +1660,9 @@ impl Snapshot {
     /// `specs/markdown-stylesheet.md#colours` gives them: `None` until Neovim has reported
     /// `Normal`'s foreground and background and a `wolf_theme`.
     ///
-    /// The search colours are the highlights the grid draws `Search` and `CurSearch` in,
-    /// resolved as [`HighlightTable::resolve`] resolves a cell's: `Normal`'s fill what a group
-    /// leaves unset, and a `reverse` group's two are swapped.
+    /// The search colours are the highlight the grid draws `Search` in, resolved as
+    /// [`HighlightTable::resolve`] resolves a cell's: `Normal`'s fill what the group leaves unset,
+    /// and a `reverse` group's two are swapped.
     #[must_use]
     pub fn preview_colours(&self) -> Option<PreviewColours> {
         let text = self.highlights.defaults.fg?;
@@ -1699,7 +1674,6 @@ impl Snapshot {
         let block_background = code_block.unwrap_or(background);
         let ids = self.highlights.search_groups();
         let search = self.highlights.resolve(ids.search);
-        let current = self.highlights.resolve(ids.cur_search);
         Some(PreviewColours {
             text,
             background,
@@ -1714,8 +1688,6 @@ impl Snapshot {
             header_background: groups.status_line.bg.unwrap_or(background),
             search_text: search.fg.unwrap_or(text),
             search_background: search.bg.unwrap_or(background),
-            current_text: current.fg.unwrap_or(text),
-            current_background: current.bg.unwrap_or(background),
             dark,
         })
     }

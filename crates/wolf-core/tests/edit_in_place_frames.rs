@@ -3214,12 +3214,14 @@ fn a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back() 
         case.probe.as_path(),
     );
     feed(core, "4G");
-    let opened = probe_values(core, &["line('.')", "col('.')"], probe);
+    let matched = format!("getline({CODE_100_LINE})");
+    let opened = probe_values(core, &["line('.')", "col('.')", matched.as_str()], probe);
     assert_eq!(
         opened,
-        ["4", "1"],
-        "premise: 4G puts the cursor on the code block's second line, column 1; left is \
-         line('.') and col('.')"
+        ["4", "1", "code 100"],
+        "premise: 4G puts the cursor on the code block's second line, column 1, and line \
+         {CODE_100_LINE} holds the code 100 the search matches; left is line('.'), col('.') and \
+         that line"
     );
     sync_settle(core, waiter, NEGATIVE_SETTLE);
     let before = frame_in(core, win)
@@ -3235,19 +3237,17 @@ fn a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back() 
     poll_synced(
         core,
         waiter,
-        &format!(
-            "premise: buffer {buf}'s tentative match to be line {CODE_100_LINE}'s code 100 while \
-             /code 100 is open; the last observation is its current match's line"
-        ),
+        "premise: the command line to be open and read /code 100; the last observation is \
+         whether it is open, its first character and its text",
         |c| {
-            c.read_snapshot()
-                .search_matches
-                .get(&buf)
-                .and_then(|m| m.tentative)
-                .and_then(|t| t.current)
-                .map(|current| current.line)
+            let snap = c.read_snapshot();
+            (
+                snap.cmdline.active,
+                snap.cmdline.firstc.clone(),
+                snap.cmdline.text(),
+            )
         },
-        |line| *line == Some(CODE_100_LINE),
+        |(active, firstc, text)| *active && firstc == "/" && text == "code 100",
     );
     let row = f64::from(CODE_100_LINE - before.first_line);
     send_view(core, win, &before, row - 5.0, viewport(rows));

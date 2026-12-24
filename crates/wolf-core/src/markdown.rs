@@ -1160,8 +1160,6 @@ pub fn preview_colour_properties(colours: &PreviewColours) -> String {
         format!("--wolf-th-bg:{}", hex(colours.header_background)),
         format!("--wolf-search-fg:{}", hex(colours.search_text)),
         format!("--wolf-search-bg:{}", hex(colours.search_background)),
-        format!("--wolf-cur-search-fg:{}", hex(colours.current_text)),
-        format!("--wolf-cur-search-bg:{}", hex(colours.current_background)),
         format!("--wolf-color-scheme:{scheme}"),
     ]
     .join(";")

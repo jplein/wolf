@@ -38,9 +38,9 @@ zulu closes the page.
 <!-- expect
 highlight
 swap-present Alpha 2
-paint Alpha charlie **echo**=echo **= foxtrot hotel india= kilo= on\nmike amp=& x^2= reference.[^n]=reference.1 papa Romeo Victor Whiskey ankee xray\syankee bold.\n\nDelta=bold.|Delta zulu current charlie
+paint Alpha charlie **echo**=echo **= foxtrot hotel india= kilo= on\nmike amp=& x^2= reference.[^n]=reference.1 papa Romeo Victor Whiskey ankee xray\syankee bold.\n\nDelta=bold.|Delta zulu
 present Golf 2
-paint version 2 charlie foxtrot hotel Victor current papa
+paint version 2 charlie foxtrot hotel Victor
 swap-present Bravo 2 version 2
 swap-present Bravo 2 version 2
 swap

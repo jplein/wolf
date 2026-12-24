@@ -1,12 +1,10 @@
-//! Integration tests of the tentative match a search pattern typed in a window that shows its
-//! edit-in-place page publishes, by `specs/edit-in-place.md#the-tentative-match`, against a real,
-//! hermetic Neovim: the matches of the pattern typed so far with the current one after the cursor
-//! for `/` and before it for `?`, as `'wrapscan'` says; the pattern up to an unescaped
-//! terminator, and one that does not compile; `<Esc>`, which sends the search's own matches with
-//! a scroll back, and `<CR>`, which moves the cursor; `'incsearch'` and `'inccommand'` held off
-//! while such a line is open, and a plain pane's left as they are; the current match inside the
-//! active range as a window-local match; and `'hlsearch'` off. IS1 also runs through a session
-//! server, as IS10.
+//! Integration tests of the held options of a command line entered from a window that shows its
+//! edit-in-place page, by `specs/edit-in-place.md#the-held-options`, against a real, hermetic
+//! Neovim: `'incsearch'` and `'inccommand'` held off while such a line is open and given back on
+//! each way out, and a plain pane's left as they are; a `/` line that sends no matches and no
+//! refit, adds no match to the window and leaves the cursor where it stood until it closes; and
+//! `<CR>`, which moves the cursor to the match, after which the buffer's own matches are sent
+//! only when what they are found from changed, by `specs/edit-in-place.md#search-matches`.
 //!
 //! Every case writes the edit-in-place setting before it starts its core, so it holds
 //! [`hold_setting`]'s lock for its whole run, and every read is of the case's own buffer, since
@@ -16,40 +14,31 @@
 //!
 //! A command line is open while a case reads Neovim, and [`probe_values`] types a `:` line of its
 //! own, so a case reads Neovim during the line through the autocommand [`watch_lines`] defines,
-//! which runs after `init.lua`'s on each change. A case waits for the send of a line's last change
-//! by its `seq`: [`type_pattern`] waits for the first change's send, then for one more per
-//! character after it, and [`escape`] for the send `<Esc>` makes. Each case starts with no
-//! tentative match, and each wait names the send it waits for.
-//!
-//! IS2 to IS8 and IS11 run in process alone: what they assert is what Neovim sends and core folds,
-//! which a client relays as IS10 shows.
+//! which runs at each change of the line. Every case runs in process alone: what it asserts is
+//! what Neovim sends, holds and draws.
 //!
 //! ## Premises about the components
 //!
-//! Each was measured on the pinned Neovim from the repository root.
+//! Each was measured on the pinned Neovim from the repository root. P3 and P9 first set
+//! [`DOC_TEXT`]'s lines with `--ex "$doc"`, after `doc='call setline(1, ["# Search", "", "alpha
+//! one and alpha two", "", "The second unit holds alpha.", "", "alpha three", "", "beta nine",
+//! "", "a/b and a?b stand here.", "", "alph bravo"])'`.
 //!
 //! - P1: Wolf's runtime starts with `'incsearch'` on, `'inccommand'` `nosplit`, and `'hlsearch'`
-//!   and `'wrapscan'` on (IS6, IS7, IS2). `nix develop --command tools/nvim-probe.sh --ui 40x8
-//!   --wolf --only '' --eval '[&incsearch, &inccommand, &hlsearch, &wrapscan]'` printed
-//!   `[1,"nosplit",1,1]`.
+//!   and `'wrapscan'` on (IS6, IS7, and the matches IS5 and IS12 wait for). `nix develop
+//!   --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --eval '[&incsearch, &inccommand,
+//!   &hlsearch, &wrapscan]'` printed `[1,"nosplit",1,1]`.
 //! - P2: `CmdlineChanged` fires for each typed character with `getcmdline()` the line so far, and
-//!   for the outer line once a nested `<C-r>=` line closes (the waits, IS5's count, IS6). `nix
-//!   develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --ex 'let g:seen = []' --ex
+//!   for the outer line once a nested `<C-r>=` line closes ([`line_read`], IS6). `nix develop
+//!   --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --ex 'let g:seen = []' --ex
 //!   'autocmd CmdlineChanged * call add(g:seen, getcmdtype() .. getcmdline())' --keys
 //!   '/a<C-r>=1<CR>b' --keys '<Esc>' --eval 'g:seen'` printed `["/a","=1","/a1","/a1b"]`.
 //! - P3: with `'incsearch'` on, `line('.')` in `CmdlineChanged` reads the line of a match of the
-//!   pattern by its third character, so IS1's unchanged cursor tells the hold from its absence.
-//!   `nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --ex 'call setline(1,
-//!   ["alpha one and alpha two", "", "The second unit holds alpha."])' --ex 'call cursor(1, 15)'
-//!   --ex 'let g:seen = []' --ex 'autocmd CmdlineChanged * call add(g:seen, getcmdline() .. ":"
-//!   .. line(".") .. ":" .. col("."))' --keys '/alp' --keys '<Esc>' --eval 'g:seen'` printed
-//!   `["a:1:15","al:1:15","alp:3:26"]`.
-//! - P4: Neovim's own search reads `?a\?b` as `a?b` and `/a\/b/e` as `a\/b`, which IS3 expects of
-//!   the tentative pattern. `nix develop --command tools/nvim-probe.sh --ex 'call setline(1, ["x",
-//!   "ab", "a?b", "a/b", "a[/]b", "zz"])' --keys 'G' --keys '?a\?b<CR>' --eval '[line("."),
-//!   getreg("/")]' --keys 'gg' --keys '/a[/]b<CR>' --eval '[line("."), getreg("/")]' --keys 'gg'
-//!   --keys '/a\/b/e<CR>' --eval '[line("."), col("."), getreg("/")]'` printed `[3,"a?b"]`,
-//!   `[4,"a[/]b"]` and `[4,3,"a\\/b"]`.
+//!   pattern by its third character, so IS12's unchanged cursor tells the hold from its absence.
+//!   `nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --ex "$doc" --ex
+//!   'call cursor(3, 15)' --ex 'let g:seen = []' --ex 'autocmd CmdlineChanged * call add(g:seen,
+//!   getcmdline() .. ":" .. line(".") .. ":" .. col(".") .. ":" .. &incsearch)' --keys '/alp'
+//!   --keys '<Esc>' --eval 'g:seen'` printed `["a:3:15:1","al:3:15:1","alp:5:26:1"]`.
 //! - P5: with Wolf's runtime, `:%s/zeta/X` typed and not run over a buffer whose `zeta` lies far
 //!   below the window redraws the window's rows while either `'incsearch'` or `'inccommand'` is
 //!   on, and redraws none while both are off (IS7). `for opts in 'set inccommand=nosplit
@@ -60,19 +49,10 @@
 //!   '"esc"' --keys '<Esc>'; done` printed, after `"typed"`, rows 0 to 7 as lines 48 to 55 for
 //!   each of the first three, row 3 reading `26 X` with `'inccommand'` on, and nothing for the
 //!   last.
-//! - P6: a window-local match added in `CmdlineChanged` reaches the grid in that key's flush only
-//!   when `nvim__redraw` flushes the window (IS8). `for r in 0 1; do nix develop --command
-//!   tools/nvim-probe.sh --ui 40x6 --wolf --hl --only grid_line,cmdline_show,flush --ex 'call
-//!   setline(1, ["alpha one", "", "beta"])' --ex 'set noincsearch' --ex "let g:r = $r" --ex
-//!   'autocmd CmdlineChanged * call matchaddpos("CurSearch", [[1, 1, len(getcmdline())]], 10, -1)
-//!   | if g:r | call v:lua.vim.api.nvim__redraw({"win": win_getid(), "valid": v:true, "flush":
-//!   v:true}) | endif' --eval '"typed"' --keys '/al' --eval '"after"'; done` printed, with 0,
-//!   `cmdline_show` and `flush`, then `grid_line 2 0 0 [["al",59]]` only in the probe's own flush
-//!   after the step; with 1, each key's `grid_line` before its `cmdline_show` and `flush`.
-//! - P7: a Markdown window of Wolf's runtime holds no match of its own, so IS8 reads `[]` once
-//!   the line closes. `nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --ex
-//!   'edit doc.md' --ex 'call setline(1, ["# Search", "", "alpha one"])' --eval 'getmatches()'`
-//!   printed `[]`.
+//! - P7: a Markdown window of Wolf's runtime holds no match of its own, so IS12 reads `[]` from
+//!   `getmatches()` while its line is open unless something added one. `nix develop --command
+//!   tools/nvim-probe.sh --ui 40x8 --wolf --only '' --ex 'edit doc.md' --ex 'call setline(1, ["#
+//!   Search", "", "alpha one"])' --eval 'getmatches()'` printed `[]`.
 //! - P8: Neovim drops the keys typed after a `<C-c>` closes a `/` line, those of a later
 //!   `nvim_input` too, until a request such as an `nvim_eval` reaches it, so IS6 makes one through
 //!   `list_buffers` before it reads `'incsearch'`. `nix develop --command tools/nvim-probe.sh --ex
@@ -80,36 +60,33 @@
 //!   'len(getbufinfo({"buflisted": 1}))' --keys ':let g:b = 1<CR>' --eval '[get(g:, "a", 0),
 //!   get(g:, "b", 0)]'` printed `1` and `[0,1]`, and with `/alp<Esc>` for `/alp<C-c>` it printed
 //!   `1` and `[1,1]`.
+//! - P9: `/alp<CR>` typed twice from line 6 lands on line 7, column 1, both times, and leaves what
+//!   the matches are found from as the first left it, so IS5's second search is followed by no
+//!   send. `nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --ex "$doc" --ex
+//!   'call cursor(6, 1)' --keys '/alp<CR>' --eval '[line("."), col("."), getreg("/"), v:hlsearch,
+//!   &ignorecase, &smartcase, b:changedtick]' --ex 'call cursor(6, 1)' --keys '/alp<CR>' --eval
+//!   '[line("."), col("."), getreg("/"), v:hlsearch, &ignorecase, &smartcase, b:changedtick]'`
+//!   printed `[7,1,"alp",1,0,0,4]` twice.
 //!
 //! | ID | Test |
 //! | --- | --- |
-//! | IS1 | [`typing_a_pattern_publishes_its_matches_with_the_first_after_the_cursor_current`] |
-//! | IS2 | [`a_backward_pattern_marks_the_last_before_the_cursor_and_wraps_as_wrapscan_says`] |
-//! | IS3 | [`the_pattern_ends_at_an_unescaped_terminator_and_an_invalid_one_finds_none`] |
-//! | IS4 | [`escape_sends_the_searchs_own_matches_with_a_scroll_back`] |
 //! | IS5 | [`return_moves_the_cursor_and_the_frame_to_the_match_and_sends_the_own_matches`] |
 //! | IS6 | [`incsearch_is_held_off_only_while_a_line_from_the_page_is_open`] |
 //! | IS7 | [`a_colon_line_from_the_page_holds_both_options_and_changes_no_row`] |
-//! | IS8 | [`a_current_match_in_the_active_range_is_a_window_local_match_while_the_line_is_open`] |
-//! | IS10 | IS1's test with the suffix `_through_server` |
-//! | IS11 | [`with_nohlsearch_only_the_current_match_is_sent`] |
+//! | IS12 | [`a_search_typed_and_escaped_from_the_page_sends_nothing_and_adds_no_match`] |
 
 mod common;
 
-use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use common::{
     count_notifications, ctrl, ex_command, feed, flip, hold_setting, key, notification_count,
     pane_window, poll_layout, poll_synced, poll_until, probe_values, set_setting, start_panes,
-    start_served_panes, sync_settle, FlushWaiter, Panes,
+    sync_settle, FlushWaiter, Panes,
 };
 use wolf_core::markdown::presentation::{build, Presentation};
-use wolf_core::markdown::projection::{
-    search_paint, ScrollTo, SourceRange, CURRENT_SET, SEARCH_SET,
-};
-use wolf_core::{CoreApi, EditMode, Key, SessionClient, TentativeMatch};
+use wolf_core::{CoreApi, EditMode, Key};
 
 /// How long a change that must not happen is given to happen anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
@@ -135,15 +112,6 @@ const ALPS: [(u32, u32, u32); 5] = [(3, 0, 3), (3, 14, 17), (5, 22, 25), (7, 0, 
 /// Every `alpha` of [`DOC_TEXT`], in buffer order.
 const ALPHAS: [(u32, u32, u32); 4] = [(3, 0, 5), (3, 14, 19), (5, 22, 27), (7, 0, 5)];
 
-/// The one `bet` of [`DOC_TEXT`].
-const BET: (u32, u32, u32) = (9, 0, 3);
-
-/// The one `a/b` of [`DOC_TEXT`].
-const A_SLASH_B: (u32, u32, u32) = (11, 0, 3);
-
-/// The one `a?b` of [`DOC_TEXT`].
-const A_QUERY_B: (u32, u32, u32) = (11, 8, 11);
-
 /// IS7's text: [`HEADING`], then thirty one-line paragraphs, `para 1` to `para 30`, each but the
 /// last with a blank line after it, so paragraph `k` is line `2k + 1`; paragraph 25, line 51, far
 /// below the default window's rows, holds the only `zeta`.
@@ -160,14 +128,12 @@ fn zeta_text() -> String {
     format!("# {HEADING}\n\n{}\n", paragraphs.join("\n\n"))
 }
 
-/// A started case: its core, its waiter, its cwd holding [`DOC`], its first pane's window, and
-/// the largest tentative `seq` it has seen published.
+/// A started case: its core, its waiter, its cwd holding [`DOC`] and its first pane's window.
 struct Case<C> {
     core: C,
     waiter: FlushWaiter,
     cwd: PathBuf,
     win: i64,
-    seen: Cell<u64>,
 }
 
 /// Writes the setting `on`, starts a core from `start`, writes `text` into its cwd as [`DOC`]
@@ -200,7 +166,6 @@ fn start_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>, text: &str) -> Case
         waiter,
         cwd,
         win,
-        seen: Cell::new(0),
     }
 }
 
@@ -236,125 +201,25 @@ fn open_framed<C: CoreApi>(core: &C, waiter: &FlushWaiter, win: i64) -> i64 {
     b
 }
 
-/// A source range from `(line, start, end)`.
-fn range((line, start, end): (u32, u32, u32)) -> SourceRange {
-    SourceRange { line, start, end }
+/// Buffer `bufnr`'s published matches as `(line, start, end)` triples, `None` for none.
+fn published<C: CoreApi>(core: &C, bufnr: i64) -> Option<Vec<(u32, u32, u32)>> {
+    core.read_snapshot()
+        .search_matches
+        .get(&bufnr)
+        .map(|m| m.ranges.iter().map(|r| (r.line, r.start, r.end)).collect())
 }
 
-/// A buffer's published matches: their `(line, start, end)` triples and their tentative match.
-type Published = (Vec<(u32, u32, u32)>, Option<TentativeMatch>);
-
-/// Buffer `bufnr`'s published matches as [`Published`], `None` for none.
-fn published<C: CoreApi>(core: &C, bufnr: i64) -> Option<Published> {
-    core.read_snapshot().search_matches.get(&bufnr).map(|m| {
-        (
-            m.ranges.iter().map(|r| (r.line, r.start, r.end)).collect(),
-            m.tentative,
-        )
-    })
-}
-
-/// What a tentative match says, for comparing: its window, its current match and where it scrolls.
-type Told = (i64, Option<SourceRange>, ScrollTo);
-
-/// `published`'s triples and what its tentative match says, `None` for none.
-fn told(published: &Published) -> (Vec<(u32, u32, u32)>, Option<Told>) {
-    let (ranges, tentative) = published;
-    (
-        ranges.clone(),
-        tentative.map(|t| (t.win, t.current, t.scroll.to)),
-    )
-}
-
-/// Polls until buffer `bufnr`'s published matches carry a tentative match `done` accepts, `step`
-/// naming the send, and answers them. Records the match's `seq` as the case's last seen.
-fn wait_send<C: CoreApi>(
-    case: &Case<C>,
-    bufnr: i64,
-    step: &str,
-    done: impl Fn(&TentativeMatch) -> bool,
-) -> Published {
-    let read = poll_synced(
-        &case.core,
-        &case.waiter,
-        &format!(
-            "buffer {bufnr}'s matches to carry the tentative match {step}; the last observation \
-             is the matches as triples and their tentative match"
-        ),
-        |c| published(c, bufnr),
-        |read| {
-            read.as_ref()
-                .and_then(|(_, t)| t.as_ref())
-                .is_some_and(&done)
-        },
-    )
-    .expect("the poll returned only once the matches were there");
-    if let Some(t) = &read.1 {
-        case.seen.set(case.seen.get().max(t.scroll.seq));
-    }
-    read
-}
-
-/// Opens a `kind` command line, types `pattern` into it and waits until buffer `bufnr`'s matches
-/// carry the send of its last change: a `"match"` send above the case's last seen `seq` for the
-/// first character, then one more `seq` for each character after it (premise P2). Answers the
-/// matches then.
-fn type_pattern<C: CoreApi>(case: &Case<C>, bufnr: i64, kind: char, pattern: &str) -> Published {
-    let mut chars = pattern.chars();
-    let first = chars
-        .next()
-        .expect("type_pattern types at least one character");
-    let rest: String = chars.collect();
-    let after = case.seen.get();
-    feed(&case.core, &format!("{kind}{first}"));
-    let (_, sent) = wait_send(
-        case,
-        bufnr,
-        &format!("of {kind}{first}, to Match with a seq above {after}"),
-        |t| t.scroll.seq > after && matches!(t.scroll.to, ScrollTo::Match { .. }),
-    );
-    let first_seq = sent.map_or(after, |t| t.scroll.seq);
-    if rest.is_empty() {
-        return published(&case.core, bufnr).expect("wait_send returned only once they were there");
-    }
-    feed(&case.core, &rest);
-    let last = first_seq + rest.chars().count() as u64;
-    wait_send(
-        case,
-        bufnr,
-        &format!("of {kind}{pattern}, seq {last}, one send for each character after the first"),
-        |t| t.scroll.seq >= last,
-    )
-}
-
-/// Types `<Esc>` and waits until buffer `bufnr`'s matches carry the send it makes, to `Back` with
-/// a `seq` above the case's last seen. Answers the matches then.
-fn escape<C: CoreApi>(case: &Case<C>, bufnr: i64) -> Published {
-    let after = case.seen.get();
-    feed(&case.core, "<Esc>");
-    wait_send(
-        case,
-        bufnr,
-        &format!("that <Esc> sends, to Back with a seq above {after}"),
-        |t| t.scroll.to == ScrollTo::Back && t.scroll.seq > after,
-    )
-}
-
-/// Polls until buffer `bufnr`'s published matches carry no tentative match and their triples are
-/// `want`, `step` naming the step.
+/// Polls until buffer `bufnr`'s published matches are `want`, `step` naming the step.
 fn wait_own<C: CoreApi>(case: &Case<C>, bufnr: i64, want: &[(u32, u32, u32)], step: &str) {
     poll_synced(
         &case.core,
         &case.waiter,
         &format!(
-            "buffer {bufnr}'s matches to be exactly {want:?} with no tentative match {step}; the \
-             last observation is the matches as triples and their tentative match"
+            "buffer {bufnr}'s matches to be exactly {want:?} {step}; the last observation is the \
+             matches as triples"
         ),
         |c| published(c, bufnr),
-        |read| {
-            read.as_ref()
-                .is_some_and(|(ranges, t)| t.is_none() && ranges == want)
-        },
+        |read| read.as_deref() == Some(want),
     );
 }
 
@@ -443,301 +308,6 @@ fn line_texts(p: &Presentation) -> Vec<String> {
         .collect()
 }
 
-/// The background of the run of line `row` of `p` that covers column `col`, `None` for none.
-fn background_at(p: &Presentation, row: usize, col: usize) -> Option<String> {
-    p.lines
-        .get(row)?
-        .iter()
-        .find(|run| run.col <= col && col < run.col + run.cells)?
-        .bg
-        .clone()
-}
-
-/// Asserts that `client` folded what its server published with no resync, `what` naming it.
-fn assert_no_divergence(client: &SessionClient, what: &str) {
-    let divergences = client.divergences();
-    assert_eq!(
-        divergences, 0,
-        "the client's replica must fold {what} as the server published them, with no resync; \
-         left is how many digests disagreed with it"
-    );
-}
-
-/// IS1.
-#[test]
-fn typing_a_pattern_publishes_its_matches_with_the_first_after_the_cursor_current() {
-    let _lock = hold_setting();
-    let case = start_case(true, start_panes, DOC_TEXT);
-    first_after_case(&case);
-    case.core.shutdown().expect("shutdown should be Ok");
-}
-
-/// IS10: IS1 through a session server, and the client's replica never diverged from the
-/// server's.
-#[test]
-fn typing_a_pattern_publishes_its_matches_with_the_first_after_the_cursor_current_through_server() {
-    let _lock = hold_setting();
-    let case = start_case(true, start_served_panes, DOC_TEXT);
-    first_after_case(&case);
-    assert_no_divergence(&case.core, "the tentative matches");
-    case.core.shutdown().expect("shutdown should be Ok");
-}
-
-/// IS1's body: from the start of line 3's second `alp`, typing `/alp` publishes every `alp` with
-/// the next one, line 5's, current and a scroll to it, outside the active range, while the
-/// cursor reads where it stood; and nothing from the `/` to `<Esc>` sends a `wolf_refit`.
-fn first_after_case<C: CoreApi>(case: &Case<C>) {
-    let Case {
-        core,
-        waiter,
-        cwd,
-        win,
-        ..
-    } = case;
-    let win = *win;
-    let b = open_framed(core, waiter, win);
-    watch_lines(case);
-    ex_command(core, "call cursor(3, 15)");
-    count_notifications(core);
-    forget_line(case);
-
-    let sent = type_pattern(case, b, '/', "alp");
-    let want = (
-        ALPS.to_vec(),
-        Some((win, Some(range((5, 22, 25))), ScrollTo::Match { row: None })),
-    );
-    assert_eq!(
-        told(&sent),
-        want,
-        "/alp typed from line 3, column 14, must publish every alp of buffer {b} with the first \
-         that starts after the cursor, line 5's, current, and a scroll to it with no row, since \
-         line 5 lies outside the active range 3-4; left is the matches and what the tentative \
-         match says as (window, current, scroll). Line 3's alp at 14 as current is one that \
-         starts at the cursor"
-    );
-    let read = line_read(case, "/alp");
-    assert_eq!(
-        read.cursor,
-        ("3".to_owned(), "15".to_owned()),
-        "while /alp is typed the cursor must stay on line 3, column 15; left is line('.') and \
-         col('.') at the last change. Another line is Neovim's own incremental search moving it \
-         (premise P3)"
-    );
-
-    escape(case, b);
-    sync_settle(core, waiter, NEGATIVE_SETTLE);
-    let refits = notification_count(core, "wolf_refit", &cwd.join("count.txt"));
-    assert_eq!(
-        refits, 0,
-        "typing /alp and <Esc> must send no wolf_refit, since the cursor, the active range and \
-         the frame stay as they were; left is how many Neovim sent"
-    );
-}
-
-/// IS2: `?alp` from line 5's `alpha` marks line 3's second `alp`; from line 1, column 0, it wraps
-/// to the buffer's last; and after `:set nowrapscan` it marks none, with the list unchanged.
-#[test]
-fn a_backward_pattern_marks_the_last_before_the_cursor_and_wraps_as_wrapscan_says() {
-    let _lock = hold_setting();
-    let case = start_case(true, start_panes, DOC_TEXT);
-    let Case {
-        core, waiter, win, ..
-    } = &case;
-    let win = *win;
-    let b = open_framed(core, waiter, win);
-
-    let steps = [
-        (
-            "call cursor(5, 23)",
-            "from line 5, column 22",
-            Some((3, 14, 17)),
-            "the last alp that starts before the cursor, line 3's second",
-        ),
-        (
-            "call cursor(1, 1)",
-            "from line 1, column 0",
-            Some((13, 0, 3)),
-            "the buffer's last alp, since none starts before the cursor and 'wrapscan' is on",
-        ),
-        (
-            "set nowrapscan",
-            "from line 1, column 0 after :set nowrapscan",
-            None,
-            "none, since none starts before the cursor and 'wrapscan' is off",
-        ),
-    ];
-    for (setup, from, current, which) in steps {
-        ex_command(core, setup);
-        let sent = type_pattern(&case, b, '?', "alp");
-        assert_eq!(
-            told(&sent),
-            (
-                ALPS.to_vec(),
-                Some((win, current.map(range), ScrollTo::Match { row: None }))
-            ),
-            "?alp typed {from} must publish every alp of buffer {b} with {which} current; left \
-             is the matches and what the tentative match says as (window, current, scroll)"
-        );
-        escape(&case, b);
-    }
-    case.core.shutdown().expect("shutdown should be Ok");
-}
-
-/// IS3: from line 1, column 0, `/alp/e` publishes `alp`'s matches and current, `/a\/b` those of
-/// the text `a/b`, `?a\?b` those of `a?b`, and `/\(` none and no current, with no error shown.
-/// Each line closes by `<Esc>`, so Neovim's own search never runs.
-#[test]
-fn the_pattern_ends_at_an_unescaped_terminator_and_an_invalid_one_finds_none() {
-    let _lock = hold_setting();
-    let case = start_case(true, start_panes, DOC_TEXT);
-    let Case {
-        core, waiter, win, ..
-    } = &case;
-    let win = *win;
-    let b = open_framed(core, waiter, win);
-    ex_command(core, "call cursor(1, 1)");
-
-    let steps = [
-        (
-            '/',
-            "alp/e",
-            ALPS.to_vec(),
-            Some(ALPS[0]),
-            "alp, the pattern ending at the unescaped / before the offset",
-        ),
-        (
-            '/',
-            "a\\/b",
-            vec![A_SLASH_B],
-            Some(A_SLASH_B),
-            "the text a/b, the escaped / standing for itself",
-        ),
-        (
-            '?',
-            "a\\?b",
-            vec![A_QUERY_B],
-            Some(A_QUERY_B),
-            "the text a?b, the escaped ? standing for itself in a ? line, and current by the \
-             wrap to the buffer's last",
-        ),
-        (
-            '/',
-            "\\(",
-            Vec::new(),
-            None,
-            "nothing, since the pattern does not compile",
-        ),
-    ];
-    for (kind, pattern, ranges, current, what) in steps {
-        let sent = type_pattern(&case, b, kind, pattern);
-        assert_eq!(
-            told(&sent),
-            (
-                ranges,
-                Some((win, current.map(range), ScrollTo::Match { row: None }))
-            ),
-            "{kind}{pattern} typed from line 1, column 0 must publish the matches of {what}; \
-             left is the matches and what the tentative match says as (window, current, scroll)"
-        );
-        escape(&case, b);
-    }
-    sync_settle(core, waiter, NEGATIVE_SETTLE);
-    let toast = toast_text(core);
-    assert!(
-        !toast.contains("E54") && !toast.contains("Error"),
-        "a typed pattern that does not compile must show the user no error; the toast reads \
-         {toast:?}"
-    );
-    case.core.shutdown().expect("shutdown should be Ok");
-}
-
-/// The text of every toast message the snapshot holds, its lines joined with `\n`.
-fn toast_text<C: CoreApi>(core: &C) -> String {
-    core.read_snapshot()
-        .toast
-        .lines()
-        .iter()
-        .map(|line| line.iter().map(|c| c.text.as_str()).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// IS4: after `/alpha<CR>` and `/bet`, `<Esc>` publishes `alpha`'s matches again with no current
-/// match, a scroll back and a `seq` above `/bet`'s last, and the window's string holds an empty
-/// current set and that scroll back.
-#[test]
-fn escape_sends_the_searchs_own_matches_with_a_scroll_back() {
-    let _lock = hold_setting();
-    let case = start_case(true, start_panes, DOC_TEXT);
-    let Case {
-        core, waiter, win, ..
-    } = &case;
-    let win = *win;
-    let b = open_framed(core, waiter, win);
-    ex_command(core, "call cursor(1, 1)");
-    feed(core, "/alpha<CR>");
-    wait_own(&case, b, &ALPHAS, "after /alpha<CR>");
-
-    let typed = type_pattern(&case, b, '/', "bet");
-    assert_eq!(
-        told(&typed),
-        (
-            vec![BET],
-            Some((win, Some(range(BET)), ScrollTo::Match { row: None }))
-        ),
-        "premise: /bet typed after /alpha<CR> publishes line 9's bet as the list and current; \
-         left is the matches and what the tentative match says"
-    );
-    let typed_seq = typed.1.map_or(0, |t| t.scroll.seq);
-
-    let back = escape(&case, b);
-    let back_seq = back.1.map_or(0, |t| t.scroll.seq);
-    assert_eq!(
-        (told(&back), back_seq > typed_seq),
-        ((ALPHAS.to_vec(), Some((win, None, ScrollTo::Back))), true),
-        "<Esc> after /bet must publish /alpha's own matches again with no current match and a \
-         scroll back, at a seq above /bet's last, {typed_seq}; left is the matches, what the \
-         tentative match says and whether its seq, {back_seq}, rose. bet's matches mean <Esc> \
-         sent nothing"
-    );
-
-    let paint = poll_synced(
-        core,
-        waiter,
-        &format!("window {win}'s string to carry the scroll of seq {back_seq}"),
-        |c| search_paint(&c.read_snapshot(), win),
-        |paint| {
-            paint.as_deref().is_some_and(|p| {
-                serde_json::from_str::<serde_json::Value>(p)
-                    .is_ok_and(|v| v["scroll"]["seq"].as_u64() == Some(back_seq))
-            })
-        },
-    )
-    .expect("the poll returned only once the string was there");
-    let value: serde_json::Value =
-        serde_json::from_str(&paint).unwrap_or_else(|e| panic!("{paint:?} does not parse: {e}"));
-    let names: Vec<Option<&str>> = value["sets"]
-        .as_array()
-        .map(|sets| sets.iter().map(|s| s["name"].as_str()).collect())
-        .unwrap_or_default();
-    assert_eq!(
-        (
-            names,
-            value["sets"][1]["ranges"].clone(),
-            value["scroll"].clone()
-        ),
-        (
-            vec![Some(SEARCH_SET), Some(CURRENT_SET)],
-            serde_json::json!([]),
-            serde_json::json!({ "seq": back_seq, "to": "back", "row": null })
-        ),
-        "after <Esc>, window {win}'s string must hold the search set and an empty current set, \
-         and the scroll back; left is its set names, the current set's ranges and its scroll \
-         member. The string is {paint}"
-    );
-    case.core.shutdown().expect("shutdown should be Ok");
-}
-
 /// Window `win`'s frame of buffer `bufnr` as its table lines, `None` without one.
 fn frame_lines<C: CoreApi>(core: &C, win: i64, bufnr: i64) -> Option<(u32, u32)> {
     core.read_snapshot()
@@ -762,11 +332,10 @@ fn wait_frame_lines<C: CoreApi>(case: &Case<C>, bufnr: i64, want: (u32, u32), st
     );
 }
 
-/// IS5: from the blank line 6, `/alp<CR>` lands on line 7's `alp` and frames its unit, and from
-/// line 6 again, `/alp` and `<CR>` land there again, frame that unit and publish the own matches
-/// with no tentative match, though the pattern is the last send's. From that second `/` on,
-/// Neovim sends one `wolf_search_matches` per typed character (premise P2) and then only the
-/// `SafeState` send, so `<CR>` sends none.
+/// IS5: from the blank line 6, `/alp<CR>` lands on line 7's `alp`, frames its unit and publishes
+/// every `alp`; from line 6 again, `/alp<CR>` lands there again and frames that unit, and from its
+/// `/` on Neovim sends no `wolf_search_matches`, since what the matches are found from is what the
+/// last send's were found from (premise P9).
 #[test]
 fn return_moves_the_cursor_and_the_frame_to_the_match_and_sends_the_own_matches() {
     let _lock = hold_setting();
@@ -776,7 +345,6 @@ fn return_moves_the_cursor_and_the_frame_to_the_match_and_sends_the_own_matches(
         waiter,
         cwd,
         win,
-        ..
     } = &case;
     let win = *win;
     let b = open_framed(core, waiter, win);
@@ -790,14 +358,7 @@ fn return_moves_the_cursor_and_the_frame_to_the_match_and_sends_the_own_matches(
     ex_command(core, "call cursor(6, 1)");
     wait_frame_lines(&case, b, (5, 6), "after the cursor's move back to line 6");
     count_notifications(core);
-    type_pattern(&case, b, '/', "alp");
-    feed(core, "<CR>");
-    wait_own(
-        &case,
-        b,
-        &ALPS,
-        "after the second /alp<CR>, whose pattern the last send was found from",
-    );
+    feed(core, "/alp<CR>");
     let cursor = probe_values(core, &["line('.')", "col('.')"], &probe);
     assert_eq!(
         cursor,
@@ -807,14 +368,14 @@ fn return_moves_the_cursor_and_the_frame_to_the_match_and_sends_the_own_matches(
          where the line opened"
     );
     wait_frame_lines(&case, b, (7, 8), "after the second /alp<CR> from line 6");
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
     let sends = notification_count(core, "wolf_search_matches", &cwd.join("count.txt"));
     assert_eq!(
-        sends,
-        "alp".len() as u64 + 1,
-        "from the second / on, Neovim must send one wolf_search_matches per character of alp \
-         (premise P2) and the SafeState send of the own matches, and none as <CR> closes the \
-         line; left is how many it sent. One more is a tentative match sent on <CR>, such as a \
-         scroll back"
+        sends, 0,
+        "from the second / on, Neovim must send no wolf_search_matches, since the pattern, the \
+         case options and the changedtick are those of the last send (premise P9) and nothing of \
+         the typed pattern is sent; left is how many it sent. One is a send as <CR> closes the \
+         line, of the matches core already holds"
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }
@@ -969,15 +530,11 @@ fn a_colon_line_from_the_page_holds_both_options_and_changes_no_row() {
     case.core.shutdown().expect("shutdown should be Ok");
 }
 
-/// The `bg#` expression [`probe_values`] reads `CurSearch`'s background through.
-const CUR_SEARCH_BG: &str = "synIDattr(synIDtrans(hlID('CurSearch')), 'bg#')";
-
-/// IS8: from the start of line 3, which takes one row, `/alp` makes line 3's second `alp` current
-/// at range row 0, adds one `CurSearch` match of it local to the window, and the presentation's
-/// run over it takes `CurSearch`'s background while the first `alp`'s does not; after `<Esc>` the
-/// window holds no match.
+/// IS12: after `/alpha<CR>` publishes every `alpha`, `/alp` typed from line 3, column 15, leaves
+/// the cursor there and adds no match to the window while the line is open, and from its `/` to
+/// after its `<Esc>` Neovim sends no `wolf_search_matches` and no `wolf_refit`.
 #[test]
-fn a_current_match_in_the_active_range_is_a_window_local_match_while_the_line_is_open() {
+fn a_search_typed_and_escaped_from_the_page_sends_nothing_and_adds_no_match() {
     let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     let Case {
@@ -985,116 +542,36 @@ fn a_current_match_in_the_active_range_is_a_window_local_match_while_the_line_is
         waiter,
         cwd,
         win,
-        ..
     } = &case;
-    let win = *win;
-    let b = open_framed(core, waiter, win);
+    let b = open_framed(core, waiter, *win);
     watch_lines(&case);
-    ex_command(core, "call cursor(3, 1)");
-    wait_frame_lines(&case, b, (3, 4), "after the cursor's move to line 3");
-    let rows = core
-        .read_snapshot()
-        .in_place_frames
-        .get(&win)
-        .map(|f| f.rows);
-    assert_eq!(
-        rows,
-        Some(2),
-        "premise: the frame of lines 3-4 takes 2 rows, so line 3 takes one and range row 0 is \
-         its; left is the frame's rows"
-    );
-    let probe = cwd.join("probe.txt");
-    let cur_search = probe_values(core, &[CUR_SEARCH_BG], &probe)
-        .pop()
-        .expect("probe_values returns one value per expression");
-    assert!(
-        cur_search.starts_with('#') && cur_search.len() == 7,
-        "premise: CurSearch has a #rrggbb background in Wolf's runtime; it reads {cur_search:?}"
-    );
-
+    feed(core, "/alpha<CR>");
+    wait_own(&case, b, &ALPHAS, "after /alpha<CR>");
+    ex_command(core, "call cursor(3, 15)");
+    count_notifications(core);
     forget_line(&case);
-    let sent = type_pattern(&case, b, '/', "alp");
-    assert_eq!(
-        told(&sent).1,
-        Some((
-            win,
-            Some(range((3, 14, 17))),
-            ScrollTo::Match { row: Some(0) }
-        )),
-        "/alp from line 3, column 0 must make line 3's second alp current, at range row 0 of the \
-         active range 3-4; left is what the tentative match says as (window, current, scroll)"
-    );
+
+    feed(core, "/alp");
     let read = line_read(&case, "/alp");
-    let matches: serde_json::Value = serde_json::from_str(&read.matches)
-        .unwrap_or_else(|e| panic!("getmatches() {:?} does not parse: {e}", read.matches));
-    let entries: Vec<(Option<&str>, serde_json::Value)> = matches
-        .as_array()
-        .map(|all| {
-            all.iter()
-                .map(|m| (m["group"].as_str(), m["pos1"].clone()))
-                .collect()
-        })
-        .unwrap_or_default();
     assert_eq!(
-        entries,
-        [(Some("CurSearch"), serde_json::json!([3, 15, 3]))],
-        "while /alp is open the window must hold one match, in CurSearch, of line 3's second \
-         alp at column 15 for 3 bytes; left is each of getmatches() as (group, pos1)"
-    );
-    let painted = poll_synced(
-        core,
-        waiter,
-        &format!(
-            "window {win}'s presentation to draw column 14 of row 0 in CurSearch's {cur_search}; \
-             the last observation is the backgrounds at columns 14 and 0"
-        ),
-        |c| {
-            let p = presented(c, win);
-            (background_at(&p, 0, 14), background_at(&p, 0, 0))
-        },
-        |(current, _)| current.as_deref() == Some(cur_search.as_str()),
-    );
-    assert_ne!(
-        painted.1.as_deref(),
-        Some(cur_search.as_str()),
-        "row 0's first alp, at column 0, is not the current match, so it must not take \
-         CurSearch's {cur_search}; left is its background"
+        (read.cursor, read.matches.as_str()),
+        (("3".to_owned(), "15".to_owned()), "[]"),
+        "while /alp is typed from line 3, column 15, the cursor must stay there and the window \
+         must hold no match; left is line('.') and col('.'), and getmatches() as JSON, at the last \
+         change. Another line is Neovim's own incremental search moving the cursor (premise P3), \
+         and a match one added for the typed pattern (premise P7)"
     );
 
-    escape(&case, b);
-    let after = probe_values(core, &["json_encode(getmatches())"], &probe);
+    feed(core, "<Esc>");
+    sync_settle(core, waiter, NEGATIVE_SETTLE);
+    let sends = notification_count(core, "wolf_search_matches", &cwd.join("count.txt"));
+    let refits = notification_count(core, "wolf_refit", &cwd.join("count.txt"));
     assert_eq!(
-        after,
-        ["[]"],
-        "once <Esc> closes the line the window must hold no match (premise P7); left is \
-         getmatches() as JSON"
+        (sends, refits),
+        (0, 0),
+        "from the / of /alp to after its <Esc>, Neovim must send no wolf_search_matches and no \
+         wolf_refit, since nothing of the typed pattern is sent and the cursor and the active \
+         range stay as they were; left is how many of each it sent"
     );
-    case.core.shutdown().expect("shutdown should be Ok");
-}
-
-/// IS11: after `:set nohlsearch`, `/alp` from line 1, column 0 publishes no match with line 3's
-/// first `alp` current.
-#[test]
-fn with_nohlsearch_only_the_current_match_is_sent() {
-    let _lock = hold_setting();
-    let case = start_case(true, start_panes, DOC_TEXT);
-    let Case {
-        core, waiter, win, ..
-    } = &case;
-    let win = *win;
-    let b = open_framed(core, waiter, win);
-    ex_command(core, "set nohlsearch");
-    ex_command(core, "call cursor(1, 1)");
-    let sent = type_pattern(&case, b, '/', "alp");
-    assert_eq!(
-        told(&sent),
-        (
-            Vec::new(),
-            Some((win, Some(range(ALPS[0])), ScrollTo::Match { row: None }))
-        ),
-        "with 'hlsearch' off, /alp must publish no match, as Neovim highlights none, and line \
-         3's first alp current; left is the matches and what the tentative match says"
-    );
-    escape(&case, b);
     case.core.shutdown().expect("shutdown should be Ok");
 }

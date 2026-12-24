@@ -19,7 +19,6 @@ body.wolf-markdown {
   --wolf-theme-rule: #3a3a3a;
   --wolf-theme-th-bg: #262626;
   --wolf-theme-search-bg: #4e3317;
-  --wolf-theme-cur-search-bg: #965a0d;
   color: var(--wolf-normal-fg, var(--wolf-theme-fg));
   background-color: var(--wolf-normal-bg, var(--wolf-theme-bg));
 }
@@ -84,16 +83,11 @@ body.wolf-markdown hr {
   border-top-color: var(--wolf-rule, var(--wolf-theme-rule));
 }
 
-/* The search highlights set only the two properties both engines apply in a `::highlight()` rule.
+/* The search highlight sets only the two properties both engines apply in a `::highlight()` rule.
  * See specs/edit-in-place-page.md#painting */
 body.wolf-markdown ::highlight(wolf-search) {
   color: var(--wolf-search-fg, var(--wolf-theme-fg));
   background-color: var(--wolf-search-bg, var(--wolf-theme-search-bg));
-}
-
-body.wolf-markdown ::highlight(wolf-cur-search) {
-  color: var(--wolf-cur-search-fg, var(--wolf-theme-fg));
-  background-color: var(--wolf-cur-search-bg, var(--wolf-theme-cur-search-bg));
 }
 
 @media (prefers-color-scheme: light) {
@@ -109,6 +103,5 @@ body.wolf-markdown ::highlight(wolf-cur-search) {
     --wolf-theme-rule: #d0d0d0;
     --wolf-theme-th-bg: #eaeaea;
     --wolf-theme-search-bg: #f9f3c3;
-    --wolf-theme-cur-search-bg: #fde098;
   }
 }

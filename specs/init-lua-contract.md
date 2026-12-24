@@ -124,7 +124,7 @@ When the window scan finds such a buffer that the scan before it did not, it sen
 
 #### When `wolf_search_matches` is sent
 
-[`wolf_setup_preview`](#wolf_setup_previewchan) also notifies **`wolf_search_matches`** with the search matches of each buffer a window that edits in place shows, when they change, as [Search matches](edit-in-place.md#search-matches) says. It holds `'incsearch'` and `'inccommand'` off for a command line entered from such a window, and sends the matches of a search pattern typed there as it is typed, as [The tentative match](edit-in-place.md#the-tentative-match) says.
+[`wolf_setup_preview`](#wolf_setup_previewchan) also notifies **`wolf_search_matches`** with the search matches of each buffer a window that edits in place shows, when they change, as [Search matches](edit-in-place.md#search-matches) says. It holds `'incsearch'` and `'inccommand'` off for a command line entered from such a window, as [The held options](edit-in-place.md#the-held-options) says.
 
 #### `wolf_setup_terminals(chan)`
 

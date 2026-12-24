@@ -198,7 +198,7 @@ pub use render::{
     HighlightTable, HlAttr, InPlaceBodies, InPlaceFrame, InPlaceInfo, MarkdownCursor, Message,
     ModeInfo, PageClick, PageScroll, PreviewBody, PreviewColours, PreviewGroups, PreviewInfo, Pum,
     PumItem, ResolvedStyle, Rgb, RowAt, SearchMatches, SharedSnapshot, Snapshot, TabFiles,
-    TentativeMatch, ThemeColors, ThemeGroup, Toast, ToastChunk, Viewport, WinBuffer, WinInfo,
+    ThemeColors, ThemeGroup, Toast, ToastChunk, Viewport, WinBuffer, WinInfo,
 };
 pub use restart_budget::{RestartBudget, AUTO_RESTART_LIMIT, AUTO_RESTART_WINDOW};
 pub use search::{

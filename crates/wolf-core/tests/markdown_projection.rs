@@ -20,7 +20,6 @@
 //! | PJ1 | [`generated_runs_project_onto_their_rendered_text`] |
 //! | PJ2 | [`named_ranges_map_to_the_text_they_cover`] |
 //! | PJ3 | [`the_paint_string_is_the_specs_json`] |
-//! | IP3 | [`the_scrolled_paint_string_is_the_specs_json`] |
 //! | PJ4 | [`a_footnote_reference_maps_as_its_whole_number`] |
 //! | PJ5 | [`named_positions_map_beside_their_text`] |
 
@@ -31,8 +30,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use wolf_core::markdown::projection::{
-    paint_string, paint_string_scrolled, PageRange, PaintScroll, ScrollTo, Side, SourcePosition,
-    SourceRange, CURRENT_SET, SEARCH_SET,
+    paint_string, PageRange, Side, SourcePosition, SourceRange, SEARCH_SET,
 };
 use wolf_core::markdown::{
     code_blocks, markdown_options, render_body_with_projection, BlockHighlight, HighlightSpan,
@@ -1094,8 +1092,9 @@ fn named_ranges_map_to_the_text_they_cover() {
     );
 }
 
-/// PJ3. The string the page's `paint()` takes is the JSON the spec writes: the version, then each
-/// set in order by its name, each range as `[first, last, start, end]`, with no spaces.
+/// PJ3. The string the page's `paint()` takes is the JSON the spec writes: the version, then the
+/// set by its name, each range as `[first, last, start, end]`, with no spaces and nothing after
+/// the sets.
 #[test]
 fn the_paint_string_is_the_specs_json() {
     let search = [
@@ -1112,50 +1111,13 @@ fn the_paint_string_is_the_specs_json() {
             end: 10,
         },
     ];
-    let current = [PageRange {
-        first: 9,
-        last: 12,
-        start: 6,
-        end: 10,
-    }];
-    let written = paint_string(7, &[(SEARCH_SET, &search), (CURRENT_SET, &current)]);
+    let written = paint_string(7, &[(SEARCH_SET, &search)]);
     assert_eq!(
         written,
-        r#"{"version":7,"sets":[{"name":"wolf-search","ranges":[[3,4,0,5],[9,12,6,10]]},{"name":"wolf-cur-search","ranges":[[9,12,6,10]]}]}"#,
+        r#"{"version":7,"sets":[{"name":"wolf-search","ranges":[[3,4,0,5],[9,12,6,10]]}]}"#,
         "paint_string must write specs/edit-in-place-page.md#painting's JSON; left is what it \
          wrote. Another key or order is a string the page's paint() reads no set from, and another \
          set name one the theme's ::highlight() rules do not colour"
-    );
-}
-
-/// IP3. The string with a scroll command is [`paint_string`]'s JSON with the command after the
-/// sets, `"scroll":{"seq":s,"to":t,"row":r}`, `row` `null` for none and for a scroll back.
-#[test]
-fn the_scrolled_paint_string_is_the_specs_json() {
-    let search = [PageRange {
-        first: 3,
-        last: 4,
-        start: 0,
-        end: 5,
-    }];
-    let sets: [(&str, &[PageRange]); 2] = [(SEARCH_SET, &search), (CURRENT_SET, &search)];
-    let sets_json = r#""sets":[{"name":"wolf-search","ranges":[[3,4,0,5]]},{"name":"wolf-cur-search","ranges":[[3,4,0,5]]}]"#;
-    let written = [
-        ScrollTo::Match { row: Some(3) },
-        ScrollTo::Match { row: None },
-        ScrollTo::Back,
-    ]
-    .map(|to| paint_string_scrolled(7, &sets, PaintScroll { seq: 12, to }));
-    assert_eq!(
-        written,
-        [
-            format!(r#"{{"version":7,{sets_json},"scroll":{{"seq":12,"to":"match","row":3}}}}"#),
-            format!(r#"{{"version":7,{sets_json},"scroll":{{"seq":12,"to":"match","row":null}}}}"#),
-            format!(r#"{{"version":7,{sets_json},"scroll":{{"seq":12,"to":"back","row":null}}}}"#),
-        ],
-        "paint_string_scrolled must write specs/edit-in-place-page.md#painting's JSON for a \
-         scroll to row 3, to the current match's range and back; left is what it wrote. Another \
-         member name or value is a command the page's paint() does not run"
     );
 }
 
