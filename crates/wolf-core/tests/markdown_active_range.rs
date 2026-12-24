@@ -77,9 +77,9 @@ fn fixtures() -> Vec<(String, String)> {
     found
 }
 
-/// A reading of a page with no unit, no list item, no watched word, no slot and no rows, in the
-/// shape of the scenario script's reading.
-const EMPTY_READING: &str = r#"{"scrollX":0,"scrollY":0,"innerHeight":600,"scrollMax":0,"column":{"left":0,"right":800},"background":"rgb(27, 27, 27)","slots":[],"reported":null,"units":[],"markers":[],"watched":[],"calls":[],"cell":null,"advance":8.4,"baseline":24,"bodyTop":0,"bodyColor":"rgb(212, 212, 212)","codeFace":{"family":"Source Code Pro, monospace","size":"14px"},"rows":null,"mutated":[],"cells":[],"origin":{"left":0,"top":0},"codeFaces":[],"unsettled":null}"#;
+/// A reading of a page with no unit, no list item, no footnote label, no watched word, no slot and
+/// no rows, in the shape of the scenario script's reading.
+const EMPTY_READING: &str = r#"{"scrollX":0,"scrollY":0,"innerHeight":600,"scrollMax":0,"column":{"left":0,"right":800},"background":"rgb(27, 27, 27)","slots":[],"reported":null,"units":[],"markers":[],"labels":[],"watched":[],"calls":[],"cell":null,"advance":8.4,"baseline":24,"bodyTop":0,"bodyColor":"rgb(212, 212, 212)","codeFace":{"family":"Source Code Pro, monospace","size":"14px"},"rows":null,"mutated":[],"cells":[],"origin":{"left":0,"top":0},"codeFaces":[],"unsettled":null}"#;
 
 /// [`EMPTY_READING`] with each of `watched`, `(label, shown, total)`, standing in `total` places
 /// of the body's text outside the slot, of which a box shows `shown`.

@@ -32,6 +32,8 @@ Markup that leaves an element open, or closes one it did not open, can move a un
 
 A list item is never hidden, so its nested lists and its siblings stay rendered. Each list item whose first unit tag in document order belongs to an active unit shows no bullet or number, through `list-style-type: none`. That is the whole rendered form of an empty item, and it hides the outer item's bullet of `- - a` too, whose line belongs to the inner item's unit.
 
+Each footnote definition whose first unit tag in document order belongs to an active unit shows no label, through `display: none` on the label, since the raw rows hold the label's own `[^1]:`. So the label neither moves nor narrows the slot, and `cell(0, 0)` answers a box at the content column's left edge, as for any slot. While a later unit of the note is active and its first is not, the label stays where [Footnote labels](markdown-stylesheet.md#footnote-labels) places it.
+
 Releasing a range restores every node and style it changed, so after `deactivate()` every unit is displayed and the page is laid out exactly as if nothing had ever been activated.
 
 ### The slot

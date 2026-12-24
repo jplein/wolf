@@ -159,6 +159,26 @@ body.wolf-markdown sub {
   vertical-align: -0.15em;
 }
 
+/* A note's label floats beside its first block only when that is a p, past any marker run.
+ * See specs/markdown-stylesheet.md#footnote-labels */
+body.wolf-markdown
+  .footnote-definition
+  > .footnote-definition-label:has(
+    ~ p:not(.footnote-definition-label ~ :not(.wolf-src) ~ *)
+  ) {
+  float: left;
+  margin-right: 0.31em;
+}
+
+/* The body's line lowered by the sup's shift: a reference's place in a float, a no-op inline.
+ * See specs/markdown-stylesheet.md#footnote-labels */
+body.wolf-markdown .footnote-definition > .footnote-definition-label::before {
+  content: "";
+  font-size: 16px;
+  line-height: 24px;
+  vertical-align: -4.2px;
+}
+
 body.wolf-markdown code {
   font-family:
     "Source Code Pro", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,

@@ -21,18 +21,21 @@ use serde::Deserialize;
 /// awaits `document.fonts.ready`, then returns the page's metrics as a JSON string for
 /// [`check`].
 ///
-/// It walks the body's blocks in pre-order, ignoring the `.wolf-src` position markers and
-/// descending into block quotes, lists and list items, and reports each block's border box,
-/// margins, paddings, indent, alignment, leading, face, first code element and line boxes, and
-/// the box of each superscript and subscript whose nearest block it is, with whether a point at
-/// the centre of a link in one hits that link, or `null` for none in the viewport. It
-/// reports every declared face's `FontFace` status beside `document.fonts.check()`, the
-/// (first family, style) pairs computed for elements holding text of their own, and as `scheme`
-/// whether the page renders in its `light` or its `dark` colour scheme. It reports the root's
-/// `style` attribute, and under `colours` each element [`COLOUR_READINGS`] names, its first on
-/// the page, or `null`, with the computed properties that table reads, of the pseudo-element
-/// after `::` for a name that has one; its list of elements and properties is that table's,
-/// re-typed.
+/// It walks the body's blocks in pre-order, ignoring the `.wolf-src` position markers and each
+/// footnote definition's label, and descending into block quotes, lists, list items and footnote
+/// definitions. It reports each block's border box, margins, paddings, indent, alignment,
+/// leading, face, first code element and line boxes, and the box of each superscript and
+/// subscript whose nearest block it is, with whether it is a footnote reference and whether a
+/// point at the centre of a link in one hits that link, or `null` for none in the viewport. Of a
+/// footnote definition it reports the label's text box, and the advance of a space in the face of
+/// the definition's first block when that is a paragraph, which [`Rule::FootnoteLabels`] judges
+/// as specs/markdown-stylesheet.md#footnote-labels says. It reports every declared face's
+/// `FontFace` status beside `document.fonts.check()`, the (first family, style) pairs computed
+/// for elements holding text of their own, and as `scheme` whether the page renders in its
+/// `light` or its `dark` colour scheme. It reports the root's `style` attribute, and under
+/// `colours` each element [`COLOUR_READINGS`] names, its first on the page, or `null`, with the
+/// computed properties that table reads, of the pseudo-element after `::` for a name that has
+/// one; its list of elements and properties is that table's, re-typed.
 pub const MEASURE_SCRIPT: &str = r#"await document.fonts.ready;
 const px = (value) => {
   const n = parseFloat(value);
@@ -93,13 +96,35 @@ const scripts = (el) =>
           hit = at !== null && link.contains(at);
         }
       }
-      return { tag: script.tagName.toLowerCase(), ...box(script), hit };
+      const reference = script.matches('sup.footnote-reference');
+      return { tag: script.tagName.toLowerCase(), reference, ...box(script), hit };
     });
-const CONTAINERS = ['blockquote', 'ul', 'ol', 'li'];
+const LABEL = 'div.footnote-definition > sup.footnote-definition-label';
+// A definition's label as its text's box, with a space's advance in its first block's face when
+// that is a paragraph. See specs/markdown-stylesheet.md#footnote-labels
+const note = (el) => {
+  const label = Array.from(el.children).find((child) => child.matches(LABEL));
+  if (!label) {
+    return null;
+  }
+  const glyphs = document.createRange();
+  glyphs.selectNodeContents(label);
+  const first = Array.from(el.children).find((child) => child !== label && isBlock(child));
+  let space = null;
+  if (first && first.tagName === 'P') {
+    const style = getComputedStyle(first);
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+    space = canvas.measureText(' ').width;
+  }
+  return { ...box(glyphs), space };
+};
+const CONTAINERS = 'blockquote, ul, ol, li, div.footnote-definition';
 const blocks = [];
 const walk = (parentElement, parent) => {
   for (const el of parentElement.children) {
-    if (!isBlock(el)) {
+    // A floated label computes as a block, and is read as its definition's note.
+    if (!isBlock(el) || el.matches(LABEL)) {
       continue;
     }
     const tag = el.tagName.toLowerCase();
@@ -137,8 +162,9 @@ const walk = (parentElement, parent) => {
         : null,
       lines: Array.from(el.children).some(isBlock) ? null : lineBoxes(el),
       scripts: scripts(el),
+      note: note(el),
     });
-    if (CONTAINERS.includes(tag)) {
+    if (el.matches(CONTAINERS)) {
       walk(el, index);
     }
   }
@@ -251,6 +277,10 @@ const TOLERANCE_PX: f64 = 0.01;
 /// How far a scene marker's line may sit from its block's centre: well under the 12 px an
 /// indent would move it.
 const CENTRE_TOLERANCE_PX: f64 = 1.0;
+
+/// How far the gap after a footnote definition's label may read from the advance of a space in
+/// the face beside it: the gap is a length in `em`, which meets the face's advance only roughly.
+const GAP_TOLERANCE_PX: f64 = 1.0;
 
 /// The opening line of a fixture's expectation block, trimmed.
 const EXPECT_OPEN: &str = "<!-- expect";
@@ -507,6 +537,11 @@ pub enum Rule {
     /// height, each one's box stands inside its line outside a heading, and a point at the centre
     /// of a link in one hits the link.
     SuperscriptLeading,
+    /// § Footnote labels: a footnote definition's label at its left edge, beside the first line
+    /// of a first paragraph, where a reference stands in its line and a space before the text,
+    /// with the paragraph's later lines at the edge; or a line of its own, one B tall, before any
+    /// other first block or none.
+    FootnoteLabels,
     /// § Edge rules: an unpadded body, with its first and last blocks flush with its edges.
     EdgeRules,
     /// § Faces: each block's family and weight, and each bundled face the page uses loaded.
@@ -525,6 +560,7 @@ impl Rule {
             Rule::BorderCompensation => "specs/markdown-stylesheet.md#border-compensation",
             Rule::InlineCodeLeading => "specs/markdown-stylesheet.md#inline-code-leading",
             Rule::SuperscriptLeading => "specs/markdown-stylesheet.md#superscript-leading",
+            Rule::FootnoteLabels => "specs/markdown-stylesheet.md#footnote-labels",
             Rule::EdgeRules => "specs/markdown-stylesheet.md#edge-rules",
             Rule::Faces => "specs/markdown-stylesheet.md#faces",
             Rule::Colours => "specs/markdown-stylesheet.md#colours",
@@ -654,6 +690,7 @@ struct Code {
 #[derive(Deserialize)]
 struct Script {
     tag: String,
+    reference: bool,
     #[serde(flatten)]
     rect: Rect,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -698,6 +735,18 @@ struct Block {
     #[serde(deserialize_with = "Option::deserialize")]
     lines: Option<Vec<Rect>>,
     scripts: Vec<Script>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    note: Option<Note>,
+}
+
+/// A footnote definition's label: its text's box, and the advance of a space in the face of the
+/// definition's first block when that is a paragraph.
+#[derive(Deserialize)]
+struct Note {
+    #[serde(flatten)]
+    rect: Rect,
+    #[serde(deserialize_with = "Option::deserialize")]
+    space: Option<f64>,
 }
 
 impl Block {
@@ -865,6 +914,7 @@ pub fn check(fixture: &Fixture, metrics: &str) -> Result<Vec<Violation>, CheckEr
         check_borders(&mut judge, i, is_first, Some(i) == last);
         check_inline_code(&mut judge, i);
         check_scripts(&mut judge, i);
+        check_note(&mut judge, i);
         check_block_faces(&mut judge, i);
     }
     check_page_faces(&mut judge, fixture);
@@ -1222,6 +1272,125 @@ fn check_scripts(judge: &mut Judge, i: usize) {
             judge.fail(rule, name, detail);
         }
     }
+}
+
+/// `FootnoteLabels`: a footnote definition's label stands at the definition's left edge. Before a
+/// first block that is a paragraph, the label's box and the middle of the paragraph's first line
+/// lie in that line, the box where the page's first reference in a paragraph lies in its line, the
+/// line's text starts a space's advance after the label, and every later line starts at the
+/// definition's edge; before any other first block, or none, the label's line is one B tall.
+fn check_note(judge: &mut Judge, i: usize) {
+    let rule = Rule::FootnoteLabels;
+    let metrics = judge.metrics;
+    let block = &metrics.blocks[i];
+    let Some(note) = &block.note else {
+        return;
+    };
+    let label = &note.rect;
+    if !eq(label.left, block.rect.left) {
+        let name = judge.name(i);
+        let detail = format!(
+            "the label's left edge reads {}, wants the definition's, {}",
+            label.left, block.rect.left
+        );
+        judge.fail(rule, name, detail);
+    }
+    let first = (i + 1..metrics.blocks.len()).find(|&j| metrics.blocks[j].parent == Some(i));
+    let Some(p) = first.map(|j| &metrics.blocks[j]).filter(|b| b.tag == "p") else {
+        let below = match first.map(|j| &metrics.blocks[j]) {
+            Some(b) => b.margin_top.map(|margin| b.rect.top - margin),
+            None => Some(block.rect.bottom),
+        };
+        let tall = below.map(|y| y - block.rect.top);
+        if !tall.is_some_and(|tall| eq(tall, BASELINE_PX)) {
+            let name = judge.name(i);
+            let detail = format!(
+                "the label's line reads {tall:?} tall above the first block, wants {BASELINE_PX}"
+            );
+            judge.fail(rule, name, detail);
+        }
+        return;
+    };
+    let top = match (p.border_top, p.padding_top) {
+        (Some(border), Some(padding)) => Some(p.rect.top + border + padding),
+        _ => None,
+    };
+    let (Some(top), Some(leading), Some([line, later @ ..])) =
+        (top, p.line_height, p.lines.as_deref())
+    else {
+        let name = judge.name(i);
+        let detail =
+            "the first paragraph's top, line-height or lines read null or none".to_string();
+        judge.fail(rule, name, detail);
+        return;
+    };
+    let bottom = top + leading;
+    let middle = (line.top + line.bottom) / 2.0;
+    let inside = label.top >= top - TOLERANCE_PX && label.bottom <= bottom + TOLERANCE_PX;
+    if !inside || middle <= top || middle >= bottom {
+        let name = judge.name(i);
+        let detail = format!(
+            "the label's box reads {}..{} and the first line's middle {middle}, wants both in the \
+             first paragraph's first line, {top}..{bottom}",
+            label.top, label.bottom
+        );
+        judge.fail(rule, name, detail);
+    }
+    let gap = line.left - label.right;
+    if !note
+        .space
+        .is_some_and(|space| (gap - space).abs() <= GAP_TOLERANCE_PX)
+    {
+        let name = judge.name(i);
+        let detail = format!(
+            "the first line's text starts {gap} after the label, wants a space's advance, {:?}",
+            note.space
+        );
+        judge.fail(rule, name, detail);
+    }
+    for (k, line) in later.iter().enumerate() {
+        if !eq(line.left, block.rect.left) {
+            let name = judge.name(i);
+            let detail = format!(
+                "the first paragraph's line {} starts at {}, wants the definition's left edge, {}",
+                k + 2,
+                line.left,
+                block.rect.left
+            );
+            judge.fail(rule, name, detail);
+        }
+    }
+    if let Some((above, below)) = reference_place(metrics) {
+        let (a, b) = (label.top - top, bottom - label.bottom);
+        if !eq(a, above) || !eq(b, below) {
+            let name = judge.name(i);
+            let detail = format!(
+                "the label's box reads {a} below its line's top and {b} above its bottom, wants a \
+                 reference's {above} and {below}"
+            );
+            judge.fail(rule, name, detail);
+        }
+    }
+}
+
+/// How far the box of the page's first footnote reference in a paragraph stands below its line's
+/// top and above its line's bottom, or `None` for a page with none.
+fn reference_place(metrics: &Metrics) -> Option<(f64, f64)> {
+    metrics
+        .blocks
+        .iter()
+        .filter(|b| b.tag == "p")
+        .find_map(|b| {
+            let script = b.scripts.iter().find(|script| script.reference)?;
+            let top = b.rect.top + b.border_top? + b.padding_top?;
+            let leading = b.line_height.filter(|&h| h > 0.0)?;
+            let middle = (script.rect.top + script.rect.bottom) / 2.0;
+            let line_top = top + ((middle - top) / leading).floor() * leading;
+            Some((
+                script.rect.top - line_top,
+                line_top + leading - script.rect.bottom,
+            ))
+        })
 }
 
 /// `Faces`: a block's own face and its code's.

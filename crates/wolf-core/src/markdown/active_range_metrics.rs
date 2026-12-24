@@ -109,6 +109,7 @@ for (const name of ['scrollTop', 'scrollLeft']) {
 const SCENARIO_TAIL: &str = r##"
 const NAMED = /^(\d+)-(\d+) (\S+)$/;
 const OPENING = /^wolf-unit (.+)$/;
+const LABEL = 'div.footnote-definition > sup.footnote-definition-label';
 // Tags are read as the page logic reads them: by the key the body's first node declares.
 // See specs/markdown-stylesheet.md#the-key
 const keyOf = () => {
@@ -451,6 +452,15 @@ const read = (mutated, cells, unsettled, views) => {
       shown: getComputedStyle(li).listStyleType !== 'none',
     };
   });
+  const labels = Array.from(body.querySelectorAll(LABEL), (label) => {
+    const first = tags(label.parentNode)[0];
+    const shown = label.getClientRects().length > 0;
+    return {
+      first: first ? first.unit : null,
+      shown,
+      rect: shown ? toDoc(label.getBoundingClientRect()) : null,
+    };
+  });
   return {
     scrollX: window.scrollX,
     scrollY: window.scrollY,
@@ -465,6 +475,7 @@ const read = (mutated, cells, unsettled, views) => {
     reported: window.__wolfInPlace.slot(),
     units: tags(body),
     markers,
+    labels,
     watched: watchedReading(),
     calls: calls.slice(),
     cell: window.__wolfInPlace.metrics(),
@@ -500,6 +511,21 @@ const needleBox = (needle) => {
     range.setEnd(node, at + needle.length);
     const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
     return rects.length > 0 ? rects[0] : null;
+  }
+  return null;
+};
+// The box of the label of the footnote definition whose text holds `needle` outside the slot, in
+// the viewport, or null while it shows none.
+const labelBox = (needle) => {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const element = node.parentElement;
+    if (!node.data.includes(needle) || !element || element.closest('.wolf-slot')) {
+      continue;
+    }
+    const holder = element.closest('div.footnote-definition');
+    const label = holder && Array.from(holder.children).find((child) => child.matches(LABEL));
+    return label && label.getClientRects().length > 0 ? label.getBoundingClientRect() : null;
   }
   return null;
 };
@@ -557,6 +583,11 @@ const hitReading = (step) => {
     const units = unitRects();
     if (units.length > 0) {
       between = [Math.max(...units.map((u) => u.bottom)), Math.min(window.innerHeight, root.bottom)];
+    }
+  } else if (step.kind === 'footnote') {
+    const box = labelBox(step.needle);
+    if (box) {
+      point = { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
     }
   } else {
     const box = needleBox(step.needle);
@@ -872,6 +903,8 @@ enum TextHit {
     Gap,
     /// `below`: the column's centre, below the lowest unit.
     Below,
+    /// `footnote`: the centre of the label of the footnote definition whose text holds the needle.
+    Footnote,
 }
 
 impl TextHit {
@@ -883,6 +916,7 @@ impl TextHit {
             "right" => TextHit::Right,
             "gap" => TextHit::Gap,
             "below" => TextHit::Below,
+            "footnote" => TextHit::Footnote,
             _ => return None,
         })
     }
@@ -895,6 +929,7 @@ impl TextHit {
             TextHit::Right => "right",
             TextHit::Gap => "gap",
             TextHit::Below => "below",
+            TextHit::Footnote => "footnote",
         }
     }
 }
@@ -994,12 +1029,14 @@ impl Fixture {
     /// - `hit cell <row> <col>`, while a present step is in force, which asks `hit()` at the centre
     ///   of that cell, `<row>` and `<col>` whole numbers, or for a row the page drew none of, of
     ///   the cell that many rows below the slot's top;
-    /// - `hit <kind> <needle>`, `<kind>` one of `at`, `link`, `left`, `right`, `gap` and `below`,
-    ///   which asks `hit()` at a point the needle's first box outside the slot decides: its centre
-    ///   for `at` and `link`, at its height halfway into the root's left or right margin for
-    ///   `left` and `right`, at the column's centre halfway between the needle's unit's top and
-    ///   the bottom of the unit before it for `gap`, and at the column's centre halfway below the
-    ///   lowest unit for `below`. A hit needle is a word in paint needles' escapes that occurs once
+    /// - `hit <kind> <needle>`, `<kind>` one of `at`, `link`, `left`, `right`, `gap`, `below` and
+    ///   `footnote`, which asks `hit()` at a point the needle's first box outside the slot decides:
+    ///   its centre for `at` and `link`, at its height halfway into the root's left or right
+    ///   margin for `left` and `right`, at the column's centre halfway between the needle's unit's
+    ///   top and the bottom of the unit before it for `gap`, at the column's centre halfway below
+    ///   the lowest unit for `below`, and at the centre of the label of the footnote definition
+    ///   holding the needle for `footnote`, which wants the needle's start, so its needle opens the
+    ///   definition's text. A hit needle is a word in paint needles' escapes that occurs once
     ///   in the text outside the block and maps to one page range through the pushed body's
     ///   projection;
     /// - `deactivate`.
@@ -1870,7 +1907,8 @@ fn step_text(op: &Op) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rule {
     /// § Hidden units: the active units' nodes lay out no box, every other unit stays as it was,
-    /// a list item's bullet goes with its first unit, and releasing restores every box.
+    /// a list item's bullet and a footnote definition's label go with their first unit, and
+    /// releasing restores every box.
     HiddenUnits,
     /// § The slot: one slot of the caller's height, or a presentation's rows, while a range the
     /// page holds is in force, across the content column, in the body's colour, whose box
@@ -1895,7 +1933,7 @@ pub enum Rule {
     /// ranges; and a paint step changes no node and moves no box.
     Painting,
     /// § What is under a point: what `hit()` answers at a cell of the slot, on a word, a link, in
-    /// a margin, between blocks and below the document.
+    /// a margin, between blocks, below the document and at a footnote definition's label.
     Hit,
     /// A fixture's premise: the page sets up the case a step or `every-kind` declares.
     Premise,
@@ -2016,6 +2054,7 @@ struct Reading {
     reported: Option<Reported>,
     units: Vec<Tag>,
     markers: Vec<Marker>,
+    labels: Vec<Label>,
     watched: Vec<Watched>,
     calls: Vec<Call>,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -2195,6 +2234,17 @@ struct Marker {
     #[serde(deserialize_with = "Option::deserialize")]
     first: Option<String>,
     shown: bool,
+}
+
+/// A footnote definition's label: the unit `F-L` of the first tag in its definition, whether it
+/// shows, and its box while it does.
+#[derive(Deserialize)]
+struct Label {
+    #[serde(deserialize_with = "Option::deserialize")]
+    first: Option<String>,
+    shown: bool,
+    #[serde(deserialize_with = "Option::deserialize")]
+    rect: Option<Rect>,
 }
 
 #[derive(Deserialize)]
@@ -2721,38 +2771,42 @@ fn holds(reading: &Reading, range: (u32, u32)) -> bool {
     reading.units.iter().any(|tag| shares(tag.lines(), range))
 }
 
-/// Whether two readings hold the same tags, tag for tag, and the same list items.
+/// Whether two readings hold the same tags, tag for tag, and the same list items and labels.
 fn same_tags(a: &Reading, b: &Reading) -> bool {
     a.units.len() == b.units.len()
         && a.markers.len() == b.markers.len()
+        && a.labels.len() == b.labels.len()
         && a.units
             .iter()
             .zip(&b.units)
             .all(|(x, y)| x.unit == y.unit && x.kind == y.kind && x.tag == y.tag)
 }
 
-/// `HiddenUnits`, H1: the reading holds the tags and list items of the reading before the first
-/// step, so the others can be judged tag for tag.
+/// `HiddenUnits`, H1: the reading holds the tags, list items and labels of the reading before the
+/// first step, so the others can be judged tag for tag.
 fn check_tags_match(judge: &mut Judge, reading: &Reading) -> bool {
     if same_tags(judge.before, reading) {
         return true;
     }
     let names = |r: &Reading| r.units.iter().map(Tag::name).collect::<Vec<_>>();
     let detail = format!(
-        "the page's tags read {:?} and {} list item(s), wants those before the first step, {:?} \
-         and {} list item(s)",
+        "the page's tags read {:?}, {} list item(s) and {} label(s), wants those before the first \
+         step, {:?}, {} list item(s) and {} label(s)",
         names(reading),
         reading.markers.len(),
+        reading.labels.len(),
         names(judge.before),
-        judge.before.markers.len()
+        judge.before.markers.len(),
+        judge.before.labels.len()
     );
     judge.fail(Rule::HiddenUnits, detail);
     false
 }
 
 /// `HiddenUnits`, H2 to H4: each active tag is not displayed and every other is as before the
-/// first step, each list item shows its bullet unless its first unit is active, and after
-/// `deactivate` every tag has its box from before the first step.
+/// first step, each list item shows its bullet and each footnote definition its label unless its
+/// first unit is active, and after `deactivate` every tag and label has its box from before the
+/// first step.
 fn check_hidden(
     judge: &mut Judge,
     reading: &Reading,
@@ -2795,6 +2849,26 @@ fn check_hidden(
             let detail = format!(
                 "list item #{index}, first unit {:?}, reads its bullet shown {}, wants {want}",
                 marker.first, marker.shown
+            );
+            judge.fail(rule, detail);
+        }
+    }
+    for (index, (label, was)) in reading.labels.iter().zip(&before.labels).enumerate() {
+        let active =
+            range.is_some_and(|range| shares(label.first.as_deref().and_then(unit_lines), range));
+        let want = was.shown && !active;
+        if label.shown != want {
+            let detail = format!(
+                "footnote label #{index}, first unit {:?}, reads its label shown {}, wants {want}",
+                label.first, label.shown
+            );
+            judge.fail(rule, detail);
+        }
+        if deactivated && !same_rect(label.rect, was.rect) {
+            let detail = format!(
+                "footnote label #{index} reads the box {:?} after deactivate, wants its box before \
+                 the first step, {:?}",
+                label.rect, was.rect
             );
             judge.fail(rule, detail);
         }
@@ -3296,7 +3370,9 @@ fn check_hit(
             let (start, end) = (f64::from(page.start), f64::from(page.end));
             let (holds, wants) = match kind {
                 TextHit::At | TextHit::Link => (start < offset && offset < end, "inside"),
-                TextHit::Left | TextHit::Gap => (offset == start, "at the start of"),
+                TextHit::Left | TextHit::Gap | TextHit::Footnote => {
+                    (offset == start, "at the start of")
+                }
                 TextHit::Right | TextHit::Below => (offset == end, "at the end of"),
             };
             if !holds {
@@ -3310,7 +3386,7 @@ fn check_hit(
             }
             let link = inner.get("link").and_then(Value::as_bool);
             let want_link = match kind {
-                TextHit::At => Some(false),
+                TextHit::At | TextHit::Footnote => Some(false),
                 TextHit::Link => Some(true),
                 _ => None,
             };

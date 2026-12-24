@@ -725,6 +725,11 @@ const HEADING_MARGINS: &[(&str, i32, i32)] = &[
 ///   their `vertical-align` is a shift inside the line box, which no grid
 ///   dimension measures. Each declaration is pinned instead, by
 ///   [`superscripts_declare_their_size_zero_leading_and_shift`].
+/// - **A footnote definition's label's float and strut** — the float's
+///   `margin-right` is horizontal, and the strut's `line-height: 24px` is a
+///   line inside the float, whose height the DOM tests measure. Each
+///   declaration is pinned instead, by
+///   [`footnote_labels_declare_their_float_gap_and_strut`].
 /// - **`img`** — `height: auto` is the accepted intrinsic-height drift (the
 ///   accepted residuals in notes/crates-wolf-core-src-markdown-decisions.md#accepted-residuals).
 ///   It is unparseable as px by construction, and there is no CSS-only way to snap
@@ -1506,6 +1511,50 @@ fn superscripts_declare_their_size_zero_leading_and_shift() {
              shift; another value a shift the DOM tests' readings of its box were not taken at. \
              Found: {decls:?}"
         );
+    }
+}
+
+/// `(selector, [(property, value)])` for the rules of specs/markdown-stylesheet.md#footnote-labels,
+/// re-typed from the spec as [`SCRIPT_SHIFTS`] is: the float of a label before a first paragraph,
+/// its selector's whitespace collapsed as [`rule_decls`] reads it, and every label's strut.
+const FOOTNOTE_LABEL_RULES: &[(&str, &[(&str, &str)])] = &[
+    (
+        "body.wolf-markdown .footnote-definition > .footnote-definition-label:has( ~ \
+         p:not(.footnote-definition-label ~ :not(.wolf-src) ~ *) )",
+        &[("float", "left"), ("margin-right", "0.31em")],
+    ),
+    (
+        "body.wolf-markdown .footnote-definition > .footnote-definition-label::before",
+        &[
+            ("content", "\"\""),
+            ("font-size", "16px"),
+            ("line-height", "24px"),
+            ("vertical-align", "-4.2px"),
+        ],
+    ),
+];
+
+/// A footnote definition's label floats beside a first paragraph a space's advance before its
+/// text, and its strut gives the float the body's line, lowered by the sup's shift. The DOM tests
+/// measure what these values lay out; this pins each value as declared.
+#[test]
+fn footnote_labels_declare_their_float_gap_and_strut() {
+    let css = rendered_stylesheet();
+    for &(selector, expected) in FOOTNOTE_LABEL_RULES {
+        // The full selector: a declaration moved onto another rule, or a selector that changed
+        // which labels float, fails.
+        let decls = rule_decls(&css, selector);
+        for &(property, value) in expected {
+            assert_eq!(
+                decls.get(property).map(String::as_str),
+                Some(value),
+                "`{selector}` must declare `{property}: {value}`, as the spec's Footnote labels \
+                 gives it. `None` with the rule's other declarations found means the declaration \
+                 is gone or moved; `None` with none found means no rule has this selector, so it \
+                 was deleted or its selector changed; another value is one the DOM tests' \
+                 readings of the label were not taken at. Found: {decls:?}"
+            );
+        }
     }
 }
 

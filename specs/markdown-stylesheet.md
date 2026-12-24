@@ -1,6 +1,6 @@
 # Markdown preview stylesheet
 
-This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code and of superscripts, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) of a page.
+This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code and of superscripts, where a footnote's label stands, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) of a page.
 
 The page logic of an edit pane that edits in place, core's `ACTIVE_RANGE_SCRIPT`, which shows the active range as raw source and paints ranges of the source on the rendered text, is specified in [Edit-in-place page](edit-in-place-page.md).
 
@@ -105,9 +105,46 @@ nix develop --command tools/webview-probe.sh --markdown "$p/fn.md" \
 
 The shifts are bounded by the line. Outside a heading, a superscript's or subscript's box, the content area its font gives it, stays inside its own line's box, so it reaches into neither the line above nor the one below, which the [DOM tests](#tests) check in a paragraph, a list item and a definition's label. In a heading the box can rise past its line's top, as an h3's own text's box overflows both its line's edges, and that a heading's superscript glyphs stay inside the line is a reading of their ink in `WKWebView` and in WebKitGTK that no test repeats.
 
-A reference's link keeps the link colour, and a point at its centre hits it, which the [DOM tests](#tests) check. A footnote definition's label, the `sup` before the note's blocks, stands on a line of its own above the note's first block, and that line is one B tall. A render keeps a `sup` or a `sub` an author writes as inline HTML, and the rules style it as they style a footnote's. A formula is MathML, whose scripts are elements such as `msup`, `msub` and `munderover`, so neither rule selects an element of it.
+A reference's link keeps the link colour, and a point at its centre hits it, which the [DOM tests](#tests) check. A footnote definition's label, the `sup` before the note's blocks, stands where [Footnote labels](#footnote-labels) places it. A render keeps a `sup` or a `sub` an author writes as inline HTML, and the rules style it as they style a footnote's. A formula is MathML, whose scripts are elements such as `msup`, `msub` and `munderover`, so neither rule selects an element of it.
 
-Do not undo it either way. Giving either element leading again, its own or the inherited 24px, grows its line, and a shift past what keeps the box inside its line reaches into the next one, which the [DOM tests](#tests) report. Why these declarations and not others, with what the rejected ones read, is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
+Do not undo it either way. Giving either element leading again, its own or the inherited 24px, grows its line, and a shift past what keeps the box inside its line reaches into the next one, which the [DOM tests](#tests) report. Why these declarations and not others, with what the rejected ones read, is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions-superscripts.md#superscript-leading).
+
+## Footnote labels
+
+A footnote definition's label, the `sup` a render writes as the definition's first child, stands on the note's first line when the definition's first block is a paragraph, as a footnote's number stands in print: at the definition's left edge, then a gap of `0.31em`, then the paragraph's first word. It is smaller than the text beside it and raised as a reference's number is, its box inside its own line's box, and the paragraph's later lines start at the definition's left edge, under it.
+
+The paragraph's first line takes no indent but the label and its gap, and the note's later blocks stand as [Paragraphs](#paragraphs) places them. So a definition whose first block is a paragraph is a line shorter than one whose label has a line of its own.
+
+`base.css` floats the label, and its `margin-right: 0.31em`, at the label's 12 px, is the advance of a space in Source Serif 4 at the body's 16 px, 3.77 px. A float leaves its line nothing to lay out, and `vertical-align` does not apply to a float, so a `::before` of every label is a strut of the body's line, `font-size: 16px` and `line-height: 24px`, lowered by `4.2px`, the sup's `0.35em` at 12 px. In a float it makes one body line with the label's baseline where a reference's stands, and in a label that stays inline it is that line's own strut and moves nothing.
+
+The float's selector finds a `p` after the label with no element but position markers between the two, a run of any length, since a long enough label puts a marker there. A definition whose first block is a list, a quote, a code block, a heading, a rule, a table or raw HTML, or that holds no block, each of which a render gives, keeps its label on a line of its own above that block, one B tall.
+
+From the repository root this printed the note's height, how far the top of the label's box lies below its paragraph's top and a reference's below its line's, and the gap from the label's box to the paragraph's text, with the rules and then with them deleted from the page: `[24,0.976,0.976,3.724]` and `[48,-23.024,0.976,-6.464]` in `WKWebView`, and `[24,1.8,1.8,3.734]` and `[48,-22.2,1.8,-6]` in WebKitGTK.
+
+```sh
+p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
+printf 'A reference.[^1]\n\n[^1]: The note beside its label.\n' >"$p/fn.md"
+cat >"$p/read.js" <<'END'
+window.read = () => {
+  const note = document.querySelector('.footnote-definition');
+  const label = document.createRange();
+  label.selectNodeContents(note.firstElementChild);
+  const text = document.createRange();
+  text.selectNodeContents(note.querySelector('p'));
+  const [box, line] = [label.getBoundingClientRect(), text.getClientRects()[0]];
+  const top = note.querySelector('p').getBoundingClientRect().top;
+  const sup = document.querySelector('p > sup').getBoundingClientRect();
+  const reference = document.querySelector('p').getBoundingClientRect().top;
+  const r = (v) => Math.round(v * 1000) / 1000;
+  return [note.getBoundingClientRect().height, r(box.top - top), r(sup.top - reference), r(line.left - box.right)];
+};
+return window.read();
+END
+nix develop --command tools/webview-probe.sh --markdown "$p/fn.md" --js-file "$p/read.js" \
+  --js "for (const sheet of document.styleSheets) { for (let i = sheet.cssRules.length - 1; i >= 0; i -= 1) { if (/footnote-definition-label/.test(sheet.cssRules[i].selectorText ?? '')) { sheet.deleteRule(i); } } } return window.read()"
+```
+
+Do not undo it either way. A float with no strut is no line tall, so the paragraph's text runs under the label, a strut not lowered sets the label below a reference's place, and a selector that skips a bounded run of markers leaves a long label on a line of its own, each of which the [DOM tests](#tests) report. Why these declarations and not others, with what the rejected ones read, is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions-superscripts.md#footnote-labels).
 
 ## Edge rules
 
@@ -181,7 +218,9 @@ The stylesheet's tests are the DOM tests. `MEASURE_SCRIPT` in [`dom_metrics.rs`]
 
 Each front-end runs every fixture in its own preview web view: wolf-gnome's [`preview_dom.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_dom.rs) in WebKitGTK, and wolf-macos's [`PreviewStylesheetDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift) in the app's `WKWebView`, reaching `check` through wolf-ffi. The macOS tests also run the colours fixture with no colour on the root in both the light and the dark colour scheme, so `check` judges both of the theme's palettes. `markdown_render.rs` checks the declared values.
 
-`superscripts.markdown` holds a footnote reference on a paragraph's first line, partway through a wrapped paragraph, twice on one line, in a list item, a block quote, a table and each heading level, beside the definitions and an authored `sup` and `sub`. Its first link is a reference's, so the colour check of a link, which reads the page's first, judges that one. `markdown_render.rs` checks each declaration of [Superscript leading](#superscript-leading), and that no element of a rendered formula is one those rules select.
+`superscripts.markdown` holds a footnote reference on a paragraph's first line, partway through a wrapped paragraph, twice on one line, in a list item, a block quote, a table and each heading level, beside the definitions and an authored `sup` and `sub`. Its first link is a reference's, so the colour check of a link, which reads the page's first, judges that one. `markdown_render.rs` checks each declaration of [Superscript leading](#superscript-leading) and [Footnote labels](#footnote-labels), and that no element of a rendered formula is one those rules select.
+
+`MEASURE_SCRIPT` descends into each footnote definition, and reads its label as its text's box, with the advance of a space in the face of the definition's first paragraph. `footnotes.markdown` holds a note of one line, a note that wraps, a note of two paragraphs and the note after it, notes that open with a list, a quote and a code block, a note with no block, one whose label is long enough to put a marker before its paragraph, and a note that ends the page.
 
 The [active range](edit-in-place-page.md#active-range)'s tests run its page logic in the same web views. For a fixture of `crates/wolf-core/tests/testdata/active-range/`, `scenario_script` in [`active_range_metrics.rs`](../crates/wolf-core/src/markdown/active_range_metrics.rs) composes one script that installs `ACTIVE_RANGE_SCRIPT`, runs the fixture's steps and reads the page after each, and `check` there judges the readings against the rules of [Edit-in-place page](edit-in-place-page.md), each violation naming its section.
 

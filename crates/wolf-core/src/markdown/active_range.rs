@@ -42,6 +42,10 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 ///   rendered text, with the CSS Custom Highlight API, and runs the scroll command the string
 ///   carries.
 ///
+/// A range made active hides its units, and the bullet of each list item and the label of each
+/// footnote definition whose first unit it holds, as specs/edit-in-place-page.md#hidden-units
+/// specifies.
+///
 /// It is a whole script and also valid as statements inside an async function body, so a test
 /// may run it in one script before another, as the DOM tests run it before `MEASURE_SCRIPT`.
 pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
@@ -60,6 +64,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   };
   const NAMED = /^(\d+)-(\d+) (\S+)$/;
   const OPENING = /^wolf-unit (.+)$/;
+  const LABEL = 'div.footnote-definition > sup.footnote-definition-label';
   const nameOf = (value, key) => {
     const m = value === null ? null : NAMED.exec(value);
     if (!m || m[3] !== key) {
@@ -284,6 +289,17 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         markers.push(li);
       }
     }
+    const labels = [];
+    for (const label of document.body.querySelectorAll(LABEL)) {
+      let first = null;
+      walk(label.parentNode, (tag) => {
+        first = tag;
+        return false;
+      });
+      if (first && shares(first)) {
+        labels.push(label);
+      }
+    }
     const slot = document.createElement('div');
     slot.className = 'wolf-slot';
     for (const [property, value] of [
@@ -313,6 +329,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     }
     for (const li of markers) {
       restyle(li, 'list-style-type', 'none');
+    }
+    for (const label of labels) {
+      restyle(label, 'display', 'none');
     }
     const body = document.body;
     const style = getComputedStyle(body);

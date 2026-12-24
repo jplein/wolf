@@ -6,9 +6,10 @@
 //! they test the checker alone; what a real page lays out is the front-ends' DOM tests', which
 //! load these fixtures.
 //!
-//! Every `check` case starts from [`conforming_page`], a page that keeps every rule, changes one
-//! reading, and compares the violations' `(rule, block)` pairs with the set that one change
-//! breaks, so a case fails both when the change goes unseen and when it is blamed elsewhere.
+//! Every `check` case starts from [`conforming_page`], or from [`note_page`] for a footnote
+//! definition's label, each a page that keeps every rule, changes one reading, and compares the
+//! violations' `(rule, block)` pairs with the set that one change breaks, so a case fails both
+//! when the change goes unseen and when it is blamed elsewhere.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -53,6 +54,16 @@
 //! | K39 | [`a_script_box_below_its_line_breaks_superscript_leading`] |
 //! | K40 | [`a_script_link_a_point_misses_breaks_superscript_leading`] |
 //! | K41 | [`a_script_box_past_a_headings_line_breaks_nothing`] |
+//! | K42 | [`a_page_of_notes_has_no_violation`] |
+//! | K43 | [`a_label_above_its_paragraphs_first_line_breaks_footnote_labels`] |
+//! | K44 | [`a_first_line_below_its_label_breaks_footnote_labels`] |
+//! | K45 | [`a_first_line_under_its_label_breaks_footnote_labels`] |
+//! | K46 | [`a_first_line_indented_past_its_gap_breaks_footnote_labels`] |
+//! | K47 | [`a_later_line_off_the_definitions_edge_breaks_footnote_labels`] |
+//! | K48 | [`a_label_off_a_references_place_breaks_footnote_labels`] |
+//! | K49 | [`a_label_off_the_definitions_edge_breaks_footnote_labels`] |
+//! | K50 | [`a_first_list_beside_its_label_breaks_footnote_labels`] |
+//! | K51 | [`an_empty_definition_two_lines_tall_breaks_footnote_labels`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -304,10 +315,26 @@ fn line(top: f64, bottom: f64, left: f64, right: f64) -> Value {
     json!({ "top": top, "bottom": bottom, "left": left, "right": right })
 }
 
-/// A `sup` or `sub` of a block's `scripts`, `tag`, with its box from `top` to `bottom` and
-/// `hit`, whether a point at the centre of its link hits that link, `None` for no link in view.
-fn script(tag: &str, top: f64, bottom: f64, hit: Option<bool>) -> Value {
-    json!({ "tag": tag, "top": top, "bottom": bottom, "left": 200.0, "right": 206.0, "hit": hit })
+/// A `sup` or `sub` of a block's `scripts`, `tag`, a footnote reference when `reference`, with its
+/// box from `top` to `bottom` and `hit`, whether a point at the centre of its link hits that link,
+/// `None` for no link in view.
+fn script(tag: &str, reference: bool, top: f64, bottom: f64, hit: Option<bool>) -> Value {
+    json!({
+        "tag": tag,
+        "reference": reference,
+        "top": top,
+        "bottom": bottom,
+        "left": 200.0,
+        "right": 206.0,
+        "hit": hit,
+    })
+}
+
+/// A footnote definition's `note`: its label's text box from `top` to `bottom` and `left` to
+/// `right`, and `space`, a space's advance in the face of the definition's first block, `None`
+/// when that is not a paragraph.
+fn note(top: f64, bottom: f64, left: f64, right: f64, space: Option<f64>) -> Value {
+    json!({ "top": top, "bottom": bottom, "left": left, "right": right, "space": space })
 }
 
 /// One block of `MEASURE_SCRIPT`'s JSON: a body paragraph's readings, with `overrides`'
@@ -347,6 +374,7 @@ fn block(
         "code": null,
         "lines": null,
         "scripts": [],
+        "note": null,
     });
     let fields = block.as_object_mut().expect("a block is an object");
     for (key, value) in overrides.as_object().expect("overrides are an object") {
@@ -462,7 +490,7 @@ fn conforming_page() -> Value {
             json!({
                 "marginBottom": 24.0,
                 "lines": [line(357.0, 379.0, 20.0, 300.0)],
-                "scripts": [script("sup", 357.0, 373.5, Some(true))],
+                "scripts": [script("sup", true, 357.0, 373.5, Some(true))],
             }),
         ),
         block(
@@ -539,6 +567,107 @@ fn conforming_page() -> Value {
     })
 }
 
+/// The expectations [`note_page`] keeps: its top-level blocks, a paragraph and three footnote
+/// definitions.
+const NOTE_FIXTURE: &str = "<!-- expect\nblocks p div div div\n-->\n";
+
+/// [`NOTE_FIXTURE`], parsed.
+fn note_fixture() -> Fixture {
+    Fixture::parse(NOTE_FIXTURE)
+        .unwrap_or_else(|e| panic!("the note fixture must parse, but parse said: {e}"))
+}
+
+/// A page that keeps every rule under [`NOTE_FIXTURE`], with [`conforming_page`]'s root, faces
+/// and colours and a body from 20 to 236: a paragraph whose footnote reference's box stands
+/// 0.976 below its line's top and 6.572 above its bottom; a definition whose label stands at its
+/// left edge, in that place in its paragraph's first line, 3.724 before the line's text against a
+/// space's 3.765, with the paragraph's second line at the edge; a definition opening with a list
+/// a line below its label; and a definition holding no block, one line tall, which ends the page.
+fn note_page() -> Value {
+    let blocks = vec![
+        block(
+            None,
+            "body>p",
+            "alfa",
+            20.0,
+            44.0,
+            json!({
+                "marginBottom": 24.0,
+                "lines": [line(21.0, 43.0, 20.0, 300.0)],
+                "scripts": [script("sup", true, 20.976, 37.428, Some(true))],
+            }),
+        ),
+        block(
+            None,
+            "body>div",
+            "1bravo",
+            68.0,
+            116.0,
+            json!({
+                "scripts": [script("sup", false, 68.0, 92.0, None)],
+                "note": note(68.976, 85.428, 20.0, 26.464, Some(3.765)),
+            }),
+        ),
+        block(
+            Some(1),
+            "body>div>p",
+            "bravo",
+            68.0,
+            116.0,
+            json!({
+                "marginBottom": 24.0,
+                "lines": [
+                    line(69.031, 90.969, 30.188, 1260.0),
+                    line(93.031, 114.969, 20.0, 600.0),
+                ],
+            }),
+        ),
+        block(
+            None,
+            "body>div",
+            "2golf",
+            140.0,
+            188.0,
+            json!({
+                "scripts": [script("sup", false, 140.976, 157.428, None)],
+                "note": note(140.976, 157.428, 20.0, 26.464, None),
+            }),
+        ),
+        block(
+            Some(3),
+            "body>div>ul",
+            "golf",
+            164.0,
+            188.0,
+            json!({ "marginBottom": 24.0 }),
+        ),
+        block(
+            Some(4),
+            "body>div>ul>li",
+            "golf",
+            164.0,
+            188.0,
+            json!({ "left": 52.0, "lines": [line(165.0, 187.0, 52.0, 300.0)] }),
+        ),
+        block(
+            None,
+            "body>div",
+            "3",
+            212.0,
+            236.0,
+            json!({
+                "lines": [line(212.976, 229.428, 20.0, 26.464)],
+                "scripts": [script("sup", false, 212.976, 229.428, None)],
+                "note": note(212.976, 229.428, 20.0, 26.464, None),
+            }),
+        ),
+    ];
+    let mut page = conforming_page();
+    page["body"]["bottom"] = json!(236.0);
+    page["blocks"] = json!(blocks);
+    page
+}
+
 /// The sorted, de-duplicated `(rule, block)` pairs `check` finds in `page` under `fixture`.
 fn violations(fixture: &Fixture, page: &Value) -> BTreeSet<(Rule, String)> {
     check(fixture, &page.to_string())
@@ -550,7 +679,12 @@ fn violations(fixture: &Fixture, page: &Value) -> BTreeSet<(Rule, String)> {
 
 /// Asserts that `page` breaks exactly `expected` under [`conforming_fixture`].
 fn assert_breaks(case: &str, page: &Value, expected: &[(Rule, &str)]) {
-    let found = violations(&conforming_fixture(), page);
+    assert_breaks_under(&conforming_fixture(), case, page, expected);
+}
+
+/// Asserts that `page` breaks exactly `expected` under `fixture`.
+fn assert_breaks_under(fixture: &Fixture, case: &str, page: &Value, expected: &[(Rule, &str)]) {
+    let found = violations(fixture, page);
     let expected: BTreeSet<(Rule, String)> = expected
         .iter()
         .map(|&(rule, block)| (rule, block.to_string()))
@@ -558,9 +692,9 @@ fn assert_breaks(case: &str, page: &Value, expected: &[(Rule, &str)]) {
     assert_eq!(
         found, expected,
         "{case}: check found the (rule, block) pairs on the left, and the one change this case \
-         makes to the conforming page breaks those on the right. An expected pair missing means \
-         the checker does not see that change under that rule; an extra pair means it blames the \
-         change on another rule or block, or reports a block of the unchanged page."
+         makes to the page it starts from breaks those on the right. An expected pair missing \
+         means the checker does not see that change under that rule; an extra pair means it \
+         blames the change on another rule or block, or reports a block of the unchanged page."
     );
 }
 
@@ -1247,10 +1381,152 @@ fn a_script_link_a_point_misses_breaks_superscript_leading() {
 #[test]
 fn a_script_box_past_a_headings_line_breaks_nothing() {
     let mut page = conforming_page();
-    page["blocks"][11]["scripts"] = json!([script("sup", 522.5, 542.4, None)]);
+    page["blocks"][11]["scripts"] = json!([script("sup", true, 522.5, 542.4, None)]);
     assert_breaks(
         "K41, the h3's sup from 522.5 in a line from 524",
         &page,
         &[],
+    );
+}
+
+/// K42: the note page breaks nothing.
+#[test]
+fn a_page_of_notes_has_no_violation() {
+    assert_breaks_under(&note_fixture(), "K42", &note_page(), &[]);
+}
+
+/// K43: from the note page, a label a line above its paragraph's first line, with no reference
+/// on the page to place it against, breaks footnote labels at its definition.
+#[test]
+fn a_label_above_its_paragraphs_first_line_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][0]["scripts"] = json!([]);
+    page["blocks"][1]["note"]["top"] = json!(44.976);
+    page["blocks"][1]["note"]["bottom"] = json!(61.428);
+    assert_breaks_under(
+        &note_fixture(),
+        "K43, the label from 44.976 above a first line from 68",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K44: from the note page, a paragraph whose first line stands a line below its label breaks
+/// footnote labels at its definition.
+#[test]
+fn a_first_line_below_its_label_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][2]["lines"][0] = line(93.031, 114.969, 30.188, 1260.0);
+    assert_breaks_under(
+        &note_fixture(),
+        "K44, the first line's middle at 104 against a label's line to 92",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K45: from the note page, a first line whose text starts at the definition's edge, under its
+/// label, breaks footnote labels at its definition.
+#[test]
+fn a_first_line_under_its_label_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][2]["lines"][0]["left"] = json!(20.0);
+    assert_breaks_under(
+        &note_fixture(),
+        "K45, a gap of -6.464 against a space's 3.765",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K46: from the note page, a first line whose text starts far past a space after its label
+/// breaks footnote labels at its definition.
+#[test]
+fn a_first_line_indented_past_its_gap_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][2]["lines"][0]["left"] = json!(54.188);
+    assert_breaks_under(
+        &note_fixture(),
+        "K46, a gap of 27.724 against a space's 3.765",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K47: from the note page, a first paragraph's second line that hangs past the definition's
+/// left edge breaks footnote labels at its definition.
+#[test]
+fn a_later_line_off_the_definitions_edge_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][2]["lines"][1]["left"] = json!(30.188);
+    assert_breaks_under(
+        &note_fixture(),
+        "K47, the second line from 30.188 against the definition's edge at 20",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K48: from the note page, a label inside its first line but 4.2 px below where the page's
+/// reference stands in its own breaks footnote labels at its definition.
+#[test]
+fn a_label_off_a_references_place_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][1]["note"]["top"] = json!(73.176);
+    page["blocks"][1]["note"]["bottom"] = json!(89.628);
+    assert_breaks_under(
+        &note_fixture(),
+        "K48, the label 5.176 below its line's top against a reference's 0.976",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K49: from the note page, a label 10 px in from the definition's left edge, its first line
+/// moved with it so the gap stands, breaks footnote labels at its definition.
+#[test]
+fn a_label_off_the_definitions_edge_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][1]["note"]["left"] = json!(30.0);
+    page["blocks"][1]["note"]["right"] = json!(36.464);
+    page["blocks"][2]["lines"][0]["left"] = json!(40.188);
+    assert_breaks_under(
+        &note_fixture(),
+        "K49, the label from 30 against the definition's edge at 20",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K50: from the note page, a list that opens a definition at the definition's top, beside its
+/// label rather than a line below it, breaks footnote labels at its definition.
+#[test]
+fn a_first_list_beside_its_label_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][4]["top"] = json!(140.0);
+    page["blocks"][5]["top"] = json!(140.0);
+    assert_breaks_under(
+        &note_fixture(),
+        "K50, the list from 140, the definition's top, wants 164",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #3 \"2golf\"")],
+    );
+}
+
+/// K51: from the note page, a definition holding no block that stands two lines tall breaks
+/// footnote labels, and superscript leading for its label's grown line, at that definition.
+#[test]
+fn an_empty_definition_two_lines_tall_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][6]["bottom"] = json!(260.0);
+    page["body"]["bottom"] = json!(260.0);
+    assert_breaks_under(
+        &note_fixture(),
+        "K51, the empty definition 48 tall, wants 24",
+        &page,
+        &[
+            (Rule::FootnoteLabels, "body>div #6 \"3\""),
+            (Rule::SuperscriptLeading, "body>div #6 \"3\""),
+        ],
     );
 }
