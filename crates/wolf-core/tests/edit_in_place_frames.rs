@@ -10,7 +10,8 @@
 //! none. They also cover the range of a selection in Visual, Visual Line, Visual Block and Select
 //! mode, its collapse in the snapshot that ends the mode, a second window's own range beside it,
 //! the slice of a selection taller than the window, an option set with no edit, the one refit a
-//! key sends, and a slice while a `:` command line is open.
+//! key sends, a slice while a `:` command line is open, and a `:` line that shows the window
+//! whole before a row of the window leaves its range.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its fixture into the cwd as [`DOC`], edits it in the first pane's window,
@@ -25,8 +26,8 @@
 //! restart's reset is judged with the rest, and W15 runs in process alone, since what it asserts
 //! is Neovim's refit, which a session client relays as W12 covers. So do W17 to W21, whose views
 //! reach a session server as W16's does, and W23, W24 and W27 to W32, whose selections reach one
-//! as W22's does, and W33 and W34, whose views reach one as W16's does. W25 and W26 run through a
-//! server with a [`Recorder`].
+//! as W22's does, and W33 and W34, whose views reach one as W16's does. W25, W26 and W35 run
+//! through a server with a [`Recorder`].
 //!
 //! A case types no `:` while its selection must stand, since a typed `:` ends Visual mode: it
 //! reads the snapshot there, and Neovim's values before the selection or after it ends.
@@ -140,6 +141,7 @@
 //! | W32 | [`a_key_sends_one_refit`] |
 //! | W33 | [`a_slice_while_a_colon_line_is_open_keeps_the_act_and_the_cursor_goes_back`] |
 //! | W34 | [`a_view_reaching_the_windows_unmarked_edge_rows_asks_no_slice`] |
+//! | W35 | [`a_colon_line_turns_before_a_slot_row_leaves_its_range_through_server`] |
 
 mod common;
 
@@ -3202,7 +3204,7 @@ const CODE_100_LINE: u32 = 103;
 /// W33: with the cursor on the code block's second line and `:code 100` typed, a view whose
 /// viewport covers the row of the line holding `code 100` gives a frame of the block whose anchor
 /// moved, with the act of the frame before the `:`; after `<Esc>` the cursor stands where the
-/// line opened (specs/edit-in-place.md#the-held-options). In process alone, as the module doc
+/// line opened (specs/edit-in-place.md#a-colon-line). In process alone, as the module doc
 /// says.
 #[test]
 fn a_slice_while_a_colon_line_is_open_keeps_the_act_and_the_cursor_goes_back() {
@@ -3333,4 +3335,146 @@ fn a_view_reaching_the_windows_unmarked_edge_rows_asks_no_slice() {
          joined by `,`, the calls by a space. The frame before the view was {sliced:?}"
     );
     case.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- W35: a colon line shown whole --------------------------------------------------------------
+
+/// How many paragraphs [`far_doc`] writes.
+const FAR_PARAGRAPHS: u32 = 30;
+
+/// The paragraph of [`far_doc`] whose line alone holds `zeta`, far below the default window's rows.
+const FAR_ZETA: u32 = 25;
+
+/// A heading, then [`FAR_PARAGRAPHS`] one-line paragraphs, `para 1` on, each but the last with a
+/// blank line after it, so paragraph `k` is line `2k + 1`; paragraph [`FAR_ZETA`] reads
+/// `para 25 zeta`. No line wraps at the default width.
+fn far_doc() -> String {
+    let paragraphs: Vec<String> = (1..=FAR_PARAGRAPHS)
+        .map(|k| {
+            if k == FAR_ZETA {
+                format!("para {k} zeta")
+            } else {
+                format!("para {k}")
+            }
+        })
+        .collect();
+    format!("# Far\n\n{}\n", paragraphs.join("\n\n"))
+}
+
+/// The unit table of [`far_doc`]: `1-2`, then `(2k + 1)-(2k + 2)` for each paragraph but the
+/// last, and the last paragraph's line alone.
+fn far_units() -> Vec<(u32, u32)> {
+    let mut units = vec![(1, 2)];
+    for k in 1..=FAR_PARAGRAPHS {
+        let first = 2 * k + 1;
+        units.push((first, if k < FAR_PARAGRAPHS { first + 1 } else { first }));
+    }
+    units
+}
+
+/// W35: on [`far_doc`] with the cursor on line 5, for each of `:%s/zeta/X` with `'incsearch'` on
+/// and `'inccommand'` `nosplit`, the same with `'inccommand'` empty, and `:g/zeta/` with
+/// `'inccommand'` `nosplit`, each of which Neovim previews or follows with the view on line 51,
+/// past the active range `5-6`, the first published snapshot whose window rows hold line 51 as
+/// the line draws it says the window is shown whole, and no snapshot from the line's first key
+/// to it breaks the row check (premise P15 of `edit_in_place_incsearch.rs`); each line's `<Esc>`
+/// lands with a `land.seq` one above. Every published snapshot passes the row check
+/// (specs/edit-in-place.md#a-colon-line). Through a server with a [`Recorder`], as the module doc
+/// says.
+#[test]
+fn a_colon_line_turns_before_a_slot_row_leaves_its_range_through_server() {
+    let _lock = hold_setting();
+    let text = far_doc();
+    let Recorded {
+        served,
+        mut recorder,
+        win,
+        buf,
+        ..
+    } = start_recorded(&text, &far_units());
+    let (client, waiter) = (&served.client, &served.waiter);
+    let start = recorder.mark();
+    ex_command(client, "call cursor(5, 1)");
+    recorder.wait(
+        waiter,
+        start,
+        "premise: a published frame naming the unit of lines 5-6, not whole, with the cursor on \
+         line 5",
+        |r| {
+            r.frame(win)
+                .is_some_and(|f| (f.table_first, f.table_last) == (5, 6) && !f.whole)
+        },
+    );
+
+    let steps = [
+        (
+            "set incsearch inccommand=nosplit",
+            ":%s/zeta/X",
+            "para 25 X",
+        ),
+        ("set incsearch inccommand=", ":%s/zeta/X", "para 25 zeta"),
+        (
+            "set incsearch inccommand=nosplit",
+            ":g/zeta/",
+            "para 25 zeta",
+        ),
+    ];
+    for (setup, keys, drawn) in steps {
+        ex_command(client, setup);
+        let from = recorder.mark();
+        feed(client, keys);
+        let at = recorder.wait(
+            waiter,
+            from,
+            &format!(
+                "a published snapshot after :{setup} and {keys} whose window {win} rows hold \
+                 {drawn:?}"
+            ),
+            |r| {
+                r.view(win)
+                    .is_some_and(|v| v.rows.iter().any(|row| row == drawn))
+            },
+        );
+        let misses = row_misses(&recorder.records[from..=at], win, buf, &text);
+        assert!(
+            misses.is_empty(),
+            "after :{setup}, from the first key of {keys} to the first published snapshot whose \
+             rows hold {drawn:?}, row k of window {win}'s grid must hold line first_line + anchor \
+             + k of each frame not shown whole; the rows that do not: {misses:?}"
+        );
+        let frame = recorder.records[at].frame(win).copied();
+        assert!(
+            frame.is_some_and(|f| f.whole),
+            "after :{setup}, the first published snapshot whose window {win} rows hold {drawn:?}, \
+             line 51 as {keys} draws it, must hold a frame that says the window is shown whole; \
+             its frame is {frame:?}"
+        );
+
+        let seq = frame.map_or(0, |f| f.land.seq);
+        let from = recorder.mark();
+        feed(client, "<Esc>");
+        recorder.wait(
+            waiter,
+            from,
+            &format!(
+                "a published frame not whole with the land.seq {} after :{setup} and {keys}<Esc>",
+                seq + 1
+            ),
+            |r| {
+                r.frame(win)
+                    .is_some_and(|f| !f.whole && f.land.seq == seq + 1)
+            },
+        );
+    }
+
+    recorder.pump();
+    let misses = row_misses(&recorder.records[start..], win, buf, &text);
+    assert!(
+        misses.is_empty(),
+        "in every published snapshot from the cursor's move to line 5 on, row k of window {win}'s \
+         grid must hold line first_line + anchor + k of each frame not shown whole; the rows that \
+         do not: {misses:?}"
+    );
+    recorder.assert_no_stale_frame();
+    served.end();
 }

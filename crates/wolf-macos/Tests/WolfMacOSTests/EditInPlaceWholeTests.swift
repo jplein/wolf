@@ -1,4 +1,4 @@
-// The window an edit-in-place page shows whole for a search line, in a real web view over a core.
+// The window an edit-in-place page shows whole for a search or `:` line, in a real web view.
 
 import AppKit
 import WebKit
@@ -11,19 +11,24 @@ import XCTest
 /// typing `/` and a prefix of a word far below covers the viewport with a slot fixed over it,
 /// whose rows hold the match; `<Esc>` brings the page back to where it stood, a scroll under the
 /// window shown whole notwithstanding; and Return lands on the match's unit with the cursor's row
-/// where the window shown whole drew the match.
+/// where the window shown whole drew the match. A `:` substitute over the document shows the
+/// window whole likewise, with Neovim's preview in a row, and one on the cursor's line previews in
+/// the range's rows with the page rendered around them (`specs/edit-in-place.md#a-colon-line`).
 ///
 /// Each test builds an `EditInPlaceViewFixture` over `source`, eighty one-line paragraphs, each
 /// with a blank line after it but the last, far taller than the viewport, whose only `zephyr`
 /// stands in paragraph 45, the unit 89-90. It waits for the cursor on line 1 and the page
 /// presenting the unit 1-2. "The fixed slot" is a `.wolf-slot` whose computed `position` is
 /// `fixed`, "the grid" a reading's 5 by 5 viewport points, 1 px in from its edges, and "the
-/// column" its points every 4 px down the content column's centre.
+/// column" its points every 4 px down the content column's centre. "The range's rows" are the
+/// `.wolf-row`s inside the range's slot and outside the fixed slot.
 ///
 /// | ID | Test |
 /// | --- | --- |
 /// | EWM1 | `testTypingASearchShowsTheWindowWholeAndEscapeReturns` |
 /// | EWM2 | `testReturnHoldsTheMatchsRowWhereTheWindowShownWholeDrewIt` |
+/// | EWM3 | `testTypingASubstituteOverTheDocumentShowsTheWindowWholeAndEscapeReturns` |
+/// | EWM4 | `testASubstituteOnTheCursorsLinePreviewsInTheRangesRows` |
 @MainActor
 final class EditInPlaceWholeTests: XCTestCase {
 
@@ -48,6 +53,18 @@ final class EditInPlaceWholeTests: XCTestCase {
   /// The word a row of the window shown whole holds, which no other paragraph holds.
   nonisolated private static let word = "zephyr"
 
+  /// What EWM3 types: a substitute of the word on every line.
+  private static let over = ":%s/zephyr/QUUX"
+
+  /// What EWM4 types on the cursor's line, line 1.
+  private static let onLine = ":s/Paragraph/QUUX"
+
+  /// The replacement both substitutes type, which no line of `source` holds.
+  nonisolated private static let replacement = "QUUX"
+
+  /// The line of the paragraph that holds `zephyr`.
+  private static let zephyrLine = 89
+
   /// How far a page script scrolls the page while the window is shown whole, in CSS px.
   private static let gesture = 300.0
 
@@ -58,8 +75,8 @@ final class EditInPlaceWholeTests: XCTestCase {
   /// The script that answers, as JSON, the page's `scrollY`, `innerHeight` and root
   /// `scrollHeight`, the cell's height while no fixed slot stands, the hidden units, the range's
   /// slot's viewport top and bottom and its cursor's viewport top, the fixed slot's rect, whether
-  /// its parent lies in a `.wolf-slot`, and its rows' viewport tops and texts, the grid and the
-  /// column. It reads an element as tagged only when its `data-wolf-unit` carries the key the
+  /// its parent lies in a `.wolf-slot`, and its rows' viewport tops and texts, the texts of the
+  /// range's rows, the grid and the column. It reads an element as tagged only when its `data-wolf-unit` carries the key the
   /// body's first node declares (specs/markdown-stylesheet.md#the-key).
   private static let wholeScript = """
     const logic = window.__wolfInPlace;
@@ -108,6 +125,10 @@ final class EditInPlaceWholeTests: XCTestCase {
         rows: Array.from(fixed.querySelectorAll('.wolf-row'),
           (r) => ({ top: r.getBoundingClientRect().top, text: r.textContent })),
       } : null,
+      rangeRows: range
+        ? Array.from(range.querySelectorAll('.wolf-row')).filter((r) => !inFixed(r))
+          .map((r) => r.textContent)
+        : [],
       points, column,
     });
     """
@@ -148,6 +169,8 @@ final class EditInPlaceWholeTests: XCTestCase {
     let range: Edges?
     let cursor: Double?
     let fixed: Fixed?
+    /// The texts of the range's rows.
+    let rangeRows: [String]
     let points: [Bool]
     let column: [Point]
 
@@ -162,6 +185,16 @@ final class EditInPlaceWholeTests: XCTestCase {
 
     /// The index of the first row of the fixed slot whose text holds the word.
     var wordRow: Int? { fixed?.rows.firstIndex { $0.text.contains(EditInPlaceWholeTests.word) } }
+
+    /// The index of the first row of the fixed slot whose text holds the replacement.
+    var replacedRow: Int? {
+      fixed?.rows.firstIndex { $0.text.contains(EditInPlaceWholeTests.replacement) }
+    }
+
+    /// Whether a row of the range holds the replacement.
+    var rangeReplaced: Bool {
+      rangeRows.contains { $0.contains(EditInPlaceWholeTests.replacement) }
+    }
   }
 
   // MARK: - Helpers
@@ -320,5 +353,108 @@ final class EditInPlaceWholeTests: XCTestCase {
       around, true,
       "after /\(Self.typed) and Return, the content column must hit a rendered unit above the"
         + " range's slot and one below it; left is whether it does, nil for no slot, of \(raw)")
+  }
+
+  // MARK: - EWM3
+
+  /// The lines `getline(zephyrLine)` and `&modified` read, through a typed `writefile`; empty when
+  /// Neovim never writes both.
+  private func buffer(_ fixture: Fixture) -> [String] {
+    let path = (fixture.probePath as NSString).deletingLastPathComponent + "/buffer.txt"
+    try? FileManager.default.removeItem(atPath: path)
+    fixture.base.typeEx("call writefile([getline(\(Self.zephyrLine)), &modified], '\(path)')")
+    var lines: [String] = []
+    _ = fixture.base.wake(until: {
+      lines =
+        (try? String(contentsOfFile: path, encoding: .utf8))?
+        .split(separator: "\n", omittingEmptySubsequences: false).map(String.init) ?? []
+      return lines.count >= 2
+    })
+    return Array(lines.prefix(2))
+  }
+
+  /// EWM3. `:%s/zephyr/QUUX` covers every point of the grid with a fixed slot inside the range's
+  /// slot, a row of which holds `QUUX`, Neovim's preview; `<Esc>` brings `scrollY` back to its
+  /// value before the line, with no fixed slot and the units rendered again, and leaves line 89
+  /// holding `zephyr` in a buffer not modified.
+  func testTypingASubstituteOverTheDocumentShowsTheWindowWholeAndEscapeReturns() {
+    guard let fixture = presented() else { return }
+    defer { fixture.shutdown() }
+    var raw = ""
+    guard let r0 = whole(fixture, raw: &raw), r0.fixed == nil, r0.hitsUnit() else {
+      XCTFail(
+        "premise: before the line the page must stand with no fixed slot and a rendered unit"
+          + " down the content column; it read \(raw)")
+      return
+    }
+    print("EditInPlaceWholeTests readings: before \(Self.over), \(raw)")
+
+    fixture.type(Self.over)
+    let r1 = whole(fixture, raw: &raw) { $0.covered == 25 && $0.replacedRow != nil }
+    print("EditInPlaceWholeTests readings: after \(Self.over), \(raw)")
+    XCTAssertEqual(
+      r1.map { [$0.covered, $0.points.count] }, [25, 25],
+      "while \(Self.over) is typed, every one of the 25 grid points must lie in the fixed slot;"
+        + " left is how many do and how many were read, nil for no answer, of \(raw). Zero is a"
+        + " page still showing its rendered units")
+    XCTAssertEqual(
+      r1?.fixed?.inSlot, true,
+      "while \(Self.over) is typed, the fixed slot's parent must lie in the range's slot; left is"
+        + " whether it does, nil for no fixed slot, of \(raw)")
+    XCTAssertNotNil(
+      r1?.replacedRow,
+      "while \(Self.over) is typed, a row of the fixed slot must hold \(Self.replacement),"
+        + " Neovim's preview of line \(Self.zephyrLine); the reading is \(raw)")
+
+    fixture.pressEscape()
+    let r2 = whole(fixture, raw: &raw) { $0.fixed == nil }
+    print("EditInPlaceWholeTests readings: after <Esc>, \(raw)")
+    XCTAssertEqual(
+      r2.map { abs($0.scrollY - r0.scrollY) <= Fixture.tolerance }, true,
+      "after \(Self.over) and <Esc>, scrollY must be the \(r0.scrollY) it was before the line;"
+        + " left is whether it is, nil for no answer, of \(raw)")
+    XCTAssertEqual(
+      r2.map { $0.fixed == nil && $0.hitsUnit() }, true,
+      "after <Esc>, no fixed slot may stand and a rendered unit must show down the content"
+        + " column; left is whether both hold, nil for no answer, of \(raw)")
+    let lines = buffer(fixture)
+    print(
+      "EditInPlaceWholeTests readings: after <Esc>, line \(Self.zephyrLine) and &modified \(lines)")
+    XCTAssertTrue(
+      lines.count == 2 && lines[0].contains(Self.word) && lines[1] == "0",
+      "after \(Self.over) and <Esc>, line \(Self.zephyrLine) must hold \(Self.word) and"
+        + " &modified read 0, the buffer as the line found it; they read \(lines). A line holding"
+        + " \(Self.replacement) or a 1 is a substitute that ran")
+  }
+
+  // MARK: - EWM4
+
+  /// EWM4. `:s/Paragraph/QUUX` on line 1 leaves the page with no fixed slot, the unit 1-2 alone
+  /// hidden behind the range's slot, a rendered unit below it, and a row of the range holding
+  /// `QUUX`, Neovim's preview of the cursor's line.
+  func testASubstituteOnTheCursorsLinePreviewsInTheRangesRows() {
+    guard let fixture = presented() else { return }
+    defer { fixture.shutdown() }
+    var raw = ""
+
+    fixture.type(Self.onLine)
+    let r3 = whole(fixture, raw: &raw) { $0.rangeReplaced }
+    print("EditInPlaceWholeTests readings: after \(Self.onLine), \(raw)")
+    XCTAssertEqual(
+      r3?.rangeReplaced, true,
+      "while \(Self.onLine) is typed on line 1, a row of the range must hold"
+        + " \(Self.replacement), Neovim's preview of the cursor's line; left is whether one does,"
+        + " nil for no answer, of \(raw)")
+    let below = r3?.range.map { edges in r3?.hitsUnit { $0 > edges.bottom } ?? false }
+    XCTAssertEqual(
+      r3.map { $0.fixed == nil && $0.hidden == [Self.firstUnit] }, true,
+      "while \(Self.onLine) is typed on line 1, no fixed slot may stand and the range's slot must"
+        + " hide \(Self.firstUnit), the cursor's unit, alone; left is whether both hold, nil for"
+        + " no answer, of \(raw)")
+    XCTAssertEqual(
+      below, true,
+      "while \(Self.onLine) is typed on line 1, the content column must hit a rendered unit below"
+        + " the range's slot; left is whether it does, nil for no slot, of \(raw)")
+    fixture.pressEscape()
   }
 }

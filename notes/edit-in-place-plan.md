@@ -292,7 +292,7 @@ With `incsearch` on, Neovim scrolls the window to the match while the pattern is
 
 So a `/` or `?` line entered from a window that shows its page shows the window whole, as [A search command line](../specs/edit-in-place.md#a-search-command-line) specifies: the page draws every row of the window's grid over the viewport, as Neovim draws them, and keeps every unit as it stands under them, so neither turn lays out the document. The first refit after the line ran lands the page on the match's unit with the cursor's line where the window shown whole drew it, or back where the page stood.
 
-A `:` line holds both options off, as [The held options](../specs/edit-in-place.md#the-held-options) specifies, since with `incsearch` alone `:%s/pat` still moves the window's view to the first match, and `inccommand` draws its preview in the window's rows, so a live preview for `:s` is left out.
+A `:` line holds both options off, as [A colon line](../specs/edit-in-place.md#a-colon-line) specifies, since with `incsearch` alone `:%s/pat` still moves the window's view to the first match, and `inccommand` draws its preview in the window's rows, so a live preview for `:s` is left out.
 
 ## Open questions
 

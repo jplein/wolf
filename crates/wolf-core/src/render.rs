@@ -716,9 +716,9 @@ pub struct InPlaceFrame {
     /// The window's count of clicks on its page's rendered text, which the page scrolls for once
     /// (`specs/edit-in-place.md#clicks`).
     pub click: PageClick,
-    /// Whether the window is shown whole, from the refit as a search command line entered from it
-    /// opens to the first refit after the line ran, so the page draws every row of its grid
-    /// (`specs/edit-in-place.md#a-search-command-line`).
+    /// Whether the window is shown whole, from the refit that shows it whole for a search command
+    /// line entered from it to the first refit after the line ran, so the page draws every row of
+    /// its grid (`specs/edit-in-place.md#a-search-command-line`).
     pub whole: bool,
     /// The window's count of search lines shown whole that ended, with where the last one
     /// landed, which the page scrolls for once (`specs/edit-in-place.md#a-search-command-line`).

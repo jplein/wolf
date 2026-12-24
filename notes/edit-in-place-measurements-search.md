@@ -456,6 +456,8 @@ end })
 EOF
 ```
 
+## A colon line shown whole
+
 ## The view during incremental search
 
 A three-row float showed lines 100 to 102 of a 2,000-line buffer, and the typed pattern matched only on line 900.
@@ -473,7 +475,7 @@ These ran through `tools/nvim-probe.sh` on macOS, from the repository root, agai
 p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
 ```
 
-`doc.lua` opens `doc.md`, 40 lines of 20 two-line units in which `zeta` stands only on line 31, and lists the window in place. `table.lua` gives it its unit table in a later step, since the window scan that `wolf_set_unit_table` needs runs between steps. `hold.lua` stands in for the hold of [The held options](../specs/edit-in-place.md#the-held-options): it sets `noincsearch` in `CmdlineEnter` and gives the value back in `CmdlineLeave`.
+`doc.lua` opens `doc.md`, 40 lines of 20 two-line units in which `zeta` stands only on line 31, and lists the window in place. `table.lua` gives it its unit table in a later step, since the window scan that `wolf_set_unit_table` needs runs between steps. `hold.lua` stands in for the hold of [A colon line](../specs/edit-in-place.md#a-colon-line): it sets `noincsearch` in `CmdlineEnter` and gives the value back in `CmdlineLeave`.
 
 #### `'incsearch'` on, Wolf's default
 

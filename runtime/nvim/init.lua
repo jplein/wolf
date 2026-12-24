@@ -697,6 +697,12 @@ local refit_chan = nil
 -- What each window's last refit left of it, as refit_state reads it: a change of size refits
 -- again, and an autocommand's refit is skipped while nothing changed.
 local refit_left = {}
+-- Each window's last refit, as its scalars and its buffer's line count then, and the rows of the
+-- last frame sent of it, a preview's too. See specs/edit-in-place.md#a-previews-rows
+local refit_sent = {}
+local drawn_rows = {}
+-- The places among those scalars of the buffer, the range's lines as it stands and its rows.
+local SENT_BUF, SENT_FIRST, SENT_LAST, SENT_ROWS = 2, 6, 7, 8
 -- Each window's buffer, cursor and changedtick at its last refit, and the acts it counted.
 -- See specs/edit-in-place.md#the-refit
 local refit_seen = {}
@@ -733,10 +739,10 @@ local function refit_state(win)
 	}
 end
 
--- The active range of `win`, which shows `buf`, from the units of the cursor's line and in a
--- selection those of its other end's. See specs/edit-in-place.md#the-refit
-local function active_range(win, buf)
-	local line = vim.api.nvim_win_get_cursor(win)[1]
+-- The active range of `win`, which shows `buf`, from the units of the cursor's line, or `line`'s,
+-- and in a selection those of its other end's. See specs/edit-in-place.md#the-refit
+local function active_range(win, buf, line)
+	line = line or vim.api.nvim_win_get_cursor(win)[1]
 	local ends = { line }
 	if selecting(win) then
 		ends[2] = vim.fn.line("v")
@@ -840,7 +846,10 @@ local function refit(win, can_act)
 		return false
 	end
 	local buf = vim.api.nvim_win_get_buf(win)
-	local range = active_range(win, buf)
+	-- The refit that shows it whole names the range the line opened from, though an incremental
+	-- search can have moved the cursor, and keeps the view Neovim has.
+	local opening = whole and not whole_line.closed
+	local range = active_range(win, buf, opening and whole_line.cursor[1] or nil)
 	if range == nil then
 		return false
 	end
@@ -866,7 +875,7 @@ local function refit(win, can_act)
 		-- A range taller than the window keeps Neovim's own view, which keeps the cursor in it.
 		local fits = rows <= vim.fn.winheight(win)
 		local pinned = view.topline == range.first and view.skipcol == 0
-		if view.topline < range.first or (fits and not pinned) then
+		if not opening and (view.topline < range.first or (fits and not pinned)) then
 			vim.fn.winrestview({ topline = range.first, skipcol = 0 })
 			view = vim.fn.winsaveview()
 		end
@@ -890,9 +899,7 @@ local function refit(win, can_act)
 	local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
 	local click = page_clicks[win] or { seq = 0, top = 0 }
 	local land = page_lands[win] or { seq = 0, row = -1 }
-	vim.rpcnotify(
-		refit_chan,
-		"wolf_refit",
+	local frame = {
 		win,
 		buf,
 		range.tick,
@@ -914,8 +921,11 @@ local function refit(win, can_act)
 		cut,
 		whole,
 		land.seq,
-		land.row
-	)
+		land.row,
+	}
+	refit_sent[win] = { frame = frame, lines = vim.api.nvim_buf_line_count(buf) }
+	drawn_rows[win] = rows
+	vim.rpcnotify(refit_chan, "wolf_refit", unpack(frame))
 	return true
 end
 
@@ -940,6 +950,30 @@ local function refit_changed(win, can_act)
 	if vim.api.nvim_win_is_valid(win) and not vim.deep_equal(refit_left[win], refit_state(win)) then
 		refit(win, can_act)
 	end
+end
+
+-- Sends a listed window's last frame again, as its redraw starts, with the rows its range takes
+-- in the text a : line's preview drew. See specs/edit-in-place.md#a-previews-rows
+local function follow_preview(win)
+	local sent = refit_sent[win]
+	if sent == nil or not in_place_wins[win] or (whole_line ~= nil and whole_line.win == win) then
+		return
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	local typing = vim.fn.getcmdtype() == ":"
+	if sent.frame[SENT_BUF] ~= buf or not (typing or drawn_rows[win] ~= sent.frame[SENT_ROWS]) then
+		return
+	end
+	-- A preview's edits move the unit marks, and the lines it adds or takes lie in the range.
+	local last = sent.frame[SENT_LAST] + vim.api.nvim_buf_line_count(buf) - sent.lines
+	local rows = line_rows(win, sent.frame[SENT_FIRST], last)
+	if rows == drawn_rows[win] then
+		return
+	end
+	local frame = { unpack(sent.frame) }
+	frame[SENT_LAST], frame[SENT_ROWS] = last, rows
+	drawn_rows[win] = rows
+	vim.rpcnotify(refit_chan, "wolf_refit", unpack(frame))
 end
 
 -- Moves a listed window's view to a slice of its active range, the cursor first.
@@ -1021,50 +1055,30 @@ local function shows_page(win)
 end
 
 -- The : line held from a window that shows its page, nil for none.
--- See specs/edit-in-place.md#the-held-options
+-- See specs/edit-in-place.md#a-colon-line
 local held_line = nil
-local HELD_TYPES = { [":"] = true }
 
--- Sets global option `name` to `value` with no OptionSet, whose handler drops every held row.
-local function set_quietly(name, value)
-	local arg
-	if type(value) == "boolean" then
-		arg = value and name or ("no" .. name)
-	else
-		arg = name .. "=" .. value
-	end
-	vim.cmd.set({ args = { arg }, mods = { noautocmd = true } })
-end
-
--- Holds 'incsearch' and 'inccommand' off for a : line entered from a window that shows its page,
--- recording what the release gives back.
+-- Holds a : line entered from a window that shows its page, recording where its cursor stood.
 local function hold_line()
-	local kind = vim.v.event.cmdtype
 	local win = vim.api.nvim_get_current_win()
-	if not (held_line == nil and HELD_TYPES[kind] and shows_page(win)) then
+	if not (held_line == nil and vim.v.event.cmdtype == ":" and shows_page(win)) then
 		return
 	end
 	held_line = {
 		level = vim.v.event.cmdlevel,
 		win = win,
 		cursor = vim.api.nvim_win_get_cursor(win),
-		incsearch = vim.o.incsearch,
-		inccommand = vim.o.inccommand,
 	}
-	set_quietly("incsearch", false)
-	set_quietly("inccommand", "")
 end
 
--- Gives back a held line's options and cursor before the line runs.
--- See specs/edit-in-place.md#the-held-options
+-- Gives a held line its cursor back before the line runs, since a slice can move it meanwhile.
+-- See specs/edit-in-place.md#a-colon-line
 local function release_line()
 	local held = held_line
 	if held == nil or vim.v.event.cmdlevel ~= held.level then
 		return
 	end
 	held_line = nil
-	set_quietly("incsearch", held.incsearch)
-	set_quietly("inccommand", held.inccommand)
 	local valid = vim.api.nvim_win_is_valid(held.win)
 	if valid and not vim.deep_equal(vim.api.nvim_win_get_cursor(held.win), held.cursor) then
 		vim.api.nvim_win_set_cursor(held.win, held.cursor)
@@ -1102,6 +1116,91 @@ end
 local function close_whole()
 	if whole_line ~= nil and vim.v.event.cmdlevel == whole_line.level then
 		whole_line.closed = true
+	end
+end
+
+-- The : commands whose typing Neovim follows with the view while 'incsearch' is on, each true
+-- when it covers the whole buffer with no range typed, and false when it takes the cursor's line.
+local FOLLOWED = {
+	substitute = false,
+	smagic = false,
+	snomagic = false,
+	global = true,
+	vglobal = true,
+	sort = true,
+	vimgrep = true,
+	vimgrepadd = true,
+	lvimgrep = true,
+	lvimgrepadd = true,
+}
+-- Those Neovim previews while 'inccommand' is set, beside a user command defined with a preview.
+local PREVIEWED = { substitute = true, smagic = true, snomagic = true }
+
+-- Whether the : line `text`, typed from `win`, previews or moves the view on lines outside those
+-- of the active range the window shows. See specs/edit-in-place.md#a-colon-line
+local function previews_beyond(win, text)
+	local ok, cmd = pcall(vim.api.nvim_parse_cmd, text, {})
+	if not ok then
+		return false
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	local whole_buffer = FOLLOWED[cmd.cmd]
+	if whole_buffer ~= nil then
+		-- A name with nothing after it can still grow into another command, as :s does into :so.
+		local moves = vim.o.incsearch or (PREVIEWED[cmd.cmd] and vim.o.inccommand ~= "")
+		if not moves or #cmd.args == 0 then
+			return false
+		end
+	elseif vim.o.inccommand == "" or not cmd.cmd:match("^%u") then
+		return false
+	else
+		local user = vim.api.nvim_buf_get_commands(buf, {})[cmd.cmd]
+			or vim.api.nvim_get_commands({})[cmd.cmd]
+		if user == nil or not user.preview then
+			return false
+		end
+		whole_buffer = user.range ~= "."
+	end
+	local first, last
+	if cmd.range ~= nil and #cmd.range > 0 then
+		first = math.min(cmd.range[1], cmd.range[#cmd.range])
+		last = math.max(cmd.range[1], cmd.range[#cmd.range])
+	elseif whole_buffer then
+		first, last = 1, vim.api.nvim_buf_line_count(buf)
+	else
+		first = vim.api.nvim_win_get_cursor(win)[1]
+		last = first
+	end
+	local range = active_range(win, buf)
+	if range == nil then
+		return false
+	end
+	-- A range taller than the window shows a slice, and Neovim moves the view to a line off it.
+	local top = math.max(range.first, vim.fn.line("w0", win))
+	local bottom = math.min(range.last, vim.fn.line("w$", win))
+	return first < top or last > bottom
+end
+
+-- Shows the window of a held : line whole from the change that makes it preview beyond its
+-- range, and keeps it so until the line closes. See specs/edit-in-place.md#a-colon-line
+local function turn_line()
+	local held = held_line
+	if held == nil or whole_line ~= nil or vim.v.event.cmdlevel ~= held.level then
+		return
+	end
+	local text = vim.fn.getcmdline()
+	if not (vim.api.nvim_win_is_valid(held.win) and previews_beyond(held.win, text)) then
+		return
+	end
+	whole_line = {
+		win = held.win,
+		level = held.level,
+		cursor = held.cursor,
+		closed = false,
+		sent = false,
+	}
+	if not refit_and_flush({ held.win }) then
+		whole_line = nil
 	end
 end
 
@@ -3769,7 +3868,7 @@ function _G.wolf_setup_preview(chan)
 			local resized = {}
 			for win, size in pairs(refit_left) do
 				if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
-					refit_left[win] = nil
+					refit_left[win], refit_sent[win], drawn_rows[win] = nil, nil, nil
 				elseif size[1] ~= vim.fn.winwidth(win) or size[2] ~= vim.fn.winheight(win) then
 					resized[#resized + 1] = win
 				end
@@ -3798,11 +3897,26 @@ function _G.wolf_setup_preview(chan)
 			open_whole()
 		end,
 	})
+	-- Neovim previews the typed line and moves its view before this, but flushes after it.
+	-- See specs/edit-in-place.md#a-colon-line
+	vim.api.nvim_create_autocmd("CmdlineChanged", {
+		group = group,
+		callback = function()
+			turn_line()
+		end,
+	})
 	vim.api.nvim_create_autocmd("CmdlineLeave", {
 		group = group,
 		callback = function()
 			release_line()
 			close_whole()
+		end,
+	})
+	-- A preview's text stands only while Neovim redraws it, so only the redraw can measure it.
+	-- See specs/edit-in-place.md#a-previews-rows
+	vim.api.nvim_set_decoration_provider(vim.api.nvim_create_namespace("wolf_preview_rows"), {
+		on_win = function(_, win)
+			follow_preview(win)
 		end,
 	})
 	-- An option such as 'wrap' or 'number' changes the rows a line takes with no edit.

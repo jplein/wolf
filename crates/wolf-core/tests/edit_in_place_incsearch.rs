@@ -4,9 +4,12 @@
 //! the line opened with, Neovim's own incremental search draws its match in the presented rows
 //! with no further refit, no slice and no table moves the window while it is open, and the first
 //! refit after it ran lands back on the range it opened from or on the match with the row the
-//! window drew it on. A `:` line holds `'incsearch'` and `'inccommand'` off and gives them back,
-//! by `specs/edit-in-place.md#the-held-options`. `<CR>` moves the cursor to the match, after
-//! which the buffer's own matches are sent only when what they are found from changed, by
+//! window drew it on. A `:` line shows the window whole from the change at which it previews or
+//! moves the view beyond the active range, until it closes, by
+//! `specs/edit-in-place.md#a-colon-line`, and otherwise Neovim's preview draws in the range's
+//! rows, which reach the frame by `specs/edit-in-place.md#a-previews-rows`. No line from the page
+//! sets `'incsearch'` or `'inccommand'`. `<CR>` moves the cursor to the match, after which the
+//! buffer's own matches are sent only when what they are found from changed, by
 //! `specs/edit-in-place.md#search-matches`.
 //!
 //! Every case writes the edit-in-place setting before it starts its core, so it holds
@@ -29,13 +32,16 @@
 //! "", "a/b and a?b stand here.", "", "alph bravo"])'`. P12 to P14 ran over a scratch directory
 //! `p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")` holding the scripts their commands name, each
 //! given in full under "A search line shown whole" in `notes/edit-in-place-measurements-search.md`.
+//! P15 to P20 ran over the same directory, with the scripts their commands name that it does not
+//! give there given in full under "The scripts of a colon line" in the same note.
 //!
 //! - P1: Wolf's runtime starts with `'incsearch'` on, `'inccommand'` `nosplit`, and `'hlsearch'`
-//!   and `'wrapscan'` on (IS7, IS13, and the matches IS5 waits for). `nix develop --command
+//!   and `'wrapscan'` on (the matches IS5 waits for, IS13 for the defaults its settings are not,
+//!   IS14's incremental search and IS26's preview). `nix develop --command
 //!   tools/nvim-probe.sh --ui 40x8 --wolf --only '' --eval '[&incsearch, &inccommand,
 //!   &hlsearch, &wrapscan]'` printed `[1,"nosplit",1,1]`.
 //! - P2: `CmdlineChanged` fires for each typed character with `getcmdline()` the line so far, and
-//!   for the outer line once a nested `<C-r>=` line closes ([`line_read`], IS7, IS24). `nix
+//!   for the outer line once a nested `<C-r>=` line closes ([`line_read`], IS24, IS29). `nix
 //!   develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --ex 'let g:seen = []' --ex
 //!   'autocmd CmdlineChanged * call add(g:seen, getcmdtype() .. getcmdline())' --keys
 //!   '/a<C-r>=1<CR>b' --keys '<Esc>' --eval 'g:seen'` printed `["/a","=1","/a1","/a1b"]`.
@@ -48,7 +54,7 @@
 //!   `["a:3:15:1","al:3:15:1","alp:5:26:1"]`.
 //! - P5: with Wolf's runtime, `:%s/zeta/X` typed and not run over a buffer whose `zeta` lies far
 //!   below the window redraws the window's rows while either `'incsearch'` or `'inccommand'` is
-//!   on, and redraws none while both are off (IS7). `for opts in 'set inccommand=nosplit
+//!   on, and redraws none while both are off (IS27). `for opts in 'set inccommand=nosplit
 //!   incsearch' 'set inccommand= incsearch' 'set inccommand=nosplit noincsearch' 'set inccommand=
 //!   noincsearch'; do nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only
 //!   grid_line,win_viewport --ex 'call setline(1, map(range(1, 60), {i, v -> v == 51 ? "para 26
@@ -75,15 +81,6 @@
 //!   &ignorecase, &smartcase, b:changedtick]' --ex 'call cursor(6, 1)' --keys '/alp<CR>' --eval
 //!   '[line("."), col("."), getreg("/"), v:hlsearch, &ignorecase, &smartcase, b:changedtick]'`
 //!   printed `[7,1,"alp",1,0,0,4]` twice.
-//! - P10: once `CmdlineLeave` has run and before the line runs, Neovim gives `'inccommand'` back
-//!   as it stood before `CmdlineEnter`, not as its default, and leaves `'incsearch'` as the
-//!   autocommands set it, so IS7's readings after a close show the user's `'inccommand'` whatever
-//!   `init.lua` gives back. `nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only ''
-//!   --ex 'call setline(1, ["alpha", "beta"])' --ex 'set inccommand=split' --ex 'let g:seen = []'
-//!   --ex 'autocmd CmdlineEnter * noautocmd set inccommand= noincsearch' --ex 'autocmd
-//!   CmdlineLeave * call add(g:seen, v:event.cmdtype .. &inccommand)' --keys ':echo 1<CR>' --keys
-//!   ':let g:read = [&incsearch, &inccommand]<CR>' --eval '[g:read, g:seen]'` printed
-//!   `[[0,"split"],[":",":"]]`.
 //! - P11: under Wolf's runtime `IncSearch`, the highlight Neovim draws an incremental match in,
 //!   and `Search`, the one `'hlsearch'` draws, have different backgrounds, so a run in the first
 //!   tells the typed pattern's match from a highlight of the last search (IS15, IS19). `nix develop
@@ -117,12 +114,66 @@
 //!   --eval 'luaeval("table.concat(_G.rows, \" | \")")'; done; done` printed, for each of the
 //!   six, the same row at the last typed key and at `CursorMoved`: `/zeta` `top=29 line=31
 //!   row=4`, `/word` row 2, `?word` row 4, `/line 3` row 2 at top 28 and `?line 3` row 2 at top 1.
+//! - P15: Neovim previews a typed key of a `:` line with `'inccommand'` set, and moves the view
+//!   for it with `'incsearch'` alone, before `CmdlineChanged` runs, but flushes the rows they draw
+//!   only after it, so a frame the handler sends and flushes is published before them (IS30, and
+//!   W35 of `edit_in_place_frames.rs`). `for opts in 'set inccommand=nosplit incsearch' 'set
+//!   inccommand= incsearch'; do nix develop --command tools/nvim-probe.sh --ui 40x8 --only
+//!   probe_changed,grid_line,win_viewport,flush --lua "$p/plain.lua" --ex "$opts" --lua
+//!   "$p/order.lua" --eval '"typed"' --keys ':%s/' --keys 'z' --eval '"esc"' --keys '<Esc>';
+//!   done` printed, at the `z`, with `'inccommand'` set `flush`, `probe_changed ["%s/z",5]`,
+//!   `grid_line 2 0 5 "28"` to `grid_line 2 6 5 "34"` with row 3 `"31 zeta"`, and `flush`; with
+//!   `'incsearch'` alone `flush`, `probe_changed ["%s/z",28]`, the same rows, `grid_line 2 3 8
+//!   "z"`, `win_viewport [2,1000,27,35,30,9,40,23]` and `flush`.
+//! - P16: `nvim_parse_cmd` reads a partial `:` line as its command's full name, abbreviated or
+//!   not, with `range` the lines `%` and the Visual marks resolve to and none when no range is
+//!   typed, and `args` empty until something follows the name (IS25 to IS28). `nix develop
+//!   --command tools/nvim-probe.sh --lua "$p/parse.lua"` printed, among its lines, `"%s" =>
+//!   substitute  range={ 1, 40 } count=nil bang=false args={} addr=line`, `"%s/" => substitute
+//!   range={ 1, 40 } count=nil bang=false args={ "/" } addr=line`, `"s/a/b" => substitute
+//!   range=nil count=nil bang=false args={ "/a/b" } addr=line`, `"'<,'>s/a" => substitute
+//!   range={ 3, 12 } count=nil bang=false args={ "/a" } addr=line`, `"g/zeta/" => global
+//!   range=nil count=nil bang=false args={ "/zeta/" } addr=line`, `"w" => write  range=nil
+//!   count=nil bang=false args={} addr=line`, `"set list" => set  range=nil count=nil bang=false
+//!   args={ "list" } addr=none`, `"10" =>   range={ 10 } count=nil bang=false args={} addr=line`
+//!   and `"%d" => delete  range={ 1, 40 } count=40 bang=false args={} addr=line`.
+//! - P17: a substitute on the cursor's line draws its preview with `'inccommand'` set, and its
+//!   incremental match with `'incsearch'` alone, in the cursor's own row, and keeps the view
+//!   (IS26). `for o in 'set inccommand=nosplit incsearch' 'set inccommand= incsearch'; do nix
+//!   develop --command tools/nvim-probe.sh --ui 40x8 --only grid_line,win_viewport --lua
+//!   "$p/plain.lua" --ex "$o" --eval '"typed"' --keys ':s/line/LINE' --eval '"esc"' --keys
+//!   '<Esc>'; done` printed `grid_line 2 0 0 "LINE"` for the first, and `grid_line 2 0 0 "line"`
+//!   and `win_viewport [2,1000,4,12,4,0,40,0]` for the second.
+//! - P18: with Wolf's runtime, the row the cursor stands on in Neovim's own view after `:%s/a/b`
+//!   and `<CR>` is the row the window shown whole drew the last changed line on (IS30). `nix
+//!   develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only wolf_refit,grid_line --lua
+//!   "$p/zeta.lua" --lua "$p/zetatable.lua" --keys 5G --eval '"go"' --keys ':%s/zeta/X' --eval
+//!   '"cr"' --keys '<CR>' --eval '[line("."), line("w0")]'` drew `grid_line 2 13 0 "para 25 X"`
+//!   while the line was open, then sent one `wolf_refit [1000,2,3,51,52,51,52,2,51,0,0,2,0,0,0,
+//!   "",0,0,false,false,1,13]`, and printed `[51,51]`.
+//! - P19: as a substitute that finds nothing closes by `<CR>`, Neovim puts the cursor and view
+//!   back where the line opened, moves no cursor after and leaves `E486` (IS31). `for opts in 'set
+//!   inccommand=nosplit incsearch' 'set inccommand= incsearch'; do nix develop --command
+//!   tools/nvim-probe.sh --ui 40x8 --only '' --lua "$p/plain.lua" --ex "$opts" --lua
+//!   "$p/close2.lua" --keys ':' --keys '%s/nomatch/X' --ex 'lua _G.ev = {}' --keys '<CR>' --eval
+//!   'luaeval("table.concat(_G.ev, \" \")")' --eval '[line("."), col("."), line("w0"),
+//!   v:errmsg]'; done` printed for each `CmdlineLeave(false)`, then `ModeChanged(c:n):n:top=5:
+//!   w0=5:.5,1 SafeState:n:top=5:w0=5:.5,1` with no `CursorMoved`, and `[5,1,5,"E486: Pattern
+//!   not found: nomatch"]`.
+//! - P20: a `:` line's preview text stands only while Neovim redraws: `CmdlineChanged` reads the
+//!   buffer's own text, and a decoration provider's `on_win` the preview's, whose rows
+//!   `nvim_win_text_height` measures (IS32, IS33). `nix develop --command tools/nvim-probe.sh --ui
+//!   40x8 --wolf --only probe_seen,grid_line,flush,wolf_refit --lua "$p/wrap.lua" --lua
+//!   "$p/table.lua" --lua "$p/seen.lua" --lua "$p/unholdc.lua" --ex "lua _G.want =
+//!   'inccommand=nosplit incsearch'" --keys 5G --eval '"taller"' --keys ':s/end/' --keys 'X'
+//!   --eval '"shorter"' --keys '<C-u>s/long //g' --eval '"esc"' --keys '<Esc>'` printed every
+//!   `probe_seen ["changed",3,"para 3 long long long long long long long long end"]`, and after
+//!   `"shorter"` `probe_seen ["on_win",2,"para 3 end"]`, with row 2 then drawn as `para 4`.
 //!
 //! | ID | Test |
 //! | --- | --- |
 //! | IS5 | [`return_moves_the_cursor_and_the_frame_to_the_match_and_sends_the_own_matches`] |
-//! | IS7 | [`a_colon_line_from_the_page_holds_both_options_and_changes_no_row`] |
-//! | IS13 | [`a_search_line_from_the_page_reads_the_users_options`] |
+//! | IS13 | [`every_line_from_the_page_reads_the_users_options`] |
 //! | IS14 | [`a_search_line_opens_its_window_whole_in_the_view_it_had`] |
 //! | IS15 | [`a_typed_pattern_draws_neovims_incremental_match_with_no_refit`] |
 //! | IS16 | [`escape_lands_back_on_the_range_the_line_opened_from`] |
@@ -133,6 +184,15 @@
 //! | IS21 | [`a_window_shown_whole_takes_no_slice_and_sends_no_refit`] |
 //! | IS22 | [`with_incsearch_off_a_search_line_changes_nothing`] |
 //! | IS24 | [`a_nested_line_neither_ends_nor_starts_the_whole_state`] |
+//! | IS25 | [`a_colon_line_that_previews_nothing_never_turns`] |
+//! | IS26 | [`a_substitute_on_the_cursors_line_previews_in_the_ranges_rows`] |
+//! | IS27 | [`with_neither_option_a_colon_line_turns_nothing`] |
+//! | IS28 | [`a_visual_substitute_turns_only_past_the_active_range`] |
+//! | IS29 | [`a_turned_line_stays_whole_until_it_closes`] |
+//! | IS30 | [`return_lands_a_substitute_on_its_last_changed_line_with_its_row`] |
+//! | IS31 | [`a_substitute_with_no_match_lands_back`] |
+//! | IS32 | [`a_preview_that_wraps_a_line_grows_the_frames_rows`] |
+//! | IS33 | [`a_preview_that_unwraps_a_line_shrinks_the_frames_rows`] |
 
 mod common;
 
@@ -142,7 +202,7 @@ use std::time::Duration;
 use common::{
     count_notifications, ctrl, ex_command, feed, flip, hold_setting, key, notification_count,
     pane_window, poll_layout, poll_synced, poll_until, probe_values, set_setting, start_panes,
-    sync_settle, FlushWaiter, Panes,
+    sync_settle, FlushWaiter, Panes, DEFAULT_COLS,
 };
 use wolf_core::markdown::presentation::{build, Presentation};
 use wolf_core::{CoreApi, EditMode, InPlaceFrame, Key};
@@ -304,15 +364,16 @@ fn wait_own<C: CoreApi>(case: &Case<C>, bufnr: i64, want: &[(u32, u32, u32)], st
 }
 
 /// Defines the autocommand that writes, at each change of a `/` or `?` command line, or of a `:`
-/// line that starts `%s/`, the line's type and text, `line('.')`, `col('.')`, `&incsearch`,
-/// `&inccommand`, `getmatches()` as JSON, and the counts of `wolf_refit` and
-/// `wolf_search_matches` since the last [`count_notifications`], `0` before any, one a line, to
-/// the case's [`LINE_FILE`].
+/// line that is not a `call` nor typing one, as [`probe_values`]' lines are, the line's type and
+/// text, `line('.')`, `col('.')`, `&incsearch`, `&inccommand`, `getmatches()` as JSON, and the
+/// counts of `wolf_refit` and `wolf_search_matches` since the last [`count_notifications`], `0`
+/// before any, one a line, to the case's [`LINE_FILE`].
 fn watch_lines<C: CoreApi>(case: &Case<C>) {
     ex_command(
         &case.core,
         &format!(
-            "autocmd CmdlineChanged * if getcmdtype() =~# '[/?]' || getcmdline() =~# '^%s/' | \
+            "autocmd CmdlineChanged * if getcmdtype() =~# '[/?]' || (getcmdtype() ==# ':' && \
+             getcmdline() !~# '^c\\%[all]$' && getcmdline() !~# '^call ') | \
              call writefile([getcmdtype() .. getcmdline(), line('.'), col('.'), &incsearch, \
              &inccommand, json_encode(getmatches()), \
              luaeval(\"(_G.wolf_test_counts or {{}})['wolf_refit'] or 0\"), \
@@ -577,6 +638,43 @@ fn count_of<C: CoreApi>(case: &Case<C>, name: &str) -> u64 {
     notification_count(&case.core, name, &case.cwd.join("count.txt"))
 }
 
+/// The `:lua` line [`record_refits`] types. The first run wraps `vim.rpcnotify`, keeping the
+/// original as `_G.wolf_test_refit_send`; every run empties `_G.wolf_test_refits`.
+const RECORD_REFITS_LUA: &str = "lua if not _G.wolf_test_refit_send then \
+     _G.wolf_test_refit_send = vim.rpcnotify; \
+     vim.rpcnotify = function(chan, name, ...) \
+     if name == 'wolf_refit' then local f = { ... }; \
+     table.insert(_G.wolf_test_refits, f[4] .. '-' .. f[5] .. ' ' .. tostring(f[20]) .. ' ' .. \
+     f[21] .. ' ' .. f[22]) end; \
+     return _G.wolf_test_refit_send(chan, name, ...) end end; \
+     _G.wolf_test_refits = {}";
+
+/// Starts recording, in order, every `wolf_refit` Neovim sends from here on, each as
+/// `"<table_first>-<table_last> <whole> <land.seq> <land.row>"` with `-1` for no `land.row`.
+///
+/// It types a `:lua` line through [`ex_command`], so the record starts after every key sent
+/// before it, as [`count_notifications`]'s count does and on the same reliance on every emitter
+/// looking `vim.rpcnotify` up when it sends. A second call empties the record.
+/// [`recorded_refits`] reads it.
+fn record_refits<C: CoreApi>(case: &Case<C>) {
+    ex_command(&case.core, RECORD_REFITS_LUA);
+}
+
+/// The `wolf_refit` records since the last [`record_refits`], oldest first, read through a probe
+/// file in the case's cwd, so after every key sent before it.
+fn recorded_refits<C: CoreApi>(case: &Case<C>) -> Vec<String> {
+    let read = probe_values(
+        &case.core,
+        &["luaeval(\"table.concat(_G.wolf_test_refits, ';')\")"],
+        &case.cwd.join("refits.txt"),
+    );
+    read[0]
+        .split(';')
+        .filter(|record| !record.is_empty())
+        .map(String::from)
+        .collect()
+}
+
 /// IS5: from the blank line 6, `/alp<CR>` lands on line 7's `alp`, frames its unit and publishes
 /// every `alp`; from line 6 again, `/alp<CR>` lands there again and frames that unit, and from its
 /// `/` on Neovim sends no `wolf_search_matches`, since what the matches are found from is what the
@@ -632,87 +730,13 @@ fn incsearch<C: CoreApi>(case: &Case<C>) -> String {
         .expect("probe_values returns one value per expression")
 }
 
-/// IS7: on [`zeta_text`], with the cursor in the unit of lines 5-6, `:%s/zeta/X` typed and not run
-/// leaves the window's presentation's lines as they were, with both options off at its last
-/// change, and `<Esc>` gives them back. A `:%s/z` line into which `<C-r>=1<CR>` inserts keeps
-/// `'incsearch'` off after the nested `=` line closes, and `<Esc>` gives it back.
+/// IS13: under each of two settings of `'incsearch'` and `'inccommand'`, neither Wolf's default
+/// (premise P1), the two read the user's values at the first change of a `/a`, a `?a` and a `:%`
+/// line from the page and after its `<CR>`, `<Esc>` or `<C-c>`; a `:set noincsearch` typed from
+/// the page stands through a `/` line; and a `/` line from a plain pane on the same core reads
+/// `'incsearch'` on and sends no refit.
 #[test]
-fn a_colon_line_from_the_page_holds_both_options_and_changes_no_row() {
-    let _lock = hold_setting();
-    let case = start_case(true, start_panes, &zeta_text());
-    let Case {
-        core,
-        waiter,
-        cwd,
-        win,
-        ..
-    } = &case;
-    let win = *win;
-    let b = open_framed(core, waiter, win);
-    watch_lines(&case);
-    ex_command(core, "call cursor(5, 1)");
-    wait_frame_lines(&case, b, (5, 6), "after the cursor's move to line 5");
-    sync_settle(core, waiter, NEGATIVE_SETTLE);
-    let before = line_texts(&presented(core, win));
-    assert_eq!(
-        before.first().map(String::as_str),
-        Some(OPEN_TEXT),
-        "premise: window {win}'s presentation starts with line 5, {OPEN_TEXT}; its lines are \
-         {before:?}"
-    );
-
-    forget_line(&case);
-    feed(core, ":%s/zeta/X");
-    let read = line_read(&case, ":%s/zeta/X");
-    sync_settle(core, waiter, NEGATIVE_SETTLE);
-    let typed = line_texts(&presented(core, win));
-    assert_eq!(
-        (read.incsearch.as_str(), read.inccommand.as_str(), &typed),
-        ("0", "", &before),
-        "while :%s/zeta/X is typed from the page, 'incsearch' must read 0, 'inccommand' empty and \
-         window {win}'s presentation must show the lines it showed before; left is the options \
-         at the last change and the lines then, right what both read held and the lines before. \
-         Other lines are rows Neovim redrew while the line was typed, as premise P5 measures"
-    );
-
-    feed(core, "<Esc>");
-    let after = probe_values(
-        core,
-        &["&incsearch", "&inccommand"],
-        &cwd.join("options.txt"),
-    );
-    assert_eq!(
-        after,
-        ["1", "nosplit"],
-        "<Esc> must give 'incsearch' and 'inccommand' back as the line found them (premises P1 \
-         and P10); left is each after it"
-    );
-
-    ex_command(core, "call cursor(5, 1)");
-    forget_line(&case);
-    feed(core, ":%s/z");
-    core.send_input(ctrl(Key::Char('r')));
-    feed(core, "=1<CR>x");
-    let nested = line_read(&case, ":%s/z1x").incsearch;
-    feed(core, "<Esc>");
-    let given = incsearch(&case);
-    assert_eq!(
-        (nested.as_str(), given.as_str()),
-        ("0", "1"),
-        "with 'incsearch' on, a :%s/z line from the page into which <C-r>=1<CR> inserts must keep \
-         it off after the nested = line closes (premise P2) and give it back after <Esc>; left is \
-         it once the line reads %s/z1x and after <Esc>. A 1 on the left is the nested line's \
-         close giving the outer line's hold back"
-    );
-    case.core.shutdown().expect("shutdown should be Ok");
-}
-
-/// IS13: `'incsearch'` and `'inccommand'` read the user's values during a `/` or `?` line from
-/// the page and after its `<CR>`, `<Esc>` or `<C-c>` (premise P1); a `:set noincsearch` typed
-/// from the page stands through a `/` line; and a `/` line from a plain pane on the same core
-/// reads `'incsearch'` on and sends no refit.
-#[test]
-fn a_search_line_from_the_page_reads_the_users_options() {
+fn every_line_from_the_page_reads_the_users_options() {
     let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     let Case {
@@ -722,37 +746,46 @@ fn a_search_line_from_the_page_reads_the_users_options() {
     open_framed(core, waiter, win);
     watch_lines(&case);
 
-    for line in ["/alp", "?alp"] {
-        for (close, name) in [
-            (key(Key::Enter), "<CR>"),
-            (key(Key::Esc), "<Esc>"),
-            (ctrl(Key::Char('c')), "<C-c>"),
-        ] {
-            ex_command(core, "call cursor(6, 1)");
-            forget_line(&case);
-            feed(core, line);
-            let during = line_read(&case, line);
-            core.send_input(close);
-            // Neovim drops keys typed after a <C-c> until a request reaches it (P8), and a query
-            // takes its turn after the key, so the probe's keys run.
-            let _ = core.list_buffers();
-            let mut read = vec![during.incsearch, during.inccommand];
-            read.extend(probe_values(
-                core,
-                &["&incsearch", "&inccommand"],
-                &case.cwd.join("options.txt"),
-            ));
-            assert_eq!(
-                read,
-                ["1", "nosplit", "1", "nosplit"],
-                "'incsearch' and 'inccommand' must read the user's values while {line} is typed \
-                 from line 6 of the page and once {name} closes the line (premise P1); left is \
-                 each at the last change, then each after {name}. A 0 and an empty value on the \
-                 left are the options held off for a search line"
-            );
+    for (setting, values) in [
+        ("set incsearch inccommand=split", ["1", "split"]),
+        ("set noincsearch inccommand=", ["0", ""]),
+    ] {
+        ex_command(core, setting);
+        for line in ["/a", "?a", ":%"] {
+            for (close, name) in [
+                (key(Key::Enter), "<CR>"),
+                (key(Key::Esc), "<Esc>"),
+                (ctrl(Key::Char('c')), "<C-c>"),
+            ] {
+                ex_command(core, "call cursor(6, 1)");
+                forget_line(&case);
+                feed(core, line);
+                let during = line_read(&case, line);
+                core.send_input(close);
+                // Neovim drops keys typed after a <C-c> until a request reaches it (P8), and a
+                // query takes its turn after the key, so the probe's keys run.
+                let _ = core.list_buffers();
+                let mut read = vec![during.incsearch, during.inccommand];
+                read.extend(probe_values(
+                    core,
+                    &["&incsearch", "&inccommand"],
+                    &case.cwd.join("options.txt"),
+                ));
+                let want = [values[0], values[1], values[0], values[1]];
+                assert_eq!(
+                    read, want,
+                    "after :{setting}, 'incsearch' and 'inccommand' must read the user's values at \
+                     the first change of {line} typed from line 6 of the page and once {name} \
+                     closes the line; left is each at that change, then each after {name}. A 0 \
+                     and an empty value at the change where the setting reads others are options \
+                     held off for the line; Wolf's 1 and nosplit after {name} are a reset to the \
+                     defaults"
+                );
+            }
         }
     }
 
+    ex_command(core, "set incsearch inccommand=nosplit");
     ex_command(core, "set noincsearch");
     let set = incsearch(&case);
     forget_line(&case);
@@ -765,7 +798,7 @@ fn a_search_line_from_the_page_reads_the_users_options() {
         ("0", "0"),
         ":set noincsearch typed from the page must set the user's value, which a /alp line and \
          its <Esc> leave off; left is it after the :set and after the line. A 1 after the :set is \
-         the : line's hold giving back the value it found over the one the line set"
+         a value given back as the : line closed over the one the line set"
     );
 
     ex_command(core, "set incsearch");
@@ -1236,6 +1269,538 @@ fn a_nested_line_neither_ends_nor_starts_the_whole_state() {
          above {} and no land.row, the second wolf_refit since before the /; left is its table \
          lines, land.seq and land.row, and the count of wolf_refit. The frame is {landed:?}",
         whole.land.seq
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// The case window's frame of buffer `bufnr` after a [`sync_settle`] for [`NEGATIVE_SETTLE`],
+/// `step` naming what came before. Panics when it has none.
+fn settled_frame<C: CoreApi>(case: &Case<C>, bufnr: i64, step: &str) -> InPlaceFrame {
+    sync_settle(&case.core, &case.waiter, NEGATIVE_SETTLE);
+    buf_frame(&case.core, case.win, bufnr).unwrap_or_else(|| {
+        panic!(
+            "window {}'s frame of buffer {bufnr} must stand {step}",
+            case.win
+        )
+    })
+}
+
+/// Polls until the case window's frame of buffer `bufnr` and the presentation built from the same
+/// snapshot satisfy `done`, `step` naming what it waits for, and answers both.
+fn wait_presented<C: CoreApi>(
+    case: &Case<C>,
+    bufnr: i64,
+    step: &str,
+    done: impl Fn(&InPlaceFrame, &Presentation) -> bool,
+) -> (InPlaceFrame, Presentation) {
+    poll_synced(
+        &case.core,
+        &case.waiter,
+        &format!(
+            "window {}'s frame of buffer {bufnr} {step}; the last observation is that frame and \
+             the presentation built with it",
+            case.win
+        ),
+        |c| {
+            let snap = c.read_snapshot();
+            let frame = snap
+                .in_place_frames
+                .get(&case.win)
+                .copied()
+                .filter(|f| f.source_bufnr == bufnr)?;
+            let p: Presentation = serde_json::from_str(&build(&snap, case.win, true)?).ok()?;
+            Some((frame, p))
+        },
+        |read| read.as_ref().is_some_and(|(frame, p)| done(frame, p)),
+    )
+    .expect("poll_synced returned only once a frame satisfied the wait")
+}
+
+/// Window `win`'s grid columns in `core`'s snapshot. Panics when it has no grid.
+fn grid_cols<C: CoreApi>(core: &C, win: i64) -> usize {
+    let snap = core.read_snapshot();
+    snap.grid_for_win(win)
+        .and_then(|id| snap.grid(id))
+        .unwrap_or_else(|| panic!("premise: window {win} has a grid in the snapshot"))
+        .cols
+}
+
+/// IS25: on [`zeta_text`] with the cursor on line 5, each of `:w`, `:set list`, `:10` and `:%d`,
+/// none of which Neovim previews or follows with the view (premise P16), leaves the frame not
+/// whole at its last change and after its `<Esc>`, with the `land.seq` of the frame before the
+/// first: a line shown whole ends only by a landing, so no frame said whole at any key.
+#[test]
+fn a_colon_line_that_previews_nothing_never_turns() {
+    let _lock = hold_setting();
+    let (case, b) = start_zeta();
+    let seq = buf_frame(&case.core, case.win, b)
+        .expect("start_zeta waited for the frame")
+        .land
+        .seq;
+
+    for line in [":w", ":set list", ":10", ":%d"] {
+        forget_line(&case);
+        feed(&case.core, line);
+        line_read(&case, line);
+        let typed = settled_frame(&case, b, &format!("while {line} is typed"));
+        assert!(
+            !typed.whole,
+            "while {line} is typed from line {OPEN_LINE}, a command Neovim neither previews nor \
+             follows with the view, the frame must not say whole; it is {typed:?}"
+        );
+        feed(&case.core, "<Esc>");
+        let closed = settled_frame(&case, b, &format!("after {line}<Esc>"));
+        assert_eq!(
+            (closed.whole, closed.land.seq),
+            (false, seq),
+            "after {line}<Esc> the frame must not say whole and must carry the land.seq of the \
+             frame before the first line, {seq}; left is its whole and land.seq. A land.seq above \
+             {seq} is a line shown whole at some key and landed. The frame is {closed:?}"
+        );
+    }
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// IS26: on [`zeta_text`] with the cursor on line 5, `:s/para/PARA`, a substitute on the cursor's
+/// line, leaves the frame not whole on `5-6`, and the presentation's lines are the range's rows
+/// as Neovim's preview draws them, `PARA 2` and a blank (premises P1 and P17); after `<Esc>` the
+/// lines read `para 2` again and the `land.seq` is the one before.
+#[test]
+fn a_substitute_on_the_cursors_line_previews_in_the_ranges_rows() {
+    let _lock = hold_setting();
+    let (case, b) = start_zeta();
+    let (core, win) = (&case.core, case.win);
+    let seq = buf_frame(core, win, b)
+        .expect("start_zeta waited for the frame")
+        .land
+        .seq;
+
+    forget_line(&case);
+    feed(core, ":s/para/PARA");
+    line_read(&case, ":s/para/PARA");
+    let typed = settled_frame(&case, b, "while :s/para/PARA is typed");
+    let lines = line_texts(&presented(core, win));
+    assert_eq!(
+        ((typed.table_first, typed.table_last), typed.whole, lines),
+        (OPEN_UNIT, false, vec!["PARA 2".to_owned(), String::new()]),
+        "while :s/para/PARA is typed on line {OPEN_LINE}, the frame must name {OPEN_UNIT:?}, not \
+         whole, and the presentation's lines must be the range's rows with Neovim's preview, \
+         PARA 2 and a blank; left is the frame's table lines, its whole and the lines. Lines \
+         reading para 2 are rows drawn with no preview; more lines a frame shown whole. The frame \
+         is {typed:?}"
+    );
+
+    feed(core, "<Esc>");
+    let closed = settled_frame(&case, b, "after :s/para/PARA<Esc>");
+    let lines = line_texts(&presented(core, win));
+    assert_eq!(
+        (closed.whole, closed.land.seq, lines),
+        (false, seq, vec![OPEN_TEXT.to_owned(), String::new()]),
+        "after :s/para/PARA<Esc> the frame must not say whole, carry the land.seq before the \
+         line, {seq}, and the presentation's lines must read {OPEN_TEXT:?} and a blank again; \
+         left is its whole, land.seq and the lines. The frame is {closed:?}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// IS27: on [`zeta_text`] with the cursor on line 5, with `'incsearch'` off and `'inccommand'`
+/// empty, `:%s/zeta/X`, and with `'incsearch'` off and `'inccommand'` `nosplit`, `:g/zeta/`,
+/// which Neovim then neither previews nor follows with the view (premise P5), each leave the
+/// frame not whole and the presentation's lines as they were while typed, and after its `<Esc>`
+/// the `land.seq` before it.
+#[test]
+fn with_neither_option_a_colon_line_turns_nothing() {
+    let _lock = hold_setting();
+    let (case, b) = start_zeta();
+    let (core, win) = (&case.core, case.win);
+
+    for (setting, line) in [
+        ("set noincsearch inccommand=", ":%s/zeta/X"),
+        ("set noincsearch inccommand=nosplit", ":g/zeta/"),
+    ] {
+        ex_command(core, setting);
+        let before = settled_frame(&case, b, &format!("after :{setting}"));
+        let lines = line_texts(&presented(core, win));
+        forget_line(&case);
+        feed(core, line);
+        line_read(&case, line);
+        let typed = settled_frame(&case, b, &format!("while {line} is typed"));
+        let typed_lines = line_texts(&presented(core, win));
+        assert_eq!(
+            (typed.whole, &typed_lines),
+            (false, &lines),
+            "after :{setting}, while {line} is typed from line {OPEN_LINE}, the frame must not say \
+             whole and the presentation's lines must be those before the line; left is its whole \
+             and the lines, right the lines before. Other lines are rows Neovim redrew for the \
+             line. The frame is {typed:?}"
+        );
+        feed(core, "<Esc>");
+        let closed = settled_frame(&case, b, &format!("after {line}<Esc>"));
+        assert_eq!(
+            (closed.whole, closed.land.seq),
+            (false, before.land.seq),
+            "after :{setting} and {line}<Esc> the frame must not say whole and must carry the \
+             land.seq before the line, {}; left is its whole and land.seq. A land.seq above it is \
+             a line shown whole at some key. The frame is {closed:?}",
+            before.land.seq
+        );
+    }
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// IS28: on [`zeta_text`] with the cursor on line 5, `vl:s/para/PARA`, whose `'<,'>` lies inside
+/// the active range `5-6` (premise P16), leaves the frame not whole, and its `<Esc>` the
+/// `land.seq` before it; `vjj:s/para/PARA`, whose `'<,'>` reaches line 7, past it, shows the
+/// window whole from the range the line opened from, `5-6`, and its `<Esc>` lands back.
+#[test]
+fn a_visual_substitute_turns_only_past_the_active_range() {
+    let _lock = hold_setting();
+    let (case, b) = start_zeta();
+    let core = &case.core;
+    let seq = buf_frame(core, case.win, b)
+        .expect("start_zeta waited for the frame")
+        .land
+        .seq;
+    let line = ":'<,'>s/para/PARA";
+
+    forget_line(&case);
+    feed(core, "vl:s/para/PARA");
+    line_read(&case, line);
+    let typed = settled_frame(&case, b, "while vl:s/para/PARA is typed");
+    assert!(
+        !typed.whole,
+        "while {line} is typed after vl on line {OPEN_LINE}, a range inside the active range \
+         {OPEN_UNIT:?}, the frame must not say whole; it is {typed:?}"
+    );
+    feed(core, "<Esc>");
+    let closed = settled_frame(&case, b, "after vl:s/para/PARA<Esc>");
+    assert_eq!(
+        (closed.whole, closed.land.seq),
+        (false, seq),
+        "after vl:s/para/PARA<Esc> the frame must not say whole and must carry the land.seq \
+         before the line, {seq}; left is its whole and land.seq. The frame is {closed:?}"
+    );
+
+    ex_command(core, &format!("call cursor({OPEN_LINE}, 1)"));
+    wait_frame(
+        &case,
+        b,
+        &format!("to name {OPEN_UNIT:?}, not whole, with the cursor on line {OPEN_LINE}"),
+        |f| (f.table_first, f.table_last) == OPEN_UNIT && !f.whole,
+    );
+    feed(core, "vjj:s/para/PARA");
+    let whole = wait_whole(&case, b, "after vjj:s/para/PARA from line 5");
+    assert_eq!(
+        (whole.table_first, whole.table_last),
+        OPEN_UNIT,
+        "the frame that shows the window whole for {line} after vjj from line {OPEN_LINE} must \
+         name the range the line opened from, {OPEN_UNIT:?}; left is its table lines. The frame \
+         is {whole:?}"
+    );
+    feed(core, "<Esc>");
+    let landed = wait_landing(&case, b, whole.land.seq, "after vjj:s/para/PARA<Esc>");
+    assert_eq!(
+        (
+            (landed.table_first, landed.table_last),
+            landed.whole,
+            landed.land.row
+        ),
+        (OPEN_UNIT, false, None),
+        "after vjj:s/para/PARA<Esc> the frame must land back on {OPEN_UNIT:?}, not whole, with no \
+         land.row; left is its table lines, whole and land.row. The frame is {landed:?}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// IS29: on [`zeta_text`] with the cursor on line 5, `:%s/zeta` shows the window whole; it stays
+/// whole with the same `land.seq` once a nested `<C-r>=1<CR>` line and an `x` make it read
+/// `%s/zeta1x` (premise P2), and once `<C-u>` deletes it back to `:`, and its `<Esc>` lands back
+/// with a `land.seq` one above.
+#[test]
+fn a_turned_line_stays_whole_until_it_closes() {
+    let _lock = hold_setting();
+    let (case, b) = start_zeta();
+    let core = &case.core;
+
+    feed(core, ":%s/zeta");
+    let whole = wait_whole(&case, b, "after :%s/zeta from line 5");
+    forget_line(&case);
+    core.send_input(ctrl(Key::Char('r')));
+    feed(core, "=1<CR>x");
+    line_read(&case, ":%s/zeta1x");
+    let nested = settled_frame(&case, b, "once the line reads %s/zeta1x");
+    forget_line(&case);
+    core.send_input(ctrl(Key::Char('u')));
+    line_read(&case, ":");
+    let emptied = settled_frame(&case, b, "once <C-u> empties the line");
+    assert_eq!(
+        [nested, emptied].map(|f| (f.whole, f.land.seq)),
+        [(true, whole.land.seq); 2],
+        "a :%s/zeta line shown whole must stay whole with the land.seq {} once a nested line and \
+         x make it read %s/zeta1x, and once <C-u> empties it; left is the frame's whole and \
+         land.seq at each. A false is a turn undone by what was typed; a land.seq above {} a \
+         landing before the line closed. The frames are {nested:?} and {emptied:?}",
+        whole.land.seq,
+        whole.land.seq
+    );
+
+    feed(core, "<Esc>");
+    let landed = wait_landing(&case, b, whole.land.seq, "after the emptied line's <Esc>");
+    assert_eq!(
+        (
+            (landed.table_first, landed.table_last),
+            landed.whole,
+            landed.land.seq,
+            landed.land.row,
+        ),
+        (OPEN_UNIT, false, whole.land.seq + 1, None),
+        "the <Esc> of the emptied line must land back on {OPEN_UNIT:?}, not whole, with a \
+         land.seq one above {} and no land.row; left is its table lines, whole, land.seq and \
+         land.row. The frame is {landed:?}",
+        whole.land.seq
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// What IS30's substitute makes of [`ZETA_LINE`].
+const ZETA_SUBSTITUTED: &str = "para 25 X";
+
+/// IS30: on [`zeta_text`] with the cursor on line 5, `:%s/zeta/X` shows the window whole and its
+/// presentation holds a line reading `para 25 X` on a row `r`; `<CR>` lands on `51-52` pinned at
+/// line 51 with `land.row` `r` (premise P18), the cursor on line 51, and the first two
+/// `wolf_refit` Neovim sent from before the `:` are the one that showed the window whole and the
+/// landing, so none came between the `<CR>` and the landing. The later ones are left unread:
+/// each unit table core offers once the substitute has edited the buffer refits again.
+#[test]
+fn return_lands_a_substitute_on_its_last_changed_line_with_its_row() {
+    let _lock = hold_setting();
+    let (case, b) = start_zeta();
+    record_refits(&case);
+    feed(&case.core, &format!(":%s/{ZETA}/X"));
+    let substituted = |p: &Presentation| {
+        line_texts(p)
+            .iter()
+            .position(|line| line == ZETA_SUBSTITUTED)
+    };
+    let (whole, p) = wait_presented(
+        &case,
+        b,
+        &format!(
+            "to say it is shown whole with a presentation line reading {ZETA_SUBSTITUTED:?}, \
+             Neovim's preview, after :%s/zeta/X from line 5"
+        ),
+        |f, p| f.whole && substituted(p).is_some(),
+    );
+    let row = substituted(&p).expect("the wait returned only once a line read the substitute");
+    assert!(
+        row > 0,
+        "premise: the window shown whole draws {ZETA_SUBSTITUTED:?} below its first row, so a \
+         landing that holds row 0 tells from one that holds its row; it draws it on row {row}"
+    );
+
+    feed(&case.core, "<CR>");
+    let landed = wait_landing(&case, b, whole.land.seq, "after :%s/zeta/X<CR>");
+    assert_eq!(
+        (
+            (landed.table_first, landed.table_last),
+            landed.anchor,
+            landed.top_line,
+            landed.whole,
+            landed.land.row,
+        ),
+        (ZETA_UNIT, 0, ZETA_LINE, false, u32::try_from(row).ok()),
+        "the frame that lands :%s/zeta/X<CR> from line 5 must name the changed line's unit \
+         {ZETA_UNIT:?} pinned, anchor 0 at top line {ZETA_LINE}, no longer whole, with land.row \
+         {row}, the row the window shown whole drew {ZETA_SUBSTITUTED:?} on; left is its table \
+         lines, anchor, top line, whole and land.row. The frame is {landed:?}. No row is a \
+         landing taken for back; row 0 a row read after the pin"
+    );
+    let cursor = probe_values(&case.core, &["line('.')"], &case.cwd.join("cursor.txt"));
+    assert_eq!(
+        cursor,
+        [ZETA_LINE.to_string()],
+        ":%s/zeta/X<CR> must leave the cursor on the changed line {ZETA_LINE}; left is line('.')"
+    );
+    sync_settle(&case.core, &case.waiter, NEGATIVE_SETTLE);
+    let refits = recorded_refits(&case);
+    let land_row = |row: Option<u32>| row.map_or(-1, i64::from);
+    let shown_whole = format!(
+        "{}-{} true {} {}",
+        OPEN_UNIT.0,
+        OPEN_UNIT.1,
+        whole.land.seq,
+        land_row(whole.land.row)
+    );
+    let landing = format!(
+        "{}-{} false {} {row}",
+        ZETA_UNIT.0,
+        ZETA_UNIT.1,
+        whole.land.seq + 1
+    );
+    assert_eq!(
+        refits.iter().take(2).collect::<Vec<_>>(),
+        [&shown_whole, &landing],
+        "from before the : of :%s/zeta/X, the first two wolf_refit Neovim sends must be the one \
+         that shows the window whole, {shown_whole:?}, then the landing, {landing:?}; left is the \
+         first two of its records, each table lines, whole, land.seq and land.row. A frame sent \
+         before the whole one, or between it and the landing, fails it. Every record: {refits:?}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// IS31: on [`zeta_text`] with the cursor on line 5, `:%s/nomatchword/X` shows the window whole,
+/// and its `<CR>`, a substitute that finds nothing, lands back: its landing frame names `5-6` at
+/// line 5, not whole, with no `land.row`, and the cursor stays on line 5 (premise P19).
+#[test]
+fn a_substitute_with_no_match_lands_back() {
+    let _lock = hold_setting();
+    let (case, b) = start_zeta();
+    forget_line(&case);
+    feed(&case.core, ":%s/nomatchword/X");
+    let whole = wait_whole(&case, b, "after :%s/nomatchword/X from line 5");
+    line_read(&case, ":%s/nomatchword/X");
+
+    feed(&case.core, "<CR>");
+    let landed = wait_landing(&case, b, whole.land.seq, "after :%s/nomatchword/X<CR>");
+    assert_eq!(
+        (
+            (landed.table_first, landed.table_last),
+            landed.top_line,
+            landed.whole,
+            landed.land.row,
+        ),
+        (OPEN_UNIT, OPEN_LINE, false, None),
+        "the frame that lands :%s/nomatchword/X<CR> from line 5, which finds nothing, must name \
+         {OPEN_UNIT:?} at top line {OPEN_LINE}, no longer whole, with no land.row, which says \
+         back; left is its table lines, top line, whole and land.row. The frame is {landed:?}"
+    );
+    let cursor = probe_values(&case.core, &["line('.')"], &case.cwd.join("cursor.txt"));
+    assert_eq!(
+        cursor,
+        [OPEN_LINE.to_string()],
+        ":%s/nomatchword/X<CR> must leave the cursor on line {OPEN_LINE}; left is line('.')"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// The unit of `para 3` in [`zeta_text`], which IS32's preview wraps.
+const PARA_3_UNIT: (u32, u32) = (7, 8);
+
+/// IS32: on [`zeta_text`] with the cursor on line 7, `para 3`, whose unit takes 2 rows, `:s/3/`
+/// and as many `w` as the window's grid has columns, a preview that wraps the line onto a second
+/// row (premise P20), has the frame of `7-8` say 3 rows, not whole, while its presentation holds
+/// 3 lines, the second the wrapped part; after `<Esc>` the frame says 2 rows again with the
+/// `land.seq` before the line.
+#[test]
+fn a_preview_that_wraps_a_line_grows_the_frames_rows() {
+    let _lock = hold_setting();
+    let (case, b) = start_zeta();
+    let (core, win) = (&case.core, case.win);
+    ex_command(core, &format!("call cursor({}, 1)", PARA_3_UNIT.0));
+    let before = wait_frame(
+        &case,
+        b,
+        &format!("to name {PARA_3_UNIT:?}, not whole, with the cursor on its first line"),
+        |f| (f.table_first, f.table_last) == PARA_3_UNIT && !f.whole,
+    );
+    assert_eq!(
+        before.rows, 2,
+        "premise: the unit {PARA_3_UNIT:?}, a one-line paragraph and a blank, takes 2 rows; its \
+         frame is {before:?}"
+    );
+    let cols = grid_cols(core, win);
+
+    feed(core, &format!(":s/3/{}", "w".repeat(cols)));
+    let (grown, p) = wait_presented(
+        &case,
+        b,
+        &format!("to name {PARA_3_UNIT:?}, not whole, with 3 rows while :s/3/ and {cols} w wrap"),
+        |f, _| (f.table_first, f.table_last) == PARA_3_UNIT && !f.whole && f.rows == 3,
+    );
+    let lines = line_texts(&p);
+    assert!(
+        lines.len() == 3 && !lines[1].is_empty(),
+        "while :s/3/ and {cols} w is typed, the presentation of the frame of 3 rows must hold 3 \
+         lines, the second the preview's wrapped part; its lines are {lines:?}. Two lines are the \
+         rows from before the preview. The frame is {grown:?}"
+    );
+
+    feed(core, "<Esc>");
+    let back = wait_frame(
+        &case,
+        b,
+        &format!("to say 2 rows for {PARA_3_UNIT:?} again after the preview's <Esc>"),
+        |f| (f.table_first, f.table_last) == PARA_3_UNIT && f.rows == 2,
+    );
+    assert_eq!(
+        (back.whole, back.land.seq),
+        (false, before.land.seq),
+        "after the preview's <Esc> the frame of 2 rows must not say whole and must carry the \
+         land.seq before the line, {}; left is its whole and land.seq. The frame is {back:?}",
+        before.land.seq
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// [`zeta_text`] with [`OPEN_LINE`] reading `para 2 ` and `long ` repeated past the default
+/// grid's width, so it wraps once there and its unit takes 3 rows.
+fn wrap_text() -> String {
+    let mut lines: Vec<String> = zeta_text().lines().map(str::to_owned).collect();
+    let long = "long ".repeat(usize::from(DEFAULT_COLS) / 5 + 1);
+    lines[OPEN_LINE as usize - 1] = format!("{OPEN_TEXT} {long}");
+    lines.iter().map(|line| format!("{line}\n")).collect()
+}
+
+/// IS33: on [`wrap_text`] with the cursor on line 5, whose unit takes 3 rows, `:s/long //g`, a
+/// preview that unwraps the line onto one row (premise P20), has the frame of `5-6` say 2 rows,
+/// not whole, while its presentation's lines are `para 2` and a blank, with no `para 3`; after
+/// `<Esc>` the frame says 3 rows again.
+#[test]
+fn a_preview_that_unwraps_a_line_shrinks_the_frames_rows() {
+    let _lock = hold_setting();
+    let case = start_case(true, start_panes, &wrap_text());
+    let b = open_framed(&case.core, &case.waiter, case.win);
+    watch_lines(&case);
+    ex_command(&case.core, &format!("call cursor({OPEN_LINE}, 1)"));
+    let before = wait_frame(
+        &case,
+        b,
+        &format!("to name {OPEN_UNIT:?}, not whole, with the cursor on line {OPEN_LINE}"),
+        |f| (f.table_first, f.table_last) == OPEN_UNIT && !f.whole,
+    );
+    assert_eq!(
+        before.rows, 3,
+        "premise: line {OPEN_LINE} of wrap_text wraps once at the grid's width, so its unit takes \
+         3 rows; its frame is {before:?}"
+    );
+
+    feed(&case.core, ":s/long //g");
+    let (shrunk, p) = wait_presented(
+        &case,
+        b,
+        &format!("to name {OPEN_UNIT:?}, not whole, with 2 rows while :s/long //g is typed"),
+        |f, _| (f.table_first, f.table_last) == OPEN_UNIT && !f.whole && f.rows == 2,
+    );
+    let lines = line_texts(&p);
+    assert_eq!(
+        lines,
+        [OPEN_TEXT, ""],
+        "while :s/long //g is typed, the presentation of the frame of 2 rows must hold the \
+         preview's {OPEN_TEXT:?} and a blank; left is its lines. A third line reading para 3 is \
+         the next unit's first line in a slot of the rows before the preview. The frame is \
+         {shrunk:?}"
+    );
+
+    feed(&case.core, "<Esc>");
+    let back = wait_frame(
+        &case,
+        b,
+        &format!("to say 3 rows for {OPEN_UNIT:?} again after the preview's <Esc>"),
+        |f| (f.table_first, f.table_last) == OPEN_UNIT && f.rows == 3,
+    );
+    assert!(
+        !back.whole,
+        "after the preview's <Esc> the frame of 3 rows must not say whole; it is {back:?}"
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }

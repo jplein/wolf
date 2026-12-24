@@ -1,8 +1,10 @@
-//! The edit-in-place whole-window smoke: while a search pattern is typed in an edit pane that
+//! The edit-in-place whole-window smokes: while a search pattern is typed in an edit pane that
 //! edits in place, its page shows the window whole, raw, over the viewport, with the match in a
 //! row; `<Esc>` brings the page back to where it stood, and Return lands on the match's unit with
 //! the cursor's row where the window shown whole drew it
-//! (`specs/edit-in-place.md#a-search-command-line`, `specs/edit-in-place-page.md#page-rules`).
+//! (`specs/edit-in-place.md#a-search-command-line`, `specs/edit-in-place-page.md#page-rules`). A
+//! `:` substitute over the document shows the window whole likewise, and one on the cursor's line
+//! previews in the range's rows (`specs/edit-in-place.md#a-colon-line`).
 //!
 //! The observables are the cage log's lines and a readback the captive Neovim writes, as in
 //! `edit_in_place_search`: the page answers each reading through the test-only page-script
@@ -79,10 +81,11 @@ fn ew_zephyr_unit() -> String {
 /// `innerHeight`, the root's `scrollHeight`, the cell's height while no fixed slot stands, the
 /// units whose computed `display` is `none`, the range's slot's viewport top and bottom and its
 /// cursor's viewport top, the fixed `.wolf-slot`'s viewport rect, whether its parent is a
-/// `.wolf-slot`, and its rows' viewport tops and texts, whether each point of a 5 by 5 grid of the
-/// viewport, 1 px in from its edges, lies in the fixed slot, and the unit and slot of the element
-/// at each 4 px down the content column's centre. It then runs `@AFTER@`. An element is tagged
-/// when its `data-wolf-unit` carries the key the body's first node declares
+/// `.wolf-slot`, and its rows' viewport tops and texts, the texts of the range's slot's own rows
+/// outside the fixed slot, whether each point of a 5 by 5 grid of the viewport, 1 px in from its
+/// edges, lies in the fixed slot, and the unit and slot of the element at each 4 px down the
+/// content column's centre. It then runs `@AFTER@`. An element is tagged when its
+/// `data-wolf-unit` carries the key the body's first node declares
 /// (`specs/markdown-stylesheet.md#the-key`).
 const EW_SCRIPT_TEMPLATE: &str = r#"(function () {
   var logic = window.__wolfInPlace;
@@ -134,6 +137,8 @@ const EW_SCRIPT_TEMPLATE: &str = r#"(function () {
         return [r.getBoundingClientRect().top, r.textContent];
       })
     } : null,
+    rangeRows: range ? Array.prototype.filter.call(range.querySelectorAll('.wolf-row'),
+      function (r) { return !inFixed(r); }).map(function (r) { return r.textContent; }) : [],
     points: points, column: column
   };
   @AFTER@
@@ -240,6 +245,8 @@ struct EwReading {
     cursor: Option<f64>,
     /// The fixed slot, `None` with none.
     fixed: Option<EwFixed>,
+    /// The texts of the range's slot's `.wolf-row`s outside the fixed slot.
+    range_rows: Vec<String>,
     /// Whether each point of the 5 by 5 grid lies in the fixed slot.
     points: Vec<bool>,
     /// Each point down the content column's centre as its viewport `y`, the unit of the tagged
@@ -317,6 +324,11 @@ fn ew_reading(raw: &str) -> Option<EwReading> {
         .iter()
         .map(|v| v.as_str().map(str::to_owned))
         .collect::<Option<Vec<_>>>()?;
+    let range_rows = r["rangeRows"]
+        .as_array()?
+        .iter()
+        .map(|v| v.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()?;
     let points = r["points"]
         .as_array()?
         .iter()
@@ -343,15 +355,168 @@ fn ew_reading(raw: &str) -> Option<EwReading> {
         range,
         cursor: r["cursor"].as_f64(),
         fixed,
+        range_rows,
         points,
         column,
     })
 }
 
-/// The file a run writes its readings to, under the target directory, since a passing smoke
-/// deletes its cage log.
-fn ew_readings_path() -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join("edit_in_place_whole_readings.txt")
+/// The file `smoke`'s run writes its readings to, under the target directory, since a passing
+/// smoke deletes its cage log.
+fn ew_readings_path(smoke: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{smoke}_readings.txt"))
+}
+
+/// One launch of a whole-window scenario: its smoke's name, its body, each reading's label with
+/// the script it runs after its reading, its markers, the variables it exports beyond those
+/// [`ew_launch`] sets, and the readbacks beside V that it writes.
+struct EwLaunch<'a> {
+    smoke: &'a str,
+    body: &'a str,
+    readings: &'a [(&'a str, String)],
+    markers: &'a [&'a str],
+    env: &'a [(&'a str, String)],
+    readbacks: &'a [&'a PathBuf],
+}
+
+/// What [`ew_launch`] leaves: V's window, each reading's raw answer in its label's order, and the
+/// cage log.
+struct EwRun {
+    win: i64,
+    raws: Vec<String>,
+    log: SlLog,
+}
+
+/// Runs `launch`'s body, appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and
+/// [`SL_HELPERS`], in a lone pane over [`ew_body`] as [`EW_DOC_FILE`] in a fresh cwd, with
+/// `ACTIVE_RANGE_LOG_ENV` and [`SMOKE_PAGE_SCRIPT_ENV`] set. Each reading's
+/// [`EW_SCRIPT_TEMPLATE`] script is exported as `EW_<label>`, the markers as `EW_M1` on, and V's
+/// file, which the body writes `[win_getid()]` to, as `EW_V`. Panics on a precondition the
+/// smokes' docs list, and writes the readings to [`ew_readings_path`] before it returns.
+fn ew_launch(launch: &EwLaunch<'_>, runtime_dir: &CageRuntime<'_>) -> EwRun {
+    let smoke = launch.smoke;
+    let body = ew_body();
+    let table: Vec<(u32, u32)> = unit_table(&body)
+        .iter()
+        .map(|unit| (unit.first_line, unit.last_line))
+        .collect();
+    assert_eq!(
+        table,
+        ew_units(),
+        "{smoke}: premise: {EW_DOC_FILE}'s unit table must be the units the assertions name"
+    );
+    let cwd = make_temp_cwd();
+    // The writer ends the file in a newline of its own; one more would be an empty last line.
+    write_relaunch_fixtures(smoke, &cwd, &[(EW_DOC_FILE, body.trim_end_matches('\n'))]);
+    let out_png = runtime_dir.join("wolf_gnome_ew_unused.png");
+    let v_path = runtime_dir.join("wolf_gnome_ew_v.txt");
+    clear_evidence(&v_path, smoke);
+    for path in launch.readbacks {
+        clear_evidence(path, smoke);
+    }
+    let scripts: Vec<(&str, PathBuf)> = launch
+        .readings
+        .iter()
+        .map(|(label, after)| {
+            let path = runtime_dir.join(format!("wolf_gnome_ew_{label}.js"));
+            let script = EW_SCRIPT_TEMPLATE
+                .replace("@LABEL@", label)
+                .replace("@AFTER@", after);
+            std::fs::write(&path, script).unwrap_or_else(|e| {
+                panic!(
+                    "{smoke}: failed to write the script {}: {e}",
+                    path.display()
+                )
+            });
+            (*label, path)
+        })
+        .collect();
+
+    let script = format!(
+        "{EXTRAS_HELPERS}\n{FR_HELPERS}\n{SL_HELPERS}\n{}",
+        launch.body
+    );
+    let mut cmd = pointer_command(&script, &cwd, runtime_dir, &out_png);
+    cmd.env(ACTIVE_RANGE_LOG_ENV, "1")
+        .env(SMOKE_PAGE_SCRIPT_ENV, "1")
+        .env("SL_APP_ID", TM_APP_ID)
+        .env("SL_APP_PATH", TM_APP_PATH)
+        .env("SL_ACTION", SMOKE_PAGE_SCRIPT_ACTION)
+        .env("SL_PREFIX", SL_SCRIPT_PREFIX)
+        .env("SL_LOG", runtime_dir.join(CAGE_LOG_NAME))
+        .env("EW_DOC", EW_DOC_FILE)
+        .env("FR_PAGE_SETTLE", FR_PAGE_SETTLE)
+        .env("EW_V", &v_path);
+    for (name, value) in launch.env {
+        cmd.env(name, value);
+    }
+    for (label, path) in &scripts {
+        cmd.env(format!("EW_{label}"), path);
+    }
+    for (n, marker) in launch.markers.iter().enumerate() {
+        cmd.env(format!("EW_M{}", n + 1), marker);
+    }
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless whole-window scenario");
+    if status.code() != Some(GK_PAGE_SCRIPT_EXIT) {
+        assert_pointer_scenario_succeeded(smoke, status, &cwd, &out_png);
+    }
+
+    // --- Preconditions ----------------------------------------------------------------
+    let mut files = vec![&v_path];
+    files.extend(launch.readbacks.iter().copied());
+    let evidence = Evidence {
+        smoke,
+        status,
+        files: &files,
+        codes: EW_CODES,
+    };
+    evidence.require(&files, "V");
+    let v = read_readback(&v_path, smoke);
+    let Some(win) = v.lines().next().and_then(|w| w.parse::<i64>().ok()) else {
+        panic!("{smoke}: precondition: V must hold a window handle; V holds {v:?}");
+    };
+    let log = SlLog::read(smoke, runtime_dir, launch.markers);
+    log.print(smoke);
+    let raws: Vec<String> = launch
+        .readings
+        .iter()
+        .map(|(label, _)| {
+            let answer = log.answer(smoke, label);
+            assert_eq!(
+                answer.win, win,
+                "{smoke}: precondition: {label} must run in window {win}'s page, V's, in a lone \
+                 pane"
+            );
+            answer.raw.clone()
+        })
+        .collect();
+    let readings_path = ew_readings_path(smoke);
+    let written = launch
+        .readings
+        .iter()
+        .zip(&raws)
+        .map(|((label, _), raw)| format!("{label} {raw}\n"))
+        .collect::<String>();
+    std::fs::write(&readings_path, written).unwrap_or_else(|e| {
+        panic!(
+            "{smoke}: failed to write the readings to {}: {e}",
+            readings_path.display()
+        )
+    });
+    EwRun { win, raws, log }
+}
+
+/// Parses `run`'s answer to reading `k` of `readings`, panicking as a precondition when it holds
+/// no [`EwReading`].
+fn ew_parsed(smoke: &str, run: &EwRun, readings: &[(&str, String)], k: usize) -> EwReading {
+    ew_reading(&run.raws[k]).unwrap_or_else(|| {
+        panic!(
+            "{smoke}: precondition: {} must answer its numbers, slots and points; it answered {}",
+            readings[k].0, run.raws[k]
+        )
+    })
 }
 
 /// **While a search pattern is typed in an edit pane that edits in place, its page shows the
@@ -396,24 +561,7 @@ fn ew_readings_path() -> PathBuf {
 fn a_search_line_shows_the_window_whole_and_lands_under_cage() {
     const SMOKE: &str = "a_search_line_shows_the_window_whole_and_lands_under_cage";
 
-    let body = ew_body();
-    let table: Vec<(u32, u32)> = unit_table(&body)
-        .iter()
-        .map(|unit| (unit.first_line, unit.last_line))
-        .collect();
-    assert_eq!(
-        table,
-        ew_units(),
-        "{SMOKE}: premise: {EW_DOC_FILE}'s unit table must be the units the assertions name"
-    );
-    let runtime_dir = require_smoke_env();
-    let cwd = make_temp_cwd();
-    // The writer ends the file in a newline of its own; one more would be an empty last line.
-    write_relaunch_fixtures(SMOKE, &cwd, &[(EW_DOC_FILE, body.trim_end_matches('\n'))]);
-    let out_png = runtime_dir.join("wolf_gnome_ew_unused.png");
-    let v_path = runtime_dir.join("wolf_gnome_ew_v.txt");
-    clear_evidence(&v_path, SMOKE);
-    let scripts: Vec<(&str, PathBuf)> = EW_READINGS
+    let readings: Vec<(&str, String)> = EW_READINGS
         .iter()
         .map(|&label| {
             let after = if label == "R1" {
@@ -421,97 +569,27 @@ fn a_search_line_shows_the_window_whole_and_lands_under_cage() {
             } else {
                 String::new()
             };
-            let path = runtime_dir.join(format!("wolf_gnome_ew_{label}.js"));
-            let script = EW_SCRIPT_TEMPLATE
-                .replace("@LABEL@", label)
-                .replace("@AFTER@", &after);
-            std::fs::write(&path, script).unwrap_or_else(|e| {
-                panic!(
-                    "{SMOKE}: failed to write the script {}: {e}",
-                    path.display()
-                )
-            });
-            (label, path)
+            (label, after)
         })
         .collect();
-
-    let script = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{SL_HELPERS}\n{EW_BODY}");
-    let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &out_png);
-    cmd.env(ACTIVE_RANGE_LOG_ENV, "1")
-        .env(SMOKE_PAGE_SCRIPT_ENV, "1")
-        .env("SL_APP_ID", TM_APP_ID)
-        .env("SL_APP_PATH", TM_APP_PATH)
-        .env("SL_ACTION", SMOKE_PAGE_SCRIPT_ACTION)
-        .env("SL_PREFIX", SL_SCRIPT_PREFIX)
-        .env("SL_LOG", runtime_dir.join(CAGE_LOG_NAME))
-        .env("EW_DOC", EW_DOC_FILE)
-        .env("EW_TYPED", EW_TYPED)
-        .env("FR_PAGE_SETTLE", FR_PAGE_SETTLE)
-        .env("EW_V", &v_path);
-    for (label, path) in &scripts {
-        cmd.env(format!("EW_{label}"), path);
-    }
-    for (n, marker) in EW_MARKERS.iter().enumerate() {
-        cmd.env(format!("EW_M{}", n + 1), marker);
-    }
-    let status = cmd
-        .status()
-        .expect("failed to spawn `cage` for the headless whole-window scenario");
-    if status.code() != Some(GK_PAGE_SCRIPT_EXIT) {
-        assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
-    }
-
-    // --- Preconditions ----------------------------------------------------------------
-    let evidence = Evidence {
-        smoke: SMOKE,
-        status,
-        files: &[&v_path],
-        codes: EW_CODES,
-    };
-    evidence.require(&[&v_path], "V");
-    let v = read_readback(&v_path, SMOKE);
-    let Some(win) = v.lines().next().and_then(|w| w.parse::<i64>().ok()) else {
-        panic!("{SMOKE}: precondition: V must hold a window handle; V holds {v:?}");
-    };
-    let log = SlLog::read(SMOKE, &runtime_dir, &EW_MARKERS);
-    log.print(SMOKE);
-    let raws: Vec<String> = EW_READINGS
-        .iter()
-        .map(|&label| {
-            let answer = log.answer(SMOKE, label);
-            assert_eq!(
-                answer.win, win,
-                "{SMOKE}: precondition: {label} must run in window {win}'s page, V's, in a lone \
-                 pane"
-            );
-            answer.raw.clone()
-        })
-        .collect();
-    let readings_path = ew_readings_path();
-    let written = EW_READINGS
-        .iter()
-        .zip(&raws)
-        .map(|(label, raw)| format!("{label} {raw}\n"))
-        .collect::<String>();
-    std::fs::write(&readings_path, written).unwrap_or_else(|e| {
-        panic!(
-            "{SMOKE}: failed to write the readings to {}: {e}",
-            readings_path.display()
-        )
-    });
-    let [r0, r1, r2, r3a, r3] = [0, 1, 2, 3, 4].map(|k| {
-        ew_reading(&raws[k]).unwrap_or_else(|| {
-            panic!(
-                "{SMOKE}: precondition: {} must answer its numbers, slots and points; it \
-                 answered {}",
-                EW_READINGS[k], raws[k]
-            )
-        })
-    });
+    let runtime_dir = require_smoke_env();
+    let run = ew_launch(
+        &EwLaunch {
+            smoke: SMOKE,
+            body: EW_BODY,
+            readings: &readings,
+            markers: &EW_MARKERS,
+            env: &[("EW_TYPED", EW_TYPED.to_owned())],
+            readbacks: &[],
+        },
+        &runtime_dir,
+    );
+    let [r0, r1, r2, r3a, r3] = [0, 1, 2, 3, 4].map(|k| ew_parsed(SMOKE, &run, &readings, k));
     eprintln!(
-        "{SMOKE} readings: window {win}; R0 scrollY {}, innerHeight {}, scrollHeight {}, cell \
+        "{SMOKE} readings: window {}; R0 scrollY {}, innerHeight {}, scrollHeight {}, cell \
          {:?}; R1 scrollY {}, word row {:?}; R2 scrollY {}; R3a word row {:?}; R3 scrollY {}, \
          cursor {:?}, hidden {:?}; written to {}",
+        run.win,
         r0.scroll_y,
         r0.inner_height,
         r0.scroll_height,
@@ -523,7 +601,7 @@ fn a_search_line_shows_the_window_whole_and_lands_under_cage() {
         r3.scroll_y,
         r3.cursor,
         r3.hidden,
-        readings_path.display()
+        ew_readings_path(SMOKE).display()
     );
 
     // --- The assertions, collected ------------------------------------------------------
@@ -661,7 +739,269 @@ fn a_search_line_shows_the_window_whole_and_lands_under_cage() {
         failures.is_empty(),
         "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
         failures.len(),
-        log.fr.path.display(),
+        run.log.fr.path.display(),
+        failures.join("\n")
+    );
+}
+
+/// What EW2 types over the document: a substitute of [`EW_WORD`] on every line.
+const EW2_OVER: &str = ":%s/zephyr/QUUX";
+
+/// What EW2 types on the cursor's line, line 1.
+const EW2_ON_LINE: &str = ":s/Paragraph/QUUX";
+
+/// The replacement both of EW2's substitutes type, which no line of [`ew_body`] holds.
+const EW2_REPLACEMENT: &str = "QUUX";
+
+/// The readings [`EW2_BODY`] has the page answer, in order.
+const EW2_READINGS: [&str; 4] = ["C0", "C1", "C2", "C3"];
+
+/// The markers [`EW2_BODY`] writes to stderr, in order; each splits the cage log.
+const EW2_MARKERS: [&str; 4] = [
+    "EW2_M1_ARRIVED",
+    "EW2_M2_TYPED_OVER",
+    "EW2_M3_ESCAPED",
+    "EW2_M4_TYPED_ON_LINE",
+];
+
+/// Body of [`a_colon_line_turns_the_window_whole_or_previews_in_place_under_cage`], appended to
+/// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
+///
+/// Open [`EW_DOC_FILE`] on line 1 and toggle it in place; have Neovim write V; C0, M1. Type
+/// [`EW2_OVER`]; C1, M2. Escape; C2, then have Neovim write B; M3. Type [`EW2_ON_LINE`]; C3, M4.
+/// Escape and quit. Each step follows a settle.
+///
+/// It adds no exit code to [`EW_BODY`]'s.
+const EW2_BODY: &str = r#"
+if ! command -v gdbus >/dev/null 2>&1; then
+    echo "wolf-gnome whole-window smoke: gdbus is not on PATH; the dev shell's pkgs.glib installs it." >&2
+    exit 16
+fi
+
+nvim_ex "e $EW_DOC"
+nvim_ex "WolfToggleEditInPlace"
+sleep "$FR_PAGE_SETTLE"
+nvim_ex "call writefile([win_getid()], '$EW_V')"
+sleep "$MOVE_SETTLE"
+page_script "$EW_C0"
+echo "$EW_M1" >&2
+
+wtype -- "$EW_OVER"
+sleep "$FR_PAGE_SETTLE"
+page_script "$EW_C1"
+echo "$EW_M2" >&2
+
+wtype -k Escape
+sleep "$FR_PAGE_SETTLE"
+page_script "$EW_C2"
+nvim_ex "call writefile([getline($EW_LINE), &modified], '$EW_B')"
+echo "$EW_M3" >&2
+
+wtype -- "$EW_ON_LINE"
+sleep "$FR_PAGE_SETTLE"
+page_script "$EW_C3"
+echo "$EW_M4" >&2
+
+wtype -k Escape
+sleep "$MOVE_SETTLE"
+hsend quit
+exit 0
+"#;
+
+/// **A `:` line whose range reaches past the active range shows the window whole while it is
+/// typed, with Neovim's preview in a row, and `<Esc>` brings the page back to where it stood with
+/// the buffer unchanged; a substitute on the cursor's line leaves the page rendered around the
+/// range's slot, whose rows show the preview (`specs/edit-in-place.md#a-colon-line`).**
+///
+/// ## The scenario
+///
+/// One launch in a lone pane at the default font, with `ACTIVE_RANGE_LOG_ENV` and
+/// [`SMOKE_PAGE_SCRIPT_ENV`] set. [`EW2_BODY`] walks [`EW_DOC_FILE`] through its keys, the page
+/// answering [`EW2_READINGS`] in turn and [`EW2_MARKERS`] splitting the cage log. V reads
+/// `[win_getid()]`, and B `[getline(89), &modified]` after the first `<Esc>`, line 89 being the
+/// line of [`EW_ZEPHYR_PARAGRAPH`]. "The fixed slot", "the grid" and "the column" are as
+/// [`a_search_line_shows_the_window_whole_and_lands_under_cage`] reads them, and "the range's
+/// rows" a reading's `.wolf-row`s inside the range's slot and outside the fixed slot.
+///
+/// ## Assertions
+///
+/// Preconditions panic first: [`ew_body`]'s unit table is [`ew_units`]; the scenario ran; V names
+/// a window and B exists; each marker is one whole line of the cage log, in order; every
+/// active-range and page-script line parses; and each reading has one answer from V's window,
+/// holding its numbers. The assertions are each evaluated and collected, and the test fails at
+/// the end listing every failed one by its ID. The readings are written to [`ew_readings_path`]
+/// before any is judged.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | C0 | C0 has no fixed slot, a cell height, and the column hits a rendered unit | premise |
+/// | C1-whole | every point of C1's grid lies in its fixed slot, the viewport's rect, whose parent is a slot | discriminator |
+/// | C1-row | a row of C1's fixed slot holds [`EW2_REPLACEMENT`] | discriminator |
+/// | C2 | C2's `scrollY` is C0's, no fixed slot stands and the column hits a rendered unit | discriminator |
+/// | C2-buffer | B's line holds [`EW_WORD`] and `&modified` reads `0` | discriminator |
+/// | C3-around | C3 has no fixed slot, hides `1-2` alone, and the column hits a rendered unit below its slot | discriminator |
+/// | C3-row | a row of C3's range holds [`EW2_REPLACEMENT`] | discriminator |
+#[test]
+fn a_colon_line_turns_the_window_whole_or_previews_in_place_under_cage() {
+    const SMOKE: &str = "a_colon_line_turns_the_window_whole_or_previews_in_place_under_cage";
+
+    let readings: Vec<(&str, String)> = EW2_READINGS
+        .iter()
+        .map(|&label| (label, String::new()))
+        .collect();
+    let runtime_dir = require_smoke_env();
+    let b_path = runtime_dir.join("wolf_gnome_ew2_b.txt");
+    let zephyr_line = 2 * EW_ZEPHYR_PARAGRAPH - 1;
+    let run = ew_launch(
+        &EwLaunch {
+            smoke: SMOKE,
+            body: EW2_BODY,
+            readings: &readings,
+            markers: &EW2_MARKERS,
+            env: &[
+                ("EW_OVER", EW2_OVER.to_owned()),
+                ("EW_ON_LINE", EW2_ON_LINE.to_owned()),
+                ("EW_LINE", zephyr_line.to_string()),
+                ("EW_B", b_path.display().to_string()),
+            ],
+            readbacks: &[&b_path],
+        },
+        &runtime_dir,
+    );
+    let b = read_readback(&b_path, SMOKE);
+    let b: Vec<&str> = b.lines().collect();
+    let [c0, c1, c2, c3] = [0, 1, 2, 3].map(|k| ew_parsed(SMOKE, &run, &readings, k));
+    let replaced = |rows: &[String]| rows.iter().position(|text| text.contains(EW2_REPLACEMENT));
+    let c1_row = c1.fixed.as_ref().and_then(|f| {
+        let texts: Vec<String> = f.rows.iter().map(|(_, text)| text.clone()).collect();
+        replaced(&texts)
+    });
+    eprintln!(
+        "{SMOKE} readings: window {}; C0 scrollY {}, cell {:?}, hidden {:?}; C1 points covered \
+         {}, replaced row {c1_row:?}; C2 scrollY {}; B {b:?}; C3 hidden {:?}, range rows {:?}; \
+         written to {}",
+        run.win,
+        c0.scroll_y,
+        c0.cell,
+        c0.hidden,
+        c1.points.iter().filter(|&&p| p).count(),
+        c2.scroll_y,
+        c3.hidden,
+        c3.range_rows,
+        ew_readings_path(SMOKE).display()
+    );
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+
+    pt_check(
+        &mut failures,
+        "C0",
+        c0.fixed.is_none() && c0.cell.is_some() && c0.hits_unit(|_| true),
+        || {
+            format!(
+                "premise: C0, before any command line, must stand with no fixed slot, a cell \
+                 height and a rendered unit down the content column; its fixed slot is {:?}, its \
+                 cell {:?} and its column {:?}, each as (y, unit, in a slot)",
+                c0.fixed, c0.cell, c0.column
+            )
+        },
+    );
+
+    let covered = c1.points.iter().filter(|&&p| p).count();
+    pt_check(
+        &mut failures,
+        "C1-whole",
+        c1.points.len() == 25
+            && covered == 25
+            && c1.fixed_covers_viewport()
+            && c1.fixed.as_ref().is_some_and(|f| f.in_slot),
+        || {
+            format!(
+                "while {EW2_OVER} is typed, every one of C1's 25 grid points must lie in a fixed \
+                 slot whose rect is the {}x{} viewport's and whose parent lies in the range's \
+                 slot; {covered} of {} do, and the fixed slot is {:?}, its rect as (left, top, \
+                 width, height). None is a page still showing its rendered units",
+                c1.inner_width,
+                c1.inner_height,
+                c1.points.len(),
+                c1.fixed
+            )
+        },
+    );
+
+    pt_check(&mut failures, "C1-row", c1_row.is_some(), || {
+        format!(
+            "while {EW2_OVER} is typed, a row of C1's fixed slot must hold {EW2_REPLACEMENT:?}, \
+             Neovim's preview of line {zephyr_line}; its rows are {:?}, each as (viewport top, \
+             text)",
+            c1.fixed.as_ref().map(|f| &f.rows)
+        )
+    });
+
+    pt_check(
+        &mut failures,
+        "C2",
+        near(c2.scroll_y, c0.scroll_y) && c2.fixed.is_none() && c2.hits_unit(|_| true),
+        || {
+            format!(
+                "after {EW2_OVER} and Escape, C2's scrollY must be C0's {}, no fixed slot must \
+                 stand and a rendered unit must show down the content column; C2's scrollY is \
+                 {}, its fixed slot {:?} and its column {:?}",
+                c0.scroll_y, c2.scroll_y, c2.fixed, c2.column
+            )
+        },
+    );
+
+    pt_check(
+        &mut failures,
+        "C2-buffer",
+        b.len() == 2 && b[0].contains(EW_WORD) && b[1] == "0",
+        || {
+            format!(
+                "after {EW2_OVER} and Escape, B must read line {zephyr_line} holding {EW_WORD:?} \
+                 and &modified 0, the buffer as the line found it; B reads {b:?}. A line holding \
+                 {EW2_REPLACEMENT:?} or a 1 is a substitute that ran"
+            )
+        },
+    );
+
+    let below = c3
+        .range
+        .is_some_and(|(_, bottom)| c3.hits_unit(|y| y > bottom));
+    pt_check(
+        &mut failures,
+        "C3-around",
+        c3.fixed.is_none() && c3.hidden == ["1-2"] && below,
+        || {
+            format!(
+                "while {EW2_ON_LINE} is typed on line 1, C3 must have no fixed slot, hide 1-2, \
+                 the cursor's unit, alone, and the content column must hit a rendered unit below \
+                 its slot {:?}; its fixed slot is {:?}, it hides {:?} and its column is {:?}, \
+                 each as (y, unit, in a slot)",
+                c3.range, c3.fixed, c3.hidden, c3.column
+            )
+        },
+    );
+
+    pt_check(
+        &mut failures,
+        "C3-row",
+        replaced(&c3.range_rows).is_some(),
+        || {
+            format!(
+                "while {EW2_ON_LINE} is typed on line 1, a row of C3's range must hold \
+                 {EW2_REPLACEMENT:?}, Neovim's preview of the cursor's line; its rows read {:?}",
+                c3.range_rows
+            )
+        },
+    );
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
+        failures.len(),
+        run.log.fr.path.display(),
         failures.join("\n")
     );
 }
