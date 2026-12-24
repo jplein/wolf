@@ -2,7 +2,7 @@
 
 Last verified at commit `8d3e512d993baf3476e9dd46094378220946342e`.
 
-It holds the measurements behind the search matches an edit-in-place page paints and the options a command line from its window holds: which events follow each search command, what a send of the matches and a window's match string cost, what `matchbufline()` finds, a write's tick, and the view while a search pattern is typed. Each ran as the opening of [Edit in place measurements](edit-in-place-measurements.md) says of that note's.
+It holds the measurements behind the search matches an edit-in-place page paints and what a command line from its window shows and holds: which events follow each search command, what a send of the matches and a window's match string cost, what `matchbufline()` finds, a write's tick, a search line shown whole, and the view while a search pattern is typed. Each ran as the opening of [Edit in place measurements](edit-in-place-measurements.md) says of that note's.
 
 ## Search matches
 
@@ -277,6 +277,185 @@ It printed `[2,0]`, `[2,1]`, `[3,0]` and `[3,0]`. `:set modified` leaves the tic
 
 ## A search line shown whole
 
+These ran through `tools/nvim-probe.sh` on macOS, from the repository root, over a scratch directory `p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")` holding the scripts under [The scripts of a line shown whole](#the-scripts-of-a-line-shown-whole), and `doc.lua` and `table.lua` from [The probe scripts](#the-probe-scripts). Those under [Wolf's runtime](#wolfs-runtime) ran against the runtime that shows a window whole, and the others with `--wolf` against the one before it, which held both options for a `/` line too, as `unhold.lua` undoes.
+
+What the turn to the window shown whole costs the page is in [The turn to a window shown whole](edit-in-place-measurements-whole-page.md).
+
+### A view set as the line opens
+
+In plain Neovim, `'incsearch'` on, the view's top and the cursor on line 5, `setview.lua` sets the view's top to line 2 in `CmdlineEnter` of a `/` line:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x8 --only '' --lua "$p/plain.lua" --lua "$p/setview.lua" \
+  --keys '/' --eval '[line("w0"), line(".")]' --keys 'l' --eval '[line("w0"), line(".")]' \
+  --keys '<Esc>' --eval '[line("w0"), line("."), luaeval("table.concat(_G.ev, \" \")")]'
+```
+
+It printed `[2,5]`, `[5,6]` and `[5,5,"enter:w0=2 changed:l:w0=5:.6"]`: the first typed key put back the view the line opened with, though its match, line 6, lay inside the view set. With `--keys 'zeta'` for `--keys 'l'`, a match far outside it, the second read was `[28,31]`. So a view set in `CmdlineEnter` does not stand.
+
+In Wolf the refit that opens the line pins the window's top back to the range's first line, so a view set in `CmdlineEnter` before that refit is undone by it, and one set after it reaches no grid until a key redraws. Each of these edits of `open_whole` in `runtime/nvim/init.lua` left the window shown whole on the range's first line:
+
+```diff
+-	if not refit_and_flush({ win }) then
++	if not refit_and_flush({ win }) or vim.fn.winrestview({ topline = 1 }) ~= 0 then
+```
+
+```diff
+-	if not refit_and_flush({ win }) then
++	if vim.fn.winrestview({ topline = 1 }) ~= 0 or not refit_and_flush({ win }) then
+```
+
+With each in place on the Linux worker, `cargo test -p wolf-core --test edit_in_place_incsearch -- --exact a_search_line_opens_its_window_whole_in_the_view_it_had`, which reads the whole frame's `top_line` and its presentation's first line, printed `test result: ok. 1 passed`: the frame's `top_line` 5 and line 0 `para 2`.
+
+### The events around a line's close
+
+`close.lua` records each event around a command line with `mode(1)`, `line("w0")` and the cursor:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x8 --only '' --lua "$p/plain.lua" --lua "$p/close.lua" \
+  --keys '/' --keys 'zeta' --ex 'lua _G.ev = {}' --keys '<CR>' --eval 'luaeval("table.concat(_G.ev, \" \")")'
+```
+
+It printed `SafeState:c:w0=28:.31,13 … CmdlineLeave(false):c:w0=28:.31,13 ModeChanged(c:n):n:w0=5:.5,1 CursorMoved:n:w0=28:.31,9 WinScrolled:n:w0=28:.31,9 SafeState:n:…`, and with `<Esc>` for `<CR>` `CmdlineLeave(true):c:w0=28:.31,13 ModeChanged(c:n):n:w0=5:.5,1 SafeState:n:w0=5:.5,1`. So Neovim itself puts the cursor and the view back where the line opened before the line runs, `ModeChanged` fires then, and the `CursorMoved` after the search sees Neovim's own view.
+
+With `--keys '/nomatch<CR>'`, `'/line 5<CR>'`, which lands on its own start, and `'/line<Esc>'` it printed no `CursorMoved`, and a `SafeState:n` after `ModeChanged(c:n)`, the first with `v:errmsg` `E486: Pattern not found: nomatch`: `E486` leaves `SafeState` running. `--keys 'v/zeta<CR>'` printed `ModeChanged(c:v)`, then `CursorMoved:v`, and `--keys 'd/line 7<CR>'` printed `ModeChanged(c:no) ModeChanged(no:n) CursorMoved TextChanged SafeState`. With the keys in separate steps, `SafeState:c` fires between keys while the line is open.
+
+### The row the hold reads
+
+`row2.lua` records, at each `CmdlineChanged` and at `CursorMoved`, `winsaveview().topline` and the cursor's window row by `nvim_win_text_height` from the view's top to the cursor's `virtcol(".", 1)`. In `plain2.lua` line 31 wraps into three rows and ends in `zeta`:
+
+```sh
+for k in zeta word 'line 3'; do for d in / '?'; do
+  nix develop --command tools/nvim-probe.sh --ui 40x8 --only '' --lua "$p/plain2.lua" --lua "$p/row2.lua" \
+    --keys "$d" --keys "$k" --keys '<CR>' --eval 'luaeval("table.concat(_G.rows, \" | \")")'
+done; done
+```
+
+For each of the six it printed the same row at the last typed key and at `CursorMoved`: `/zeta` `top=29 line=31 row=4`, `/word` row 2, `?word` row 4, `/line 3` row 2 at top 28 and `?line 3` row 2 at top 1. So the cursor's row in Neovim's view after the search is the match's row in the window shown whole at the last key.
+
+### A frame from `CmdlineEnter`
+
+`unhold.lua` gives `'incsearch'` back as a `/` or `?` line opens, after a runtime that holds it, and `open.lua` notifies `probe_open` and calls `nvim__redraw({win, valid = true, flush = true})` in `CmdlineEnter`:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only probe_open,flush,cmdline_show,win_viewport,wolf_refit \
+  --lua "$p/doc.lua" --lua "$p/table.lua" --lua "$p/unhold.lua" --lua "$p/open.lua" --keys 5G --keys '/'
+```
+
+It printed `probe_open [5,1]`, `win_viewport …`, `cmdline_show …` and `flush`: a frame sent as the line opens reaches a flush.
+
+### A match just below the view
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x12 --only '' --lua "$p/plain.lua" --lua "$p/row2.lua" \
+  --keys '/' --keys 'line 17' --eval '[line("w0"), line("w$")]'
+```
+
+It printed `[7,17]`, and `row2.lua` recorded `typed:line 17 top=7 line=17 row=10`, the window's last row. A window's grid holds `OVERSCAN_ROWS` rows below the page's viewport, so such a match lies below the viewport while the line is open.
+
+### What a closed line gives back
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --ex 'call setline(1, ["alpha", "beta"])' \
+  --ex 'set inccommand=split' --ex 'let g:seen = []' \
+  --ex 'autocmd CmdlineEnter * noautocmd set inccommand= noincsearch' \
+  --ex 'autocmd CmdlineLeave * call add(g:seen, v:event.cmdtype .. &inccommand)' \
+  --keys ':echo 1<CR>' --keys ':let g:read = [&incsearch, &inccommand]<CR>' --eval '[g:read, g:seen]'
+```
+
+It printed `[[0,"split"],[":",":"]]`: Neovim gives `'inccommand'` back as it stood before `CmdlineEnter`, not as its default.
+
+### Wolf's runtime
+
+`--eval "[synIDattr(synIDtrans(hlID('IncSearch')),'bg#'), synIDattr(synIDtrans(hlID('Search')),'bg#')]"` printed `["#fce094","#6b5300"]`, so a run in `IncSearch`'s colour is the typed pattern's match.
+
+The first command of [`'incsearch'` on, Wolf's default](#incsearch-on-wolfs-default) printed, after `"/zeta"`, `wolf_refit [1000,2,3,5,6,5,6,8,5,0,0,1,0,0,0,"",0,0,false,true,0,-1]`, the window's height of 8 as `rows` and `whole` set, then the view's moves with no `wolf_refit`, and after `<Esc>` `wolf_refit [1000,2,3,5,6,5,6,2,5,0,0,1,0,0,0,"",0,0,false,false,1,-1]`. With `'/zeta<CR>'` for the `<Esc>`, one `wolf_refit [1000,2,3,31,32,31,32,2,31,0,0,2,…,false,false,1,3]` came after the `<CR>`, with `&incsearch` `1` and `&inccommand` `nosplit` while `zeta` was typed.
+
+From line 5, `/nomatch<CR>` and `/para 3<CR>` landed back, `?alpha<CR>` landed on line 1 with row `0`, `v/zeta<CR>` sent one frame of `5-32` with row `3`, and `d/para 4<CR>` landed back with table lines `7-8`. A nested `<C-r>=` sent nothing until `<Esc>`, with `noincsearch` no whole frame came, and a `:` line read `[0,""]` while open and `[1,"nosplit"]` after. Without the suppression of every refit but the opening and the ending one, a table taken mid-line framed `31-32`, and without the `ModeChanged` skip `v/zeta<CR>` sent a frame of the range the line opened from before the selection's.
+
+After `--ui 40x12`, the slice of [The slice helper](runtime-nvim-decisions-edit-in-place.md#the-slice-helper) as `wolf_show_slice(1000, tick, 3, 45, 11, 13, 20)`, a `/` sent a whole frame with `top_line` 13 and `skipcol` 40.
+
+### The scripts of a line shown whole
+
+```sh
+cat > "$p/plain.lua" <<'EOF'
+-- 40 lines "line N", "zeta" only on line 31; the cursor on line 5 at the window's top.
+local lines = {}
+for i = 1, 40 do lines[i] = (i == 31) and "line 31 zeta" or ("line " .. i) end
+vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+vim.fn.cursor(5, 1)
+vim.fn.winrestview({ topline = 5 })
+EOF
+cat > "$p/plain2.lua" <<'EOF'
+-- 40 lines "line N"; line 31 wraps into three rows of a 40-column window and ends in "zeta".
+local lines = {}
+for i = 1, 40 do lines[i] = "line " .. i end
+lines[31] = "line 31 " .. string.rep("word ", 18) .. "zeta"
+vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+vim.fn.cursor(5, 1)
+vim.fn.winrestview({ topline = 5 })
+EOF
+cat > "$p/setview.lua" <<'EOF'
+-- Sets the view in CmdlineEnter of a / line so the cursor's row is 3.
+_G.ev = {}
+local g = vim.api.nvim_create_augroup("ProbeSetView", { clear = true })
+vim.api.nvim_create_autocmd("CmdlineEnter", { group = g, callback = function()
+  if vim.v.event.cmdtype == "/" then
+    vim.fn.winrestview({ topline = vim.fn.line(".") - 3, skipcol = 0 })
+    _G.ev[#_G.ev + 1] = "enter:w0=" .. vim.fn.line("w0")
+  end
+end })
+vim.api.nvim_create_autocmd("CmdlineChanged", { group = g, callback = function()
+  _G.ev[#_G.ev + 1] = "changed:" .. vim.fn.getcmdline() .. ":w0=" .. vim.fn.line("w0") .. ":." .. vim.fn.line(".")
+end })
+EOF
+cat > "$p/close.lua" <<'EOF'
+-- Records each event around a command line, with the mode, line("w0") and line(".") it reads.
+_G.ev = {}
+local g = vim.api.nvim_create_augroup("ProbeClose", { clear = true })
+for _, name in ipairs({ "CmdlineEnter", "CmdlineLeave", "ModeChanged", "CursorMoved", "WinScrolled", "SafeState", "TextChanged" }) do
+  vim.api.nvim_create_autocmd(name, { group = g, callback = function(a)
+    local extra = name == "ModeChanged" and ("(" .. a.match .. ")") or ""
+    if name == "CmdlineLeave" then extra = "(" .. tostring(vim.v.event.abort) .. ")" end
+    _G.ev[#_G.ev + 1] = name .. extra .. ":" .. vim.fn.mode(1) .. ":w0=" .. vim.fn.line("w0") .. ":." .. vim.fn.line(".") .. "," .. vim.fn.col(".")
+  end })
+end
+EOF
+cat > "$p/row2.lua" <<'EOF'
+-- Records the view and the cursor's window row at each change of the line and at CursorMoved.
+_G.rows = {}
+local g = vim.api.nvim_create_augroup("ProbeRow2", { clear = true })
+local function note(tag)
+  local win = vim.api.nvim_get_current_win()
+  local view = vim.fn.winsaveview()
+  local line = vim.fn.line(".")
+  local span = { start_row = view.topline - 1, start_vcol = view.skipcol, end_row = line - 1, end_vcol = vim.fn.virtcol(".", 1)[1] }
+  _G.rows[#_G.rows + 1] = string.format("%s top=%d line=%d row=%d", tag, view.topline, line, vim.api.nvim_win_text_height(win, span).all - 1)
+end
+vim.api.nvim_create_autocmd("CmdlineChanged", { group = g, callback = function() note("typed:" .. vim.fn.getcmdline()) end })
+vim.api.nvim_create_autocmd("CursorMoved", { group = g, callback = function() note("moved") end })
+EOF
+cat > "$p/unhold.lua" <<'EOF'
+-- Gives 'incsearch' back as a / or ? line opens, after the hold of a runtime that holds it.
+local g = vim.api.nvim_create_augroup("ProbeUnhold", { clear = true })
+vim.api.nvim_create_autocmd("CmdlineEnter", { group = g, callback = function()
+  if vim.v.event.cmdtype == "/" or vim.v.event.cmdtype == "?" then
+    vim.cmd("noautocmd set incsearch inccommand=nosplit")
+  end
+end })
+EOF
+cat > "$p/open.lua" <<'EOF'
+-- Notifies and flushes in CmdlineEnter of a / line, as a refit that opens the window whole would.
+local g = vim.api.nvim_create_augroup("ProbeOpen", { clear = true })
+vim.api.nvim_create_autocmd("CmdlineEnter", { group = g, callback = function()
+  if vim.v.event.cmdtype == "/" then
+    vim.rpcnotify(0, "probe_open", vim.fn.line("w0"), vim.v.event.cmdlevel)
+    vim.api.nvim__redraw({ win = vim.api.nvim_get_current_win(), valid = true, flush = true })
+  end
+end })
+EOF
+```
+
 ## The view during incremental search
 
 A three-row float showed lines 100 to 102 of a 2,000-line buffer, and the typed pattern matched only on line 900.
@@ -288,7 +467,7 @@ A three-row float showed lines 100 to 102 of a 2,000-line buffer, and the typed 
 
 ### The probes of a held line
 
-These ran through `tools/nvim-probe.sh` on macOS, from the repository root, against Wolf's runtime of commit `5396b912cc3fcb5785b17918fa2641c577062316`, which holds neither option. A later runtime holds both itself for a window listed in place, so there the first command below prints the held behaviour, and `hold.lua`, holding after `init.lua`, leaves `'incsearch'` off once the line closes. The scripts, given in full under [The probe scripts](#the-probe-scripts), are written into one scratch directory:
+These ran through `tools/nvim-probe.sh` on macOS, from the repository root, against Wolf's runtime of commit `5396b912cc3fcb5785b17918fa2641c577062316`, which holds neither option. Wolf's runtime holds both itself for a `:` line alone, so for a `/` line the first command below prints the unheld behaviour, beside the frames of a window shown whole ([Wolf's runtime](#wolfs-runtime)). The scripts, given in full under [The probe scripts](#the-probe-scripts), are written into one scratch directory:
 
 ```sh
 p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")

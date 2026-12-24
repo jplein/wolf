@@ -158,9 +158,9 @@ nix develop --command tools/webview-probe.sh --markdown README.md --js "const s 
 
 ## Counts across a restart
 
-The page logic reads counts that a restarted Neovim starts again: the scroll commands' running counts ([The running counts](runtime-nvim-decisions-scroll-commands.md#the-running-counts)) and the count of clicks on rendered text. Against the counts of the presentation drawn before the restart, the new Neovim's first commands and clicks would run nothing until its counts passed the old ones.
+The page logic reads counts that a restarted Neovim starts again: the scroll commands' running counts ([The running counts](runtime-nvim-decisions-scroll-commands.md#the-running-counts)), the count of clicks on rendered text and the count of search lines shown whole that ended. Against the counts of the presentation drawn before the restart, the new Neovim's first commands, clicks and landings would run nothing until its counts passed the old ones.
 
-So `present()` runs the scroll commands of a frame whose `seq` is below the drawn one's as if the drawn counts were `0`. It takes a click count that fell below the drawn one as a click when it is above `0`, since a count of `0` is a Neovim that has had no click.
+So `present()` runs the scroll commands of a frame whose `seq` is below the drawn one's as if the drawn counts were `0`. It takes a click or landing count that fell below the drawn one as a click or a landing when it is above `0`, since a count of `0` is a Neovim that has had none.
 
 No rule rests on a front-end replacing its pages at a restart. Each front-end that restarts Neovim drops every page it holds, macOS through `resetAfterRestart()` and GNOME through `reset_after_restart`, but macOS keys a page by window handle, which a fresh Neovim reuses. Whether another client of the session keeps its page across its server's restart is unmeasured.
 

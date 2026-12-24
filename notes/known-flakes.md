@@ -97,9 +97,17 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Rate: it failed once in the coder's run of the macOS implementation gate in edit-in-place task 3 on 2026-12-18, a task that touched neither the test nor the cursor reads, `:write` or the session server's snapshot, then passed 10 of 10 runs alone, with `--runs_per_test=10`, and the gate's next run.
 - Cause: unknown. A guess, not measured: through a session client, `window_cursor` reads the client's replica, and `flushed_view` read it before a redraw that moved the cursor a column had folded there.
 
-## `EditInPlaceClickTests`: `testAPressOnThePanesStripSendsNeovimNothing`
+## `WolfMacOSTests`: an edit-in-place page that does not finish loading
 
-- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS.
-- Signature: `waitForLoadedPage` in `PreviewViewFixture.swift` fails the test's `loadedFixture()` with "premise: the page in window 1000 did not finish loading within 30.0 s", at the click tests' `probe.md`, before any click.
-- Rate: it failed once in the coder's first run of the macOS implementation gate in in-place-rest task 30 on 2026-12-23, then passed alone, 12 of 12 in its class, and in the gate's second run with the tree unchanged. That task reached the page only through `base.css` and `ACTIVE_RANGE_SCRIPT`, and the page holds no footnote.
+- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS: `EditInPlaceClickTests/testAPressOnThePanesStripSendsNeovimNothing` and `EditInPlaceScrollCommandTests/testZtPutsTheCursorsRowAtTheViewportsTop`.
+- Signature: `waitForLoadedPage` in `PreviewViewFixture.swift` fails with "premise: the page in window 1000 did not finish loading within 30.0 s" before the test acts: through `EditInPlaceClickTests`' `loadedFixture()` at the click tests' `probe.md`, and through `Fixture.loaded` at `EditInPlaceScrollCommandTests.swift:182`.
+- Rate: `EditInPlaceClickTests` failed once in the coder's first run of the macOS implementation gate in in-place-rest task 30 on 2026-12-23, then passed alone, 12 of 12 in its class, and in the gate's second run with the tree unchanged. That task reached the page only through `base.css` and `ACTIVE_RANGE_SCRIPT`, and the page holds no footnote.
+- `EditInPlaceScrollCommandTests` failed once in the coder's first run of the macOS implementation gate in raw-cmdline task 2 on 2026-12-24, then passed alone with `--nocache_test_results`, 3 of 3 in its class, and in the gate's second run with the tree unchanged. That task changed `ACTIVE_RANGE_SCRIPT`, which the page runs, so its run is not clear of the change.
 - Cause: unknown. A guess, not measured: under the whole suite's load, the navigation failed or WebKit's content process started late.
+
+## `terminal_show`: `showing_a_terminal_with_the_drawer_active_puts_it_in_the_drawer`
+
+- Target: `//crates/wolf-core:terminal_show`, macOS.
+- Signature: the poll in `crates/wolf-core/tests/common/mod.rs` panics with `timed out after 10s waiting for the split terminal's window to be current; last observed: None`.
+- Rate: it failed once in the coder's first run of the macOS implementation gate in raw-cmdline task 2 on 2026-12-24, a task that touched neither terminals nor the drawer, then passed alone with `--nocache_test_results` and in the gate's second run with the tree unchanged.
+- Cause: unknown. A guess, not measured: the gate's load delayed the split past the wait, as for `commands` above.

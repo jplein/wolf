@@ -37,7 +37,7 @@ Each is settled. The sections after this one hold the design and the reasons.
 9. Neovim owns the slot's height. The page owns its width.
 10. In Visual mode every selected unit is raw.
 11. Search matches outside the active range are projected onto the rendered text.
-12. `incsearch` and `inccommand` are off while a command line entered from a window that shows its page is open, and the page shows nothing of the pattern until the line closes.
+12. A `/` or `?` line entered from a window that shows its page shows the window whole, raw, as Neovim draws it with its own incremental search, until the frame of where the line landed, which keeps the cursor's line where the window shown whole drew it, or returns where the page stood after `<Esc>`. A `:` line holds `incsearch` and `inccommand` off, and the page shows nothing of it until it closes.
 13. Underneath, editing in place is a third kind of content pane. To the user it is an edit pane in a mode.
 14. One durable setting per machine, flipped by Toggle Edit in Place, decides the mode of an edit pane as it is made.
 15. A click on rendered text moves the cursor to the best guess at the source position under it.
@@ -290,11 +290,26 @@ A match with no rendered text, such as one inside a link's address or one coveri
 
 With `incsearch` on, Neovim scrolls the window to the match while the pattern is typed, and fires no `CursorMoved` until Enter ([measurement](edit-in-place-measurements-search.md#the-view-during-incremental-search)). The unit window would show lines from elsewhere in the buffer, with nothing telling `init.lua` to retarget.
 
-So while a command line entered from a window that shows its page is open, `init.lua` holds `incsearch` and `inccommand` off, as [The held options](../specs/edit-in-place.md#the-held-options) specifies, and the page shows nothing of the pattern until the line closes. The cursor and the active range stay where they are until Enter.
+So a `/` or `?` line entered from a window that shows its page shows the window whole, as [A search command line](../specs/edit-in-place.md#a-search-command-line) specifies: the page draws every row of the window's grid over the viewport, as Neovim draws them, and keeps every unit as it stands under them, so neither turn lays out the document. The first refit after the line ran lands the page on the match's unit with the cursor's line where the window shown whole drew it, or back where the page stood.
 
-A `:` line holds both options too, since with `incsearch` alone `:%s/pat` still moves the window's view to the first match, and `inccommand` draws its preview in the window's rows, so a live preview for `:s` is left out.
+A `:` line holds both options off, as [The held options](../specs/edit-in-place.md#the-held-options) specifies, since with `incsearch` alone `:%s/pat` still moves the window's view to the first match, and `inccommand` draws its preview in the window's rows, so a live preview for `:s` is left out.
 
 ## Open questions
+
+### A search line
+
+- **The cursor's line as the line opens.** The user was told the cursor's line would keep its place on screen as the page turns to the window shown whole. It does not: the window is shown whole in the view it has, so the cursor's unit goes to the top of the pane as the line opens. A view set in `CmdlineEnter` does not stand, since the first typed key puts back the view the line opened with ([measurement](edit-in-place-measurements-search.md#a-view-set-as-the-line-opens)):
+
+  ```sh
+  nix develop --command tools/nvim-probe.sh --ui 40x8 --only '' --lua "$p/plain.lua" --lua "$p/setview.lua" \
+    --keys '/' --eval '[line("w0"), line(".")]' --keys 'l' --eval '[line("w0"), line(".")]' \
+    --keys '<Esc>' --eval '[line("w0"), line("."), luaeval("table.concat(_G.ev, \" \")")]'
+  ```
+
+  It printed `[2,5]`, `[5,6]` and `[5,5,"enter:w0=2 changed:l:w0=5:.6"]`. A later change could hold the line's place by a mapping of `/` and `?` that sets the view before the line opens, which also has to keep the opening refit's pin from undoing that view, or by a pin that keeps the range's first line at the window row where the page shows it.
+
+- **A match in the overscan rows.** A match just below the view lies in the rows the window's grid holds below the page's viewport, so it is out of view while the line is open ([measurement](edit-in-place-measurements-search.md#a-match-just-below-the-view)). Whether that is acceptable is the user's to say.
+- **On a display.** The user has yet to confirm, on both front-ends, that the turn to the window shown whole and back does not read as a jump, that typing a pattern feels immediate on a long document, and where the cursor's line stands as the line opens. Both test READMEs list them: [wolf-gnome's](../crates/wolf-gnome/tests/README.md) and [wolf-macos's](../crates/wolf-macos/Tests/WolfMacOSTests/README.md).
 
 ### Smaller questions
 

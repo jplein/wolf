@@ -2,7 +2,7 @@
 
 Last verified at commit `81580b08a835de115ca36befff675437b863839c`.
 
-A part of [the decisions of `runtime/nvim/`](runtime-nvim-decisions.md), the rationale behind the decisions of [`runtime/nvim/README.md`](../runtime/nvim/README.md) that concern a window that edits in place: which windows those are, their unit tables, the refit and the acts it counts, and the slice. Those of its scroll commands are in [another part](runtime-nvim-decisions-scroll-commands.md).
+A part of [the decisions of `runtime/nvim/`](runtime-nvim-decisions.md), the rationale behind the decisions of [`runtime/nvim/README.md`](../runtime/nvim/README.md) that concern a window that edits in place: which windows those are, their unit tables, the refit and the acts it counts, the slice, and the window shown whole for a search line. Those of its scroll commands are in [another part](runtime-nvim-decisions-scroll-commands.md).
 
 ## In-place windows
 
@@ -98,3 +98,19 @@ flush
 ```
 
 Every slice settled as asked, at anchors 20, 11, 37 and 0, with the cursor on range rows 22, 20, 48 and 0. The helper's own refit sends the new anchor in a flush of its own, and the `CursorMoved` and `WinScrolled` refits that follow send nothing, since the window stands as that refit left it, so `act` holds at 1. On an empty line `virtcol(".", 1)` answers `[1,1]`, so the helper counts a blank line's row.
+
+## The window shown whole
+
+Wolf shows the window as Neovim draws it because nothing tells Wolf which lines the rows of a window hold while a pattern is typed. With `'incsearch'` on, the view moves to the match with no `wolf_refit`, and with `'inccommand'` on, a `:%s` line redraws the rows with no `win_viewport` ([measurements](edit-in-place-measurements-search.md#the-view-during-incremental-search)).
+
+A page that drew the rows among the rendered units would place lines from outside the active range where the range stands, so it draws every row of the grid over the viewport.
+
+Every refit of the window but the one that opens the line and the first after it ran sends nothing, since one would read the cursor Neovim's incremental search moved: without that, a table taken mid-line framed the match's unit.
+
+The `ModeChanged` refit as the line closes sends nothing, because Neovim fires it with the cursor and view put back where the line opened, before the line runs ([The events around a line's close](edit-in-place-measurements-search.md#the-events-around-a-lines-close)). A frame there would send the page back to the range the line opened from before the landing frame: without the skip, `v/zeta<CR>` sent that range's frame before the selection's.
+
+`<Esc>`, a search that finds nothing and one that lands on its own start move no cursor, so no `CursorMoved` refit ends the state. `SafeState` runs after each, `E486` included, so its handler ends a closed state that no refit ended.
+
+No view is set as the line opens. `'incsearch'` puts back at the first typed key the view it saved before `CmdlineEnter` ran, and in Wolf the opening refit's own pin undoes a view set before it, while one set after it reaches no grid until a key redraws ([A view set as the line opens](edit-in-place-measurements-search.md#a-view-set-as-the-line-opens)).
+
+A `/` line needs no cursor return of Wolf's: Neovim puts the cursor back where the line opened before the line runs. A `:` line keeps its return because a slice can move the cursor while it is held, and a window shown whole takes no slice. The state belongs to the line's `v:event.cmdlevel`, as the hold does, for the reason [A nested line](edit-in-place-measurements-search.md#a-nested-line) gives.

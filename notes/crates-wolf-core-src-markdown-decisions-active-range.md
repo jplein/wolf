@@ -104,6 +104,18 @@ A presentation that answers a scroll must not scroll the page. The window is tal
 
 A count compared with the presentation drawn before, and not a flag, keeps a presentation drawn again from scrolling a second time. A front-end presents again after a re-render, a change of focus or a late highlight, and a flag set by the act would still be set then. The page drew nothing before the first presentation after `activate()` or `deactivate()`, so that one follows.
 
+A search line's landing follows whether or not its frame counts an act, since `<Esc>` moves no cursor, and it follows the cursor's row alone. The hold puts that row where the window shown whole drew it, and the rule that shows a short slot whole would move it from there, so the page scrolls further only to bring a row not wholly in view into it.
+
+## The window shown whole
+
+The second slot stands inside the active range's slot, the one place that lays out nothing of the document and takes the theme's colour ([measurement](edit-in-place-measurements-whole-page.md#where-the-second-slot-can-stand)). As the body's last child it laid out a long document each way and moved the last block's margin by the [edge rules](crates-wolf-core-src-markdown-decisions.md#the-edge-selectors). The theme's `.wolf-slot` rule misses a child of `<html>`, and an inline colour would go stale ([The slot colour](#the-slot-colour)).
+
+The range, its slot's height and every unit stay as they stand under the second slot, so neither turn hides or shows a unit, which lays out the blocks below it. A turn to or from the window shown whole takes the cell `present()` last drew with, because `measure()` adds its probe to the body's children ([Both turns](edit-in-place-measurements-whole-page.md#both-turns)).
+
+`view()` and `hit()` answer `null` while the window is shown whole, so neither front-end forwards a view or a click. A view would ask for a slice of a window no slice may move, and a point on the second slot lies on rows no frame places among the units.
+
+The state ends at every presentation whose frame is not whole, as [Page rules](../specs/edit-in-place-page.md#page-rules) says, and not at a landing alone. It is the simpler rule, says what a presentation that is neither whole nor a landing does to the second slot, and cannot send a later landing back to a position recorded before a restarted Neovim's first frame. `init.lua` sends no such presentation between a whole one and its landing, since it suppresses every refit between them ([The window shown whole](runtime-nvim-decisions-edit-in-place.md#the-window-shown-whole)).
+
 ## Scroll commands
 
 `present()` runs a frame's [scroll commands](../specs/edit-in-place.md#the-page-commands) from Neovim's running counts, against the presentation it drew before, for the reasons [The running counts](runtime-nvim-decisions-scroll-commands.md#the-running-counts) gives. It runs nothing when it drew none since the last `activate()` or `deactivate()`, because the counts run from Neovim's start and the page has nothing to take them from.

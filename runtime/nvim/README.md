@@ -74,6 +74,8 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **[`wolf_show_slice`](../../specs/edit-in-place.md#the-slice) moves the cursor before it sets the view, and in a selection moves none** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-slice)).
 
+**Nothing pins a window [shown whole](../../specs/edit-in-place.md#a-search-command-line) for a search line between the refit that opens the line and the first after the line ran, and every refit between the two sends nothing** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-window-shown-whole)).
+
 **The [remapped scroll commands](../../specs/edit-in-place.md#vims-scroll-commands) are global mappings, defined as `init.lua` loads, that decide by the current window** ([why](../../notes/runtime-nvim-decisions-scroll-commands.md#the-scroll-commands)).
 
 **Each in-place buffer's [search matches](../../specs/edit-in-place.md#search-matches) are checked on `SafeState`** and sent only as [When the matches are sent](../../specs/edit-in-place.md#when-the-matches-are-sent) says ([measurement](../../notes/edit-in-place-measurements-search.md#search-matches)).
