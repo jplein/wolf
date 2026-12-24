@@ -30,7 +30,7 @@ They also cover the pure modules, the pane model's tree and rules, the redraw fo
 - `state_processes.rs` runs each writer or heal in a child process, by re-executing its own binary on an `#[ignore]`d payload. A payload returns at once when the variables its parent sets are unset, so a run of the ignored tests passes it.
 - `markdown_dom_metrics.rs` tests the preview stylesheet's DOM-metric `check` on hand-built metrics, and parses every fixture under `testdata/stylesheet/`, which wolf-gnome's [stylesheet DOM tests](../../wolf-gnome/tests/smoke_headless/README.md#the-stylesheets-dom-tests) and wolf-macos's [`PreviewStylesheetDomTests`](../../wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift) load into a real web view.
 
-  A fixture is a `.markdown` file, which prettier and the Markdown checker leave alone, since its bytes are test input; its expectation block, in the grammar of `Fixture::parse`'s doc, declares the top-level blocks its page renders. A new one joins wolf-ffi's `DOM_FIXTURES` and no other list.
+  A fixture is a `.markdown` file, which prettier and the Markdown checker leave alone, since its bytes are test input; its expectation block, in the grammar of `Fixture::parse`'s doc, declares the top-level blocks its page renders and names the theme it renders in, Traditional when it names none. A new one joins wolf-ffi's `DOM_FIXTURES` and no other list.
 
 - `spawn.rs` is the suite's smoke test: when it fails, nothing else in the real-nvim set is meaningful.
 - The in-source `#[cfg(test)]` tests, `db.rs`'s state-table migration among them, run in `//crates/wolf-core:wolf_core_lib_test`.

@@ -6,7 +6,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 ## Layout
 
-- `licenses/` holds the licence texts `licenses.rs` compiles in but the preview fonts', each committed as `.txt`, never `.md` ([why](../../../notes/crates-wolf-core-src-decisions.md#licence-texts-are-plain-text)).
+- `licenses/` holds the licence texts `licenses.rs` compiles in but those of the preview's Source families and Latin Modern Math, which sit beside their faces in `markdown/assets/`, each committed as `.txt`, never `.md` ([why](../../../notes/crates-wolf-core-src-decisions.md#licence-texts-are-plain-text)).
 
 ## The front-end surface
 

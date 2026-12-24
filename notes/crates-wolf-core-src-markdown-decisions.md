@@ -1,12 +1,12 @@
 # wolf-core/src/markdown decisions
 
-Last verified at commit `3f9c5b449e2bc6cc32f6bba767cc1f9868e7565f`.
+Last verified at commit `b18d1e1355be174be0eff21fcb8fe4b8b82a0857`.
 
 The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md).
 
 ## The marker rule
 
-The zero leading of `.wolf-src` is needed twice over. The body sets `line-height` as a length, so a marker that inherited it would get a hard 24px line box. A marker also sits between two characters of a paragraph, heading, list item or link, where an inherited strut would grow that line.
+The zero leading of `.wolf-src` is needed twice over. The body sets `line-height` as a length, so a marker that inherited it would get a hard line box a line tall. A marker also sits between two characters of a paragraph, heading, list item or link, where an inherited strut would grow that line.
 
 The rule is `visibility: hidden` because a hidden element still generates a box and reports a real `getBoundingClientRect()`, which is what the macOS cursor-follow resolver measures. A `display: none` marker reports zeros and silently collapses every anchor to the top of the document.
 
@@ -29,7 +29,7 @@ Latin Modern Math is pulldown-latex's `font/latinmodern-math.woff2`, and the tex
 
 ## The text faces
 
-The person chose Adobe's Source superfamily for the preview's text, for legibility and so that body, headings and code share one design. Each face is its release's TrueType-flavoured variable WOFF2, vendored whole: the head carries about 1.67 MB of their base64, loaded once per page, since typing swaps only the body ([The pushed body](wolf-core/preview.md#the-pushed-body)). Subsetting them is the person's call.
+The person chose Adobe's Source superfamily for the text of Traditional and Modern, for legibility and so that body, headings and code share one design. Each face is its release's TrueType-flavoured variable WOFF2, vendored whole: Traditional's head carries about 1.67 MB of their base64, and Modern's, which sets no Source Serif 4, Source Sans 3 and Source Code Pro alone, about 0.63 MB. A head is loaded once per page, since typing swaps only the body ([The pushed body](wolf-core/preview.md#the-pushed-body)). Subsetting them is the person's call.
 
 | File                            | Release                                       | Archive and its sha256                                                                                                     | Path in the archive                                                  |
 | ------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
@@ -42,7 +42,30 @@ The person chose Adobe's Source superfamily for the preview's text, for legibili
 
 Each family's licence is the `LICENSE.md` at its release's tag in the same repository, which the family's row in `licenses.rs` records with its sha256.
 
-Source Serif 4 has no asterism and no fleuron: `fc-query` on `source-serif-4-roman.woff2` lists neither `⁂` nor `☙`, nothing of the Ornamental Dingbats block, and of the Dingbats block only `✓` and `❒`. So the bundled face draws a scene marker of `§`, `#`, `*`, `✓` or `❒`, or a dinkus of asterisks, and the host's fallback face draws the rest.
+For Manuscript the person chose iA Writer Mono S, the editor's default face, so that the preview's text falls on the editor's character grid. Its files are the four static webfonts of the archive [`bazel/ia-writer-mono`](../bazel/ia-writer-mono/README.md) pins for the editor, copied unchanged, about 0.21 MB of base64 in Manuscript's head:
+
+| File                                 | Archive and its sha256                                                                                                         | Path in the archive                                      |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| `ia-writer-mono-s-regular.woff2`     | `iA-Fonts-f32c04c3058a75d7ce28919ce70fe8800817491b.tar.gz`, `826767eaea4ce43ccb7ca71327a5c63ac31206b99df400699e6744df6104e1b5` | `iA Writer Mono/Webfonts/iAWriterMonoS-Regular.woff2`    |
+| `ia-writer-mono-s-italic.woff2`      | the same                                                                                                                       | `iA Writer Mono/Webfonts/iAWriterMonoS-Italic.woff2`     |
+| `ia-writer-mono-s-bold.woff2`        | the same                                                                                                                       | `iA Writer Mono/Webfonts/iAWriterMonoS-Bold.woff2`       |
+| `ia-writer-mono-s-bold-italic.woff2` | the same                                                                                                                       | `iA Writer Mono/Webfonts/iAWriterMonoS-BoldItalic.woff2` |
+
+The webfonts are the editor's faces in another container. Measured in macOS WebKit, each woff2 and its `Static/` TTF, which the editor registers, gave identical canvas advances over 1,696 code points of Latin, general punctuation, arrows, mathematical operators, box drawing and the symbol and dingbat blocks, and all four faces read a `0` advance of 0.6em, so a preview cell is an editor cell. Its licence is the editor face's row of `licenses.rs`, whose text [`FONT_LICENSE_NOTICES`](../crates/wolf-core/src/licenses.rs) already carries in every head, so the preview's use of it adds no notice.
+
+Source Serif 4 has no asterism and no fleuron: `fc-query` on `source-serif-4-roman.woff2` lists neither `⁂` nor `☙`, nothing of the Ornamental Dingbats block, and of the Dingbats block only `✓` and `❒`. So in Traditional the bundled face draws a scene marker of `§`, `#`, `*`, `✓` or `❒`, or a dinkus of asterisks, and the host's fallback face draws the rest.
+
+## The themes
+
+Modern and Manuscript are Traditional with differences, so every theme's CSS opens with `default.css`, after `base.css` and `math.css`, and a theme's own sheet follows and declares only what it changes. Each overrides at the selector of the rule it replaces, which keeps it below the [edge rules](../specs/markdown-stylesheet.md#edge-rules) and `p.wolf-precedes-p` in specificity, so the first and last margins and the tight paragraphs stay as Traditional has them.
+
+Modern's `p.wolf-precedes-p:not(.wolf-scene-end)` outranks the last-block rule, and may: a `wolf-precedes-p` paragraph always has a paragraph after it, so it is never last.
+
+The person pinned Traditional's page byte for byte, which `traditional_head_is_the_pinned_head` in `tests/preview_page.rs` checks, so `base.css`, `math.css`, `default.css`, the sidecars, the licence texts and `build_head`'s format keep every byte. Every byte of them ships in the head, comments included. That is why the name `default.css`'s opening comment gives Traditional is not its `PreviewTheme` variant's: an edit to the comment changes Traditional's page.
+
+A theme's head inlines only the faces of the families its sheet sets, which puts Traditional's at about 2.22 MB, Modern's at about 1.19 MB and Manuscript's at about 0.77 MB. Each is built on its first use and kept for the process.
+
+The person asked of Modern both that every paragraph be followed by one line of space and that scene breaks stay as Traditional has them. Both hold: a regular paragraph takes B below it, and a scene end keeps Traditional's zero bottom margin, since its breaks' blank line is its line of space. So in Modern a scene end reads as the end of any paragraph, and only a scene marker shows a break.
 
 ## The paragraph classes
 
@@ -70,6 +93,8 @@ Core resolves the fallback chains, not `init.lua`, because every chain ends at `
 
 Values are literal px, not `calc()` over `--wolf-baseline`, because the grid sweep can check that `48px` is a multiple of 24 but could only string-match a `calc()` expression. The compensated 23, 12 and 11 values are not clean multiples anyway, so wrapping them would hide the compensation. They are not `rem`, because `rem` resolves against a root font size this document never sets, so a minimum-font-size preference or OS text scaling could silently detune the grid.
 
+Manuscript's line is the editor's cell height, a property of the page's root that the head cannot know, so `manuscript.css` writes each vertical value as `var(--wolf-baseline)`, which it declares over the root's cell height, or a `calc()` over it. The declared-value sweep of `markdown_render.rs` cannot check those, and the DOM tests do, on a page with cells on its root and on one without.
+
 ## The edge selectors
 
 The [edge rules](../specs/markdown-stylesheet.md#edge-rules) look simplifiable and are not. Each lives in its own rule, so an engine lacking the Selectors 4 forms it uses drops that rule alone rather than the whole selector list. Each is unbounded in the length of the anchor run it skips.
@@ -86,6 +111,10 @@ What a rule needs to know about the source, such as which paragraph is indented,
 
 The script runs through each front-end's call-async API, `call_async_javascript_function` on GNOME and `callAsyncJavaScript` on macOS, because it awaits `document.fonts.ready`, a promise `evaluate_javascript` cannot await. The page's `script-src 'none'` does not block a script the app injects: measured on WebKitGTK 2.54.1, the call returned its JSON under that policy.
 
+A fixture names the theme its page renders in, Traditional when it names none, and runs in that theme alone. Manuscript's indent is counted in the body's `cellWidth`, the canvas advance of `0` in the body's computed font, which is the cell `ch` counts. Measured on a conforming Manuscript page, it read 8.39999962 px in macOS WebKit and 8.39996338 px in WebKitGTK, against the editor's 14px at 0.6em.
+
+The app renders its previews in Traditional, and another theme's page differs from Traditional's only in its `<style>` text, since the body, the policy, the notices and the root style are the same for every theme. So the macOS tests replace the loaded page's style text with the fixture's theme's, as `wolf_ffi_dom_fixture_style` answers it, and then measure. Measured in macOS WebKit, a page swapped that way to Manuscript read every block on whole lines, and the iA faces it used read `loaded`; wolf-gnome loads the fixture's theme's `preview_page` itself.
+
 Positions are compared to within `TOLERANCE_PX`, below WebKit's 1/64 px layout unit, because a grown line shifts every block below it by a fraction. Measured on WebKitGTK 2.54.1, every block of a conforming page read a whole multiple of 24px from the body's top, and with `line-height: 24px` on inline code a one-line paragraph with code read 25px tall and the blocks below it shifted by half pixels.
 
 ## Face loading
@@ -96,4 +125,8 @@ Which faces a page uses is read from the computed styles of the elements holding
 
 ## Accepted residuals
 
-A table followed by a block whose `margin-top` exceeds 23px collapses against it and re-exposes that 1px, a constant error that does not accumulate. Images and display MathML have intrinsic heights that no CSS-only rule can snap to the grid, and no JavaScript re-snapping runs in the document. `check` does not excuse the table residual, so no stylesheet fixture puts such a block after a table.
+A table followed by a block whose `margin-top` exceeds the table's bottom margin, B less 1px, collapses against it and re-exposes that 1px, a constant error that does not accumulate.
+
+Images and display MathML have intrinsic heights that no CSS-only rule can snap to the grid, and no JavaScript re-snapping runs in the document. In macOS WebKit `CSS.supports` answered false for `height: calc-size(auto, round(up, size, 24px))`, `line-height-step`, `block-step-size` and a typed `attr()` height, so no stylesheet here can round one. In Manuscript every margin after one is whole lines, so the text after it keeps the grid's pitch from its bottom, though not the grid's lines from the body's top.
+
+A centred line, such as a scene marker, may fall off Manuscript's columns, since its offset is half the line's free width; it stays on the grid's lines. `check` does not excuse the table residual, so no stylesheet fixture puts such a block after a table.
