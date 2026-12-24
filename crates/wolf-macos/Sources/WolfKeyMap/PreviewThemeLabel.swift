@@ -65,9 +65,9 @@ public struct PreviewThemeLabel: Equatable {
     (fontSize * chevronScale).rounded(.up)
   }
 
-  /// What a click at `x`, `y` lands on, in the coordinates of the span's left edge. The label's
-  /// box reaches the chevron's, so the gap between them is the label's, and both span the file
-  /// name's line alone.
+  /// What a click at `x`, `y` lands on, in the coordinates of `spanLeft` and `lineTop`. The
+  /// label's box reaches the chevron's, so the gap between them is the label's, and both span the
+  /// file name's line alone.
   public func hit(x: Double, y: Double) -> Hit {
     guard let label, let chevron, y >= label.y, y < label.y + label.h else { return .strip }
     if x >= chevron.x, x < chevron.x + chevron.w { return .chevron }
