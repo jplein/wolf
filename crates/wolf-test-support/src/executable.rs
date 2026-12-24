@@ -60,6 +60,9 @@ const SHARED_DIR: &str = "wolf-shared-executables";
 /// - [`std::env::current_exe`] reports the path a program was started by, so a program started
 ///   by `path` sees what is beside `path`, as it would beside a copy of its own.
 /// - The copy is shared, so never write through `path`: remove it and put another file there.
+/// - Every link to the copy is one file, so a link made or removed anywhere moves the change time
+///   that `path` reports. A test that compares a binary's metadata across time runs a
+///   `clonefile` clone of its link on macOS, which has an inode of its own.
 /// - Where `path` is on another filesystem than the temp dir, it writes a copy of its own there.
 pub fn link_executable(path: &Path, built: &Path) {
     let dir = std::env::temp_dir().join(SHARED_DIR);

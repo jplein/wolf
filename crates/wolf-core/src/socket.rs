@@ -3,8 +3,12 @@
 //! [`bind_private`] binds a socket inside a directory no other user can enter, replacing a stale
 //! one and refusing a live one, by [`probe`]'s rule. [`accept_until_stopped`] is the accept loop
 //! both listeners run.
+//!
+//! A socket bound and not yet listening refuses a connect, as a stale one does. So
+//! [`bind_private`] holds [`lock_socket_dir`] on its directory from its probe until its socket
+//! listens, and [`probe`] takes that lock and connects again before it removes a refused socket.
 
-use std::fs::{self, Permissions};
+use std::fs::{self, File, Permissions};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
@@ -20,20 +24,37 @@ pub(crate) enum Probe {
     Absent,
     /// A live listener accepted the connection, which is handed back.
     Live(UnixStream),
-    /// A socket whose connect is refused: stale, and removed.
+    /// A socket whose connect is refused under its directory's lock: stale, and removed.
     Stale,
     /// Any other connect failure, or a file there that is not a socket. Nothing is removed.
     Other(io::Error),
 }
 
 /// Connects to `path` to learn what holds it, and removes a stale socket.
+///
+/// A refused connect is tried again under [`lock_socket_dir`] on `path`'s directory, which
+/// [`bind_private`] holds until its socket listens, so a socket still being bound is never taken
+/// for stale.
 pub(crate) fn probe(path: &Path) -> Probe {
+    probe_in(path, false)
+}
+
+/// [`probe`], where `locked` says whether the caller holds [`lock_socket_dir`] on `path`'s
+/// directory, under which a refused socket is stale.
+fn probe_in(path: &Path, locked: bool) -> Probe {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return Probe::Absent;
     };
     match UnixStream::connect(path) {
         Ok(stream) => Probe::Live(stream),
         Err(e) if e.kind() == io::ErrorKind::ConnectionRefused && meta.file_type().is_socket() => {
+            if !locked {
+                let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+                return match lock_socket_dir(dir.unwrap_or(Path::new("."))) {
+                    Ok(_held) => probe_in(path, true),
+                    Err(e) => Probe::Other(e),
+                };
+            }
             let removed = fs::remove_file(path);
             match removed {
                 Ok(()) => Probe::Stale,
@@ -42,6 +63,22 @@ pub(crate) fn probe(path: &Path) -> Probe {
             }
         }
         Err(e) => Probe::Other(e),
+    }
+}
+
+/// Opens `dir` and takes an exclusive `flock` on it, blocking. The lock is held until the file is
+/// dropped.
+fn lock_socket_dir(dir: &Path) -> io::Result<File> {
+    let file = File::open(dir)?;
+    loop {
+        // SAFETY: the descriptor is the open file's, which outlives the call.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(file);
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
     }
 }
 
@@ -81,12 +118,15 @@ impl Drop for BoundSocket {
     }
 }
 
-/// Binds `socket`, a path inside `dir`, with mode `0600`, non-blocking.
+/// Binds `socket`, an entry of `dir`, with mode `0600`, non-blocking.
 ///
 /// It first creates `dir` with mode `0700`, or narrows an existing one to it, and refuses a
 /// directory it cannot make private. A stale socket at the path is replaced, and a live one is
 /// [`BindError::InUse`]. Any other connect failure, or a file at the path that is not a socket,
 /// is [`BindError::Io`]; neither removes the file.
+///
+/// It holds [`lock_socket_dir`] on `dir` from its probe until the socket listens, so no
+/// [`probe`] takes the socket for stale in between.
 pub(crate) fn bind_private(dir: &Path, socket: &Path) -> Result<BoundSocket, BindError> {
     // Bound only inside a directory no other user can enter, so no chmod window exposes it.
     ensure_private_dir(dir)?;
@@ -97,7 +137,8 @@ pub(crate) fn bind_private(dir: &Path, socket: &Path) -> Result<BoundSocket, Bin
         )
         .into());
     }
-    match probe(socket) {
+    let _held = lock_socket_dir(dir)?;
+    match probe_in(socket, true) {
         Probe::Absent | Probe::Stale => {}
         Probe::Live(_) => return Err(BindError::InUse),
         Probe::Other(e) => return Err(BindError::Io(e)),

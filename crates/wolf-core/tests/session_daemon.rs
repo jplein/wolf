@@ -19,6 +19,9 @@
 //!
 //! - A signal sent to a process group reaches every process still in it, and a process that has
 //!   called `setsid` is in a group of its own.
+//! - On macOS, `kill` of a process group whose one member, its leader, has exited and is not yet
+//!   reaped answers `EPERM`. `trap '' HUP TERM` makes a shell ignore SIGHUP and SIGTERM, the
+//!   ignored dispositions survive `exec`, and SIGKILL still ends the process.
 //! - A server's Neovim inherits the server's environment whole, launch record included: only a
 //!   terminal's shell has the record undone, so what Neovim reads of a recorded variable is what
 //!   the server was started with.
@@ -56,8 +59,10 @@ const SIGNAL_SETTLE: Duration = Duration::from_millis(500);
 
 /// The starter V9 runs: the detaching `wolf internal-server` with its stdout and stderr in files
 /// of the case, then a `sleep` in the shell's place, so the process group outlives the starter.
-const STARTER_SCRIPT: &str =
-    "\"$0\" internal-server --dir \"$1\" > \"$2/id\" 2> \"$2/err\"; exec sleep 60";
+/// Once the starter has exited, the shell ignores SIGHUP and SIGTERM and creates the file `$3`
+/// before it `exec`s the `sleep`, so each of V9's signals finds the group's leader alive.
+const STARTER_SCRIPT: &str = "\"$0\" internal-server --dir \"$1\" > \"$2/id\" 2> \"$2/err\"; \
+                              trap '' HUP TERM; : > \"$3\"; exec sleep 60";
 
 /// A variable the launch record [`daemon_env`] sets names, as a launcher names what it set.
 const LAUNCH_PROBE: &str = "WOLF_LAUNCH_PROBE";
@@ -165,6 +170,7 @@ fn a_daemon_outlives_its_starter_and_a_signal_to_its_process_group() {
     let dir = server_cwd();
     let mut ends = EndsDaemons::new(dir.clone());
     let case = server_cwd();
+    let held = case.join("held");
 
     let mut shell = Command::new("/bin/sh")
         .arg("-c")
@@ -172,6 +178,7 @@ fn a_daemon_outlives_its_starter_and_a_signal_to_its_process_group() {
         .arg(wolf_bin())
         .arg(&dir)
         .arg(&case)
+        .arg(&held)
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -196,6 +203,17 @@ fn a_daemon_outlives_its_starter_and_a_signal_to_its_process_group() {
     let session = SessionId::parse(line.trim())
         .unwrap_or_else(|| panic!("the starter's ID line {line:?} names no session ID"));
     ends.sessions.push(session);
+    while !held.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "{} did not appear within {SERVER_START_WAIT:?} of the starter's start: the shell \
+             creates it once the starter has exited and it ignores SIGHUP and SIGTERM; the \
+             starter's stderr reads:\n{}",
+            held.display(),
+            std::fs::read_to_string(case.join("err")).unwrap_or_default()
+        );
+        std::thread::sleep(POLL_INTERVAL);
+    }
 
     let group = -i32::try_from(shell.id()).expect("a pid fits an i32");
     for signal in [libc::SIGHUP, libc::SIGTERM, libc::SIGKILL] {

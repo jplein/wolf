@@ -815,13 +815,37 @@ fn version_copies(state: &Path) -> Vec<PathBuf> {
     copies
 }
 
-/// Writes a fake bundle's `Contents/Resources` at `resources`: a copy of `wolf`, a copy of
-/// `init.lua` whose marker is `init_marker`, and a Neovim that is `nvim_body`, or else `exec`s the
-/// pinned one. The marker lies outside the bundle, since a file a run adds there would change the
-/// bundle a later server copies.
+/// Puts at `path`, creating its directory, a `clonefile` clone of a link [`link_wolf_copy`]
+/// makes: a file of its own that shares the link's blocks. Every link to the shared copy is one
+/// file, whose change time each link made or removed elsewhere moves, and a bundle's fingerprint
+/// reads each entry's change time, so a bundle's `wolf` is never such a link.
+#[cfg(target_os = "macos")]
+fn clone_wolf_copy(path: &Path) {
+    let link = common::unique_temp_dir("wolf-bundle-link").join("wolf");
+    link_wolf_copy(&link);
+    let dir = path.parent().expect("the bundle's wolf has a directory");
+    std::fs::create_dir_all(dir)
+        .unwrap_or_else(|e| panic!("failed to create {}: {e}", dir.display()));
+    let from = CString::new(link.as_os_str().as_bytes()).expect("a path holds no NUL");
+    let to = CString::new(path.as_os_str().as_bytes()).expect("a path holds no NUL");
+    // SAFETY: both paths are NUL-terminated and outlive the call.
+    let rc = unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) };
+    assert!(
+        rc == 0,
+        "clonefile {} to {} failed: {}",
+        link.display(),
+        path.display(),
+        std::io::Error::last_os_error()
+    );
+}
+
+/// Writes a fake bundle's `Contents/Resources` at `resources`: a clone of `wolf`
+/// ([`clone_wolf_copy`]), a copy of `init.lua` whose marker is `init_marker`, and a Neovim that is
+/// `nvim_body`, or else `exec`s the pinned one. The marker lies outside the bundle, since a file a
+/// run adds there would change the bundle a later server copies.
 #[cfg(target_os = "macos")]
 fn write_bundle(resources: &Path, init_marker: &Path, nvim_body: Option<&str>) {
-    link_wolf_copy(&resources.join("bin").join("wolf"));
+    clone_wolf_copy(&resources.join("bin").join("wolf"));
     write_marked_init_lua(&resources.join("init.lua"), init_marker);
     let nvim = resources.join("nvim").join("bin").join("nvim");
     match nvim_body {

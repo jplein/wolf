@@ -1111,6 +1111,17 @@ rust_test(
 )
 
 rust_test(
+    name = "socket_lock",
+    srcs = ["tests/socket_lock.rs"],
+    crate_root = "tests/socket_lock.rs",
+    # Binds real Unix-domain sockets, which the macOS build sandbox does not allow.
+    tags = ["no-sandbox"],
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "wolf_command",
     srcs = ["tests/wolf_command.rs"],
     crate_root = "tests/wolf_command.rs",
