@@ -1388,6 +1388,10 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$pane_focus(ptr, pane)
     }
 
+    public func apply_preview_theme_command(_ command_kind: UInt8) {
+        __swift_bridge__$WolfCoreHandle$apply_preview_theme_command(ptr, command_kind)
+    }
+
     public func pane_set_area(_ cols: UInt16, _ rows: UInt16) {
         __swift_bridge__$WolfCoreHandle$pane_set_area(ptr, cols, rows)
     }
@@ -1672,8 +1676,8 @@ extension WolfCoreHandleRef {
         RustString(ptr: __swift_bridge__$WolfCoreHandle$preview_body(ptr, source_bufnr))
     }
 
-    public func preview_page<GenericIntoRustString: IntoRustString>(_ source_bufnr: Int64, _ root_style: GenericIntoRustString) -> RustString {
-        RustString(ptr: __swift_bridge__$WolfCoreHandle$preview_page(ptr, source_bufnr, { let rustString = root_style.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+    public func preview_page<GenericIntoRustString: IntoRustString>(_ source_bufnr: Int64, _ theme: GenericIntoRustString, _ root_style: GenericIntoRustString) -> RustString {
+        RustString(ptr: __swift_bridge__$WolfCoreHandle$preview_page(ptr, source_bufnr, { let rustString = theme.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = root_style.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
 
     public func preview_colour_properties() -> RustString {
@@ -4762,6 +4766,18 @@ extension FfiPaneLayoutRef {
 
     public func pane_terminals() -> RustVec<UInt64> {
         RustVec(ptr: __swift_bridge__$FfiPaneLayout$pane_terminals(ptr))
+    }
+
+    public func pane_themes() -> RustVec<RustString> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$pane_themes(ptr))
+    }
+
+    public func theme_names() -> RustVec<RustString> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$theme_names(ptr))
+    }
+
+    public func theme_titles() -> RustVec<RustString> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$theme_titles(ptr))
     }
 
     public func restore() -> UInt8 {

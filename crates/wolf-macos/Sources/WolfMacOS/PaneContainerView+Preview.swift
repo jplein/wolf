@@ -95,7 +95,8 @@ extension PaneContainerView {
   /// For every pane bound to a preview WINDOW (a window showing a
   /// `b:wolf_preview_source` scratch buffer), ensure a `WKWebView` spanning the pane
   /// below its statusbar strip, and reload it with the body core pushed for its source
-  /// whenever `body_version()` moves (the live-on-change gate; core renders a keystroke
+  /// whenever `body_version()` moves or its pane's theme changes (the live-on-change gate; core
+  /// renders a keystroke
   /// burst on its own cadence). The pane's grid is
   /// recorded in `previewNamesByGrid` so `paintStatusbar` shows `Preview: <name>`
   /// and `scrollbar(of:at:)` gives the pane no scrollbar. Web views for
@@ -162,11 +163,11 @@ extension PaneContainerView {
       let sourceFullWidth = preview.source_full_width()
       previewFullWidthByGrid[grid] = sourceFullWidth
 
-      // `PreviewLoad` is exactly `(sourceBufnr, bodyVersion)`: keeping the cursor out of it means a
-      // cursor-only change cannot arm the reload. Version 0 is no body yet, so nothing to load.
-      if preview.body_version() > 0 {
+      // `PreviewLoad` keeps the cursor out, so a cursor-only change cannot arm the reload. Version 0
+      // is no body yet, and a pane with no theme yet has no load either.
+      if preview.body_version() > 0, let theme = published.paneThemes[pane] {
         current[win] = PreviewSeam.PreviewLoad(
-          sourceBufnr: preview.source_bufnr(), bodyVersion: preview.body_version())
+          sourceBufnr: preview.source_bufnr(), bodyVersion: preview.body_version(), theme: theme)
       }
       // The PARALLEL cursor map, feeding the independent (cheap, JS-only) scroll
       // gate below.
@@ -229,11 +230,11 @@ extension PaneContainerView {
   /// The coalesced preview-reload pass (the `previewReloadCoalescer`'s `perform`,
   /// run once per debounce window on the main thread). Re-reads the core's
   /// `previews()` into a win → `PreviewLoad` map, then for each window whose bound
-  /// source BUFFER changed or whose `bodyVersion` moved past `lastPreviewLoads`
-  /// (via `winsNeedingReload`) and whose hosted web view still exists, reads the pushed
-  /// body (`preview_body`) and patches it in, or loads core's page around it
-  /// (`preview_page`). The per-window bufnr-or-version gate here is the redundant-reload
-  /// guard; the coalescer bounds the rate.
+  /// source BUFFER or pane's theme changed or whose `bodyVersion` moved past
+  /// `lastPreviewLoads` (via `winsNeedingReload`) and whose hosted web view still exists, reads
+  /// the pushed body (`preview_body`) and patches it in, or loads core's page around it in its
+  /// pane's theme (`preview_page`). The per-window bufnr, version or theme gate here is the
+  /// redundant-reload guard; the coalescer bounds the rate.
   func reloadDirtyPreviews() {
     let reloadStart = FrameMetrics.begin()
     defer { FrameMetrics.end(.previewReload, reloadStart) }
@@ -243,11 +244,12 @@ extension PaneContainerView {
     var historyScrolls: [Int64: Double] = [:]
     for preview in handle.previews() {
       let win = preview.win()
-      // CRITICAL INVARIANT (see `syncPreviewWebViews`): `PreviewLoad` stays exactly
-      // `(sourceBufnr, bodyVersion)` so a cursor-only change can never arm a reload.
-      if preview.body_version() > 0 {
+      // CRITICAL INVARIANT (see `syncPreviewWebViews`): `PreviewLoad` keeps the cursor out, so a
+      // cursor-only change can never arm a reload.
+      let theme = paneForWin(win).flatMap { published.paneThemes[$0] }
+      if preview.body_version() > 0, let theme {
         current[win] = PreviewSeam.PreviewLoad(
-          sourceBufnr: preview.source_bufnr(), bodyVersion: preview.body_version())
+          sourceBufnr: preview.source_bufnr(), bodyVersion: preview.body_version(), theme: theme)
       }
       currentCursors[win] = PreviewScrollSeam.CursorPos(
         line: preview.source_cursor_line(), col: preview.source_cursor_col())
@@ -362,10 +364,12 @@ extension PaneContainerView {
       {
         pendingSavedScrolls[win] = scroll
       }
-      pendingPreviewDocuments[win] = PreviewScrollSeam.LiveDocument(sourceBufnr: load.sourceBufnr)
+      pendingPreviewDocuments[win] = PreviewScrollSeam.LiveDocument(
+        sourceBufnr: load.sourceBufnr, theme: load.theme)
       let htmlStart = FrameMetrics.begin()
       // Core's page carries the root style on its `<html>` tag, so the load never paints uncapped.
-      let page = handle.preview_page(load.sourceBufnr, previewRootStyles[win] ?? "").toString()
+      let style = previewRootStyles[win] ?? ""
+      let page = handle.preview_page(load.sourceBufnr, load.theme, style).toString()
       // It supersedes any navigation still in flight, so only its own callback settles the window.
       previewNavigations[win] = loadPreviewDocument(page, into: web, win: win, baseURL: base)
       FrameMetrics.end(.previewLoadHTML, htmlStart)
@@ -659,6 +663,14 @@ extension PaneContainerView {
     onRenderWake()
   }
 
+  /// Sets the active preview pane's theme to Preview Theme command `kind`'s, and the default,
+  /// as core's pane model decides, which does nothing for a pane that is not a preview; then
+  /// follows the layout it publishes, whose theme change reloads the page.
+  func applyPreviewTheme(_ kind: CommandKind) {
+    handle.apply_preview_theme_command(kind.ffi)
+    applyLayout()
+  }
+
   /// Previews the active pane's Markdown file in ANOTHER pane
   /// (`:WolfPreviewInOtherPane`): core's pane model resolves the target — prefer the
   /// pane to the RIGHT, else any other pane, else a split (`0`) — and core
@@ -852,7 +864,7 @@ extension PaneContainerView {
   /// a `DOMParser` result with no body).
   ///
   /// TERMINATION ARGUMENT: inserting into `previewForcedReloads` is what re-arms this
-  /// window for the next coalesced pass (its `(sourceBufnr, bodyVersion)` did not
+  /// window for the next coalesced pass (its `(sourceBufnr, bodyVersion, theme)` did not
   /// change, so `PreviewSeam.winsNeedingReload` alone would never revisit it);
   /// clearing `previewLiveDocuments[win]` is what forces that re-armed pass onto the
   /// FULL path (`updateStrategy` rule 3). The full path never calls this function, so

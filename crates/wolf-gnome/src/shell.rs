@@ -194,7 +194,7 @@ use gtk::{gio, glib};
 use wolf_core::session::protocol::EndReply;
 #[cfg(doc)]
 use wolf_core::WolfCore;
-use wolf_core::{Command, InputEvent, Liveness, OtherSide, PaneOp, SplitOrientation};
+use wolf_core::{Command, InputEvent, Liveness, OtherSide, PaneOp, PreviewTheme, SplitOrientation};
 
 use crate::about;
 use crate::actions::{self, BindingStatus};
@@ -2115,6 +2115,7 @@ impl AppShell {
             UiAction::EditSource => self.edit_source(),
             UiAction::PreviewInOtherPane => self.preview_in_other_pane(),
             UiAction::EditInOtherPane => self.edit_in_other_pane(),
+            UiAction::SetPreviewTheme(theme) => self.set_preview_theme(theme),
             // Unreachable through an installed action (install_actions skips these)
             // and already reported by the drain, but never silent either way.
             UiAction::Deferred(reason) | UiAction::NoGnomeEquivalent(reason) => {
@@ -2728,6 +2729,16 @@ impl AppShell {
         let core_ref = cell.borrow();
         if let Some(core) = core_ref.as_ref() {
             core.pane_op(op);
+        }
+    }
+
+    /// Sets the selected tab's active pane's preview theme, and the default
+    /// ([`crate::pane_view::PaneHandle::set_preview_theme`]). The wake asks for the full pass,
+    /// whose preview refresh loads the page in the new theme.
+    fn set_preview_theme(&self, theme: PreviewTheme) {
+        if let Some(tab) = self.inner.tabs.selected() {
+            tab.panes().set_preview_theme(theme);
+            tab.wake();
         }
     }
 

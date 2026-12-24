@@ -142,14 +142,14 @@ fn serve_preview_asset(request: &webkit6::URISchemeRequest) {
 /// A named value rather than a `(PaneId, PreviewLoad)` tuple in
 /// [`PaneInner::apply_pushed_bodies`], following the [`super::PaneJoin`] /
 /// [`super::PaneState`] precedent. The fields are read at the SAME INSTANT, and that is the
-/// whole reason the load strategy is decided here rather than at the load: `update` and
-/// `arrives` depend on `loaded` and on whether a fragment is pending.
+/// whole reason the load strategy is decided here rather than at the load: `update`, `arrives`
+/// and `carried` depend on `loaded` and on whether a fragment is pending.
 struct DueRender {
     /// The pane to load into.
     id: PaneId,
     /// The pane's window, whose history names the preview's entry.
     win: i64,
-    /// The `(source_bufnr, body_version)` pair the join saw.
+    /// The load the join saw: its source, body version and theme.
     load: PreviewLoad,
     /// The source file's absolute path, for [`link::base_uri_for`] and the pane's history. Empty
     /// for a nameless buffer, which is exactly the case that yields no base URI.
@@ -160,6 +160,9 @@ struct DueRender {
     /// Whether this load brings the view a document it did not hold ([`preview_ui::arrives`]),
     /// which restores the scroll the pane's history recorded for the preview.
     arrives: bool,
+    /// The scroll a theme change's full load carries across, the one the page last reported
+    /// ([`preview_ui::changes_theme`]); `None` for any other load.
+    carried: Option<f64>,
 }
 
 impl PaneInner {
@@ -185,8 +188,8 @@ impl PaneInner {
 
     /// Loads each due pane's pushed body into that pane's web view.
     ///
-    /// A pane is due when the body core pushed for its source is not the one its view
-    /// holds. Reading a body is a snapshot read and loading it hands WebKit a string, so
+    /// A pane is due when the body core pushed for its source, or its pane's theme, is not the
+    /// one its view holds. Reading a body is a snapshot read and loading it hands WebKit a string, so
     /// this runs on every wake with no gate: core rendered the body on its own runtime.
     fn apply_pushed_bodies(&self) {
         // Every field is read in this one borrow, at one instant: `update` depends on `loaded` and a
@@ -210,6 +213,7 @@ impl PaneInner {
                         .map(|info| info.source_path.clone())
                         .unwrap_or_default();
                     let fragment_pending = p.pending_fragment.borrow().is_some();
+                    let carried = preview_ui::changes_theme(current, loaded, fragment_pending);
                     Some(DueRender {
                         id: *id,
                         win: p.win,
@@ -217,6 +221,7 @@ impl PaneInner {
                         source,
                         update: preview_ui::document_update(current, loaded, fragment_pending),
                         arrives: preview_ui::arrives(current, loaded, fragment_pending),
+                        carried: if carried { p.last_scroll.get() } else { None },
                     })
                 })
                 .collect()
@@ -228,6 +233,7 @@ impl PaneInner {
             source,
             update,
             arrives,
+            carried,
         } in due
         {
             let (body, recorded) = {
@@ -250,11 +256,18 @@ impl PaneInner {
                 continue;
             };
             // Set before the load, so the page reports nothing until the recorded scroll applies.
-            if let (Some(scroll), Some(p)) = (recorded, self.panes.borrow().get(&id)) {
-                p.pending_scroll.set(Some(scroll));
+            if let Some(p) = self.panes.borrow().get(&id) {
+                if let Some(scroll) = recorded.or(carried) {
+                    p.pending_scroll.set(Some(scroll));
+                }
+                // An arrival's scroll is the new document's, so the one before it is never carried.
+                if arrives {
+                    p.last_scroll.set(recorded);
+                }
             }
             let load_start = frame_metrics::begin();
-            self.load_preview_document(id, &body.body, &source.to_string_lossy(), update);
+            let source = source.to_string_lossy();
+            self.load_preview_document(id, &body.body, &source, update, load.theme);
             frame_metrics::end(Bucket::PrevLoad, load_start);
             // Recorded even on the load's no-view return; sound only because every due pane has a view.
             // See notes/crates/wolf-gnome/src/pane_view/preview.rs.md#every-due-pane-has-a-view
@@ -262,6 +275,7 @@ impl PaneInner {
                 p.loaded.set(Some(PreviewLoad {
                     source_bufnr: load.source_bufnr,
                     body_version: body.version,
+                    theme: load.theme,
                 }));
             }
         }
@@ -433,6 +447,7 @@ impl PaneInner {
                 *p.app_loads.borrow_mut() = AppLoads::default();
                 *p.pending_fragment.borrow_mut() = None;
                 p.pending_scroll.set(None);
+                p.last_scroll.set(None);
             }
         }
     }
@@ -601,12 +616,16 @@ impl PaneInner {
         let Some(scroll) = preview_ui::reported_scroll(value) else {
             return;
         };
-        let win = self
-            .panes
-            .borrow()
-            .get(&pane_id)
-            .filter(|p| p.pending_scroll.get().is_none())
-            .map(|p| p.win);
+        let win = {
+            let panes = self.panes.borrow();
+            let p = panes
+                .get(&pane_id)
+                .filter(|p| p.pending_scroll.get().is_none());
+            p.map(|p| {
+                p.last_scroll.set(Some(scroll));
+                p.win
+            })
+        };
         let Some(win) = win else {
             return;
         };
@@ -715,8 +734,8 @@ impl PaneInner {
 
     /// Puts `body`, a body core pushed, on screen in pane `pane_id`'s web view: IN PLACE by
     /// patching it into the loaded page with [`preview_patch_script`] where `update` allows, and
-    /// otherwise by a full `load_html` of core's page around it ([`preview_page`]), which carries
-    /// the pane's root style in its `<html>` tag, so it never paints uncapped.
+    /// otherwise by a full `load_html` of core's page around it in `theme` ([`preview_page`]),
+    /// which carries the pane's root style in its `<html>` tag, so it never paints uncapped.
     ///
     /// ## The scroll measurement — do NOT simplify this back to `load_html`
     ///
@@ -730,11 +749,13 @@ impl PaneInner {
     ///
     /// ## The patch and the full load
     ///
-    /// Every page shares the one head core builds once, so a body patched into a loaded
-    /// page always lands under the head it was rendered for. The caller's
+    /// Every page of a theme shares the head core builds once for it, so a body patched into a
+    /// page loaded in its pane's theme lands under the head it was rendered for. The caller's
     /// [`preview_ui::document_update`] forces a full load for a first load, a source switch,
-    /// which needs the new file's base URI, and a waiting cross-file fragment, which needs a
-    /// `LoadEvent::Finished` edge. A JSON encoding that fails falls back to a full load too.
+    /// which needs the new file's base URI, a waiting cross-file fragment, which needs a
+    /// `LoadEvent::Finished` edge, and a theme change, which needs the theme's head. A theme
+    /// change of one source carries the scroll the page last reported across that load, as a
+    /// pending scroll. A JSON encoding that fails falls back to a full load too.
     ///
     /// ## The base URI
     ///
@@ -795,6 +816,7 @@ impl PaneInner {
         body: &str,
         source_path: &str,
         update: DocumentUpdate,
+        theme: PreviewTheme,
     ) {
         let Some((view, root_style)) = ({
             let panes = self.panes.borrow();
@@ -837,10 +859,7 @@ impl PaneInner {
         if let Some(p) = self.panes.borrow().get(&pane_id) {
             p.app_loads.borrow_mut().issue(base.as_deref());
         }
-        view.load_html(
-            &preview_page(PreviewTheme::Traditional, body, &root_style),
-            base.as_deref(),
-        );
+        view.load_html(&preview_page(theme, body, &root_style), base.as_deref());
     }
 }
 

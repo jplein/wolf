@@ -42,11 +42,11 @@ use wolf_core::{
     Cell, Cmdline, CmdlineChunk, Command, FileEntry, Grid, GridFrame, HlAttr, InputEvent, Key,
     KeyEvent, LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, MruRanks,
     NavHistory, NavTarget, OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo,
-    Pum, PumItem, RestorePhase, Rgb, ScrollDirection, ScrollEvent, ScrollRows, SearchMatch,
-    SearchOptions, SessionId, Snapshot, SplitOrientation, TabFiles, TabId, TerminalCell,
-    TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle, TerminalId,
-    TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar, TerminalTarget,
-    Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor, DRAWER_SHARE,
+    PreviewTheme, Pum, PumItem, RestorePhase, Rgb, ScrollDirection, ScrollEvent, ScrollRows,
+    SearchMatch, SearchOptions, SessionId, Snapshot, SplitOrientation, TabFiles, TabId,
+    TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle,
+    TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar,
+    TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor, DRAWER_SHARE,
 };
 
 /// A path with a space and non-ASCII letters.
@@ -120,6 +120,7 @@ fn split_content() -> TabContent {
                 Node::Pane(Pane::Preview {
                     path: ODD_PATH.to_owned(),
                     scroll: Some(0.25),
+                    theme: PreviewTheme::Modern,
                 }),
                 Node::Pane(Pane::Terminal {
                     path: ODD_PATH.to_owned(),
@@ -371,6 +372,12 @@ fn every_call() -> Vec<Call> {
         },
         Call::PaneOp {
             op: PaneOp::ToggleZoom,
+        },
+        Call::PaneOp {
+            op: PaneOp::SetTheme {
+                pane: 2,
+                theme: PreviewTheme::Manuscript,
+            },
         },
         Call::RestorePanes {
             content: split_content(),
@@ -729,12 +736,14 @@ fn two_panes() -> PaneLayout {
                 win: 1000,
                 grid: Some(4),
                 terminal: None,
+                theme: Some(PreviewTheme::Manuscript),
             },
             PaneBinding {
                 id: 2,
                 win: 1001,
                 grid: None,
                 terminal: Some(TerminalId(3)),
+                theme: None,
             },
         ],
         active: Some(2),
@@ -1284,7 +1293,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 15,
+        PROTOCOL_VERSION, 16,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

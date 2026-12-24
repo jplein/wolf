@@ -201,7 +201,7 @@ The document deliberately differs from the saved tree's own serde shape, so core
 
 ### Output: the pane layout (core → front-end)
 
-Core keeps each tab's pane model: the tree of editor panes, each pane's window, grid and terminal session, the active pane, the zoom, the drawer and its share, and the restore of a saved tab. `sync_panes`, called from a front-end's wake, advances it from the intents and the snapshot, and the front-end then reads the published `PaneLayout`, a snapshot under a wake. Operations reach it through `pane_op` (split, close, resize, focus, zoom and the drawer), `place_file`, `other_pane_window` and `restore_panes`.
+Core keeps each tab's pane model: the tree of editor panes, each pane's window, grid, terminal session and preview theme, the active pane, the zoom, the drawer and its share, and the restore of a saved tab. `sync_panes`, called from a front-end's wake, advances it from the intents and the snapshot, and the front-end then reads the published `PaneLayout`, a snapshot under a wake. Operations reach it through `pane_op` (split, close, resize, focus, zoom, the drawer and a preview pane's theme), `place_file`, `other_pane_window` and `restore_panes`.
 
 The front-end keeps painting, the pixel geometry of each pane from the weights, divider dragging, sizing each grid and session from its pane, keyboard focus and the pane area's size in cells, which it reports. Both front-ends read the layout. [Pane model](pane-model.md) is the contract.
 
@@ -215,7 +215,7 @@ A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`
 
 Core renders each previewed source's body itself, on its own runtime, whenever the source's `changedtick` or the code highlights' colours change, and publishes it in `Snapshot.preview_bodies`, keyed by `source_bufnr`, with a `version` that rises with every publish.
 
-A front-end joins `previews` to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load asks core for the page with `preview_page(source_bufnr, root_style)`. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
+A front-end joins `previews` to `preview_bodies` by `source_bufnr`, and reloads a preview pane when its body's version moves or its pane's theme changes: it swaps the pushed body into the page it loaded, and a theme change takes the full-load path. For a full load it asks core for the page in its pane's theme, `preview_page(source_bufnr, theme, root_style)`. Core builds each theme's head once, with CSS and fonts inlined, and every page of a theme shares that theme's head, so a front-end may replace only the body while its pane's theme holds.
 
 What a previewed document may do — the content security policy in that head, page script off in both web views, the cancelling of every navigation a front-end did not issue, core's classification of a clicked link, and the `wolf-preview:` URL scheme through which core serves a page's images under its guard — is specified in [Preview trust](preview-trust.md).
 

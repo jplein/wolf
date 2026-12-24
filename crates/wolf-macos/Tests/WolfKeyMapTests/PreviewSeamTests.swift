@@ -10,7 +10,7 @@ final class PreviewSeamTests: XCTestCase {
 
   func testFirstBindNeedsReload() {
     let current: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5)
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional")
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: current, loaded: [:])),
@@ -23,9 +23,9 @@ final class PreviewSeamTests: XCTestCase {
   func testEmptyLoadedReloadsEveryCurrentWin() {
     // An empty `loaded` map, as before any load, must reload every bound preview window.
     let current: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5),
-      11: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 6),
-      12: PreviewSeam.PreviewLoad(sourceBufnr: 3, bodyVersion: 7),
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional"),
+      11: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 6, theme: "traditional"),
+      12: PreviewSeam.PreviewLoad(sourceBufnr: 3, bodyVersion: 7, theme: "traditional"),
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: current, loaded: [:])),
@@ -37,10 +37,10 @@ final class PreviewSeamTests: XCTestCase {
 
   func testSourceBufnrChangedSameVersionNeedsReload() {
     let loaded: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5)
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional")
     ]
     let current: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 5)
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 5, theme: "traditional")
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: current, loaded: loaded)),
@@ -52,10 +52,10 @@ final class PreviewSeamTests: XCTestCase {
 
   func testVersionAdvancedSameBufnrNeedsReload() {
     let loaded: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5)
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional")
     ]
     let current: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 6)
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 6, theme: "traditional")
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: current, loaded: loaded)),
@@ -67,10 +67,10 @@ final class PreviewSeamTests: XCTestCase {
 
   func testIdenticalIsNoReload() {
     let loaded: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5)
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional")
     ]
     let current: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5)
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional")
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: current, loaded: loaded)),
@@ -82,12 +82,12 @@ final class PreviewSeamTests: XCTestCase {
 
   func testMultipleWinsIndependent() {
     let loaded: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5),
-      11: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 6),
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional"),
+      11: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 6, theme: "traditional"),
     ]
     let current: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5),
-      11: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 7),
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional"),
+      11: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 7, theme: "traditional"),
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: current, loaded: loaded)),
@@ -99,12 +99,12 @@ final class PreviewSeamTests: XCTestCase {
 
   func testTwoWinsSameSourceBothReload() {
     let loaded: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5),
-      11: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5),
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional"),
+      11: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional"),
     ]
     let current: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 6),
-      11: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 6),
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 6, theme: "traditional"),
+      11: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 6, theme: "traditional"),
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: current, loaded: loaded)),
@@ -116,11 +116,11 @@ final class PreviewSeamTests: XCTestCase {
 
   func testDroppedWinNotReturned() {
     let loaded: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5),
-      99: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 3),
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional"),
+      99: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 3, theme: "traditional"),
     ]
     let current: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5)
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional")
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: current, loaded: loaded)),
@@ -132,12 +132,31 @@ final class PreviewSeamTests: XCTestCase {
 
   func testEmptyCurrentIsNoReload() {
     let loaded: [Int64: PreviewSeam.PreviewLoad] = [
-      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5)
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional")
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: [:], loaded: loaded)),
       Set<Int64>(),
       "no current previews means nothing to reload regardless of prior loads")
+  }
+
+  // MARK: - winsNeedingReload: a pane's theme changed at an equal source and version (S1)
+
+  func testAThemeChangeAloneNeedsReload() {
+    let loaded: [Int64: PreviewSeam.PreviewLoad] = [
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional"),
+      11: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 6, theme: "modern"),
+    ]
+    let current: [Int64: PreviewSeam.PreviewLoad] = [
+      10: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "manuscript"),
+      11: PreviewSeam.PreviewLoad(sourceBufnr: 2, bodyVersion: 6, theme: "modern"),
+    ]
+    XCTAssertEqual(
+      Set(PreviewSeam.winsNeedingReload(current: current, loaded: loaded)),
+      Set<Int64>([10]),
+      "win 10's pane changed theme at the same source and version, and must reload in the new"
+        + " one; win 11's three fields are its last load's and must not. An empty set leaves"
+        + " win 10's page in the old theme")
   }
 
   // MARK: - clickFocus: the message-handler name is the pane-focus channel

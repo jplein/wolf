@@ -19,6 +19,8 @@
 //! The id → ex_command mapping is stored EXPLICITLY as data in [`COMMAND_SPECS`]
 //! (no snake→Pascal transform code), so the registry is the single source of truth.
 
+use crate::markdown::PreviewTheme;
+
 /// Emits the [`Command`] enum unchanged and, for the tests, `EXPECTED_COMMAND_COUNT`, its
 /// number of variants.
 ///
@@ -166,6 +168,15 @@ declare_commands! {
         /// Rename the focused pane's terminal, the drawer's included, or open the terminal
         /// picker to rename one of the tab's terminals when the focused pane is no terminal.
         RenameTerminal,
+        /// Set the active preview pane's theme to Traditional and make it the default
+        /// (`specs/pane-model.md#preview-themes`); nothing on a pane that is not a preview.
+        PreviewThemeTraditional,
+        /// Set the active preview pane's theme to Modern and make it the default
+        /// (`specs/pane-model.md#preview-themes`); nothing on a pane that is not a preview.
+        PreviewThemeModern,
+        /// Set the active preview pane's theme to Manuscript and make it the default
+        /// (`specs/pane-model.md#preview-themes`); nothing on a pane that is not a preview.
+        PreviewThemeManuscript,
     }
 }
 
@@ -483,6 +494,27 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         title: "Rename Terminal…",
         menu: MenuGroup::View,
     },
+    CommandSpec {
+        command: Command::PreviewThemeTraditional,
+        id: "preview_theme_traditional",
+        ex_command: "WolfPreviewThemeTraditional",
+        title: "Preview Theme: Traditional",
+        menu: MenuGroup::View,
+    },
+    CommandSpec {
+        command: Command::PreviewThemeModern,
+        id: "preview_theme_modern",
+        ex_command: "WolfPreviewThemeModern",
+        title: "Preview Theme: Modern",
+        menu: MenuGroup::View,
+    },
+    CommandSpec {
+        command: Command::PreviewThemeManuscript,
+        id: "preview_theme_manuscript",
+        ex_command: "WolfPreviewThemeManuscript",
+        title: "Preview Theme: Manuscript",
+        menu: MenuGroup::View,
+    },
 ];
 
 impl Command {
@@ -503,6 +535,18 @@ impl Command {
             .iter()
             .find(|spec| spec.command == self)
             .expect("every Command variant has a COMMAND_SPECS row")
+    }
+
+    /// The theme a Preview Theme command sets the active preview pane to, or `None` for any
+    /// other command.
+    #[must_use]
+    pub fn preview_theme(self) -> Option<PreviewTheme> {
+        match self {
+            Command::PreviewThemeTraditional => Some(PreviewTheme::Traditional),
+            Command::PreviewThemeModern => Some(PreviewTheme::Modern),
+            Command::PreviewThemeManuscript => Some(PreviewTheme::Manuscript),
+            _ => None,
+        }
     }
 }
 

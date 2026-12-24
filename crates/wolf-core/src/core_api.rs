@@ -22,6 +22,7 @@ use crate::ids::{SessionId, TabId};
 use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::Liveness;
+use crate::markdown::PreviewTheme;
 use crate::mru::FileEntry;
 use crate::nav_history::MenuRow;
 use crate::open_channel::OpenWait;
@@ -95,10 +96,10 @@ pub trait CoreApi {
     #[must_use]
     fn preview_body(&self, source_bufnr: i64) -> Option<PreviewBody>;
 
-    /// The preview page around that body. Through a client: the replica's published snapshot.
-    /// See [`WolfCore::preview_page`].
+    /// The preview page around that body, in `theme`. Through a client: the replica's published
+    /// snapshot. See [`WolfCore::preview_page`].
     #[must_use]
-    fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String;
+    fn preview_page(&self, source_bufnr: i64, theme: PreviewTheme, root_style: &str) -> String;
 
     /// The image `uri` a preview in `win` asked for. Through a client: a request. See
     /// [`WolfCore::preview_asset`].

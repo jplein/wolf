@@ -129,6 +129,7 @@ fn preview(path: &str, scroll: f64) -> Node {
     Node::Pane(Pane::Preview {
         path: path.to_owned(),
         scroll: Some(scroll),
+        theme: wolf_core::PreviewTheme::Traditional,
     })
 }
 

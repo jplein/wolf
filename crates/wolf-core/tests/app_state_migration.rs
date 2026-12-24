@@ -102,6 +102,7 @@ fn old_state() -> WindowState {
                     Node::Pane(Pane::Preview {
                         path: format!("{DIR_A}/one.md"),
                         scroll: Some(0.5),
+                        theme: wolf_core::PreviewTheme::Traditional,
                     }),
                 ],
             })),

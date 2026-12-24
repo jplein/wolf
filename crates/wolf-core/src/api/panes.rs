@@ -3,9 +3,10 @@
 //!
 //! `specs/pane-model.md` is the contract. Each step reads one owned [`View`] of core, with the
 //! report count read before the snapshot, and runs the model with no lock held. No model borrow
-//! is held while an effect runs: a blocking effect's answer goes back into the model. After each
-//! step that publishes, core captures the pane the focus left and saves its tab
-//! (`crate::api::saved_tab`).
+//! is held while an effect runs: a blocking effect's answer goes back into the model. A theme
+//! effect reads or writes `wolf.sqlite` on the caller's thread, as a palette activation's
+//! `CommandMru::record` does. After each step that publishes, core captures the pane the focus
+//! left and saves its tab (`crate::api::saved_tab`).
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -228,6 +229,18 @@ impl WolfCore {
                     let win = self.open_split_left(&path);
                     let view = self.pane_view_now();
                     self.pane_model.borrow_mut().split_left_done(win, &view)
+                }
+                PaneEffect::ReadDefaultTheme => {
+                    let theme = self.preview_theme.read_default();
+                    let view = self.pane_view_now();
+                    self.pane_model
+                        .borrow_mut()
+                        .theme_new_previews(theme, &view);
+                    Vec::new()
+                }
+                PaneEffect::WriteDefaultTheme(theme) => {
+                    self.preview_theme.write_default(theme);
+                    Vec::new()
                 }
             };
             for effect in next.into_iter().rev() {

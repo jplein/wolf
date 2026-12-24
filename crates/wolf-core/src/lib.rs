@@ -19,6 +19,7 @@
 //! - [`mod@cell_shapes`]: the shapes both front-ends draw in place of the font.
 //! - [`command`]: the canonical, GUI-free command registry ([`Command`]).
 //! - [`command_mru`]: the global command-palette MRU cache (SQLite).
+//! - [`preview_theme`]: the default preview theme (SQLite).
 //! - [`buffer_picker`]: pure candidate assembly + ranking for the buffer picker.
 //! - [`palette`]: pure candidate assembly + ranking for the command palette.
 //! - [`mod@pane_status`]: pure display-string math for the per-pane statusbar.
@@ -112,6 +113,7 @@ pub mod palette;
 pub mod pane_model;
 pub mod pane_status;
 pub mod preview;
+pub mod preview_theme;
 mod pump;
 pub mod rank;
 mod recency;
@@ -184,6 +186,7 @@ pub use pane_model::{
     DROP_ZONE_SHARE, MAX_RESTORE_DEPTH, MAX_RESTORE_LEAVES, MIN_PANE_COLS, MIN_PANE_ROWS,
 };
 pub use pane_status::{pane_status, PaneStatus, NO_NAME};
+pub use preview_theme::PreviewThemeStore;
 pub use pump::SAVE_AS_AFTER_RESTART;
 pub use rank::{rank_matches, rank_matches_top_n, Match, MatchKey, MruRanks};
 pub use recent_dirs::{RecentDirs, RecentFolder, RECENT_DIRS_LIMIT};

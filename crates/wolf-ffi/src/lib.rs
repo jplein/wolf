@@ -427,6 +427,9 @@ mod ffi {
         fn pane_resize_drawer(&self, share: f64);
         // Makes pane `pane` active at once and moves Neovim to its window.
         fn pane_focus(&self, pane: u64);
+        // Sets the active pane's theme to Preview Theme command `command_kind`'s, and the default;
+        // nothing for another command or a pane that is not a preview.
+        fn apply_preview_theme_command(&self, command_kind: u8);
         // The pane area's size in cells, which a resize keeps the smallest pane in.
         fn pane_set_area(&self, cols: u16, rows: u16);
         // Moves tree pane `pane` to edge `edge`, a `pane_edge` discriminant, of tree pane `target`;
@@ -643,9 +646,9 @@ mod ffi {
         // The body core last pushed for Markdown buffer `source_bufnr`, swapped into a loaded page.
         // A snapshot read; empty before a push or when the core is gone.
         fn preview_body(&self, source_bufnr: i64) -> String;
-        // The whole page around that body with `root_style` on its `<html>` tag, for a full load.
-        // A snapshot read; empty before a push or when the core is gone.
-        fn preview_page(&self, source_bufnr: i64, root_style: String) -> String;
+        // The page around that body for a full load, in theme `theme`, a `pane_themes` name (any
+        // other reads as Traditional), with `root_style` on its `<html>`. A snapshot read.
+        fn preview_page(&self, source_bufnr: i64, theme: String, root_style: String) -> String;
         // The colour custom properties of a preview page's root style, from core's resolved
         // preview colours; `""` until Neovim reports them.
         fn preview_colour_properties(&self) -> String;
@@ -1408,6 +1411,11 @@ mod ffi {
         fn pane_wins(&self) -> Vec<i64>;
         fn pane_grids(&self) -> Vec<u64>;
         fn pane_terminals(&self) -> Vec<u64>;
+        // Per bound pane, as above: its preview theme's name, "" until it first previews.
+        fn pane_themes(&self) -> Vec<String>;
+        // Every theme a pane may take, Traditional first, by name and by display name.
+        fn theme_names(&self) -> Vec<String>;
+        fn theme_titles(&self) -> Vec<String>;
         // A `restore_phase` discriminant.
         fn restore(&self) -> u8;
     }
@@ -2366,7 +2374,11 @@ pub fn wolf_ffi_app_state_push_pane(kind: u8, path: String, weight: f64) {
                 cursor: None,
                 top_line: None,
             },
-            pane_kind::PREVIEW => app::Pane::Preview { path, scroll: None },
+            pane_kind::PREVIEW => app::Pane::Preview {
+                path,
+                scroll: None,
+                theme: wolf_core::PreviewTheme::Traditional,
+            },
             pane_kind::TERMINAL => app::Pane::Terminal {
                 path,
                 number: None,

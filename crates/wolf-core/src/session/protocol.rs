@@ -39,7 +39,7 @@ use crate::terminal::{
 /// client ends its connection at a message it cannot decode.
 /// `frozen_messages_are_the_contracts_bytes` in `crates/wolf-core/tests/session_protocol.rs`
 /// asserts the value, so a raise changes that check too.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

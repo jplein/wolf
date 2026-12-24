@@ -321,16 +321,24 @@ fn a_previewed_source_gets_a_pushed_body_case<C: CoreApi>(p: Pushed<C>) {
         "the pushed body must carry none of the page around it; it starts {:?}",
         body.chars().take(160).collect::<String>()
     );
-    let page = p.core.preview_page(p.src, "");
-    let expected = preview_page(PreviewTheme::Traditional, &body, "");
+    let page = p.core.preview_page(p.src, PreviewTheme::Manuscript, "");
+    let expected = preview_page(PreviewTheme::Manuscript, &body, "");
+    let traditional = preview_page(PreviewTheme::Traditional, &body, "");
     assert!(
         page == expected,
-        "core's page for the source must be markdown::preview_page of its pushed body; core's is \
-         {} bytes and the composed one {}",
+        "core's page for the source in Manuscript must be markdown::preview_page of its pushed \
+         body in Manuscript; core's is {} bytes and the composed one {}{}",
         page.len(),
-        expected.len()
+        expected.len(),
+        if page == traditional {
+            ", and core's is the page in Traditional"
+        } else {
+            ""
+        }
     );
-    let none = p.core.preview_page(p.src + 1000, "");
+    let none = p
+        .core
+        .preview_page(p.src + 1000, PreviewTheme::Traditional, "");
     assert!(
         none.is_empty(),
         "a source with no pushed body must have the empty page, got {} bytes",

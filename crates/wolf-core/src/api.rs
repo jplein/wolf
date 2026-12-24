@@ -46,6 +46,7 @@ use crate::preview::asset::{
     asset_mime, asset_path_for, asset_root, resolve_asset, PreviewAsset, PREVIEW_ASSET_MAX_BYTES,
 };
 use crate::preview::PreviewRenderer;
+use crate::preview_theme::PreviewThemeStore;
 use crate::pump::{Pump, PumpTarget, Queued, QueuedInput, Turn};
 use crate::recency::RecencyWriter;
 use crate::recent_dirs::RecentDirs;
@@ -276,6 +277,10 @@ pub struct WolfCore {
     /// nothing auto-records into it; only an explicit palette activation records via
     /// the handle handed out by [`WolfCore::command_mru`].
     command_mru: CommandMru,
+    /// The default preview theme (`preview_theme` in `<state_dir>/wolf.sqlite`), read when a pane
+    /// first previews and written when a preview pane's theme is set. Read anew each time, since
+    /// a session server of another process may have set it.
+    preview_theme: PreviewThemeStore,
     /// The configured working directory: the file picker's FALLBACK search root
     /// and the FALLBACK `directory` scope for MRU records/reads. The live search
     /// root (and MRU directory scope) is the tracked
@@ -440,15 +445,16 @@ fn raise_descriptor_limit() {
     });
 }
 
-/// `MruStore`, `RecentDirs` and `CommandMru` on one `wolf.sqlite` connection, or disabled
-/// stores when [`state_dir`] cannot be resolved.
+/// `MruStore`, `RecentDirs`, `CommandMru` and `PreviewThemeStore` on one `wolf.sqlite`
+/// connection, or disabled stores when [`state_dir`] cannot be resolved.
 /// See notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores
-pub(crate) fn open_stores() -> (MruStore, RecentDirs, CommandMru) {
+pub(crate) fn open_stores() -> (MruStore, RecentDirs, CommandMru, PreviewThemeStore) {
     let Some(dir) = state_dir() else {
         return (
             MruStore::disabled(),
             RecentDirs::disabled(),
             CommandMru::disabled(),
+            PreviewThemeStore::disabled(),
         );
     };
     let table = Table::open_all(
@@ -457,12 +463,14 @@ pub(crate) fn open_stores() -> (MruStore, RecentDirs, CommandMru) {
             &crate::mru::TABLE,
             &crate::recent_dirs::TABLE,
             &crate::command_mru::TABLE,
+            &crate::preview_theme::TABLE,
         ],
     );
     (
         MruStore::with_table(table.clone()),
         RecentDirs::with_table(table.clone()),
-        CommandMru::with_table(table),
+        CommandMru::with_table(table.clone()),
+        PreviewThemeStore::with_table(table),
     )
 }
 
@@ -516,7 +524,7 @@ impl WolfCore {
         crate::state::keep_state_private();
         // The pump hands opens to `recency` and the redraw handler cwd changes; only palette
         // activation records into `command_mru`, on its caller's thread.
-        let (mru, recent_dirs, command_mru) = open_stores();
+        let (mru, recent_dirs, command_mru, preview_theme) = open_stores();
         let recency = RecencyWriter::spawn(runtime.handle(), mru.clone(), recent_dirs.clone());
 
         // Routed `wolf_fs_changed` by the redraw handler; owns the `wolf-fs-watch` thread. Built on
@@ -643,6 +651,7 @@ impl WolfCore {
             recent_dirs,
             nav_history,
             command_mru,
+            preview_theme,
             cwd,
             rpc_timeout,
             liveness,
@@ -892,14 +901,16 @@ impl WolfCore {
             .cloned()
     }
 
-    /// The whole preview page around the body core last pushed for `source_bufnr`
-    /// ([`crate::markdown::preview_page`] in [`PreviewTheme::Traditional`]), with `root_style` on
-    /// its `<html>` tag, or the empty string when no body is pushed.
+    /// The whole preview page around the body core last pushed for `source_bufnr`, in `theme`
+    /// ([`crate::markdown::preview_page`]), with `root_style` on its `<html>` tag, or the empty
+    /// string when no body is pushed.
     ///
-    /// A front-end loads it for a full load and swaps later bodies into it. Reaches no Neovim.
+    /// A front-end passes its pane's [`PaneBinding::theme`](crate::PaneBinding::theme), loads the
+    /// page for a full load, and swaps later bodies into it while that theme holds. Reaches no
+    /// Neovim.
     #[must_use]
-    pub fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String {
-        preview_page_of(self.preview_body(source_bufnr).as_ref(), root_style)
+    pub fn preview_page(&self, source_bufnr: i64, theme: PreviewTheme, root_style: &str) -> String {
+        preview_page_of(self.preview_body(source_bufnr).as_ref(), theme, root_style)
     }
 
     /// The image `uri`, a [`PREVIEW_SCHEME`](crate::preview::PREVIEW_SCHEME) URI a preview page
@@ -2504,11 +2515,13 @@ pub(crate) fn preview_source(snap: &Snapshot, win: i64) -> Option<PathBuf> {
 }
 
 /// [`WolfCore::preview_page`] around `body`, or the empty string for none.
-pub(crate) fn preview_page_of(body: Option<&PreviewBody>, root_style: &str) -> String {
+pub(crate) fn preview_page_of(
+    body: Option<&PreviewBody>,
+    theme: PreviewTheme,
+    root_style: &str,
+) -> String {
     match body {
-        Some(body) => {
-            crate::markdown::preview_page(PreviewTheme::Traditional, &body.body, root_style)
-        }
+        Some(body) => crate::markdown::preview_page(theme, &body.body, root_style),
         None => String::new(),
     }
 }
@@ -2610,7 +2623,7 @@ impl CoreApi for WolfCore {
         fn set_background(&self, dark: bool);
         fn list_buffers(&self) -> Vec<BufInfo>;
         fn preview_body(&self, source_bufnr: i64) -> Option<PreviewBody>;
-        fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String;
+        fn preview_page(&self, source_bufnr: i64, theme: PreviewTheme, root_style: &str) -> String;
         fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset>;
         fn open_preview(&self) -> i64;
         fn request_close_tab(&self) -> CloseTabAnswer;

@@ -23,10 +23,11 @@ use wolf_core::markdown::preview_colour_properties;
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
-    drop_target, may_drag_pane, CloseTabAnswer, CommandMru, InputEvent, Key, KeyEvent, Liveness,
-    MouseAction, MouseButton, MouseEvent, OpenTarget, OtherSide, PaneOp, PaneRect, ScrollDirection,
-    ScrollEvent, SearchOptions, SessionId, SplitOrientation, TabId, TerminalCommand, TerminalId,
-    TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalTarget, UnsavedAnswer,
+    drop_target, may_drag_pane, CloseTabAnswer, Command, CommandMru, InputEvent, Key, KeyEvent,
+    Liveness, MouseAction, MouseButton, MouseEvent, OpenTarget, OtherSide, PaneOp, PaneRect,
+    PreviewTheme, ScrollDirection, ScrollEvent, SearchOptions, SessionId, SplitOrientation, TabId,
+    TerminalCommand, TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent,
+    TerminalTarget, UnsavedAnswer, COMMAND_SPECS,
 };
 
 impl WolfCoreHandle {
@@ -472,6 +473,28 @@ impl WolfCoreHandle {
     /// its window.
     pub fn pane_focus(&self, pane: u64) {
         guarded(Some(self), (), || self.pane_op(PaneOp::Focus(pane)))
+    }
+
+    /// Sets the active pane's theme to the theme of the Preview Theme command whose
+    /// `command_kind` discriminant is `command_kind`, and makes it the default, through
+    /// [`PaneOp::SetTheme`]. Nothing for another command, with no active pane, for a pane that is
+    /// not a preview, or once the core is shut down.
+    pub fn apply_preview_theme_command(&self, command_kind: u8) {
+        guarded(Some(self), (), || {
+            let theme = COMMAND_SPECS
+                .iter()
+                .map(|spec| spec.command)
+                .find(|c| FfiCommand::from_command(*c).kind() == command_kind)
+                .and_then(Command::preview_theme);
+            let active = self
+                .core
+                .borrow()
+                .as_ref()
+                .and_then(|core| core.pane_layout().active);
+            if let (Some(theme), Some(pane)) = (theme, active) {
+                self.pane_op(PaneOp::SetTheme { pane, theme });
+            }
+        })
     }
 
     /// Reports the pane area's size in cells, which a resize keeps the smallest pane in.
@@ -1612,18 +1635,20 @@ impl WolfCoreHandle {
         })
     }
 
-    /// The whole page around the body core last pushed for `source_bufnr`, with `root_style` on
-    /// its `<html>` tag, for a full load ([`wolf_core::WolfCore::preview_page`]).
+    /// The whole page around the body core last pushed for `source_bufnr`, in the theme named
+    /// `theme`, with `root_style` on its `<html>` tag, for a full load
+    /// ([`wolf_core::WolfCore::preview_page`]). A name no theme has reads as Traditional
+    /// ([`PreviewTheme::from_name`]).
     ///
     /// A snapshot read, with no RPC. Returns the empty string before core pushed a body, or once
     /// the core has been shut down.
     #[must_use]
-    pub fn preview_page(&self, source_bufnr: i64, root_style: String) -> String {
+    pub fn preview_page(&self, source_bufnr: i64, theme: String, root_style: String) -> String {
         guarded(Some(self), String::new(), || {
-            self.core
-                .borrow()
-                .as_ref()
-                .map_or_else(String::new, |c| c.preview_page(source_bufnr, &root_style))
+            let theme = PreviewTheme::from_name(&theme);
+            self.core.borrow().as_ref().map_or_else(String::new, |c| {
+                c.preview_page(source_bufnr, theme, &root_style)
+            })
         })
     }
 

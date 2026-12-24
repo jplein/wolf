@@ -538,6 +538,7 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
             Node::Pane(Pane::Preview {
                 path: doc.clone(),
                 scroll: None,
+                theme: wolf_core::PreviewTheme::Traditional,
             }),
         ],
     });

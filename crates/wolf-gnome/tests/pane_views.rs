@@ -2,7 +2,8 @@
 //! the views of its rebuilt leaves through `wolf_core::saved_tab::restored_views`, which the
 //! GNOME pane view uses, the preview scroll report `wolf_gnome::preview_ui` reads and the
 //! script it applies a saved scroll with (`specs/application-state.md` §2, §4 and §5), and which
-//! load restores a recorded scroll.
+//! load restores a recorded scroll; and that a pane's theme change reloads its page in full,
+//! carrying the page's last reported scroll across (`specs/pane-model.md#preview-themes`).
 //!
 //! Pure: no display, no Neovim and no WebKit. Every expected value is written out by hand, and
 //! pane ids are chosen apart from every index asserted on. Whether the page posts and applies a
@@ -12,10 +13,10 @@ use std::collections::HashMap;
 
 use wolf_core::app_state::{Cursor, Layout, Node, Pane, PaneOrientation};
 use wolf_core::saved_tab::{restored_views, PaneView};
-use wolf_core::PaneId;
+use wolf_core::{PaneId, PreviewTheme};
 use wolf_gnome::preview_ui::{
-    arrives, reported_scroll, scroll_to_fraction_js, PreviewLoad, SCROLL_REPORT_HANDLER,
-    SCROLL_REPORT_JS,
+    arrives, changes_theme, document_update, needs_reload, reported_scroll, scroll_to_fraction_js,
+    DocumentUpdate, PreviewLoad, SCROLL_REPORT_HANDLER, SCROLL_REPORT_JS,
 };
 
 /// E12a and E12b: only a leaf whose saved fields make a whole view seeds one, keyed by the
@@ -34,6 +35,7 @@ fn restored_views_seed_each_restored_leaf() {
             Node::Pane(Pane::Preview {
                 path: "/p/a.md".to_owned(),
                 scroll: Some(0.5),
+                theme: PreviewTheme::Traditional,
             }),
             Node::Pane(Pane::Edit {
                 path: "/p/b.md".to_owned(),
@@ -134,21 +136,25 @@ fn the_scroll_scripts_name_one_handler_and_a_finite_fraction() {
 }
 
 /// T15: a load arrives, and restores the scroll the pane's history recorded, on a first load or a
-/// source switch, unless a cross-file fragment waits, which wins. The same table is
+/// source switch, unless a cross-file fragment waits, which wins, and a theme change of one source
+/// is none (G1d). The same table is
 /// `PreviewScrollSeamTests.testArrivesOnAFirstLoadOrASourceSwitch` on macOS.
 #[test]
 fn a_load_arrives_on_a_first_load_or_a_source_switch() {
     let a = PreviewLoad {
         source_bufnr: 7,
         body_version: 3,
+        theme: PreviewTheme::Traditional,
     };
     let a_later = PreviewLoad {
         source_bufnr: 7,
         body_version: 4,
+        theme: PreviewTheme::Traditional,
     };
     let b = PreviewLoad {
         source_bufnr: 9,
         body_version: 3,
+        theme: PreviewTheme::Traditional,
     };
     let rows = [
         (1, None, false, true, "a first load is an arrival"),
@@ -180,12 +186,130 @@ fn a_load_arrives_on_a_first_load_or_a_source_switch() {
             false,
             "a source switch with a fragment waiting is no arrival: the fragment wins",
         ),
+        (
+            6,
+            Some(PreviewLoad {
+                theme: PreviewTheme::Modern,
+                ..a
+            }),
+            false,
+            false,
+            "the same source in another theme is no arrival, so a theme change keeps the page's \
+             place",
+        ),
     ];
     for (row, loaded, fragment_pending, want, why) in rows {
         let got = arrives(a, loaded, fragment_pending);
         assert_eq!(
             got, want,
             "row {row}: arrives(current {a:?}, loaded {loaded:?}, fragment_pending \
+             {fragment_pending}) is {got}, want {want}: {why}"
+        );
+    }
+}
+
+/// Source 7's body 3, loaded in `theme`.
+fn seven_in(theme: PreviewTheme) -> PreviewLoad {
+    PreviewLoad {
+        source_bufnr: 7,
+        body_version: 3,
+        theme,
+    }
+}
+
+/// G1a: a pane whose theme changed reloads, though its source and body are the same.
+#[test]
+fn a_theme_change_needs_a_reload() {
+    let (modern, traditional) = (
+        seven_in(PreviewTheme::Modern),
+        seven_in(PreviewTheme::Traditional),
+    );
+    assert!(
+        needs_reload(Some(modern), Some(traditional)),
+        "a load of {modern:?} over a page loaded as {traditional:?} must reload; false means a \
+         theme chosen for the pane leaves its page in the old one"
+    );
+    assert!(
+        !needs_reload(Some(traditional), Some(traditional)),
+        "a load equal to the loaded page, {traditional:?}, must not reload"
+    );
+}
+
+/// G1b: a theme change takes the full load, since the page's head is its theme's, and a body of
+/// the same source in the same theme may be swapped in place.
+#[test]
+fn a_theme_change_takes_the_full_load() {
+    let (modern, traditional) = (
+        seven_in(PreviewTheme::Modern),
+        seven_in(PreviewTheme::Traditional),
+    );
+    let got = document_update(modern, Some(traditional), false);
+    assert_eq!(
+        got,
+        DocumentUpdate::FullLoad,
+        "{modern:?} over a page loaded as {traditional:?}, with no fragment waiting, must take \
+         the full load; InPlaceEligible swaps the body under Traditional's head"
+    );
+    let got = document_update(traditional, Some(traditional), false);
+    assert_eq!(
+        got,
+        DocumentUpdate::InPlaceEligible,
+        "{traditional:?} over a page loaded the same must be eligible for the in-place swap"
+    );
+}
+
+/// G1c: only a theme change of the document the view holds, with no fragment waiting, carries
+/// the page's last reported scroll across its full load.
+#[test]
+fn only_a_theme_change_of_one_source_carries_the_scroll() {
+    let modern = seven_in(PreviewTheme::Modern);
+    let traditional = seven_in(PreviewTheme::Traditional);
+    let other_source = PreviewLoad {
+        source_bufnr: 9,
+        ..traditional
+    };
+    let rows = [
+        (
+            1,
+            Some(traditional),
+            false,
+            true,
+            "a theme change of one source",
+        ),
+        (
+            2,
+            Some(other_source),
+            false,
+            false,
+            "a source switch with a theme change, whose scroll is another document's",
+        ),
+        (
+            3,
+            Some(traditional),
+            true,
+            false,
+            "a theme change with a fragment waiting, which the fragment's scroll wins",
+        ),
+        (
+            4,
+            None,
+            false,
+            false,
+            "a first load, with no page to carry from",
+        ),
+        (
+            5,
+            Some(modern),
+            false,
+            false,
+            "the same theme, which needs no carry",
+        ),
+    ];
+    for (row, loaded, fragment_pending, want, why) in rows {
+        let got = changes_theme(modern, loaded, fragment_pending);
+        assert_eq!(
+            got, want,
+            "row {row}: changes_theme(current {modern:?}, loaded {loaded:?}, fragment_pending \
              {fragment_pending}) is {got}, want {want}: {why}"
         );
     }

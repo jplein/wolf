@@ -14,6 +14,8 @@
 //! - A terminal pane's `number` and `name` are written under those keys when set, and neither
 //!   is written when unset, as a pane an older build saved holds them.
 //! - A window's `minimized` is written only when `true`, and reads `false` when absent.
+//! - A preview pane's `theme` is written by name only when it is not Traditional, and reads as
+//!   Traditional when absent, naming no theme or not a string.
 //! - Every window and tab writes its `id`, and one read with an `id` absent or malformed takes a
 //!   fresh one, so the row still parses.
 //! - A pane reference is a depth-first pane index or the string `"drawer"`.
@@ -31,7 +33,7 @@ use wolf_core::app_state::{
     SavedWindowState, Sidebar, SidebarMode, Tab, TabContent, TabReference, TabTerminals,
     TerminalLabel, Window, WindowState,
 };
-use wolf_core::{SessionId, TabId, WindowId};
+use wolf_core::{PreviewTheme, SessionId, TabId, WindowId};
 
 /// The window ID of the spec's example.
 const EXAMPLE_WINDOW_ID: &str = "6f1e2a7c-3b9d-4c0e-8a51-2d7f9b4e1c30";
@@ -83,7 +85,8 @@ const TAB_EXAMPLE: &str = r#"{
         "type": "pane",
         "kind": "preview",
         "path": "/home/user/dev/project/README.md",
-        "scroll": 0.25
+        "scroll": 0.25,
+        "theme": "modern"
       }
     ]
   },
@@ -272,6 +275,7 @@ fn the_spec_example_parses_to_its_meaning() {
                     Node::Pane(Pane::Preview {
                         path: readme,
                         scroll: Some(0.25),
+                        theme: PreviewTheme::Modern,
                     }),
                 ],
             })),
@@ -332,6 +336,7 @@ fn optional_fields_read_as_nothing_to_restore() {
             Node::Pane(Pane::Preview {
                 path: "/srv/sparse/notes.md".to_owned(),
                 scroll: None,
+                theme: PreviewTheme::Traditional,
             }),
         ],
         "an edit pane without cursor and top_line, and a preview pane without scroll, must read \
@@ -821,4 +826,63 @@ fn an_id_absent_or_malformed_reads_as_a_fresh_one() {
         all.len(),
         fresh.len() + 2
     );
+}
+
+/// A saved preview leaf of `/p/a.md` in `theme`.
+fn preview_leaf(theme: PreviewTheme) -> Node {
+    Node::Pane(Pane::Preview {
+        path: "/p/a.md".to_owned(),
+        scroll: None,
+        theme,
+    })
+}
+
+/// AS1: a preview pane in Modern writes `"theme":"modern"` and reads back in Modern.
+#[test]
+fn a_preview_pane_writes_its_theme_by_name() {
+    let leaf = preview_leaf(PreviewTheme::Modern);
+    let text = serde_json::to_string(&leaf).expect("a preview leaf serializes");
+    assert!(
+        text.contains(r#""theme":"modern""#),
+        "a preview pane in Modern must write \"theme\":\"modern\", the theme's name; it wrote \
+         {text}"
+    );
+    let back: Node = serde_json::from_str(&text).expect("a written preview leaf parses");
+    assert_eq!(
+        back, leaf,
+        "the preview pane written as {text} must read back in Modern"
+    );
+}
+
+/// AS2: a preview pane in Traditional writes no `theme`.
+#[test]
+fn a_preview_pane_in_traditional_writes_no_theme() {
+    let text = serde_json::to_string(&preview_leaf(PreviewTheme::Traditional))
+        .expect("a preview leaf serializes");
+    let value: Value = serde_json::from_str(&text).expect("the written leaf is JSON");
+    assert!(
+        !object(&value, "the written preview leaf").contains_key("theme"),
+        "a preview pane in Traditional must write no \"theme\", so a tab saved before themes \
+         reads back byte for byte; it wrote {text}"
+    );
+}
+
+/// AS3: a saved preview pane with no `theme`, one naming no theme, or one that is no string reads
+/// in Traditional.
+#[test]
+fn a_missing_or_unknown_theme_reads_as_traditional() {
+    for (what, theme) in [
+        ("with no theme", ""),
+        ("naming no theme", r#","theme":"gothic""#),
+        ("whose theme is a number", r#","theme":7"#),
+    ] {
+        let text = format!(r#"{{"type":"pane","kind":"preview","path":"/p/a.md"{theme}}}"#);
+        let parsed: Result<Node, _> = serde_json::from_str(&text);
+        assert!(
+            matches!(&parsed, Ok(node) if *node == preview_leaf(PreviewTheme::Traditional)),
+            "a saved preview pane {what}, {text}, must read as a preview of /p/a.md in \
+             Traditional, but read {parsed:?}. An error means the row's whole tab is lost to one \
+             theme it cannot read"
+        );
+    }
 }

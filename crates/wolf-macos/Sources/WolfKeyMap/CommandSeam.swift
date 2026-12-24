@@ -101,6 +101,12 @@ public enum CommandKind: CaseIterable {
   /// Rename the focused pane's terminal, the drawer's included, or open the terminal picker to
   /// rename one of the tab's terminals when the focused pane is no terminal.
   case renameTerminal
+  /// Set the active preview pane's theme to Traditional and make it the default.
+  case previewThemeTraditional
+  /// Set the active preview pane's theme to Modern and make it the default.
+  case previewThemeModern
+  /// Set the active preview pane's theme to Manuscript and make it the default.
+  case previewThemeManuscript
 
   /// Maps an FFI command-kind discriminant to its case, or `nil` for any value no case
   /// holds, a retired one included, which is reported, so no command runs. Guards the
@@ -145,6 +151,9 @@ public enum CommandKind: CaseIterable {
     case 36: self = .sessions
     case 37: self = .endSession
     case 38: self = .renameTerminal
+    case 39: self = .previewThemeTraditional
+    case 40: self = .previewThemeModern
+    case 41: self = .previewThemeManuscript
     default:
       UnknownDiscriminant.report(UInt64(ffi), table: "command_kind")
       return nil
@@ -193,6 +202,9 @@ public enum CommandKind: CaseIterable {
     case .sessions: 36
     case .endSession: 37
     case .renameTerminal: 38
+    case .previewThemeTraditional: 39
+    case .previewThemeModern: 40
+    case .previewThemeManuscript: 41
     }
   }
 }

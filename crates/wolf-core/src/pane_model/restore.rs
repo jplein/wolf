@@ -187,6 +187,15 @@ impl PaneModel {
                 self.bind(id, win, view, view.reports);
             }
         }
+        // `decode` walked this tree, so its panes are parallel to `leaf_ids`.
+        let panes = content.root.as_ref().map(Node::panes).unwrap_or_default();
+        for (id, pane) in leaf_ids.iter().zip(panes) {
+            if let (Some(bound), app_state::Pane::Preview { theme, .. }) =
+                (self.bound.get_mut(id), pane)
+            {
+                bound.theme = Some(*theme);
+            }
+        }
         self.restore_extras(&content, &kept, &mut fx);
         fx
     }

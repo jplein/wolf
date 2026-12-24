@@ -10,8 +10,8 @@
 //! of carrying the answers out lives in [`crate::pane_view`].
 //!
 //! Its pure seams are `preview_press`, `edit_press`, `preview_file_press`,
-//! `document_update`, `needs_reload`, `arrives`, `preview_status`, `reported_scroll`,
-//! `scroll_to_fraction_js`, `PreviewLoad` and `AppLoads`.
+//! `document_update`, `needs_reload`, `arrives`, `changes_theme`, `preview_status`,
+//! `reported_scroll`, `scroll_to_fraction_js`, `PreviewLoad` and `AppLoads`.
 //!
 //! ## What a previewed document may do
 //!
@@ -68,11 +68,12 @@
 //! the ABSENT core, which the window's close handler leaves behind, is a classified
 //! arm rather than an early return no headless test could see.
 //!
-//! ## The reload key is a PAIR
+//! ## The reload key is the whole load
 //!
-//! [`PreviewLoad`] carries the source buffer's number as well as the version of the
-//! body core pushed for it. The version moves on every body core pushes, an edit's or a
-//! colour change's, and the bufnr is what [`document_update`]'s source-switch rule reads.
+//! [`PreviewLoad`] carries the source buffer's number and its pane's theme as well as the
+//! version of the body core pushed for it. The version moves on every body core pushes, an
+//! edit's or a colour change's, the bufnr is what [`document_update`]'s source-switch rule
+//! reads, and the theme is what its theme rule reads.
 //!
 //! Nothing on this path may be gated on `Snapshot::seq`: core's publish of a body, and
 //! the `wolf_*` notifications that carry a preview's source, fire the wake without
@@ -93,8 +94,12 @@
 //! A CHANGED SOURCE BUFFER forces a full load because the view's base URI belongs to
 //! the PREVIOUS file (`wolf_core::preview::link::base_uri_for`) and a body swap does not
 //! replace it. Every relative link and image in the new document would resolve against
-//! the old document's directory, and every page shares one head, so nothing else tells
-//! the switch apart. The key is the source BUFNR and never the version.
+//! the old document's directory, and every page of a theme shares one head, so nothing else
+//! tells the switch apart. The key is the source BUFNR and never the version.
+//!
+//! A CHANGED THEME forces a full load because the page's head is its theme's, and a body swap
+//! keeps the head the page loaded with. Such a load of the same source carries the scroll the
+//! page last reported across ([`changes_theme`]), since a `load_html` leaves it at the top.
 //!
 //! ## The saved scroll is pushed by the page, never read
 //!
@@ -117,7 +122,7 @@
 
 use std::path::Path;
 
-use wolf_core::{Liveness, PaneStatus};
+use wolf_core::{Liveness, PaneStatus, PreviewTheme};
 
 /// The prefix a preview pane's statusbar filename carries, matching the name
 /// `runtime/nvim/init.lua` gives the preview scratch buffer so the buffer picker
@@ -183,15 +188,17 @@ pub fn scroll_to_fraction_js(fraction: f64) -> String {
 }
 
 /// What a preview pane's web view was last loaded from: the source buffer's
-/// number AND the version of the body core pushed for it.
+/// number, the version of the body core pushed for it, and the pane's theme.
 ///
-/// Both halves are load-bearing; see the module docs.
+/// Every field is load-bearing; see the module docs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreviewLoad {
     /// The bound source buffer's number.
     pub source_bufnr: i64,
     /// The [`wolf_core::PreviewBody::version`] of the body loaded.
     pub body_version: u64,
+    /// The theme the page is loaded in, its pane's [`wolf_core::PaneBinding::theme`].
+    pub theme: PreviewTheme,
 }
 
 /// What pressing Preview does.
@@ -350,9 +357,10 @@ pub enum DocumentUpdate {
 
 /// Whether a pushed body may be swapped into the view in place.
 ///
-/// Total, and the four rules are ORDERED. `loaded` of `None` is a first load and has
+/// Total, and the five rules are ORDERED. `loaded` of `None` is a first load and has
 /// no loaded page to swap into; a pending fragment needs a real load edge; a
-/// changed source buffer needs a new base URI; everything else is eligible.
+/// changed source buffer needs a new base URI; a theme change replaces the page's head, which
+/// a body swap keeps; everything else is eligible.
 ///
 /// What the final arm preserves, and what changing it to [`DocumentUpdate::FullLoad`]
 /// would cost, was MEASURED: with the in-place swap, `window.scrollY` 2000 was
@@ -378,7 +386,25 @@ pub fn document_update(
     if loaded.source_bufnr != current.source_bufnr {
         return DocumentUpdate::FullLoad;
     }
+    if loaded.theme != current.theme {
+        return DocumentUpdate::FullLoad;
+    }
     DocumentUpdate::InPlaceEligible
+}
+
+/// Whether loading `current` reloads, in another theme, the document the view holds, with no
+/// fragment waiting: such a full load carries the scroll the page last reported across, since a
+/// `load_html` leaves it at the top.
+#[must_use]
+pub fn changes_theme(
+    current: PreviewLoad,
+    loaded: Option<PreviewLoad>,
+    fragment_pending: bool,
+) -> bool {
+    let Some(loaded) = loaded.filter(|_| !fragment_pending) else {
+        return false;
+    };
+    loaded.source_bufnr == current.source_bufnr && loaded.theme != current.theme
 }
 
 /// Whether loading `current` brings a view a document it did not hold: its first load, or a
@@ -990,6 +1016,7 @@ mod tests {
     const SOURCE_A: PreviewLoad = PreviewLoad {
         source_bufnr: 7,
         body_version: 5,
+        theme: PreviewTheme::Traditional,
     };
 
     /// A DIFFERENT source buffer at the SAME body version, which a version-only gate
@@ -997,12 +1024,14 @@ mod tests {
     const SOURCE_B_SAME_VERSION: PreviewLoad = PreviewLoad {
         source_bufnr: 12,
         body_version: 5,
+        theme: PreviewTheme::Traditional,
     };
 
     /// The SAME source buffer one edit later.
     const SOURCE_A_EDITED: PreviewLoad = PreviewLoad {
         source_bufnr: 7,
         body_version: 6,
+        theme: PreviewTheme::Traditional,
     };
 
     /// One [`needs_reload`] table row.
@@ -1142,6 +1171,7 @@ mod tests {
     const SOURCE_C_VERSION_ZERO: PreviewLoad = PreviewLoad {
         source_bufnr: 9,
         body_version: 0,
+        theme: PreviewTheme::Traditional,
     };
 
     /// A [`DocumentUpdate`] as the name a failure quotes.
@@ -1312,7 +1342,7 @@ mod tests {
                  24 through load_html). A wrong InPlaceEligible is quieter and worse: the view's \
                  BASE URI still belongs to the previous file, so every relative link in the new \
                  document resolves against the old document's directory and core is handed a path \
-                 that does not exist — and because every page shares one head, nothing else sees \
+                 that does not exist — and because every page of a theme shares one head, nothing else sees \
                  the switch.",
                 case.current, case.loaded, case.fragment_pending, case.want, case.desc
             );

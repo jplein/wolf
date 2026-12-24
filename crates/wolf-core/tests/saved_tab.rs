@@ -434,7 +434,7 @@ fn zoom_and_the_drawer_write_their_references() {
 fn kind_of(pane: &Pane) -> (&'static str, String, Option<f64>) {
     match pane {
         Pane::Edit { path, .. } => ("edit", path.clone(), None),
-        Pane::Preview { path, scroll } => ("preview", path.clone(), *scroll),
+        Pane::Preview { path, scroll, .. } => ("preview", path.clone(), *scroll),
         Pane::Terminal { path, .. } => ("terminal", path.clone(), None),
     }
 }

@@ -663,10 +663,11 @@ mod tests {
     /// also where the `prv` collision and its tie-break are pinned.
     ///
     /// The `prv` row's two numbers mean different things, and the difference is the
-    /// point. `prv` is a subsequence of `Preview` AND of `Preview in Another Pane`, both
-    /// of which are DISPATCHED, so the classification filter removes neither: the query
-    /// really shows two rows and the smokes depend on the RANKING rather than on
-    /// uniqueness. The floor of 2 states that the collision is still there, which is what keeps "the top row carries
+    /// point. `prv` is a subsequence of every title that starts with `Preview`, among
+    /// them `Preview` AND `Preview in Another Pane`, all of them DISPATCHED, so the
+    /// classification filter removes none: the query really shows each of them and the
+    /// smokes depend on the RANKING rather than on uniqueness. The floor of 2 states
+    /// that the collision is still there, which is what keeps "the top row carries
     /// `Command::Preview`" from silently becoming a claim about a query that matches
     /// one title. It is deliberately a FLOOR and not the row count: another
     /// `Preview…` command would raise the count and leave the collision the floor
@@ -678,14 +679,14 @@ mod tests {
             command: Command::Preview,
             id: "preview",
             unfiltered_floor: 2,
-            actionable_rows: 2,
+            actionable_rows: 5,
         },
         PreviewSmokeQuery {
             query: "prvan",
             command: Command::PreviewInOtherPane,
             id: "preview_in_other_pane",
             unfiltered_floor: 1,
-            actionable_rows: 1,
+            actionable_rows: 3,
         },
         PreviewSmokeQuery {
             query: "ednap",
@@ -1864,8 +1865,8 @@ mod tests {
     }
 
     /// The markdown-preview smokes' two queries each rank the row they name FIRST,
-    /// and the ONE state that would invert `prv` is stated outright rather than
-    /// assumed away.
+    /// and a state that would invert `prv` is stated outright rather than assumed
+    /// away.
     ///
     /// ## What this pins for those smokes
     ///
@@ -1882,7 +1883,7 @@ mod tests {
     /// command MRU holds `preview` and `edit_in_other_pane` after the activations,
     /// which only means anything while those are the ids these rows record.
     ///
-    /// ## `prv` matches TWO rows, and NO query can separate them
+    /// ## `prv` matches every title that starts with `Preview`, and NO query can separate them
     ///
     /// `Command::Preview` and `Command::PreviewInOtherPane` are both dispatched, so
     /// [`palette_rows`]' classification filter removes neither and `prv` selects
@@ -1892,7 +1893,8 @@ mod tests {
     /// subsequence of the first is a subsequence of the second too. What decides is
     /// therefore the tie-break — the rows tie on `mru_group`, `mru_rank`, `score`,
     /// `match_start` and `span`, and separate only at `len`, where the shorter title
-    /// sorts first.
+    /// sorts first. The Preview Theme commands' titles start with `Preview` too, so `prv`
+    /// selects them as well.
     ///
     /// ## The adversarial MRU INVERTS the order, and that is asserted, not hidden
     ///

@@ -203,6 +203,7 @@ fn full_state() -> WindowState {
                         Node::Pane(Pane::Preview {
                             path: "/full/one/a.md".to_owned(),
                             scroll: Some(0.25),
+                            theme: wolf_core::PreviewTheme::Traditional,
                         }),
                         Node::Pane(Pane::Terminal {
                             path: "/full/one/shell".to_owned(),
@@ -926,6 +927,7 @@ fn non_finite_content(w0: f64, w1: f64, scroll: Option<f64>, share: f64) -> TabC
                 Node::Pane(Pane::Preview {
                     path: format!("{NON_FINITE_DIR}/a.md"),
                     scroll,
+                    theme: wolf_core::PreviewTheme::Traditional,
                 }),
             ],
         })),

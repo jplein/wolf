@@ -428,7 +428,8 @@ pub const PREVIEW_CSP: &str = concat!(
 /// `specs/markdown-stylesheet.md` sets them out.
 ///
 /// [`PreviewTheme::Traditional`] is the default, and what [`PreviewTheme::from_name`] answers for
-/// a name no theme has. Every theme takes every colour from the custom properties
+/// a name no theme has. A pane that first previews takes the stored default, not
+/// `PreviewTheme::default` (`specs/pane-model.md#preview-themes`). Every theme takes every colour from the custom properties
 /// [`preview_colour_properties`] writes and a front-end puts on the page's root element (see
 /// [`preview_page`]), and each colour of its palettes, a dark one and a
 /// `prefers-color-scheme: light` one, applies only while the root carries none.
@@ -464,6 +465,16 @@ impl PreviewTheme {
         }
     }
 
+    /// The theme's display name, as a picker shows it: `Traditional`, `Modern` or `Manuscript`.
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            PreviewTheme::Traditional => "Traditional",
+            PreviewTheme::Modern => "Modern",
+            PreviewTheme::Manuscript => "Manuscript",
+        }
+    }
+
     /// The theme whose [`name`](Self::name) is exactly `name`, or Traditional for any other name,
     /// so a source that names a theme this build lacks renders in Traditional.
     #[must_use]
@@ -472,6 +483,32 @@ impl PreviewTheme {
             .into_iter()
             .find(|theme| theme.name() == name)
             .unwrap_or_default()
+    }
+}
+
+/// Writes a theme as its [`PreviewTheme::name`], the string a saved pane and the session
+/// protocol carry.
+impl serde::Serialize for PreviewTheme {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+/// Reads a theme from its name through [`PreviewTheme::from_name`], and any value that is not a
+/// string as Traditional, so a saved theme this build lacks, or a malformed one, never fails the
+/// value around it. The format must be self-describing, as serde_json and the protocol's are.
+impl<'de> serde::Deserialize<'de> for PreviewTheme {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Name(String),
+            Other(serde::de::IgnoredAny),
+        }
+        Ok(match Raw::deserialize(deserializer)? {
+            Raw::Name(name) => PreviewTheme::from_name(&name),
+            Raw::Other(_) => PreviewTheme::Traditional,
+        })
     }
 }
 
@@ -768,7 +805,7 @@ pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> 
 /// where `faces` are the `@font-face` rules of the families the theme sets. The comment carries
 /// [`crate::licenses::FONT_LICENSE_NOTICES`], which is how the bundled fonts' attribution reaches
 /// a reader of the preview. Every page of a theme shares this one string, so a front-end may
-/// swap a pushed body into a page it loaded earlier.
+/// swap a pushed body into a page it loaded earlier in that theme.
 #[must_use]
 pub fn preview_head(theme: PreviewTheme) -> &'static str {
     static TRADITIONAL_HEAD: OnceLock<String> = OnceLock::new();

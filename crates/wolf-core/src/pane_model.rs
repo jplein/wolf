@@ -1,7 +1,7 @@
 //! The pane model: each tab's tree of editor panes, every pane's binding to a Neovim window, its
-//! grid and its terminal, the active pane, the zoom, the terminal drawer and its share, the
-//! restore of a saved tab, the rebinding after a Neovim restart, the other-pane and file-open
-//! targets, and a pane drag's drop target.
+//! grid, its terminal and its preview theme, the active pane, the zoom, the terminal drawer and
+//! its share, the restore of a saved tab, the rebinding after a Neovim restart, the other-pane
+//! and file-open targets, and a pane drag's drop target.
 //!
 //! `specs/pane-model.md` is the contract. The model is pure: no
 //! IO, no RPC and no lock. [`WolfCore::sync_panes`](crate::WolfCore::sync_panes) hands it one
@@ -23,6 +23,7 @@ use crate::app_state::{self, Node, Pane, PaneOrientation, PaneRef, TabContent, T
 use crate::file_open::{choose_pane, PanePlacement};
 use crate::input::InputEvent;
 use crate::layout::{LayoutIntent, SplitOrientation};
+use crate::markdown::PreviewTheme;
 use crate::open_channel::OpenWait;
 use crate::render::WinBuffer;
 use crate::terminal::TerminalId;
@@ -132,6 +133,13 @@ impl PaneLayout {
         self.panes.iter().find(|p| p.id == id)
     }
 
+    /// Every theme a preview pane may take, Traditional first, for a front-end's picker, each
+    /// with its [`PreviewTheme::title`].
+    #[must_use]
+    pub fn themes(&self) -> &'static [PreviewTheme] {
+        &PreviewTheme::ALL
+    }
+
     /// The pane bound to window `win`, or `None`.
     #[must_use]
     pub fn pane_for_win(&self, win: i64) -> Option<PaneId> {
@@ -217,6 +225,9 @@ pub struct PaneBinding {
     pub grid: Option<u64>,
     /// The terminal session the window shows, for a terminal pane.
     pub terminal: Option<TerminalId>,
+    /// The pane's preview theme: `None` until it first previews, then the theme it keeps while it
+    /// exists, previewing or not.
+    pub theme: Option<PreviewTheme>,
 }
 
 /// Where the restore of a saved tab stands.
@@ -272,6 +283,14 @@ pub enum PaneOp {
     ToggleZoom,
     /// Open, focus or hide the drawer, as `WolfCore::toggle_terminal` does.
     ToggleDrawer,
+    /// Set preview pane `pane`'s theme and make it the default; nothing for a pane that is not a
+    /// preview.
+    SetTheme {
+        /// The pane.
+        pane: PaneId,
+        /// Its new theme.
+        theme: PreviewTheme,
+    },
     /// The pane area's size in cells, which a resize keeps the smallest pane in.
     SetArea {
         /// Columns.
@@ -377,6 +396,11 @@ pub(crate) enum PaneEffect {
         /// The file.
         path: PathBuf,
     },
+    /// Read the stored default theme; it goes back, with a view read after it, through
+    /// [`PaneModel::theme_new_previews`].
+    ReadDefaultTheme,
+    /// Store this theme as the default.
+    WriteDefaultTheme(PreviewTheme),
 }
 
 /// A bound pane.
@@ -385,6 +409,7 @@ struct Bound {
     win: i64,
     grid: Option<u64>,
     terminal: Option<TerminalId>,
+    theme: Option<PreviewTheme>,
     /// The reports applied before the pane's window was known to exist.
     stamp: u64,
 }
@@ -455,6 +480,7 @@ impl PaneModel {
                 win: b.win,
                 grid: b.grid,
                 terminal: b.terminal,
+                theme: b.theme,
             })
         };
         let leaves = self.leaves();
@@ -528,6 +554,7 @@ impl PaneModel {
         self.apply_intents(view, &mut fx);
         self.close_gone(view);
         self.refresh_bindings(view);
+        self.ask_default_theme(view, &mut fx);
         self.follow_active(view);
         fx
     }
@@ -585,9 +612,37 @@ impl PaneModel {
                 });
                 fx.push(PaneEffect::ToggleTerminal);
             }
+            PaneOp::SetTheme { pane, theme } => {
+                let win = self.win_of(pane);
+                let previewing = win.is_some_and(|w| view.previews.contains_key(&w));
+                if let Some(target) = self.bound.get_mut(&pane).filter(|_| previewing) {
+                    target.theme = Some(theme);
+                    fx.push(PaneEffect::WriteDefaultTheme(theme));
+                }
+            }
             PaneOp::SetArea { cols, rows } => self.area = (cols, rows),
         }
         fx
+    }
+
+    /// Asks for the stored default when a bound pane previews with no theme yet. It is read anew
+    /// each time, never kept, since every session server is a process of its own and another
+    /// may have changed it.
+    fn ask_default_theme(&self, view: &View, fx: &mut Vec<PaneEffect>) {
+        let unthemed = |b: &Bound| b.theme.is_none() && view.previews.contains_key(&b.win);
+        if self.bound.values().any(unthemed) {
+            fx.push(PaneEffect::ReadDefaultTheme);
+        }
+    }
+
+    /// The stored `default`, read for [`PaneEffect::ReadDefaultTheme`] with `view` read after
+    /// it: every bound pane previewing with no theme yet takes it.
+    pub(crate) fn theme_new_previews(&mut self, default: PreviewTheme, view: &View) {
+        for bound in self.bound.values_mut() {
+            if bound.theme.is_none() && view.previews.contains_key(&bound.win) {
+                bound.theme = Some(default);
+            }
+        }
     }
 
     /// Records a saved tab to restore on a later sync, replacing an earlier request.
@@ -693,6 +748,7 @@ impl PaneModel {
                 win,
                 grid: view.grid_for_win(win),
                 terminal: view.terminal(win),
+                theme: None,
                 stamp,
             },
         );
@@ -927,6 +983,11 @@ impl PaneModel {
             return Pane::Preview {
                 path: source.to_string_lossy().into_owned(),
                 scroll: None,
+                theme: self
+                    .bound
+                    .get(&pane)
+                    .and_then(|b| b.theme)
+                    .unwrap_or_default(),
             };
         }
         edit(

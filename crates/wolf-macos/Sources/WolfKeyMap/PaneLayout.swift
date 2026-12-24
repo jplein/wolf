@@ -262,6 +262,8 @@ public struct PublishedLayout: Equatable {
   public let drawerShare: Double
   /// Every bound pane's binding.
   public let bindings: [PaneId: PaneBinding]
+  /// Each bound pane's preview theme by name, for a pane that has previewed.
+  public let paneThemes: [PaneId: String]
   /// The pane keys go to.
   public let active: PaneId?
   /// The zoomed pane, shown alone over the pane area.
@@ -271,19 +273,21 @@ public struct PublishedLayout: Equatable {
 
   /// The layout before core publishes one: version `0` and no pane.
   public static let empty = PublishedLayout(
-    version: 0, root: nil, drawer: nil, drawerShare: 0, bindings: [:], active: nil,
-    zoomed: nil, restore: .none)
+    version: 0, root: nil, drawer: nil, drawerShare: 0, bindings: [:], paneThemes: [:],
+    active: nil, zoomed: nil, restore: .none)
 
   /// Creates a layout from its components.
   public init(
     version: UInt64, root: PaneLayout?, drawer: PaneId?, drawerShare: Double,
-    bindings: [PaneId: PaneBinding], active: PaneId?, zoomed: PaneId?, restore: RestorePhase
+    bindings: [PaneId: PaneBinding], paneThemes: [PaneId: String], active: PaneId?,
+    zoomed: PaneId?, restore: RestorePhase
   ) {
     self.version = version
     self.root = root
     self.drawer = drawer
     self.drawerShare = drawerShare
     self.bindings = bindings
+    self.paneThemes = paneThemes
     self.active = active
     self.zoomed = zoomed
     self.restore = restore
@@ -302,6 +306,8 @@ public struct PublishedLayout: Equatable {
       bindings: PaneBinding.decode(
         ids: Array(layout.pane_ids()), wins: Array(layout.pane_wins()),
         grids: Array(layout.pane_grids()), terminals: Array(layout.pane_terminals())),
+      paneThemes: PublishedLayout.decodeThemes(
+        ids: Array(layout.pane_ids()), themes: layout.pane_themes().map { $0.as_str().toString() }),
       active: id(layout.active()),
       zoomed: id(layout.zoomed()),
       restore: RestorePhase(ffi: layout.restore()))
@@ -309,6 +315,17 @@ public struct PublishedLayout: Equatable {
 
   /// The tree's leaves, depth-first; empty with no tree.
   public var leaves: [PaneId] { root?.leaves() ?? [] }
+
+  /// Decodes the bound panes' theme column, parallel to `ids`, leaving out a pane with no
+  /// theme, whose name is empty. Columns of unequal length decode to no theme.
+  public static func decodeThemes(ids: [UInt64], themes: [String]) -> [PaneId: String] {
+    guard themes.count == ids.count else { return [:] }
+    var out: [PaneId: String] = [:]
+    for i in ids.indices where !themes[i].isEmpty {
+      out[ids[i]] = themes[i]
+    }
+    return out
+  }
 }
 
 // MARK: - Geometry helpers

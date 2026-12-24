@@ -107,8 +107,8 @@ use wolf_core::saved_tab::{restored_views, PaneView};
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
-    OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, PreviewInfo, RestorePhase,
-    TerminalCommand, TerminalId, WindowCursor,
+    OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, PreviewInfo, PreviewTheme,
+    RestorePhase, TerminalCommand, TerminalId, WindowCursor,
 };
 
 use crate::drawer::DrawerShare;
@@ -243,7 +243,7 @@ struct PaneWidgets {
     /// Lazily rather than eagerly: a `WebView` spawns its own WebProcess, and N of
     /// them at launch would move every existing cage smoke's timing budget.
     web: RefCell<Option<webkit6::WebView>>,
-    /// The `(source_bufnr, body_version)` pair this pane's view was last loaded from,
+    /// The load, its source, body version and theme, this pane's view was last loaded from,
     /// for [`preview_ui::needs_reload`]. `None` for a view that has never been
     /// loaded, and cleared with the view itself.
     loaded: Cell<Option<PreviewLoad>>,
@@ -278,6 +278,10 @@ struct PaneWidgets {
     /// waits, no scroll is reported to core, which keeps the saved one rather than the
     /// top-of-page scroll the page reports at load.
     pending_scroll: Cell<Option<f64>>,
+    /// The scroll fraction the page last reported and core took, which a theme change's full
+    /// load carries across ([`preview_ui::changes_theme`]); `None` until the document the view
+    /// holds reports one.
+    last_scroll: Cell<Option<f64>>,
     /// A restored edit pane's saved view, waiting for its tab's shown grids to settle
     /// ([`PaneInner::apply_pending_views`]). While it waits, core holds the pane's view
     /// (`WolfCore::hold_view`), so a capture keeps the seed rather than the top line Neovim
@@ -337,6 +341,7 @@ impl PaneWidgets {
             app_loads: RefCell::new(AppLoads::default()),
             pending_fragment: RefCell::new(None),
             pending_scroll: Cell::new(None),
+            last_scroll: Cell::new(None),
             pending_view: Cell::new(None),
             terminal: Cell::new(None),
             canvas: RefCell::new(None),
@@ -801,6 +806,13 @@ impl PaneInner {
         if targets.is_empty() {
             return;
         }
+        let themes: HashMap<PaneId, PreviewTheme> = {
+            let layout = self.published.borrow();
+            targets
+                .iter()
+                .filter_map(|(id, _, _)| layout.pane(*id).and_then(|b| b.theme).map(|t| (*id, t)))
+                .collect()
+        };
         let states: Vec<PaneState> = {
             let core_ref = self.core.borrow();
             let Some(core) = core_ref.as_ref() else {
@@ -814,11 +826,13 @@ impl PaneInner {
                     .into_iter()
                     .map(|(id, grid, win)| {
                         let preview = snap.previews.get(&win).cloned();
+                        // A pane with no theme yet has no load, so its page waits for one.
                         let load = preview.as_ref().and_then(|info| {
                             let body = snap.preview_bodies.get(&info.source_bufnr)?;
                             Some(PreviewLoad {
                                 source_bufnr: info.source_bufnr,
                                 body_version: body.version,
+                                theme: *themes.get(&id)?,
                             })
                         });
                         PaneJoin {
@@ -1611,6 +1625,14 @@ impl PaneHandle {
     /// the tree's weights and the drawer's share are untouched.
     pub fn toggle_zoom(&self) {
         self.inner.pane_op(PaneOp::ToggleZoom);
+    }
+
+    /// Sets the active pane's preview theme to `theme` and makes it the default: core's
+    /// `PaneOp::SetTheme`, which does nothing for a pane that is not a preview.
+    pub fn set_preview_theme(&self, theme: PreviewTheme) {
+        if let Some(pane) = self.inner.active_pane() {
+            self.inner.pane_op(PaneOp::SetTheme { pane, theme });
+        }
     }
 
     /// Toggle Terminal on this tab: core's `PaneOp::ToggleDrawer`, which opens, focuses or hides

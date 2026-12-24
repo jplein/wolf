@@ -549,6 +549,21 @@ rust_test(
 
 wolf_nvim_test(name = "preview_push")
 
+wolf_nvim_test(
+    name = "preview_theme",
+    # Medium: a case starts two cores, or restores a tab of three panes.
+    size = "medium",
+)
+
+rust_test(
+    name = "preview_theme_store",
+    srcs = ["tests/preview_theme_store.rs"],
+    crate_root = "tests/preview_theme_store.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
 wolf_nvim_test(name = "markdown_cursor")
 
 wolf_nvim_test(name = "preview_scroll")

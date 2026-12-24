@@ -42,12 +42,12 @@
 //! Every `Deferred` / `NoGnomeEquivalent` reason is DISTINCT, so no two commands
 //! can collapse into one indistinguishable diagnostic.
 
-use wolf_core::Command;
+use wolf_core::{Command, PreviewTheme};
 
 /// What the GTK shell does in response to one drained [`wolf_core::Command`].
 ///
-/// The payload-free variants are the actions `wolf-gnome` performs today; the two
-/// payload variants carry a human-readable reason that is printed (never
+/// The variants that carry no reason are the actions `wolf-gnome` performs today, and
+/// the two that carry one carry a human-readable reason that is printed (never
 /// swallowed) when such a command is drained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiAction {
@@ -130,6 +130,9 @@ pub enum UiAction {
     /// Rename the focused pane's terminal, or open the Rename Terminal picker when the focused
     /// pane is no terminal.
     RenameTerminal,
+    /// Set the selected tab's active pane's preview theme, and the default, through core's
+    /// `PaneOp::SetTheme`, which does nothing for a pane that is not a preview.
+    SetPreviewTheme(PreviewTheme),
     /// Bind the Markdown preview for the focused buffer into its own pane, at the
     /// gate [`crate::preview_ui::preview_press`] gives.
     OpenPreview,
@@ -217,6 +220,9 @@ pub fn ui_action_for(command: Command) -> UiAction {
         Command::Sessions => UiAction::OpenSessionPicker,
         Command::EndSession => UiAction::EndSession,
         Command::RenameTerminal => UiAction::RenameTerminal,
+        Command::PreviewThemeTraditional => UiAction::SetPreviewTheme(PreviewTheme::Traditional),
+        Command::PreviewThemeModern => UiAction::SetPreviewTheme(PreviewTheme::Modern),
+        Command::PreviewThemeManuscript => UiAction::SetPreviewTheme(PreviewTheme::Manuscript),
     }
 }
 
@@ -283,6 +289,9 @@ mod tests {
         "paste",
         "preview",
         "preview_in_other_pane",
+        "preview_theme_manuscript",
+        "preview_theme_modern",
+        "preview_theme_traditional",
         "quit_application",
         "rename_terminal",
         "search_in_project",
@@ -306,7 +315,7 @@ mod tests {
     /// strings' actual contract (non-empty, clause-shaped, unique) is asserted by
     /// [`unimplemented_reasons_are_distinct_and_non_empty`].
     enum Want {
-        /// An exact, payload-free [`UiAction`] — a command wolf-gnome DISPATCHES.
+        /// An exact [`UiAction`], one wolf-gnome dispatches.
         Exact(UiAction),
         /// `UiAction::Deferred(_)` — planned on GTK, blocked on something concrete.
         Deferred,
@@ -521,6 +530,22 @@ mod tests {
                    Terminal picker",
             command: Command::RenameTerminal,
             want: Want::Exact(UiAction::RenameTerminal),
+        },
+        Case {
+            desc: "38 PreviewThemeTraditional: sets the active preview pane's theme to \
+                   Traditional",
+            command: Command::PreviewThemeTraditional,
+            want: Want::Exact(UiAction::SetPreviewTheme(PreviewTheme::Traditional)),
+        },
+        Case {
+            desc: "39 PreviewThemeModern: sets the active preview pane's theme to Modern",
+            command: Command::PreviewThemeModern,
+            want: Want::Exact(UiAction::SetPreviewTheme(PreviewTheme::Modern)),
+        },
+        Case {
+            desc: "40 PreviewThemeManuscript: sets the active preview pane's theme to Manuscript",
+            command: Command::PreviewThemeManuscript,
+            want: Want::Exact(UiAction::SetPreviewTheme(PreviewTheme::Manuscript)),
         },
     ];
 

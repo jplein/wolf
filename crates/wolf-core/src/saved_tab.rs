@@ -95,8 +95,8 @@ pub fn may_capture(
 }
 
 /// The tab `id` that `layout` captures in `directory` with `sidebar`, each leaf's pane read from
-/// `contents` and its view from `views`; `None` with no tree, or with any tree leaf missing
-/// from `contents`.
+/// `contents`, its view from `views` and a preview's theme from its binding, Traditional for one
+/// with none; `None` with no tree, or with any tree leaf missing from `contents`.
 ///
 /// An empty `directory` is an empty tab, which writes its sidebar and no root, focus, zoom or
 /// drawer, since §2 allows a null root only there. Any other tab writes its root, a lone empty
@@ -118,7 +118,7 @@ pub fn captured_tab(
     views: &HashMap<PaneId, PaneView>,
 ) -> Option<Tab> {
     let tree = layout.root.as_ref()?;
-    let root = saved_node(tree, contents, views)?;
+    let root = saved_node(tree, layout, contents, views)?;
     let content = if directory.is_empty() {
         TabContent {
             root: None,
@@ -151,6 +151,7 @@ pub fn captured_tab(
 /// The saved node of `node`, or `None` when a leaf under it is missing from `contents`.
 fn saved_node(
     node: &LayoutNode,
+    layout: &PaneLayout,
     contents: &HashMap<PaneId, LeafContent>,
     views: &HashMap<PaneId, PaneView>,
 ) -> Option<Node> {
@@ -169,6 +170,7 @@ fn saved_node(
                         Some(PaneView::Preview { scroll }) => Some(scroll),
                         _ => None,
                     },
+                    theme: layout.pane(*id).and_then(|b| b.theme).unwrap_or_default(),
                 },
                 LeafContent::Edit(path) => {
                     let (cursor, top_line) = match view {
@@ -193,7 +195,7 @@ fn saved_node(
             weights: weights.clone(),
             children: children
                 .iter()
-                .map(|child| saved_node(child, contents, views))
+                .map(|child| saved_node(child, layout, contents, views))
                 .collect::<Option<_>>()?,
         })),
     }

@@ -665,6 +665,12 @@ exit_bands! {
     CV_EXITS = 110..=119;
     /// The exit codes `extras::PS_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
     PS_EXITS = 120..=129;
+    /// The exit codes `extras::TH_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40, up to its
+    /// reap; its freeze's is [`TH_LATE_EXITS`].
+    TH_EXITS = 177..=179;
+    /// The exit code of `extras::TH_BODY`'s freeze, below [`HT_EXITS`], since the codes after
+    /// [`TH_EXITS`] are taken.
+    TH_LATE_EXITS = 169..=169;
     /// The exit codes `extras::SB_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
     SB_EXITS = 133..=133;
     /// The exit codes of `extras::DZ_SCENARIO`, past its 11 and 40.

@@ -228,6 +228,12 @@ pub(crate) mod command_kind {
         END_SESSION = 37,
         /// Rename the focused pane's terminal, or open the terminal picker to rename one.
         RENAME_TERMINAL = 38,
+        /// Set the active preview pane's theme to Traditional, and the default.
+        PREVIEW_THEME_TRADITIONAL = 39,
+        /// Set the active preview pane's theme to Modern, and the default.
+        PREVIEW_THEME_MODERN = 40,
+        /// Set the active preview pane's theme to Manuscript, and the default.
+        PREVIEW_THEME_MANUSCRIPT = 41,
     }
 
     /// The values no command holds: a removed command's, never reused. Swift decodes each as

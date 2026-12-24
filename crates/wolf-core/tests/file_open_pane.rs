@@ -38,6 +38,7 @@ fn v(path: &str) -> Node {
     Node::Pane(Pane::Preview {
         path: path.to_owned(),
         scroll: None,
+        theme: wolf_core::PreviewTheme::Traditional,
     })
 }
 

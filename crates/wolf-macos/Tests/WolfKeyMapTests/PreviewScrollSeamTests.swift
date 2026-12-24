@@ -48,9 +48,11 @@ final class PreviewScrollSeamTests: XCTestCase {
     targetY: 777,
     fallbackScrollY: 888)
 
-  /// The `(sourceBufnr, bodyVersion)` a preview window's web view was last loaded at.
-  private func load(bufnr: Int64, version: UInt64) -> PreviewSeam.PreviewLoad {
-    PreviewSeam.PreviewLoad(sourceBufnr: bufnr, bodyVersion: version)
+  /// The `(sourceBufnr, bodyVersion, theme)` a preview window's web view was last loaded at.
+  private func load(
+    bufnr: Int64, version: UInt64, theme: String = "traditional"
+  ) -> PreviewSeam.PreviewLoad {
+    PreviewSeam.PreviewLoad(sourceBufnr: bufnr, bodyVersion: version, theme: theme)
   }
 
   /// The `RestoreRequest` inside a `.capture`, or `nil` (with a failure) otherwise.
@@ -363,7 +365,7 @@ final class PreviewScrollSeamTests: XCTestCase {
     // so a cursor-only change cannot arm the HTML-reload coalescer, only the scroll one.
     let win: Int64 = 10
     let loads: [Int64: PreviewSeam.PreviewLoad] = [
-      win: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5)
+      win: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5, theme: "traditional")
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: loads, loaded: loads)),
@@ -526,6 +528,24 @@ final class PreviewScrollSeamTests: XCTestCase {
         + "pre-reload anchor offset is captured so the edited region stays stationary")
   }
 
+  // MARK: - a THEME CHANGE of one source is no navigation, so the scroll is kept (S3a)
+
+  func testCaptureDecisionCapturesAThemeChangeOfOneSource() {
+    let decision = PreviewScrollSeam.captureDecision(
+      previousLoad: load(bufnr: sourceBufnr, version: 5, theme: "traditional"),
+      currentLoad: load(bufnr: sourceBufnr, version: 5, theme: "manuscript"),
+      cursor: knownCursor,
+      cachedState: liveState,
+      pendingRestore: nil)
+    XCTAssertEqual(
+      captured(decision),
+      PreviewScrollSeam.RestoreRequest(
+        cursor: knownCursor, targetY: liveState.anchorTop, fallbackScrollY: liveState.scrollY),
+      "a theme chosen for a pane reloads the same source, which must keep its place: the live"
+        + " state is captured for the reload. `.drop` opens the page at its top, as a switch to"
+        + " another file would")
+  }
+
   // MARK: - no cached state yet — an empty request, never a crash
 
   func testCaptureDecisionWithNoCachedStateCapturesAnEmptyRequest() {
@@ -659,6 +679,10 @@ final class PreviewScrollSeamTests: XCTestCase {
         (
           5, load(bufnr: otherBufnr, version: 3), true, false,
           "a source switch with a fragment waiting is no arrival: the fragment wins"
+        ),
+        (
+          6, load(bufnr: sourceBufnr, version: 3, theme: "modern"), false, false,
+          "the same source in another theme is no arrival, so a theme change keeps the page's place"
         ),
       ]
     for row in rows {
@@ -1180,10 +1204,10 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   // MARK: - in-place-update fixtures
 
-  /// What is COMMITTED in a preview web view currently showing a page for `bufnr` — the
-  /// `previewLiveDocuments[win]` input to `updateStrategy`.
-  private func live(bufnr: Int64) -> PreviewScrollSeam.LiveDocument {
-    PreviewScrollSeam.LiveDocument(sourceBufnr: bufnr)
+  /// What is COMMITTED in a preview web view currently showing a page for `bufnr` in `theme` —
+  /// the `previewLiveDocuments[win]` input to `updateStrategy`.
+  private func live(bufnr: Int64, theme: String = "traditional") -> PreviewScrollSeam.LiveDocument {
+    PreviewScrollSeam.LiveDocument(sourceBufnr: bufnr, theme: theme)
   }
 
   /// `updateStrategy` with the "ordinary same-buffer edit" defaults, so each test below
@@ -1278,6 +1302,28 @@ final class PreviewScrollSeamTests: XCTestCase {
       "the committed document belongs to another SOURCE BUFFER, so this is a "
         + "navigation and the new file must open at its TOP — the source-switch reset, mirrored "
         + "at the strategy layer")
+  }
+
+  // MARK: - updateStrategy: a THEME CHANGE replaces the head, so it takes the full load (S2)
+
+  func testUpdateStrategyFullLoadWhenTheThemeChanged() {
+    XCTAssertEqual(
+      strategy(
+        body: "<p>edited</p>",
+        bufnr: sourceBufnr,
+        liveDocument: live(bufnr: sourceBufnr, theme: "modern")),
+      .fullLoad,
+      "the committed page is in Modern and the load in Traditional: the head is the theme's, so"
+        + " a body patched in place would render under Modern's head. `.inPlace` keeps the page"
+        + " in the old theme")
+    XCTAssertEqual(
+      strategy(
+        body: "<p>edited</p>",
+        bufnr: sourceBufnr,
+        liveDocument: live(bufnr: sourceBufnr, theme: "traditional")),
+      .inPlace(body: "<p>edited</p>"),
+      "the committed page and the load in one theme, of one source, with nothing in flight, must"
+        + " take the in-place path")
   }
 
   // MARK: - updateStrategy: the typing path carries the pushed body verbatim

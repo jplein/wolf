@@ -1082,6 +1082,7 @@ fn a_leaf_whose_load_raises_keeps_every_handle() {
                 Node::Pane(Pane::Preview {
                     path: paths[1].clone(),
                     scroll: None,
+                    theme: wolf_core::PreviewTheme::Traditional,
                 }),
                 edit_pane(&paths[2]),
             ],

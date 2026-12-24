@@ -218,6 +218,41 @@ impl FfiPaneLayout {
         })
     }
 
+    /// Per bound pane: its preview theme's [`wolf_core::PreviewTheme::name`], `""` until it first
+    /// previews.
+    #[must_use]
+    pub fn pane_themes(&self) -> Vec<String> {
+        guarded(None, Vec::new(), || {
+            self.per_pane(|p| p.theme.map_or_else(String::new, |t| t.name().to_owned()))
+        })
+    }
+
+    /// Every theme a preview pane may take, Traditional first, by
+    /// [`wolf_core::PreviewTheme::name`].
+    #[must_use]
+    pub fn theme_names(&self) -> Vec<String> {
+        guarded(None, Vec::new(), || {
+            self.layout
+                .themes()
+                .iter()
+                .map(|t| t.name().to_owned())
+                .collect()
+        })
+    }
+
+    /// Every theme a preview pane may take, Traditional first, by
+    /// [`wolf_core::PreviewTheme::title`], the display name a picker shows.
+    #[must_use]
+    pub fn theme_titles(&self) -> Vec<String> {
+        guarded(None, Vec::new(), || {
+            self.layout
+                .themes()
+                .iter()
+                .map(|t| t.title().to_owned())
+                .collect()
+        })
+    }
+
     /// Where the restore of a saved tab stands, a `restore_phase` discriminant.
     #[must_use]
     pub fn restore(&self) -> u8 {

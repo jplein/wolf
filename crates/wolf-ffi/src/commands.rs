@@ -57,6 +57,9 @@ impl FfiCommand {
             Command::Sessions => command_kind::SESSIONS,
             Command::EndSession => command_kind::END_SESSION,
             Command::RenameTerminal => command_kind::RENAME_TERMINAL,
+            Command::PreviewThemeTraditional => command_kind::PREVIEW_THEME_TRADITIONAL,
+            Command::PreviewThemeModern => command_kind::PREVIEW_THEME_MODERN,
+            Command::PreviewThemeManuscript => command_kind::PREVIEW_THEME_MANUSCRIPT,
         };
         Self { kind }
     }

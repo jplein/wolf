@@ -462,6 +462,11 @@ wolf_nvim_test(
     deps = ["//crates/wolf-core:wolf_core"],
 )
 
+wolf_nvim_test(
+    name = "preview_theme",
+    deps = ["//crates/wolf-core:wolf_core"],
+)
+
 wolf_nvim_test(name = "history")
 
 wolf_nvim_test(name = "edit")

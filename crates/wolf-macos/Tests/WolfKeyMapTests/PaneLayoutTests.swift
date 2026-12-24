@@ -176,6 +176,22 @@ final class PaneLayoutTests: XCTestCase {
       bindings, [:], "columns of unequal length must decode to no binding; got \(bindings)")
   }
 
+  // MARK: - S6: decoding each bound pane's preview theme
+
+  func testThemesDecodeAnEmptyNameAsNone() {
+    let themes = PublishedLayout.decodeThemes(ids: [p1, p2], themes: ["modern", ""])
+    XCTAssertEqual(
+      themes, [p1: "modern"],
+      "a pane that has previewed must keep its theme's name, and one with the empty name, which"
+        + " has never previewed, must have none; got \(themes)")
+  }
+
+  func testUnequalThemeColumnsDecodeToNoTheme() {
+    let themes = PublishedLayout.decodeThemes(ids: [p1, p2], themes: ["modern"])
+    XCTAssertEqual(
+      themes, [:], "columns of unequal length must decode to no theme; got \(themes)")
+  }
+
   // MARK: - S4: pane rects
 
   func testSplitThenPaneRectsSideBySide() {

@@ -415,6 +415,7 @@ fn reveal_tab(project: &str, current: &str) -> Tab {
                     Node::Pane(Pane::Preview {
                         path: current.to_owned(),
                         scroll: None,
+                        theme: wolf_core::PreviewTheme::Traditional,
                     }),
                 ],
             })),

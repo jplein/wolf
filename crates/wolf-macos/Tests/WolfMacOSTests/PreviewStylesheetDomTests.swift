@@ -16,10 +16,11 @@ import XCTest
 /// A loaded page also shows that WebKit asked about the container's `loadHTMLString` as `.other`
 /// at its base URL, since `PreviewNavigationDelegate` cancels every other navigation.
 ///
-/// The app's path renders every preview in Traditional, and a page of another theme differs from
-/// it in its head's style alone. So before it measures a fixture's page, a test puts the style of
-/// the head of the fixture's theme, as `wolf_ffi_dom_fixture_style` answers it, into the page the
-/// app loaded, and waits for that style's faces.
+/// The app's path renders a test's preview in its pane's theme, Traditional while nothing stores
+/// another default, and a page of another theme differs from it in its head's style alone. So
+/// before it measures a fixture's page, a test puts the style of the head of the fixture's theme,
+/// as `wolf_ffi_dom_fixture_style` answers it, into the page the app loaded, and waits for that
+/// style's faces.
 ///
 /// The check judges each coloured element against the custom property the container's root
 /// style carries for it, or against the theme's palette for the page's colour scheme when the

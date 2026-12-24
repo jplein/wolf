@@ -45,6 +45,7 @@ use crate::ids::{SessionId, TabId};
 use crate::input::{InputEvent, KeyEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::Liveness;
+use crate::markdown::PreviewTheme;
 use crate::mru::FileEntry;
 use crate::nav_history::{MenuRow, MAX_MENU_ROWS};
 use crate::open_channel::OpenWait;
@@ -295,7 +296,7 @@ impl SessionClient {
         // then reads as the connection's end.
         let _ = reader.set_read_timeout(None);
 
-        let (_, recent_dirs, command_mru) = open_stores();
+        let (_, recent_dirs, command_mru, _) = open_stores();
         let state = attach.state.clone();
         let replica = Replica::new(attach);
         let published = replica.shared();
@@ -1004,8 +1005,8 @@ impl CoreApi for SessionClient {
             .cloned()
     }
 
-    fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String {
-        preview_page_of(self.preview_body(source_bufnr).as_ref(), root_style)
+    fn preview_page(&self, source_bufnr: i64, theme: PreviewTheme, root_style: &str) -> String {
+        preview_page_of(self.preview_body(source_bufnr).as_ref(), theme, root_style)
     }
 
     fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset> {

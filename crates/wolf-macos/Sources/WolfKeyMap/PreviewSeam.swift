@@ -4,27 +4,31 @@ import Foundation
 
 /// Pure Markdown-preview reload arithmetic.
 public enum PreviewSeam {
-  /// The `(sourceBufnr, bodyVersion)` a preview WINDOW's web view was last loaded
-  /// at: the source buffer and the version of the body core pushed for it. A struct (not a
-  /// tuple) so `Optional<PreviewLoad>` inequality compiles, letting `winsNeedingReload`
-  /// compare a window's live load against its last one.
+  /// The `(sourceBufnr, bodyVersion, theme)` a preview WINDOW's web view was last loaded
+  /// at: the source buffer, the version of the body core pushed for it, and its pane's theme. A
+  /// struct (not a tuple) so `Optional<PreviewLoad>` inequality compiles, letting
+  /// `winsNeedingReload` compare a window's live load against its last one.
   public struct PreviewLoad: Equatable {
     public let sourceBufnr: Int64
     public let bodyVersion: UInt64
-    public init(sourceBufnr: Int64, bodyVersion: UInt64) {
+    /// The name of the theme its pane's page loads in, as `FfiPaneLayout.pane_themes` gives it.
+    public let theme: String
+    public init(sourceBufnr: Int64, bodyVersion: UInt64, theme: String) {
       self.sourceBufnr = sourceBufnr
       self.bodyVersion = bodyVersion
+      self.theme = theme
     }
   }
 
-  /// The preview WINDOW handles whose bound source buffer OR body version differs from
+  /// The preview WINDOW handles whose bound source buffer, body version OR theme differs from
   /// what was last loaded: those in `current` (win → live `PreviewLoad`) whose entry is
   /// absent from — or unequal to — `loaded` (win → last-loaded `PreviewLoad`). A
   /// window is returned on:
   ///
   ///  - first bind (no `loaded` entry for the win),
   ///  - a changed `sourceBufnr` — a REUSED preview pane switching sources,
-  ///  - a changed `bodyVersion` — core pushed a new body, for an edit or a colour change.
+  ///  - a changed `bodyVersion` — core pushed a new body, for an edit or a colour change,
+  ///  - a changed `theme`, its pane's theme chosen.
   ///
   /// A window whose live `PreviewLoad` equals its last one is NOT returned (no
   /// redundant load). Windows in `loaded` but absent from `current` (dropped previews)

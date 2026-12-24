@@ -1109,6 +1109,7 @@ fn shown_terminals_follow_the_zoom() {
         win,
         grid: None,
         terminal: terminal.map(TerminalId),
+        theme: None,
     };
     let layout = |zoomed: Option<PaneId>| PaneLayout {
         panes: vec![

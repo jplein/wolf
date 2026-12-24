@@ -1,16 +1,18 @@
 # Pane model
 
-Core keeps each tab's pane model: the tree of editor panes, each pane's binding to a Neovim window, its grid and its terminal session, the active pane, the zoom, the terminal drawer and its share, the restore of a saved tab, the rebinding after a Neovim restart, and the panes the other-pane commands and a placed file land in. Wolf, not Neovim, owns the pane layout, and this model is where core holds it. It is one side of [the core↔front-end contract](architecture.md#the-corefront-end-contract).
+Core keeps each tab's pane model: the tree of editor panes, each pane's binding to a Neovim window, its grid and its terminal session, each pane's preview theme and the default a pane takes, the active pane, the zoom, the terminal drawer and its share, the restore of a saved tab, the rebinding after a Neovim restart, and the panes the other-pane commands and a placed file land in. Wolf, not Neovim, owns the pane layout, and this model is where core holds it. It is one side of [the core↔front-end contract](architecture.md#the-corefront-end-contract).
 
 ## What core publishes
 
 `WolfCore::sync_panes` advances the model on the caller's thread: it takes the layout intents and what Neovim reported since the last call, carries out what they cause, and publishes the result. A front-end calls it from each wake and then reads `pane_layout`, a shared, immutable `PaneLayout`. A caller that reads the layout never calls `drain_intents`, because both take the same intents. A call made while one runs returns at once.
 
-`PaneLayout` holds a `version`, `0` before anything is published and one more per published change; the tree as `root`, `None` until the first pane binds and while every tree pane has closed; the drawer's pane and its share; every bound pane's binding to its window, grid and terminal session, the tree's leaves depth-first and then the drawer; the active pane; the zoomed pane; and the restore's phase.
+`PaneLayout` holds a `version`, `0` before anything is published and one more per published change; the tree as `root`, `None` until the first pane binds and while every tree pane has closed; the drawer's pane and its share; every bound pane's binding to its window, grid and terminal session, and its preview theme once it has previewed, the tree's leaves depth-first and then the drawer; the active pane; the zoomed pane; and the restore's phase.
 
 A tree split carries its orientation, one weight per child and its children: a `Vertical` split places its children side by side and divides width, a `Horizontal` one stacks them and divides height.
 
 `shown_terminals` names the sessions the pane area shows: every pane's, or the zoomed pane's alone while it is bound. A pane id is allocated from 1 per core and never reused, a Neovim restart included.
+
+`PaneLayout::themes` lists every theme a pane may take, Traditional first, each with the display name `PreviewTheme::title` gives, so a front-end keeps no list of its own.
 
 Both front-ends read the layout, and neither keeps a pane tree of its own.
 
@@ -24,6 +26,7 @@ Both front-ends read the layout, and neither keeps a pane tree of its own.
 - **Move** takes a tree pane out, its neighbours closing up as on a close, and splits another tree pane on one of its edges with it, the two at half of that pane's space each, as [Moving a pane](#moving-a-pane) and [Sizes](#sizes) say. It changes no window in Neovim. It is refused while a pane is zoomed, for the drawer or any pane not in the tree, for a pane moved onto itself, and where it would leave every split's orientation and children as they were.
 - **Focus** makes a pane active at once, unzooming when the zoom hides it, and moves Neovim to its window, as [Focus](#focus) and [Zoom](#zoom) say.
 - **Toggle Zoom** and **Toggle Drawer** are [Zoom Pane](#zoom) and [Toggle Terminal](#the-drawer).
+- **Set Theme** sets a preview pane's theme and makes it the default, as [Preview themes](#preview-themes) says.
 - **Set Area** records the pane area's size in cells, which a resize keeps the smallest pane in.
 
 `place_file` opens a file in the pane [§5.2](cli-and-file-open.md#52-choosing-the-pane) chooses, `other_pane_window` answers the window an other-pane command binds into, and `restore_panes` restores a saved tab. Every operation but Set Area, and every placed file, cancels what a restore still waits for on its reopened drawer, as [Restoring a saved tab](#restoring-a-saved-tab) says.
@@ -114,8 +117,16 @@ The whole-tab split adds a pane left of the whole tree, bound to the window Neov
 
 The other-pane commands bind into the neighbour on their preferred side of the active pane, Right for Preview in Another Pane and Left for Edit in Another Pane, else the next or previous leaf, wrapping. A lone pane, or a zoomed one, asks for a split, which `other_pane_window` answers as `0`, and the drawer gets nothing.
 
+## Preview themes
+
+Every pane has a preview theme of its own, one of those [the stylesheet](markdown-stylesheet.md) sets out. A pane takes the default in the first sync that finds its window showing a preview, and keeps that theme for as long as it exists: a pane that goes back to its source and previews again, or previews another document by a followed link, a source switch or any other path, renders in the theme it had. A pane that has never previewed has none, and a split of a preview pane is a new pane, which takes the default.
+
+The default is the theme the person chose last, which `wolf.sqlite` keeps ([application-state.md §1](application-state.md#1-storage)). Core reads it when a pane first previews, never from a copy of its own, so a choice made in one tab reaches a pane that starts previewing in another, and changing it changes no pane that has a theme. A restored preview pane takes the theme its saved pane holds instead ([§2](application-state.md#pane)).
+
+Set Theme sets a preview pane's theme and makes that theme the default, and does nothing for a pane that is not a preview. The commands Preview Theme: Traditional, Preview Theme: Modern and Preview Theme: Manuscript, `:WolfPreviewThemeTraditional`, `:WolfPreviewThemeModern` and `:WolfPreviewThemeManuscript`, each run Set Theme on the active pane with their theme, so on a pane that is not a preview they do nothing.
+
 ## What stays the front-end's
 
 The front-end paints, and turns the weights into each pane's pixel rectangle. It turns a divider drag into a pair fraction, finding the divider under the pointer by its own hit test or its toolkit's. It sizes each grid through `resize_grid` and each session through `resize_terminal` from its pane, and reports the pane area's size in cells with Set Area.
 
-It applies a restored edit pane's saved view again once the pane's grid has settled, and a preview's saved scroll. It owns keyboard focus, and which of `shown_terminals` a tab that is not selected shows.
+It applies a restored edit pane's saved view again once the pane's grid has settled, and a preview's saved scroll. It loads a preview pane's page only once the layout gives that pane a theme. It owns keyboard focus, and which of `shown_terminals` a tab that is not selected shows.

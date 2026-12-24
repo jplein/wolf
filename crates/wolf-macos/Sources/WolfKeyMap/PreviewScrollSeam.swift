@@ -94,16 +94,19 @@ public enum PreviewScrollSeam {
   /// What is currently COMMITTED in a preview web view.
   ///
   /// Deliberately separate from `PreviewSeam.PreviewLoad`, which is what was last
-  /// DISPATCHED and must stay exactly `(sourceBufnr, bodyVersion)` so a cursor-only
+  /// DISPATCHED and must stay exactly `(sourceBufnr, bodyVersion, theme)` so a cursor-only
   /// change can never arm a reload. This type carries no version on purpose: what
-  /// is committed is a page of one source, and how many bodies behind it is says nothing
-  /// about whether a body can be patched into it.
+  /// is committed is a page of one source in one theme, and how many bodies behind it is says
+  /// nothing about whether a body can be patched into it.
   public struct LiveDocument: Equatable {
     /// The SOURCE buffer whose page is committed in the web view.
     public let sourceBufnr: Int64
+    /// The name of the theme the committed page is in.
+    public let theme: String
 
-    public init(sourceBufnr: Int64) {
+    public init(sourceBufnr: Int64, theme: String) {
       self.sourceBufnr = sourceBufnr
+      self.theme = theme
     }
   }
 
@@ -261,7 +264,7 @@ public enum PreviewScrollSeam {
   ///
   /// The exact structural mirror of `PreviewSeam.winsNeedingReload`, and
   /// deliberately INDEPENDENT of it: `PreviewSeam.PreviewLoad` carries only
-  /// `(sourceBufnr, bodyVersion)`, so a cursor-only change can arm THIS gate while
+  /// `(sourceBufnr, bodyVersion, theme)`, so a cursor-only change can arm THIS gate while
   /// being structurally incapable of arming the page-reload gate. Windows
   /// in `applied` but absent from `current` (closed previews) are never returned.
   /// Order is unspecified.
@@ -290,7 +293,8 @@ public enum PreviewScrollSeam {
   ///     middle — worse than the pre-feature behavior, where `loadHTMLString` reset
   ///     scroll to 0. The TICK is irrelevant here: two freshly opened files can
   ///     legitimately share a `changedtick`, so only the bufnr may decide. A `nil`
-  ///     `previousLoad` is a FIRST BIND, not a switch away from anything.
+  ///     `previousLoad` is a FIRST BIND, not a switch away from anything, and a theme change of
+  ///     one source is no switch, so its full load captures and restores the scroll.
   ///  2. **`.keepPending`** when a restore is already in flight (`pendingRestore !=
   ///     nil`) and `cachedState` carries NO position — either it is `nil`, or it is
   ///     the document-start SEED (`anchorTop == nil && scrollY == 0`). The new
@@ -310,7 +314,7 @@ public enum PreviewScrollSeam {
   /// - Parameters:
   ///   - previousLoad: `lastPreviewLoads[win]` read BEFORE it is reassigned to
   ///     `currentLoad` — an ordering hazard, and the whole of rule 1.
-  ///   - currentLoad: The `(sourceBufnr, bodyVersion)` about to be loaded.
+  ///   - currentLoad: The `(sourceBufnr, bodyVersion, theme)` about to be loaded.
   ///   - cursor: The source buffer's live cursor, carried VERBATIM into the request
   ///     (the JS does its own rounding to a marker stride).
   ///   - cachedState: `previewScrollStates[win]`, the page's last pushed state.
@@ -342,11 +346,12 @@ public enum PreviewScrollSeam {
   /// Whether loading `currentLoad` brings a preview window's page a document it did not hold:
   /// its first load, or a source switch, with no cross-file fragment waiting, which wins. Such a
   /// load restores the scroll the pane's history recorded for the preview it arrives at, as
-  /// `FfiPreview.history_scroll()` reports it, once the page has loaded.
+  /// `FfiPreview.history_scroll()` reports it, once the page has loaded. A theme change of one
+  /// source is no arrival, so it restores no history scroll.
   ///
   /// - Parameters:
   ///   - previousLoad: `lastPreviewLoads[win]` read BEFORE it is reassigned to `currentLoad`.
-  ///   - currentLoad: The `(sourceBufnr, bodyVersion)` about to be loaded.
+  ///   - currentLoad: The `(sourceBufnr, bodyVersion, theme)` about to be loaded.
   ///   - hasPendingFragment: Whether `pendingPreviewFragments[win]` holds a fragment.
   public static func arrives(
     previousLoad: PreviewSeam.PreviewLoad?, currentLoad: PreviewSeam.PreviewLoad,
@@ -389,8 +394,10 @@ public enum PreviewScrollSeam {
   ///     the new file must open at its top, under its own base URL — the source-switch
   ///     reset, mirrored here at the strategy layer. The version is irrelevant: only the
   ///     bufnr may decide.
-  ///  5. **`.inPlace`** otherwise — the typing path, and the whole reason this
-  ///     function exists. Every page core composes carries the one head core builds once,
+  ///  5. **`.fullLoad` when the theme changed.** The page's head is the theme's, so a body
+  ///     patched under another theme's head would render in that one.
+  ///  6. **`.inPlace`** otherwise — the typing path, and the whole reason this
+  ///     function exists. Every page of a theme carries the head core builds once for it,
   ///     so a body patched in always lands under the head it was rendered for.
   ///
   /// **Relationship to ``captureDecision(previousLoad:currentLoad:cursor:cachedState:pendingRestore:)``.**
@@ -406,7 +413,7 @@ public enum PreviewScrollSeam {
   ///
   /// - Parameters:
   ///   - body: The body core pushed (`preview_body`).
-  ///   - currentLoad: The `(sourceBufnr, bodyVersion)` this tick is loading.
+  ///   - currentLoad: The `(sourceBufnr, bodyVersion, theme)` this tick is loading.
   ///   - liveDocument: `previewLiveDocuments[win]` — what is committed NOW.
   ///   - loadInFlight: `previewNavigations[win] != nil` — whether the window's latest
   ///     navigation still awaits its terminal callback (see rule 2).
@@ -422,6 +429,7 @@ public enum PreviewScrollSeam {
     if loadInFlight { return .fullLoad }
     guard let liveDocument else { return .fullLoad }
     if liveDocument.sourceBufnr != currentLoad.sourceBufnr { return .fullLoad }
+    if liveDocument.theme != currentLoad.theme { return .fullLoad }
     return .inPlace(body: body)
   }
 

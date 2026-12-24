@@ -94,6 +94,8 @@ enum CommandDispatcher {
       controller?.openTerminalPicker(.kill)
     case .renameTerminal:
       controller?.renameTerminal()
+    case .previewThemeTraditional, .previewThemeModern, .previewThemeManuscript:
+      controller?.applyPreviewTheme(kind)
     case .openRemoteFolder:
       coordinator?.presentOpenRemoteFolder(from: controller)
     case .sessions:

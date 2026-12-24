@@ -8,6 +8,8 @@
 //! - `restored_views` seeds the views of a restored tab's leaves from its saved panes only when
 //!   the rebuilt leaves number the saved panes, since a leaf Neovim could not make would shift
 //!   every later view onto the wrong pane.
+//! - `captured_tab` writes each preview leaf in the theme its binding carries, and in Traditional
+//!   while it carries none.
 //! - `may_capture`, the gate on a capture: Neovim `Alive`, a restore neither waiting nor failed,
 //!   and a folder or no saved tab with a directory.
 //!
@@ -18,7 +20,8 @@ use std::collections::HashMap;
 use wolf_core::app_state::{Cursor, Layout, Node, Pane, PaneOrientation, Sidebar, Tab, TabContent};
 use wolf_core::saved_tab::{captured_tab, may_capture, restored_views, LeafContent, PaneView};
 use wolf_core::{
-    LayoutNode, PaneBinding, PaneId, PaneLayout, RestorePhase, SplitOrientation, TabId,
+    LayoutNode, PaneBinding, PaneId, PaneLayout, PreviewTheme, RestorePhase, SplitOrientation,
+    TabId,
 };
 
 /// The tab directory each capture is given.
@@ -35,6 +38,7 @@ fn two_leaves() -> PaneLayout {
         win,
         grid: Some(win as u64),
         terminal: None,
+        theme: None,
     };
     PaneLayout {
         version: 1,
@@ -122,6 +126,7 @@ fn restored_views_need_a_tree_of_the_saved_size() {
             Node::Pane(Pane::Preview {
                 path: "/work/tab/a.md".to_owned(),
                 scroll: Some(0.75),
+                theme: PreviewTheme::Traditional,
             }),
         ],
     });
@@ -207,4 +212,44 @@ fn the_capture_gate() {
          rows answer otherwise:\n{}",
         wrong.join("\n")
     );
+}
+
+/// ST1: a preview leaf is captured in its binding's theme, and in Traditional while it has none.
+#[test]
+fn a_preview_leaf_is_captured_in_its_panes_theme() {
+    let mut layout = two_leaves();
+    layout.panes[0].theme = Some(PreviewTheme::Modern);
+    let contents = HashMap::from([
+        (LEFT, LeafContent::Preview("/work/tab/a.md".to_owned())),
+        (RIGHT, LeafContent::Preview("/work/tab/b.md".to_owned())),
+    ]);
+    let captured = captured_tab(
+        TabId::random(),
+        DIRECTORY.to_owned(),
+        Sidebar::default(),
+        &layout,
+        &contents,
+        &HashMap::new(),
+    );
+    let themes: Option<Vec<PreviewTheme>> = captured
+        .as_ref()
+        .and_then(|tab| tab.content.root.as_ref())
+        .and_then(|root| match root {
+            Node::Layout(split) => Some(split.children.iter().filter_map(preview_theme).collect()),
+            Node::Pane(_) => None,
+        });
+    assert_eq!(
+        themes,
+        Some(vec![PreviewTheme::Modern, PreviewTheme::Traditional]),
+        "leaf {LEFT}, bound in Modern, and leaf {RIGHT}, bound with no theme, must capture as \
+         previews in Modern and in Traditional; the tab captured is {captured:?}"
+    );
+}
+
+/// The theme of a saved preview leaf, `None` for any other node.
+fn preview_theme(node: &Node) -> Option<PreviewTheme> {
+    match node {
+        Node::Pane(Pane::Preview { theme, .. }) => Some(*theme),
+        _ => None,
+    }
 }

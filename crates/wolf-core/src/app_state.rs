@@ -11,6 +11,8 @@
 //! `top_line` and `scroll`, a terminal pane's `number` and `name`, a tab's `focused`,
 //! `drawer` and `terminals`, and the sidebar's `mode`, `query` and three toggles.
 //! [`Window::minimized`] is written only when `true`, and an absent one reads `false`.
+//! A preview pane's `theme` is not written when it is Traditional, and a missing or unknown one
+//! reads as Traditional.
 //! A window's and a tab's `id` are always written, and one absent or malformed when
 //! read reads as a fresh random ID. A [`TabReference`]'s `machine` and `session` are
 //! always written, and its `sidebar` only for an empty tab
@@ -40,6 +42,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ids::{SessionId, TabId, WindowId};
+use crate::markdown::PreviewTheme;
 use crate::nav_history::abbreviate_home;
 
 /// The title of an empty tab, and of a tab reference to one.
@@ -418,6 +421,11 @@ fn window_id_or_fresh<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Wind
         .unwrap_or_else(WindowId::random))
 }
 
+/// Whether `theme` is Traditional, which a saved preview pane does not write.
+fn is_traditional(theme: &PreviewTheme) -> bool {
+    *theme == PreviewTheme::Traditional
+}
+
 /// The tab ID `deserializer` holds as a string that parses, else a fresh one.
 fn tab_id_or_fresh<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TabId, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
@@ -524,6 +532,9 @@ pub enum Pane {
         /// `0` to `1`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scroll: Option<f64>,
+        /// The pane's preview theme (`specs/pane-model.md#preview-themes`).
+        #[serde(default, skip_serializing_if = "is_traditional")]
+        theme: PreviewTheme,
     },
     /// A terminal pane, which restores as a fresh shell with its number and name.
     Terminal {

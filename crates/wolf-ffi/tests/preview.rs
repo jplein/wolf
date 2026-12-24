@@ -329,7 +329,9 @@ fn preview_opens_in_place_and_round_trips_with_edit() {
         "after shutdown preview_body() must be the neutral empty string"
     );
     assert!(
-        handle.preview_page(alpha_bufnr, String::new()).is_empty(),
+        handle
+            .preview_page(alpha_bufnr, "traditional".to_owned(), String::new())
+            .is_empty(),
         "after shutdown preview_page() must be the neutral empty string"
     );
     assert_eq!(
@@ -562,7 +564,7 @@ fn the_pushed_body_carries_math_and_the_page_the_fonts() {
         html.contains("display=\"block\""),
         "the pushed body must render the display `$$...$$` math as `display=\"block\"`: {html}"
     );
-    let page = handle.preview_page(math_bufnr, String::new());
+    let page = handle.preview_page(math_bufnr, "traditional".to_owned(), String::new());
     assert!(
         page.contains(&html),
         "preview_page must hold the pushed body verbatim; the page is {} bytes and the body {}",

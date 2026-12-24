@@ -87,31 +87,33 @@ pub(crate) const PREVIEW_OCR_LIVE: &str = "zzlivekilo";
 /// ## Why it is a SUBSEQUENCE rather than a prefix
 ///
 /// `wolf_core::rank_matches` matches a term as a case-insensitive SUBSEQUENCE, and
-/// `prv` selects exactly TWO of the palette's actionable titles: `Preview` and
-/// `Preview in Another Pane`. No other title carries `p`, then `r`, then `v`.
+/// `prv` selects every palette title that starts with `Preview`: `Preview`,
+/// `Preview in Another Pane` and the Preview Theme commands' titles. No other title
+/// carries `p`, then `r`, then `v`.
 ///
 /// The literal `preview` would work too and is deliberately NOT used: it is
 /// [`PREVIEW_OCR_STATUS`], so a palette that failed to CLOSE would leave the typed
 /// query on screen and satisfy the statusbar assertion with no preview pane in
 /// existence. `prv` cannot.
 ///
-/// ## The two rows are NOT separable, so this query relies on the RANKING
+/// ## The `Preview` rows are NOT separable, so this query relies on the RANKING
 ///
-/// `Preview in Another Pane` is dispatched too, so the palette's classification filter
-/// removes neither row, and no query can separate them: `Preview` is a PREFIX of the
-/// other, so every subsequence of the first is a subsequence of the second. What makes
-/// the preview smokes deterministic is that `Preview` ranks FIRST — the rows tie on
-/// every ranking key down to display LENGTH, where the shorter title wins — and that
-/// Enter activates the preselected top row.
+/// `Preview in Another Pane` and the Preview Theme commands are dispatched too, so the
+/// palette's classification filter removes none of their rows, and no query can separate
+/// them from `Preview`: it is a PREFIX of each of their titles, so every subsequence of it
+/// is a subsequence of theirs. What makes the preview smokes deterministic is that
+/// `Preview` ranks FIRST — the rows tie on every ranking key down to display LENGTH,
+/// where the shorter title wins — and that Enter activates the preselected top row.
 ///
 /// That premise is pinned executably in the fast suite by
 /// `palette::tests::palette_rows_for_the_preview_smoke_rank_the_named_command_first`,
 /// so a registry change reddens THAT rather than making these smokes stochastic. It
-/// also pins the one state that inverts the order: a command MRU holding
+/// also pins a state that inverts the order: a command MRU holding
 /// `preview_in_other_pane` puts that row first, because an MRU hit outranks every
-/// match-quality key. These smokes are safe from it only because
-/// [`smoke_state_dir`] gives each run a fresh store and no scenario that types this
-/// query activates Preview in Another Pane before it.
+/// match-quality key, and an MRU holding a Preview Theme command's id would do the same.
+/// These smokes are safe from both only because [`smoke_state_dir`] gives each run a
+/// fresh store and no scenario that types this query activates one of those commands
+/// from the palette before it.
 pub(crate) const PREVIEW_QUERY: &str = "prv";
 
 /// Typed into the palette's search entry to reach the `Preview in Another Pane` row.
@@ -123,11 +125,10 @@ pub(crate) const PREVIEW_QUERY: &str = "prv";
 /// other-pane command splits, and a split is what every derived rectangle in those
 /// scenarios is measured against.
 ///
-/// Unlike [`PREVIEW_QUERY`] this really is UNIQUE — `prvan` is a subsequence of
-/// `Preview in Another Pane` and of no other title, because `Preview` carries no `a`
-/// after its `v`. It therefore rests on
-/// uniqueness rather than on a ranking, which is one fewer premise; the fast suite
-/// pins that in
+/// `prvan` is a subsequence of `Preview in Another Pane` and of the Preview Theme:
+/// Manuscript and Preview Theme: Traditional titles, never of `Preview`, which carries
+/// no `a` after its `v`. It too rests on a ranking, `Preview in Another Pane` first
+/// while the command MRU holds neither theme command, which the fast suite pins in
 /// `palette::tests::palette_rows_for_the_preview_smoke_rank_the_named_command_first`
 /// alongside the other two.
 pub(crate) const PREVIEW_OTHER_PANE_QUERY: &str = "prvan";
@@ -136,9 +137,9 @@ pub(crate) const PREVIEW_OTHER_PANE_QUERY: &str = "prvan";
 ///
 /// `ednap` is a subsequence of `Edit in Another Pane` and of no other palette title,
 /// actionable or not — `Preview in Another Pane`, the one title that shares its tail,
-/// carries no `d` before its `n`. Unlike [`PREVIEW_QUERY`] it really is UNIQUE — one
-/// row, not a top row — which is why its unit-test row claims an unfiltered floor and
-/// an actionable row count of one rather than the other's two.
+/// carries no `d` before its `n`. Unlike [`PREVIEW_QUERY`] and
+/// [`PREVIEW_OTHER_PANE_QUERY`] it really is UNIQUE — one row, not a top row — which is
+/// why its unit-test row claims an unfiltered floor and an actionable row count of one.
 ///
 /// It reaches the OTHER-PANE Edit rather than the in-place one because the live-edit
 /// leg needs the source in a window WITHOUT losing the preview: the in-place
@@ -813,13 +814,14 @@ exit 0
 /// **Each palette query ranks the row it names FIRST.** Pinned in the fast suite by
 /// `palette::tests::palette_rows_for_the_preview_smoke_rank_the_named_command_first`,
 /// which also pins that the two rows still carry the ids assertion 3 reads back, and
-/// which states the one MRU state that would invert `prv`. A screenshot cannot rank
+/// which states an MRU state that would invert `prv`. A screenshot cannot rank
 /// palette rows — the overlay is closed before `grim` fires.
 ///
 /// **The live edit takes the SWAP branch, not `load_html`.** The first body into a
 /// view is a full load; a later body for the same source is swapped in place
-/// (`preview_ui::document_update`). Every page carries the one head
-/// `wolf_core::markdown::preview_head` builds once, which is the premise that branch rests on.
+/// (`preview_ui::document_update`). Every page of a theme carries the head `preview_head` builds
+/// once for it, and the smoke's pane stays in Traditional, which is the premise that branch
+/// rests on.
 ///
 /// ## Assertions, classified
 ///
@@ -1308,9 +1310,8 @@ fn preview_burst_delay_stays_below_the_coalescer_trailing_delay() {
 /// Ctrl+Shift+N collides up the sequence. MEASURED under `cage` on 2026-08-06 in a
 /// fresh temp cwd; see [`UNSAVED_BUFFER_NAME`] for why the freshness matters.
 ///
-/// **The palette's `prv` row is the one that runs.** `prv` matches `Preview` AND
-/// `Preview in Another Pane` is reached by [`PREVIEW_OTHER_PANE_QUERY`], which is
-/// UNIQUE and needs no ranking — pinned in the fast suite by
+/// **The palette's `prvan` row is the one that runs.** [`PREVIEW_OTHER_PANE_QUERY`]
+/// ranks `Preview in Another Pane` first, which the fast suite pins in
 /// `palette::tests::palette_rows_for_the_preview_smoke_rank_the_named_command_first`.
 ///
 /// ## Assertions, classified

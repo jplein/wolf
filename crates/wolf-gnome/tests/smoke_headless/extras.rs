@@ -883,6 +883,161 @@ fn preview_scroll_survives_a_close_and_relaunch_under_cage() {
     );
 }
 
+// --- S2b: a preview's scroll survives a change of its theme -------------------------------
+
+/// What each of [`TH_BODY`]'s exit codes means, for failure messages.
+const TH_CODES: &str = "Exit 177: Neovim did not answer after the wheel, so keys went to the \
+     web view and the theme command was never typed. 178: the app outlived `:WolfCloseWindow`. \
+     179: the app exited non-zero. 169: no wolf.sqlite after the close.";
+
+/// Body of [`preview_scroll_survives_a_theme_change_under_cage`], appended to
+/// [`POINTER_PREAMBLE`] and [`EXTRAS_HELPERS`].
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// | code | meaning |
+/// | --- | --- |
+/// | `177` | Neovim did not answer after the wheel |
+/// | `178` | the app was still alive after `:WolfCloseWindow` |
+/// | `179` | the app exited non-zero |
+/// | `169` | no `wolf.sqlite` to freeze after the close |
+const TH_BODY: &str = r#"
+# A cold preview open, and the page's own layout; see PREVIEW_SETTLE in preview.rs.
+PREVIEW_SETTLE=3.0
+# The wheel's scroll, smooth or not, and the page's report of it.
+SCROLL_SETTLE=2.0
+# The page's reload in the new theme, the scroll's application on that load and the page's
+# report of it: PS_BODY's PREVIEW_RESTORE_SETTLE, which covers the same for a restored page.
+THEME_SETTLE=4.0
+
+nvim_ex "e $PS_SOURCE"
+nvim_ex "WolfPreview"
+sleep "$PREVIEW_SETTLE"
+hsend motion "$PROBE_X" "$PROBE_Y"
+detents=0
+while [ "$detents" -lt "$PS_DETENTS" ]; do
+    hstep axis "$PS_AXIS_VALUE" 1
+    detents=$((detents + 1))
+done
+sleep "$SCROLL_SETTLE"
+wtype -- ":call writefile([bufname('%')], '$READ_C')"
+wtype -k Return
+wait_file "$READ_C" || exit 177
+nvim_ex "WolfPreviewThemeManuscript"
+sleep "$THEME_SETTLE"
+wtype -- ":WolfCloseWindow"
+wtype -k Return
+reap_app 178 179
+freeze_or_exit "$STATE_C" 169
+
+hsend quit
+exit 0
+"#;
+
+/// The theme of the lone preview pane a frozen state saved, or `None` when its root is no
+/// preview pane.
+fn saved_preview_theme(smoke: &str, frozen: &Path, what: &str) -> Option<wolf_core::PreviewTheme> {
+    let saved = frozen_window_state(frozen, smoke, what);
+    let window = only_window(&saved, smoke, what, frozen);
+    match window
+        .tabs
+        .first()
+        .and_then(|tab| tab.content.root.as_ref())
+    {
+        Some(Node::Pane(Pane::Preview { theme, .. })) => Some(*theme),
+        _ => None,
+    }
+}
+
+/// **A preview pane's Preview Theme command reaches its pane, and the page it reloads in the new
+/// theme keeps the place the page was scrolled to.**
+///
+/// ## The scenario
+///
+/// One launch through [`POINTER_PREAMBLE`], as run 1 of
+/// [`preview_scroll_survives_a_close_and_relaunch_under_cage`] is: it opens [`PS_FILE`],
+/// previews it in place with `:WolfPreview`, wheels the page down [`PS_WHEEL_DETENTS`] detents
+/// at the probe point and reads Neovim's buffer name back, so the keys still reach Neovim. It
+/// then runs `:WolfPreviewThemeManuscript`, waits for the page's reload in Manuscript and its
+/// next report, closes the window with `:WolfCloseWindow`, and C is frozen.
+///
+/// ## Assertions
+///
+/// | ID | assertion |
+/// | --- | --- |
+/// | G2a | C: the lone preview of [`PS_FILE`] is saved in Manuscript |
+/// | G2b | C: its scroll is in [`PS_SCROLL_RANGE`] |
+///
+/// ## Premises
+///
+/// - Those of [`preview_scroll_survives_a_close_and_relaunch_under_cage`], which it measures:
+///   a cage wheel scrolls the view into [`PS_SCROLL_RANGE`], and the page reports its scroll at
+///   `load` and on every `scroll` event.
+/// - The page reports its scroll at the reload's `load` too, so a page the reload left at its
+///   top saves a scroll near 0. A carried scroll and a page that never reloaded save the same
+///   state, so no assertion here tells them apart.
+#[test]
+fn preview_scroll_survives_a_theme_change_under_cage() {
+    const SMOKE: &str = "preview_scroll_survives_a_theme_change_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    let body = ps_body();
+    write_relaunch_fixtures(SMOKE, &cwd, &[(PS_FILE, body.as_str())]);
+
+    let read_c = runtime_dir.join("wolf_gnome_th_c.txt");
+    let out_png = runtime_dir.join("wolf_gnome_th_smoke.png");
+    for path in [&read_c, &out_png] {
+        clear_evidence(path, SMOKE);
+    }
+    let state_c = frozen_state_dir(&runtime_dir, "wolf_gnome_th_c_state", SMOKE);
+
+    let body = format!("{EXTRAS_HELPERS}\n{TH_BODY}");
+    let status = pointer_command(&body, &cwd, &runtime_dir, &out_png)
+        .env("PS_SOURCE", PS_FILE)
+        .env("PS_DETENTS", PS_WHEEL_DETENTS.to_string())
+        .env("PS_AXIS_VALUE", SCROLL_AXIS_VALUE)
+        .env("STATE_SRC", smoke_state_dir(&cwd))
+        .env("STATE_C", &state_c)
+        .env("READ_C", &read_c)
+        .status()
+        .expect("failed to spawn `cage` for the headless preview theme scenario");
+    if !status
+        .code()
+        .is_some_and(|code| TH_EXITS.contains(&code) || TH_LATE_EXITS.contains(&code))
+    {
+        assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
+    }
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[&read_c, &state_c],
+        codes: TH_CODES,
+    };
+
+    // --- G2a and G2b: the theme reached the pane, and the reload kept the scroll -------
+    evidence.require(&[&read_c, &state_c], "C");
+    let what = "C, frozen after the window closed";
+    let scroll = saved_preview_scroll(SMOKE, &state_c, what, PS_FILE);
+    let theme = saved_preview_theme(SMOKE, &state_c, what);
+    eprintln!("{SMOKE} readings: theme {theme:?}, scroll {scroll:?}");
+    assert_eq!(
+        theme,
+        Some(wolf_core::PreviewTheme::Manuscript),
+        "{SMOKE}: C saved the preview pane in {theme:?}; want Manuscript, the theme \
+         `:WolfPreviewThemeManuscript` chose. Traditional is the theme the pane previewed in \
+         before the command. File: {}",
+        state_c.display()
+    );
+    assert!(
+        scroll.is_some_and(|s| PS_SCROLL_RANGE.contains(&s)),
+        "{SMOKE}: C saved the preview's scroll as {scroll:?} after the theme change; want a \
+         fraction in {PS_SCROLL_RANGE:?}, where the wheel left the page. A value near 0 is a \
+         page at its top after the reload. File: {}",
+        state_c.display()
+    );
+}
+
 // --- S3: each tab keeps its own sidebar page ----------------------------------------------
 
 /// The query planted in tab 0's sidebar.

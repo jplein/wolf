@@ -17,6 +17,7 @@
 //! | H8 | [`traditional_head_is_the_pinned_head`] |
 //! | H9 | [`each_theme_carries_its_own_sheet_and_faces`] |
 //! | H10 | [`a_theme_is_found_by_its_name_and_any_other_name_is_traditional`] |
+//! | H11 | [`each_theme_has_a_display_name_and_the_layout_lists_every_theme`] |
 
 use std::io::Write as _;
 
@@ -24,7 +25,7 @@ use wolf_core::markdown::{
     preview_colour_properties, preview_head, preview_page, render_body, render_html, theme_css,
     PreviewTheme,
 };
-use wolf_core::{PreviewColours, Rgb};
+use wolf_core::{PaneLayout, PreviewColours, Rgb};
 
 /// The tag a page's body opens with.
 const BODY_TAG: &str = "<body class=\"wolf-markdown\">";
@@ -457,5 +458,24 @@ fn a_theme_is_found_by_its_name_and_any_other_name_is_traditional() {
          the two are {} and {} bytes",
         unknown.len(),
         traditional.len()
+    );
+}
+
+/// H11. Each theme's display name is its capitalized name, and a pane layout lists every theme,
+/// Traditional first, for a front-end's picker.
+#[test]
+fn each_theme_has_a_display_name_and_the_layout_lists_every_theme() {
+    let titles: Vec<&str> = PreviewTheme::ALL.iter().map(|t| t.title()).collect();
+    assert_eq!(
+        titles,
+        ["Traditional", "Modern", "Manuscript"],
+        "the display names over PreviewTheme::ALL must be the task's; left is what title() \
+         answers"
+    );
+    let themes = PaneLayout::default().themes();
+    assert_eq!(
+        themes,
+        PreviewTheme::ALL,
+        "PaneLayout::themes() must list every theme, Traditional first; left is what it lists"
     );
 }
