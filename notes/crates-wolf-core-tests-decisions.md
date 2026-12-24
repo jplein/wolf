@@ -10,9 +10,9 @@ A settle, wedge or bound constant that flakes is widened, never tightened. Tight
 
 ## FSEvents timing
 
-On macOS, FSEvents can hold a watcher's events for many seconds and deliver them out of order, and it can drop the events of a watch that predates a churn of the volume while a watch started after the churn gets its own ([measured](known-flakes.md#file_search_rescan-the-watcher-cases)).
+On macOS, FSEvents can hold a watch's events for many seconds and deliver them out of order, and it can drop those of a watch that predates a churn of the volume ([measured](wolf-core/fsevents.md)). No wider window covers a dropped event, so on macOS no case's pass depends on a delivery.
 
-So a case that asserts when the rescan debounce decides feeds the registry through Neovim with the watcher off: a watcher's delivery would split a burst or stretch a bound, and no wider window covers a dropped event. A watcher case's control watch starts beside the session's and is written with the case's change, because a control started once the poll has timed out can get its event while the session's older watch lost its own.
+A watcher case on macOS takes fed events instead, the ones notify's FSEvents backend gives for its change, so it still proves wolf's filter, force and version rules; on Linux, where inotify is deterministic, it keeps the real watcher. A case that asserts when the rescan debounce decides feeds the registry through Neovim with the watcher off, since a delivery would split a burst or stretch a bound.
 
 ## Canonical temp paths
 
