@@ -1176,8 +1176,8 @@ impl SearchRegistry {
     ///
     /// - `wolf-fs-watch`, which watches the root of every live session registered
     ///   with `watch` set (`WOLF_FS_WATCH`, read per search). If it cannot be
-    ///   spawned, one warning is logged and the nvim `wolf_fs_changed` triggers
-    ///   remain the only source of rescans.
+    ///   spawned, one warning is logged, and the nvim `wolf_fs_changed` triggers
+    ///   and the repository-state poll remain the only sources of rescans.
     /// - `wolf-repo-poll`, which polls the watched sessions' repository-state files
     ///   ([`repo_poll_thread`]). If it cannot be spawned, one warning is logged, and
     ///   a `git add` or a checkout waits for an nvim trigger.
