@@ -24,6 +24,7 @@
 //! | PJ4 | [`a_footnote_reference_maps_as_its_whole_number`] |
 //! | PJ5 | [`named_positions_map_beside_their_text`] |
 
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::ops::Range;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -546,6 +547,59 @@ fn footnote_numbers(body: &str) -> Vec<(&str, &str)> {
     found
 }
 
+/// The footnote cases PJ1 counts, in the order [`footnote_cases`] answers them.
+const FOOTNOTE_CASES: [&str; 5] = [
+    "a reference to the word label `note`",
+    "a label referenced twice or more",
+    "a reference that starts before its label's definition",
+    "a reference that starts after its label's definition",
+    "an undefined reference outside code",
+];
+
+/// Which of [`FOOTNOTE_CASES`] `source` holds, read from pulldown-cmark's parse of it with
+/// `markdown_options()`: each label's references and the start of its first definition, and the
+/// ranges of code, math and HTML, where a `[^none]` is no reference.
+fn footnote_cases(source: &str) -> [bool; FOOTNOTE_CASES.len()] {
+    let mut references: Vec<(String, usize)> = Vec::new();
+    let mut definitions: HashMap<String, usize> = HashMap::new();
+    let mut code: Vec<Range<usize>> = Vec::new();
+    for (event, range) in Parser::new_ext(source, markdown_options()).into_offset_iter() {
+        match event {
+            Event::FootnoteReference(label) => references.push((label.to_string(), range.start)),
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                definitions.entry(label.to_string()).or_insert(range.start);
+            }
+            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock)
+            | Event::Code(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_) => code.push(range),
+            _ => {}
+        }
+    }
+    let defined = |label: &str| definitions.get(label).copied();
+    let twice = references
+        .iter()
+        .enumerate()
+        .any(|(i, (label, _))| references[..i].iter().any(|(other, _)| other == label));
+    let undefined = defined("none").is_none()
+        && source
+            .match_indices("[^none]")
+            .any(|(at, _)| !code.iter().any(|r| r.contains(&at)));
+    [
+        references.iter().any(|(label, _)| label == "note"),
+        twice,
+        references
+            .iter()
+            .any(|(label, at)| defined(label).is_some_and(|start| *at < start)),
+        references
+            .iter()
+            .any(|(label, at)| defined(label).is_some_and(|start| *at > start)),
+        undefined,
+    ]
+}
+
 /// One run PJ1's oracle takes from pulldown-cmark: its source range, the text it renders, and the
 /// source bytes its rendered text's first and last characters come from.
 struct OracleRun {
@@ -676,8 +730,10 @@ fn run_problem(
 /// Some documents number ten or more footnotes, so that some reference renders a number of two
 /// digits other than its label, and a run after it in its unit lands where only that number's
 /// length puts it. The pieces and line ends write each escape of [`ESCAPES`], and some paragraphs
-/// end in a backslash, which renders itself. It asserts as a premise that some document holds
-/// each case, and writes how many do to stderr.
+/// end in a backslash, which renders itself. Some reference the word label, reference a label
+/// twice, reference a label before its definition or after it, or hold an undefined reference,
+/// each read from pulldown-cmark's parse ([`FOOTNOTE_CASES`]). It asserts as a premise that some
+/// document holds each case, and writes how many do to stderr.
 #[test]
 fn generated_runs_project_onto_their_rendered_text() {
     let mut failures: Vec<(u64, String)> = Vec::new();
@@ -685,8 +741,12 @@ fn generated_runs_project_onto_their_rendered_text() {
     let mut escaped = [0usize; ESCAPES.len()];
     let mut ending = 0usize;
     let mut two_digit = 0usize;
+    let mut footnotes = [0usize; FOOTNOTE_CASES.len()];
     for seed in 0..DOCUMENTS {
         let source = document(seed);
+        for (count, held) in footnotes.iter_mut().zip(footnote_cases(&source)) {
+            *count += usize::from(held);
+        }
         for (count, (_, text)) in escaped.iter_mut().zip(ESCAPES) {
             *count += usize::from(source.contains(text));
         }
@@ -739,6 +799,7 @@ fn generated_runs_project_onto_their_rendered_text() {
             ("a backslash ending a paragraph", ending),
             ("a two-digit footnote number not its label", two_digit),
         ])
+        .chain(FOOTNOTE_CASES.into_iter().zip(footnotes))
         .collect();
     // Straight to stderr, which libtest does not capture, so a passing run prints it too.
     let _ = writeln!(

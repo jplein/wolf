@@ -190,7 +190,9 @@ On each change of a held `/` or `?` line, at once ([cost](../notes/edit-in-place
 
 The pattern is the line up to the first terminator, the line's `/` or `?`, that no backslash escapes, so `/alp/e` searches for `alp` and `/a\/b` for `a/b`, and in a `?` line an escaped `?` stands for itself, as Neovim reads it. A terminator inside a `[]` collection ends the pattern too, where Neovim's own search reads on. An empty pattern, and one that `matchbufline()` raises on, such as `\(`, finds no match and shows no error.
 
-`matches` holds the pattern's matches as [Search matches](#search-matches) finds a list, at most `MATCH_LIMIT` nearest the cursor's line when the line opened, while `'hlsearch'` is on, whatever `v:hlsearch` reads, and none while it is off, as Neovim's own incremental search highlights them. The current match is the first that starts after that cursor's position for `/`, and the last that starts before it for `?`, among the non-empty matches `matchbufline()` finds. With none there, it is the buffer's first for `/` and its last for `?` while `'wrapscan'` is on, and none while it is off.
+`matches` holds the pattern's matches as [Search matches](#search-matches) finds a list, at most `MATCH_LIMIT` nearest the cursor's line when the line opened, while `'hlsearch'` is on, whatever `v:hlsearch` reads, and none while it is off, as Neovim's own incremental search highlights them.
+
+The current match is the first that starts after the cursor's position when the line opened for `/`, and the last that starts before it for `?`, among the non-empty matches `matchbufline()` finds. With none there, it is the buffer's first for `/` and its last for `?` while `'wrapscan'` is on, and none while it is off. Once `'cpoptions'` lacks its default `c`, Neovim's own search can land elsewhere: from column 0 of a line `aaa`, `/aa` lands at column 1, where the current match is at column 0 ([measurement](../notes/edit-in-place-measurements-search.md#overlapping-matches)).
 
 When the current match's line lies in the window's active range, `row` counts the range's rows above the one that holds its first byte, and `init.lua` adds a window-local match of it in `CurSearch` and flushes the window, so the range's rows draw it. No refit runs, so the cursor, the active range and the frame stay as they were, but for [the slice](#the-slice) of a range taller than the window, which keeps the range.
 
@@ -208,7 +210,9 @@ A string with a new `seq` differs from the one before, so a front-end hands it t
 
 ## Clicks
 
-A front-end forwards what the page's [`hit(x, y)`](edit-in-place-page.md#what-is-under-a-point) answers at the pointer for each press, drag and release of the primary button over the page of an `in_place` window, unread, as `InputEvent::PageMouse { win, hit, button, action, clicks, ctrl, shift, alt }` on the input channel. So it is ordered with the keys around it and reaches a session server as input ([The driver](sessions.md#the-driver)). A drag is a move with the button held after the press, and `clicks` is the front-end's count of the press's clicks.
+A front-end forwards what the page's [`hit(x, y)`](edit-in-place-page.md#what-is-under-a-point) answers at the pointer for each press, drag and release of the primary button over the page of an `in_place` window, unread, as `InputEvent::PageMouse { win, hit, button, action, clicks, ctrl, shift, alt }` on the input channel. So it is ordered with the keys around it and reaches a session server as input ([The driver](sessions.md#the-driver)).
+
+A drag is a move with the button held after the press, to a point other than that of the last press, drag or release that the front-end's script in the page posted, and `clicks` is the front-end's count of the press's clicks.
 
 It keeps one ask of a page's `hit()` out at a time, and each event that comes meanwhile waits for it, in order, a drag in the place of a drag that waits last, since `hit()` on rendered text takes longer the longer the page ([measurement](../notes/edit-in-place-measurements.md#clicks)), and a key typed while an ask is out reaches Neovim before the event asked about. It forwards nothing from a preview's page. A press on the pane outside its page, as on its statusbar strip, only focuses the pane, since Neovim would place the cursor at a cell of the grid the page hides.
 

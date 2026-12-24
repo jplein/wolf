@@ -716,7 +716,8 @@ final class EditInPlaceScrollTests: XCTestCase {
   /// ES9. Holding `j` down the block from its first row, every reading of the page taken after a
   /// render wake that shows the slot draws the cursor, and text in the row at the cursor's top,
   /// while the cursor reaches the window's last row with rows of the range below it. It prints
-  /// how many readings showed the slot and how many of those drew no cursor.
+  /// how many readings showed the slot, how many of those drew no cursor, and the page grid's
+  /// rows; at least as many readings as those rows must show the slot, as a premise.
   func testHoldingJDownTheBlockDrawsTheCursorAndItsRowAtEveryWake() {
     guard case (let fixture, _)? = blockFixture() else { return }
     defer { fixture.shutdown() }
@@ -759,12 +760,14 @@ final class EditInPlaceScrollTests: XCTestCase {
     }
     print(
       "EditInPlaceScrollTests ES9 readings: \(judged) showed the slot, \(cursorless) of them drew"
-        + " no cursor")
-    guard atEdge, judged > 0 else {
+        + " no cursor, of a page grid of \(page.rows) rows")
+    guard atEdge, judged >= page.rows else {
       XCTFail(
         "premise: some j must put the cursor on the window's last row, \(grid.rows - 1), with rows"
-          + " of the range below it, and some reading must show the slot; that happened:"
-          + " \(atEdge), and \(judged) readings showed it")
+          + " of the range below it, and at least as many readings as the page's grid has rows,"
+          + " \(page.rows), must show the slot, so a page that lost its slot on most wakes is"
+          + " judged and not skipped; the first happened: \(atEdge), and \(judged) readings"
+          + " showed the slot")
       return
     }
     XCTAssertEqual(

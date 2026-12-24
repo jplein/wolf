@@ -16,11 +16,12 @@
 //! with `gdbus` over the cage's private session bus, naming a file that holds the script, and the
 //! app writes the script's answer on a [`SL_SCRIPT_PREFIX`] line. Nothing is captured or OCRed.
 //!
-//! Each script answers one reading, as JSON, in the task that ran it: the slot's top and height in
-//! the viewport, `metrics()`'s cell height, columns and rows, `innerHeight`, `scrollY`, each drawn
-//! row's top in the viewport and its text with trailing white space removed, and the drawn
-//! cursor's top and height; `null` while no slot stands or `metrics()` answers none. A scrolling
-//! script also answers the scroll it set, its target.
+//! Each of scenario A's scripts answers one reading, as JSON, in the task that ran it: the slot's
+//! top and height in the viewport, `metrics()`'s cell height, columns and rows, `innerHeight`,
+//! `scrollY`, each drawn row's top in the viewport and its text with trailing white space
+//! removed, and the drawn cursor's top and height; `null` while no slot stands or `metrics()`
+//! answers none. A scrolling script also answers the scroll it set, its target. Scenario B reads
+//! its restored page through a script of its own, [`SLB_SCRIPT`].
 //!
 //! ## Premises about the components
 //!
@@ -1095,20 +1096,102 @@ const SLB_MARKERS: [&str; 2] = ["SLB_M1_QUIT", "SLB_M2_RESTORED"];
 
 /// What each of [`SLB_BODY`]'s exit codes means, for failure messages.
 const SLB_CODES: &str = "Exit 11: an app died before it was ready for input; the label on \
-     stderr names the run. Exit 32: run 2's Neovim did not answer readback R.";
+     stderr names the run. Exit 16: page script S did not run: gdbus is not on PATH, its \
+     org.gtk.Actions.Activate of the page-script action exited non-zero, or the app logged no \
+     further answer line, so the action is not installed or WOLF_SMOKE_PAGE_SCRIPT did not arm \
+     it. Exit 32: run 2's Neovim did not answer readback R.";
+
+/// The label [`SLB_SCRIPT`] answers with.
+const SLB_LABEL: &str = "S";
+
+/// The page script [`SLB_BODY`] runs in run 2's page, before `@LABEL@` is filled in. It answers,
+/// as JSON, the units whose tagged element computes `display: none`, each slot row's text with
+/// trailing white space removed, the slot's top and height in the viewport, `null` with no slot,
+/// and `innerHeight`.
+const SLB_SCRIPT: &str = r#"(function () {
+  var first = document.body.firstChild;
+  var key = first && first.nodeType === Node.ELEMENT_NODE ? first.getAttribute('data-wolf-key') : null;
+  var unitOf = function (e) {
+    var m = /^(\d+-\d+) (\S+)$/.exec(e.getAttribute('data-wolf-unit') || '');
+    return m && m[2] === key ? m[1] : null;
+  };
+  var hidden = Array.prototype.filter.call(document.querySelectorAll('[data-wolf-unit]'),
+    function (e) { return unitOf(e) !== null && getComputedStyle(e).display === 'none'; })
+    .map(unitOf);
+  var rows = Array.prototype.map.call(document.querySelectorAll('.wolf-slot .wolf-row'),
+    function (e) { return e.textContent.replace(/\s+$/, ''); });
+  var slot = document.querySelector('.wolf-slot');
+  var box = slot ? slot.getBoundingClientRect() : null;
+  return JSON.stringify({ label: '@LABEL@', target: null, reading: {
+    hidden: hidden, rows: rows, slot: box ? { top: box.top, height: box.height } : null,
+    innerHeight: window.innerHeight } });
+})()"#;
+
+/// One [`SLB_SCRIPT`] answer.
+#[derive(Debug)]
+struct SlbReading {
+    /// The hidden units.
+    hidden: Vec<String>,
+    /// Each slot row's text, trimmed at the end.
+    rows: Vec<String>,
+    /// The slot's top and height in the viewport, `None` with no slot.
+    slot: Option<(f64, f64)>,
+    /// `innerHeight`.
+    inner_height: f64,
+}
+
+impl SlbReading {
+    /// Parses an [`SLB_SCRIPT`] answer's raw JSON, `None` when it holds no such reading.
+    fn parse(raw: &str) -> Option<Self> {
+        let value: Value = serde_json::from_str(raw).ok()?;
+        let reading = &value["reading"];
+        let strings = |v: &Value| {
+            v.as_array()?
+                .iter()
+                .map(|s| s.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+        };
+        let slot = &reading["slot"];
+        let slot = if slot.is_null() {
+            None
+        } else {
+            Some((slot["top"].as_f64()?, slot["height"].as_f64()?))
+        };
+        Some(Self {
+            hidden: strings(&reading["hidden"])?,
+            rows: strings(&reading["rows"])?,
+            slot,
+            inner_height: reading["innerHeight"].as_f64()?,
+        })
+    }
+
+    /// Whether the slot lies wholly inside the viewport, within [`FR_TOLERANCE_PX`].
+    fn slot_in_view(&self) -> bool {
+        self.slot.is_some_and(|(top, height)| {
+            top >= -FR_TOLERANCE_PX && top + height <= self.inner_height + FR_TOLERANCE_PX
+        })
+    }
+}
 
 /// Body of [`a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage`], appended to
-/// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and [`FR_HELPERS`].
+/// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
 /// Run 1 opens [`SL_DOC_FILE`] on [`SL_RESTORED_LINE`], toggles it in place and quits; M1. Run 2
-/// relaunches in the same cage with the same state; M2 after the page's settle, then read R.
+/// relaunches in the same cage with the same state; after the page's settle, S, M2, then read R.
+/// S comes before R, since R's typed command line presents the window with no cursor.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15 and `quit_app`'s 241 and 242
 ///
 /// | code | meaning |
 /// | --- | --- |
+/// | `16` | page script S did not run, as [`SL_HELPERS`]' `page_script` exits |
 /// | `32` | Neovim did not answer readback R |
 const SLB_BODY: &str = r#"
+if ! command -v gdbus >/dev/null 2>&1; then
+    echo "wolf-gnome restored edit-in-place smoke: gdbus is not on PATH; the dev shell's pkgs.glib installs it." >&2
+    exit 16
+fi
+
 nvim_ex "e $SL_DOC"
 nvim_ex "call cursor($SL_RESTORED, 1)"
 nvim_ex "WolfToggleEditInPlace"
@@ -1122,6 +1205,7 @@ app_pid=$!
 wait_ready "$app_pid" 11 "wolf-gnome restored edit-in-place smoke run 2"
 sleep "$RESTORE_SETTLE"
 sleep "$FR_PAGE_SETTLE"
+page_script "$SLB_S"
 echo "$SLB_M2" >&2
 read_back "$SLB_R" "[line('.'), winwidth(0), winheight(0), win_getid()]" 32
 
@@ -1135,10 +1219,11 @@ exit 0
 /// ## The scenario
 ///
 /// Two launches in one cage with one state directory, the first through [`POINTER_PREAMBLE`],
-/// with `ACTIVE_RANGE_LOG_ENV` set. Run 1 saves the pane editing in place with its cursor on
-/// [`SL_RESTORED_LINE`]; run 2 restores it. R reads `[line('.'), winwidth(0), winheight(0),
-/// win_getid()]` in run 2, and only the active-range lines of the window it names between the
-/// markers are read: run 2's.
+/// with `ACTIVE_RANGE_LOG_ENV` and [`SMOKE_PAGE_SCRIPT_ENV`] set. Run 1 saves the pane editing in
+/// place with its cursor on [`SL_RESTORED_LINE`]; run 2 restores it. S is run 2's page as
+/// [`SLB_SCRIPT`] reads it once the page has settled. R reads `[line('.'), winwidth(0),
+/// winheight(0), win_getid()]` in run 2, and only the active-range lines of the window it names
+/// between the markers are read: run 2's.
 ///
 /// ## Assertions
 ///
@@ -1146,13 +1231,13 @@ exit 0
 ///
 /// | ID | assertion | kind |
 /// | --- | --- | --- |
-/// | — | [`sl_body`]'s unit table is [`sl_units`]; the scenario ran; R exists; each marker is one whole line of the cage log, in order; every active-range line parses; R's line is [`SL_RESTORED_LINE`] and its `[winwidth, winheight]` is the last reading's `[cell.columns, cell.rows]` | precondition |
-/// | SL8 | the window's last active-range line between M1 and M2 presents [`SL_RESTORED_UNIT`] with `["After paragraph 38.", ""]`, and its slot lies wholly inside the viewport, within [`FR_TOLERANCE_PX`] | discriminator |
+/// | — | [`sl_body`]'s unit table is [`sl_units`]; the scenario ran; R exists; each marker is one whole line of the cage log, in order; every active-range and page-script line parses; S has one answer, from R's window, that parses; R's line is [`SL_RESTORED_LINE`] and its `[winwidth, winheight]` is the window's last active-range line's `[cell.columns, cell.rows]` | precondition |
+/// | SL8 | S hides exactly [`SL_RESTORED_UNIT`], its slot's rows are `["After paragraph 38.", ""]`, and its slot lies wholly inside the viewport, within [`FR_TOLERANCE_PX`] | discriminator |
 ///
 /// ## Premises
 ///
 /// - A saved edit pane's cursor and its edit-in-place setting are restored with its tab, which
-///   R's line and the reading's slot check on every run.
+///   R's line and S's slot check on every run.
 #[test]
 fn a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage() {
     const SMOKE: &str = "a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage";
@@ -1164,10 +1249,24 @@ fn a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage() {
     let out_png = runtime_dir.join("wolf_gnome_sl_b_unused.png");
     let r_path = runtime_dir.join("wolf_gnome_sl_b_r.txt");
     clear_evidence(&r_path, SMOKE);
+    let s_path = runtime_dir.join(format!("wolf_gnome_sl_b_{SLB_LABEL}.js"));
+    std::fs::write(&s_path, SLB_SCRIPT.replace("@LABEL@", SLB_LABEL)).unwrap_or_else(|e| {
+        panic!(
+            "{SMOKE}: failed to write the script {}: {e}",
+            s_path.display()
+        )
+    });
 
-    let script = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{SLB_BODY}");
+    let script = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{SL_HELPERS}\n{SLB_BODY}");
     let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &out_png);
     cmd.env(ACTIVE_RANGE_LOG_ENV, "1")
+        .env(SMOKE_PAGE_SCRIPT_ENV, "1")
+        .env("SL_APP_ID", TM_APP_ID)
+        .env("SL_APP_PATH", TM_APP_PATH)
+        .env("SL_ACTION", SMOKE_PAGE_SCRIPT_ACTION)
+        .env("SL_PREFIX", SL_SCRIPT_PREFIX)
+        .env("SL_LOG", runtime_dir.join(CAGE_LOG_NAME))
+        .env("SLB_S", &s_path)
         .env("SL_DOC", SL_DOC_FILE)
         .env("FR_PAGE_SETTLE", FR_PAGE_SETTLE)
         .env("SL_RESTORED", SL_RESTORED_LINE.to_string())
@@ -1178,7 +1277,10 @@ fn a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage() {
     let status = cmd
         .status()
         .expect("failed to spawn `cage` for the headless restored edit-in-place scenario");
-    if !status.code().is_some_and(|code| SLB_EXITS.contains(&code)) {
+    if !status
+        .code()
+        .is_some_and(|code| SLB_EXITS.contains(&code) || code == GK_PAGE_SCRIPT_EXIT)
+    {
         assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
     }
 
@@ -1192,10 +1294,10 @@ fn a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage() {
     evidence.require(&[&r_path], "R");
     let restored = read_ints(&r_path, 4, SMOKE);
     let win = restored[3];
-    let log = FrLog::read(SMOKE, &runtime_dir, &SLB_MARKERS);
+    let log = SlLog::read(SMOKE, &runtime_dir, &SLB_MARKERS);
     log.print(SMOKE);
     eprintln!("{SMOKE} readings: R [line, width, height, window] {restored:?}");
-    let shown = log.segment(win, 2).last().copied();
+    let shown = log.fr.segment(win, 2).last().copied();
     let grid = shown.and_then(FrLine::grid);
     assert!(
         restored[0] == SL_RESTORED_LINE as i64 && grid.is_some_and(|grid| restored[1..3] == grid),
@@ -1207,33 +1309,38 @@ fn a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage() {
         shown.map_or_else(|| "none".to_owned(), FrLine::text)
     );
 
+    let answer = log.answer(SMOKE, SLB_LABEL);
+    assert_eq!(
+        answer.win, win,
+        "{SMOKE}: precondition: S must run in window {win}'s page, R's, in a lone pane"
+    );
+    let page = SlbReading::parse(&answer.raw).unwrap_or_else(|| {
+        panic!(
+            "{SMOKE}: precondition: S must answer the hidden units, the slot's rows and box and \
+             innerHeight; it answered {}",
+            answer.raw
+        )
+    });
+
     // --- The assertions, collected ------------------------------------------------------
     let mut failures = Vec::new();
-    let paragraph = [sl_line(SL_RESTORED_LINE), String::new()];
-    let paragraph: Vec<&str> = paragraph.iter().map(String::as_str).collect();
-    let in_view = shown.is_some_and(|line| {
-        let (Some(top), Some(height), Some(scroll), Some(viewport)) = (
-            line.slot("top"),
-            line.slot("height"),
-            line.number("scroll"),
-            line.number("viewport"),
-        ) else {
-            return false;
-        };
-        top - scroll >= -FR_TOLERANCE_PX && top + height - scroll <= viewport + FR_TOLERANCE_PX
-    });
+    let paragraph = vec![sl_line(SL_RESTORED_LINE), String::new()];
     pt_check(
         &mut failures,
         "SL8",
-        shown.is_some_and(|line| line.presents(SL_RESTORED_UNIT, &paragraph)) && in_view,
+        page.hidden == [SL_RESTORED_UNIT] && page.rows == paragraph && page.slot_in_view(),
         || {
             format!(
-                "after the relaunch, window {win}'s last active-range line must present \
-                 {SL_RESTORED_UNIT} with {paragraph:?}, its slot wholly inside the viewport; it \
-                 is {}, its slot {}in view. Run 2's lines are [{}]",
-                shown.map_or_else(|| "none".to_owned(), FrLine::text),
-                if in_view { "" } else { "not " },
-                fr_text(&log.segment(win, 2))
+                "after the relaunch, run 2's page of window {win}, read once it settled, must \
+                 hide exactly {SL_RESTORED_UNIT}, hold {paragraph:?} in its slot's rows, and have \
+                 the slot wholly inside the viewport, within {FR_TOLERANCE_PX} px; it hides \
+                 {:?}, its rows are {:?}, and its slot's (top, height) in the viewport is {:?} \
+                 against an innerHeight of {}. Run 2's active-range lines are [{}]",
+                page.hidden,
+                page.rows,
+                page.slot,
+                page.inner_height,
+                fr_text(&log.fr.segment(win, 2))
             )
         },
     );
@@ -1242,7 +1349,7 @@ fn a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage() {
         failures.is_empty(),
         "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
         failures.len(),
-        log.path.display(),
+        log.fr.path.display(),
         failures.join("\n")
     );
 }

@@ -14,9 +14,9 @@
 //!
 //! A page range is read against the rendered text of its unit in the body its string names:
 //! that unit's tagged element in the body's HTML with its tags removed, which for the one-line
-//! plain paragraphs of [`DOC_TEXT`] is the line. SM3, SM4, SM6, SM7, SM8 and SM11 run in process
-//! alone: what they assert is what Neovim sends and core folds, which a client relays as SM1 and
-//! SM2 show.
+//! plain paragraphs of [`DOC_TEXT`] is the line. SM3, SM4, SM6, SM7, SM8, SM11 and SM12 run in
+//! process alone: what they assert is what Neovim sends and core folds, which a client relays as
+//! SM1 and SM2 show.
 //!
 //! ## Premises about the components
 //!
@@ -33,6 +33,18 @@
 //!   'v:hlsearch' --keys ':let @/ = "\\("<CR>' --eval '[v:hlsearch, getreg("/"), v:errmsg]'
 //!   --keys 'j' --keys 'k' --eval 'v:errmsg'`, which printed no `msg_show`. So a toast holding
 //!   `E54` comes from Wolf's runtime.
+//! - `:w` raises `changedtick` only when it resets `'modified'`, by one and with no change to
+//!   the text, and a search after it leaves the tick, so SM12 sets `'modified'` before its `:w`.
+//!   Over a file written by `p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX") && printf 'alpha
+//!   one\n\nbeta two\n' >"$p/doc.md"`, `nix develop --command tools/nvim-probe.sh --ui 40x6
+//!   --wolf --only '' --ex "e $p/doc.md" --keys '/alpha<CR>' --eval 'b:changedtick' --keys
+//!   ':w<CR>' --eval 'b:changedtick' --eval '&modified' --keys '/beta<CR>' --eval
+//!   'b:changedtick' --keys ':w<CR>' --eval 'b:changedtick'` printed `2`, `2`, `0`, `2`, `2`,
+//!   and `nix develop --command tools/nvim-probe.sh --ui 40x6 --wolf --only '' --keys ":e
+//!   $p/doc.md<CR>" --keys '/alpha<CR>' --eval '[b:changedtick, &modified]' --keys ':set
+//!   modified<CR>' --eval '[b:changedtick, &modified]' --keys ':w<CR>' --eval '[b:changedtick,
+//!   &modified]' --keys '/beta<CR>' --eval '[b:changedtick, &modified]'` printed `[2,0]`,
+//!   `[2,1]`, `[3,0]`, `[3,0]`.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -44,6 +56,7 @@
 //! | SM7 | [`a_cursor_move_sends_no_matches_and_changes_no_string`] |
 //! | SM8 | [`a_buffer_only_a_plain_pane_shows_sends_no_matches`] |
 //! | SM11 | [`a_long_buffers_list_is_cut_around_the_cursor`] |
+//! | SM12 | [`a_search_across_a_write_paints_on_the_body_at_the_writes_tick`] |
 
 mod common;
 
@@ -570,6 +583,106 @@ fn a_typed_match_is_painted_only_on_the_body_at_its_tick() {
         "every string read while the edit landed must paint ranges reading `alpha` in the body \
          it names; these painted other text, as the body, its tick and each (unit, text): \
          {strays:?}"
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// One read of buffer `bufnr` and window `win`: the buffer's matches, and the tick of the body
+/// the window's string names beside what [`painted`] reads of that string, `None` for no string.
+type PaintRead = (Option<Held>, Option<(Option<u64>, Result<Painted, String>)>);
+
+/// Reads [`PaintRead`] from one snapshot.
+fn paint_read<C: CoreApi>(core: &C, bufnr: i64, win: i64) -> PaintRead {
+    let snap = core.read_snapshot();
+    let paint = search_paint(&snap, win).map(|paint| {
+        let read = painted(&snap, bufnr, &paint);
+        let tick = read
+            .as_ref()
+            .ok()
+            .and_then(|(version, _)| snap.in_place_body(bufnr, *version))
+            .map(|body| body.tick);
+        (tick, read)
+    });
+    (matches_of(&snap, bufnr), paint)
+}
+
+/// The tick `read`'s matches and the body its string names share, when the matches are `want`
+/// and the string paints `texts`; `None` otherwise.
+fn paints_at(
+    read: &PaintRead,
+    want: &[(u32, u32, u32)],
+    texts: &[(String, Option<String>)],
+) -> Option<u64> {
+    let (Some((at, ranges)), Some((Some(tick), Ok((_, painted))))) = read else {
+        return None;
+    };
+    (at == tick && ranges == want && painted == texts).then_some(*tick)
+}
+
+/// SM12: after `/alpha<CR>`, a `:w` of the modified buffer raises its tick with no change to the
+/// text, and the window's string then paints every alpha on a body at the write's tick, the
+/// matches at that tick too; after `/beta<CR>` it paints every beta on a body at that tick. In
+/// process alone, as the module's doc says.
+#[test]
+fn a_search_across_a_write_paints_on_the_body_at_the_writes_tick() {
+    let _lock = hold_setting();
+    let case = start_case(true, start_panes, DOC_TEXT);
+    let (b, _) = search_alpha(&case);
+    let Case {
+        core,
+        waiter,
+        cwd,
+        win,
+    } = &case;
+    let win = *win;
+    let first_tick = matches_of(&core.read_snapshot(), b)
+        .map(|(tick, _)| tick)
+        .expect("search_alpha returned only once the matches were there");
+
+    ex_command(core, "set modified");
+    ex_command(core, "w");
+    let alphas = alphas_painted();
+    let (matches, _) = poll_synced(
+        core,
+        waiter,
+        &format!(
+            "after :set modified and :w, window {win}'s string to name a body of buffer {b} \
+             above tick {first_tick}, the buffer's matches to be every alpha, {ALPHAS:?}, at that \
+             body's tick, and the string to paint {alphas:?}. A string still on the body at tick \
+             {first_tick}, or none, means no body was rendered at the write's tick; the last \
+             observation is the matches as (tick, triples), then the string's body's tick and \
+             what it paints"
+        ),
+        |c| paint_read(c, b, win),
+        |read| paints_at(read, &ALPHAS, &alphas).is_some_and(|tick| tick > first_tick),
+    );
+    let (written, _) = matches.expect("the poll returned only once the matches were there");
+    let now = changedtick(core, cwd, b);
+    assert_eq!(
+        written, now,
+        "the tick the string's body and the matches share after :w must be buffer {b}'s \
+         changedtick; left is that tick, right the buffer's, and {first_tick} the tick before \
+         the write"
+    );
+
+    feed(core, "/beta<CR>");
+    let betas = [(9, 0, 4), (13, 10, 14)];
+    let beta_texts: Vec<(String, Option<String>)> = ["9-10", "13-14"]
+        .iter()
+        .map(|unit| ((*unit).to_owned(), Some("beta".to_owned())))
+        .collect();
+    poll_synced(
+        core,
+        waiter,
+        &format!(
+            "after /beta<CR>, buffer {b}'s matches to be every beta, {betas:?}, at the write's \
+             tick {written}, and window {win}'s string to name a body at that tick painting \
+             {beta_texts:?}. Alpha's ranges mean the string never followed the new list; the \
+             last observation is the matches as (tick, triples), then the string's body's tick \
+             and what it paints"
+        ),
+        |c| paint_read(c, b, win),
+        |read| paints_at(read, &betas, &beta_texts) == Some(written),
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }

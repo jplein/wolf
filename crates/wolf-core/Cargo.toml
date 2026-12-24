@@ -46,3 +46,7 @@ path = "examples/grid_dump.rs"
 [[example]]
 name = "local_hop"
 path = "examples/local_hop.rs"
+
+[[example]]
+name = "search_paint_cost"
+path = "examples/search_paint_cost.rs"

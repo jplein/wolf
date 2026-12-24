@@ -110,6 +110,25 @@ rust_binary(
     ],
 )
 
+# Times one search_paint call at init.lua's MATCH_LIMIT, staged as local_hop is; run it at -c opt.
+rust_binary(
+    name = "search_paint_cost",
+    srcs = ["examples/search_paint_cost.rs"],
+    edition = "2021",
+    data = [
+        "//bazel/nvim:nvim_tree",
+        "//runtime/nvim:init.lua",
+    ],
+    env = {
+        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
+        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
+    },
+    deps = [
+        ":wolf_core",
+        "@crates//:tempfile",
+    ],
+)
+
 wolf_nvim_test(name = "file_search")
 
 wolf_nvim_test(

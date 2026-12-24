@@ -766,8 +766,8 @@ exit_bands! {
     /// The exit codes of `edit_in_place_view::SLA_BODY` from its W0 readback on, below
     /// [`WC_EXITS`], since [`SLA_EXITS`] fills the codes between the preamble's and [`NT_EXITS`].
     SLA_LATE_EXITS = 30..=31;
-    /// The exit code `edit_in_place_view::SLB_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40 and
-    /// `quit_app`'s 241 and 242.
+    /// The exit code `edit_in_place_view::SLB_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
+    /// `quit_app`'s 241 and 242 and `page_script`'s 16, which [`SLA_EXITS`] holds.
     SLB_EXITS = 32..=32;
 }
 

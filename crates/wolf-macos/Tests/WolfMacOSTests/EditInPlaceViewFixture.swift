@@ -521,18 +521,19 @@ final class EditInPlaceViewFixture {
 
   // MARK: - The page's mouse
 
-  /// Dispatches a `MouseEvent` of `type`, `mousedown`, `mousemove` or `mouseup`, of the primary
-  /// button at the point `x`, `y` of window `win`'s viewport, the pane's own when `nil`, on the
-  /// element `elementFromPoint` answers there, or on `document` when it answers none. It holds
-  /// the button but for a `mouseup`, has a click count of 1, and holds Option when `alt` is set.
+  /// Dispatches a `MouseEvent` of `type`, `mousedown`, `mousemove` or `mouseup`, of `button`, `0`
+  /// for the primary, `1` the middle and `2` the secondary, at the point `x`, `y` of window `win`'s
+  /// viewport, the pane's own when `nil`, on the element `elementFromPoint` answers there, or on
+  /// `document` when it answers none. It holds that button but for a `mouseup`, has the click
+  /// count `detail`, and holds Shift when `shift` is set and Option when `alt` is.
   ///
   /// Answers `dispatchEvent`'s answer, `false` when a listener cancelled the event, or `nil`,
   /// with the calling test failed as a premise, when the page answers none. A dispatched event
   /// runs no default action, so it starts no selection and follows no link.
   @discardableResult
   func dispatchMouse(
-    _ type: String, x: Double, y: Double, alt: Bool = false, win: Int64? = nil,
-    file: StaticString = #filePath, line: UInt = #line
+    _ type: String, x: Double, y: Double, button: Int = 0, detail: Int = 1, shift: Bool = false,
+    alt: Bool = false, win: Int64? = nil, file: StaticString = #filePath, line: UInt = #line
   ) -> Bool? {
     let win = win ?? self.win
     guard let web = container.previewWebViews[win] else {
@@ -540,12 +541,14 @@ final class EditInPlaceViewFixture {
         "premise: window \(win) hosts no web view to dispatch a \(type) in", file: file, line: line)
       return nil
     }
-    let buttons = type == "mouseup" ? 0 : 1
+    // `buttons` holds a bit per button held, the secondary's 2 and the middle's 4.
+    let held = [0: 1, 1: 4, 2: 2][button] ?? 0
+    let buttons = type == "mouseup" ? 0 : held
     let script = """
       const target = document.elementFromPoint(\(x), \(y)) ?? document;
       const event = new MouseEvent('\(type)', {
-        clientX: \(x), clientY: \(y), button: 0, buttons: \(buttons), detail: 1,
-        altKey: \(alt), bubbles: true, cancelable: true, view: window,
+        clientX: \(x), clientY: \(y), button: \(button), buttons: \(buttons), detail: \(detail),
+        shiftKey: \(shift), altKey: \(alt), bubbles: true, cancelable: true, view: window,
       });
       return String(target.dispatchEvent(event));
       """

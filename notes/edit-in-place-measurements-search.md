@@ -393,6 +393,8 @@ done
 
 After `:nohlsearch`, `/alp` drew rows 0, 2 and 3 as `[["alp",59]]`, `[["alp",19]]` and `[["alp",36]]`, the current match on row 2 in its own id. With `nohlsearch` it drew row 2 alone, as `[["alp",19]]`. So Neovim's own incremental search highlights every match while `'hlsearch'` is on, whatever `v:hlsearch` reads.
 
+#### Overlapping matches
+
 #### A nested line
 
 ```sh

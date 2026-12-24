@@ -346,13 +346,16 @@ public enum PagePresentationSeam {
 
   /// The document-start script that posts each press, drag and release of the primary button over
   /// the page to ``mouseHandlerName`` at once, in the capture phase, as ``pageMouse(_:)`` decodes
-  /// it. A drag is a move with the button held after a press it posted, and each event carries
-  /// that press's click count (`specs/edit-in-place.md#clicks`).
+  /// it. A drag is a move with the button held after a press it posted, to a point other than the
+  /// last it posted, and each event carries that press's click count
+  /// (`specs/edit-in-place.md#clicks`).
   public static let mouseScriptJS =
     "(function () {\n"
     + "  var held = false;\n"
     + "  var clicks = 1;\n"
+    + "  var at = null;\n"
     + "  var post = function (a, e) {\n"
+    + "    at = [e.clientX, e.clientY];\n"
     + "    var h = window.webkit && window.webkit.messageHandlers"
     + " && window.webkit.messageHandlers.\(mouseHandlerName);\n"
     + "    if (h) {\n"
@@ -367,6 +370,7 @@ public enum PagePresentationSeam {
     + "    post(\(MouseAction.press.rawValue), e);\n"
     + "  }, true);\n"
     + "  document.addEventListener('mousemove', function (e) {\n"
+    + "    if (at && e.clientX === at[0] && e.clientY === at[1]) { return; }\n"
     + "    if (held && (e.buttons & 1)) { post(\(MouseAction.drag.rawValue), e); }\n"
     + "  }, true);\n"
     + "  document.addEventListener('mouseup', function (e) {\n"

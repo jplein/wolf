@@ -13,7 +13,9 @@ import XCTest
 /// a click on rendered text places the cursor and keeps its unit's top where it was, a click on
 /// the rows places it at the cell, a drag on the rows selects in Neovim and a drag on rendered
 /// text is the page's own, a click focuses its pane, a link is followed but with Option, a
-/// preview's page asks nothing, and a press on the pane's strip sends Neovim nothing.
+/// preview's page asks nothing, and a press on the pane's strip sends Neovim nothing. On the
+/// rows, a double click selects a word in Neovim, a Shift press extends the selection and a
+/// right press asks nothing; and a move at a press's own point on rendered text makes no drag.
 ///
 /// Each test builds an `EditInPlaceViewFixture` over `source` and waits for its page. AppKit
 /// routes no event to a page offscreen, so a test drives the page's own listeners with
@@ -45,6 +47,41 @@ import XCTest
 ///     return [s.dispatchEvent(ev({ buttons: 1, detail: 1, altKey: true })),
 ///     p.dispatchEvent(ev({ buttons: 1, detail: 2 })), getComputedStyle(s).cursor,
 ///     getComputedStyle(p).cursor, seen];"
+///   ~~~
+/// - A capture listener on `document` reads a dispatched event's `button`, `buttons`, `detail`,
+///   `shiftKey` and `ctrlKey` as the event was made, for the secondary button too (CK9 to CK11).
+///   This printed `[[2,2,1,false,false],[0,1,2,true,false]]`:
+///
+///   ~~~sh
+///   nix develop --command tools/webview-probe.sh \
+///     --markdown crates/wolf-core/tests/testdata/active-range/click.markdown \
+///     --js "const seen = []; document.addEventListener('mousedown', (e) => seen.push([e.button,
+///     e.buttons, e.detail, e.shiftKey, e.ctrlKey]), true); const p = document.querySelector('p');
+///     p.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2,
+///     buttons: 2, detail: 1, shiftKey: false })); p.dispatchEvent(new MouseEvent('mousedown',
+///     { bubbles: true, cancelable: true, button: 0, buttons: 1, detail: 2, shiftKey: true }));
+///     return seen;"
+///   ~~~
+/// - Under Wolf's runtime, a press with a click count of 2 on a word selects it, the cursor at its
+///   end; a plain press places the cursor at the cell; a Shift press extends a selection from the
+///   cursor to the cell; and a Ctrl press jumps to a tag and selects nothing (CK9, CK10). Each
+///   case runs in a Neovim of its own, so that Neovim's own click timing makes no multi-click of
+///   two presses. The modifier is the one core sends for a press: the count, then `C-` and `S-`.
+///   The first loop printed `["v",1,7,1,15]` and `["n",1,9,1,9]`, the second
+///   `["v",1,1,2,7,""]` and `["n",2,7,2,7,"E426: Tag not found: paragraph"]`:
+///
+///   ~~~sh
+///   for m in 2 ''; do nix develop --command tools/nvim-probe.sh --wolf --ui 40x6 --only '' \
+///     --ex 'call setline(1, ["Bravo paragraph one", "bravo paragraph two"])' \
+///     --ex "lua vim.api.nvim_input_mouse(\"left\", \"press\", \"$m\", 2, 0, 8)
+///     vim.api.nvim_input_mouse(\"left\", \"release\", \"\", 2, 0, 8)" \
+///     --eval '[mode(1), line("v"), col("v"), line("."), col(".")]'; done
+///   for m in S- C-; do nix develop --command tools/nvim-probe.sh --wolf --ui 40x6 --only '' \
+///     --ex 'call setline(1, ["Bravo paragraph one", "bravo paragraph two"])' \
+///     --ex 'call cursor(1, 1)' \
+///     --ex "lua vim.api.nvim_input_mouse(\"left\", \"press\", \"$m\", 2, 1, 6)
+///     vim.api.nvim_input_mouse(\"left\", \"release\", \"\", 2, 1, 6)" \
+///     --eval '[mode(1), line("v"), col("v"), line("."), col("."), v:errmsg]'; done
 ///   ~~~
 /// - A press and a drag that reach Neovim together select nothing
 ///   (`notes/edit-in-place-measurements-clicks.md#queued-mouse-events`), so CK3 waits for its
@@ -79,6 +116,10 @@ import XCTest
 /// | CK6 | `testALinkIsFollowedAndWithOptionTheCursorGoesInsideItsSource` |
 /// | CK7 | `testAClickOnAPreviewsPageAsksNothingAndMovesNoCursor` |
 /// | CK8 | `testAPressOnThePanesStripSendsNeovimNothing` |
+/// | CK9 | `testADoubleClickOnACellSelectsItsWordInNeovim` |
+/// | CK10 | `testAShiftPressOnACellExtendsTheSelectionInNeovim` |
+/// | CK11 | `testARightPressOnACellAsksNothingAndMovesNoCursor` |
+/// | CK12 | `testAPressAndAMoveAtItsOwnPointOnRenderedTextMakeAClick` |
 @MainActor
 final class EditInPlaceClickTests: XCTestCase {
 
@@ -262,6 +303,35 @@ final class EditInPlaceClickTests: XCTestCase {
       return false
     }
     return strays
+  }
+
+  /// The `data-row` of each row of `rows` that holds a run painting `visual`, `nil` for no rows.
+  private func visualRows(_ rows: [(row: String, backgrounds: [String])]?, _ visual: String)
+    -> [String]?
+  {
+    rows?.filter { $0.backgrounds.contains(visual) }.map(\.row)
+  }
+
+  /// Moves the cursor to line 3, column 0, waits for the page to present 3-5, and answers
+  /// whether core's frame starts the range at line 3 with no row above the window, so the grid's
+  /// row 0 is line 3 and its row 1 line 4; `false`, with the test failed as a premise, when not.
+  private func onBravo(_ fixture: Fixture, file: StaticString = #filePath, line: UInt = #line)
+    -> Bool
+  {
+    guard fixture.moveCursor(to: 3, file: file, at: line),
+      awaitPresented(fixture, unit: "3-5", rows: bravo, "on line 3", file: file, line: line)
+    else { return false }
+    guard let frame = fixture.coreFrame(), frame.first == 3, frame.anchor == 0,
+      let at = cursor(fixture), at.line == 3, at.col == 0
+    else {
+      XCTFail(
+        "premise: core's frame must start the range at line 3 with no row above the window, so"
+          + " the grid's row 0 is line 3, and the cursor read line 3, column 0; the frame is"
+          + " \(String(describing: fixture.coreFrame())), the cursor"
+          + " \(String(describing: cursor(fixture)))", file: file, line: line)
+      return false
+    }
+    return true
   }
 
   /// What `strays` reads of window `win`'s cursor line when it is not `want`.
@@ -769,5 +839,132 @@ final class EditInPlaceClickTests: XCTestCase {
       "a press on the pane's strip must leave the cursor on line 2 at every wake through a"
         + " \(Fixture.settle) s settle; these wakes read otherwise. Line 1 means the press"
         + " reached Neovim at the grid's row 0")
+  }
+
+  // MARK: - CK9
+
+  /// CK9. A double click on a cell of the slot's rows, a press and a release each with a click
+  /// count of 2, selects the cell's word in Neovim: the cursor goes to the word's last byte and
+  /// the word's row alone paints `Visual`.
+  func testADoubleClickOnACellSelectsItsWordInNeovim() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    guard let visual = fixture.visualBackground(), onBravo(fixture),
+      let cell = cellBox(fixture, row: 0, col: 8)
+    else { return }
+
+    for type in ["mousedown", "mouseup"] {
+      fixture.dispatchMouse(type, x: cell.midX, y: cell.midY, detail: 2)
+    }
+    var seen = cursor(fixture)
+    var painted = fixture.paintedRows()
+    let selected = fixture.base.wake(until: {
+      seen = cursor(fixture)
+      painted = fixture.paintedRows()
+      return seen?.line == 3 && seen?.col == 14 && visualRows(painted, visual) == ["0"]
+    })
+    XCTAssertTrue(
+      selected,
+      "a double click on the cell at row 0, column 8, in `paragraph` of `Bravo paragraph one`,"
+        + " must select that word in Neovim: the cursor at line 3, column 14, and row 0 alone"
+        + " holding a run painting `Visual`'s background \(visual); the cursor reads"
+        + " \(String(describing: seen)), as (line, column), and the rows as (data-row,"
+        + " backgrounds) \(String(describing: painted)). Line 3, column 8 with no `Visual` row"
+        + " means Neovim took a plain press at the cell, so the click count of 2 never reached it")
+  }
+
+  // MARK: - CK10
+
+  /// CK10. A Shift press on a cell of the slot's rows, with the cursor at line 3, column 0,
+  /// extends a selection from the cursor to that cell in Neovim.
+  func testAShiftPressOnACellExtendsTheSelectionInNeovim() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    guard let visual = fixture.visualBackground(), onBravo(fixture),
+      let cell = cellBox(fixture, row: 1, col: 6)
+    else { return }
+
+    for type in ["mousedown", "mouseup"] {
+      fixture.dispatchMouse(type, x: cell.midX, y: cell.midY, shift: true)
+    }
+    var seen = cursor(fixture)
+    var painted = fixture.paintedRows()
+    let extended = fixture.base.wake(until: {
+      seen = cursor(fixture)
+      painted = fixture.paintedRows()
+      return seen?.line == 4 && seen?.col == 6 && visualRows(painted, visual) == ["0", "1"]
+    })
+    XCTAssertTrue(
+      extended,
+      "a Shift press on the cell at row 1, column 6 must extend a selection from line 3, column 0"
+        + " to it in Neovim: the cursor at line 4, column 6, and rows 0 and 1 alone holding a run"
+        + " painting `Visual`'s background \(visual); the cursor reads \(String(describing: seen)),"
+        + " as (line, column), and the rows as (data-row, backgrounds)"
+        + " \(String(describing: painted)). Line 4, column 6 with no `Visual` row means the press"
+        + " reached Neovim with no Shift: a plain press, or a Ctrl press, which jumps to a tag")
+  }
+
+  // MARK: - CK11
+
+  /// CK11. A press and a release of the secondary button on a cell of the slot's rows ask the
+  /// page nothing and move no cursor.
+  func testARightPressOnACellAsksNothingAndMovesNoCursor() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+    guard onBravo(fixture), let cell = cellBox(fixture, row: 1, col: 4) else { return }
+    guard container.pageHits[fixture.win] == nil else {
+      XCTFail(
+        "premise: before the press the container must hold no ask of window \(fixture.win)'s"
+          + " page, so one after it is the press's; it holds"
+          + " \(String(describing: container.pageHits[fixture.win]))")
+      return
+    }
+
+    for type in ["mousedown", "mouseup"] {
+      fixture.dispatchMouse(type, x: cell.midX, y: cell.midY, button: 2)
+    }
+    XCTAssertEqual(
+      strays(fixture) {
+        let now = cursor(fixture)
+        let hits = container.pageHits[fixture.win]
+        return now?.line == 3 && now?.col == 0 && hits == nil
+          ? nil
+          : "cursor \(String(describing: now)), asks \(String(describing: hits))"
+      }, [],
+      "a right press and release on the cell at row 1, column 4 must leave the cursor at line 3,"
+        + " column 0, as (line, column), and the container holding no ask of window"
+        + " \(fixture.win)'s page at every wake through a \(Fixture.settle) s settle; these wakes"
+        + " read otherwise. An ask means the page posted the press; line 4, column 4 that core"
+        + " took it as a left press at the cell")
+  }
+
+  // MARK: - CK12
+
+  /// CK12. On rendered text, a press, a move with the button held at the press's own point and a
+  /// release there place the cursor as CK1's click does: the page's script posts no drag for a
+  /// move at the point it last posted.
+  func testAPressAndAMoveAtItsOwnPointOnRenderedTextMakeAClick() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    guard fixture.waitForCursorLine(1),
+      awaitPresented(fixture, unit: "1-2", rows: alpha, "on arrival"),
+      let word = wordBox(fixture, "paragraph", in: "Filler paragraph 02.")
+    else { return }
+
+    for type in ["mousedown", "mousemove", "mouseup"] {
+      fixture.dispatchMouse(type, x: word.midX, y: word.midY)
+    }
+    var seen = cursor(fixture)
+    let landed = fixture.base.wake(until: {
+      seen = cursor(fixture)
+      return seen?.line == 16
+    })
+    XCTAssertTrue(
+      landed,
+      "a press, a move with the button held at its own point and a release there, on `paragraph`"
+        + " of the rendered `Filler paragraph 02.`, must move the cursor to its line 16, as a click"
+        + " does; it reads \(String(describing: seen)), as (line, column). Line 1 means the move"
+        + " reached core as a drag, or that nothing reached core, which CK1 tells apart")
   }
 }
