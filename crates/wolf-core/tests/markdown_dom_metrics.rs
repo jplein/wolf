@@ -6,7 +6,8 @@
 //! they test the checker alone; what a real page lays out is the front-ends' DOM tests', which
 //! load these fixtures.
 //!
-//! Every `check` case starts from [`conforming_page`], a page that keeps every rule, changes one
+//! Every `check` case starts from a page that keeps every rule of its theme, [`conforming_page`]
+//! for Traditional, [`modern_page`] for Modern or [`manuscript_page`] for Manuscript, changes one
 //! reading, and compares the violations' `(rule, block)` pairs with the set that one change
 //! breaks, so a case fails both when the change goes unseen and when it is blamed elsewhere.
 //!
@@ -48,12 +49,23 @@
 //! | K34 | [`a_page_whose_blocks_are_not_the_fixtures_is_an_error`] |
 //! | K35 | [`an_opening_heading_with_a_top_margin_breaks_the_grid_and_the_edge_rules`] |
 //! | K36 | [`parse_requires_one_blocks_line_with_its_tags`] |
+//! | K37 | [`parse_reads_the_theme_line`] |
+//! | K38 | [`a_modern_page_on_every_rule_has_no_violation`] |
+//! | K39 | [`an_indent_breaks_modern`] |
+//! | K40 | [`a_regular_paragraph_without_its_line_breaks_modern`] |
+//! | K41 | [`a_page_in_another_face_breaks_modern`] |
+//! | K42 | [`a_manuscript_page_on_every_rule_has_no_violation`] |
+//! | K43 | [`a_line_height_off_the_roots_cell_height_breaks_manuscript`] |
+//! | K44 | [`an_indent_off_whole_cells_breaks_manuscript`] |
+//! | K45 | [`a_block_off_whole_lines_breaks_manuscript`] |
+//! | K46 | [`an_element_off_the_face_breaks_manuscript`] |
+//! | K47 | [`a_two_line_table_row_breaks_manuscript`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
-use wolf_core::markdown::dom_metrics::{check, CheckError, Fixture, Rule, BUNDLED_FACES};
+use wolf_core::markdown::dom_metrics::{bundled_faces, check, CheckError, Fixture, Rule};
 use wolf_core::markdown::{preview_head, PreviewTheme};
 
 /// The variable Bazel names the stylesheet fixtures' runfiles in, separated by spaces.
@@ -322,20 +334,7 @@ fn block(
 /// [`CARRIED`], under the dark scheme, and every coloured element is on it in its property's
 /// colour.
 fn conforming_page() -> Value {
-    let faces: Vec<Value> = BUNDLED_FACES
-        .iter()
-        .map(|(family, style)| json!({ "family": family, "style": style, "status": "loaded", "check": true }))
-        .chain(std::iter::once(json!({
-            "family": "Latin Modern Math",
-            "style": "normal",
-            "status": "loaded",
-            "check": true,
-        })))
-        .collect();
-    let used: Vec<Value> = BUNDLED_FACES
-        .iter()
-        .map(|(family, style)| json!({ "family": family, "style": style }))
-        .collect();
+    let (faces, used) = theme_faces(PreviewTheme::Traditional);
     let blocks = vec![
         block(
             None,
@@ -480,6 +479,7 @@ fn conforming_page() -> Value {
             "bottom": 548.0,
             "paddingTop": 0.0,
             "paddingBottom": 0.0,
+            "cellWidth": 9.0,
             "background": "rgb(27, 27, 27)",
             "color": "rgb(212, 212, 212)",
         },
@@ -502,7 +502,12 @@ fn violations(fixture: &Fixture, page: &Value) -> BTreeSet<(Rule, String)> {
 
 /// Asserts that `page` breaks exactly `expected` under [`conforming_fixture`].
 fn assert_breaks(case: &str, page: &Value, expected: &[(Rule, &str)]) {
-    let found = violations(&conforming_fixture(), page);
+    assert_breaks_in(&conforming_fixture(), case, page, expected);
+}
+
+/// Asserts that `page` breaks exactly `expected` under `fixture`.
+fn assert_breaks_in(fixture: &Fixture, case: &str, page: &Value, expected: &[(Rule, &str)]) {
+    let found = violations(fixture, page);
     let expected: BTreeSet<(Rule, String)> = expected
         .iter()
         .map(|&(rule, block)| (rule, block.to_string()))
@@ -516,22 +521,35 @@ fn assert_breaks(case: &str, page: &Value, expected: &[(Rule, &str)]) {
     );
 }
 
-/// K1: the faces the checker demands are the text faces the page's head declares.
+/// K1: in every theme, the faces the checker demands are text faces the theme's head declares,
+/// each a rule of that family and style at whatever weight.
 #[test]
 fn bundled_faces_are_the_heads_text_faces() {
-    let head = preview_head(PreviewTheme::Default);
-    for (family, style) in BUNDLED_FACES {
-        let rule = format!("font-family:'{family}';font-weight:200 900;font-style:{style};");
-        assert!(
-            head.contains(&rule),
-            "BUNDLED_FACES holds ({family:?}, {style:?}), but the preview head declares no face \
-             `{rule}`: the checker would demand a face no page loads, or the head has dropped one."
-        );
+    for theme in PreviewTheme::ALL {
+        let head = preview_head(theme);
+        let rules: Vec<&str> = head.split("@font-face{").skip(1).collect();
+        for &(family, style) in bundled_faces(theme) {
+            let (named, styled) = (
+                format!("font-family:'{family}';"),
+                format!("font-style:{style};"),
+            );
+            assert!(
+                rules
+                    .iter()
+                    .any(|rule| rule.contains(&named) && rule.contains(&styled)),
+                "bundled_faces({theme:?}) holds ({family:?}, {style:?}), but none of the {} \
+                 `@font-face` rules of preview_head({theme:?}) declares both `{named}` and \
+                 `{styled}`: the checker would demand a face no page of the theme loads, or the \
+                 head has dropped one.",
+                rules.len()
+            );
+        }
     }
 }
 
 /// K2: every fixture of `testdata/stylesheet/` parses whole, only the faces fixture asks for
-/// every face, and only the colours fixture for every coloured element.
+/// every face, only the colours fixture for every coloured element, and the modern and manuscript
+/// fixtures name their themes while every other fixture renders in Traditional.
 #[test]
 fn every_fixture_parses() {
     for (name, text) in fixtures() {
@@ -556,6 +574,17 @@ fn every_fixture_parses() {
             "fixture {name}.markdown: every_colour() read {}, and only colours.markdown declares \
              `every-colour`.",
             fixture.every_colour()
+        );
+        let theme = match name.as_str() {
+            "modern" => PreviewTheme::Modern,
+            "manuscript" => PreviewTheme::Manuscript,
+            _ => PreviewTheme::Traditional,
+        };
+        assert_eq!(
+            fixture.theme(),
+            theme,
+            "fixture {name}.markdown: theme() is on the left, and the right is the theme its \
+             `theme` line names, Traditional when it has none."
         );
     }
 }
@@ -1136,4 +1165,538 @@ fn parse_requires_one_blocks_line_with_its_tags() {
              another Err names another fault."
         );
     }
+}
+
+/// The faces and the used (family, style) pairs of a page that uses every face `theme`'s head
+/// inlines, each loaded, beside the math face, declared but unused.
+fn theme_faces(theme: PreviewTheme) -> (Value, Value) {
+    let faces: Vec<Value> = bundled_faces(theme)
+        .iter()
+        .map(|(family, style)| json!({ "family": family, "style": style, "status": "loaded", "check": true }))
+        .chain(std::iter::once(json!({
+            "family": "Latin Modern Math",
+            "style": "normal",
+            "status": "loaded",
+            "check": true,
+        })))
+        .collect();
+    let used: Vec<Value> = bundled_faces(theme)
+        .iter()
+        .map(|(family, style)| json!({ "family": family, "style": style }))
+        .collect();
+    (json!(faces), json!(used))
+}
+
+/// Moves block `index` of `page` and its line and code boxes `by` px down.
+fn shift(page: &mut Value, index: usize, by: f64) {
+    let block = &mut page["blocks"][index];
+    let lower = |value: &mut Value| {
+        let y = value.as_f64().expect("a position is a number");
+        *value = json!(y + by);
+    };
+    lower(&mut block["top"]);
+    lower(&mut block["bottom"]);
+    if let Some(lines) = block["lines"].as_array_mut() {
+        for line in lines {
+            lower(&mut line["top"]);
+            lower(&mut line["bottom"]);
+        }
+    }
+    if block["code"].is_object() {
+        lower(&mut block["code"]["top"]);
+        lower(&mut block["code"]["bottom"]);
+    }
+}
+
+/// The expectations [`modern_page`] keeps: [`CONFORMING_FIXTURE`]'s blocks and faces under Modern,
+/// where no paragraph is tight or indented.
+const MODERN_FIXTURE: &str =
+    "<!-- expect\ntheme modern\nblocks h2 p p blockquote table p hr p p h3\n\
+                              every-face\n§ centred\n-->\n";
+
+/// [`MODERN_FIXTURE`], parsed.
+fn modern_fixture() -> Fixture {
+    Fixture::parse(MODERN_FIXTURE)
+        .unwrap_or_else(|e| panic!("the Modern fixture must parse, but parse said: {e}"))
+}
+
+/// [`conforming_page`]'s layout as Modern lays it out under [`MODERN_FIXTURE`]: its text in
+/// Source Sans 3 with no indent, `bravo` and the quoted `delta` no longer tight but each with a
+/// line below it, so the blocks after each sit a line lower, and every face of Modern's head used
+/// and loaded.
+fn modern_page() -> Value {
+    let mut page = conforming_page();
+    let count = page["blocks"].as_array().map_or(0, Vec::len);
+    for i in 0..count {
+        let block = &mut page["blocks"][i];
+        if block["fontFamily"] == "Source Serif 4" {
+            block["fontFamily"] = json!("Source Sans 3");
+        }
+        block["textIndent"] = json!(0.0);
+    }
+    page["blocks"][1]["marginBottom"] = json!(BASELINE);
+    page["blocks"][4]["marginBottom"] = json!(BASELINE);
+    for i in 2..count {
+        shift(&mut page, i, BASELINE);
+    }
+    for i in 5..count {
+        shift(&mut page, i, BASELINE);
+    }
+    page["blocks"][3]["bottom"] = json!(260.0);
+    page["body"]["bottom"] = json!(596.0);
+    let (faces, used) = theme_faces(PreviewTheme::Modern);
+    page["faces"] = faces;
+    page["used"] = used;
+    page
+}
+
+/// Traditional's and Modern's line, B, re-typed.
+const BASELINE: f64 = 24.0;
+
+/// The body's top in every hand-built page: the root's top padding.
+const BODY_TOP: f64 = 20.0;
+
+/// Manuscript's face, re-typed.
+const MANUSCRIPT_FAMILY: &str = "iA Writer Mono S";
+
+/// Manuscript's font size and B on a page whose root carries no editor cell, re-typed from the
+/// spec's table rather than read from the crate, and the advance of `0` at that size, 0.6em.
+const MANUSCRIPT_DEFAULTS: (f64, f64, f64) = (14.0, 25.0, 8.4);
+
+/// The editor's cells K42 (a) puts on the root: font size 13px, cell height 21px, and the
+/// advance of `0` in iA Writer Mono S at 13px, 0.6em.
+const EDITOR_CELLS: (f64, f64, f64) = (13.0, 21.0, 7.8);
+
+/// The root-style declarations that carry [`EDITOR_CELLS`]' font size and cell height, the
+/// property names re-typed from specs/markdown-stylesheet.md#manuscript.
+const EDITOR_CELL_STYLE: &str = ";--wolf-editor-font-size:13px;--wolf-editor-cell-height:21px";
+
+/// The expectations [`manuscript_page`] keeps: its blocks under Manuscript, `bravo` tight and
+/// `charlie` indented after it.
+const MANUSCRIPT_FIXTURE: &str =
+    "<!-- expect\ntheme manuscript\nblocks h2 p p ul pre table p hr p\n\
+                                  bravo tight\ncharlie indent\n-->\n";
+
+/// [`MANUSCRIPT_FIXTURE`], parsed.
+fn manuscript_fixture() -> Fixture {
+    Fixture::parse(MANUSCRIPT_FIXTURE)
+        .unwrap_or_else(|e| panic!("the Manuscript fixture must parse, but parse said: {e}"))
+}
+
+/// A page that keeps every rule under [`MANUSCRIPT_FIXTURE`], laid out on lines of `line_px` at
+/// font size `size` with cells `cell` px wide, its root's style [`root_style`] of [`CARRIED`]
+/// followed by `cells`.
+///
+/// Every block is in iA Writer Mono S at `size` with `line_px` its line height, its top and
+/// bottom whole lines from the body's top, and each margin, padding and height a whole number
+/// of lines: an opening h2 at weight 700, `bravo` tight before `charlie`, which is indented by
+/// four cells, a list of two items, a code block with a line of padding above and below its
+/// line, a two-row table of one line per row and its compensating margin, then `juliett`, a rule
+/// and the closing `kilo`, whose inline code keeps inside its line. Both of iA Writer Mono S's
+/// (family, style) pairs are used and loaded.
+fn manuscript_page(line_px: f64, size: f64, cell: f64, cells: &str) -> Value {
+    let y = |lines: f64| BODY_TOP + lines * line_px;
+    let text = |top: f64| json!([line(top + 1.0, top + line_px - 1.0, 20.0, 300.0)]);
+    let set = |overrides: Value| {
+        let mut readings = json!({
+            "lineHeight": line_px,
+            "fontSize": size,
+            "fontFamily": MANUSCRIPT_FAMILY,
+        });
+        let fields = readings.as_object_mut().expect("readings are an object");
+        for (key, value) in overrides.as_object().expect("overrides are an object") {
+            fields.insert(key.clone(), value.clone());
+        }
+        readings
+    };
+    let code = |top: f64, bottom: f64| {
+        json!({
+            "top": top,
+            "bottom": bottom,
+            "left": 60.0,
+            "right": 100.0,
+            "fontSize": size,
+            "fontFamily": MANUSCRIPT_FAMILY,
+            "fontStyle": "normal",
+        })
+    };
+    let blocks = vec![
+        block(
+            None,
+            "body>h2",
+            "alfa",
+            y(0.0),
+            y(1.0),
+            set(json!({ "marginBottom": line_px, "fontWeight": 700.0, "lines": text(y(0.0)) })),
+        ),
+        block(
+            None,
+            "body>p",
+            "bravo",
+            y(2.0),
+            y(3.0),
+            set(json!({ "lines": text(y(2.0)) })),
+        ),
+        block(
+            None,
+            "body>p",
+            "charlie",
+            y(3.0),
+            y(4.0),
+            set(
+                json!({ "textIndent": 4.0 * cell, "marginBottom": line_px, "lines": text(y(3.0)) }),
+            ),
+        ),
+        block(
+            None,
+            "body>ul",
+            "foxtrot",
+            y(5.0),
+            y(7.0),
+            set(json!({ "marginBottom": line_px })),
+        ),
+        block(
+            Some(3),
+            "body>ul>li",
+            "foxtrot",
+            y(5.0),
+            y(6.0),
+            set(json!({ "left": 20.0 + 4.0 * cell, "lines": text(y(5.0)) })),
+        ),
+        block(
+            Some(3),
+            "body>ul>li",
+            "golf",
+            y(6.0),
+            y(7.0),
+            set(json!({ "left": 20.0 + 4.0 * cell, "lines": text(y(6.0)) })),
+        ),
+        block(
+            None,
+            "body>pre",
+            "hotel",
+            y(8.0),
+            y(11.0),
+            set(json!({
+                "marginBottom": line_px,
+                "paddingTop": line_px,
+                "paddingBottom": line_px,
+                "code": code(y(9.0), y(10.0)),
+                "lines": text(y(9.0)),
+            })),
+        ),
+        block(
+            None,
+            "body>table",
+            "india",
+            y(12.0),
+            y(14.0) + 1.0,
+            set(json!({ "marginBottom": line_px - 1.0, "rows": 2 })),
+        ),
+        block(
+            None,
+            "body>p",
+            "juliett",
+            y(15.0),
+            y(16.0),
+            set(json!({ "marginBottom": line_px, "lines": text(y(15.0)) })),
+        ),
+        block(
+            None,
+            "body>hr",
+            "",
+            y(17.0),
+            y(18.0),
+            set(json!({ "marginTop": line_px, "borderTop": 1.0, "lines": [] })),
+        ),
+        block(
+            None,
+            "body>p",
+            "kilo",
+            y(18.0),
+            y(19.0),
+            set(json!({
+                "code": code(y(18.0) + 2.0, y(19.0) - 2.0),
+                "lines": text(y(18.0)),
+            })),
+        ),
+    ];
+    let (faces, used) = theme_faces(PreviewTheme::Manuscript);
+    json!({
+        "root": {
+            "top": 0.0,
+            "paddingTop": BODY_TOP,
+            "style": format!("{}{cells}", root_style(&CARRIED)),
+        },
+        "body": {
+            "top": BODY_TOP,
+            "bottom": y(19.0),
+            "paddingTop": 0.0,
+            "paddingBottom": 0.0,
+            "cellWidth": cell,
+            "background": "rgb(27, 27, 27)",
+            "color": "rgb(212, 212, 212)",
+        },
+        "blocks": blocks,
+        "faces": faces,
+        "used": used,
+        "scheme": "dark",
+        "colours": colour_readings(|property| value_of(&CARRIED, property, second)),
+    })
+}
+
+/// [`manuscript_page`] on [`EDITOR_CELLS`], with the root carrying them.
+fn editor_cells_page() -> Value {
+    let (size, line_px, cell) = EDITOR_CELLS;
+    manuscript_page(line_px, size, cell, EDITOR_CELL_STYLE)
+}
+
+/// K37: a `theme` line names the theme the page renders in, a block with none renders in
+/// Traditional, and `theme` given twice, with no name, with a name no theme has or with a word
+/// after its name is refused, each with an error naming that fault.
+#[test]
+fn parse_reads_the_theme_line() {
+    for (line, theme) in [
+        ("theme modern\n", PreviewTheme::Modern),
+        ("theme manuscript\n", PreviewTheme::Manuscript),
+        ("", PreviewTheme::Traditional),
+    ] {
+        let text = format!("bravo lima.\n\n<!-- expect\n{line}blocks p\n-->\n");
+        let fixture = Fixture::parse(&text)
+            .unwrap_or_else(|e| panic!("K37: the block with {line:?} must parse, but: {e}"));
+        assert_eq!(
+            fixture.theme(),
+            theme,
+            "K37: an expectation block with {line:?} read the theme on the left, and names the \
+             one on the right."
+        );
+    }
+    for (lines, fault, wording) in [
+        (
+            "theme modern\ntheme manuscript\n",
+            "`theme` given twice",
+            "twice",
+        ),
+        ("theme\n", "`theme` with no name", "no theme's name"),
+        ("theme gothic\n", "the unknown theme `gothic`", "gothic"),
+        (
+            "theme modern spare\n",
+            "the word `spare` after the name",
+            "spare",
+        ),
+    ] {
+        let text = format!("bravo lima.\n\n<!-- expect\n{lines}blocks p\n-->\n");
+        let result = Fixture::parse(&text);
+        assert!(
+            matches!(&result, Err(e) if e.contains(wording)),
+            "K37: an expectation block with {fault} parsed to {result:?}, not an Err containing \
+             {wording:?}. An Ok means a fixture's theme can be garbled and its page judged in \
+             another; another Err names another fault."
+        );
+    }
+}
+
+/// K38: Modern's conforming page breaks nothing under its fixture.
+#[test]
+fn a_modern_page_on_every_rule_has_no_violation() {
+    assert_breaks_in(&modern_fixture(), "K38", &modern_page(), &[]);
+}
+
+/// K39: under Modern, an indent on a paragraph breaks Modern, at that paragraph.
+#[test]
+fn an_indent_breaks_modern() {
+    let mut page = modern_page();
+    page["blocks"][2]["textIndent"] = json!(24.0);
+    assert_breaks_in(
+        &modern_fixture(),
+        "K39, charlie indented 24 px",
+        &page,
+        &[(Rule::Modern, "body>p #2 \"charlie\"")],
+    );
+}
+
+/// K40: under Modern, a regular paragraph with no line below it breaks Modern at that paragraph,
+/// and so does one whose next paragraph is not a line below it.
+#[test]
+fn a_regular_paragraph_without_its_line_breaks_modern() {
+    let mut page = modern_page();
+    page["blocks"][7]["marginBottom"] = json!(0.0);
+    assert_breaks_in(
+        &modern_fixture(),
+        "K40 (a), foxtrot's margin-bottom 0",
+        &page,
+        &[(Rule::Modern, "body>p #7 \"foxtrot\"")],
+    );
+
+    let mut page = modern_page();
+    shift(&mut page, 2, BASELINE);
+    assert_breaks_in(
+        &modern_fixture(),
+        "K40 (b), charlie two lines below bravo",
+        &page,
+        &[(Rule::Modern, "body>p #1 \"bravo\"")],
+    );
+}
+
+/// K41: under Modern, a paragraph in Source Serif 4 breaks Modern at that paragraph, and a used
+/// face of a family Modern's head does not inline breaks it at that face.
+#[test]
+fn a_page_in_another_face_breaks_modern() {
+    let mut page = modern_page();
+    page["blocks"][1]["fontFamily"] = json!("Source Serif 4");
+    assert_breaks_in(
+        &modern_fixture(),
+        "K41 (a), bravo in Source Serif 4",
+        &page,
+        &[(Rule::Modern, "body>p #1 \"bravo\"")],
+    );
+
+    let mut page = modern_page();
+    page["used"]
+        .as_array_mut()
+        .expect("used is an array")
+        .push(json!({ "family": "Source Serif 4", "style": "normal" }));
+    assert_breaks_in(
+        &modern_fixture(),
+        "K41 (b), Source Serif 4 normal used",
+        &page,
+        &[(Rule::Modern, "Source Serif 4 normal")],
+    );
+}
+
+/// K42: Manuscript's conforming page breaks nothing, in the editor's cells its root carries and,
+/// with no cell on the root, in the defaults.
+#[test]
+fn a_manuscript_page_on_every_rule_has_no_violation() {
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K42 (a), 21 px lines at 13 px, the cells on the root",
+        &editor_cells_page(),
+        &[],
+    );
+    let (size, line_px, cell) = MANUSCRIPT_DEFAULTS;
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K42 (b), 25 px lines at 14 px, no cell on the root",
+        &manuscript_page(line_px, size, cell, ""),
+        &[],
+    );
+}
+
+/// K43: under Manuscript, a paragraph whose line height is not the root's cell height breaks
+/// Manuscript, at that paragraph.
+#[test]
+fn a_line_height_off_the_roots_cell_height_breaks_manuscript() {
+    let mut page = editor_cells_page();
+    page["blocks"][8]["lineHeight"] = json!(25.0);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K43, juliett's line-height 25 on 21 px lines",
+        &page,
+        &[(Rule::Manuscript, "body>p #8 \"juliett\"")],
+    );
+}
+
+/// K44: under Manuscript, an indent of a fraction of cells or of none breaks Manuscript, at the
+/// paragraph its fixture marks `indent`.
+#[test]
+fn an_indent_off_whole_cells_breaks_manuscript() {
+    let (_, _, cell) = EDITOR_CELLS;
+    for (case, indent) in [
+        ("K44 (a), charlie indented 4.5 cells", 4.5 * cell),
+        ("K44 (b), charlie indented 0 cells", 0.0),
+    ] {
+        let mut page = editor_cells_page();
+        page["blocks"][2]["textIndent"] = json!(indent);
+        assert_breaks_in(
+            &manuscript_fixture(),
+            case,
+            &page,
+            &[(Rule::Manuscript, "body>p #2 \"charlie\"")],
+        );
+    }
+}
+
+/// K45: under Manuscript, a paragraph half a line off the grid breaks Manuscript at that
+/// paragraph, and so does a list whose margin is not a whole number of lines, at the list.
+#[test]
+fn a_block_off_whole_lines_breaks_manuscript() {
+    let (_, line_px, _) = EDITOR_CELLS;
+    let mut page = editor_cells_page();
+    shift(&mut page, 8, line_px / 2.0);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K45 (a), juliett half a line lower",
+        &page,
+        &[(Rule::Manuscript, "body>p #8 \"juliett\"")],
+    );
+
+    let mut page = editor_cells_page();
+    page["blocks"][3]["marginBottom"] = json!(24.0);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K45 (b), the list's margin-bottom 24 on 21 px lines",
+        &page,
+        &[(Rule::Manuscript, "body>ul #3 \"foxtrot\"")],
+    );
+}
+
+/// K46: under Manuscript, a code block in another family, a heading at another weight, inline
+/// code at another size and a used face of another family each break Manuscript, at that block,
+/// that code's paragraph or that face.
+#[test]
+fn an_element_off_the_face_breaks_manuscript() {
+    let mut page = editor_cells_page();
+    page["blocks"][6]["fontFamily"] = json!("monospace");
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K46 (a), the pre in monospace",
+        &page,
+        &[(Rule::Manuscript, "body>pre #6 \"hotel\"")],
+    );
+
+    let mut page = editor_cells_page();
+    page["blocks"][0]["fontWeight"] = json!(600.0);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K46 (b), the h2 at weight 600",
+        &page,
+        &[(Rule::Manuscript, "body>h2 #0 \"alfa\"")],
+    );
+
+    let mut page = editor_cells_page();
+    page["blocks"][10]["code"]["fontSize"] = json!(12.25);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K46 (c), kilo's inline code at 12.25 px",
+        &page,
+        &[(Rule::Manuscript, "body>p #10 \"kilo\"")],
+    );
+
+    let mut page = editor_cells_page();
+    page["used"]
+        .as_array_mut()
+        .expect("used is an array")
+        .push(json!({ "family": "Source Code Pro", "style": "normal" }));
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K46 (d), Source Code Pro normal used",
+        &page,
+        &[(Rule::Manuscript, "Source Code Pro normal")],
+    );
+}
+
+/// K47: under Manuscript, a two-row table two lines a row tall, as Traditional's are, breaks
+/// Manuscript, at the table.
+#[test]
+fn a_two_line_table_row_breaks_manuscript() {
+    let (_, line_px, _) = EDITOR_CELLS;
+    let mut page = editor_cells_page();
+    page["blocks"][7]["bottom"] = json!(BODY_TOP + 12.0 * line_px + 2.0 * 2.0 * line_px + 1.0);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K47, the table 2 × 2 × 21 + 1 px tall",
+        &page,
+        &[(Rule::Manuscript, "body>table #7 \"india\"")],
+    );
 }

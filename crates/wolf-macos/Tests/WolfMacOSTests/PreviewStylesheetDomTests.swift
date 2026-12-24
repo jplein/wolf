@@ -16,10 +16,15 @@ import XCTest
 /// A loaded page also shows that WebKit asked about the container's `loadHTMLString` as `.other`
 /// at its base URL, since `PreviewNavigationDelegate` cancels every other navigation.
 ///
+/// The app's path renders every preview in Traditional, and a page of another theme differs from
+/// it in its head's style alone. So before it measures a fixture's page, a test puts the style of
+/// the head of the fixture's theme, as `wolf_ffi_dom_fixture_style` answers it, into the page the
+/// app loaded, and waits for that style's faces.
+///
 /// The check judges each coloured element against the custom property the container's root
 /// style carries for it, or against the theme's palette for the page's colour scheme when the
 /// root carries none. D7 to D10 set up each case on the `colours` fixture, which holds every
-/// coloured element.
+/// coloured element. D11 puts the editor's cells on the Manuscript fixture's root.
 ///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
@@ -28,6 +33,7 @@ import XCTest
 /// | D8 | `testThePageKeepsThePaletteWithoutNeovimsColours` | `colours` |
 /// | D9 | `testALinkWithoutAColourIsUnderlined` | `colours` |
 /// | D10 | `testThePageKeepsTheDarkPaletteWithoutNeovimsColours` | `colours` |
+/// | D11 | `testManuscriptTakesTheEditorsCells` | `manuscript` |
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
@@ -163,7 +169,88 @@ final class PreviewStylesheetDomTests: XCTestCase {
     assertNoLine("colours", measured.metrics)
   }
 
+  /// D11's root-style declarations: the editor's font size and cell height, off Manuscript's
+  /// defaults, so a page that ignores the root's cells shows the defaults' lines.
+  private static let editorCells = [
+    "--wolf-editor-font-size:13px", "--wolf-editor-cell-height:21px",
+  ]
+
+  /// With the editor's cells on the root of the Manuscript fixture's page, every element is set
+  /// at their font size on lines of their cell height, which the check reads from the root.
+  func testManuscriptTakesTheEditorsCells() {
+    guard let fixture = loadedFixture("manuscript") else { return }
+    defer { fixture.shutdown() }
+    guard putFixtureStyle("manuscript", in: fixture) else { return }
+    guard
+      fixture.base.wake(until: {
+        (fixture.container.previewRootStyle(forWin: fixture.previewWin) ?? "")
+          .contains("--wolf-")
+      })
+    else {
+      XCTFail(
+        "premise: the preview's root style never carried the container's colours, so the"
+          + " container could still replace the root's style after the cells are put on it")
+      return
+    }
+    guard
+      fixture.evaluateInPage(
+        """
+        const root = document.documentElement;
+        root.setAttribute('style', (root.getAttribute('style') ?? '') + cells);
+        return root.getAttribute('style') ?? '';
+        """, arguments: ["cells": ";" + Self.editorCells.joined(separator: ";")]) != nil,
+      let measured = measure(fixture)
+    else { return }
+    let root = (measured.reading["root"] as? [String: Any])?["style"] as? String ?? ""
+    XCTAssertTrue(
+      Self.missing(Self.editorCells, from: root).isEmpty,
+      "premise: the measured page's root must carry the editor's cells put on it, or the check"
+        + " judges it against Manuscript's defaults; it lacks"
+        + " \(Self.missing(Self.editorCells, from: root)) in \(root.debugDescription)")
+    assertNoLine("manuscript", measured.metrics)
+  }
+
   // MARK: - Helpers
+
+  /// Puts the style of the head of the theme the stylesheet fixture `name` names, as
+  /// `wolf_ffi_dom_fixture_style` answers it, into `fixture`'s loaded page in place of the style
+  /// the app's path gave it, and waits for the faces that style declares; false, with the test
+  /// failed, when the bridge answers no style or the page's style is not it afterwards.
+  private func putFixtureStyle(
+    _ name: String, in fixture: PreviewViewFixture, file: StaticString = #filePath,
+    line: UInt = #line
+  ) -> Bool {
+    let css = wolf_ffi_dom_fixture_style(name).toString()
+    guard !css.isEmpty else {
+      XCTFail(
+        "premise: wolf_ffi_dom_fixture_style(\"\(name)\") answered nothing, so the bridge has no"
+          + " fixture by that name or does not parse it", file: file, line: line)
+      return false
+    }
+    guard
+      let answer = fixture.evaluateInPage(
+        """
+        const style = document.head.querySelector('style');
+        if (!style) {
+          return 'the page has no style element in its head';
+        }
+        if (style.textContent !== css) {
+          style.textContent = css;
+        }
+        document.body.getBoundingClientRect();
+        await document.fonts.ready;
+        return style.textContent === css ? 'equal' : 'the style reads another text';
+        """, arguments: ["css": css], file: file, line: line)
+    else { return false }
+    guard answer == "equal" else {
+      XCTFail(
+        "premise: the page's style must be the \(css.utf8.count) bytes of \(name)'s theme after"
+          + " the test puts it in, but \(answer), so the reading would be of another theme's page",
+        file: file, line: line)
+      return false
+    }
+    return true
+  }
 
   /// Previews the stylesheet fixture `name` alone in a pane and waits for its page; `nil`, with
   /// the test failed, when either does not happen. The caller shuts the fixture down.
@@ -277,6 +364,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
     else { return }
     defer { fixture.shutdown() }
     guard fixture.waitForPage(file: file, line: line),
+      putFixtureStyle(name, in: fixture, file: file, line: line),
       let metrics = fixture.evaluateInPage(
         wolf_ffi_dom_measure_script().toString(), file: file, line: line)
     else { return }

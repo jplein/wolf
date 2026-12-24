@@ -349,7 +349,7 @@ fn patch_page_payload() {
         .unwrap_or_else(|| panic!("{PAYLOAD}: {PATCH_OUT_ENV} is not set beside {PATCH_CASE_ENV}"));
     let case = patch_case(&name);
     let page = preview_page(
-        PreviewTheme::Default,
+        PreviewTheme::Traditional,
         &render_body(&case.start, &[]),
         &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, None),
     );

@@ -838,7 +838,7 @@ impl PaneInner {
             p.app_loads.borrow_mut().issue(base.as_deref());
         }
         view.load_html(
-            &preview_page(PreviewTheme::Default, body, &root_style),
+            &preview_page(PreviewTheme::Traditional, body, &root_style),
             base.as_deref(),
         );
     }

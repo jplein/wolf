@@ -1,6 +1,7 @@
 //! The preview stylesheet's DOM-metric check: [`MEASURE_SCRIPT`] reads a loaded preview page's
 //! laid-out blocks, computed styles, faces and colours, and [`check`] judges that reading
-//! against the rules of `specs/markdown-stylesheet.md` for one stylesheet [`Fixture`].
+//! against the rules of `specs/markdown-stylesheet.md` for one stylesheet [`Fixture`], in the
+//! theme the fixture names.
 //!
 //! Each front-end runs `MEASURE_SCRIPT` through its web view's call-async API, which awaits the
 //! script's promise, in a preview page that has finished loading, and passes the string it
@@ -17,6 +18,8 @@ use std::fmt;
 
 use serde::Deserialize;
 
+use crate::markdown::PreviewTheme;
+
 /// The script a front-end runs in a loaded preview page, as the body of an async function: it
 /// awaits `document.fonts.ready`, then returns the page's metrics as a JSON string for
 /// [`check`].
@@ -27,9 +30,10 @@ use serde::Deserialize;
 /// reports every declared face's `FontFace` status beside `document.fonts.check()`, the
 /// (first family, style) pairs computed for elements holding text of their own, and as `scheme`
 /// whether the page renders in its `light` or its `dark` colour scheme. It reports the root's
-/// `style` attribute, and under `colours` each element [`COLOUR_READINGS`] names, its first on
-/// the page, or `null`, with the computed properties that table reads; its list of elements and
-/// properties is that table's, re-typed.
+/// `style` attribute; as the body's `cellWidth` the advance of `0` in the body's computed font,
+/// which a canvas measures; and under `colours` each element [`COLOUR_READINGS`] names, its first
+/// on the page, or `null`, with the computed properties that table reads; its list of elements
+/// and properties is that table's, re-typed.
 pub const MEASURE_SCRIPT: &str = r#"await document.fonts.ready;
 const px = (value) => {
   const n = parseFloat(value);
@@ -68,6 +72,11 @@ const lineBoxes = (el) => {
     }
   }
   return lines;
+};
+const advance = (style) => {
+  const context = document.createElement('canvas').getContext('2d');
+  context.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+  return context.measureText('0').width;
 };
 const CONTAINERS = ['blockquote', 'ul', 'ol', 'li'];
 const blocks = [];
@@ -186,6 +195,7 @@ return JSON.stringify({
     bottom: bodyBox.bottom,
     paddingTop: px(body.paddingTop),
     paddingBottom: px(body.paddingBottom),
+    cellWidth: advance(body),
     background: body.backgroundColor,
     color: body.color,
   },
@@ -197,19 +207,52 @@ return JSON.stringify({
 });
 "#;
 
-/// The baseline grid's unit, the spec's B.
+/// The baseline grid's unit, the spec's B, in Traditional and Modern.
 pub const BASELINE_PX: f64 = 24.0;
 
-/// The text faces the preview head inlines, as (family, style): each must be loaded from its
+/// The custom property of a page's root that carries the editor's font size, Manuscript's for
+/// every element.
+pub const EDITOR_FONT_SIZE: &str = "--wolf-editor-font-size";
+
+/// The custom property of a page's root that carries the editor's cell height, Manuscript's B.
+pub const EDITOR_CELL_HEIGHT: &str = "--wolf-editor-cell-height";
+
+/// Manuscript's font size on a page whose root carries no [`EDITOR_FONT_SIZE`]. Re-typed from
+/// `themes/manuscript.css`, never read from it.
+pub const MANUSCRIPT_FONT_SIZE_PX: f64 = 14.0;
+
+/// Manuscript's B on a page whose root carries no [`EDITOR_CELL_HEIGHT`]. Re-typed from
+/// `themes/manuscript.css`, never read from it.
+pub const MANUSCRIPT_CELL_HEIGHT_PX: f64 = 25.0;
+
+/// The family Manuscript sets every element in.
+const MANUSCRIPT_FAMILY: &str = "iA Writer Mono S";
+
+/// The math face's family, which every theme's head inlines and its math elements use.
+const MATH_FAMILY: &str = "Latin Modern Math";
+
+/// The text faces `theme`'s head inlines, as (family, style): each must be loaded from its
 /// bundled file wherever a page uses it.
-pub const BUNDLED_FACES: [(&str, &str); 6] = [
-    ("Source Serif 4", "normal"),
-    ("Source Serif 4", "italic"),
-    ("Source Sans 3", "normal"),
-    ("Source Sans 3", "italic"),
-    ("Source Code Pro", "normal"),
-    ("Source Code Pro", "italic"),
-];
+#[must_use]
+pub fn bundled_faces(theme: PreviewTheme) -> &'static [(&'static str, &'static str)] {
+    match theme {
+        PreviewTheme::Traditional => &[
+            ("Source Serif 4", "normal"),
+            ("Source Serif 4", "italic"),
+            ("Source Sans 3", "normal"),
+            ("Source Sans 3", "italic"),
+            ("Source Code Pro", "normal"),
+            ("Source Code Pro", "italic"),
+        ],
+        PreviewTheme::Modern => &[
+            ("Source Sans 3", "normal"),
+            ("Source Sans 3", "italic"),
+            ("Source Code Pro", "normal"),
+            ("Source Code Pro", "italic"),
+        ],
+        PreviewTheme::Manuscript => &[(MANUSCRIPT_FAMILY, "normal"), (MANUSCRIPT_FAMILY, "italic")],
+    }
+}
 
 /// How far apart two positions may read and still be equal: below WebKit's 1/64 px layout
 /// unit, so a fractional shift from a grown line is never excused.
@@ -219,6 +262,10 @@ const TOLERANCE_PX: f64 = 0.01;
 /// indent would move it.
 const CENTRE_TOLERANCE_PX: f64 = 1.0;
 
+/// How far from a whole number of cells a Manuscript indent may read: a hundredth of a cell, far
+/// under the half cell that an indent of a fraction of cells leaves.
+const CELL_TOLERANCE: f64 = 0.01;
+
 /// The opening line of a fixture's expectation block, trimmed.
 const EXPECT_OPEN: &str = "<!-- expect";
 
@@ -227,6 +274,9 @@ const EXPECT_CLOSE: &str = "-->";
 
 /// The expectation-block word that declares the tags of the page's top-level blocks, in order.
 const BLOCKS: &str = "blocks";
+
+/// The expectation-block word that names the theme the page renders in.
+const THEME: &str = "theme";
 
 /// The expectation-block word that asks for every bundled face to be used.
 const EVERY_FACE: &str = "every-face";
@@ -299,6 +349,7 @@ struct Marks {
 #[derive(Clone, Debug)]
 pub struct Fixture {
     source: String,
+    theme: PreviewTheme,
     blocks: Vec<String>,
     every_face: bool,
     every_colour: bool,
@@ -311,23 +362,27 @@ impl Fixture {
     /// The text holds one expectation block: a line that reads `<!-- expect` and a later one
     /// that reads `-->`, each trimmed. It is an HTML comment, which the renderer treats as no
     /// block. Each non-blank line between is `blocks` followed by the tag of each top-level block
-    /// the page renders, in order; `every-face`, which asks that the page use every
-    /// [`BUNDLED_FACES`] entry; `every-colour`, which asks that it hold every element
-    /// [`COLOUR_READINGS`] names; or a paragraph's label, the first word of its text, followed by
-    /// one or more of `indent`, `tight` and `centred`. A paragraph the block does not name is
-    /// expected to have none of them. A text with no `blocks` line, an unknown word, a label,
-    /// `blocks`, `every-face` or `every-colour` given twice, a word after either of the last two,
-    /// `blocks` or a label with no word after it, a second block or an unclosed one is an error
-    /// naming it.
+    /// the page renders, in order; `theme` followed by the [`PreviewTheme::name`] of the theme the
+    /// page renders in, which is Traditional when the block names none; `every-face`, which asks
+    /// that the page use every face [`bundled_faces`] gives its theme; `every-colour`, which asks
+    /// that it hold every element [`COLOUR_READINGS`] names; or a paragraph's label, the first
+    /// word of its text, followed by one or more of `indent`, `tight` and `centred`. A paragraph
+    /// the block does not name is expected to have none of them. A text with no `blocks` line, an
+    /// unknown word, a label, `blocks`, `theme`, `every-face` or `every-colour` given twice, a word
+    /// after either of the last two, `blocks` or a label with no word after it, `theme` with no
+    /// theme's name after it or a word after the name, a second block or an unclosed one is an
+    /// error naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
         let mut fixture = Fixture {
             source: text.to_string(),
+            theme: PreviewTheme::Traditional,
             blocks: Vec::new(),
             every_face: false,
             every_colour: false,
             marks: BTreeMap::new(),
         };
         let mut seen_block = false;
+        let mut seen_theme = false;
         let mut open = false;
         for line in text.lines() {
             let line = line.trim();
@@ -358,6 +413,26 @@ impl Fixture {
                     return Err(format!("`{BLOCKS}` with no tag after it"));
                 }
                 fixture.blocks = tags;
+                continue;
+            }
+            if first == THEME {
+                if seen_theme {
+                    return Err(format!("`{THEME}` given twice"));
+                }
+                let Some(name) = words.next() else {
+                    return Err(format!("`{THEME}` with no theme's name after it"));
+                };
+                let named = PreviewTheme::ALL
+                    .into_iter()
+                    .find(|theme| theme.name() == name);
+                let Some(theme) = named else {
+                    return Err(format!("the unknown theme `{name}`"));
+                };
+                if let Some(word) = words.next() {
+                    return Err(format!("the word `{word}` after `{THEME} {name}`"));
+                }
+                seen_theme = true;
+                fixture.theme = theme;
                 continue;
             }
             if first == EVERY_FACE {
@@ -417,7 +492,12 @@ impl Fixture {
         &self.source
     }
 
-    /// Whether the fixture asks that its page use every [`BUNDLED_FACES`] entry.
+    /// The theme the fixture's page renders in.
+    pub fn theme(&self) -> PreviewTheme {
+        self.theme
+    }
+
+    /// Whether the fixture asks that its page use every face [`bundled_faces`] gives its theme.
     pub fn every_face(&self) -> bool {
         self.every_face
     }
@@ -448,6 +528,11 @@ pub enum Rule {
     Faces,
     /// § Colours: each coloured element in its root custom property's colour, or its palette's.
     Colours,
+    /// § Modern: Modern's faces, its zero indents and the line after each regular paragraph.
+    Modern,
+    /// § Manuscript: Manuscript's face for every element, its lines of the editor's cell height,
+    /// its whole-line margins, paddings and heights, and its indent of whole cells.
+    Manuscript,
 }
 
 impl Rule {
@@ -462,6 +547,8 @@ impl Rule {
             Rule::EdgeRules => "specs/markdown-stylesheet.md#edge-rules",
             Rule::Faces => "specs/markdown-stylesheet.md#faces",
             Rule::Colours => "specs/markdown-stylesheet.md#colours",
+            Rule::Modern => "specs/markdown-stylesheet.md#modern",
+            Rule::Manuscript => "specs/markdown-stylesheet.md#manuscript",
         }
     }
 }
@@ -565,6 +652,8 @@ struct Body {
     padding_top: Option<f64>,
     #[serde(deserialize_with = "Option::deserialize")]
     padding_bottom: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    cell_width: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -650,25 +739,105 @@ struct Used {
     style: String,
 }
 
-/// A heading's row of the spec's table: font size, line height, margin top, margin bottom.
-fn heading_row(tag: &str) -> Option<[f64; 4]> {
-    Some(match tag {
-        "h1" => [32.0, 48.0, 24.0, 24.0],
-        "h2" => [24.0, 48.0, 24.0, 24.0],
-        "h3" => [20.0, 24.0, 24.0, 24.0],
-        "h4" => [18.0, 24.0, 24.0, 24.0],
-        "h5" => [16.0, 24.0, 24.0, 24.0],
-        "h6" => [14.0, 24.0, 24.0, 24.0],
-        _ => return None,
-    })
+/// What a theme's rules want of a page: the values its comparisons hold the readings to.
+#[derive(Clone, Copy, Debug)]
+struct Wants {
+    /// The theme the page renders in.
+    theme: PreviewTheme,
+    /// B, the grid's line.
+    line: f64,
+    /// The font size of a paragraph, and under Manuscript of every element.
+    size: f64,
+    /// The family of a paragraph or a list item, and under Manuscript of every element.
+    body: &'static str,
+    /// The family and the weight of a heading.
+    heading: (&'static str, f64),
+    /// The family of a code element.
+    code: &'static str,
+    /// How many lines a table row takes.
+    row_lines: f64,
+}
+
+impl Wants {
+    /// What `theme` wants of a page whose root's `style` attribute is `root`: under Manuscript,
+    /// the editor's cells the root carries, or the defaults where it carries none.
+    fn of(theme: PreviewTheme, root: &str) -> Wants {
+        let traditional = Wants {
+            theme,
+            line: BASELINE_PX,
+            size: 16.0,
+            body: "Source Serif 4",
+            heading: ("Source Sans 3", 600.0),
+            code: "Source Code Pro",
+            row_lines: 2.0,
+        };
+        match theme {
+            PreviewTheme::Traditional => traditional,
+            PreviewTheme::Modern => Wants {
+                body: "Source Sans 3",
+                ..traditional
+            },
+            PreviewTheme::Manuscript => Wants {
+                line: root_px(root, EDITOR_CELL_HEIGHT).unwrap_or(MANUSCRIPT_CELL_HEIGHT_PX),
+                size: root_px(root, EDITOR_FONT_SIZE).unwrap_or(MANUSCRIPT_FONT_SIZE_PX),
+                body: MANUSCRIPT_FAMILY,
+                heading: (MANUSCRIPT_FAMILY, 700.0),
+                code: MANUSCRIPT_FAMILY,
+                row_lines: 1.0,
+                ..traditional
+            },
+        }
+    }
+
+    /// The section a comparison of `rule` cites: the theme's own where it sets what the
+    /// comparison wants, else `rule`'s.
+    fn section(&self, rule: Rule) -> Rule {
+        match (self.theme, rule) {
+            (PreviewTheme::Modern, Rule::Faces | Rule::Paragraphs) => Rule::Modern,
+            (
+                PreviewTheme::Manuscript,
+                Rule::BaselineGrid | Rule::Faces | Rule::BorderCompensation,
+            ) => Rule::Manuscript,
+            _ => rule,
+        }
+    }
+
+    /// Whether `v` is a whole number of lines.
+    fn on_grid(&self, v: f64) -> bool {
+        (v - self.line * (v / self.line).round()).abs() <= TOLERANCE_PX
+    }
+
+    /// A heading's row of the spec's table: font size, line height, margin top, margin bottom.
+    /// Manuscript's headings are body size, on one line with a line above and below.
+    fn heading_row(&self, tag: &str) -> Option<[f64; 4]> {
+        let row = match tag {
+            "h1" => [32.0, 48.0, 24.0, 24.0],
+            "h2" => [24.0, 48.0, 24.0, 24.0],
+            "h3" => [20.0, 24.0, 24.0, 24.0],
+            "h4" => [18.0, 24.0, 24.0, 24.0],
+            "h5" => [16.0, 24.0, 24.0, 24.0],
+            "h6" => [14.0, 24.0, 24.0, 24.0],
+            _ => return None,
+        };
+        Some(match self.theme {
+            PreviewTheme::Manuscript => [self.size, self.line, self.line, self.line],
+            _ => row,
+        })
+    }
+}
+
+/// The px length that the declaration of `property` in `style`, a root's `style` attribute,
+/// gives, if it gives one.
+fn root_px(style: &str, property: &str) -> Option<f64> {
+    let (_, value) = style
+        .split(';')
+        .filter_map(|declaration| declaration.split_once(':'))
+        .find(|(name, _)| name.trim() == property)?;
+    value.trim().strip_suffix("px")?.trim().parse().ok()
 }
 
 fn eq(a: f64, b: f64) -> bool {
     (a - b).abs() <= TOLERANCE_PX
-}
-
-fn on_grid(v: f64) -> bool {
-    (v - BASELINE_PX * (v / BASELINE_PX).round()).abs() <= TOLERANCE_PX
 }
 
 /// Whether a value the script read is `want`; a `null` never is.
@@ -728,7 +897,10 @@ impl Judge<'_> {
 ///
 /// Positions are compared to within a hundredth of a pixel, relative to the body's top, and
 /// each coloured element is judged against the root's custom properties, or its palette's when
-/// the root carries none. A page whose top-level blocks are not the tags of the fixture's
+/// the root carries none. Each rule is the fixture's theme's, and a Manuscript page is judged
+/// against the editor's cells its root carries, or the defaults where it carries none, as
+/// [`EDITOR_CELL_HEIGHT`] and [`EDITOR_FONT_SIZE`] say. A page whose top-level blocks are not the
+/// tags of the fixture's
 /// `blocks` line is [`CheckError::Blocks`], judged by no rule. Every expectation's label must be
 /// the label of exactly one paragraph, else the result is [`CheckError::Label`]; metrics missing
 /// a key the script writes are [`CheckError::Metrics`].
@@ -774,6 +946,7 @@ pub fn check(fixture: &Fixture, metrics: &str) -> Result<Vec<Violation>, CheckEr
         })
     };
 
+    let wants = Wants::of(fixture.theme, &metrics.root.style);
     let mut judge = Judge {
         metrics: &metrics,
         found: Vec::new(),
@@ -782,15 +955,16 @@ pub fn check(fixture: &Fixture, metrics: &str) -> Result<Vec<Violation>, CheckEr
     for (i, block) in blocks.iter().enumerate() {
         let is_first = Some(i) == first;
         let at_end = Some(i) == last || quote_last(i);
-        check_grid(&mut judge, i, is_first, at_end);
+        check_grid(&mut judge, &wants, i, is_first, at_end);
+        check_whole_lines(&mut judge, &wants, i);
         if block.tag == "p" {
-            check_paragraph(&mut judge, i, marks[i], at_end);
+            check_paragraph(&mut judge, &wants, i, marks[i], at_end);
         }
-        check_borders(&mut judge, i, is_first, Some(i) == last);
+        check_borders(&mut judge, &wants, i, is_first, Some(i) == last);
         check_inline_code(&mut judge, i);
-        check_block_faces(&mut judge, i);
+        check_block_faces(&mut judge, &wants, i);
     }
-    check_page_faces(&mut judge, fixture);
+    check_page_faces(&mut judge, &wants, fixture);
     check_colours(&mut judge, fixture);
     Ok(judge.found)
 }
@@ -853,9 +1027,10 @@ fn check_edges(judge: &mut Judge, first: Option<usize>, last: Option<usize>) {
 
 /// `BaselineGrid`: the block's edges are on the grid, a heading or paragraph has the spec
 /// table's size, leading and margins, and a heading's top is one line below the bottom of the
-/// sibling block before it.
-fn check_grid(judge: &mut Judge, i: usize, is_first: bool, at_end: bool) {
-    let rule = Rule::BaselineGrid;
+/// sibling block before it. Under Manuscript every block has the editor's font size and B for
+/// its line height.
+fn check_grid(judge: &mut Judge, wants: &Wants, i: usize, is_first: bool, at_end: bool) {
+    let rule = wants.section(Rule::BaselineGrid);
     let block = &judge.metrics.blocks[i];
     let mut edges = vec![("top", block.rect.top)];
     if block.tag != "table" {
@@ -863,14 +1038,16 @@ fn check_grid(judge: &mut Judge, i: usize, is_first: bool, at_end: bool) {
     }
     for (what, y) in edges {
         let rel = judge.rel(y);
-        if !on_grid(rel) {
+        if !wants.on_grid(rel) {
             let name = judge.name(i);
-            let detail =
-                format!("{what} reads {rel} below the body's top, off the {BASELINE_PX} px grid");
+            let detail = format!(
+                "{what} reads {rel} below the body's top, off the {} px grid",
+                wants.line
+            );
             judge.fail(rule, name, detail);
         }
     }
-    if let Some([size, leading, above, below]) = heading_row(&block.tag) {
+    if let Some([size, leading, above, below]) = wants.heading_row(&block.tag) {
         let (font_size, line_height) = (block.font_size, block.line_height);
         let (margin_top, margin_bottom) = (block.margin_top, block.margin_bottom);
         judge.want(rule, i, "font-size", font_size, size);
@@ -891,57 +1068,94 @@ fn check_grid(judge: &mut Judge, i: usize, is_first: bool, at_end: bool) {
         );
         if let Some(prev) = judge.prev_sibling(i) {
             let gap = block.rect.top - judge.metrics.blocks[prev].rect.bottom;
-            if !eq(gap, BASELINE_PX) {
+            if !eq(gap, wants.line) {
                 let name = judge.name(i);
                 let detail = format!(
-                    "top reads {gap} below the bottom of the block before it, wants {BASELINE_PX}"
+                    "top reads {gap} below the bottom of the block before it, wants {}",
+                    wants.line
                 );
                 judge.fail(rule, name, detail);
             }
         }
-    } else if block.tag == "p" {
-        let (font_size, line_height, margin_top) =
-            (block.font_size, block.line_height, block.margin_top);
-        judge.want(rule, i, "font-size", font_size, 16.0);
-        judge.want(rule, i, "line-height", line_height, BASELINE_PX);
-        judge.want(rule, i, "margin-top", margin_top, 0.0);
+    } else if block.tag == "p" || wants.theme == PreviewTheme::Manuscript {
+        let (font_size, line_height) = (block.font_size, block.line_height);
+        judge.want(rule, i, "font-size", font_size, wants.size);
+        judge.want(rule, i, "line-height", line_height, wants.line);
+        if block.tag == "p" {
+            judge.want(rule, i, "margin-top", block.margin_top, 0.0);
+        }
+    }
+}
+
+/// `Manuscript`: every vertical margin, padding and border-box height of a block but a table,
+/// whose compensation [`check_borders`] judges, is a whole number of lines.
+fn check_whole_lines(judge: &mut Judge, wants: &Wants, i: usize) {
+    let block = &judge.metrics.blocks[i];
+    if wants.theme != PreviewTheme::Manuscript || block.tag == "table" {
+        return;
+    }
+    let height = Some(block.rect.bottom - block.rect.top);
+    for (what, value) in [
+        ("margin-top", block.margin_top),
+        ("margin-bottom", block.margin_bottom),
+        ("padding-top", block.padding_top),
+        ("padding-bottom", block.padding_bottom),
+        ("height", height),
+    ] {
+        if !value.is_some_and(|v| wants.on_grid(v)) {
+            let name = judge.name(i);
+            let detail = format!(
+                "{what} reads {value:?}, not a whole number of {} px lines",
+                wants.line
+            );
+            judge.fail(Rule::Manuscript, name, detail);
+        }
     }
 }
 
 /// `Paragraphs`, or `SceneBreaks` for a scene marker or scene end: the indent, the bottom
-/// margin and the closed gap the fixture expects; and `SceneBreaks`' centring.
-fn check_paragraph(judge: &mut Judge, i: usize, marks: Marks, at_end: bool) {
+/// margin and the closed gap the fixture expects; and `SceneBreaks`' centring. Under Modern no
+/// paragraph is indented and a regular one that is not tight has its next sibling paragraph a
+/// line below it; under Manuscript an indent is a whole number of cells.
+fn check_paragraph(judge: &mut Judge, wants: &Wants, i: usize, marks: Marks, at_end: bool) {
     let block = &judge.metrics.blocks[i];
     let rule = if block.is_scene_paragraph() {
         Rule::SceneBreaks
     } else {
-        Rule::Paragraphs
-    };
-    let indent = match block.font_size {
-        Some(size) if marks.indent => Some(1.5 * size),
-        _ if marks.indent => None,
-        _ => Some(0.0),
+        wants.section(Rule::Paragraphs)
     };
     let text_indent = block.text_indent;
-    match indent {
-        Some(want) => judge.want(rule, i, "text-indent", text_indent, want),
-        None => {
-            let name = judge.name(i);
-            judge.fail(
-                rule,
-                name,
-                "font-size reads null, so no indent can be wanted".into(),
-            );
+    match wants.theme {
+        PreviewTheme::Modern => judge.want(Rule::Modern, i, "text-indent", text_indent, 0.0),
+        PreviewTheme::Manuscript if marks.indent => check_cell_indent(judge, i),
+        _ => {
+            let indent = match block.font_size {
+                Some(size) if marks.indent => Some(1.5 * size),
+                _ if marks.indent => None,
+                _ => Some(0.0),
+            };
+            match indent {
+                Some(want) => judge.want(rule, i, "text-indent", text_indent, want),
+                None => {
+                    let name = judge.name(i);
+                    judge.fail(
+                        rule,
+                        name,
+                        "font-size reads null, so no indent can be wanted".into(),
+                    );
+                }
+            }
         }
     }
     let below = if marks.tight || at_end {
         0.0
     } else {
-        BASELINE_PX
+        wants.line
     };
     judge.want(rule, i, "margin-bottom", block.margin_bottom, below);
+    let next = judge.next_sibling(i);
     if marks.tight {
-        if let Some(next) = judge.next_sibling(i) {
+        if let Some(next) = next {
             let next_top = judge.metrics.blocks[next].rect.top;
             if !eq(next_top, block.rect.bottom) {
                 let name = judge.name(i);
@@ -950,6 +1164,18 @@ fn check_paragraph(judge: &mut Judge, i: usize, marks: Marks, at_end: bool) {
                     block.rect.bottom
                 );
                 judge.fail(rule, name, detail);
+            }
+        }
+    } else if wants.theme == PreviewTheme::Modern && !block.is_scene_paragraph() {
+        if let Some(next) = next.filter(|&next| judge.metrics.blocks[next].tag == "p") {
+            let gap = judge.metrics.blocks[next].rect.top - block.rect.bottom;
+            if !eq(gap, wants.line) {
+                let name = judge.name(i);
+                let detail = format!(
+                    "the next paragraph's top reads {gap} below this bottom, wants {}",
+                    wants.line
+                );
+                judge.fail(Rule::Modern, name, detail);
             }
         }
     }
@@ -991,10 +1217,29 @@ fn check_paragraph(judge: &mut Judge, i: usize, marks: Marks, at_end: bool) {
     }
 }
 
+/// `Manuscript`: a paragraph its fixture marks `indent` is indented by a whole number of cells,
+/// at least one, a cell being the body's `cellWidth`.
+fn check_cell_indent(judge: &mut Judge, i: usize) {
+    let indent = judge.metrics.blocks[i].text_indent;
+    let cell = judge.metrics.body.cell_width;
+    let cells = match (indent, cell) {
+        (Some(indent), Some(cell)) if cell > 0.0 => Some(indent / cell),
+        _ => None,
+    };
+    let whole = cells.is_some_and(|n| n.round() >= 1.0 && (n - n.round()).abs() <= CELL_TOLERANCE);
+    if !whole {
+        let name = judge.name(i);
+        let detail = format!(
+            "text-indent reads {indent:?}, {cells:?} cells of {cell:?} px, wants a whole number"
+        );
+        judge.fail(Rule::Manuscript, name, detail);
+    }
+}
+
 /// `BorderCompensation`: a table's and a rule's border folded into their boxes, with the
 /// margins that return the grid.
-fn check_borders(judge: &mut Judge, i: usize, is_first: bool, is_last: bool) {
-    let rule = Rule::BorderCompensation;
+fn check_borders(judge: &mut Judge, wants: &Wants, i: usize, is_first: bool, is_last: bool) {
+    let rule = wants.section(Rule::BorderCompensation);
     let block = &judge.metrics.blocks[i];
     let height = block.rect.bottom - block.rect.top;
     match block.tag.as_str() {
@@ -1004,22 +1249,22 @@ fn check_borders(judge: &mut Judge, i: usize, is_first: bool, is_last: bool) {
                 judge.fail(rule, name, "rows reads null".into());
                 return;
             };
-            let want = 2.0 * BASELINE_PX * rows as f64 + 1.0;
+            let want = wants.row_lines * wants.line * rows as f64 + 1.0;
             if !eq(height, want) {
                 let name = judge.name(i);
                 let detail = format!("height reads {height}, wants {want} for {rows} row(s)");
                 judge.fail(rule, name, detail);
             }
-            let below = if is_last { 0.0 } else { BASELINE_PX - 1.0 };
+            let below = if is_last { 0.0 } else { wants.line - 1.0 };
             judge.want(rule, i, "margin-bottom", block.margin_bottom, below);
         }
         "hr" => {
-            if !eq(height, BASELINE_PX) {
+            if !eq(height, wants.line) {
                 let name = judge.name(i);
                 judge.fail(
                     rule,
                     name,
-                    format!("height reads {height}, wants {BASELINE_PX}"),
+                    format!("height reads {height}, wants {}", wants.line),
                 );
             }
             let (border, above, below) = (block.border_top, block.margin_top, block.margin_bottom);
@@ -1029,7 +1274,7 @@ fn check_borders(judge: &mut Judge, i: usize, is_first: bool, is_last: bool) {
                 i,
                 "margin-top",
                 above,
-                if is_first { 0.0 } else { BASELINE_PX },
+                if is_first { 0.0 } else { wants.line },
             );
             judge.want(rule, i, "margin-bottom", below, 0.0);
         }
@@ -1087,33 +1332,46 @@ fn check_inline_code(judge: &mut Judge, i: usize) {
     }
 }
 
-/// `Faces`: a block's own face and its code's.
-fn check_block_faces(judge: &mut Judge, i: usize) {
-    let rule = Rule::Faces;
+/// `Faces`: a block's own face and its code's. Under Manuscript every block and its code are in
+/// the one face, at the editor's font size.
+fn check_block_faces(judge: &mut Judge, wants: &Wants, i: usize) {
+    let rule = wants.section(Rule::Faces);
+    let every = wants.theme == PreviewTheme::Manuscript;
     let block = &judge.metrics.blocks[i];
     let mut wrong = Vec::new();
-    if matches!(block.tag.as_str(), "p" | "li") && block.font_family != "Source Serif 4" {
+    let body = every || matches!(block.tag.as_str(), "p" | "li");
+    if body && !block.is_heading() && block.font_family != wants.body {
         wrong.push(format!(
-            "family reads {:?}, wants Source Serif 4",
-            block.font_family
+            "family reads {:?}, wants {}",
+            block.font_family, wants.body
         ));
     }
     if block.is_heading() {
-        if block.font_family != "Source Sans 3" {
+        let (family, weight) = wants.heading;
+        if block.font_family != family {
             wrong.push(format!(
-                "family reads {:?}, wants Source Sans 3",
+                "family reads {:?}, wants {family}",
                 block.font_family
             ));
         }
-        if !reads(block.font_weight, 600.0) {
-            wrong.push(format!("weight reads {:?}, wants 600", block.font_weight));
+        if !reads(block.font_weight, weight) {
+            wrong.push(format!(
+                "weight reads {:?}, wants {weight}",
+                block.font_weight
+            ));
         }
     }
     if let Some(code) = &block.code {
-        if code.font_family != "Source Code Pro" {
+        if code.font_family != wants.code {
             wrong.push(format!(
-                "code family reads {:?}, wants Source Code Pro",
-                code.font_family
+                "code family reads {:?}, wants {}",
+                code.font_family, wants.code
+            ));
+        }
+        if every && !reads(code.font_size, wants.size) {
+            wrong.push(format!(
+                "code font-size reads {:?}, wants {}",
+                code.font_size, wants.size
             ));
         }
     }
@@ -1124,11 +1382,13 @@ fn check_block_faces(judge: &mut Judge, i: usize) {
 }
 
 /// `Faces`: each bundled face a page uses is loaded from its file, and an `every-face` page
-/// uses them all.
-fn check_page_faces(judge: &mut Judge, fixture: &Fixture) {
-    let rule = Rule::Faces;
+/// uses them all. Under Modern and Manuscript every family a page uses is one the theme's head
+/// inlines.
+fn check_page_faces(judge: &mut Judge, wants: &Wants, fixture: &Fixture) {
+    let rule = wants.section(Rule::Faces);
     let metrics = judge.metrics;
-    for (family, style) in BUNDLED_FACES {
+    let faces = bundled_faces(wants.theme);
+    for &(family, style) in faces {
         let used = metrics
             .used
             .iter()
@@ -1150,6 +1410,17 @@ fn check_page_faces(judge: &mut Judge, fixture: &Fixture) {
             }
         } else if fixture.every_face {
             judge.fail(rule, name, "no element with text uses it".into());
+        }
+    }
+    if wants.theme == PreviewTheme::Traditional {
+        return;
+    }
+    for used in &metrics.used {
+        let inlined = used.family == MATH_FAMILY || faces.iter().any(|&(f, _)| f == used.family);
+        if !inlined {
+            let name = format!("{} {}", used.family, used.style);
+            let detail = "used, and the theme's head inlines no face of the family".to_string();
+            judge.fail(rule, name, detail);
         }
     }
 }

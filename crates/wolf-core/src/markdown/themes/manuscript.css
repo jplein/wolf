@@ -1,0 +1,83 @@
+/* PreviewTheme::Manuscript, over Traditional's sheet: every element in iA Writer Mono S at the
+ * editor's font size, on lines of its cell height. See specs/markdown-stylesheet.md#manuscript */
+
+body.wolf-markdown {
+  --wolf-baseline: var(--wolf-editor-cell-height, 25px);
+  --wolf-indent: 4ch;
+  font-family:
+    "iA Writer Mono S", ui-monospace, SFMono-Regular, "SF Mono", Menlo,
+    Consolas, "Liberation Mono", monospace;
+  font-size: var(--wolf-editor-font-size, 14px);
+  line-height: var(--wolf-baseline);
+}
+
+body.wolf-markdown h1,
+body.wolf-markdown h2,
+body.wolf-markdown h3,
+body.wolf-markdown h4,
+body.wolf-markdown h5,
+body.wolf-markdown h6,
+body.wolf-markdown code,
+body.wolf-markdown pre {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+body.wolf-markdown h1,
+body.wolf-markdown h2,
+body.wolf-markdown h3,
+body.wolf-markdown h4,
+body.wolf-markdown h5,
+body.wolf-markdown h6 {
+  font-weight: 700;
+  line-height: var(--wolf-baseline);
+  margin-top: var(--wolf-baseline);
+  margin-bottom: var(--wolf-baseline);
+}
+
+body.wolf-markdown p {
+  margin: 0 0 var(--wolf-baseline);
+}
+
+body.wolf-markdown p.wolf-follows-p {
+  text-indent: var(--wolf-indent);
+}
+
+/* No padding, which would move the text after the code off the editor's columns. */
+body.wolf-markdown code {
+  padding: 0;
+}
+
+body.wolf-markdown pre {
+  line-height: var(--wolf-baseline);
+  padding: var(--wolf-baseline) 2ch;
+  margin: 0 0 var(--wolf-baseline);
+}
+
+body.wolf-markdown blockquote {
+  margin: 0 0 var(--wolf-baseline);
+  padding: 0 2ch;
+}
+
+/* A row is a line, its border in the cells' leading, so the table and its margin are whole lines.
+ * See specs/markdown-stylesheet.md#manuscript */
+body.wolf-markdown table {
+  margin: 0 0 calc(var(--wolf-baseline) - 1px);
+}
+
+body.wolf-markdown th,
+body.wolf-markdown td {
+  padding: 0 1ch;
+  line-height: calc(var(--wolf-baseline) - 1px);
+}
+
+body.wolf-markdown hr {
+  height: var(--wolf-baseline);
+  margin: var(--wolf-baseline) 0 0;
+}
+
+body.wolf-markdown ul,
+body.wolf-markdown ol {
+  margin: 0 0 var(--wolf-baseline);
+  padding-left: 4ch;
+}

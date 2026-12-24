@@ -2,9 +2,11 @@
 //! `tests/testdata/stylesheet/` into a preview web view built by the app's own constructor,
 //! reads the laid-out page with `MEASURE_SCRIPT`, and asserts that `check` finds no violation of
 //! specs/markdown-stylesheet.md in it, its colours included: each coloured element in the colour
-//! the root style carries for it, or in the theme's palette when the root carries none. One test
-//! loads every fixture of the directory with no colour on the root, and DG1 and DG2 load the
-//! colours fixture under given root colours.
+//! the root style carries for it, or in the theme's palette when the root carries none. Each
+//! fixture's page renders in the theme its expectation block names, Traditional, Modern or
+//! Manuscript. One test loads every fixture of the directory with no colour and no editor cell on
+//! the root, DG1 and DG2 load the colours fixture under given root colours, and DG3 loads the
+//! Manuscript fixture with editor cells of its own on the root.
 //!
 //! No app runs. Each fixture runs this binary again inside a cage of its own, on the `#[ignore]`d
 //! payload [`measure_page_payload`], which builds the view, loads the fixture's page as
@@ -22,7 +24,7 @@ use gtk::{gio, glib};
 use webkit6::prelude::WebViewExt;
 
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
-use wolf_core::markdown::{preview_page, render_body, PreviewTheme};
+use wolf_core::markdown::{preview_page, render_body};
 use wolf_core::preview::link::base_uri_for;
 use wolf_core::{PreviewColours, Rgb};
 use wolf_gnome::editor_inset::{ColumnCap, EDITOR_PADDING_PX};
@@ -82,6 +84,10 @@ const FULL: PreviewColours = PreviewColours {
     header_background: rgb(0xc2, 0xbf, 0xa5),
     dark: true,
 };
+
+/// The editor's cells DG3 appends to the root style: a font size and a cell height off
+/// Manuscript's defaults, so a page that ignores the root's cells shows the defaults' lines.
+const EDITOR_CELLS: &str = ";--wolf-editor-font-size:13px;--wolf-editor-cell-height:21px";
 
 /// An [`Rgb`] of three channels.
 const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
@@ -199,11 +205,17 @@ fn fixture_dir() -> PathBuf {
 /// is `None`, or the error that left it judging nothing, with the metrics. A cage that fails or
 /// writes no metrics panics.
 ///
-/// The page is the app's: `preview_page` around `render_body` of the whole fixture, the root
-/// style an uncapped pane gives with `colours`, and the base URI of the fixture's own path, so
-/// the content security policy, the inlined faces and the stylesheet are those a preview loads.
-/// The cage's slot is taken here and freed on return, so a caller holds none between fixtures.
-fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) -> Option<String> {
+/// The page is the app's: `preview_page` in the fixture's theme around `render_body` of the
+/// whole fixture, the root style an uncapped pane gives with `colours` followed by `root_extra`
+/// (`""` for nothing), and the base URI of the fixture's own path, so the content security
+/// policy, the inlined faces and the stylesheet are those a preview of that theme loads. The
+/// cage's slot is taken here and freed on return, so a caller holds none between fixtures.
+fn fixture_failure(
+    test: &str,
+    fixture: &str,
+    colours: Option<&PreviewColours>,
+    root_extra: &str,
+) -> Option<String> {
     let runtime_dir = require_smoke_env();
     let source_path = fixture_dir().join(format!("{fixture}.markdown"));
     let source_path = source_path.canonicalize().unwrap_or_else(|e| {
@@ -225,10 +237,11 @@ fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) 
         .unwrap_or_else(|| panic!("{test}: {} is not UTF-8", source_path.display()));
     let base = base_uri_for(source_str)
         .unwrap_or_else(|| panic!("{test}: {source_str} gives no preview base URI"));
+    let root = root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, colours);
     let page = preview_page(
-        PreviewTheme::Default,
+        parsed.theme(),
         &render_body(parsed.source(), &[]),
-        &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, colours),
+        &format!("{root}{root_extra}"),
     );
 
     let page_path = runtime_dir.join(DOM_PAGE_NAME);
@@ -335,7 +348,7 @@ fn stylesheet_fixtures_hold_in_the_dom_under_cage() {
 
     let failures: Vec<String> = stems
         .iter()
-        .filter_map(|stem| fixture_failure(TEST, stem, None))
+        .filter_map(|stem| fixture_failure(TEST, stem, None, ""))
         .collect();
     assert!(
         failures.is_empty(),
@@ -350,7 +363,7 @@ fn stylesheet_fixtures_hold_in_the_dom_under_cage() {
 #[test]
 fn stylesheet_colours_hold_in_the_dom_under_cage() {
     const TEST: &str = "stylesheet_colours_hold_in_the_dom_under_cage";
-    let failure = fixture_failure(TEST, "colours", Some(&FULL));
+    let failure = fixture_failure(TEST, "colours", Some(&FULL), "");
     assert!(failure.is_none(), "{TEST}: {}", failure.unwrap_or_default());
 }
 
@@ -362,6 +375,15 @@ fn stylesheet_link_without_a_colour_is_underlined_under_cage() {
         link_underlined: true,
         ..FULL
     };
-    let failure = fixture_failure(TEST, "colours", Some(&underlined));
+    let failure = fixture_failure(TEST, "colours", Some(&underlined), "");
+    assert!(failure.is_none(), "{TEST}: {}", failure.unwrap_or_default());
+}
+
+/// DG3. A Manuscript page whose root carries the editor's cells sets every element at their font
+/// size on lines of their cell height, which the check reads from the root.
+#[test]
+fn stylesheet_manuscript_takes_the_editors_cells_under_cage() {
+    const TEST: &str = "stylesheet_manuscript_takes_the_editors_cells_under_cage";
+    let failure = fixture_failure(TEST, "manuscript", None, EDITOR_CELLS);
     assert!(failure.is_none(), "{TEST}: {}", failure.unwrap_or_default());
 }

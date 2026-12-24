@@ -112,7 +112,7 @@ const MULTIBYTE_CHAR_COUNT: usize = 120;
 
 #[test]
 fn render_html_wraps_body_in_a_themed_document() {
-    let html = render_html("# Title\n\nHello", PreviewTheme::Default);
+    let html = render_html("# Title\n\nHello", PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     // The doctype + <style> + body-class document wrapper.
@@ -176,7 +176,7 @@ fn render_html_with_highlights_emits_inline_styled_spans_via_public_api() {
             },
         }],
     };
-    let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
+    let html = render_html_with_highlights(src, PreviewTheme::Traditional, &[Some(block)]);
     let shown = shown_body(&html);
     assert!(
         html.contains(r#"<span style="color:#ff8800;font-weight:bold;">package</span>"#),
@@ -197,8 +197,8 @@ fn render_html_empty_highlights_matches_render_html_via_public_api() {
     // The zero-churn delegation contract at the public-API level: an empty highlight
     // slice reproduces the plain `render_html` byte-for-byte.
     let src = "# H\n\n```go\npackage main\nfunc f() {}\n```\n";
-    let empty = render_html_with_highlights(src, PreviewTheme::Default, &[]);
-    let plain = render_html(src, PreviewTheme::Default);
+    let empty = render_html_with_highlights(src, PreviewTheme::Traditional, &[]);
+    let plain = render_html(src, PreviewTheme::Traditional);
     assert_eq!(
         empty, plain,
         "render_html_with_highlights(src, .., &[]) must byte-equal render_html(src, ..)"
@@ -213,7 +213,7 @@ fn every_hard_line_yields_a_column_zero_marker() {
     let line_count = source.split('\n').count() as u32;
     assert_eq!(line_count, 3, "sanity: this fixture has three hard lines");
 
-    let html = render_html(source, PreviewTheme::Default);
+    let html = render_html(source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
     for line in 1..=line_count {
         assert!(
@@ -230,7 +230,7 @@ fn markers_appear_in_source_order() {
     let source = "# A\n\n## B\n\nC\n";
     let line_count = source.split('\n').count() as u32;
 
-    let html = render_html(source, PreviewTheme::Default);
+    let html = render_html(source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let mut last = None;
@@ -254,7 +254,7 @@ fn heading_marker_sits_immediately_before_its_tag() {
     // The heading on hard line 3 gets its `wl-3-0` anchor immediately before `<h1>`, so scroll-sync
     // can map line 3 to the heading's top.
     let source = "para\n\n# Heading\n";
-    let html = render_html(source, PreviewTheme::Default);
+    let html = render_html(source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let marker = marker_id(3, 0);
@@ -294,7 +294,7 @@ fn long_line_earns_a_per_hundred_column_marker() {
     let long_line = "a".repeat(LONG_LINE_LEN);
     let source = format!("short\n\n{long_line}");
 
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     assert!(
@@ -317,7 +317,7 @@ fn no_marker_span_inside_a_fenced_code_block() {
     // Lines 3..=6 are a fenced block: their anchors collapse to before `<pre>`, never inside
     // `<pre><code>`, where they would corrupt the code.
     let source = "# Heading\n\n```\nfn main() {}\ncode two\n```\n";
-    let html = render_html(source, PreviewTheme::Default);
+    let html = render_html(source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let pre_start = html
@@ -348,7 +348,7 @@ fn multi_line_paragraph_collapses_its_markers_before_the_single_p() {
     // Three consecutive non-blank lines form ONE paragraph. Each line still gets a
     // unique `wl-{L}-0` anchor, and all of them collapse to BEFORE the single <p>.
     let source = "foo\nbar\nbaz";
-    let html = render_html(source, PreviewTheme::Default);
+    let html = render_html(source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     assert_eq!(
@@ -388,7 +388,7 @@ fn per_hundred_column_marker_counts_characters_not_bytes() {
     // `long_line_earns_a_per_hundred_column_marker` relies on.
     let source = format!("# Title\n\n{multibyte_line}");
 
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     assert!(
@@ -408,7 +408,7 @@ fn container_collapses_interior_line_markers_before_its_opening_tag() {
     // A container (here a list) collapses every interior `wl-{L}-0` anchor to before its `<ul>`,
     // not per item: all anchors exist but resolve to its top. The items sit on lines 3, 4 and 5.
     let source = "intro\n\n- item one\n- item two\n- item three\n";
-    let html = render_html(source, PreviewTheme::Default);
+    let html = render_html(source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let list_idx = html
@@ -435,7 +435,7 @@ fn latex_math_renders_mathml_with_inlined_fonts() {
     // Inline `$…$` and display `$$…$$` render MathML (block mode for display), with Latin Modern
     // Math inlined as a data URI. Assert on stable contracts, never exact MathML bytes.
     let source = "Inline $e=mc^2$ here.\n\n$$\\int_0^1 x\\,dx$$\n";
-    let html = render_html(source, PreviewTheme::Default);
+    let html = render_html(source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     assert!(
@@ -467,8 +467,8 @@ fn latex_math_renders_mathml_with_inlined_fonts() {
 #[test]
 fn theme_css_default_is_non_empty() {
     assert!(
-        !theme_css(PreviewTheme::Default).is_empty(),
-        "the shipped Default theme must return non-empty CSS"
+        !theme_css(PreviewTheme::Traditional).is_empty(),
+        "the shipped Traditional theme must return non-empty CSS"
     );
 }
 
@@ -491,12 +491,12 @@ const PALETTE_TOKENS: [(&str, &str, &str); 10] = [
     ("--wolf-theme-th-bg", "#262626", "#eaeaea"),
 ];
 
-/// The Default theme split at [`LIGHT_MEDIA`]: the part before it, and the media block's inside
+/// The Traditional theme split at [`LIGHT_MEDIA`]: the part before it, and the media block's inside
 /// with its own opening brace dropped, each flat for [`rule_decls`].
 fn theme_halves(theme: &str) -> (&str, &str) {
     let (dark, light_block) = theme.split_once(LIGHT_MEDIA).unwrap_or_else(|| {
         panic!(
-            "the Default theme must carry a `{LIGHT_MEDIA}` block for its light palette: {theme}"
+            "the Traditional theme must carry a `{LIGHT_MEDIA}` block for its light palette: {theme}"
         )
     });
     let open = light_block.find('{').unwrap_or_else(|| {
@@ -510,7 +510,7 @@ fn theme_halves(theme: &str) -> (&str, &str) {
 /// one inside [`LIGHT_MEDIA`].
 #[test]
 fn default_theme_carries_dark_and_light_palettes() {
-    let theme = theme_css(PreviewTheme::Default);
+    let theme = theme_css(PreviewTheme::Traditional);
     let (dark, light) = theme_halves(theme);
 
     let root = rule_decls(dark, "html");
@@ -554,7 +554,7 @@ fn default_theme_carries_dark_and_light_palettes() {
 /// assertion: `#ffffff` is also the dark palette's heading colour.
 #[test]
 fn code_block_background_is_slight_highlight_in_both_palettes() {
-    let theme = theme_css(PreviewTheme::Default);
+    let theme = theme_css(PreviewTheme::Traditional);
     let (dark, light) = theme_halves(theme);
 
     let dark_pre = rule_decls(dark, "pre");
@@ -888,14 +888,14 @@ fn shorthand_block_edges(value: &str) -> Option<(String, String)> {
 /// tests reading as end-to-end render tests rather than file reads.
 fn rendered_stylesheet() -> String {
     let source = "# H1\n\ntext\n\n## H2\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n---\n";
-    let html = render_html(source, PreviewTheme::Default);
+    let html = render_html(source, PreviewTheme::Traditional);
     style_block(&html).to_string()
 }
 
 #[test]
 fn baseline_unit_is_declared() {
     // The grid's single declared token; literal px elsewhere keep the sweep able to check numbers.
-    let html = render_html("# Title\n\ntext", PreviewTheme::Default);
+    let html = render_html("# Title\n\ntext", PreviewTheme::Traditional);
 
     assert!(
         html.contains("--wolf-baseline: 24px"),
@@ -1132,7 +1132,7 @@ fn heading_bottom_rule_is_gone_from_base_and_theme() {
 
     // Substring checks over the whole document, since `rule_decls` cannot reach the `@media` block.
     // base.css's comments ship too: if CSS prose trips this, reword the prose, not the check.
-    let html = render_html("# Title\n\n## Section\n", PreviewTheme::Default);
+    let html = render_html("# Title\n\n## Section\n", PreviewTheme::Traditional);
     assert!(
         !html.contains("border-bottom-color"),
         "no `border-bottom-color` may survive anywhere in the emitted \
@@ -1178,7 +1178,7 @@ fn blockquote_keeps_its_indent_without_a_border() {
 
     // Theme half, same argument as `heading_bottom_rule_is_gone_from_base_and_theme`:
     // substring over the whole document so the one check covers both palettes.
-    let html = render_html("> quoted\n", PreviewTheme::Default);
+    let html = render_html("> quoted\n", PreviewTheme::Traditional);
     assert!(
         !html.contains("border-left-color"),
         "no `border-left-color` may survive anywhere in the emitted stylesheets \
@@ -1229,8 +1229,8 @@ fn hr_occupies_whole_baselines_and_is_painted_by_its_border() {
 
     // Theme guard: emitted after base.css, a leftover `hr { background-color }` wins and paints the
     // 24px box as a solid bar. Substring checks, since `rule_decls` cannot reach `@media`.
-    let html = render_html("---\n", PreviewTheme::Default);
-    let theme = theme_css(PreviewTheme::Default);
+    let html = render_html("---\n", PreviewTheme::Traditional);
+    let theme = theme_css(PreviewTheme::Traditional);
     assert!(
         html.contains("border-top-color: var(--wolf-rule, var(--wolf-theme-rule))"),
         "the theme must color the hr via `border-top-color: var(--wolf-rule, \
@@ -1477,7 +1477,7 @@ fn stylesheets_are_emitted_in_base_then_math_then_theme_order() {
     // Emission order base, math, theme is load-bearing: one <style> block, equal specificity.
     // See notes/crates/wolf-core/tests/markdown_render.rs.md#stylesheet-emission-order
     let source = "# Title\n\nInline $e=mc^2$ and a rule.\n\n---\n";
-    let html = render_html(source, PreviewTheme::Default);
+    let html = render_html(source, PreviewTheme::Traditional);
 
     let base = html.find("--wolf-baseline").unwrap_or_else(|| {
         panic!("expected base.css's `--wolf-baseline` token in the rendered document")
@@ -1517,7 +1517,7 @@ fn stylesheets_are_emitted_in_base_then_math_then_theme_order() {
 /// so it shows on a dark page as on a light one.
 #[test]
 fn the_negated_operators_slash_is_drawn_in_the_text_colour() {
-    let html = render_html("Inline $a \\not= b$ here.\n", PreviewTheme::Default);
+    let html = render_html("Inline $a \\not= b$ here.\n", PreviewTheme::Traditional);
     let decls = rule_decls(style_block(&html), "mo.mop-negated");
     let background = decls.get("background").unwrap_or_else(|| {
         panic!("math.css must paint `mo.mop-negated`'s slash with `background`: {decls:?}")
@@ -2155,7 +2155,7 @@ fn anchor_note(children: &[BodyChild], idx: usize, leading: bool) -> String {
 #[test]
 fn first_child_margin_reset_reaches_the_opening_heading() {
     // A document that opens with a heading: the case the opening-block rule exists for.
-    let html = render_html("# Title\n\nBody text.\n", PreviewTheme::Default);
+    let html = render_html("# Title\n\nBody text.\n", PreviewTheme::Traditional);
     let shown = shown_body(&html);
     let children = body_children(&html);
     assert!(
@@ -2237,7 +2237,7 @@ const MIN_LEADING_ANCHORS: usize = 2;
 fn first_child_margin_reset_survives_a_multi_anchor_leading_run() {
     // A leading anchor run longer than one: leading blank lines flush a marker per skipped line
     // before the <h1> (long-heading anchors go inside it), and opening blank lines are ordinary.
-    let html = render_html("\n\n# Title\n\nBody.\n", PreviewTheme::Default);
+    let html = render_html("\n\n# Title\n\nBody.\n", PreviewTheme::Traditional);
     let shown = shown_body(&html);
     let children = body_children(&html);
 
@@ -2299,7 +2299,7 @@ fn first_child_margin_reset_survives_a_multi_anchor_leading_run() {
 fn last_child_margin_reset_reaches_the_closing_block() {
     // A trailing newline, the common case, puts a `wolf-src` anchor after the final block via
     // `flush_before(usize::MAX)`.
-    let html = render_html("# Title\n\nLast paragraph.\n", PreviewTheme::Default);
+    let html = render_html("# Title\n\nLast paragraph.\n", PreviewTheme::Traditional);
     let shown = shown_body(&html);
     let children = body_children(&html);
     assert!(
@@ -2369,7 +2369,7 @@ fn last_child_margin_reset_reaches_a_closing_heading() {
         ("h5", "Body.\n\n##### Closing\n"),
         ("h6", "Body.\n\n###### Closing\n"),
     ] {
-        let html = render_html(source, PreviewTheme::Default);
+        let html = render_html(source, PreviewTheme::Traditional);
         let shown = shown_body(&html);
         let children = body_children(&html);
 
@@ -2579,7 +2579,7 @@ fn long_single_line_paragraph_anchors_inside_the_paragraph() {
     );
     let source = format!("# Title\n\n{paragraph}");
 
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let p_open = html
@@ -2626,7 +2626,7 @@ fn inline_marker_never_lands_inside_a_fenced_code_block() {
     let code_line = "x".repeat(2 * COLUMN_STRIDE as usize);
     let source = format!("# H\n\n```\n{code_line}\ncode two\n```\n");
 
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let pre_start = html
@@ -2672,7 +2672,7 @@ fn inline_marker_never_lands_inside_a_highlighted_code_block() {
         }],
     };
 
-    let html = render_html_with_highlights(&source, PreviewTheme::Default, &[Some(block)]);
+    let html = render_html_with_highlights(&source, PreviewTheme::Traditional, &[Some(block)]);
     let shown = shown_body(&html);
 
     let pre_start = html
@@ -2705,7 +2705,7 @@ fn image_alt_attribute_never_receives_a_marker() {
     // Column 100 falls inside the alt text, which pulldown-cmark builds by escaping text and
     // dropping raw HTML, so a leaked marker would corrupt `alt="…"` or vanish.
     let source = format!("![{}](i.png)", "alt word ".repeat(20));
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let img_start = html
@@ -2742,7 +2742,7 @@ fn escapes_and_entities_survive_inline_anchoring() {
         "fixture sanity: exactly one interior anchor (`wl-1-100`) is expected"
     );
 
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     assert!(
@@ -2777,7 +2777,7 @@ fn column_zero_markers_still_collapse_to_the_block_top() {
     let long_first_line = "a".repeat(250);
     let source = format!("{long_first_line}\nsecond line\nthird line\n");
 
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     assert_eq!(
@@ -2817,7 +2817,7 @@ fn column_zero_markers_still_collapse_to_the_block_top() {
 fn every_marker_id_appears_exactly_once() {
     // None emitted twice, none dropped, over a fixture that drives every placement path.
     let source = mixed_marker_fixture();
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let found = marker_ids_in_document_order(&html);
@@ -2850,7 +2850,7 @@ fn column_zero_markers_appear_in_ascending_document_order() {
     // The tier-4 sweep walks `.wolf-src[data-col="0"]` backwards, so col-0 `data-line` must not
     // decrease; interior anchors break global order, so never widen the sweep to all `.wolf-src`.
     let source = mixed_marker_fixture();
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let lines = column_zero_marker_lines(&html);
@@ -2888,7 +2888,7 @@ fn inline_marker_lands_inside_its_own_list_item() {
         second_line.chars().count()
     );
 
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let ul_open = html
@@ -2987,7 +2987,7 @@ fn nested_code_block_in_a_blockquote_takes_no_inline_marker() {
     let long = "x".repeat(2 * COLUMN_STRIDE as usize);
     let source = format!("> ```\n> {long}\n> ```\n");
 
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let inside = region_between(&html, "<pre", "</pre>");
@@ -3019,7 +3019,7 @@ fn nested_code_block_in_a_list_item_takes_no_inline_marker() {
     let long = "x".repeat(2 * COLUMN_STRIDE as usize);
     let source = format!("- ```\n  {long}\n  ```\n");
 
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let li_open = html
@@ -3063,7 +3063,7 @@ fn nested_table_in_a_list_item_takes_no_inline_marker() {
     let long_cell = "w".repeat(130);
     let source = format!("- | a | b |\n  | --- | --- |\n  | {long_cell} | y |\n");
 
-    let html = render_html(&source, PreviewTheme::Default);
+    let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
     let li_open = html.find("<li>").unwrap_or_else(|| {
@@ -3109,12 +3109,38 @@ fn nested_table_in_a_list_item_takes_no_inline_marker() {
 
 // --- The bundled text faces and the paragraph rule (specs/markdown-stylesheet.md) ---
 
-/// The text faces' families, re-typed rather than read from the crate, as [`BASELINE`] is.
-const TEXT_FACE_FAMILIES: [&str; 3] = ["Source Serif 4", "Source Sans 3", "Source Code Pro"];
+/// The faces each theme's head inlines beside the math face, as (family, `font-style`,
+/// `font-weight`), re-typed rather than read from the crate, as [`BASELINE`] is. Each Source face
+/// is its family's variable font over `200 900`; each iA Writer Mono S face is one static file.
+fn theme_text_faces(theme: PreviewTheme) -> Vec<(&'static str, &'static str, &'static str)> {
+    let source = |families: &[&'static str]| -> Vec<(&'static str, &'static str, &'static str)> {
+        families
+            .iter()
+            .flat_map(|&family| {
+                ["normal", "italic"].map(|style| (family, style, SOURCE_FACE_WEIGHTS))
+            })
+            .collect()
+    };
+    match theme {
+        PreviewTheme::Traditional => {
+            source(&["Source Serif 4", "Source Sans 3", "Source Code Pro"])
+        }
+        PreviewTheme::Modern => source(&["Source Sans 3", "Source Code Pro"]),
+        PreviewTheme::Manuscript => vec![
+            (MANUSCRIPT_FACE_FAMILY, "normal", "400"),
+            (MANUSCRIPT_FACE_FAMILY, "italic", "400"),
+            (MANUSCRIPT_FACE_FAMILY, "normal", "700"),
+            (MANUSCRIPT_FACE_FAMILY, "italic", "700"),
+        ],
+    }
+}
 
-/// The `font-weight` range every text face declares: each file is its family's variable font,
+/// The `font-weight` range every Source face declares: each file is its family's variable font,
 /// whose `wght` axis spans this range.
-const TEXT_FACE_WEIGHTS: &str = "200 900";
+const SOURCE_FACE_WEIGHTS: &str = "200 900";
+
+/// The family Manuscript sets every element in, the editor's default face.
+const MANUSCRIPT_FACE_FAMILY: &str = "iA Writer Mono S";
 
 /// The family of the bundled math face, whose rule declares neither a style nor a weight.
 const MATH_FACE_FAMILY: &str = "Latin Modern Math";
@@ -3179,82 +3205,130 @@ fn face_keys_beyond(keys: &[FaceKey], other: &[FaceKey]) -> Vec<FaceKey> {
     beyond
 }
 
-/// The rendered head inlines one `@font-face` per bundled face and no other: each text family
-/// upright and italic over [`TEXT_FACE_WEIGHTS`], and the math face, which declares neither.
+/// Each theme's rendered head inlines one `@font-face` per face of the families it sets and no
+/// other, as [`theme_text_faces`] lists them, and the math face, which declares neither a style
+/// nor a weight.
 ///
 /// A multiset, so a doubled rule, a rule for a face that no longer ships and a face whose
 /// family, style or weight drifted each fail it, as well as a missing one.
 #[test]
 fn every_text_face_is_inlined_with_its_family_style_and_weights() {
-    let html = render_html("# Title\n\ntext", PreviewTheme::Default);
-    let found: Vec<FaceKey> = font_face_rules(style_block(&html))
-        .into_iter()
-        .map(|(key, _)| key)
-        .collect();
+    for theme in PreviewTheme::ALL {
+        let html = render_html("# Title\n\ntext", theme);
+        let found: Vec<FaceKey> = font_face_rules(style_block(&html))
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
 
-    let mut expected: Vec<FaceKey> = Vec::new();
-    for family in TEXT_FACE_FAMILIES {
-        for style in ["normal", "italic"] {
-            expected.push((
-                Some(family.to_string()),
-                Some(style.to_string()),
-                Some(TEXT_FACE_WEIGHTS.to_string()),
-            ));
-        }
+        let mut expected: Vec<FaceKey> = theme_text_faces(theme)
+            .into_iter()
+            .map(|(family, style, weight)| {
+                (
+                    Some(family.to_string()),
+                    Some(style.to_string()),
+                    Some(weight.to_string()),
+                )
+            })
+            .collect();
+        expected.push((Some(MATH_FACE_FAMILY.to_string()), None, None));
+
+        let missing = face_keys_beyond(&expected, &found);
+        let extra = face_keys_beyond(&found, &expected);
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "{theme:?}'s rendered head's `@font-face` rules, as (family, font-style, \
+             font-weight), are not its faces one for one.\n  expected but absent: {missing:?}\n  \
+             present but not expected: {extra:?}\n  every rule found, in order: {found:?}"
+        );
     }
-    expected.push((Some(MATH_FACE_FAMILY.to_string()), None, None));
-
-    let missing = face_keys_beyond(&expected, &found);
-    let extra = face_keys_beyond(&found, &expected);
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "the rendered head's `@font-face` rules, as (family, font-style, font-weight), are not \
-         the bundled faces one for one.\n  expected but absent: {missing:?}\n  present but not \
-         expected: {extra:?}\n  every rule found, in order: {found:?}"
-    );
 }
 
-/// Each bundled face's committed woff2 with the [`FaceKey`] family and style of the rule that
-/// must inline it, read at compile time from the files the sidecars are made from.
-const INLINED_FACE_FILES: [(&str, Option<&str>, &str, &[u8]); 7] = [
+/// A bundled face's committed woff2: the [`FaceKey`] family, style and weight of the rule that
+/// must inline it, the file's name and its bytes.
+type FaceFile = (
+    &'static str,
+    Option<&'static str>,
+    Option<&'static str>,
+    &'static str,
+    &'static [u8],
+);
+
+/// Each bundled face's committed woff2, read at compile time from the files the sidecars are made
+/// from.
+const INLINED_FACE_FILES: [FaceFile; 11] = [
     (
         "Source Serif 4",
         Some("normal"),
+        Some(SOURCE_FACE_WEIGHTS),
         "source-serif-4-roman.woff2",
         include_bytes!("../src/markdown/assets/source-serif-4-roman.woff2"),
     ),
     (
         "Source Serif 4",
         Some("italic"),
+        Some(SOURCE_FACE_WEIGHTS),
         "source-serif-4-italic.woff2",
         include_bytes!("../src/markdown/assets/source-serif-4-italic.woff2"),
     ),
     (
         "Source Sans 3",
         Some("normal"),
+        Some(SOURCE_FACE_WEIGHTS),
         "source-sans-3-upright.woff2",
         include_bytes!("../src/markdown/assets/source-sans-3-upright.woff2"),
     ),
     (
         "Source Sans 3",
         Some("italic"),
+        Some(SOURCE_FACE_WEIGHTS),
         "source-sans-3-italic.woff2",
         include_bytes!("../src/markdown/assets/source-sans-3-italic.woff2"),
     ),
     (
         "Source Code Pro",
         Some("normal"),
+        Some(SOURCE_FACE_WEIGHTS),
         "source-code-pro-upright.woff2",
         include_bytes!("../src/markdown/assets/source-code-pro-upright.woff2"),
     ),
     (
         "Source Code Pro",
         Some("italic"),
+        Some(SOURCE_FACE_WEIGHTS),
         "source-code-pro-italic.woff2",
         include_bytes!("../src/markdown/assets/source-code-pro-italic.woff2"),
     ),
     (
+        MANUSCRIPT_FACE_FAMILY,
+        Some("normal"),
+        Some("400"),
+        "ia-writer-mono-s-regular.woff2",
+        include_bytes!("../src/markdown/assets/ia-writer-mono-s-regular.woff2"),
+    ),
+    (
+        MANUSCRIPT_FACE_FAMILY,
+        Some("italic"),
+        Some("400"),
+        "ia-writer-mono-s-italic.woff2",
+        include_bytes!("../src/markdown/assets/ia-writer-mono-s-italic.woff2"),
+    ),
+    (
+        MANUSCRIPT_FACE_FAMILY,
+        Some("normal"),
+        Some("700"),
+        "ia-writer-mono-s-bold.woff2",
+        include_bytes!("../src/markdown/assets/ia-writer-mono-s-bold.woff2"),
+    ),
+    (
+        MANUSCRIPT_FACE_FAMILY,
+        Some("italic"),
+        Some("700"),
+        "ia-writer-mono-s-bold-italic.woff2",
+        include_bytes!("../src/markdown/assets/ia-writer-mono-s-bold-italic.woff2"),
+    ),
+    (
         MATH_FACE_FAMILY,
+        None,
         None,
         "latinmodern-math.woff2",
         include_bytes!("../src/markdown/assets/latinmodern-math.woff2"),
@@ -3282,8 +3356,8 @@ fn standard_base64(bytes: &[u8]) -> String {
     out
 }
 
-/// Each inlined payload is the base64 of its face's committed woff2, which keeps every
-/// `.woff2.b64` sidecar in step with the file it is made from.
+/// Each inlined payload, in every theme's head, is the base64 of its face's committed woff2,
+/// which keeps every `.woff2.b64` sidecar in step with the file it is made from.
 ///
 /// A payload that is another listed file's encoding says which file the rule took; one that is
 /// none of them, a sidecar made from some other file or edited by hand.
@@ -3299,52 +3373,110 @@ fn every_inlined_face_is_its_committed_woff2() {
         "fixture sanity: the test's encoder must give RFC 4648's standard encodings with padding"
     );
 
-    let html = render_html("# Title\n\ntext", PreviewTheme::Default);
-    let rules = font_face_rules(style_block(&html));
     let encodings: Vec<(&str, String)> = INLINED_FACE_FILES
         .iter()
-        .map(|&(_, _, file, bytes)| (file, standard_base64(bytes)))
+        .map(|&(_, _, _, file, bytes)| (file, standard_base64(bytes)))
         .collect();
 
     let mut mismatches: Vec<String> = Vec::new();
-    for (&(family, style, file, _), (_, expected)) in INLINED_FACE_FILES.iter().zip(&encodings) {
-        let matching: Vec<&String> = rules
-            .iter()
-            .filter(|((f, s, _), _)| f.as_deref() == Some(family) && s.as_deref() == style)
-            .map(|(_, payload)| payload)
-            .collect();
-        let [payload] = matching.as_slice() else {
-            panic!(
-                "{} `@font-face` rules declare family `{family}` and style {style:?}, where \
-                 exactly one must inline `{file}`; \
-                 `every_text_face_is_inlined_with_its_family_style_and_weights` lists the rules",
-                matching.len()
-            );
+    for theme in PreviewTheme::ALL {
+        let html = render_html("# Title\n\ntext", theme);
+        let rules = font_face_rules(style_block(&html));
+        let faces = theme_text_faces(theme);
+        let carried = |family: &str, style: Option<&str>, weight: Option<&str>| {
+            family == MATH_FACE_FAMILY
+                || faces
+                    .iter()
+                    .any(|&(f, s, w)| f == family && Some(s) == style && Some(w) == weight)
         };
-        if *payload == expected {
-            continue;
+        for (&(family, style, weight, file, _), (_, expected)) in
+            INLINED_FACE_FILES.iter().zip(&encodings)
+        {
+            if !carried(family, style, weight) {
+                continue;
+            }
+            let matching: Vec<&String> = rules
+                .iter()
+                .filter(|((f, s, w), _)| {
+                    f.as_deref() == Some(family) && s.as_deref() == style && w.as_deref() == weight
+                })
+                .map(|(_, payload)| payload)
+                .collect();
+            let [payload] = matching.as_slice() else {
+                panic!(
+                    "{} `@font-face` rules of {theme:?}'s head declare family `{family}`, style \
+                     {style:?} and weight {weight:?}, where exactly one must inline `{file}`; \
+                     `every_text_face_is_inlined_with_its_family_style_and_weights` lists the \
+                     rules",
+                    matching.len()
+                );
+            };
+            if *payload == expected {
+                continue;
+            }
+            let first_difference = payload
+                .bytes()
+                .zip(expected.bytes())
+                .position(|(a, b)| a != b)
+                .unwrap_or(payload.len().min(expected.len()));
+            let other = encodings
+                .iter()
+                .find(|(_, encoding)| encoding == *payload)
+                .map_or("none of the listed files", |(other, _)| *other);
+            mismatches.push(format!(
+                "{theme:?}'s `{family}` {style:?} {weight:?} rule's payload is {} bytes and the \
+                 base64 of `{file}` is {}; they first differ at byte {first_difference}; the \
+                 payload is the base64 of {other}",
+                payload.len(),
+                expected.len()
+            ));
         }
-        let first_difference = payload
-            .bytes()
-            .zip(expected.bytes())
-            .position(|(a, b)| a != b)
-            .unwrap_or(payload.len().min(expected.len()));
-        let other = encodings
-            .iter()
-            .find(|(_, encoding)| encoding == *payload)
-            .map_or("none of the listed files", |(other, _)| *other);
-        mismatches.push(format!(
-            "the `{family}` {style:?} rule's payload is {} bytes and the base64 of `{file}` is \
-             {}; they first differ at byte {first_difference}; the payload is the base64 of \
-             {other}",
-            payload.len(),
-            expected.len()
-        ));
     }
     assert!(
         mismatches.is_empty(),
         "an inlined face is not its committed woff2:\n  - {}",
         mismatches.join("\n  - ")
+    );
+}
+
+/// Manuscript's first-line indent is the token `--wolf-indent`, declared on the body as a whole
+/// number of `ch`, the cells of the editor's face, and a paragraph after another takes it, as
+/// specs/markdown-stylesheet.md#manuscript says.
+///
+/// It reads Manuscript's own sheet, the part of its CSS after Traditional's, which has no
+/// `@media` for [`rule_decls`] to stumble on.
+#[test]
+fn manuscript_indents_by_a_named_whole_number_of_cells() {
+    let traditional = theme_css(PreviewTheme::Traditional);
+    let manuscript = theme_css(PreviewTheme::Manuscript);
+    let own = manuscript.strip_prefix(traditional).unwrap_or_else(|| {
+        panic!(
+            "premise: Manuscript's CSS, {} bytes, must open with Traditional's, {} bytes, so its \
+             own sheet is what follows",
+            manuscript.len(),
+            traditional.len()
+        )
+    });
+
+    let body = rule_decls(own, "body.wolf-markdown");
+    let token = body.get("--wolf-indent").map_or("", String::as_str);
+    let cells = token
+        .strip_suffix("ch")
+        .and_then(|n| n.trim().parse::<u32>().ok());
+    assert!(
+        cells.is_some_and(|n| n >= 1),
+        "Manuscript's `body.wolf-markdown` must declare `--wolf-indent` as a whole number of `ch`, \
+         at least 1, so that an indented line starts on a column of the editor's grid; it reads \
+         `{token}` (empty when the sheet declares none), which parses to {cells:?} whole cells"
+    );
+
+    let follower = rule_decls(own, "p.wolf-follows-p");
+    assert_eq!(
+        follower.get("text-indent").map(String::as_str),
+        Some("var(--wolf-indent)"),
+        "Manuscript's `p.wolf-follows-p` must take its `text-indent` from the `--wolf-indent` \
+         token, so the named whole-cell indent is the one a paragraph gets; its declarations are \
+         {follower:?}"
     );
 }
 
@@ -3456,7 +3588,7 @@ fn paragraph_start_tags(body: &str) -> Vec<usize> {
 /// a scene break.
 #[test]
 fn paragraphs_are_classed_by_the_blocks_beside_them() {
-    let html = render_html(PARAGRAPH_CLASS_SOURCE, PreviewTheme::Default);
+    let html = render_html(PARAGRAPH_CLASS_SOURCE, PreviewTheme::Traditional);
     let body_at = html
         .find("<body")
         .unwrap_or_else(|| panic!("the rendered document has no `<body` tag"));
@@ -3516,7 +3648,7 @@ fn paragraphs_are_classed_by_the_blocks_beside_them() {
 fn the_paragraph_rule_indents_a_follower_and_closes_the_gap_before_it() {
     let html = render_html(
         "lima\n\n#### oscar\n\nlima\n\nlima\n\n#### papa\n",
-        PreviewTheme::Default,
+        PreviewTheme::Traditional,
     );
     let css = style_block(&html).to_string();
     let follower = rule_decls(&css, "p.wolf-follows-p");
@@ -3592,7 +3724,7 @@ fn the_paragraph_rule_indents_a_follower_and_closes_the_gap_before_it() {
 /// paragraphs either side gain no margin of their own (specs/markdown-stylesheet.md#scene-breaks).
 #[test]
 fn the_scene_marker_rule_centres_it_between_two_lines() {
-    let html = render_html("lima\n\n⁂\n\nlima\n", PreviewTheme::Default);
+    let html = render_html("lima\n\n⁂\n\nlima\n", PreviewTheme::Traditional);
     let css = style_block(&html).to_string();
     let marker_rule = rule_decls(&css, "p.wolf-scene-marker");
     assert_eq!(
@@ -3700,7 +3832,7 @@ const LICENCE_PHRASES: [(&str, &str); 7] = [
 fn every_bundled_font_licence_ships_in_the_rendered_document() {
     // A licence-compliance obligation: the preview faces embed as base64 `@font-face` payloads and
     // the others ship as editor or icon faces in the same distribution.
-    let html = render_html("# Hi\n\ntext", PreviewTheme::Default);
+    let html = render_html("# Hi\n\ntext", PreviewTheme::Traditional);
 
     for (font, phrase) in LICENCE_PHRASES {
         assert!(
@@ -3719,7 +3851,7 @@ fn every_bundled_font_licence_ships_in_the_rendered_document() {
 fn the_licence_notices_sit_in_the_document_head() {
     // Head placement is load-bearing: a new body child would take `:last-child` from the real last
     // block, and the compile-time notices keep the head byte-identical on every render.
-    let html = render_html("# Hi\n\ntext", PreviewTheme::Default);
+    let html = render_html("# Hi\n\ntext", PreviewTheme::Traditional);
 
     let body_at = html.find("<body").unwrap_or_else(|| {
         panic!("the rendered document has no `<body` tag at all");
@@ -3814,7 +3946,7 @@ fn policy_directives(head: &str) -> Vec<(String, Vec<String>)> {
 
 #[test]
 fn hostile_document_renders_with_the_policy_in_its_head() {
-    let html = render_html(HOSTILE_SOURCE, PreviewTheme::Default);
+    let html = render_html(HOSTILE_SOURCE, PreviewTheme::Traditional);
     let head = document_head(&html);
     let shown = shown_head(head);
 
@@ -3886,8 +4018,8 @@ fn hostile_document_renders_with_the_policy_in_its_head() {
 
 #[test]
 fn rendered_head_is_identical_across_documents() {
-    let hostile = render_html(HOSTILE_SOURCE, PreviewTheme::Default);
-    let plain = render_html("# Title\n\nhello\n", PreviewTheme::Default);
+    let hostile = render_html(HOSTILE_SOURCE, PreviewTheme::Traditional);
+    let plain = render_html("# Title\n\nhello\n", PreviewTheme::Traditional);
     let (hostile_head, plain_head) = (document_head(&hostile), document_head(&plain));
 
     if let Some(at) = hostile_head

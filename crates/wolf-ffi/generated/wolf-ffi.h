@@ -1064,6 +1064,7 @@ void* __swift_bridge__$wolf_ffi_classify_preview_link(void* uri, void* source_pa
 void* __swift_bridge__$wolf_ffi_dom_measure_script(void);
 void* __swift_bridge__$wolf_ffi_dom_fixture_names(void);
 void* __swift_bridge__$wolf_ffi_dom_fixture(void* name);
+void* __swift_bridge__$wolf_ffi_dom_fixture_style(void* name);
 void* __swift_bridge__$wolf_ffi_dom_check(void* fixture, void* metrics);
 uint32_t __swift_bridge__$wolf_ffi_cell_shapes_first(void);
 void* __swift_bridge__$wolf_ffi_cell_shapes(uint32_t code_point, double width, double height, double underline_thickness);

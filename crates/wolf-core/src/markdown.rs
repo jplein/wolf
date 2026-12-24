@@ -216,8 +216,8 @@
 //!    [`crate::licenses::FONT_LICENSE_NOTICES`]. A colorscheme change reaches the page
 //!    through its root element's style, never the head; only the body's inline
 //!    `style="color:#…"` highlight spans change. The in-place update
-//!    matters because the head inlines its woff2 faces as about 2.1 MiB of base64,
-//!    which a navigation would re-ship and re-parse on every keystroke.
+//!    matters because a head inlines its woff2 faces as up to about 2.1 MiB of base64,
+//!    Traditional's, which a navigation would re-ship and re-parse on every keystroke.
 //!
 //! This module's own guarantee is unchanged and is the whole contract it owes that
 //! chain: the markers are present in the emitted HTML, their ids are stable, and `C`
@@ -321,13 +321,14 @@ const MARKER_SNAP_MAX_BYTES: usize = 32;
 /// and `markdown/README.md`.
 const BASE_CSS: &str = include_str!("markdown/base.css");
 
-/// The text faces' `@font-face` rules, inlined as base64 `data:font/woff2` URIs so the preview's
-/// text never depends on a host-installed font: Source Serif 4 for the body, Source Sans 3 for
-/// headings and Source Code Pro for code, each upright and italic. Every file is its family's
-/// variable font over the `200 900` weight range, and Source Serif 4's keeps its optical-size
-/// axis. The single-line base64 lives in each face's committed `.woff2.b64` sidecar (see
-/// `markdown/assets`); `concat!` wraps it in its rule at compile time with zero runtime encoding.
-const TEXT_FONT_FACES: &str = concat!(
+/// Source Serif 4's `@font-face` rules, upright and italic: Traditional's body face.
+///
+/// Every text face is inlined as a base64 `data:font/woff2` URI so the preview's text never
+/// depends on a host-installed font. Each Source file is its family's variable font over the
+/// `200 900` weight range, and Source Serif 4's keeps its optical-size axis. The single-line
+/// base64 lives in each face's committed `.woff2.b64` sidecar (see `markdown/assets`); `concat!`
+/// wraps it in its rule at compile time with zero runtime encoding.
+const SOURCE_SERIF_FACES: &str = concat!(
     "@font-face{font-family:'Source Serif 4';font-weight:200 900;font-style:normal;\
      font-display:swap;src:url('data:font/woff2;base64,",
     include_str!("markdown/assets/source-serif-4-roman.woff2.b64"),
@@ -335,7 +336,12 @@ const TEXT_FONT_FACES: &str = concat!(
     "@font-face{font-family:'Source Serif 4';font-weight:200 900;font-style:italic;\
      font-display:swap;src:url('data:font/woff2;base64,",
     include_str!("markdown/assets/source-serif-4-italic.woff2.b64"),
-    "') format('woff2')}",
+    "') format('woff2')}"
+);
+
+/// Source Sans 3's `@font-face` rules, upright and italic, inlined as [`SOURCE_SERIF_FACES`]
+/// inlines its family's: the headings' face, and Modern's body face.
+const SOURCE_SANS_FACES: &str = concat!(
     "@font-face{font-family:'Source Sans 3';font-weight:200 900;font-style:normal;\
      font-display:swap;src:url('data:font/woff2;base64,",
     include_str!("markdown/assets/source-sans-3-upright.woff2.b64"),
@@ -343,7 +349,12 @@ const TEXT_FONT_FACES: &str = concat!(
     "@font-face{font-family:'Source Sans 3';font-weight:200 900;font-style:italic;\
      font-display:swap;src:url('data:font/woff2;base64,",
     include_str!("markdown/assets/source-sans-3-italic.woff2.b64"),
-    "') format('woff2')}",
+    "') format('woff2')}"
+);
+
+/// Source Code Pro's `@font-face` rules, upright and italic, inlined as [`SOURCE_SERIF_FACES`]
+/// inlines its family's: the code face of Traditional and Modern.
+const SOURCE_CODE_FACES: &str = concat!(
     "@font-face{font-family:'Source Code Pro';font-weight:200 900;font-style:normal;\
      font-display:swap;src:url('data:font/woff2;base64,",
     include_str!("markdown/assets/source-code-pro-upright.woff2.b64"),
@@ -353,6 +364,37 @@ const TEXT_FONT_FACES: &str = concat!(
     include_str!("markdown/assets/source-code-pro-italic.woff2.b64"),
     "') format('woff2')}"
 );
+
+/// iA Writer Mono S's `@font-face` rules, Manuscript's one face, inlined as
+/// [`SOURCE_SERIF_FACES`] inlines its family's: each of its four static files is one weight and
+/// one style, 400 and 700, upright and italic.
+const IA_WRITER_MONO_FACES: &str = concat!(
+    "@font-face{font-family:'iA Writer Mono S';font-weight:400;font-style:normal;\
+     font-display:swap;src:url('data:font/woff2;base64,",
+    include_str!("markdown/assets/ia-writer-mono-s-regular.woff2.b64"),
+    "') format('woff2')}",
+    "@font-face{font-family:'iA Writer Mono S';font-weight:400;font-style:italic;\
+     font-display:swap;src:url('data:font/woff2;base64,",
+    include_str!("markdown/assets/ia-writer-mono-s-italic.woff2.b64"),
+    "') format('woff2')}",
+    "@font-face{font-family:'iA Writer Mono S';font-weight:700;font-style:normal;\
+     font-display:swap;src:url('data:font/woff2;base64,",
+    include_str!("markdown/assets/ia-writer-mono-s-bold.woff2.b64"),
+    "') format('woff2')}",
+    "@font-face{font-family:'iA Writer Mono S';font-weight:700;font-style:italic;\
+     font-display:swap;src:url('data:font/woff2;base64,",
+    include_str!("markdown/assets/ia-writer-mono-s-bold-italic.woff2.b64"),
+    "') format('woff2')}"
+);
+
+/// The `@font-face` rules of the families `theme` sets, in the order its head carries them.
+fn text_faces(theme: PreviewTheme) -> &'static [&'static str] {
+    match theme {
+        PreviewTheme::Traditional => &[SOURCE_SERIF_FACES, SOURCE_SANS_FACES, SOURCE_CODE_FACES],
+        PreviewTheme::Modern => &[SOURCE_SANS_FACES, SOURCE_CODE_FACES],
+        PreviewTheme::Manuscript => &[IA_WRITER_MONO_FACES],
+    }
+}
 
 /// The Latin Modern Math `@font-face`, inlined as a base64 `data:font/woff2` URI so
 /// the MathML output is pinned to a bundled math font (carrying an OpenType `MATH`
@@ -382,32 +424,83 @@ pub const PREVIEW_CSP: &str = concat!(
     "style-src 'unsafe-inline'; font-src data:"
 );
 
-/// The available preview HTML/CSS themes.
+/// The preview's themes, each a sheet over [`BASE_CSS`] and the faces its head inlines, as
+/// `specs/markdown-stylesheet.md` sets them out.
 ///
-/// One variant exists ([`PreviewTheme::Default`]). A theme takes every colour from the custom
-/// properties [`preview_colour_properties`] writes and a front-end puts on the page's root element
-/// (see [`preview_page`]). Each colour of its palettes, a dark one and a
-/// `prefers-color-scheme: light` one, applies only while the root carries none. The enum +
-/// [`theme_css`] + `include_str!`'d CSS files leave room for more themes and a config-driven
-/// selector; the call site hardcodes `PreviewTheme::Default`.
+/// [`PreviewTheme::Traditional`] is the default, and what [`PreviewTheme::from_name`] answers for
+/// a name no theme has. Every theme takes every colour from the custom properties
+/// [`preview_colour_properties`] writes and a front-end puts on the page's root element (see
+/// [`preview_page`]), and each colour of its palettes, a dark one and a
+/// `prefers-color-scheme: light` one, applies only while the root carries none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PreviewTheme {
-    /// The default preview theme. Its colours are the root element's custom properties,
-    /// and its dark palette and `prefers-color-scheme: light` one apply only while the
-    /// root carries none.
+    /// Source Serif 4 body text on a 24px grid, where a paragraph after another is told apart by
+    /// a first-line indent rather than by space.
     #[default]
-    Default,
+    Traditional,
+    /// Traditional with Source Sans 3 body text, no first-line indent and a line after every
+    /// paragraph.
+    Modern,
+    /// Every element in iA Writer Mono S at the editor's font size, on lines of the editor's cell
+    /// height, both read from custom properties on the page's root element.
+    Manuscript,
 }
 
-/// Returns the CSS for `theme` (embedded AFTER [`BASE_CSS`] in the rendered
-/// document). Each theme's CSS is `include_str!`'d from
-/// `markdown/themes/<theme>.css`.
+impl PreviewTheme {
+    /// Every theme, Traditional first.
+    pub const ALL: [PreviewTheme; 3] = [
+        PreviewTheme::Traditional,
+        PreviewTheme::Modern,
+        PreviewTheme::Manuscript,
+    ];
+
+    /// The theme's name, in lowercase: `traditional`, `modern` or `manuscript`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            PreviewTheme::Traditional => "traditional",
+            PreviewTheme::Modern => "modern",
+            PreviewTheme::Manuscript => "manuscript",
+        }
+    }
+
+    /// The theme whose [`name`](Self::name) is exactly `name`, or Traditional for any other name,
+    /// so a source that names a theme this build lacks renders in Traditional.
+    #[must_use]
+    pub fn from_name(name: &str) -> PreviewTheme {
+        PreviewTheme::ALL
+            .into_iter()
+            .find(|theme| theme.name() == name)
+            .unwrap_or_default()
+    }
+}
+
+/// Returns the CSS for `theme`, embedded after [`MATH_CSS`] in the rendered document: Traditional's
+/// sheet, `markdown/themes/default.css`, whose colours every theme takes, then for Modern and
+/// Manuscript their own, `markdown/themes/modern.css` and `markdown/themes/manuscript.css`.
 #[must_use]
 pub fn theme_css(theme: PreviewTheme) -> &'static str {
     match theme {
-        PreviewTheme::Default => include_str!("markdown/themes/default.css"),
+        PreviewTheme::Traditional => TRADITIONAL_CSS,
+        PreviewTheme::Modern => MODERN_CSS,
+        PreviewTheme::Manuscript => MANUSCRIPT_CSS,
     }
 }
+
+/// Traditional's sheet, whose colours every theme's CSS opens with.
+const TRADITIONAL_CSS: &str = include_str!("markdown/themes/default.css");
+
+/// Modern's CSS: [`TRADITIONAL_CSS`], then Modern's own sheet.
+const MODERN_CSS: &str = concat!(
+    include_str!("markdown/themes/default.css"),
+    include_str!("markdown/themes/modern.css")
+);
+
+/// Manuscript's CSS: [`TRADITIONAL_CSS`], then Manuscript's own sheet.
+const MANUSCRIPT_CSS: &str = concat!(
+    include_str!("markdown/themes/default.css"),
+    include_str!("markdown/themes/manuscript.css")
+);
 
 /// One code block enumerated from a Markdown source, in document order, by
 /// [`code_blocks`]: a fenced or indented block, or the document's front matter.
@@ -667,21 +760,26 @@ pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> 
     body
 }
 
-/// The `<head>…</head>` element of every preview page of `theme`, built once per
+/// The `<head>…</head>` element of every preview page of `theme`, built once per theme per
 /// process.
 ///
 /// It is
-/// `<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{PREVIEW_CSP}"><!--\n{FONT_LICENSE_NOTICES}\n--><style>{TEXT_FONT_FACES}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme_css}</style></head>`.
-/// The comment carries [`crate::licenses::FONT_LICENSE_NOTICES`], which is how the
-/// bundled fonts' attribution reaches a reader of the preview. Every page of a theme
-/// shares this one string, so a front-end may swap a pushed body into a page it
-/// loaded earlier.
+/// `<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{PREVIEW_CSP}"><!--\n{FONT_LICENSE_NOTICES}\n--><style>{faces}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme_css}</style></head>`,
+/// where `faces` are the `@font-face` rules of the families the theme sets. The comment carries
+/// [`crate::licenses::FONT_LICENSE_NOTICES`], which is how the bundled fonts' attribution reaches
+/// a reader of the preview. Every page of a theme shares this one string, so a front-end may
+/// swap a pushed body into a page it loaded earlier.
 #[must_use]
 pub fn preview_head(theme: PreviewTheme) -> &'static str {
-    static DEFAULT_HEAD: OnceLock<String> = OnceLock::new();
-    match theme {
-        PreviewTheme::Default => DEFAULT_HEAD.get_or_init(|| build_head(theme)).as_str(),
-    }
+    static TRADITIONAL_HEAD: OnceLock<String> = OnceLock::new();
+    static MODERN_HEAD: OnceLock<String> = OnceLock::new();
+    static MANUSCRIPT_HEAD: OnceLock<String> = OnceLock::new();
+    let head = match theme {
+        PreviewTheme::Traditional => &TRADITIONAL_HEAD,
+        PreviewTheme::Modern => &MODERN_HEAD,
+        PreviewTheme::Manuscript => &MANUSCRIPT_HEAD,
+    };
+    head.get_or_init(|| build_head(theme)).as_str()
 }
 
 /// Builds [`preview_head`]'s string for `theme`.
@@ -692,9 +790,10 @@ fn build_head(theme: PreviewTheme) -> String {
         "<head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{PREVIEW_CSP}\">\
          <!--\n{licenses}\n-->\
-         <style>{TEXT_FONT_FACES}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme}</style>\
+         <style>{faces}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme}</style>\
          </head>",
         licenses = crate::licenses::FONT_LICENSE_NOTICES,
+        faces = text_faces(theme).concat(),
         theme = theme_css(theme),
     )
 }
@@ -2044,7 +2143,7 @@ mod tests {
     /// `render_html` wraps the body and renders the Markdown.
     #[test]
     fn render_html_smoke() {
-        let html = render_html("# Hi\n\ntext", PreviewTheme::Default);
+        let html = render_html("# Hi\n\ntext", PreviewTheme::Traditional);
         assert!(html.to_ascii_lowercase().contains("<!doctype html"));
         assert!(html.contains(r#"class="wolf-markdown""#));
         assert!(html.contains("<h1"));
@@ -2123,7 +2222,7 @@ mod tests {
     /// `ENABLE_HEADING_ATTRIBUTES` on and the auto-slug pipeline wired in).
     #[test]
     fn render_html_heading_has_id() {
-        let html = render_html("# Alpha Heading\n", PreviewTheme::Default);
+        let html = render_html("# Alpha Heading\n", PreviewTheme::Traditional);
         assert!(
             html.contains(r#"id="alpha-heading""#),
             "a heading must carry its computed slug id: {html}"
@@ -2135,13 +2234,13 @@ mod tests {
     /// (`"# Custom"` → `id="custom-1"`).
     #[test]
     fn render_html_explicit_heading_id() {
-        let html = render_html("# Title {#custom}\n", PreviewTheme::Default);
+        let html = render_html("# Title {#custom}\n", PreviewTheme::Traditional);
         assert!(
             html.contains(r#"id="custom""#),
             "an explicit {{#custom}} id must be honored verbatim: {html}"
         );
 
-        let html = render_html("# Title {#custom}\n\n# Custom\n", PreviewTheme::Default);
+        let html = render_html("# Title {#custom}\n\n# Custom\n", PreviewTheme::Traditional);
         assert!(
             html.contains(r#"id="custom""#),
             "the explicit id stays verbatim: {html}"
@@ -2156,7 +2255,7 @@ mod tests {
     /// adding heading ids must not displace the marker injector's spans.
     #[test]
     fn render_html_marker_still_present() {
-        let html = render_html("# Alpha Heading\n", PreviewTheme::Default);
+        let html = render_html("# Alpha Heading\n", PreviewTheme::Traditional);
         assert!(
             html.contains(r#"id="alpha-heading""#),
             "the heading slug id must be present: {html}"
@@ -2173,7 +2272,7 @@ mod tests {
     /// exact markup pulldown-latex emits.
     #[test]
     fn inline_math_renders_mathml() {
-        let html = render_html("$e=mc^2$\n", PreviewTheme::Default);
+        let html = render_html("$e=mc^2$\n", PreviewTheme::Traditional);
         assert!(
             html.contains("<math"),
             "inline math must render a <math> element: {html}"
@@ -2191,7 +2290,7 @@ mod tests {
     /// Display `$$...$$` math renders a BLOCK-mode `<math display="block">` element.
     #[test]
     fn display_math_is_block() {
-        let html = render_html("$$\\int_0^1 x\\,dx$$\n", PreviewTheme::Default);
+        let html = render_html("$$\\int_0^1 x\\,dx$$\n", PreviewTheme::Traditional);
         assert!(
             html.contains("display=\"block\""),
             "display math must render `display=\"block\"` on its <math> element: {html}"
@@ -2203,7 +2302,7 @@ mod tests {
     /// double-escaped by the HTML writer.
     #[test]
     fn math_not_double_escaped() {
-        let html = render_html("$e=mc^2$\n", PreviewTheme::Default);
+        let html = render_html("$e=mc^2$\n", PreviewTheme::Traditional);
         assert!(
             html.contains("<math"),
             "the MathML must appear as raw HTML (`<math`), not escaped: {html}"
@@ -2214,22 +2313,43 @@ mod tests {
         );
     }
 
-    /// Each text family is inlined as an upright and an italic `@font-face` over the `200 900`
-    /// variable weight range, as a base64 `data:` woff2 URI, so preview rendering never depends
-    /// on a host-installed font.
+    /// Each Source family is inlined as an upright and an italic `@font-face` over the `200 900`
+    /// variable weight range, and iA Writer Mono S as its four static faces, each as a base64
+    /// `data:` woff2 URI, so preview rendering never depends on a host-installed font.
     #[test]
     fn text_font_faces_present() {
-        for family in ["Source Serif 4", "Source Sans 3", "Source Code Pro"] {
+        let source = [
+            ("SOURCE_SERIF_FACES", SOURCE_SERIF_FACES, "Source Serif 4"),
+            ("SOURCE_SANS_FACES", SOURCE_SANS_FACES, "Source Sans 3"),
+            ("SOURCE_CODE_FACES", SOURCE_CODE_FACES, "Source Code Pro"),
+        ];
+        let mut heads = Vec::new();
+        for (name, faces, family) in source {
             for style in ["normal", "italic"] {
-                let head = format!(
-                    "@font-face{{font-family:'{family}';font-weight:200 900;font-style:{style};\
-                     font-display:swap;src:url('data:font/woff2;base64,"
-                );
-                assert!(
-                    TEXT_FONT_FACES.contains(&head),
-                    "TEXT_FONT_FACES must carry the rule head `{head}`"
-                );
+                heads.push((name, faces, family, "200 900", style));
             }
+        }
+        for weight in ["400", "700"] {
+            for style in ["normal", "italic"] {
+                let faces = IA_WRITER_MONO_FACES;
+                heads.push((
+                    "IA_WRITER_MONO_FACES",
+                    faces,
+                    "iA Writer Mono S",
+                    weight,
+                    style,
+                ));
+            }
+        }
+        for (name, faces, family, weight, style) in heads {
+            let head = format!(
+                "@font-face{{font-family:'{family}';font-weight:{weight};font-style:{style};\
+                 font-display:swap;src:url('data:font/woff2;base64,"
+            );
+            assert!(
+                faces.contains(&head),
+                "{name} must carry the rule head `{head}`"
+            );
         }
     }
 
@@ -2237,7 +2357,7 @@ mod tests {
     /// MathML rendering is pinned to a bundled math font (no host-installed font).
     #[test]
     fn math_font_present() {
-        let html = render_html("$e=mc^2$\n", PreviewTheme::Default);
+        let html = render_html("$e=mc^2$\n", PreviewTheme::Traditional);
         assert!(
             html.contains("Latin Modern Math"),
             "the document must pin MathML to the bundled `Latin Modern Math` font: {html}"
@@ -2254,7 +2374,7 @@ mod tests {
     /// document containing a `<math` element.
     #[test]
     fn malformed_latex_degrades_without_panic() {
-        let html = render_html("$\\frac{1}$\n", PreviewTheme::Default);
+        let html = render_html("$\\frac{1}$\n", PreviewTheme::Traditional);
         assert!(
             html.to_ascii_lowercase().contains("<!doctype html"),
             "malformed math must still yield a valid full document: {html}"
@@ -2274,7 +2394,7 @@ mod tests {
     /// between the first `<math` and the following `</math>` for any `wolf-src` span.
     #[test]
     fn marker_not_inside_math() {
-        let html = render_html("$x=1$ and text\n", PreviewTheme::Default);
+        let html = render_html("$x=1$ and text\n", PreviewTheme::Traditional);
         let math_start = html
             .find("<math")
             .unwrap_or_else(|| panic!("missing <math> element in: {html}"));
@@ -2355,7 +2475,7 @@ mod tests {
                 },
             }],
         };
-        let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
+        let html = render_html_with_highlights(src, PreviewTheme::Traditional, &[Some(block)]);
         assert!(
             html.contains(r#"<span style="color:#ff8800;font-weight:bold;">package</span>"#),
             "the `package` token must render as an inline-styled span (color + bold): {html}"
@@ -2391,7 +2511,7 @@ mod tests {
                 },
             }],
         };
-        let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
+        let html = render_html_with_highlights(src, PreviewTheme::Traditional, &[Some(block)]);
         assert!(
             html.contains("&lt;"),
             "`<` must be escaped to `&lt;`: {html}"
@@ -2419,8 +2539,8 @@ mod tests {
     #[test]
     fn render_html_with_highlights_none_is_plain() {
         let src = "```go\npackage foo\n```\n";
-        let plain = render_html(src, PreviewTheme::Default);
-        let with = render_html_with_highlights(src, PreviewTheme::Default, &[None]);
+        let plain = render_html(src, PreviewTheme::Traditional);
+        let with = render_html_with_highlights(src, PreviewTheme::Traditional, &[None]);
         assert_eq!(
             with, plain,
             "a `None` highlight slot must reproduce the plain render exactly"
@@ -2437,8 +2557,8 @@ mod tests {
     #[test]
     fn render_html_empty_highlights_matches_render_html() {
         let src = "# H\n\n```go\npackage main\nfunc f() {}\n```\n";
-        let empty = render_html_with_highlights(src, PreviewTheme::Default, &[]);
-        let plain = render_html(src, PreviewTheme::Default);
+        let empty = render_html_with_highlights(src, PreviewTheme::Traditional, &[]);
+        let plain = render_html(src, PreviewTheme::Traditional);
         assert_eq!(
             empty, plain,
             "render_html_with_highlights(src, .., &[]) must byte-equal render_html(src, ..)"
@@ -2464,7 +2584,7 @@ mod tests {
                 },
             }],
         };
-        let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
+        let html = render_html_with_highlights(src, PreviewTheme::Traditional, &[Some(block)]);
         let pre_start = html
             .find("<pre")
             .unwrap_or_else(|| panic!("missing <pre> for the highlighted block in: {html}"));
@@ -2528,7 +2648,7 @@ mod tests {
             ],
         };
         // Must not panic.
-        let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
+        let html = render_html_with_highlights(src, PreviewTheme::Traditional, &[Some(block)]);
         let pre_start = html
             .find("<pre")
             .unwrap_or_else(|| panic!("missing <pre> in: {html}"));
@@ -2618,7 +2738,7 @@ mod tests {
     fn column_marker_lands_inside_the_paragraph() {
         // `"lorem ipsum "` is 12 characters, so this is one 240-character hard line.
         let source = "lorem ipsum ".repeat(20);
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let p_open = body
@@ -2681,7 +2801,7 @@ mod tests {
     #[test]
     fn split_snaps_to_the_nearest_word_boundary() {
         let source = "lorem ipsum ".repeat(20);
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let snapped_forward = format!("lorem{} ipsum", marker_span(1, 100));
@@ -2722,7 +2842,7 @@ mod tests {
         let chunk = "a".repeat(MARKER_COLUMN_STRIDE);
         let source = chunk.repeat(RUNS);
 
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let expected = format!(
@@ -2750,7 +2870,7 @@ mod tests {
         const TAIL: usize = 50;
         let source = "a".repeat(RUNS * MARKER_COLUMN_STRIDE + TAIL);
 
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let p_open = body
@@ -2786,7 +2906,7 @@ mod tests {
     /// on exactly this.
     #[test]
     fn column_zero_markers_keep_block_placement() {
-        let html = render_html("foo\nbar\nbaz", PreviewTheme::Default);
+        let html = render_html("foo\nbar\nbaz", PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let p_open = body
@@ -2817,7 +2937,7 @@ mod tests {
         // 4 = "```", 5 = "" (the trailing newline).
         let source = format!("```\n{code_line}\ncode two\n```\n");
 
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let pre_start = body
@@ -2865,7 +2985,7 @@ mod tests {
             }],
         };
 
-        let html = render_html_with_highlights(&source, PreviewTheme::Default, &[Some(block)]);
+        let html = render_html_with_highlights(&source, PreviewTheme::Traditional, &[Some(block)]);
         let body = body_of(&html);
 
         let pre_start = body
@@ -2905,7 +3025,7 @@ mod tests {
         // `"alt word "` is 9 characters, so the alt text spans source bytes
         // 2..182 and character column 100 falls well inside it.
         let source = format!("![{}](i.png)", "alt word ".repeat(20));
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let img_start = body
@@ -2942,7 +3062,7 @@ mod tests {
         let long_cell = "w".repeat(130);
         let source = format!("| a | b |\n| --- | --- |\n| {long_cell} | y |\n| c | d |\n");
 
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let table_start = body
@@ -2979,7 +3099,7 @@ mod tests {
         let run = "h".repeat(RUN_LEN);
         let source = format!("<div>\n{run}\n</div>\n");
 
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let div_start = body
@@ -3008,7 +3128,7 @@ mod tests {
         // `[text](https://example.com/` is 27 bytes, so the 150-`p` path occupies
         // bytes 27..177 and character column 100 sits inside the URL.
         let source = format!("[text](https://example.com/{})", "p".repeat(150));
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let marker = body
@@ -3051,7 +3171,7 @@ mod tests {
         // 98 filler characters put `&amp;` at bytes 98..103, so character column
         // 100 (the `m`) is STRICTLY inside the entity's source span.
         let source = format!("{}&amp;{}", "a".repeat(98), "a".repeat(60));
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         assert!(
@@ -3084,7 +3204,7 @@ mod tests {
         // 99 filler characters, then `\*stars\*` at bytes 99..108: the backslash is
         // byte 99 and character column 100 is the escaped `*` that opens the run.
         let source = format!("{}\\*stars\\*{}", "a".repeat(99), "a".repeat(60));
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         assert!(
@@ -3146,7 +3266,7 @@ mod tests {
     #[test]
     fn stripping_marker_spans_reproduces_a_vanilla_render() {
         let source = marker_stress_fixture();
-        let rendered = render_html(&source, PreviewTheme::Default);
+        let rendered = render_html(&source, PreviewTheme::Traditional);
 
         let mut vanilla = String::new();
         html::push_html(&mut vanilla, Parser::new_ext(&source, markdown_options()));
@@ -3211,7 +3331,7 @@ mod tests {
             "a".repeat(97),
             "a".repeat(60)
         );
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         assert!(
@@ -3382,7 +3502,7 @@ mod tests {
         let inner = format!("{}end", "lorem ipsum ".repeat(20));
         let source = format!("*{inner}*");
 
-        let html = render_html(&source, PreviewTheme::Default);
+        let html = render_html(&source, PreviewTheme::Traditional);
         let body = body_of(&html);
 
         let em_open = body
@@ -3496,18 +3616,29 @@ mod tests {
     fn embedded_stylesheets_carry_no_markup_like_text() {
         // Exhaustive by construction: adding a `PreviewTheme` variant breaks this
         // `match`, which is the reminder to add its CSS to `sheets` below.
-        match PreviewTheme::Default {
-            PreviewTheme::Default => {}
+        match PreviewTheme::Traditional {
+            PreviewTheme::Traditional | PreviewTheme::Modern | PreviewTheme::Manuscript => {}
         }
 
         let sheets = [
             ("markdown/base.css (BASE_CSS)", BASE_CSS),
             ("markdown/math.css (MATH_CSS)", MATH_CSS),
             (
-                "markdown/themes/default.css (theme_css(PreviewTheme::Default))",
-                theme_css(PreviewTheme::Default),
+                "markdown/themes/default.css (theme_css(PreviewTheme::Traditional))",
+                theme_css(PreviewTheme::Traditional),
             ),
-            ("the TEXT_FONT_FACES rules", TEXT_FONT_FACES),
+            (
+                "markdown/themes/default.css + modern.css (theme_css(Modern))",
+                theme_css(PreviewTheme::Modern),
+            ),
+            (
+                "markdown/themes/default.css + manuscript.css (theme_css(Manuscript))",
+                theme_css(PreviewTheme::Manuscript),
+            ),
+            ("the SOURCE_SERIF_FACES rules", SOURCE_SERIF_FACES),
+            ("the SOURCE_SANS_FACES rules", SOURCE_SANS_FACES),
+            ("the SOURCE_CODE_FACES rules", SOURCE_CODE_FACES),
+            ("the IA_WRITER_MONO_FACES rules", IA_WRITER_MONO_FACES),
             ("the MATH_FONT_FACE rule", MATH_FONT_FACE),
         ];
 
@@ -3517,11 +3648,13 @@ mod tests {
             }
         }
 
-        // The same scan over the REAL emitted `<style>` block.
-        let html = render_html("# H\n\ntext\n", PreviewTheme::Default);
-        if let Some((line, excerpt)) = first_markup_like_sequence(style_block_of(&html)) {
-            let what = "the rendered <style> block";
-            panic!("{}", markup_in_stylesheet_failure(what, line, &excerpt));
+        // The same scan over each theme's REAL emitted `<style>` block.
+        for theme in PreviewTheme::ALL {
+            let html = render_html("# H\n\ntext\n", theme);
+            if let Some((line, excerpt)) = first_markup_like_sequence(style_block_of(&html)) {
+                let what = format!("the rendered <style> block of {}", theme.name());
+                panic!("{}", markup_in_stylesheet_failure(&what, line, &excerpt));
+            }
         }
     }
 }

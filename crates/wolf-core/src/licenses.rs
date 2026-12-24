@@ -1,12 +1,12 @@
 //! The compiled-in licence registries: the verbatim licence texts of the bundled fonts
 //! and of the linked libraries, each with the plain-text block built from it.
 //!
-//! The preview faces ship inside every rendered preview document as base64
-//! `@font-face` payloads ([`crate::markdown`]); the editor faces and the icon face ship
-//! in the same distribution. Every one is redistributed, so every one owes
-//! attribution, and the only way to discharge that from a self-contained binary is
-//! to compile the texts in. Every front-end and every rendered preview document
-//! carries [`FONT_LICENSE_NOTICES`].
+//! Each preview theme's faces ship inside its rendered preview documents as base64
+//! `@font-face` payloads ([`crate::markdown`]), iA Writer Mono S inside Manuscript's as well
+//! as in the editor; the other editor faces and the icon face ship in the same distribution.
+//! Every one is redistributed, so every one owes attribution, and the only way to discharge
+//! that from a self-contained binary is to compile the texts in. Every front-end and every
+//! rendered preview document carries [`FONT_LICENSE_NOTICES`].
 //!
 //! [`LIBRARY_LICENSES`] lists libghostty-vt and the third-party code compiled into its
 //! static archive, which Wolf links, so their notices travel with the binary too. Both
@@ -74,7 +74,8 @@ const OFL_1_1: &str = "SIL Open Font License 1.1";
 const GUST_1_0: &str = "GUST Font License 1.0 (LPPL 1.3c)";
 
 /// Every bundled font's licence, in the order [`FONT_LICENSE_NOTICES`] renders
-/// them: the preview faces first, then the editor faces, then the icon face.
+/// them: the Source families and Latin Modern Math first, then the editor faces, then the icon
+/// face.
 pub const FONT_LICENSES: &[FontLicense] = &[
     FontLicense {
         font: "Source Serif 4",
@@ -429,8 +430,9 @@ mod tests {
             EXPECT_FONT_COUNT,
             "FONT_LICENSES must carry exactly {EXPECT_FONT_COUNT} rows — one per bundled font \
              (Source Serif 4, Source Sans 3, Source Code Pro and Latin Modern Math ship inside \
-             every rendered preview document; JetBrains \
-             Mono and iA Writer Mono S ship as editor faces; Symbols Nerd Font Mono ships as the \
+             the rendered preview documents of the themes that set them; JetBrains \
+             Mono and iA Writer Mono S ship as editor faces, and iA Writer Mono S inside \
+             Manuscript's preview documents too; Symbols Nerd Font Mono ships as the \
              icon face). Fewer means a font is distributed \
              with no licence text compiled in beside it; more means a row was added without a \
              phrase in this file's table."

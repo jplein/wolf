@@ -14,9 +14,15 @@
 //! | H5 | [`two_bodies_share_one_head`] |
 //! | H6 | [`the_colour_properties_carry_each_colour_by_name`] |
 //! | H7 | [`the_link_decoration_and_the_scheme_follow_the_colours`] |
+//! | H8 | [`traditional_head_is_the_pinned_head`] |
+//! | H9 | [`each_theme_carries_its_own_sheet_and_faces`] |
+//! | H10 | [`a_theme_is_found_by_its_name_and_any_other_name_is_traditional`] |
+
+use std::io::Write as _;
 
 use wolf_core::markdown::{
-    preview_colour_properties, preview_head, preview_page, render_body, PreviewTheme,
+    preview_colour_properties, preview_head, preview_page, render_body, render_html, theme_css,
+    PreviewTheme,
 };
 use wolf_core::{PreviewColours, Rgb};
 
@@ -87,36 +93,50 @@ fn head_of(page: &str) -> String {
     page.chars().take(160).collect()
 }
 
-/// H1.
+/// H1. Each theme's head is built once, and no two themes share one.
 #[test]
 fn the_head_is_built_once() {
-    let first = preview_head(PreviewTheme::Default);
-    let second = preview_head(PreviewTheme::Default);
-    assert!(
-        first.starts_with("<head>") && first.ends_with("</head>"),
-        "premise: preview_head is the whole <head>…</head> element; it starts {:?}",
-        head_of(first)
-    );
-    assert!(
-        std::ptr::eq(first, second),
-        "two preview_head calls for one theme must answer the one string built once, but the \
-         first is {} bytes at {:p} and the second {} bytes at {:p}: a head built per call",
-        first.len(),
-        first.as_ptr(),
-        second.len(),
-        second.as_ptr()
-    );
+    for theme in PreviewTheme::ALL {
+        let first = preview_head(theme);
+        let second = preview_head(theme);
+        assert!(
+            first.starts_with("<head>") && first.ends_with("</head>"),
+            "premise: preview_head({theme:?}) is the whole <head>…</head> element; it starts {:?}",
+            head_of(first)
+        );
+        assert!(
+            std::ptr::eq(first, second),
+            "two preview_head({theme:?}) calls must answer the one string built once, but the \
+             first is {} bytes at {:p} and the second {} bytes at {:p}: a head built per call",
+            first.len(),
+            first.as_ptr(),
+            second.len(),
+            second.as_ptr()
+        );
+    }
+    for (i, a) in PreviewTheme::ALL.into_iter().enumerate() {
+        for b in PreviewTheme::ALL.into_iter().skip(i + 1) {
+            let (head_a, head_b) = (preview_head(a), preview_head(b));
+            assert!(
+                head_a != head_b,
+                "preview_head({a:?}) and preview_head({b:?}) must differ, each theme carrying its \
+                 own sheet and faces, but both are the same {} bytes: one theme answers another's \
+                 head, or both were built for one theme",
+                head_a.len()
+            );
+        }
+    }
 }
 
 /// H2.
 #[test]
 fn the_root_style_lands_on_the_html_tag_alone() {
     let body = body();
-    let unstyled = preview_page(PreviewTheme::Default, &body, "");
-    let styled = preview_page(PreviewTheme::Default, &body, PLAIN_STYLE);
+    let unstyled = preview_page(PreviewTheme::Traditional, &body, "");
+    let styled = preview_page(PreviewTheme::Traditional, &body, PLAIN_STYLE);
     let expected = format!(
         "<!doctype html><html style=\"{PLAIN_STYLE}\">{}{BODY_TAG}{body}</body></html>",
-        preview_head(PreviewTheme::Default)
+        preview_head(PreviewTheme::Traditional)
     );
     assert!(
         styled == expected,
@@ -143,14 +163,14 @@ fn the_root_style_lands_on_the_html_tag_alone() {
 #[test]
 fn an_empty_style_adds_no_attribute_and_quotes_are_escaped() {
     let body = body();
-    let unstyled = preview_page(PreviewTheme::Default, &body, "");
+    let unstyled = preview_page(PreviewTheme::Traditional, &body, "");
     assert!(
         unstyled.starts_with("<!doctype html><html><head>"),
         "an empty style must add no attribute to <html>; the page starts {:?}",
         head_of(&unstyled)
     );
     let style = "font-family:\"A&B\"";
-    let page = preview_page(PreviewTheme::Default, &body, style);
+    let page = preview_page(PreviewTheme::Traditional, &body, style);
     let tag = "<!doctype html><html style=\"font-family:&quot;A&amp;B&quot;\"><head>";
     assert!(
         page.starts_with(tag),
@@ -184,7 +204,7 @@ fn a_body_carries_none_of_the_head() {
             head_of(&body)
         );
     }
-    let page = preview_page(PreviewTheme::Default, &body, "");
+    let page = preview_page(PreviewTheme::Traditional, &body, "");
     let wrapped = format!("{BODY_TAG}{body}</body></html>");
     assert!(
         page.ends_with(&wrapped),
@@ -208,8 +228,8 @@ fn two_bodies_share_one_head() {
         long.len(),
         "premise: the two bodies differ in length"
     );
-    let short_page = preview_page(PreviewTheme::Default, &short, "");
-    let long_page = preview_page(PreviewTheme::Default, &long, "");
+    let short_page = preview_page(PreviewTheme::Traditional, &short, "");
+    let long_page = preview_page(PreviewTheme::Traditional, &long, "");
     let short_prefix = through_body_tag(&short_page);
     let long_prefix = through_body_tag(&long_page);
     assert!(
@@ -222,7 +242,7 @@ fn two_bodies_share_one_head() {
     );
     let expected = format!(
         "<!doctype html><html>{}{BODY_TAG}",
-        preview_head(PreviewTheme::Default)
+        preview_head(PreviewTheme::Traditional)
     );
     assert!(
         short_prefix == expected,
@@ -274,4 +294,168 @@ fn the_link_decoration_and_the_scheme_follow_the_colours() {
              {other:?}; the declarations are {declared:?}"
         );
     }
+}
+
+/// Today's Traditional head, as M1 of the themes' plan measured it: its length in bytes.
+const TRADITIONAL_HEAD_LEN: usize = 2_222_595;
+
+/// Today's Traditional head's FNV-1a-64 digest, from the same measurement.
+const TRADITIONAL_HEAD_FNV: u64 = 0xdef9_e26d_2b9f_8679;
+
+/// The 64-bit FNV-1a digest of `bytes`: the test's own, since the crate has no hash to pin a
+/// head by.
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    bytes.iter().fold(OFFSET, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(PRIME)
+    })
+}
+
+/// H8. Traditional's head is today's, byte for byte: every byte of `base.css`, `math.css`,
+/// `themes/default.css`, the face sidecars and the licence texts ships in it, comments included,
+/// so an edit to any of them, or to how the head is put together, moves the pin.
+#[test]
+fn traditional_head_is_the_pinned_head() {
+    assert_eq!(
+        fnv1a_64(b"a"),
+        0xaf63_dc4c_8601_ec8c,
+        "fixture sanity: the test's FNV-1a-64 must give the published digest of \"a\""
+    );
+    let head = preview_head(PreviewTheme::Traditional);
+    let digest = fnv1a_64(head.as_bytes());
+    assert!(
+        head.len() == TRADITIONAL_HEAD_LEN && digest == TRADITIONAL_HEAD_FNV,
+        "Traditional's head must be today's head byte for byte, {TRADITIONAL_HEAD_LEN} bytes with \
+         FNV-1a-64 {TRADITIONAL_HEAD_FNV:#018x}; it is {} bytes with {digest:#018x}. Every byte of \
+         the files it inlines ships in it, comments included, so the same length with another \
+         digest is a byte changed in place",
+        head.len()
+    );
+}
+
+/// The `@font-face` rule opening of `family`, as the head writes it.
+fn face_rule(family: &str) -> String {
+    format!("@font-face{{font-family:'{family}'")
+}
+
+/// H9. Each theme's head ends with its own CSS, Modern's and Manuscript's CSS open with
+/// Traditional's, and each head inlines the faces of the families its theme sets and no other
+/// text face: Source Serif 4, Source Sans 3 and Source Code Pro for Traditional, Sans and Code
+/// Pro for Modern, and iA Writer Mono S for Manuscript, beside the math face every head carries.
+///
+/// It writes each head's length to stderr, which a run shows on a pass with
+/// `--test_output=all`.
+#[test]
+fn each_theme_carries_its_own_sheet_and_faces() {
+    const SERIF: &str = "Source Serif 4";
+    const SANS: &str = "Source Sans 3";
+    const CODE: &str = "Source Code Pro";
+    const MONO: &str = "iA Writer Mono S";
+    const MATH: &str = "Latin Modern Math";
+    let traditional_css = theme_css(PreviewTheme::Traditional);
+    for theme in PreviewTheme::ALL {
+        let head = preview_head(theme);
+        writeln!(
+            std::io::stderr(),
+            "H9: preview_head({theme:?}) is {} bytes",
+            head.len()
+        )
+        .expect("stderr takes a line");
+        let tail = format!("{}</style></head>", theme_css(theme));
+        assert!(
+            head.ends_with(&tail),
+            "preview_head({theme:?}) must end with theme_css({theme:?}), {} bytes, then \
+             </style></head>, so the theme's own rules come last in the cascade; the head is {} \
+             bytes and ends {:?}",
+            theme_css(theme).len(),
+            head.len(),
+            head.chars()
+                .rev()
+                .take(120)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>()
+        );
+        let (carried, absent): (&[&str], &[&str]) = match theme {
+            PreviewTheme::Traditional => (&[SERIF, SANS, CODE], &[MONO]),
+            PreviewTheme::Modern => (&[SANS, CODE], &[SERIF, MONO]),
+            PreviewTheme::Manuscript => (&[MONO], &[SERIF, SANS, CODE]),
+        };
+        for &family in carried.iter().chain(&[MATH]) {
+            assert!(
+                head.contains(&face_rule(family)),
+                "preview_head({theme:?}) must inline a face of {family}, which {theme:?} sets, \
+                 but holds no `{}`; it is {} bytes",
+                face_rule(family),
+                head.len()
+            );
+        }
+        for &family in absent {
+            assert!(
+                !head.contains(&face_rule(family)),
+                "preview_head({theme:?}) must inline no face of {family}, which {theme:?} sets on \
+                 no element, but holds `{}`; it is {} bytes",
+                face_rule(family),
+                head.len()
+            );
+        }
+    }
+    for theme in [PreviewTheme::Modern, PreviewTheme::Manuscript] {
+        let css = theme_css(theme);
+        assert!(
+            css.starts_with(traditional_css) && css.len() > traditional_css.len(),
+            "theme_css({theme:?}) must open with Traditional's CSS, {} bytes, whose colours every \
+             theme takes, and add a sheet of its own after it; it is {} bytes and starts {:?}",
+            traditional_css.len(),
+            css.len(),
+            css.chars().take(120).collect::<String>()
+        );
+    }
+}
+
+/// H10. `PreviewTheme::name` and `PreviewTheme::from_name` round-trip each theme by its pinned
+/// lowercase name, and any other name, an empty one and one in another case included, is
+/// Traditional, which a page in it renders as.
+#[test]
+fn a_theme_is_found_by_its_name_and_any_other_name_is_traditional() {
+    for (theme, name) in [
+        (PreviewTheme::Traditional, "traditional"),
+        (PreviewTheme::Modern, "modern"),
+        (PreviewTheme::Manuscript, "manuscript"),
+    ] {
+        assert_eq!(
+            theme.name(),
+            name,
+            "{theme:?}'s name must be the pinned {name:?}; left is what name() answers"
+        );
+        assert_eq!(
+            PreviewTheme::from_name(name),
+            theme,
+            "from_name({name:?}) must answer {theme:?}; left is what it answers"
+        );
+    }
+    for unknown in ["gothic", "", "Modern"] {
+        assert_eq!(
+            PreviewTheme::from_name(unknown),
+            PreviewTheme::Traditional,
+            "from_name({unknown:?}), a name no theme has, must answer Traditional; left is what \
+             it answers"
+        );
+    }
+    assert_eq!(
+        PreviewTheme::default(),
+        PreviewTheme::Traditional,
+        "PreviewTheme::default() must be Traditional; left is what it answers"
+    );
+    let unknown = render_html(SOURCE, PreviewTheme::from_name("gothic"));
+    let traditional = render_html(SOURCE, PreviewTheme::Traditional);
+    assert!(
+        unknown == traditional,
+        "a source rendered in from_name(\"gothic\") must be its Traditional page byte for byte; \
+         the two are {} and {} bytes",
+        unknown.len(),
+        traditional.len()
+    );
 }

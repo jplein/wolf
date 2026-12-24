@@ -893,8 +893,8 @@ impl WolfCore {
     }
 
     /// The whole preview page around the body core last pushed for `source_bufnr`
-    /// ([`crate::markdown::preview_page`] in [`PreviewTheme::Default`]), with `root_style` on its
-    /// `<html>` tag, or the empty string when no body is pushed.
+    /// ([`crate::markdown::preview_page`] in [`PreviewTheme::Traditional`]), with `root_style` on
+    /// its `<html>` tag, or the empty string when no body is pushed.
     ///
     /// A front-end loads it for a full load and swaps later bodies into it. Reaches no Neovim.
     #[must_use]
@@ -2506,7 +2506,9 @@ pub(crate) fn preview_source(snap: &Snapshot, win: i64) -> Option<PathBuf> {
 /// [`WolfCore::preview_page`] around `body`, or the empty string for none.
 pub(crate) fn preview_page_of(body: Option<&PreviewBody>, root_style: &str) -> String {
     match body {
-        Some(body) => crate::markdown::preview_page(PreviewTheme::Default, &body.body, root_style),
+        Some(body) => {
+            crate::markdown::preview_page(PreviewTheme::Traditional, &body.body, root_style)
+        }
         None => String::new(),
     }
 }

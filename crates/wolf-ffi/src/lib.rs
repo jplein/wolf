@@ -1436,6 +1436,9 @@ mod ffi {
         // A free fn needing no live core, which the app does not call: the text of stylesheet
         // fixture `name`, a file stem of wolf-core's `tests/testdata/stylesheet/`, or "" for none.
         fn wolf_ffi_dom_fixture(name: String) -> String;
+        // A free fn needing no live core, which the app does not call: the style element's text
+        // in the head of the theme of stylesheet fixture `name`, or "" for none.
+        fn wolf_ffi_dom_fixture_style(name: String) -> String;
         // A free fn needing no live core, which the app does not call: a line per violation of
         // fixture `fixture` that `check` finds in `metrics`, or one saying why it judged nothing.
         fn wolf_ffi_dom_check(fixture: String, metrics: String) -> Vec<String>;
@@ -3620,7 +3623,7 @@ pub fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPr
 
 /// The stylesheet fixtures of wolf-core's `tests/testdata/stylesheet/`, each by its file stem,
 /// which [`wolf_ffi_dom_fixture`] and [`wolf_ffi_dom_check`] serve.
-const DOM_FIXTURES: [(&str, &str); 7] = [
+const DOM_FIXTURES: [(&str, &str); 9] = [
     (
         "headings",
         include_str!("../../wolf-core/tests/testdata/stylesheet/headings.markdown"),
@@ -3648,6 +3651,14 @@ const DOM_FIXTURES: [(&str, &str); 7] = [
     (
         "colours",
         include_str!("../../wolf-core/tests/testdata/stylesheet/colours.markdown"),
+    ),
+    (
+        "modern",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/modern.markdown"),
+    ),
+    (
+        "manuscript",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/manuscript.markdown"),
     ),
 ];
 
@@ -3692,6 +3703,27 @@ pub fn wolf_ffi_dom_fixture_names() -> Vec<String> {
 pub fn wolf_ffi_dom_fixture(name: String) -> String {
     guarded(None, String::new(), || {
         dom_fixture(&name).unwrap_or_default().to_owned()
+    })
+}
+
+/// Returns the text of the `<style>` element in the head of the theme that the stylesheet fixture
+/// `name` names, `name` taken as [`wolf_ffi_dom_fixture`] takes it, or the empty string when no
+/// fixture has that name or it does not parse.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests read to put a
+/// fixture's theme into a page the app loaded; the app does not call it.
+#[must_use]
+pub fn wolf_ffi_dom_fixture_style(name: String) -> String {
+    guarded(None, String::new(), || {
+        let parsed = dom_fixture(&name).map(wolf_core::markdown::dom_metrics::Fixture::parse);
+        let Some(Ok(fixture)) = parsed else {
+            return String::new();
+        };
+        let theme = fixture.theme();
+        let head = wolf_core::markdown::preview_head(theme);
+        head.split_once("<style>")
+            .and_then(|(_, rest)| rest.rsplit_once("</style>"))
+            .map_or_else(String::new, |(style, _)| style.to_owned())
     })
 }
 

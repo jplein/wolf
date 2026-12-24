@@ -1,8 +1,10 @@
 # Markdown preview stylesheet
 
-This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim.
+This spec owns the preview's themes, `PreviewTheme`'s Traditional, Modern and Manuscript. Traditional is [`base.css`](../crates/wolf-core/src/markdown/base.css), with the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code and the first- and last-block edge rules, and the colours of [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim.
 
-A difference between this file and either stylesheet is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
+Every section from [Faces](#faces) to [Colours](#colours) states Traditional's rules. [Modern](#modern) and [Manuscript](#manuscript) state only where each differs from it, in [`themes/modern.css`](../crates/wolf-core/src/markdown/themes/modern.css) and [`themes/manuscript.css`](../crates/wolf-core/src/markdown/themes/manuscript.css), which their heads carry after Traditional's sheets.
+
+A difference between this file and any of the stylesheets is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
 
 ## No markup
 
@@ -14,7 +16,7 @@ Never write an element name in angle brackets anywhere in an embedded stylesheet
 
 The body is set in Source Serif 4, the headings h1 to h6 in Source Sans 3 at weight 600, and code in Source Code Pro, inline and in a code block, whose text is a code element. Each family leads a fallback stack: serif for the body, the system sans-serif stack for headings and the system monospace stack for code. The body also declares `text-wrap: pretty`.
 
-Each family is a variable font that the head inlines as an upright and an italic face, `data:font/woff2` URIs over weights 200 to 900, and Source Serif 4 keeps its optical-size axis. They are one superfamily, chosen for legibility. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
+Each family is a variable font that Traditional's head inlines as an upright and an italic face, `data:font/woff2` URIs over weights 200 to 900, and Source Serif 4 keeps its optical-size axis. They are one superfamily, chosen for legibility. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
 
 ## Baseline grid
 
@@ -121,8 +123,37 @@ A link in `Normal`'s foreground, because no link group sets one, is always under
 
 Each front-end puts the properties, as `preview_colour_properties` in [`markdown.rs`](../crates/wolf-core/src/markdown.rs) writes them, on the page's root element in the root style it sends, never in the head every page shares. It sends the style again by script on a change, so a `:colorscheme` restyles an open page without reloading it. The theme reads each property with its palette's own colour as the fallback: a dark palette and a `prefers-color-scheme: light` one, which a page shows only before Neovim's first report.
 
+## Modern
+
+Modern is Traditional with its body text set as its headings are, in Source Sans 3 and the system sans-serif stack, and with no first-line indent on any paragraph. Every paragraph is followed by one line of space, B, two regular paragraphs included, so `wolf-precedes-p` takes the bottom margin of a scene end alone: a scene end's blank line is its line of space, as [Scene breaks](#scene-breaks) has it. A scene end therefore reads as the end of any paragraph, and a scene marker is what shows a break.
+
+Modern's head inlines Source Sans 3 and Source Code Pro, and not Source Serif 4, which no element of Modern is set in.
+
+## Manuscript
+
+Manuscript sets every element in iA Writer Mono S, the editor's default face, at the editor's font size, so that its text falls on the editor's character grid, and B is the editor's cell height. Its head inlines the face's four static files, Regular, Italic, Bold and Bold Italic, as `data:font/woff2` URIs at weights 400 and 700, upright and italic, and no other text face. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces).
+
+Core cannot measure the editor's cells, so Manuscript reads them from custom properties on the page's root element, as every theme reads the [colours](#colours). Each is a px length, and its default applies while the root carries none:
+
+| Custom property             | The editor's   | Default |
+| --------------------------- | -------------- | ------- |
+| `--wolf-editor-font-size`   | font size      | 14px    |
+| `--wolf-editor-cell-height` | cell height, B | 25px    |
+
+The defaults are the macOS editor's own, iA Writer Mono S at 14pt with a line height of 180%. Manuscript declares `--wolf-baseline` as the cell height, and every vertical value it sets is that token or a `calc()` over it.
+
+Headings are body size at weight 700, told apart by weight and by their colours, and keep a line above and below each. Every vertical margin, padding and border-box height but a table's is a whole number of lines: a paragraph, a list, a quote and a code block have B below them, a code block has B of padding above and below its text, and the rule is a box of B with B above it. Paragraphs and scene breaks follow [Paragraphs](#paragraphs) and [Scene breaks](#scene-breaks) with Manuscript's B, and a centred line, such as a scene marker, may fall off the grid's columns but stays on its lines.
+
+Every horizontal inset is whole cells, written in `ch`: the first-line indent is the `--wolf-indent` token, 4ch, a quote is inset 2ch either side, a list 4ch and a code block 2ch. Inline code takes no padding, which would move the text after it off the columns, and code blocks are told apart by their background alone.
+
+A table row is one line: each cell's line height is B less 1px, which leaves the row's shared border its pixel, so a table of N rows is NB + 1 tall, and its bottom margin of B less 1px puts the block after it back on the grid. Images and display math have intrinsic heights, which no rule here can snap to the grid and the page, which runs no script, cannot correct, so they may fall off it; the margins after one are whole lines, so the text after it keeps the grid's pitch from its bottom.
+
 ## Tests
 
-The stylesheet's tests are the DOM tests. `MEASURE_SCRIPT` in [`dom_metrics.rs`](../crates/wolf-core/src/markdown/dom_metrics.rs) reads a loaded preview page's laid-out blocks, their computed styles, its faces and its elements' colours, and `check` there judges that reading against this spec's rules for a fixture of `crates/wolf-core/tests/testdata/stylesheet/`, each violation naming its section here. Each fixture declares the top-level blocks its page renders, and `check` judges no page whose blocks differ, so an empty body or an extra wrapper fails though it may break no rule.
+The stylesheet's tests are the DOM tests. `MEASURE_SCRIPT` in [`dom_metrics.rs`](../crates/wolf-core/src/markdown/dom_metrics.rs) reads a loaded preview page's laid-out blocks, their computed styles, its faces, the width of a cell of its body face and its elements' colours, and `check` there judges that reading against this spec's rules for a fixture of `crates/wolf-core/tests/testdata/stylesheet/`, in the theme the fixture names, each violation naming its section here.
 
-Each front-end runs every fixture in its own preview web view: wolf-gnome's [`preview_dom.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_dom.rs) in WebKitGTK, and wolf-macos's [`PreviewStylesheetDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift) in the app's `WKWebView`, reaching `check` through wolf-ffi. The macOS tests also run the colours fixture with no colour on the root in both the light and the dark colour scheme, so `check` judges both of the theme's palettes. `markdown_render.rs` checks the declared values.
+Each fixture declares the top-level blocks its page renders, and `check` judges no page whose blocks differ, so an empty body or an extra wrapper fails though it may break no rule. A Manuscript page is judged against the editor's cells its root carries, or the defaults when it carries none, and both front-ends run the Manuscript fixture with no cell on the root and again with cells of its own on it.
+
+Each front-end runs every fixture in its own preview web view, in the fixture's theme: wolf-gnome's [`preview_dom.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_dom.rs) in WebKitGTK, and wolf-macos's [`PreviewStylesheetDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift) in the app's `WKWebView`, reaching `check` through wolf-ffi. `markdown_render.rs` checks the declared values.
+
+The macOS tests put the fixture's theme's style, as `wolf_ffi_dom_fixture_style` answers it, into the page the app loaded before they measure it. They also run the colours fixture with no colour on the root in both the light and the dark colour scheme, so `check` judges both of the theme's palettes.

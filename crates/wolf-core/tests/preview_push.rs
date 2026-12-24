@@ -322,7 +322,7 @@ fn a_previewed_source_gets_a_pushed_body_case<C: CoreApi>(p: Pushed<C>) {
         body.chars().take(160).collect::<String>()
     );
     let page = p.core.preview_page(p.src, "");
-    let expected = preview_page(PreviewTheme::Default, &body, "");
+    let expected = preview_page(PreviewTheme::Traditional, &body, "");
     assert!(
         page == expected,
         "core's page for the source must be markdown::preview_page of its pushed body; core's is \

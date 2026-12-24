@@ -1,0 +1,22 @@
+/* PreviewTheme::Modern, over Traditional's sheet: Source Sans 3 body text, no first-line indent and
+ * a line after every paragraph. See specs/markdown-stylesheet.md#modern */
+
+body.wolf-markdown {
+  font-family:
+    "Source Sans 3",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Helvetica,
+    Arial,
+    sans-serif;
+}
+
+body.wolf-markdown p.wolf-follows-p {
+  text-indent: 0;
+}
+
+/* Not a scene end: its breaks' blank line is its line of space, as in Traditional. */
+body.wolf-markdown p.wolf-precedes-p:not(.wolf-scene-end) {
+  margin-bottom: 24px;
+}
