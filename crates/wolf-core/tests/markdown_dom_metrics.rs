@@ -7,9 +7,9 @@
 //! load these fixtures.
 //!
 //! Every `check` case starts from [`conforming_page`], or from [`note_page`] for a footnote
-//! definition's label, each a page that keeps every rule, changes one reading, and compares the
-//! violations' `(rule, block)` pairs with the set that one change breaks, so a case fails both
-//! when the change goes unseen and when it is blamed elsewhere.
+//! definition's label, each a page that keeps every rule, changes the readings its case is about,
+//! and compares the violations' `(rule, block)` pairs with the set that change breaks, so a case
+//! fails both when the change goes unseen and when it is blamed elsewhere.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -64,6 +64,12 @@
 //! | K49 | [`a_label_off_the_definitions_edge_breaks_footnote_labels`] |
 //! | K50 | [`a_first_list_beside_its_label_breaks_footnote_labels`] |
 //! | K51 | [`an_empty_definition_two_lines_tall_breaks_footnote_labels`] |
+//! | K52 | [`a_cell_script_box_above_its_line_breaks_superscript_leading`] |
+//! | K53 | [`a_cell_script_box_below_its_line_breaks_superscript_leading`] |
+//! | K54 | [`a_table_with_scripts_out_of_their_lines_reports_each`] |
+//! | K55 | [`a_cell_script_link_a_point_misses_breaks_superscript_leading`] |
+//! | K56 | [`a_script_or_cell_missing_a_key_is_an_error`] |
+//! | K57 | [`a_cell_script_on_its_cells_second_line_breaks_nothing`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -317,7 +323,7 @@ fn line(top: f64, bottom: f64, left: f64, right: f64) -> Value {
 
 /// A `sup` or `sub` of a block's `scripts`, `tag`, a footnote reference when `reference`, with its
 /// box from `top` to `bottom` and `hit`, whether a point at the centre of its link hits that link,
-/// `None` for no link in view.
+/// `None` for no link in view, in no table cell.
 fn script(tag: &str, reference: bool, top: f64, bottom: f64, hit: Option<bool>) -> Value {
     json!({
         "tag": tag,
@@ -327,8 +333,30 @@ fn script(tag: &str, reference: bool, top: f64, bottom: f64, hit: Option<bool>) 
         "left": 200.0,
         "right": 206.0,
         "hit": hit,
+        "cell": null,
     })
 }
+
+/// `script` as a table's, in the cell `tag` whose text's first word is `label` and whose border
+/// box's top is `top`, under a 1 px border and a 12 px padding at the body's 24 px leading, as
+/// `base.css` sets a cell.
+fn in_cell(mut script: Value, tag: &str, label: &str, top: f64) -> Value {
+    script["cell"] = json!({
+        "tag": tag,
+        "label": label,
+        "top": top,
+        "borderTop": 1.0,
+        "paddingTop": 12.0,
+        "lineHeight": 24.0,
+    });
+    script
+}
+
+/// The block a violation in [`conforming_page`]'s header cell names.
+const TH: &str = "body>table #6 \"hotel\" > th \"hotel1\"";
+
+/// The block a violation in [`conforming_page`]'s body cell names.
+const TD: &str = "body>table #6 \"hotel\" > td \"kilo2\"";
 
 /// A footnote definition's `note`: its label's text box from `top` to `bottom` and `left` to
 /// `right`, and `space`, a space's advance in the face of the definition's first block, `None`
@@ -390,9 +418,10 @@ fn block(
 /// A page that keeps every rule under [`CONFORMING_FIXTURE`]: a body from 20 to 548 below a
 /// 20 px root padding, every block's top and bottom 24 px apart in whole steps from the body's
 /// top (the table's bottom 1 px past, as its compensation wants), every bundled face used and
-/// loaded, and the math face declared but unused. Its root carries every colour property of
-/// [`CARRIED`], under the dark scheme, and every coloured element is on it in its property's
-/// colour.
+/// loaded, and the math face declared but unused. Its table's header cell and body cell each hold
+/// a footnote reference whose box stands 0.976 below its cell's line's top and 6.572 above its
+/// bottom. Its root carries every colour property of [`CARRIED`], under the dark scheme, and every
+/// coloured element is on it in its property's colour.
 fn conforming_page() -> Value {
     let faces: Vec<Value> = BUNDLED_FACES
         .iter()
@@ -479,7 +508,24 @@ fn conforming_page() -> Value {
             "hotel",
             236.0,
             333.0,
-            json!({ "marginBottom": 23.0, "rows": 2 }),
+            json!({
+                "marginBottom": 23.0,
+                "rows": 2,
+                "scripts": [
+                    in_cell(
+                        script("sup", true, 249.976, 266.428, Some(true)),
+                        "th",
+                        "hotel1",
+                        236.0,
+                    ),
+                    in_cell(
+                        script("sup", true, 297.976, 314.428, Some(true)),
+                        "td",
+                        "kilo2",
+                        284.0,
+                    ),
+                ],
+            }),
         ),
         block(
             None,
@@ -1528,5 +1574,113 @@ fn an_empty_definition_two_lines_tall_breaks_footnote_labels() {
             (Rule::FootnoteLabels, "body>div #6 \"3\""),
             (Rule::SuperscriptLeading, "body>div #6 \"3\""),
         ],
+    );
+}
+
+/// K52: from the conforming page, a superscript box in a header cell or a body cell reaching
+/// above the top of its cell's line breaks superscript leading, at that cell of its table.
+#[test]
+fn a_cell_script_box_above_its_line_breaks_superscript_leading() {
+    for (case, index, top, cell) in [
+        ("K52 (a), the th's sup from 248", 0, 248.0, TH),
+        ("K52 (b), the td's sup from 296", 1, 296.0, TD),
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][6]["scripts"][index]["top"] = json!(top);
+        assert_breaks(case, &page, &[(Rule::SuperscriptLeading, cell)]);
+    }
+}
+
+/// K53: from the conforming page, a superscript box in a header cell or a body cell reaching
+/// below the bottom of its cell's line breaks superscript leading, at that cell of its table.
+#[test]
+fn a_cell_script_box_below_its_line_breaks_superscript_leading() {
+    for (case, index, bottom, cell) in [
+        ("K53 (a), the th's sup to 274", 0, 274.0, TH),
+        ("K53 (b), the td's sup to 322", 1, 322.0, TD),
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][6]["scripts"][index]["bottom"] = json!(bottom);
+        assert_breaks(case, &page, &[(Rule::SuperscriptLeading, cell)]);
+    }
+}
+
+/// K54: from the conforming page, a table whose header cell's superscript reaches above its line
+/// and whose body cell's reaches below its own breaks superscript leading at each cell.
+#[test]
+fn a_table_with_scripts_out_of_their_lines_reports_each() {
+    let mut page = conforming_page();
+    page["blocks"][6]["scripts"][0]["top"] = json!(248.0);
+    page["blocks"][6]["scripts"][1]["bottom"] = json!(322.0);
+    assert_breaks(
+        "K54, the th's sup from 248 and the td's to 322",
+        &page,
+        &[
+            (Rule::SuperscriptLeading, TH),
+            (Rule::SuperscriptLeading, TD),
+        ],
+    );
+}
+
+/// K55: from the conforming page, a superscript in a header cell or a body cell whose link a
+/// point at its centre misses breaks superscript leading, at that cell of its table.
+#[test]
+fn a_cell_script_link_a_point_misses_breaks_superscript_leading() {
+    for (case, index, cell) in [
+        ("K55 (a), the th's sup's link missed", 0, TH),
+        ("K55 (b), the td's sup's link missed", 1, TD),
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][6]["scripts"][index]["hit"] = json!(false);
+        assert_breaks(case, &page, &[(Rule::SuperscriptLeading, cell)]);
+    }
+}
+
+/// K56: from the conforming page, a script with no `cell` key, or a cell missing any of its
+/// keys, is an error, never a script judged as if outside a cell or a cell with no line.
+#[test]
+fn a_script_or_cell_missing_a_key_is_an_error() {
+    let mut page = conforming_page();
+    page["blocks"][7]["scripts"][0]
+        .as_object_mut()
+        .expect("a script is an object")
+        .remove("cell");
+    let mut cases = vec![("K56 (a), foxtrot's sup with no `cell`".to_string(), page)];
+    for key in [
+        "tag",
+        "label",
+        "top",
+        "borderTop",
+        "paddingTop",
+        "lineHeight",
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][6]["scripts"][0]["cell"]
+            .as_object_mut()
+            .expect("a cell is an object")
+            .remove(key);
+        cases.push((format!("K56 (b), the th's cell with no `{key}`"), page));
+    }
+    for (case, page) in cases {
+        let result = check(&conforming_fixture(), &page.to_string());
+        assert!(
+            matches!(result, Err(CheckError::Metrics(_))),
+            "{case}: check gave {result:?}, not Err(Metrics(_)): an Ok means a key the script \
+             writes can go missing unseen, and the script or cell is judged without it."
+        );
+    }
+}
+
+/// K57: from the conforming page, a body cell's superscript on the cell's second line, inside
+/// that line, breaks nothing, since a cell's script is judged against the line its middle is on.
+#[test]
+fn a_cell_script_on_its_cells_second_line_breaks_nothing() {
+    let mut page = conforming_page();
+    page["blocks"][6]["scripts"][1]["top"] = json!(321.976);
+    page["blocks"][6]["scripts"][1]["bottom"] = json!(338.428);
+    assert_breaks(
+        "K57, the td's sup from 321.976 to 338.428 in its second line, 321 to 345",
+        &page,
+        &[],
     );
 }

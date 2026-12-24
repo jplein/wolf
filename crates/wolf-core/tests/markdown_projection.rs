@@ -550,7 +550,7 @@ fn footnote_numbers(body: &str) -> Vec<(&str, &str)> {
 /// The footnote cases PJ1 counts, in the order [`footnote_cases`] answers them.
 const FOOTNOTE_CASES: [&str; 5] = [
     "a reference to the word label `note`",
-    "a label referenced twice or more",
+    "a defined label referenced twice or more",
     "a reference that starts before its label's definition",
     "a reference that starts after its label's definition",
     "an undefined reference outside code",
@@ -558,7 +558,8 @@ const FOOTNOTE_CASES: [&str; 5] = [
 
 /// Which of [`FOOTNOTE_CASES`] `source` holds, read from pulldown-cmark's parse of it with
 /// `markdown_options()`: each label's references and the start of its first definition, and the
-/// ranges of code, math and HTML, where a `[^none]` is no reference.
+/// ranges of code, math and HTML, where a `[^none]` is no reference. A label referenced twice
+/// counts only when a definition names it.
 fn footnote_cases(source: &str) -> [bool; FOOTNOTE_CASES.len()] {
     let mut references: Vec<(String, usize)> = Vec::new();
     let mut definitions: HashMap<String, usize> = HashMap::new();
@@ -579,10 +580,9 @@ fn footnote_cases(source: &str) -> [bool; FOOTNOTE_CASES.len()] {
         }
     }
     let defined = |label: &str| definitions.get(label).copied();
-    let twice = references
-        .iter()
-        .enumerate()
-        .any(|(i, (label, _))| references[..i].iter().any(|(other, _)| other == label));
+    let twice = references.iter().enumerate().any(|(i, (label, _))| {
+        defined(label).is_some() && references[..i].iter().any(|(other, _)| other == label)
+    });
     let undefined = defined("none").is_none()
         && source
             .match_indices("[^none]")
@@ -730,10 +730,10 @@ fn run_problem(
 /// Some documents number ten or more footnotes, so that some reference renders a number of two
 /// digits other than its label, and a run after it in its unit lands where only that number's
 /// length puts it. The pieces and line ends write each escape of [`ESCAPES`], and some paragraphs
-/// end in a backslash, which renders itself. Some reference the word label, reference a label
-/// twice, reference a label before its definition or after it, or hold an undefined reference,
-/// each read from pulldown-cmark's parse ([`FOOTNOTE_CASES`]). It asserts as a premise that some
-/// document holds each case, and writes how many do to stderr.
+/// end in a backslash, which renders itself. Some reference the word label, reference a defined
+/// label twice, reference a label before its definition or after it, or hold an undefined
+/// reference, each read from pulldown-cmark's parse ([`FOOTNOTE_CASES`]). It asserts as a premise
+/// that some document holds each case, and writes how many do to stderr.
 #[test]
 fn generated_runs_project_onto_their_rendered_text() {
     let mut failures: Vec<(u64, String)> = Vec::new();

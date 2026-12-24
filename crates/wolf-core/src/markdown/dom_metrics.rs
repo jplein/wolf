@@ -25,11 +25,13 @@ use serde::Deserialize;
 /// footnote definition's label, and descending into block quotes, lists, list items and footnote
 /// definitions. It reports each block's border box, margins, paddings, indent, alignment,
 /// leading, face, first code element and line boxes, and the box of each superscript and
-/// subscript whose nearest block it is, with whether it is a footnote reference and whether a
-/// point at the centre of a link in one hits that link, or `null` for none in the viewport. Of a
-/// footnote definition it reports the label's text box, and the advance of a space in the face of
-/// the definition's first block when that is a paragraph, which [`Rule::FootnoteLabels`] judges
-/// as specs/markdown-stylesheet.md#footnote-labels says. It reports every declared face's
+/// subscript whose nearest block it is, or for a table one of its cells, with whether it is a
+/// footnote reference, whether a point at the centre of a link in one hits that link, or `null`
+/// for none in the viewport, and the cell's tag, first word, border-box top, top border, top
+/// padding and leading, or `null` for none. Of a footnote definition it reports the label's text
+/// box, and the advance of a space in the face of the definition's first block when that is a
+/// paragraph, which [`Rule::FootnoteLabels`] judges as
+/// specs/markdown-stylesheet.md#footnote-labels says. It reports every declared face's
 /// `FontFace` status beside `document.fonts.check()`, the (first family, style) pairs computed
 /// for elements holding text of their own, and as `scheme` whether the page renders in its
 /// `light` or its `dark` colour scheme. It reports the root's `style` attribute, and under
@@ -75,16 +77,30 @@ const lineBoxes = (el) => {
   }
   return lines;
 };
+const cell = (el) => {
+  const style = getComputedStyle(el);
+  return {
+    tag: el.tagName.toLowerCase(),
+    label: el.textContent.trim().split(/\s+/)[0],
+    top: box(el).top,
+    borderTop: px(style.borderTopWidth),
+    paddingTop: px(style.paddingTop),
+    lineHeight: px(style.lineHeight),
+  };
+};
+// A table's scripts are its cells', each with the cell that holds its line.
+// See specs/markdown-stylesheet.md#superscript-leading
 const scripts = (el) =>
   Array.from(el.querySelectorAll('sup, sub'))
-    .filter((script) => {
+    .map((script) => {
       let up = script.parentElement;
       while (up !== el && !isBlock(up)) {
         up = up.parentElement;
       }
-      return up === el;
+      return [script, up];
     })
-    .map((script) => {
+    .filter(([, up]) => up === el || (up.matches('th, td') && up.closest('table') === el))
+    .map(([script, up]) => {
       const link = script.querySelector('a');
       let hit = null;
       if (link) {
@@ -97,7 +113,13 @@ const scripts = (el) =>
         }
       }
       const reference = script.matches('sup.footnote-reference');
-      return { tag: script.tagName.toLowerCase(), reference, ...box(script), hit };
+      return {
+        tag: script.tagName.toLowerCase(),
+        reference,
+        ...box(script),
+        hit,
+        cell: up === el ? null : cell(up),
+      };
     });
 const LABEL = 'div.footnote-definition > sup.footnote-definition-label';
 // A definition's label as its text's box, with a space's advance in its first block's face when
@@ -573,8 +595,8 @@ impl Rule {
 pub struct Violation {
     /// The spec section the comparison belongs to.
     pub rule: Rule,
-    /// What failed it: a block as `<path> #<index> "<label>"`, `body` for the page, or a face
-    /// as `<family> <style>`.
+    /// What failed it: a block as `<path> #<index> "<label>"`, a table cell as its table's name
+    /// followed by ` > <tag> "<label>"`, `body` for the page, or a face as `<family> <style>`.
     pub block: String,
     /// The value read and the value the rule wants.
     pub detail: String,
@@ -695,6 +717,24 @@ struct Script {
     rect: Rect,
     #[serde(deserialize_with = "Option::deserialize")]
     hit: Option<bool>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    cell: Option<Cell>,
+}
+
+/// The table cell that holds a table's superscript or subscript: its tag, the first word of its
+/// text, the top of its border box, and its top border, top padding and leading.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cell {
+    tag: String,
+    label: String,
+    top: f64,
+    #[serde(deserialize_with = "Option::deserialize")]
+    border_top: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    padding_top: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    line_height: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -826,6 +866,15 @@ impl Judge<'_> {
         if !reads(value, want) {
             let block = self.name(index);
             self.fail(rule, block, format!("{what} reads {value:?}, wants {want}"));
+        }
+    }
+
+    /// The name of block `index`, followed for a script in a table cell by the cell's tag and
+    /// label.
+    fn script_name(&self, index: usize, script: &Script) -> String {
+        match &script.cell {
+            Some(cell) => format!("{} > {} {:?}", self.name(index), cell.tag, cell.label),
+            None => self.name(index),
         }
     }
 
@@ -1215,9 +1264,10 @@ fn check_inline_code(judge: &mut Judge, i: usize) {
 }
 
 /// `SuperscriptLeading`: a block holding a superscript or subscript is as tall as its lines at
-/// its own leading; each one's box stands inside the line its middle is on, but in a heading,
-/// whose own text's box can be taller than its line; and a point at the centre of a link in one
-/// hits that link.
+/// its own leading; each one's box stands inside the line its middle is on, of the table cell
+/// that holds it or else of its block, but in a heading, whose own text's box can be taller than
+/// its line; and a point at the centre of a link in one hits that link. A failure in a cell
+/// names the cell after its table.
 fn check_scripts(judge: &mut Judge, i: usize) {
     let rule = Rule::SuperscriptLeading;
     let block = &judge.metrics.blocks[i];
@@ -1244,27 +1294,39 @@ fn check_scripts(judge: &mut Judge, i: usize) {
         (Some(border), Some(padding)) => Some(block.rect.top + border + padding),
         _ => None,
     };
-    let leading = block.line_height.filter(|&h| h > 0.0);
-    if let (false, Some(top), Some(leading)) = (block.is_heading(), content_top, leading) {
-        for script in &block.scripts {
-            let middle = (script.rect.top + script.rect.bottom) / 2.0;
-            let line_top = top + ((middle - top) / leading).floor() * leading;
-            let line_bottom = line_top + leading;
-            if script.rect.top < line_top - TOLERANCE_PX
-                || script.rect.bottom > line_bottom + TOLERANCE_PX
-            {
-                let name = judge.name(i);
-                let detail = format!(
-                    "the {} box reads {}..{}, outside its line's {line_top}..{line_bottom}",
-                    script.tag, script.rect.top, script.rect.bottom
-                );
-                judge.fail(rule, name, detail);
+    let leading = block.line_height;
+    for script in &block.scripts {
+        let (top, leading) = match &script.cell {
+            Some(cell) => {
+                let top = match (cell.border_top, cell.padding_top) {
+                    (Some(border), Some(padding)) => Some(cell.top + border + padding),
+                    _ => None,
+                };
+                (top, cell.line_height)
             }
+            None if block.is_heading() => continue,
+            None => (content_top, leading),
+        };
+        let (Some(top), Some(leading)) = (top, leading.filter(|&h| h > 0.0)) else {
+            continue;
+        };
+        let middle = (script.rect.top + script.rect.bottom) / 2.0;
+        let line_top = top + ((middle - top) / leading).floor() * leading;
+        let line_bottom = line_top + leading;
+        if script.rect.top < line_top - TOLERANCE_PX
+            || script.rect.bottom > line_bottom + TOLERANCE_PX
+        {
+            let name = judge.script_name(i, script);
+            let detail = format!(
+                "the {} box reads {}..{}, outside its line's {line_top}..{line_bottom}",
+                script.tag, script.rect.top, script.rect.bottom
+            );
+            judge.fail(rule, name, detail);
         }
     }
     for script in &block.scripts {
         if script.hit == Some(false) {
-            let name = judge.name(i);
+            let name = judge.script_name(i, script);
             let detail = format!(
                 "a point at the centre of the {}'s link hits another element",
                 script.tag
