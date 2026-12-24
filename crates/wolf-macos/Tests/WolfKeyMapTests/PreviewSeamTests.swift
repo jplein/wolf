@@ -63,7 +63,7 @@ final class PreviewSeamTests: XCTestCase {
       "a new body for the same source (advanced version) must reload the preview")
   }
 
-  // MARK: - winsNeedingReload: identical (win, bufnr, version) is a no-op
+  // MARK: - winsNeedingReload: identical (win, bufnr, version, theme) is a no-op
 
   func testIdenticalIsNoReload() {
     let loaded: [Int64: PreviewSeam.PreviewLoad] = [
@@ -75,7 +75,7 @@ final class PreviewSeamTests: XCTestCase {
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: current, loaded: loaded)),
       Set<Int64>(),
-      "an unchanged (win, sourceBufnr, bodyVersion) must NOT reload (avoid redundant render)")
+      "an unchanged (win, sourceBufnr, bodyVersion, theme) must NOT reload (no redundant render)")
   }
 
   // MARK: - winsNeedingReload: wins are judged independently

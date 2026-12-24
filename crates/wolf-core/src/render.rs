@@ -629,8 +629,8 @@ pub struct PreviewInfo {
 /// `<body>`, which [`crate::markdown::preview_page`] composes into a whole page.
 ///
 /// Core's preview renderer writes it into [`Snapshot::preview_bodies`]. A front-end keys a
-/// reload on `(source bufnr, version)` and never on `tick`, because a colour change renders
-/// again at the same tick.
+/// preview pane's reload on `(source bufnr, version)` and the pane's theme, never on `tick`,
+/// because a colour change renders again at the same tick.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PreviewBody {
     /// Rises with every body this core publishes, for any source; `0` is never published.

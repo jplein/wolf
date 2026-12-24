@@ -95,9 +95,8 @@ extension PaneContainerView {
   /// For every pane bound to a preview WINDOW (a window showing a
   /// `b:wolf_preview_source` scratch buffer), ensure a `WKWebView` spanning the pane
   /// below its statusbar strip, and reload it with the body core pushed for its source
-  /// whenever `body_version()` moves or its pane's theme changes (the live-on-change gate; core
-  /// renders a keystroke
-  /// burst on its own cadence). The pane's grid is
+  /// whenever `body_version()` moves or its pane's theme changes (the live-on-change gate;
+  /// core renders a keystroke burst on its own cadence). The pane's grid is
   /// recorded in `previewNamesByGrid` so `paintStatusbar` shows `Preview: <name>`
   /// and `scrollbar(of:at:)` gives the pane no scrollbar. Web views for
   /// windows that are no longer previews (or closed) are removed.

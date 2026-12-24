@@ -1047,10 +1047,12 @@ mod tests {
 
     /// Pins when a preview pane's web view is reloaded.
     ///
-    /// Property: reload exactly when the pane IS a preview and its live
-    /// `(source_bufnr, body_version)` differs from what was loaded.
+    /// Property: reload exactly when the pane IS a preview and its live load, the
+    /// `(source_bufnr, body_version, theme)` of `PreviewLoad`, differs from what was loaded.
+    /// The fixtures here share one theme; a theme change's case is
+    /// `a_theme_change_needs_a_reload` in `crates/wolf-gnome/tests/pane_views.rs`.
     ///
-    /// **Row 4 is the row that keeps the key a pair**: a reused preview pane switching
+    /// **Row 4 is the row that keeps the bufnr in the key**: a reused preview pane switching
     /// sources presents a NEW buffer, which must reload whatever the version. The symptom
     /// of missing it is quiet: the previous document stays on screen under the new file's
     /// statusbar, so the preview looks alive and is simply wrong.
@@ -1105,9 +1107,9 @@ mod tests {
             cases.len(),
             NAMED_RELOAD_ROWS,
             "the reload table must carry its {NAMED_RELOAD_ROWS} named rows, not {}. Rows 4 and 6 \
-             are the pair that measures the KEY: row 4 alone is satisfied by a version-only gate's \
-             opposite, and rows 1 to 5 without row 6 are all satisfied by a bufnr-only gate. \
-             Neither is redundant.",
+             are the pair that measures the key's bufnr and version: row 4 alone is satisfied by \
+             a version-only gate's opposite, and rows 1 to 5 without row 6 are all satisfied by a \
+             bufnr-only gate. Neither is redundant.",
             cases.len()
         );
 
@@ -1127,7 +1129,7 @@ mod tests {
             );
         }
 
-        // The two halves of the key, stated on their own so a failure names which one
+        // The key's bufnr and version, each stated on its own so a failure names which one
         // stopped being read rather than quoting a row index.
         assert!(
             needs_reload(Some(SOURCE_B_SAME_VERSION), Some(SOURCE_A)),

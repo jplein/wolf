@@ -389,8 +389,8 @@ struct PaneState {
     full_width: bool,
     /// Its bound preview source, or `None` for an editor pane.
     preview: Option<PreviewInfo>,
-    /// The `(source_bufnr, body_version)` join for this wake, `None` for an editor
-    /// pane and before core pushed a body.
+    /// The `(source_bufnr, body_version, theme)` join for this wake, `None` for an editor
+    /// pane, before core pushed a body, and for a preview pane with no theme yet.
     load: Option<PreviewLoad>,
     /// Its terminal session, or `None` for an editor or preview pane.
     terminal: Option<TerminalId>,
