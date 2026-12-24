@@ -94,6 +94,10 @@ A paint step declares the text each match paints in each unit it covers, as data
 
 The `fail-face` step's face has `font-display: swap`, as the page's own faces do. The step asks `metrics()` again in the task that started the load, where its premise is a face reading `error` with `document.fonts.status` reading `loading`, and the check wants `null` there. After `document.fonts.ready` the premise is a face reading `error`, and the check wants the cell.
 
+A shown footnote label's place is its box against the box of its definition's first tag, so a slot above the note, which moves the whole note down the page, moves nothing the check compares. It is read against that tag and not the definition, because a label left on a line of its own above its note's first paragraph lays its text where the floated label lays it within the definition: only the paragraph moves, a line down. A label whose definition holds no tag is read against the definition.
+
+A fixture can count its labels under `footnotes`, and `check` then holds the reading before the first step to that count: each judgment of a label loops over the labels a reading holds, so a scenario that read none would pass every step.
+
 ## Following the cursor
 
 A presentation that answers a scroll must not scroll the page. The window is taller than the viewport by the overscan, and once the range has scrolled out of view the cursor stays on its first or last row, so a follow there would pull the page back against the gesture. The refit counts the user's acts ([Acts](runtime-nvim-decisions-edit-in-place.md#acts)), and the page compares the count.

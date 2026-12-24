@@ -26,9 +26,24 @@ Last verified at commit `18aeac9940654a279985621d05dd73a77452768e`.
 
   That a glyph is drawn from it is inferred from the font stack, which the bundled families win over system fonts by spec, and not measured: OCR reads no font, and a host-fallback comparison is host-dependent, since WebKit's sandbox does not bind the devShell's `FONTCONFIG_FILE`. For Latin Modern Math alone it is measured: deleting its rule from the `CSSOM` moved a `Latin Modern Math` span 598.58 → 662.20 px.
 
-- **A table cell's subscript.** `check` in [`dom_metrics.rs`](../../../../crates/wolf-core/src/markdown/dom_metrics.rs) judges a subscript in a table cell against its cell's line as it judges a superscript there ([Superscript leading](../../../../specs/markdown-stylesheet.md#superscript-leading)), but no stylesheet fixture holds one, so neither engine's DOM test lays one out.
+- **A footnote definition that ends with a table.** Its box ends with the table's, a pixel past a grid line, since the table's bottom margin collapses through the definition, so `check` in [`dom_metrics.rs`](../../../../crates/wolf-core/src/markdown/dom_metrics.rs) fails the definition under [Baseline grid](../../../../specs/markdown-stylesheet.md#baseline-grid), which spares only a table's own bottom. So `footnotes.markdown`'s note that opens with a table goes on with a paragraph, and no fixture holds one that ends with its table.
 
-- **A footnote definition in a quote or a list item.** No stylesheet fixture holds one, so that its label floats beside its first paragraph there, as it did in a `WKWebView` render of `> [^1]: …` and `- [^2]: …`, whose notes each read one line tall, is a reading no test repeats, and WebKitGTK was not probed.
+  From the repository root this printed the note's top and bottom below the body's top, the table's height and bottom margin, and the top of the paragraph after the note: `[48,169,97,"23px",192]` in `WKWebView` and in WebKitGTK.
+
+  ```sh
+  p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
+  printf 'A reference.[^1]\n\n[^1]: | a | b |\n    | - | - |\n    | 1 | 2 |\n\nAfter the note.\n' >"$p/fn.md"
+  cat >"$p/read.js" <<'END'
+  const top = document.body.getBoundingClientRect().top;
+  const note = document.querySelector('.footnote-definition').getBoundingClientRect();
+  const table = document.querySelector('.footnote-definition table');
+  const after = document.querySelector('.footnote-definition ~ p').getBoundingClientRect();
+  return [note.top - top, note.bottom - top, table.getBoundingClientRect().height, getComputedStyle(table).marginBottom, after.top - top];
+  END
+  nix develop --command tools/webview-probe.sh --markdown "$p/fn.md" --js-file "$p/read.js"
+  ```
+
+- **A cell's line in a row where another cell wraps.** `check` in [`dom_metrics.rs`](../../../../crates/wolf-core/src/markdown/dom_metrics.rs) judges a cell's script against a line that starts below the cell's top padding, while `th` and `td` compute `vertical-align: middle` on both engines, so in a row where one cell wraps, a shorter cell's text is centred and its script would be judged against the wrong line. No stylesheet fixture's cell wraps, as each table there passes [Border compensation](../../../../specs/markdown-stylesheet.md#border-compensation), so no test meets it.
 
 - **The pinned fontconfig does not reach the preview's web process.** Measured: only the WebKit smokes' cages, those holding `webkitgtk/`, log `Fontconfig error: Cannot load default config file: File not found: <TMPDIR>/wolf-fonts.*.conf`, though the file exists. The inference is that the web process's sandbox cannot see the nix-shell `TMPDIR`, so what the preview resolves through fontconfig, outside its bundled families, comes from the default configuration. No smoke that OCRs preview text may assume the pinned fonts.
 - **The view's own background.** `apply_preview_frame` gives a page's web view `Normal`'s background, which WebKitGTK documents as what it paints before the page renders, but no smoke captures a view between its creation and its first render, and the page's own background covers it from then on.
