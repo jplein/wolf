@@ -730,7 +730,7 @@ fn the_footnotes_word_takes_one_count_once() {
     for (case, block, refused) in [
         ("a count of 2", "footnotes 2", false),
         ("a count of 0", "footnotes 0", true),
-        ("given twice", "footnotes 1\nfootnotes 1", true),
+        ("a count given twice", "footnotes 1\nfootnotes 1", true),
     ] {
         let text = format!("Alpha.\n\n<!-- expect\n{block}\nactivate Alpha 24\n-->\n");
         match (Fixture::parse(&text), refused) {
