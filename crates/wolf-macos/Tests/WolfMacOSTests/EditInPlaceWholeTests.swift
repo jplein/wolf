@@ -76,8 +76,9 @@ final class EditInPlaceWholeTests: XCTestCase {
   /// `scrollHeight`, the cell's height while no fixed slot stands, the hidden units, the range's
   /// slot's viewport top and bottom and its cursor's viewport top, the fixed slot's rect, whether
   /// its parent lies in a `.wolf-slot`, and its rows' viewport tops and texts, the texts of the
-  /// range's rows, the grid and the column. It reads an element as tagged only when its `data-wolf-unit` carries the key the
-  /// body's first node declares (specs/markdown-stylesheet.md#the-key).
+  /// range's rows, the grid and the column. It reads an element as tagged only when its
+  /// `data-wolf-unit` carries the key the body's first node declares
+  /// (specs/markdown-stylesheet.md#the-key).
   private static let wholeScript = """
     const logic = window.__wolfInPlace;
     const first = document.body.firstChild;

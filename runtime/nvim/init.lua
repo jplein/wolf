@@ -839,7 +839,7 @@ local function refit(win, can_act)
 	if refit_chan == nil or not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
 		return false
 	end
-	-- A window shown whole sends the refit that opens its line and the first after the line ran.
+	-- A window shown whole sends the refit that shows it whole and the first after the line ran.
 	-- See specs/edit-in-place.md#a-search-command-line
 	local whole = whole_line ~= nil and whole_line.win == win
 	if whole and whole_line.sent and not whole_line.closed then
