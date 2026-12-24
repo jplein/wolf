@@ -429,9 +429,9 @@ pub const PREVIEW_CSP: &str = concat!(
 ///
 /// [`PreviewTheme::Traditional`] is the default, and what [`PreviewTheme::from_name`] answers for
 /// a name no theme has. A pane that first previews takes the stored default, not
-/// `PreviewTheme::default` (`specs/pane-model.md#preview-themes`). Every theme takes every colour from the custom properties
-/// [`preview_colour_properties`] writes and a front-end puts on the page's root element (see
-/// [`preview_page`]), and each colour of its palettes, a dark one and a
+/// `PreviewTheme::default` (`specs/pane-model.md#preview-themes`). Every theme takes every colour
+/// from the custom properties [`preview_colour_properties`] writes and a front-end puts on the
+/// page's root element (see [`preview_page`]), and each colour of its palettes, a dark one and a
 /// `prefers-color-scheme: light` one, applies only while the root carries none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PreviewTheme {
