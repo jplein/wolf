@@ -74,7 +74,9 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **[`wolf_show_slice`](../../specs/edit-in-place.md#the-slice) moves the cursor before it sets the view, and in a selection moves none** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-slice)).
 
-**Nothing pins a window [shown whole](../../specs/edit-in-place.md#a-search-command-line) for a search line between the refit that opens the line and the first after the line ran, and every refit between the two sends nothing** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-window-shown-whole)).
+**Nothing pins a window [shown whole](../../specs/edit-in-place.md#a-search-command-line) for a search line between the refit that shows the window whole and the first after the line ran, and every refit between the two sends nothing** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-window-shown-whole)).
+
+**Wolf sets neither `'incsearch'` nor `'inccommand'`, and a `:` line shows its window whole only from the change at which it previews or moves the view beyond the lines of the active range that the window shows ([A colon line](../../specs/edit-in-place.md#a-colon-line))** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#a-colon-line)).
 
 **The [remapped scroll commands](../../specs/edit-in-place.md#vims-scroll-commands) are global mappings, defined as `init.lua` loads, that decide by the current window** ([why](../../notes/runtime-nvim-decisions-scroll-commands.md#the-scroll-commands)).
 
@@ -90,6 +92,8 @@ A user file that never returns fails the tab's start once core's time limit elap
 - A quit, close or split that another command runs, such as `vim.cmd`, `:execute`, `:global`, `:windo` or a `<Cmd>` map, reaches Neovim's own command: a split gets no pane, and a quit of the last window exits Neovim.
 - The remapped `H`, `M` and `L` add no jump, so `<C-o>` does not return from one.
 - The search matches a page paints differ from Neovim's own ([Search matches](../../specs/edit-in-place.md#search-matches)).
+- The turn of a `:` line reads no substitute's trailing `[count]`, so `:s/a/b/ 3` previews in place.
+- A preview that adds or removes lines outside the active range, as one typed in another window can, leaves the frame's `last_line`, and so its rows, off by them while it stands ([A preview's rows](../../specs/edit-in-place.md#a-previews-rows)).
 - A `:qa` that a session server refuses for a running program has already ended the tab's waits with `0`.
 - `:q!` on a pane that is not the tab's last hides its buffer with the changes, where Neovim's own unloads it, so a later `:q!` on the last pane refuses on that buffer with E162.
 - The tabpage lockout is best-effort: obscure typed variants, user abbreviations of the `:tab*` commands and scripted `nvim_*` tabpage calls are not caught.

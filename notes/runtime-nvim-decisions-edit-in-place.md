@@ -2,7 +2,7 @@
 
 Last verified at commit `81580b08a835de115ca36befff675437b863839c`.
 
-A part of [the decisions of `runtime/nvim/`](runtime-nvim-decisions.md), the rationale behind the decisions of [`runtime/nvim/README.md`](../runtime/nvim/README.md) that concern a window that edits in place: which windows those are, their unit tables, the refit and the acts it counts, the slice, and the window shown whole for a search line. Those of its scroll commands are in [another part](runtime-nvim-decisions-scroll-commands.md).
+A part of [the decisions of `runtime/nvim/`](runtime-nvim-decisions.md), the rationale behind the decisions of [`runtime/nvim/README.md`](../runtime/nvim/README.md) that concern a window that edits in place: which windows those are, their unit tables, the refit and the acts it counts, the slice, and the window shown whole for a search line, a `:` line among them. Those of its scroll commands are in [another part](runtime-nvim-decisions-scroll-commands.md).
 
 ## In-place windows
 
@@ -105,12 +105,28 @@ Wolf shows the window as Neovim draws it because nothing tells Wolf which lines 
 
 A page that drew the rows among the rendered units would place lines from outside the active range where the range stands, so it draws every row of the grid over the viewport.
 
-Every refit of the window but the one that opens the line and the first after it ran sends nothing, since one would read the cursor Neovim's incremental search moved: without that, a table taken mid-line framed the match's unit.
+Every refit of the window but the one that shows it whole and the first after the line ran sends nothing, since one would read the cursor Neovim's incremental search moved: without that, a table taken mid-line framed the match's unit.
 
 The `ModeChanged` refit as the line closes sends nothing, because Neovim fires it with the cursor and view put back where the line opened, before the line runs ([The events around a line's close](edit-in-place-measurements-search.md#the-events-around-a-lines-close)). A frame there would send the page back to the range the line opened from before the landing frame: without the skip, `v/zeta<CR>` sent that range's frame before the selection's.
 
 `<Esc>`, a search that finds nothing and one that lands on its own start move no cursor, so no `CursorMoved` refit ends the state. `SafeState` runs after each, `E486` included, so its handler ends a closed state that no refit ended.
 
-No view is set as the line opens. `'incsearch'` puts back at the first typed key the view it saved before `CmdlineEnter` ran, and in Wolf the opening refit's own pin undoes a view set before it, while one set after it reaches no grid until a key redraws ([A view set as the line opens](edit-in-place-measurements-search.md#a-view-set-as-the-line-opens)).
+No view is set as the line opens, since `'incsearch'` puts back at the first typed key the view it saved before `CmdlineEnter` ran ([A view set as the line opens](edit-in-place-measurements-search.md#a-view-set-as-the-line-opens)).
 
-A `/` line needs no cursor return of Wolf's: Neovim puts the cursor back where the line opened before the line runs. A `:` line keeps its return because a slice can move the cursor while it is held, and a window shown whole takes no slice. The state belongs to the line's `v:event.cmdlevel`, as the hold does, for the reason [A nested line](edit-in-place-measurements-search.md#a-nested-line) gives.
+The refit that shows the window whole pins nothing, and names the range of the cursor recorded as the line opened. At a `:` line's turn Neovim's incremental search can have moved the cursor and the view already, so a pin would move the view the page turns from, and the cursor's units would name a range the line did not open from. A `/` or `?` line turns in `CmdlineEnter`, before anything moved, where both read the same.
+
+A `/` line needs no cursor return of Wolf's, since Neovim puts the cursor back where the line opened before the line runs. Every `:` line from such a window keeps its return, turned or not: a slice can move the cursor while the line is open before it turns, and Neovim's incremental search puts the cursor back but its preview does not. For a turned line it is harmless, since `<CR>` and `<Esc>` find the cursor where Neovim's own restore puts it ([A colon line's close](edit-in-place-measurements-colon.md#a-colon-lines-close)).
+
+The state belongs to the line's `v:event.cmdlevel`, as the cursor return does, for the reason [A nested line](edit-in-place-measurements-search.md#a-nested-line) gives.
+
+### A colon line
+
+A `:` line turns in `CmdlineChanged` because Neovim draws a key's preview and moves the view before it runs, but flushes those rows after it, so the turning frame and its flush reach core before any row that draws a line outside the range ([measurement](edit-in-place-measurements-colon.md#the-order-of-a-keys-preview-and-cmdlinechanged)). No earlier hook is needed, and no flush shows a moved row with a frame that is not whole.
+
+A built-in command turns only once its parse has an argument. `:%s` with no argument previews nothing, a repeat included, and parses as `substitute` while it can still grow into `:%so` or `:%sort`, so waiting keeps `:'<,'>so` from flashing and is no later than Neovim's first move. A user command with a preview turns on its name, since Neovim previews it with no argument ([measurement](edit-in-place-measurements-colon.md#which-commands-move-the-view)).
+
+The rule reads the lines of the active range that the window shows, not the whole range. For a range that fits the window the two are the same, since the window's top is pinned to its first line. In a range taller than the window, `:1,31s/row 20/X` lies inside the range but off the window's view, and Neovim moves the view to it, which would draw lines of the range at the wrong rows of the slot ([measurement](edit-in-place-measurements-colon.md#a-range-taller-than-the-window)).
+
+A preview's rows are measured in a decoration provider's `on_win`, since a preview's text stands only while Neovim redraws: `CmdlineChanged` reads the buffer's own text, and `on_win` the preview's ([measurement](edit-in-place-measurements-colon.md#a-previews-rows)).
+
+The range's lines come from the last frame sent, since a preview's edits move the unit marks, and its last line moves by the lines the text gained or lost, which lie in the range for a line that has not turned. The follower sends after the line closes too, until a frame says the last refit's rows again, so the rows after `<Esc>` are the buffer's own.
