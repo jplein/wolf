@@ -27,7 +27,7 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 | [`src/session/`](src/session/README.md) | The session protocol, its server endpoint, the registry of the servers' sockets, the daemon, the servers' saved state, the client, and its channels to another machine with the broker that answers them. |
 | [`src/bin/`](src/README.md#opening-files-from-outside-wolf) | The `wolf` command; `wolf internal-server`, a session server's process; and `wolf internal-broker` and `wolf internal-attach`, the remote ends of a client's channels. |
 | [`tests/`](tests/README.md) | Integration tests, most against a real Neovim process, and how to add one. |
-| `examples/` | `grid_dump`, a headless smoke dump of a core against the pinned nvim; `local_hop`, run by the gates, which times keystroke to flush in process and through a session server and exits non-zero over `HOP_LIMIT`; and `remote_probe`, a person's timed run against a real machine over `ssh`. |
+| `examples/` | `grid_dump`, a headless smoke dump of a core against the pinned nvim; `local_hop`, run by the gates, which times keystroke to flush in process and through a session server and exits non-zero over `HOP_LIMIT`; `search_paint_cost`, run optimized by a person, which times one `projection::search_paint` call over a buffer whose matches are at `MATCH_LIMIT`; and `remote_probe`, a person's timed run against a real machine over `ssh`. |
 
 ## The public surface
 

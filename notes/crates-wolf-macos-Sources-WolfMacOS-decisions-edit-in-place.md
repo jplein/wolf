@@ -102,6 +102,8 @@ A press on an edit-in-place page goes to core as [Clicks](../specs/edit-in-place
 
 The container asks every drag, not only those of a gesture pressed on a cell: it reads no answer, and core tells the page's own selection from a click by a drag after a press on rendered text.
 
+The script posts no drag at the point it last posted, the rule of GNOME's `PAGE_MOUSE_JS` for the reason [its note](crates-wolf-gnome-src-preview-decisions.md#a-press-on-an-edit-in-place-page) gives, since a seam that ports a wolf-gnome counterpart keeps its rule ([`WolfKeyMap`'s conventions](../crates/wolf-macos/Sources/WolfKeyMap/README.md#conventions)).
+
 A drag that starts on rendered text is the web view's. WebKit makes the page's selection, which `PreviewCopySeam.selectionScriptJS` pushes and Copy reads through `activePaneSelection`, and core makes no click of a press a drag followed. A press on the slot's rows starts none, since the page logic cancels it ([The rows](../specs/edit-in-place-page.md#the-rows)).
 
 ## The skipped grid

@@ -2,7 +2,7 @@
 
 Last verified at commit `447a157ccc4865b7be0375f573ff1bdb7a3239a0`.
 
-It holds the measurements behind the search matches an edit-in-place page paints and its tentative match: which events follow each search command, what a send of the matches costs, what `matchbufline()` finds, and the view while a search pattern is typed. Each ran as the opening of [Edit in place measurements](edit-in-place-measurements.md) says of that note's.
+It holds the measurements behind the search matches an edit-in-place page paints and its tentative match: which events follow each search command, what a send of the matches and a window's match string cost, what `matchbufline()` finds, a write's tick, and the view while a search pattern is typed. Each ran as the opening of [Edit in place measurements](edit-in-place-measurements.md) says of that note's.
 
 ## Search matches
 
@@ -158,6 +158,34 @@ On Linux it ran through `regina on linux -- sh -c` with the same heredoc. At 5,0
 
 At 10,000 the alternation reached 12.60 ms on macOS.
 
+### What `search_paint` costs
+
+`crates/wolf-core/examples/search_paint_cost.rs` times one `search_paint` call, on one snapshot of a core over a real Neovim, for a window whose buffer's matches are cut at `MATCH_LIMIT`. Each run printed one line. On macOS, three runs of:
+
+```sh
+nix develop --command bazel run -c opt //crates/wolf-core:search_paint_cost
+```
+
+```text
+search_paint: 5000 matches, a string of 78958 bytes: n=200 min=311us median=327us p90=337us max=364us
+search_paint: 5000 matches, a string of 78958 bytes: n=200 min=307us median=322us p90=331us max=336us
+search_paint: 5000 matches, a string of 78958 bytes: n=200 min=300us median=316us p90=326us max=349us
+```
+
+On Linux:
+
+```sh
+regina on linux -- sh -c 'for i in 1 2 3; do cargo run --release --locked -p wolf-core --example search_paint_cost 2>/dev/null; echo "exit=$?"; done'
+```
+
+```text
+search_paint: 5000 matches, a string of 78958 bytes: n=200 min=316us median=321us p90=326us max=409us
+search_paint: 5000 matches, a string of 78958 bytes: n=200 min=325us median=329us p90=333us max=385us
+search_paint: 5000 matches, a string of 78958 bytes: n=200 min=316us median=322us p90=329us max=575us
+```
+
+Every run exited 0. A memo of each window's last string is warranted only once the lowest of the three medians passes 1,000 µs on either worker. They are 316 µs on macOS and 321 µs on Linux, so `search_paint` holds no memo and builds its string at each call.
+
 ### What `matchbufline()` finds
 
 ```sh
@@ -230,6 +258,22 @@ nix develop --command tools/nvim-probe.sh --ui 30x3 --wolf --hl --only grid_line
 After `/Alpha` it printed `[["Alpha",19]]`, `smartcase` leaving `alpha` plain. After `*` it printed `[["Alpha",36],[" ",0],["alpha",19]]`: Neovim's highlight drops `smartcase` after `*`, and id 19 marks the cursor's match.
 
 Run with `--only '' --eval "[synIDattr(synIDtrans(hlID('Search')),'bg#'), synIDattr(synIDtrans(hlID('CurSearch')),'bg#')]"`, it printed `["#6b5300","#fce094"]` under the checkout's runtime. The cursor's match draws in `CurSearch`, so a test of the `Search` background reads a second match in the active unit, and reads both colours live.
+
+### A write's tick
+
+`:w` raises `changedtick` only when it resets `'modified'`. Over a file written as `printf 'alpha one\n\nbeta two\n' >"$p/doc.md"`:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x6 --wolf --only '' --ex "e $p/doc.md" --keys '/alpha<CR>' --eval 'b:changedtick' --keys ':w<CR>' --eval 'b:changedtick' --eval '&modified' --keys '/beta<CR>' --eval 'b:changedtick' --keys ':w<CR>' --eval 'b:changedtick'
+```
+
+It printed `2`, `2`, `0`, `2` and `2`: a write of a buffer that is not modified leaves its tick. These are the keys of `edit_in_place_search.rs`'s SM12, over the same file:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x6 --wolf --only '' --keys ":e $p/doc.md<CR>" --keys '/alpha<CR>' --eval '[b:changedtick, &modified]' --keys ':set modified<CR>' --eval '[b:changedtick, &modified]' --keys ':w<CR>' --eval '[b:changedtick, &modified]' --keys '/beta<CR>' --eval '[b:changedtick, &modified]'
+```
+
+It printed `[2,0]`, `[2,1]`, `[3,0]` and `[3,0]`. `:set modified` leaves the tick, `:w` raises it by one with no change to the text, and `/beta<CR>` leaves it.
 
 ## The view during incremental search
 
@@ -395,6 +439,31 @@ After `:nohlsearch`, `/alp` drew rows 0, 2 and 3 as `[["alp",59]]`, `[["alp",19]
 
 #### Overlapping matches
 
+These ran under a runtime that holds both options. `line.lua` lists one unit, the line `g:line`, in place, and `linetable.lua` gives it its table. Each case ran from one end of the line:
+
+```sh
+for line in aaa aaaa; do for c in 1 ${#line}; do for d in / '?'; do echo "== $line col $((c-1)) ${d}aa"; nix develop --command tools/nvim-probe.sh --ui 40x6 --wolf --only wolf_search_matches \
+  --ex "let g:line = \"$line\"" --lua "$p/line.lua" --lua "$p/linetable.lua" --ex "call cursor(1, $c)" \
+  --keys "${d}aa" --eval '"typed"' --keys '<CR>' --eval '[line("."), col(".") - 1]'; done; done; done
+```
+
+Each case's reading is the `current` of the last `wolf_search_matches` before `"typed"`, as a line, a byte and a length, beside the cursor after `<CR>`, as a line and a 0-based byte:
+
+| Case                    | Current   | After `<CR>` |
+| ----------------------- | --------- | ------------ |
+| `aaa`, column 0, `/aa`  | `[1,0,2]` | `[1,0]`      |
+| `aaa`, column 0, `?aa`  | `[1,0,2]` | `[1,0]`      |
+| `aaa`, column 2, `/aa`  | `[1,0,2]` | `[1,0]`      |
+| `aaa`, column 2, `?aa`  | `[1,0,2]` | `[1,0]`      |
+| `aaaa`, column 0, `/aa` | `[1,2,2]` | `[1,2]`      |
+| `aaaa`, column 0, `?aa` | `[1,2,2]` | `[1,2]`      |
+| `aaaa`, column 3, `/aa` | `[1,0,2]` | `[1,0]`      |
+| `aaaa`, column 3, `?aa` | `[1,2,2]` | `[1,2]`      |
+
+So under Wolf's runtime the current match is where `<CR>` lands in each case. `--eval '&cpoptions'` under `--wolf` printed `"aABceFs_"`: while `'cpoptions'` holds `c`, Neovim's own search goes on past a match at the cursor from that match's end, and so skips overlapping matches as `matchbufline()` does.
+
+The same command with `--ex 'set cpoptions-=c'` before its `--ex "let g:line …"` read every current match as above, and the cursor after `<CR>`, in the table's order, as `[1,1]`, `[1,1]`, `[1,0]`, `[1,1]`, `[1,1]`, `[1,2]`, `[1,0]` and `[1,2]`. So without `c` four cases differ: `aaa` from column 0 for both directions, `aaa` from column 2 for `?aa`, and `aaaa` from column 0 for `/aa`.
+
 #### A nested line
 
 ```sh
@@ -507,6 +576,15 @@ vim.api.nvim_create_autocmd("CmdlineChanged", { group = g, callback = function()
   end
 end })
 EOF
+cat > "$p/line.lua" <<'EOF'
+-- One unit, the line `g:line`, listed in place.
+vim.cmd("edit doc.md")
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { vim.g.line })
+wolf_set_in_place({ vim.api.nvim_get_current_win() })
+EOF
+cat > "$p/linetable.lua" <<'EOF'
+return wolf_set_unit_table(vim.api.nvim_get_current_buf(), vim.b.changedtick, { { 1, 1 } })
+EOF
 ```
 
 The `matchdelete` run used these:
@@ -520,4 +598,5 @@ EOF
 cat > "$p/redraw.lua" <<'EOF'
 vim.api.nvim__redraw({ win = vim.api.nvim_get_current_win(), valid = true, flush = true })
 return "redrawn"
+EOF
 ```

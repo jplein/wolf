@@ -52,6 +52,24 @@ nix develop --command tools/nvim-probe.sh --ui 40x6 --hl --only grid_line --ex '
 
 After the lines Neovim draws at its start, it printed `"n"`, then `grid_line 2 0 2 [["pha beta gamma",44]]` and `grid_line 2 1 0 [["delta ",44],["",0]]` with the statusline's, then `"v"`. A release at another cell after a press, with no drag between, makes the Visual selection a drag to that cell makes, so a test of a drag's forwarding reads the selection before the release. The `Visual` run of the cursor's row ends before the cursor's cell, column 6, so a test of the rows' paint expects none there.
 
+### Modifiers and the click count under Wolf's runtime
+
+Each case ran in a Neovim of its own, so that Neovim's own click timing makes no multi-click of two presses. The modifier is what `press_modifier` in `crates/wolf-core/src/input.rs` sends: the count, then `mouse_modifier`'s `C-` and `S-`.
+
+```sh
+for m in 2 ''; do nix develop --command tools/nvim-probe.sh --wolf --ui 40x6 --only '' --ex 'call setline(1, ["Bravo paragraph one", "bravo paragraph two"])' --ex "lua vim.api.nvim_input_mouse(\"left\", \"press\", \"$m\", 2, 0, 8) vim.api.nvim_input_mouse(\"left\", \"release\", \"\", 2, 0, 8)" --eval '[mode(1), line("v"), col("v"), line("."), col(".")]'; done
+for m in S- C-; do nix develop --command tools/nvim-probe.sh --wolf --ui 40x6 --only '' --ex 'call setline(1, ["Bravo paragraph one", "bravo paragraph two"])' --ex 'call cursor(1, 1)' --ex "lua vim.api.nvim_input_mouse(\"left\", \"press\", \"$m\", 2, 1, 6) vim.api.nvim_input_mouse(\"left\", \"release\", \"\", 2, 1, 6)" --eval '[mode(1), line("v"), col("v"), line("."), col("."), v:errmsg]'; done
+```
+
+It printed:
+
+- `["v",1,7,1,15]`: a press counted `2` on `paragraph` selects it, columns 7 to 15;
+- `["n",1,9,1,9]`: a plain press there places the cursor at the cell;
+- `["v",1,1,2,7,""]`: a Shift press extends a selection from the cursor to the cell;
+- `["n",2,7,2,7,"E426: Tag not found: paragraph"]`: a Ctrl press jumps to a tag and selects nothing.
+
+`--eval '[&mouse, &mousemodel]'` under `--wolf` printed `["a","popup_setpos"]`.
+
 ## The caret functions
 
 These ran in the probe's page, 800 px wide, on both engines. Each pair of answers is `caretPositionFromPoint`'s and then `caretRangeFromPoint`'s, each as `[text or node name, offset]`.
@@ -506,7 +524,73 @@ So after a press that focuses its pane, and the present that follows, WebKitGTK 
 
 ### The click smokes' view
 
-A run of `edit_in_place_click.rs`'s `clicks_on_an_edit_in_place_page_reach_neovim_under_cage`, on the Linux worker, read the page's `innerHeight` as 537 px, where the pane area's height less the strip's is 581 px. The view's origin is nonetheless the area's corner moved down by the strip's height: a hover at (508, 384) of the output reached the page at (257, 245) in both of the file's smokes, which each check it. What takes the 44 px below the view was not measured.
+A run of `edit_in_place_click.rs`'s `clicks_on_an_edit_in_place_page_reach_neovim_under_cage`, on the Linux worker, read the page's `innerHeight` as 537 px, where `preview_theme_pane_area()`'s height less the statusbar strip's is 581 px. The view's origin is nonetheless the area's corner moved down by the strip's height: a hover at (508, 384) of the output reached the page at (257, 245) in both of the file's smokes, which each check it.
+
+The 44 px below the view are the tab's command-line strip. The same smoke ran with an edit to `present_page_frame` in `crates/wolf-gnome/src/pane_view/preview.rs` that, after its first snapshot read and again two seconds on, writes each widget from the web view up to the root, and each child of each, to a file under `target/`, since a passing smoke deletes its cage log. It ran as `regina on linux -- sh -c "$(cat "$S/item8.sh")"`, with `item8.sh`:
+
+```sh
+cat > target/item8.rs <<'RS'
+        {
+            static DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            fn dump(when: &str, view: &gtk::Widget) {
+                let Some(root) = view.root() else { return };
+                let root: gtk::Widget = root.upcast();
+                let line = |w: &gtk::Widget, depth: &str| {
+                    let top = w.compute_point(&root, &gtk::graphene::Point::new(0.0, 0.0)).map(|p| p.y());
+                    { use std::io::Write as _; let mut f = std::fs::OpenOptions::new().create(true).append(true).open("/workspace/target/item8.dump").unwrap(); let _ = writeln!(f,
+                        "wolf-item8: {when} {depth} {} css={} top={top:?} height={} margin={}/{} visible={}",
+                        w.type_().name(), w.css_name(), w.height(), w.margin_top(), w.margin_bottom(), w.is_visible()
+                    ); }
+                };
+                let mut at = Some(view.clone());
+                while let Some(w) = at {
+                    line(&w, "ancestor");
+                    let mut c = w.first_child();
+                    while let Some(child) = c {
+                        line(&child, "  child");
+                        c = child.next_sibling();
+                    }
+                    at = w.parent();
+                }
+            }
+            if !DUMPED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                let w: gtk::Widget = view.clone().upcast();
+                dump("now", &w);
+                glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || dump("later", &w));
+            }
+        }
+RS
+perl -0pi -e 'BEGIN { local $/; open my $f, "<", "target/item8.rs" or die; $::ins = <$f>; } s/(        let Some\(\(named, html, p, paint\)\) = read else \{\n            return;\n        \};\n)/$1$::ins/ or die "no anchor"' crates/wolf-gnome/src/pane_view/preview.rs && git diff --stat && git diff crates/wolf-gnome/src/pane_view/preview.rs
+rm -f target/item8.dump
+cargo build -p wolf-core --bin wolf 2>&1 | tail -1
+TMPDIR=$(mktemp -d /tmp/w.XXXXXX) cargo test -p wolf-gnome --test smoke_headless -- --exact edit_in_place_click::clicks_on_an_edit_in_place_page_reach_neovim_under_cage --nocapture >target/item8.log 2>&1; echo "exit=$?"
+grep -E '^error|^warning: unused|-->' target/item8.log | head -20
+cat target/item8.dump
+grep -n -o '"innerHeight":[0-9.]*\|innerHeight[^,]*' target/item8.log | head -5
+grep -n 'test result' target/item8.log
+```
+
+The smoke passed. Its first dump read, with the overlay's hidden children and the window's tail cut:
+
+```text
+wolf-item8: now ancestor WebKitWebView css=webkitwebview top=Some(139.0) height=537 margin=92/0 visible=true
+wolf-item8: now ancestor GtkOverlay css=overlay top=Some(47.0) height=629 margin=0/0 visible=true
+wolf-item8: now   child GtkDrawingArea css=widget top=Some(47.0) height=629 margin=0/0 visible=true
+wolf-item8: now   child WebKitWebView css=webkitwebview top=Some(139.0) height=537 margin=92/0 visible=true
+wolf-item8: now ancestor GtkBox css=box top=Some(47.0) height=629 margin=0/0 visible=true
+wolf-item8: now ancestor GtkBox css=box top=Some(47.0) height=673 margin=0/0 visible=true
+wolf-item8: now   child GtkBox css=box top=Some(47.0) height=629 margin=0/0 visible=true
+wolf-item8: now   child GtkDrawingArea css=widget top=Some(676.0) height=44 margin=0/0 visible=true
+wolf-item8: now ancestor AdwTabView css=tabview top=Some(47.0) height=673 margin=0/0 visible=true
+wolf-item8: now ancestor GtkPaned css=paned top=Some(47.0) height=673 margin=0/0 visible=true
+wolf-item8: now ancestor GtkBox css=box top=Some(0.0) height=720 margin=0/0 visible=true
+wolf-item8: now   child AdwHeaderBar css=headerbar top=Some(0.0) height=47 margin=0/0 visible=true
+wolf-item8: now   child AdwTabBar css=tabbar top=Some(47.0) height=0 margin=0/0 visible=true
+wolf-item8: now   child GtkPaned css=paned top=Some(47.0) height=673 margin=0/0 visible=true
+wolf-item8: now ancestor AdwApplicationWindow css=window top=Some(0.0) height=720 margin=0/0 visible=true
+```
+
+The second dump read the same. The 673 px `GtkBox` is `pane_view::build`'s container, which appends the pane area, the 629 px `GtkBox`, and then `cmdline_area`, whose height is `strip_height(metrics.cell_h)`. The view's top margin is `self.statusbar.height`, and 629 − 92 = 537, so the view fills its overlay host less the statusbar strip. `preview_theme_pane_area()`'s height, `output_h - OVERLAY_ORIGIN_Y_EXPECTED`, is the container's 673 px, so it counts the command-line strip.
 
 ## What `hit()` costs
 
