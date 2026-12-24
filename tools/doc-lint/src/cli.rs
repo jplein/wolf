@@ -4,7 +4,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::strip::first_difference;
-use crate::{check_files, check_root, language_for, strip_comments, Finding, Rule, WalkConfig};
+use crate::{
+    check_files, check_root, language_for, lost_sentences, strip_comments, Finding, Rule,
+    WalkConfig,
+};
 
 const USAGE: &str = "usage:
   doc-lint --root <dir>            every rule over the tree under <dir>
@@ -14,7 +17,9 @@ const USAGE: &str = "usage:
   doc-lint --root <dir> --files <path>...
                                    the same, relative to <dir>
   doc-lint strip <file>            the file with every comment removed
-  doc-lint same-code <old> <new>   exit 0 when the two differ only in comments";
+  doc-lint same-code <old> <new>   exit 0 when the two differ only in comments
+  doc-lint lost-sentences <before> <after> [<path>...]
+                                   the sentences a change of Markdown lost or doubled";
 
 /// Runs the CLI on `args` (without the program name) and returns the exit code.
 ///
@@ -32,6 +37,9 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         ["--files", files @ ..] => files_mode(Path::new("."), files, out, err),
         ["strip", file] => strip_mode(file, out, err),
         ["same-code", old, new] => same_code_mode(old, new, out, err),
+        ["lost-sentences", before, after, filters @ ..] => {
+            lost_sentences_mode(before, after, filters, out, err)
+        }
         ["-h" | "--help"] => {
             let _ = writeln!(out, "{USAGE}");
             0
@@ -141,6 +149,30 @@ fn same_code_mode(old: &str, new: &str, out: &mut dyn Write, err: &mut dyn Write
             let _ = writeln!(out, "- {was}");
             let _ = writeln!(out, "+ {is}");
             1
+        }
+    }
+}
+
+/// `lost-sentences` over the trees `before` and `after`: each change, then the counts.
+fn lost_sentences_mode(
+    before: &str,
+    after: &str,
+    filters: &[&str],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    match lost_sentences(Path::new(before), Path::new(after), filters) {
+        Ok(changes) => {
+            let lost = changes.iter().filter(|c| c.is_lost()).count();
+            for change in &changes {
+                let _ = writeln!(out, "{change}");
+            }
+            let _ = writeln!(out, "{lost} lost, {} doubled", changes.len() - lost);
+            i32::from(!changes.is_empty())
+        }
+        Err(e) => {
+            let _ = writeln!(err, "doc-lint: {e}");
+            2
         }
     }
 }

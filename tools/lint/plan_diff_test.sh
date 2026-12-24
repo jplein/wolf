@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs tools/plan-diff.sh against throwaway checkouts, plans and files, and asserts each case's
-# exit status, its exact FAIL: or ERROR: line and what it left in the plan or file; bash 3.2 safe.
+# exit status, its exact FAIL: or ERROR: line and what it left; on macOS under bash 3.2, BSD awk.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -48,14 +48,38 @@ fail() {
   failures=$((failures + 1))
 }
 
-# run LABEL CWD ARG...: runs the script by path from CWD, so its shebang and mode are exercised.
+# The macOS dev shell puts bash 5 and gawk first; compat, first on the script's PATH, puts back
+# /bin/bash 3.2 and BSD awk there, which the script must run under too.
+compat=""
+if [[ "$(uname -s)" == Darwin && -x /bin/bash && -x /usr/bin/awk ]]; then
+  compat="${root}/compat"
+  mkdir -p "${compat}"
+  ln -s /bin/bash "${compat}/bash"
+  ln -s /usr/bin/awk "${compat}/awk"
+  got_bash="$(PATH="${compat}:${PATH}" && bash -c 'echo "${BASH_VERSINFO[0]}"')"
+  got_awk="$(PATH="${compat}:${PATH}" && awk --version 2>&1 | head -n 1)"
+  checks=$((checks + 1))
+  if [[ "${got_bash}" != 3 || "${got_awk}" != "awk version"* ]]; then
+    fail "premise: under the compat PATH bash's major version is '${got_bash}', want 3, and awk" \
+      "--version prints '${got_awk}', want 'awk version ...': so the cases would not run under" \
+      "macOS /bin/bash 3.2 and BSD awk"
+  fi
+fi
+
+# run LABEL CWD ARG...: runs the script by path from CWD, so its shebang and mode are exercised,
+# with compat first on its PATH when there is one.
 run() {
   label="$1"
   local cwd="$2"
   shift 2
   before="${failures}"
   status=0
-  (cd "${cwd}" && exec "${script}" "$@") </dev/null >"${out}" 2>"${err}" || status=$?
+  if [[ -n "${compat}" ]]; then
+    (cd "${cwd}" && PATH="${compat}:${PATH}" && exec "${script}" "$@") </dev/null >"${out}" \
+      2>"${err}" || status=$?
+  else
+    (cd "${cwd}" && exec "${script}" "$@") </dev/null >"${out}" 2>"${err}" || status=$?
+  fi
 }
 
 done_run() {
@@ -421,6 +445,338 @@ run "T11(c) replace without NEW" "${rdir}" replace f.txt old.txt
 want_status "T11(c)" 2 "replace takes FILE, OLD and NEW"
 want_err_line "T11(c)" "${usage_line}" "a usage error must print the usage"
 want_same "T11(c)" "${rdir}/f.txt" "${rdir}/f.orig" "a usage error must change nothing"
+done_run
+
+# want_out_prefix ID PREFIX WHY: some stdout line begins with PREFIX.
+want_out_prefix() {
+  checks=$((checks + 1))
+  if ! awk -v p="$2" 'index($0, p) == 1 { found = 1 } END { exit !found }' "${out}"; then
+    fail "$1: no stdout line beginning '$2' ($3)"
+  fi
+}
+
+# put DIR PATH TEXT: DIR/PATH holds TEXT exactly, its directories made.
+put() {
+  mkdir -p "$(dirname "$1/$2")"
+  printf '%s' "$3" >"$1/$2"
+}
+
+# plan_of LINE...: the plan is a heading, a blank line and LINEs, with a byte copy plan0.
+plan_of() {
+  printf '%s\n' '# Plan' '' "$@" >"${plan}"
+  cp "${plan}" "${plan0}"
+}
+
+# block_of OWNER FILE: FILE holds the body of the plan's ~~~pairs OWNER block, up to the first
+# bare ~~~; returns 1 when no such block is closed.
+block_of() {
+  awk -v open="~~~pairs $1" '
+    $0 == open && !on { on = 1; next }
+    on && $0 == "~~~" { closed = 1; exit }
+    on { print }
+    END { exit !closed }
+  ' "${plan}" >"$2"
+}
+
+# ---- T12: pairs round trip ----
+
+long="Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho"
+long="${long} sigma tau upsilon phi chi psi omega, and the second sentence repeats alpha beta"
+long="${long} gamma words so that the word beta occurs twice."
+second=$'# Second\n\nKeep one.\nDrop this line.\nKeep two.\n'
+
+fresh T12
+put "${co}" docs/long.md $'# Doc\n\n'"${long}"$'\n\nShort line.\n\n~~~\ncode\n~~~\n'
+put "${co}" docs/second.md "${second}"
+git -C "${co}" add docs
+git -C "${co}" commit -q -m docs
+put "${tree}" docs/long.md \
+  $'# Doc\n\n'"${long/upsilon/UPSILON}"$'\n\nShort line.\n\n```\nnew code\n~~~\n```\n'
+put "${tree}" docs/second.md $'# Second\n\nKeep one.\nKeep two.\n'
+run "T12(a) pairs coder" "${co}" pairs "${tree}" "${plan}" coder docs/long.md docs/second.md
+want_status "T12(a)" 0 \
+  "each path has an edit in tree; 2 can mean the block pairs wrote failed its own parse, 1 that" \
+  "applying it did not give tree's files"
+want_out_prefix "T12(a)" "pairs: " "a pairs that succeeds says what it appended"
+done_run
+
+n0="$(wc -c <"${plan0}" | tr -d ' ')"
+head -c "${n0}" "${plan}" >"${case_dir}/plan.head"
+want_same "T12(b)" "${case_dir}/plan.head" "${plan0}" \
+  "pairs appends to the plan and never rewrites what is there"
+diffs="$(grep -cxF '## Diffs' "${plan}" || true)"
+checks=$((checks + 1))
+if [[ "${diffs}" -ne 1 ]]; then
+  fail "T12(b): ${diffs} line(s) '## Diffs' in the plan after pairs, want 1: 0 means pairs adds" \
+    "no heading, 2 that it adds one whatever the plan holds"
+fi
+
+checks=$((checks + 1))
+if ! block_of coder "${case_dir}/block"; then
+  fail "T12(c): the plan holds no ~~~pairs coder block closed by a bare ~~~"
+fi
+checks=$((checks + 1))
+if ! grep -qxE -e '[-+]~~~' "${case_dir}/block" ||
+  ! grep -qE -e '^[+].*```' "${case_dir}/block"; then
+  fail "T12(c): the block up to its first bare ~~~ holds no -~~~ or +~~~ line, or no + line with" \
+    "three backticks: the fence lines of docs/long.md's edit either closed the block early or" \
+    "were left out of it"
+  cat "${case_dir}/block" >&2
+fi
+
+co2="${case_dir}/co2"
+cp -R "${co}" "${co2}"
+run "T12(d) apply coder to a copy" "${co2}" apply "${plan}" coder
+want_status "T12(d)" 0 "the block pairs appended applies to a copy of the checkout it came from"
+want_same "T12(d)" "${co2}/docs/long.md" "${tree}/docs/long.md" \
+  "applying the pairs must give tree's long.md byte for byte, its fence lines included"
+want_same "T12(d)" "${co2}/docs/second.md" "${tree}/docs/second.md" \
+  "applying the pairs must give tree's second.md, its line gone"
+done_run
+
+line_bytes=$((${#long} + 1))
+pair_bytes="$(awk '
+  /^@@ / { if (hit) { print n; done = 1; exit } n = 0; hit = 0 }
+  { n += length($0) + 1 }
+  /^-.*upsilon/ { hit = 1 }
+  END { if (hit && !done) print n }
+' "${case_dir}/block")"
+checks=$((checks + 1))
+if [[ -z "${pair_bytes}" ]]; then
+  fail "T12(e): no pair of the block has a - line holding upsilon, so the one-word edit has no pair"
+elif [[ "${pair_bytes}" -ge "${line_bytes}" ]]; then
+  fail "T12(e): the pair whose old text holds upsilon is ${pair_bytes} bytes, its @@, - and +" \
+    "lines, against the ${line_bytes}-byte line it edits: a pair as long as the line carries more" \
+    "than the changed word and the context that makes its old text occur once"
+fi
+
+# ---- T13: pairs refused ----
+
+fresh T13a
+put "${co}" docs/second.md "${second}"
+git -C "${co}" add docs
+git -C "${co}" commit -q -m docs
+put "${tree}" docs/second.md "${second}"
+run "T13(a) pairs a path with no change" "${co}" pairs "${tree}" "${plan}" coder docs/second.md
+want_status "T13(a)" 1 "docs/second.md is the same in tree, so a pair for it would be empty"
+want_err_line "T13(a)" "FAIL: docs/second.md: no change in ${tree}" "the failure must name the path"
+want_same "T13(a)" "${plan}" "${plan0}" "a refused pairs must append nothing"
+done_run
+
+fresh T13b
+run "T13(b) pairs a path only tree holds" "${co}" pairs "${tree}" "${plan}" coder tests/check.txt
+want_status "T13(b)" 1 "tests/check.txt is new in tree, and a pair can only edit a file that exists"
+want_err_line "T13(b)" \
+  "FAIL: tests/check.txt: new or deleted in ${tree}, so its edit goes in a diff" \
+  "the failure must name the path and send its edit to a diff"
+want_same "T13(b)" "${plan}" "${plan0}" "a refused pairs must append nothing"
+done_run
+
+fresh T13c
+plan_of 'Prose.' '' '~~~pairs coder' '@@ src/keep.txt' '-one' '+ONE' '~~~'
+run "T13(c) a second pairs block for an owner" "${co}" pairs "${tree}" "${plan}" coder \
+  src/keep.txt
+want_status "T13(c)" 1 "apply reads the first pairs coder block, so a second would never apply"
+want_err_line "T13(c)" "FAIL: ${plan} already holds a ~~~pairs coder block" \
+  "the failure must name the plan and the owner"
+want_same "T13(c)" "${plan}" "${plan0}" "a refused pairs must append nothing"
+done_run
+
+# fresh_notes NAME: a committed checkout co whose notes/ holds n.md and p.md, with byte copies
+# n.orig and p.orig, and the plan's path; plan_of writes the plan.
+notes_n=$'# Notes\n\nIntro.\n\n## One\n\nOne text.\n\n'
+notes_n="${notes_n}"$'## Two\n\nTwo text.\n\n## Three\n\nThree text.\n'
+notes_p=$'# Part\n\nLast verified.\n\n## Kept\n\nKept text.\n'
+fresh_notes() {
+  case_dir="${root}/$1"
+  co="${case_dir}/co"
+  tree="${case_dir}/tree"
+  plan="${case_dir}/plan.md"
+  plan0="${case_dir}/plan.orig"
+  mkdir -p "${co}"
+  git init -q "${co}"
+  put "${co}" notes/n.md "${notes_n}"
+  put "${co}" notes/p.md "${notes_p}"
+  git -C "${co}" add notes
+  git -C "${co}" commit -q -m notes
+  cp "${co}/notes/n.md" "${case_dir}/n.orig"
+  cp "${co}/notes/p.md" "${case_dir}/p.orig"
+}
+
+# want_notes_unchanged ID WHY: n.md and p.md are byte-identical to n.orig and p.orig.
+want_notes_unchanged() {
+  want_same "$1" "${co}/notes/n.md" "${case_dir}/n.orig" "$2"
+  want_same "$1" "${co}/notes/p.md" "${case_dir}/p.orig" "$2"
+}
+
+# ---- T14, T15: apply, an old text twice or nowhere ----
+
+fresh_notes T14
+plan_of '~~~pairs tw' '@@ notes/p.md' '-Kept text.' '+Kept words.' '@@ notes/n.md' '-text.' \
+  '+TEXT.' '~~~'
+run "T14 apply an old text that occurs more than once" "${co}" apply "${plan}" tw
+want_status "T14" 1 "notes/n.md holds text. more than once, so the pair's edit is ambiguous"
+want_err_line "T14" \
+  "FAIL: notes/n.md: pair 1: its old text occurs more than once, so nothing was written" \
+  "the failure must name the file and its pair, numbered within the file"
+want_notes_unchanged "T14" \
+  "a refused pair writes no file: a changed p.md means the pair before it was written anyway"
+done_run
+
+fresh_notes T15
+plan_of '~~~pairs tw' '@@ notes/p.md' '-Kept text.' '+Kept words.' '@@ notes/n.md' \
+  '-Nothing here' '+x' '~~~'
+run "T15 apply an old text that occurs nowhere" "${co}" apply "${plan}" tw
+want_status "T15" 1 "notes/n.md does not hold Nothing here"
+want_err_line "T15" \
+  "FAIL: notes/n.md: pair 1: its old text occurs nowhere, so nothing was written" \
+  "the failure must name the file and its pair, numbered within the file"
+want_notes_unchanged "T15" \
+  "a refused pair writes no file: a changed p.md means the pair before it was written anyway"
+done_run
+
+# ---- T16, T17: moves ----
+
+fresh_notes T16
+plan_of '~~~moves tw' 'move notes/n.md' 'from ## Two' 'to ## Three' 'into notes/new.md' '~~~'
+printf '# Notes\n\nIntro.\n\n## One\n\nOne text.\n\n## Three\n\nThree text.\n' \
+  >"${case_dir}/n.want"
+printf '## Two\n\nTwo text.\n' >"${case_dir}/new.want"
+run "T16 move into a new file" "${co}" apply "${plan}" tw
+want_status "T16" 0 "both headings occur once in notes/n.md and notes/new.md does not exist"
+want_same "T16" "${co}/notes/n.md" "${case_dir}/n.want" \
+  "n.md must keep every line but the passage from ## Two up to ## Three"
+want_same "T16" "${co}/notes/new.md" "${case_dir}/new.want" \
+  "new.md must be the passage alone, from its from heading to the blank lines before its to"
+want_same "T16" "${co}/notes/p.md" "${case_dir}/p.orig" "the move touches no other file"
+done_run
+
+fresh_notes T17
+plan_of '~~~moves tw' 'move notes/n.md' 'from ## Three' 'into notes/p.md' 'after Last verified.' \
+  '~~~'
+printf '# Notes\n\nIntro.\n\n## One\n\nOne text.\n\n## Two\n\nTwo text.\n' >"${case_dir}/n.want"
+printf '# Part\n\nLast verified.\n\n## Three\n\nThree text.\n\n## Kept\n\nKept text.\n' \
+  >"${case_dir}/p.want"
+run "T17 move to the end of a file after a line of another" "${co}" apply "${plan}" tw
+want_status "T17" 0 "## Three occurs once in n.md and Last verified. once in p.md"
+want_same "T17" "${co}/notes/n.md" "${case_dir}/n.want" \
+  "n.md must lose the passage from ## Three to its end, and the blank lines before it"
+want_same "T17" "${co}/notes/p.md" "${case_dir}/p.want" \
+  "p.md must hold the passage after Last verified., one blank line on each side"
+done_run
+
+# ---- T18: moves refused ----
+
+fresh_notes T18a
+plan_of '~~~moves tw' 'move notes/n.md' 'from ## One' 'to ## Two' 'into notes/new.md' \
+  'move notes/n.md' 'from ## Nine' 'into notes/new2.md' '~~~'
+run "T18(a) a second move whose heading is missing" "${co}" apply "${plan}" tw
+want_status "T18(a)" 1 "n.md holds no ## Nine"
+want_err_line "T18(a)" \
+  "FAIL: notes/n.md: move 2: its from heading '## Nine' occurs nowhere, so nothing was written" \
+  "the failure must name the file, the move and the heading"
+want_notes_unchanged "T18(a)" "a refused move writes no file, the valid move before it included"
+want_no_path "T18(a)" "${co}/notes/new.md" \
+  "the first move's file was written before the second failed"
+want_no_path "T18(a)" "${co}/notes/new2.md" "a move whose heading is missing made its file"
+done_run
+
+fresh_notes T18b
+printf '\n## One\n\nagain\n' >>"${co}/notes/n.md"
+cp "${co}/notes/n.md" "${case_dir}/n.orig"
+plan_of '~~~moves tw' 'move notes/n.md' 'from ## One' 'into notes/new.md' '~~~'
+run "T18(b) a from heading that occurs twice" "${co}" apply "${plan}" tw
+want_status "T18(b)" 1 "n.md holds ## One twice, so the passage is ambiguous"
+twice="FAIL: notes/n.md: move 1: its from heading '## One' occurs more than once,"
+want_err_line "T18(b)" "${twice} so nothing was written" \
+  "the failure must name the file, the move and the heading"
+want_notes_unchanged "T18(b)" "a refused move writes no file"
+want_no_path "T18(b)" "${co}/notes/new.md" "a refused move made its file"
+done_run
+
+fresh_notes T18c
+plan_of '~~~moves tw' 'move notes/n.md' 'from ## One' 'to ## Two' 'into notes/p.md' '~~~'
+run "T18(c) a move with no after line into a file that exists" "${co}" apply "${plan}" tw
+want_status "T18(c)" 1 "a move with no after line makes a new file, and notes/p.md exists"
+exists="FAIL: notes/p.md: move 1: the file exists, and a move with no after line makes a new one,"
+want_err_line "T18(c)" "${exists} so nothing was written" \
+  "the failure must name the file that exists and the move"
+want_notes_unchanged "T18(c)" "a refused move writes no file: a p.md overwritten by the passage"
+done_run
+
+# ---- T19: moves, then generated pairs ----
+
+# moves_tree NAME: fresh_notes NAME, the T16 move as the plan's tw moves, and tree a copy of the
+# checkout with that move applied and both files then edited.
+moves_tree() {
+  fresh_notes "$1"
+  plan_of '~~~moves tw' 'move notes/n.md' 'from ## Two' 'to ## Three' 'into notes/new.md' '~~~'
+  cp -R "${co}" "${tree}"
+  run "$1 apply in tree" "${tree}" apply "${plan}" tw
+  want_status "$1 apply in tree" 0 "the T16 move, as an architect drafts it in its tree"
+  done_run
+  printf '# New\n\nLast verified.\n\n## Two\n\nTwo words, edited.\n' >"${tree}/notes/new.md"
+  printf '# Notes\n\nIntro, edited.\n\n## One\n\nOne text.\n\n## Three\n\nThree text.\n' \
+    >"${tree}/notes/n.md"
+}
+
+moves_tree T19a
+run "T19(a) pairs after moves" "${co}" pairs "${tree}" "${plan}" tw notes/new.md notes/n.md
+want_status "T19(a)" 0 \
+  "the owner's move, then pairs for both files it touches, give tree's files; 1 means the pairs" \
+  "were made from the checkout before its moves"
+done_run
+co2="${case_dir}/co2"
+cp -R "${co}" "${co2}"
+run "T19(a) apply the moves and pairs to a copy" "${co2}" apply "${plan}" tw
+want_status "T19(a) apply" 0 "the plan holds the tw moves and the pairs made after them"
+want_same "T19(a)" "${co2}/notes/new.md" "${tree}/notes/new.md" \
+  "the move then its pairs must give tree's new.md byte for byte"
+want_same "T19(a)" "${co2}/notes/n.md" "${tree}/notes/n.md" \
+  "the move then its pairs must give tree's n.md byte for byte"
+done_run
+
+moves_tree T19b
+run "T19(b) pairs that leave a moved file out" "${co}" pairs "${tree}" "${plan}" tw notes/n.md
+want_status "T19(b)" 1 \
+  "the move makes new.md, which tree then edits, and no pair is made for it, so applying the plan" \
+  "would not give tree's new.md"
+want_err_line "T19(b)" "FAIL: notes/new.md: the tw moves and pairs do not give ${tree}'s file" \
+  "the failure must name the file a move touches that the paths left out"
+want_same "T19(b)" "${plan}" "${plan0}" "a refused pairs must append nothing"
+done_run
+
+# ---- T20: apply errors and usage ----
+
+fresh_notes T20a
+plan_of 'Prose.' '' '~~~diff technical-writer' 'x' '~~~'
+run "T20(a) apply with no block for the owner" "${co}" apply "${plan}" technical-writer
+want_status "T20(a)" 1 "the plan holds a diff but no moves or pairs for technical-writer"
+want_err_line "T20(a)" \
+  "FAIL: ${plan} has no closed ~~~moves technical-writer or ~~~pairs technical-writer block" \
+  "the failure must name the plan and the owner"
+want_notes_unchanged "T20(a)" "with no block there is nothing to write"
+done_run
+
+fresh_notes T20b
+plan_of '~~~pairs tw' '@@ notes/p.md' '+Kept words.' '~~~'
+run "T20(b) apply a pair with no old text" "${co}" apply "${plan}" tw
+want_status "T20(b)" 2 "a + line before any - line is no pair, so the block cannot be read"
+want_err_line "T20(b)" "ERROR: ${plan}: the ~~~pairs tw block is malformed at its line 2" \
+  "the error must name the plan, the owner and the block's line"
+want_notes_unchanged "T20(b)" "a malformed block writes nothing"
+done_run
+
+run "T20(c) no arguments" "${root}"
+want_status "T20(c)" 2 "no mode is a usage error"
+want_err_line "T20(c)" \
+  "ERROR: usage: plan-diff.sh pairs TREE PLAN AGENT PATH... | plan-diff.sh apply PLAN AGENT" \
+  "a usage error must print the pairs and apply modes as well"
+done_run
+
+run "T20(d) apply without AGENT" "${co}" apply "${plan}"
+want_status "T20(d)" 2 "apply takes PLAN and AGENT"
+want_notes_unchanged "T20(d)" "a usage error must change nothing"
 done_run
 
 if [[ "${failures}" -gt 0 ]]; then

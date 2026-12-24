@@ -10,6 +10,7 @@ exports_files(
     [
         ".claude/skills/regina/regina-run.sh",
         "gates.sh",
+        "tools/lost-sentences.sh",
         "tools/plan-diff.sh",
     ],
     visibility = ["//tools/lint:__pkg__"],

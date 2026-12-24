@@ -464,9 +464,38 @@ sh_test(
     name = "markdown_only_test",
     srcs = ["markdown_only_test.sh"],
     data = [
+        "comments_only.sh",
         "markdown_only.sh",
         "//:gates.sh",
     ],
+    env_inherit = ["PATH"],
+    tags = ["external"],
+)
+
+# git is the client PATH's, not a Bazel input: `external` keeps a cached pass from hiding a change
+# to it. WOLF_DOC_LINT names the doc-lint whose same-code the helper runs.
+sh_test(
+    name = "comments_only_test",
+    srcs = ["comments_only_test.sh"],
+    data = [
+        "comments_only.sh",
+        "markdown_only.sh",
+        "//:gates.sh",
+        "//tools/doc-lint:doc_lint",
+    ],
+    env = {"WOLF_DOC_LINT": "$(rootpath //tools/doc-lint:doc_lint)"},
+    env_inherit = ["PATH"],
+    tags = ["external"],
+)
+
+# ---- the sentence check ----
+
+# git is the client PATH's, not a Bazel input: `external` keeps a cached pass from hiding a change
+# to it.
+sh_test(
+    name = "lost_sentences_test",
+    srcs = ["lost_sentences_test.sh"],
+    data = ["//:tools/lost-sentences.sh"],
     env_inherit = ["PATH"],
     tags = ["external"],
 )
@@ -478,10 +507,12 @@ test_suite(
     tests = [
         ":clippy",
         ":comments",
+        ":comments_only_test",
         ":dev_shell_test",
         ":doc_lint_scope_test",
         ":falsifier_text",
         ":falsifier_text_check_test",
+        ":lost_sentences_test",
         ":macos_test_tmpdir",
         ":macos_test_tmpdir_check_test",
         ":markdown",

@@ -5,8 +5,9 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 helper="${here}/markdown_only.sh"
+comments="${here}/comments_only.sh"
 gates="${here}/../../gates.sh"
-for subject in "${helper}" "${gates}"; do
+for subject in "${helper}" "${comments}" "${gates}"; do
   if [[ ! -f "${subject}" ]]; then
     echo "FAIL: ${subject} not found (under Bazel it must be in the sh_test data)" >&2
     exit 1
@@ -19,6 +20,7 @@ done
 
 # The Linux gate exports the last three to its steps; each case sets the ones it means.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE WOLF_GATES_BASE WOLF_GATES_DOCS_PENDING WOLF_GATES_TMPDIR
+unset WOLF_DOC_LINT
 root="$(cd "$(mktemp -d "${TEST_TMPDIR:-${TMPDIR:-/tmp}}/markdown-only.XXXXXX")" && pwd -P)"
 cleanup() {
   rm -rf "${root}"
@@ -70,12 +72,15 @@ mkdir -p "${repo}/tools/lint" "${repo}/docs" "${repo}/src" "${repo}/tools/lint/t
 git init -q "${repo}"
 cp "${gates}" "${repo}/gates.sh"
 cp "${helper}" "${repo}/tools/lint/markdown_only.sh"
-chmod +x "${repo}/gates.sh" "${repo}/tools/lint/markdown_only.sh"
+# The real one, as a stub that exits 0 would shorten the gate for G2's change of code.
+cp "${comments}" "${repo}/tools/lint/comments_only.sh"
+chmod +x "${repo}/gates.sh" "${repo}/tools/lint/markdown_only.sh" \
+  "${repo}/tools/lint/comments_only.sh"
 stubbed=0
 for path in $(grep -oE '\./tools/[A-Za-z0-9_./-]+\.sh' "${gates}" | sort -u); do
-  if [[ "${path}" == ./tools/lint/markdown_only.sh ]]; then
-    continue
-  fi
+  case "${path}" in
+    ./tools/lint/markdown_only.sh | ./tools/lint/comments_only.sh) continue ;;
+  esac
   mkdir -p "${repo}/$(dirname "${path}")"
   stub "${repo}/${path}" "${path}"
   stubbed=$((stubbed + 1))

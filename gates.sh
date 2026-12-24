@@ -78,10 +78,19 @@ fi
 # A change of Markdown alone since WOLF_GATES_BASE runs only the steps that read Markdown.
 # See notes/gates.sh.md#markdown-only-changes
 markdown_only=0
-if [ -n "${WOLF_GATES_BASE:-}" ] && ./tools/lint/markdown_only.sh "$WOLF_GATES_BASE"; then
-  markdown_only=1
+comments_only=0
+if [ -n "${WOLF_GATES_BASE:-}" ]; then
+  ./tools/lint/markdown_only.sh "$WOLF_GATES_BASE"
+  case $? in
+    0) markdown_only=1 ;;
+    1) ./tools/lint/comments_only.sh "$WOLF_GATES_BASE" && comments_only=1 ;;
+  esac
 fi
 markdown_steps=" prettier prettier-claude regina-sections markdown markdown-size doc-lint "
+# One of comments and Markdown skips only the steps that build, run, package or probe the code.
+# See notes/gates.sh.md#comment-only-changes
+code_steps=" build writeback webview-probe-test test local-hop nvim-probe-test package"
+code_steps="$code_steps package-layout package-smokes package-wolf package-wolf-tests "
 
 status=0
 failed=""
@@ -96,6 +105,13 @@ run() {
     case "$markdown_steps" in
       *" $name "*) ;;
       *)
+        echo "$name skipped"
+        return 0
+        ;;
+    esac
+  elif [ "$comments_only" = 1 ]; then
+    case "$code_steps" in
+      *" $name "*)
         echo "$name skipped"
         return 0
         ;;
@@ -216,6 +232,7 @@ if [ "$platform" = linux ]; then
   run rust-version-check-test ./tools/lint/rust_version_check_test.sh
   run doc-lint-scope-test ./tools/lint/doc_lint_scope_test.sh
   run markdown-only-test ./tools/lint/markdown_only_test.sh
+  run comments-only-test ./tools/lint/comments_only_test.sh
   run wolf-core-deps-check-test ./tools/lint/wolf_core_deps_check_test.sh
   run wolf-gnome-wording ./tools/lint/wolf_gnome_wording_check.sh
   run wolf-gnome-wording-check-test ./tools/lint/wolf_gnome_wording_check_test.sh
@@ -231,6 +248,7 @@ if [ "$platform" = linux ]; then
   run dev-shell-test ./tools/lint/dev_shell_test.sh
   run regina-run-clean-test ./tools/lint/regina_run_clean_test.sh
   run plan-diff-test ./tools/lint/plan_diff_test.sh
+  run lost-sentences-test ./tools/lint/lost_sentences_test.sh
   run nvim-probe-test ./tools/lint/nvim_probe_test.sh
   run clippy-doc-lint cargo clippy --locked --manifest-path tools/doc-lint/Cargo.toml \
     --all-targets -- -D warnings

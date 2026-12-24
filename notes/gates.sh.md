@@ -62,6 +62,8 @@ No other target reads the checkout's Markdown but `:markdown` and `:comments`, a
 
 The helper lists the tracked paths that differ from the base with `git diff --no-renames`, so a file renamed to `.md` still lists its old name, then the untracked ones, which on macOS hold a new file until regina commits it. An empty change counts as Markdown alone. A base that names no commit makes the helper exit 2, and `gates.sh` then runs every step. Its test, the `markdown-only-test` step on Linux and a member of `//tools/lint:check` on macOS, runs the helper on scratch repositories and a copy of `gates.sh` with its tools stubbed.
 
+## Comment-only changes
+
 ## Lockfiles
 
 Every Bazel command a gate runs passes `--lockfile_mode=error`, and every cargo command that reads a lockfile passes `--locked`, so a gate fails on a lockfile it would rewrite rather than passing on the rewrite. Under regina the Linux gate runs in a remote snapshot, where a rewritten `Cargo.lock` never reaches the commit the gate passed.
