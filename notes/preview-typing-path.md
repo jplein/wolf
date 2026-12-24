@@ -1,8 +1,10 @@
 # The preview's typing path
 
-Last verified at commit `804ada5fe0004cde5f56e68a35687d0eec563cfc`.
+Last verified at commit `d8e2f34d12493440c3c494c6215e0c057fd9bc41`.
 
-What a keystroke does to a preview's page on each platform, what made the macOS preview reload its page while the user typed, and why its typing path patches the body. The decisions are in [How a preview reaches its web view](crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view). The code is `__wolfUpdate` in [`PreviewScrollSeam.swift`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift), whose ordering contract says how the patch works, and step 4 of [`markdown.rs`](../crates/wolf-core/src/markdown.rs)'s module doc.
+What a keystroke does to a preview's page on each platform, what made the macOS preview reload its page while the user typed, and why both typing paths patch the body. The macOS decisions are in [How a preview reaches its web view](crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view).
+
+The macOS code is `__wolfUpdate` in [`PreviewScrollSeam.swift`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift), whose ordering contract says how the patch works, and step 4 of [`markdown.rs`](../crates/wolf-core/src/markdown.rs)'s module doc. GNOME's is `preview_patch_script` in [`pane_view/preview.rs`](../crates/wolf-gnome/src/pane_view/preview.rs).
 
 Every probe ran on 2026-12-23. [How it was measured](#how-it-was-measured) gives their setup.
 
@@ -36,15 +38,19 @@ A whole-body swap, `DOMParser` and one `replaceChildren`, is not what flickers, 
 - **Images.** After the swap, in the swap's own task, every image read `complete` with its natural 200×150 size, and the scheme handler served no request, for a 21,028-byte body or a 213,885-byte one. A `takeSnapshot` right after showed the image's centre red. WebKitGTK 2.54.1 kept the same at the swap's task and at each of the next two animation frames.
 - **Pixels.** With the page at `scrollY` 1500, swapping in the identical body changed 0 of 120,000 sampled pixels on macOS and kept `scrollY` 1500, and an edit above the viewport at the same height changed 0. On GNOME, a swap that kept the blocks in view unchanged changed 0 of 218,240 sampled pixels.
 
-The swap still replaces every node, which loses each element's identity and the page's selection. That is why macOS patches.
+The swap still replaces every node, which loses each element's identity and the page's selection. That is why both front-ends patch.
 
 ## GNOME
 
-- **A swap during a load is lost.** A swap evaluated while a `load_html` was in flight landed in the outgoing document, and the load's commit then showed its own older body, so the swapped body is lost until the next push.
-- **Typing never full-loads.** `preview_ui::document_update` answers `InPlaceEligible` for every push after a source's first load is issued, because `loaded` is set at issue time and nothing counts navigations. A full load happens only for a first load, a source switch, a pending fragment or a JSON encoding failure.
-- **No re-anchoring.** `preview_swap_script` does not re-anchor the scroll, so an edit above the viewport moves the visible content by the height it adds.
+- **A swap during a load is lost.** A swap evaluated while a `load_html` was in flight landed in the outgoing document, and the load's commit then showed its own older body, so the swapped body is lost until the next push. `preview_patch_script` is evaluated through the same `evaluate_javascript` call, so the same is expected of it, unmeasured.
+- **Typing never full-loads.** `preview_ui::document_update` answers `InPlaceEligible` for every push after a source's first load is issued, because `loaded` is set at issue time and nothing counts navigations. A full load happens only for a first load, a source switch, a pending fragment or a JSON encoding failure. Under temporary logging in the app, `preview_pane_renders_and_edit_source_returns_under_cage` took one `FullLoad` for its first load and only `InPlaceEligible` for its live edit's pushes, with the whole-body swap and with the patch.
+- **No re-anchoring.** `preview_patch_script` does not re-anchor: it scrolls back to the offset the page had before the patch, so an edit above the viewport moves the visible content by the height it adds. At `scrollY` 1500 on a 182-element page, growing a paragraph far above the viewport by 216 px left `scrollY` at 1500 under the whole-body swap, at 1716 under the bare patch, which WebKit's anchoring moves, and at 1500 with the scroll-back, each still so 500 ms later. Shrinking it as much gave 1500, 1284 and 1500 in the same order.
 
-So typing does not flicker on GNOME, by these measurements. What it lacks beside macOS is the patch, the re-anchoring and a guard against a swap lost to a load in flight.
+So typing does not flicker on GNOME, by these measurements. What it lacks beside macOS is the re-anchoring and a guard against an update lost to a load in flight.
+
+On a 31-element body with a heading, two 200×150 images, display math and a code block, the whole-body swap kept none of the top-level elements and made both images new nodes. The patch kept 30 for an edit to one paragraph, to the first line or to the last, replacing only the edited element, and kept all 31, adding 3, for an insertion or an append. It kept 28 for a deletion and 27 for a join of two paragraphs.
+
+In every case the patched body equalled the parsed new body, both images stayed the same nodes, `complete` at their natural width, and each update took 1 to 10 ms. No image fired `load` or `error` under the swap or the patch, so such events cannot tell a reloaded image from a kept one.
 
 The GNOME numbers came from WebKitGTK 2.54.1 and GTK 4.22.4. The first full load of the 2.2 MB page took 124 and 135 ms in two runs, and a later one took 29 ms.
 
@@ -52,7 +58,7 @@ The GNOME numbers came from WebKitGTK 2.54.1 and GTK 4.22.4. The first full load
 
 - **Renumbering.** An added or removed line renumbers every `.wolf-src` marker below it, so a patch that compared nodes only by `isEqualNode` would rebuild every node below an Enter. With `same`'s renumbering disabled, an insertion kept 41 of 139 nodes on the probe.
 - **Correctness.** `same` mutates only a node that is then either equal to its parsed partner or removed, so the patched body always equals the parsed one.
-- **In the macOS seam, not core.** The patch sits between the ordering contract's measure and re-anchor steps, which only macOS has. GNOME's adoption is not one line, since its swap runs in the page world and does not re-anchor, so GNOME keeps its swap.
+- **In each front-end, not core.** On macOS the patch sits between the ordering contract's measure and re-anchor steps, which only macOS has. GNOME ports `same` and `patch` into the page-world script `load_preview_document` evaluates, and scrolls back instead of re-anchoring, so its offset under an edit above the viewport stays where the whole-body swap left it.
 - **Rejected: keys core gives each block.** They change core's HTML and every test of it.
 - **Rejected: a diff in core.** It would be relative to the last body core published, which a window's page may not hold.
 - **The selection.** The container clears its selection cache before every update, and the patch can keep the page's selection, so `__wolfUpdate` ends by calling the selection script's push, `__wolfSelectionPost`. Without it Copy would see no selection while text stays selected.
@@ -84,7 +90,7 @@ One consequence is unmeasured, since `requestAnimationFrame` never fires in a ne
 
 **The page.** Its head was built like `build_head`: the `Content-Security-Policy` meta, the six text faces and the math face read from `crates/wolf-core/src/markdown/assets/*.b64`, `base.css`, `math.css` and `themes/default.css`, 2,215,400 bytes in all. Its body was synthetic, with core's marker placement: a `wl-L-0` span before each block and for each blank line, a `wl-L-100` span inside each line over 100 characters, and images, `<math display="block">` and `<pre><code>` blocks.
 
-**GNOME.** A C program against WebKitGTK 2.54.1 and GTK 4.22.4 in the Linux dev shell, under `cage` with a private `dbus-run-session`, built the same head and body.
+**GNOME.** A C program against WebKitGTK 2.54.1 and GTK 4.22.4 in the Linux dev shell, under `cage` with a private `dbus-run-session`, built the same head and body. It evaluated the swap and the patch with `webkit_web_view_evaluate_javascript` in the default world, with `enable-javascript-markup` off, as `load_preview_document` does.
 
 **Neovim.** `PreviewPatchTests` edit from the source's own window, because a buffer changed from another window fires no `TextChanged` for it, and core would never re-render. With a Lua probe recording `TextChanged` and `TextChangedI`, `tools/nvim-probe.sh` printed these after `setbufline(1, 3, …)` from another window, then `setline`, `append` and `:delete` from the source's own:
 

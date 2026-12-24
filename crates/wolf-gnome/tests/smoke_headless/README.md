@@ -31,6 +31,12 @@ A smoke asserts on OCR of a capture, on raw pixels, or, for a claim no capture c
 
 A new fixture needs no test of its own here, and holds no image or link.
 
+## The typing path's DOM tests
+
+`preview_patch.rs` loads a page core renders into the app's own preview view, in a cage of its own per test as the stylesheet's DOM tests do ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)), patches it with the app's `preview_patch_script` and core's body for an edit, and asserts which top-level elements and images the page keeps, that its body equals core's and where its scroll offset stays. `-- preview_patch::` runs them.
+
+Their images are `data:` URIs, since a view that belongs to no pane gets no image through the `wolf-preview:` scheme.
+
 ## Smoke conventions
 
 ### Launching

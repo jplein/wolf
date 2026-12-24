@@ -2,7 +2,7 @@
 
 Last verified at commit `3f9c5b449e2bc6cc32f6bba767cc1f9868e7565f`.
 
-- **The preview's scroll offset reaches no assertion.** No smoke can read `window.scrollY` from a web view, so what the JSON body swap buys over a full `load_html` rests on the measurement in `load_preview_document`'s doc comment in [`pane_view/preview.rs`](../../../../crates/wolf-gnome/src/pane_view/preview.rs).
+- **The preview's scroll offset under a full load reaches no assertion.** No app smoke reads `window.scrollY` from a pane's view. [`preview_patch.rs`](../../../../crates/wolf-gnome/tests/smoke_headless/preview_patch.rs)'s payload reads it in a view the app's constructor builds, under the app's in-place script, so the offset an in-place update keeps under an edit above the viewport is asserted. What a full `load_html` does to the offset still rests on the measurement in `load_preview_document`'s doc comment in [`pane_view/preview.rs`](../../../../crates/wolf-gnome/src/pane_view/preview.rs).
 - **Which face draws a glyph.** The stylesheet's DOM tests show that each bundled face a page uses is declared and loaded, by its `FontFace` status, since `document.fonts.check()` answers true with a rule deleted or a load failed ([Face loading](../../../crates-wolf-core-src-markdown-decisions.md#face-loading)).
 
   That a glyph is drawn from it is inferred from the font stack, which the bundled families win over system fonts by spec, and not measured: OCR reads no font, and a host-fallback comparison is host-dependent, since WebKit's sandbox does not bind the devShell's `FONTCONFIG_FILE`. For Latin Modern Math alone it is measured: deleting its rule from the `CSSOM` moved a `Latin Modern Math` span 598.58 → 662.20 px.
