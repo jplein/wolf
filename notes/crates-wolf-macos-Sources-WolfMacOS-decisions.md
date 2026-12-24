@@ -6,6 +6,8 @@ The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/READ
 
 Parts hold sections of their own: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers; and [the scrollbar's](crates-wolf-macos-Sources-WolfMacOS-decisions-scrollbar.md), on a pane's scrollbar as a control. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
 
+[The theme label's part](crates-wolf-macos-Sources-WolfMacOS-decisions-theme-label.md) holds the sections on a preview's theme label and on its page following the editor's cells.
+
 ## Text input
 
 An editor pane's keys go to Neovim through `KeyComposer` or `WolfKeyMap.translate`, never through the input context. Only a terminal pane's keys go through `interpretKeyEvents`, by [`TerminalInputSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Terminal/TerminalInputSeam.swift)'s rules. Neovim's normal-mode keys are commands, so an input method in front of every key would compose them. Routing insert-mode keys alone through it would also need marked text drawn over a Neovim pane, which only a terminal pane's view draws.

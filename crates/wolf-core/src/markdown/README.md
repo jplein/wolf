@@ -4,7 +4,7 @@ The stylesheets and font payloads that [`markdown.rs`](../markdown.rs) compiles 
 
 `themes/default.css` is Traditional's sheet and holds the colours every theme takes. It reads each from the custom properties a front-end puts on the page's root element, which [Colours](../../../../specs/markdown-stylesheet.md#colours) maps from Neovim's groups, and shows its dark palette and `prefers-color-scheme: light` one only while the root carries none.
 
-`themes/modern.css` and `themes/manuscript.css` follow it in Modern's and Manuscript's heads and hold only where each differs ([Modern](../../../../specs/markdown-stylesheet.md#modern), [Manuscript](../../../../specs/markdown-stylesheet.md#manuscript)).
+`themes/modern.css` and `themes/manuscript.css` follow it in Modern's and Manuscript's heads and hold only where each differs ([Modern](../../../../specs/markdown-stylesheet.md#modern), [Manuscript](../../../../specs/markdown-stylesheet.md#manuscript)). Manuscript reads the editor's cells from the root element too, as the declarations `editor_cell_properties` in `markdown.rs` writes for a theme that reads them.
 
 `assets/` holds the preview's faces, raw and as base64 sidecars, beside the licence texts of the Source families and Latin Modern Math, which [`licenses.rs`](../licenses.rs) compiles in. iA Writer Mono S's licence is the editor face's, under `licenses/`.
 
