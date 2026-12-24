@@ -49,7 +49,7 @@ Its subdirectories are folders of this module, not modules, and this README cove
 ## Previews
 
 - A preview's web view follows [Preview trust](../../../../specs/preview-trust.md), through `PaneContainerView.previewWorld` and `loadPreviewDocument`.
-- `WolfKeyMap`'s `PreviewScrollSeam`, `PaneContainerView+Preview.swift`, `PreviewScrollStateHandler` and `PreviewNavigationDelegate` share a model of how a document reaches its web view; read [it](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view) before changing any of them.
+- `WolfKeyMap`'s `PreviewScrollSeam` and `PreviewCopySeam`, `PaneContainerView+Preview.swift`, `PreviewScrollStateHandler` and `PreviewNavigationDelegate` share a model of how a document reaches its web view; read [it](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view) before changing any of them.
 - A preview's web view spans its pane below the statusbar strip, and its page caps its own content ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width)).
 - A responder between a preview's web view and the window passes every command it does not handle on to `super` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview)).
 - A preview's web view is a `PreviewWebView`, which hands its container a press that arms a pane drag and takes back one that turns out a click ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-pane-drag)).

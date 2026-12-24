@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS decisions
 
-Last verified at commit `3a62e0a429331b259be6cf829d920fdd22556c56`.
+Last verified at commit `804ada5fe0004cde5f56e68a35687d0eec563cfc`.
 
 The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md).
 
@@ -76,21 +76,21 @@ Each tab is its own `MainWindow`, with its own toolbar and observer, so a tab sw
 
 ## How a preview reaches its web view
 
-Four files jointly honor one model, so do not change any of them without reading this section: `WolfKeyMap/PreviewScrollSeam` owns the rules, `PaneContainerView+Preview.swift` the bookkeeping, `PreviewScrollStateHandler` the state channel, and `PreviewNavigationDelegate` the navigation count.
+These files jointly honor one model, so do not change any of them without reading this section: `WolfKeyMap/PreviewScrollSeam` owns the rules, `PaneContainerView+Preview.swift` the bookkeeping, `PreviewScrollStateHandler` the state channel, `PreviewNavigationDelegate` the navigation callbacks, and `WolfKeyMap/PreviewCopySeam` the selection push the patch makes.
 
-A body core pushes reaches the page by an in-place swap or a full load, chosen per preview window by `PreviewScrollSeam.updateStrategy`. The typing path swaps the body in place, which is what stops the inlined base64 font CSS in the head from being re-shipped across the WebKit boundary and re-parsed on every keystroke. Every other case navigates with `loadHTMLString` of core's `preview_page`. The swap needs no comparison of heads, because core builds the head once and every page shares it.
+A body core pushes reaches the page by an in-place patch or a full load, chosen per window by `PreviewScrollSeam.updateStrategy`. The typing path patches the body in place, so a keystroke never re-ships the head's inlined base64 fonts across the WebKit boundary, and it replaces only the top-level nodes that differ from core's, so an unchanged block keeps its node, images and selection ([why](preview-typing-path.md)). Every other case navigates with `loadHTMLString` of core's `preview_page`. The patch needs no comparison of heads, because core builds the head once and every page shares it.
 
-The in-place body travels as a real `callAsyncJavaScript` argument, never interpolated into JavaScript source, and it must run in `PaneContainerView.previewWorld`, the private world every user script and handler of a preview lives in. A wrong world returns the falsy sentinel on every call, pinning every window on the full-load path silently and with a green suite. `PreviewTrustTests` checks the user scripts' world but nothing checks this call's, so it is what the manual smoke check is for.
+The in-place body travels as a real `callAsyncJavaScript` argument, never interpolated into JavaScript source, and it must run in `PaneContainerView.previewWorld`, the private world every user script and handler of a preview lives in. A wrong world returns the falsy sentinel on every call, pinning every window on the full-load path silently. `PreviewTrustTests` checks the user scripts' world, and `PreviewPatchTests` take the typing path through this call, so a wrong world fails them.
 
 Scroll state is pushed out of the page, never pulled. A full load destroys `window`, so nothing can be stashed in the page across a reload, and `evaluateJavaScript` is asynchronous, so state cannot be read in the instant before one. A continuously refreshed Swift-side cache makes the pre-reload capture a plain dictionary read with no race.
 
 Three script-message handlers ride on one preview web view's content controller — click-to-focus, scroll state, and selection — under three names that must differ, as `PreviewCopySeam.selectionHandlerName`'s doc comment says. Every one of them must be removed at teardown, or the controller keeps the container alive. They live in the preview world, and `removeScriptMessageHandler(forName:)` clears only the page world, so teardown calls `removeAllScriptMessageHandlers()`.
 
-Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously on both document-replacement paths rather than trusting the page to report the collapse; a push landing before WebKit commits the replacement can still re-populate it, which is benign because such a push reads the live selection.
+Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously before every update, on both paths, rather than trusting the page to report the collapse, and the patch then posts the selection it kept. A push landing before WebKit commits a full load can still re-populate it, which is benign because such a push reads the live selection.
 
 The rules behind the channel and the copy-source decision are [`PreviewCopySeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift)'s.
 
-Navigations are counted, not flagged. Two can straddle one page load, because the reload coalescer does not wait for `didFinish`, and WebKit reports the superseded one as a failure — so a failure callback is a routine part of the typing path, not an error path. A count lets a superseded callback decline to commit anything; a flag would let one clear the gate out from under a still-navigating load, which flickers the pane.
+Only a window's latest navigation is waited for, by identity. Two can straddle one page load, because the reload coalescer does not wait for `didFinish`, and WebKit can send the superseded one no callback at all. A count of the issued navigations would then never return to zero and would pin the window on full loads, reloading the page on every keystroke ([measured](preview-typing-path.md#a-superseded-navigation-gets-no-callback)). A per-load flag would let a superseded callback that does arrive clear the gate under the latest navigation.
 
 Recovery is one step and self-limiting. A failed in-place update clears that window's live-document descriptor and re-arms the reload gate, so the next pass takes the full path: at most one extra load, no loop, and normal service resumes as soon as one commits.
 
@@ -98,7 +98,7 @@ Recovery is one step and self-limiting. A failed in-place update clears that win
 
 A preview's `WKWebView` spans its pane below the statusbar strip, and the page caps its own content. A view framed to the capped grid rect puts the page's scrollbar beside the content and leaves the margins and padding gutters to the container, dead to the wheel. The page instead carries an inline style on its root element, [`PreviewWidthSeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewWidthSeam.swift)'s: the pane padding, plus a `max-width` of the column cap centred by auto side margins unless the source is full width, so the content lands where an editor's capped grid paints.
 
-The style goes on `<html>`, never `<body>`, because `base.css` owns the body's box: its zero padding is what the first-block margin rules and the baseline grid rest on. Every full load carries it in the `<html>` tag of the page core composes around the body, so a load never paints uncapped, and a script sets it on each change and after each finished load. It stays out of the head every page shares, so the body swap above stays sound.
+The style goes on `<html>`, never `<body>`, because `base.css` owns the body's box: its zero padding is what the first-block margin rules and the baseline grid rest on. Every full load carries it in the `<html>` tag of the page core composes around the body, so a load never paints uncapped, and a script sets it on each change and after each finished load. It stays out of the head every page shares, so the in-place patch above stays sound.
 
 The statusbar strip stays chrome rather than a margin: the view starts below it, so a wheel or press there never reaches the page. Two consequences are accepted. Content wider than the cap, such as a wide table, spills into the right margin instead of scrolling inside the cap, and scrolled content passes under the top padding gutter up to the strip.
 

@@ -1,6 +1,6 @@
 # wolf-macos/Tests decisions
 
-Last verified at commit `477967890dc1cca0b8a4dfafc4ecb53e3712badb`.
+Last verified at commit `804ada5fe0004cde5f56e68a35687d0eec563cfc`.
 
 The rationale behind the decisions of [`crates/wolf-macos/Tests/README.md`](../crates/wolf-macos/Tests/README.md).
 
@@ -10,7 +10,7 @@ The testing posture follows from [the pure seam](crates-wolf-macos-decisions.md#
 
 **Key-window routing, event delivery such as `keyDown:`, menu validation and dispatch, a page's answer to a key event and real clicks are compile-verified and manual-smoke only**, and XCUITest is unavailable.
 
-A preview's page does load in a never-shown window, which the stylesheet's DOM tests measure.
+A preview's page does load in a never-shown window, which the stylesheet's DOM tests measure and the patch tests edit.
 
 ## Cases kept in step with wolf-gnome
 
