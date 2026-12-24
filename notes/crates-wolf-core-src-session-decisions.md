@@ -92,7 +92,13 @@ A socket path must fit `OPEN_SOCKET_PATH_MAX`, and on macOS the state directory 
 
 The find-or-create lock is named by `swap_dir_name`, the hash the swap directories use, so its name fits a file name whatever the directory's length and is the same in every process. A lock file stays once made: a starter that removed one while another waited on it would let a third lock a new file of the same name, and two starters would hold the lock at once.
 
-The open channel and the daemon bind through one `bind_private` and accept through one `accept_until_stopped`, in `src/socket.rs`, so the private directory, the probe before an unlink, the unlink of only its own socket and the backoff after a failed accept cannot drift between them.
+The open channel and the daemon bind through one `bind_private` and accept through one `accept_until_stopped`, in `src/socket.rs`, so the private directory, the lock held until the socket listens, the probe before an unlink, the unlink of only its own socket and the backoff after a failed accept cannot drift between them.
+
+## A bind holds its directory's lock
+
+A socket bound and not yet listening refuses a connect with `ECONNREFUSED`, as a stale one does, on both workers, as a probe measured for flakes-and-followups task 3. So a probe in another process could connect between `UnixListener::bind`'s bind and its listen and remove the socket as stale, which a run of `session_daemon`'s cases, sharing one state dir, measured: the daemon's `chmod` of its socket then failed `ENOENT`.
+
+A rename onto the path of a socket bound under another name would close the gap with no lock, but a rename replaces a live socket, which the bind must refuse ([Socket names and the lock](#socket-names-and-the-lock)). A second connect before the removal only narrows the gap. The lock is a `flock` on the directory, which creates no file and, as the probe measured on both workers, excludes another open file of the directory in the same process too. It blocks with no timeout: a probe takes it only after a refused connect, and `bind_private` holds it only across its own system calls.
 
 ## The core starts before the bind
 

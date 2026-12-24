@@ -37,7 +37,7 @@ The cage smokes run in a test group of their own, which [Running the smokes](../
 
 A test writes each script or binary that it, or the code under test, runs through `write_executable`, never through `std::fs::write` or `std::fs::copy`, so that a fork on another test thread cannot leave the file busy when it runs ([why](../../notes/crates-wolf-test-support-decisions.md#executables-a-test-runs)).
 
-A built binary that a test runs from a path of its own, such as wolf-core's tests' `wolf`, is put there with `link_executable`, never copied per process. Every process sharing the temp dir links one copy of it, and a test never writes through the link ([why](../../notes/crates-wolf-test-support-decisions.md#shared-copies-of-a-built-binary)).
+A built binary that a test runs from a path of its own, such as wolf-core's tests' `wolf`, is put there with `link_executable`, never copied per process. Every process sharing the temp dir links one copy of it, and a test never writes through the link ([why](../../notes/crates-wolf-test-support-decisions.md#shared-copies-of-a-built-binary)). Each link made or removed moves the change time every link reports, so on macOS a test that compares the binary's metadata across time, as wolf-core's `session_server.rs` does for a bundle, runs a `clonefile` clone of its link instead.
 
 ## A stand-in for ssh
 

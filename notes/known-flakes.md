@@ -84,15 +84,6 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Cause: unknown; it did not recur under that load. The run on the starting tree carried `eprintln!` lines at each stage of the registry's threads; whether a line from a thread other than the test's lands in a failing case's captured output is not established.
 - An inference, not measured: in each recorded `file_search_rescan` failure beside an FSEvents stall, the case reached its poll's timeout and printed a second watch's verdict, so that watch's start, and its drop at the case's end, returned while the stall held. So a stall need not hold FSEvents' start or stop calls, and what held these threads is unknown ([what the watcher thread waits on](wolf-core/fsevents.md#what-the-watcher-thread-waits-on)). A guess, not measured: under the stall, the threads' FSEvents calls ended late.
 
-## `session_server`: `a_bundled_server_runs_from_a_copy_that_outlives_its_replaced_bundle`
-
-- Target: `//crates/wolf-core:session_server`, macOS.
-- Signature: ``assertion `left == right` failed: two servers from one bundle must run from one copy under versions/; it holds ["s0/versions/…", "s0/versions/…"]``, `left: 2`, `right: 1`.
-- Rate: it failed once under a macOS run of the implementation gate's command in list-updates task 4 on 2026-12-20, whose change reaches neither the test nor the bundle's copy, then passed 5 of 5 runs alone with `--runs_per_test=5`, and the gate's next run passed.
-- Rate, again: it failed once under a macOS run of the implementation gate's command in clamp-and-ghost task 1 on 2026-12-23, with `s2` in place of `s0` in its message, beside `file_search_rescan`'s flake. That task's change reaches neither the test nor the bundle's copy, and the gate's next run passed.
-- Rate, a third time: it failed once under a macOS run of the implementation gate's command in clamp-and-ghost task 5 on 2026-12-23, beside `file_search_rescan`'s flake, with the message the signature gives. That task's change reaches only the Markdown renderer, and the gate's next run passed.
-- Cause: unknown. `fingerprint` in `crates/wolf-core/src/bin/wolf/versions.rs` names the copy by a hash of each bundle entry's size, inode, mtime and ctime, so two copies mean the bundle's entries differed between the two servers' starts. A guess, not measured: something on the host changed a bundle file's ctime, such as an extended attribute macOS adds.
-
 ## `terminal_colours`: `terminal_pane_paints_lighthouses_ansi_colours_under_cage`
 
 - Target: `cargo nextest run --locked --workspace` under the Linux gate, `wolf-gnome::smoke_headless`.

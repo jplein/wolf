@@ -34,6 +34,7 @@ The rationale for the decisions below is in [the session decisions](../../../../
 ## The server process
 
 - Find-or-create locks `sessions/<swap_dir_name(dir)>.lock`, and no lock file is deleted. `bind_private`, in `src/socket.rs`, makes the directory private, probes before it unlinks and binds, for the daemon and the open channel alike ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#socket-names-and-the-lock)).
+- `bind_private` holds an exclusive `flock` on the socket's directory from its probe until the socket listens, and a probe whose connect is refused connects again under that lock, removing the socket only when that connect is refused too ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#a-bind-holds-its-directorys-lock)).
 - `SessionDaemon::start` starts the core before it binds ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-core-starts-before-the-bind)).
 - `identify` sends a hello of version `0`, which no server speaks ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#identifying-attaches-nothing)).
 - A connection whose hello attached nothing is answered `describe` and `open` beside `end`, which `Unattached` sends for the `wolf` command ([Unattached connections](../../../../specs/sessions.md#unattached-connections), [why](../../../../notes/crates-wolf-core-src-session-decisions.md#unattached-connections)).
