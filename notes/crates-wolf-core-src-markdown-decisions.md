@@ -2,7 +2,9 @@
 
 Last verified at commit `673b149116aa9ede8b1ef2fe3ba575f2af837a55`.
 
-The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md). Those of the active range's page logic and its check are in [a part of their own](crates-wolf-core-src-markdown-decisions-active-range.md), and those of the projection in [another](crates-wolf-core-src-markdown-decisions-projection.md).
+The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md).
+
+Parts of their own hold the decisions of [the active range's page logic and its check](crates-wolf-core-src-markdown-decisions-active-range.md), of [the projection](crates-wolf-core-src-markdown-decisions-projection.md), and of [the superscripts and the footnote labels](crates-wolf-core-src-markdown-decisions-superscripts.md).
 
 ## The marker rule
 
@@ -107,55 +109,6 @@ A page's CSS can read the key through the attributes it selects and send it away
 The cost is that an element wanting other leading must declare it, as `h1`, `h2`, inline `code` and the superscripts do. A length equalizes only the declared value: inline `code` and the superscripts still need their zero leading ([Inline code leading](../specs/markdown-stylesheet.md#inline-code-leading), [Superscript leading](../specs/markdown-stylesheet.md#superscript-leading)).
 
 Values are literal px, not `calc()` over `--wolf-baseline`, because the grid sweep can check that `48px` is a multiple of 24 but could only string-match a `calc()` expression. The compensated 23, 12 and 11 values are not clean multiples anyway, so wrapping them would hide the compensation. They are not `rem`, because `rem` resolves against a root font size this document never sets, so a minimum-font-size preference or OS text scaling could silently detune the grid.
-
-## Superscript leading
-
-The [superscript rules](../specs/markdown-stylesheet.md#superscript-leading) need zero leading and a bounded shift together. The zero keeps the line at its height, as it does for inline code, and the shift then moves the box only inside its line, so it is the largest pair measured below that keeps both a paragraph's superscript box and its subscript box inside their lines.
-
-The shift is a `vertical-align` length, never a keyword, whose distance each engine picks, and it is in `em`, so a heading's superscript rises with the heading's size: a shift inside a line is no length on the grid, which [Literal px values](#literal-px-values) governs. `position: relative` with `top` and `bottom`, as normalize.css shifts them, needs the zero leading as well, and a `vertical-align` length does the same without positioning the element. `line-height: 0` alone keeps the engine's font size and shift, which put both boxes past their lines.
-
-Each candidate below ran through this command from the repository root, with its rules in `rules`. It deletes the page's own rules for the two elements and inserts the candidate's, then prints the heights of a paragraph holding a reference and of one holding a subscript, the room above the reference's box in its line and the room below the subscript's, negative where a box reaches past its line.
-
-```sh
-p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
-printf 'A reference.[^1]\n\nH<sub>2</sub>O.\n\n[^1]: The note.\n' >"$p/try.md"
-cat >"$p/try.js" <<'END'
-for (const sheet of document.styleSheets) {
-  for (let i = sheet.cssRules.length - 1; i >= 0; i -= 1) {
-    if (/ su[bp]$/.test(sheet.cssRules[i].selectorText ?? '')) {
-      sheet.deleteRule(i);
-    }
-  }
-}
-for (const rule of window.rules) {
-  document.styleSheets[0].insertRule(rule, document.styleSheets[0].cssRules.length);
-}
-const [one, two] = document.querySelectorAll('p');
-const box = (el) => el.getBoundingClientRect();
-const r = (v) => Math.round(v * 1000) / 1000;
-const sup = box(one.querySelector('sup'));
-const sub = box(two.querySelector('sub'));
-return [[box(one).height, box(two).height], r(sup.top - box(one).top), r(box(two).bottom - sub.bottom)];
-END
-S='body.wolf-markdown sup'
-B='body.wolf-markdown sub'
-rules="'$S, $B { line-height: 0; }'"
-nix develop --command tools/webview-probe.sh --markdown "$p/try.md" \
-  --js "window.rules = [$rules]; return true" --js-file "$p/try.js"
-```
-
-In `WKWebView`, each `rules` printed:
-
-- empty, the engine's own rules: `[[29.390625,29.125],2.86,2.85]`
-- `'$S, $B { line-height: 0; }'`: `[[24,24],-2.539,-2.275]`
-- `'$S, $B { vertical-align: baseline; position: relative; }', '$S { top: -0.5em; }', '$B { bottom: -0.25em; }'`: `[[24.921875,24.921875],-2.862,-0.481]`
-- normalize.css's, `'$S, $B { font-size: 75%; line-height: 0; vertical-align: baseline; position: relative; }', '$S { top: -0.5em; }', '$B { bottom: -0.25em; }'`: `[[24,24],-0.824,-0.628]`
-- `'$S, $B { font-size: 0.75em; line-height: 0; }'`: `[[24,24],-1.157,-1.828]`
-- `'$S, $B { font-size: 0.75em; line-height: 0; }', '$S { vertical-align: 0.3em; }', '$B { vertical-align: -0.1em; }'`: `[[24,24],1.576,1.172]`
-- `'$S, $B { font-size: 0.75em; line-height: 0; }', '$S { vertical-align: 0.35em; }', '$B { vertical-align: -0.15em; }'`, the declarations `base.css` holds: `[[24,24],0.976,0.572]`
-- `'$S, $B { font-size: 0.75em; line-height: 0; }', '$S { vertical-align: 0.4em; }', '$B { vertical-align: -0.2em; }'`: `[[24,24],0.376,-0.028]`
-
-In WebKitGTK they printed, in the same order, `[[29.328125,29.1875],3,2.987]`, `[[24,24],-2.333,-2.2]`, `[[25,25],-2.656,-0.328]`, `[[24,24],0,-1]`, `[[24,24],-0.333,-2.2]`, `[[24,24],2.4,0.8]`, `[[24,24],1.8,0.2]` and `[[24,24],1.2,-0.4]`.
 
 ## The edge selectors
 
