@@ -97,7 +97,7 @@ public enum PreviewScrollSeam {
   /// DISPATCHED and must stay exactly `(sourceBufnr, bodyVersion)` so a cursor-only
   /// change can never arm a reload. This type carries no version on purpose: what
   /// is committed is a page of one source, and how many bodies behind it is says nothing
-  /// about whether a body can be swapped into it.
+  /// about whether a body can be patched into it.
   public struct LiveDocument: Equatable {
     /// The SOURCE buffer whose page is committed in the web view.
     public let sourceBufnr: Int64
@@ -122,25 +122,25 @@ public enum PreviewScrollSeam {
   /// What one preview navigation's terminal callback (`didFinish` or `didFail…`) may
   /// do to that window's live and pending document descriptors.
   ///
-  /// Produced by ``loadCommitOutcome(remaining:pending:succeeded:)``. The three cases
+  /// Produced by ``loadCommitOutcome(superseded:pending:succeeded:)``. The three cases
   /// are deliberately distinct VALUES rather than one optional, because a caller's
   /// mechanical `switch` is only as safe as the type's ability to tell them apart —
   /// and `.discard` versus `.commit(nil)` is exactly the pair whose conflation wiped a
   /// good live document.
   public enum LoadCommitOutcome: Equatable {
-    /// More navigations are still outstanding for this window, so THIS callback is
-    /// not the one that decides: leave the live AND the pending descriptor alone.
+    /// A later navigation of this window superseded this one, so THIS callback is not
+    /// the one that decides: leave the live AND the pending descriptor alone.
     /// The case carries no payload on purpose — a superseded load's callback is
     /// handed nothing it could commit, and is told nothing that would let it clear
     /// the pending slot.
     case stillOutstanding
-    /// This was the last outstanding navigation and it SUCCEEDED: the pending
+    /// This was the window's latest navigation and it SUCCEEDED: the pending
     /// descriptor becomes the live one and the pending slot is cleared. The payload
     /// is optional because a load that staged no descriptor must positively CLEAR the
     /// live slot with `.commit(nil)`: a page nothing describes may never be treated as
     /// live.
     case commit(LiveDocument?)
-    /// This was the last outstanding navigation and it FAILED: leave the live
+    /// This was the window's latest navigation and it FAILED: leave the live
     /// descriptor UNCHANGED and clear only the pending one.
     case discard
   }
@@ -366,21 +366,19 @@ public enum PreviewScrollSeam {
   ///  1. **`.fullLoad` when `hasPendingFragment`.** A cross-file `other.md#anchor`
   ///     link stashes its fragment in `pendingPreviewFragments`, and that fragment is
   ///     delivered from `previewDidFinishLoad` — which an in-place update NEVER
-  ///     fires. Swapping the body here would strand the anchor forever.
+  ///     fires. Patching the body here would strand the anchor forever.
   ///  2. **`.fullLoad` when `loadInFlight`.** Mutating a document that an outstanding
   ///     `loadHTMLString` is about to replace is pointless, and it would race that
   ///     load's `didFinish` restore. What the caller passes here is
-  ///     `(previewLoadsInFlight[win] ?? 0) > 0` — a per-window COUNT, never a set
-  ///     membership, because TWO navigations can straddle one page load (the
-  ///     coalescer serializes to one reload per ~33ms and does NOT wait for
-  ///     `didFinish`). The count is what this rule actually guarantees: it stays
-  ///     non-zero from the FIRST outstanding navigation until the LAST one's callback,
-  ///     so no in-place update can ever run while any navigation is pending. A
-  ///     Set-based flag guarantees only "the most recent callback has not landed", and
-  ///     the earlier callback clears it out from under a still-navigating load.
-  ///     Because the slot is empty again exactly when the count reaches zero — every
-  ///     capture is consumed by a `didFinish`, and
-  ///     ``loadCommitOutcome(remaining:pending:succeeded:)``'s `.discard` is where the
+  ///     `previewNavigations[win] != nil`: whether the window's LATEST navigation is still
+  ///     waiting for its terminal callback. TWO navigations can straddle one page load (the
+  ///     coalescer serializes to one reload per ~33ms and does NOT wait for `didFinish`),
+  ///     and WebKit can send the superseded one no callback at all, so only the latest is
+  ///     waited for: a count of the issued navigations would never return to zero after
+  ///     such a straddle, and this rule would then send every later body down the
+  ///     full-load path. Because the slot is empty again exactly when that navigation
+  ///     settles — every capture is consumed by a `didFinish`, and
+  ///     ``loadCommitOutcome(superseded:pending:succeeded:)``'s `.discard` is where the
   ///     caller drops a restore no navigation will ever consume — this rule ALSO
   ///     keeps `pendingPreviewRestores[win] == nil` on every in-place path.
   ///  3. **`.fullLoad` when `liveDocument == nil`.** Nothing is committed, so
@@ -393,7 +391,7 @@ public enum PreviewScrollSeam {
   ///     bufnr may decide.
   ///  5. **`.inPlace`** otherwise — the typing path, and the whole reason this
   ///     function exists. Every page core composes carries the one head core builds once,
-  ///     so a body swapped in always lands under the head it was rendered for.
+  ///     so a body patched in always lands under the head it was rendered for.
   ///
   /// **Relationship to ``captureDecision(previousLoad:currentLoad:cursor:cachedState:pendingRestore:)``.**
   /// That function is UNCHANGED by the in-place path and is still called exactly
@@ -410,8 +408,8 @@ public enum PreviewScrollSeam {
   ///   - body: The body core pushed (`preview_body`).
   ///   - currentLoad: The `(sourceBufnr, bodyVersion)` this tick is loading.
   ///   - liveDocument: `previewLiveDocuments[win]` — what is committed NOW.
-  ///   - loadInFlight: `(previewLoadsInFlight[win] ?? 0) > 0` — the per-window count
-  ///     of outstanding navigations, NOT a set membership (see rule 2).
+  ///   - loadInFlight: `previewNavigations[win] != nil` — whether the window's latest
+  ///     navigation still awaits its terminal callback (see rule 2).
   ///   - hasPendingFragment: `pendingPreviewFragments[win] != nil`.
   public static func updateStrategy(
     body: String,
@@ -427,49 +425,50 @@ public enum PreviewScrollSeam {
     return .inPlace(body: body)
   }
 
-  /// What a preview navigation's terminal callback may commit, given how many
-  /// navigations for that window are STILL outstanding after it decremented the count.
+  /// What a preview navigation's terminal callback may commit, given whether a later
+  /// navigation of that window SUPERSEDED it.
   ///
   /// TWO NAVIGATIONS CAN STRADDLE ONE PAGE LOAD. The reload coalescer serializes to one
-  /// reload per ~33ms and does NOT wait for `didFinish`, so full load N+1 is routinely
-  /// issued while N is still navigating, OVERWRITING the pending descriptor. WebKit then
-  /// reports the superseded load N as a FAILURE as often as not, so which callback
-  /// flavor arrives is not under our control and must not change the answer.
+  /// reload per ~33ms and does NOT wait for `didFinish`, so full load N+1 can be issued
+  /// while N is still navigating, OVERWRITING the pending descriptor. WebKit can then send
+  /// N no terminal callback at all, and when one does arrive, which flavor it is must not
+  /// change the answer. So the caller waits for the LATEST navigation alone, by identity:
+  /// a count of the issued ones would stay above zero for good after such a straddle.
   ///
   /// The rules:
   ///
-  ///  * `remaining > 0` → ``LoadCommitOutcome/stillOutstanding``, whatever `succeeded`
+  ///  * `superseded` → ``LoadCommitOutcome/stillOutstanding``, whatever `succeeded`
   ///    says. A superseded load's callback decides nothing: it may not commit, and it
   ///    may not destructively consume the pending descriptor that the load STILL
-  ///    navigating needs. (Consuming it is exactly what a `Set<Int64>` flag would do,
-  ///    after which the next coalescer tick would see an all-clear in-flight flag,
-  ///    choose `.inPlace`, and swap a body into a document that is about to be
-  ///    replaced — a visible flicker, i.e. the exact symptom the in-place path exists
-  ///    to remove.)
-  ///  * `remaining == 0 && succeeded` → ``LoadCommitOutcome/commit(_:)`` carrying
+  ///    navigating needs. (Consuming it would let the next coalescer tick choose
+  ///    `.inPlace` and patch a body into a document that is about to be replaced — a
+  ///    visible flicker, i.e. the exact symptom the in-place path exists to remove.)
+  ///  * `!superseded && succeeded` → ``LoadCommitOutcome/commit(_:)`` carrying
   ///    `pending` VERBATIM, including `nil`: a successful load that staged no descriptor
   ///    must positively clear the live slot, or
   ///    ``updateStrategy(body:currentLoad:liveDocument:loadInFlight:hasPendingFragment:)``
-  ///    would swap a body into a page nothing describes.
-  ///  * `remaining == 0 && !succeeded` → ``LoadCommitOutcome/discard``, which is
+  ///    would patch a body into a page nothing describes.
+  ///  * `!superseded && !succeeded` → ``LoadCommitOutcome/discard``, which is
   ///    deliberately NOT `.commit(nil)`. A failed navigation never commits, so WebKit
   ///    keeps displaying the PREVIOUS document and the previous live descriptor stays
   ///    accurate; erasing it would force one pointless extra full load and, worse,
-  ///    would let rule 3 fire against a page that is perfectly swappable.
+  ///    would let rule 3 fire against a page that is perfectly patchable.
   ///
-  /// The caller's whole bookkeeping is: decrement first, hand the REMAINING count
+  /// The caller's whole bookkeeping is: compare the callback's navigation with the
+  /// window's latest, which it stops waiting for when they are one, hand `superseded`
   /// here, then apply the answer mechanically. Nothing else belongs in the callback.
   ///
   /// - Parameters:
-  ///   - remaining: `previewLoadsInFlight[win]` AFTER this callback decremented it.
+  ///   - superseded: Whether the callback's navigation is not `previewNavigations[win]`,
+  ///     the latest one the window issued.
   ///   - pending: `pendingPreviewDocuments[win]` — what the load was carrying.
   ///   - succeeded: `didFinish` → `true`, either `didFail…` → `false`.
   public static func loadCommitOutcome(
-    remaining: Int,
+    superseded: Bool,
     pending: LiveDocument?,
     succeeded: Bool
   ) -> LoadCommitOutcome {
-    if remaining > 0 { return .stillOutstanding }
+    if superseded { return .stillOutstanding }
     return succeeded ? .commit(pending) : .discard
   }
 
@@ -494,49 +493,59 @@ public enum PreviewScrollSeam {
   ///    composition is deliberate: the restore satisfies "the edited region stays
   ///    stationary", and the follow is then a no-op unless the user typed past an
   ///    edge, which satisfies "cursor-follow" — one entry point, no ordering hazard.
-  ///  * `__wolfUpdate(html, line, col)` — the IN-PLACE body swap that replaces a
-  ///    navigation on the typing path. See the ordering contract below.
+  ///  * `__wolfUpdate(html, line, col)` — the IN-PLACE patch of the body that replaces
+  ///    a navigation on the typing path. See the ordering contract below.
   ///  * a rAF-throttled, PASSIVE `scroll` listener that keeps the Swift-side cache
   ///    fresh when the user wheel-scrolls independently of the cursor.
   ///
   /// ## `__wolfUpdate`'s ordering contract
   ///
-  /// The whole flicker fix IS this ordering, and every step is load-bearing:
+  /// The in-place path keeps the page still through this ordering, and every step is
+  /// load-bearing:
   ///
-  ///  1. **The anchor is resolved and measured BEFORE the swap**, using the INCOMING
+  ///  1. **The anchor is resolved and measured BEFORE the patch**, using the INCOMING
   ///     `(line, col)` rather than the stale `__wolfLine`/`__wolfCol`, so the freshly
   ///     moved cursor is what stays visually stationary. Every hard line emits a
   ///     `wl-{L}-0` marker, so a line the edit just created resolves through the
   ///     existing bounded backward scan to the preceding line. Reading
   ///     `getBoundingClientRect()` here also forces the pending layout, so `beforeTop`
   ///     is exact.
-  ///  2. **The parsed children are moved into a fragment with a `while` loop, then
-  ///     swapped with ONE `replaceChildren(frag)`.** Deliberately NOT
-  ///     `replaceChildren.apply(body, Array.from(…))`: a long README has thousands of
-  ///     top-level children, and `Function.prototype.apply` with a very large argument
-  ///     list can throw `RangeError` — on exactly the documents that flicker worst.
-  ///     `appendChild` into the fragment ADOPTS each node into the live document
-  ///     automatically, so no explicit `document.adoptNode` is needed.
-  ///  3. **After the swap the anchor is resolved AGAIN and re-anchored to
-  ///     `beforeTop`.** `getBoundingClientRect()` on the new element forces the
-  ///     post-swap layout (which also clamps `scrollTop` if the document shrank), and
+  ///  2. **The parsed body is PATCHED into the live one.** The runs of top-level nodes at
+  ///     each end that equal the parsed body's stay, the same nodes with their images, math
+  ///     and selection, and only the nodes between them are removed and the parsed ones
+  ///     moved into their place. A node that equals its parsed counterpart once it takes
+  ///     that node's `.wolf-src` marker numbers, as every node below an added or removed
+  ///     line does, takes them and stays. Moving a parsed node with `appendChild` ADOPTS
+  ///     it into the live document, so no explicit `document.adoptNode` is needed. The
+  ///     loops index the live `childNodes` and never call `Function.prototype.apply` or
+  ///     `Array.from`: a long README has thousands of top-level children, and `apply`
+  ///     with a very large argument list can throw `RangeError`. The measurements behind
+  ///     patching are in `notes/preview-typing-path.md`.
+  ///  3. **After the patch the anchor is resolved AGAIN and re-anchored to
+  ///     `beforeTop`.** `getBoundingClientRect()` on the element forces the
+  ///     post-patch layout (which also clamps `scrollTop` if the document shrank), and
   ///     `scrollAnchorTo(afterEl, beforeTop)` sets `scrollY = anchorDocY_new -
   ///     beforeTop` — pinning the anchor to the SAME viewport offset it had, no matter
   ///     how much content above it grew or shrank. That IS the height correction; no
-  ///     separate one is needed. When no anchor resolves on either side, `moveTo`
-  ///     restores the raw pre-swap `scrollY`.
-  ///  4. **`__wolfFollow` LAST**, exactly mirroring `__wolfRestore`'s restore-then-
-  ///     follow composition: the re-anchor satisfies "the edited region stays
-  ///     stationary" and the follow is a no-op unless the cursor left the comfort
-  ///     band. It also `post()`s, refreshing the Swift-side cache.
+  ///     separate one is needed. WebKit's own CSS scroll anchoring, which is on, can move
+  ///     the page first when the patch keeps the nodes in view; the re-anchor reads the
+  ///     rect after it, so the anchor still lands on `beforeTop`. When no anchor resolves
+  ///     on either side, `moveTo` restores the raw pre-patch `scrollY`.
+  ///  4. **`__wolfFollow`**, exactly mirroring `__wolfRestore`'s restore-then-follow
+  ///     composition: the re-anchor satisfies "the edited region stays stationary" and
+  ///     the follow is a no-op unless the cursor left the comfort band. It also
+  ///     `post()`s, refreshing the Swift-side cache.
+  ///  5. **The selection is posted LAST**, through the `__wolfSelectionPost` that
+  ///     `PreviewCopySeam.selectionScriptJS` installs: the container clears its selection
+  ///     cache before every update, and the patch can keep the page's selection.
   ///
-  /// The swap AND the re-anchor happen in ONE JavaScript task, so rendering cannot
+  /// The patch AND the re-anchor happen in ONE JavaScript task, so rendering cannot
   /// interleave and no frame at scrollY 0 can ever be painted. That is a structural
   /// guarantee, not a race won on average.
   ///
   /// Neither path runs a `<script>` the document carries: page script is off in the preview
   /// web view (specs/preview-trust.md), and a `DOMParser`-created script adopted by the
-  /// in-place swap is flagged "already started" by the HTML spec and would not run regardless.
+  /// patch is flagged "already started" by the HTML spec and would not run regardless.
   ///
   /// `__wolfUpdate` deliberately does NOT touch `__wolfUserScrolled`. `__wolfRestore`
   /// clears it only to re-open the gate on ``restoreJS(_:)``'s rAF /
@@ -544,9 +553,9 @@ public enum PreviewScrollSeam {
   /// fonts were never unloaded and layout is forced synchronously), so clearing it
   /// would buy nothing and would silently discard a genuine user scroll.
   ///
-  /// It is defined AFTER `moveTo`/`__wolfRestore` and BEFORE the scroll listener, and
-  /// it reaches the viewport ONLY through `scrollAnchorTo` / `moveTo` /
-  /// `__wolfFollow` — it adds no second `scrollTo`, and none of `scrollBy`,
+  /// It and its `same` and `patch` helpers are defined AFTER `moveTo`/`__wolfRestore` and
+  /// BEFORE the scroll listener, and it reaches the viewport ONLY through `scrollAnchorTo` /
+  /// `moveTo` / `__wolfFollow` — it adds no second `scrollTo`, and none of `scrollBy`,
   /// `scrollIntoView` or `scrollTop =`. Keep it that way (see the funnel invariant
   /// below); a direct scroll here would fire an unarmed `scroll` event that the
   /// listener classifies as the USER's.
@@ -698,6 +707,33 @@ public enum PreviewScrollSeam {
           moveTo(f * Math.max(0, doc.scrollHeight - W.innerHeight));
           post();
         };
+        var same = function (x, y) {
+          if (x.isEqualNode(y)) { return true; }
+          if (x.nodeType !== 1 || x.nodeName !== y.nodeName) { return false; }
+          var xs = x.classList.contains('wolf-src') ? [x] : x.getElementsByClassName('wolf-src');
+          var ys = y.classList.contains('wolf-src') ? [y] : y.getElementsByClassName('wolf-src');
+          if (xs.length === 0 || xs.length !== ys.length) { return false; }
+          for (var k = 0; k < xs.length; k++) {
+            xs[k].setAttribute('id', ys[k].id);
+            xs[k].setAttribute('data-line', ys[k].getAttribute('data-line'));
+            xs[k].setAttribute('data-col', ys[k].getAttribute('data-col'));
+          }
+          return x.isEqualNode(y);
+        };
+        var patch = function (live, next) {
+          var a = live.childNodes;
+          var b = next.childNodes;
+          var n = a.length;
+          var m = b.length;
+          var i = 0;
+          var j = 0;
+          while (i < n && i < m && same(a[i], b[i])) { i++; }
+          while (j < n - i && j < m - i && same(a[n - 1 - j], b[m - 1 - j])) { j++; }
+          for (var k = n - i - j; k > 0; k--) { live.removeChild(a[i]); }
+          var frag = document.createDocumentFragment();
+          for (k = m - i - j; k > 0; k--) { frag.appendChild(b[i]); }
+          live.insertBefore(frag, a[i] || null);
+        };
         W.__wolfUpdate = function (html, line, col) {
           if (!document.body) { return 0; }
           var beforeEl = resolve(line, col);
@@ -705,11 +741,7 @@ public enum PreviewScrollSeam {
           var beforeY = W.scrollY;
           var parsed = new DOMParser().parseFromString(html, 'text/html');
           if (!parsed || !parsed.body) { return 0; }
-          var frag = document.createDocumentFragment();
-          while (parsed.body.firstChild) {
-            frag.appendChild(parsed.body.firstChild);
-          }
-          document.body.replaceChildren(frag);
+          patch(document.body, parsed.body);
           W.__wolfLine = line;
           W.__wolfCol = col;
           var afterEl = resolve(line, col);
@@ -719,6 +751,7 @@ public enum PreviewScrollSeam {
             moveTo(beforeY);
           }
           W.__wolfFollow(line, col);
+          if (W.__wolfSelectionPost) { W.__wolfSelectionPost(); }
           return 1;
         };
         var pending = false;
@@ -836,7 +869,7 @@ public enum PreviewScrollSeam {
   /// not ours, or a WRONG CONTENT WORLD — and returns a FALSY `0` sentinel rather
   /// than throwing. The sentinel is deliberate: a throw would surface as `.failure`
   /// and trigger the same fallback, but it would also log a JS exception on every
-  /// call. Returning `undefined` would be indistinguishable from a successful swap
+  /// call. Returning `undefined` would be indistinguishable from a successful update
   /// that simply returned nothing.
   ///
   /// Its free identifiers are exactly ``inPlaceUpdateArgumentNames``.

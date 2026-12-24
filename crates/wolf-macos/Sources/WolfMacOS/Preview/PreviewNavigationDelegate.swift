@@ -65,19 +65,17 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
   /// A preview load finished: let the container run any pending post-load scroll
   /// (a cross-file `other.md#anchor` navigation).
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    container?.previewDidFinishLoad(win: win)
+    container?.previewDidFinishLoad(win: win, navigation: navigation)
   }
 
-  /// A COMMITTED preview load failed. Purely bookkeeping: the container decrements
-  /// that window's outstanding-navigation COUNT so `PreviewScrollSeam.updateStrategy`
-  /// rule 2 does not pin this window on the full-load path forever (a safe
-  /// degradation, but a silent one). It is a count rather than a flag because two
-  /// navigations can straddle one page load, and WebKit reports the SUPERSEDED one as
-  /// a failure — so this callback is a routine part of the typing path, not an
-  /// error-only path.
+  /// A COMMITTED preview load failed. Purely bookkeeping: when it is the window's latest
+  /// navigation, the container stops waiting for it, so `PreviewScrollSeam.updateStrategy`
+  /// rule 2 does not pin this window on the full-load path forever (a safe degradation,
+  /// but a silent one). Only the latest is waited for, because two navigations can
+  /// straddle one page load and WebKit can send the SUPERSEDED one no callback at all.
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error)
   {
-    container?.previewDidFailLoad(win: win)
+    container?.previewDidFailLoad(win: win, navigation: navigation)
   }
 
   /// A preview load failed BEFORE committing (the far likelier half — the
@@ -85,12 +83,12 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
   /// the web view keeps showing the previous document either way, which is why the
   /// container leaves its live-document descriptor alone on a failure. WebKit can also
   /// report a `.cancel`led policy decision here, a clicked link's or a foreign
-  /// navigation's, so the container ignores a callback for which it counted no navigation.
+  /// navigation's, so the container ignores a callback for any navigation but its latest.
   func webView(
     _ webView: WKWebView,
     didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: any Error
   ) {
-    container?.previewDidFailLoad(win: win)
+    container?.previewDidFailLoad(win: win, navigation: navigation)
   }
 }

@@ -101,6 +101,11 @@ public enum PreviewCopySeam {
   /// One `post()` runs at document start, so a full `loadHTMLString` re-seeds the
   /// cache to cleared with no Swift involvement.
   ///
+  /// The script also installs that push as `window.__wolfSelectionPost`, which
+  /// `PreviewScrollSeam.stateScriptJS`'s `__wolfUpdate` calls after its patch: the
+  /// container clears the cache before every in-place update, and the patch can keep the
+  /// page's selection.
+  ///
   /// - Parameter handlerName: The message-handler name to post to; defaults to
   ///   ``selectionHandlerName``.
   public static func selectionScriptJS(handlerName: String = selectionHandlerName) -> String {
@@ -130,6 +135,7 @@ public enum PreviewCopySeam {
         });
         document.addEventListener('mouseup', post, true);
         document.addEventListener('keyup', post, true);
+        W.__wolfSelectionPost = post;
         post();
       } catch (e) {}
     })();

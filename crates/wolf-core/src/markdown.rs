@@ -199,17 +199,21 @@
 //!    viewport-edge threshold. On the paths that still navigate (first bind, a
 //!    source switch, a pending cross-file `#fragment`, a load already in flight) it
 //!    captures the anchor's viewport offset before the reload and restores it
-//!    afterward. On the TYPING path it does not navigate at all: it swaps the body
-//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate` —
-//!    `DOMParser` + `replaceChildren`), re-anchoring in the SAME JavaScript task, so
-//!    typing neither jumps the preview to the top nor flickers.
+//!    afterward. On the TYPING path it does not navigate at all: it patches the body
+//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate`), replacing only
+//!    the top-level nodes that differ from it, so a block the edit left alone keeps its
+//!    node, with its images, its math and the selection, and it re-anchors in the SAME
+//!    JavaScript task, so typing neither jumps the preview to the top nor flickers. A
+//!    top-level node that differs only in the line numbers of the markers it is or holds,
+//!    as every one below an added or removed line does, stays as well and takes the new
+//!    numbers. The measurements behind the patch are in `notes/preview-typing-path.md`.
 //!
-//!    That body-only swap is sound because every page of a theme carries the one
+//!    That body-only update is sound because every page of a theme carries the one
 //!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the
 //!    inlined faces, and the HTML comment carrying
 //!    [`crate::licenses::FONT_LICENSE_NOTICES`]. A colorscheme change reaches the page
 //!    through its root element's style, never the head; only the body's inline
-//!    `style="color:#…"` highlight spans change. The swap
+//!    `style="color:#…"` highlight spans change. The in-place update
 //!    matters because the head inlines its woff2 faces as about 2.1 MiB of base64,
 //!    which a navigation would re-ship and re-parse on every keystroke.
 //!

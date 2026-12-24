@@ -128,7 +128,7 @@ final class PaneContainerView: NSView {
   /// The hosted `WKWebView`s, one per preview window.
   var previewWebViews: [Int64: WKWebView] = [:]
   /// The `(sourceBufnr, bodyVersion)` each preview window's web view was last loaded
-  /// at, so a reload (a pushed body swapped in, or core's page loaded) fires when the
+  /// at, so a reload (a pushed body patched in, or core's page loaded) fires when the
   /// window's bound source BUFFER changed (a reused preview pane switching sources) OR
   /// core pushed a new body (or on first bind) — the live-on-change gate.
   var lastPreviewLoads: [Int64: PreviewSeam.PreviewLoad] = [:]
@@ -196,32 +196,30 @@ final class PaneContainerView: NSView {
   /// unconditionally. Reloads can straddle one page load, and a window that switched
   /// SOURCE FILES must not inherit the previous file's offset.
   var pendingPreviewRestores: [Int64: PreviewScrollSeam.RestoreRequest] = [:]
-  /// How many `loadHTMLString` navigations have been issued for each preview window
-  /// and have not yet had a terminal callback (`didFinish` or either `didFail…`).
+  /// The latest `loadHTMLString` navigation issued for each preview window, while it has not
+  /// yet had its terminal callback (`didFinish` or either `didFail…`).
   ///
-  /// A COUNT, never a `Set`, and that is load-bearing. Two navigations can STRADDLE
-  /// one page load: the coalescer serializes reloads to one per debounce window but
-  /// does NOT wait for `didFinish`, so load N+1 is routinely issued while N is still
-  /// navigating. With a set, N's
-  /// callback — very often a `didFail`, since WebKit reports a superseded load as a
-  /// failure — cleared the flag while N+1 was still outstanding, the next coalescer
-  /// tick read rule 2 as all-clear, and the resulting body swap was discarded by
-  /// N+1's commit: a visible flicker, the exact symptom the in-place path removes.
+  /// The LATEST, by identity, and never a count, which is load-bearing. Two navigations can
+  /// STRADDLE one page load: the coalescer serializes reloads to one per debounce window but
+  /// does NOT wait for `didFinish`, so load N+1 can be issued while N is still navigating,
+  /// and WebKit can then send N no terminal callback at all. A count of the issued
+  /// navigations would stay above zero for good after one such straddle, and rule 2 would
+  /// then send every later body of the window down the full-load path, reloading the page
+  /// on every keystroke.
   ///
-  /// Feeds `PreviewScrollSeam.updateStrategy`'s rule 2 as
-  /// `(previewLoadsInFlight[win] ?? 0) > 0`. Incremented at issue time; decremented by
-  /// `previewLoadSettled(win:succeeded:)`, which then routes the REMAINING count
-  /// through `PreviewScrollSeam.loadCommitOutcome`. Reaching zero drops the entry
-  /// entirely, so an absent key and a zero count are the same thing.
-  var previewLoadsInFlight: [Int64: Int] = [:]
+  /// Feeds `PreviewScrollSeam.updateStrategy`'s rule 2 as `previewNavigations[win] != nil`.
+  /// Set at issue time, replacing any navigation it supersedes; removed by
+  /// `previewLoadSettled(win:navigation:succeeded:)` on this navigation's own callback, which
+  /// then routes `superseded: false` through `PreviewScrollSeam.loadCommitOutcome`.
+  var previewNavigations: [Int64: WKNavigation] = [:]
   /// The loads issued into each preview web view that WebKit has not yet asked about, recorded
   /// by `loadPreviewDocument` and consumed by `admitPreviewNavigation`.
   var previewAppLoads: [Int64: PreviewSeam.AppLoads] = [:]
   /// What the MOST RECENTLY issued `loadHTMLString` for each preview window will
   /// commit.
   ///
-  /// Consumed ONLY by `previewLoadSettled(win:succeeded:)`, and only on the callback
-  /// of the LAST outstanding navigation: a superseded load's callback must not take
+  /// Consumed ONLY by `previewLoadSettled(win:navigation:succeeded:)`, and only on the
+  /// callback of the window's latest navigation: a superseded load's callback must not take
   /// this descriptor, because it belongs to the load that is still navigating.
   var pendingPreviewDocuments: [Int64: PreviewScrollSeam.LiveDocument] = [:]
   /// What is COMMITTED in each preview web view right now: the sole input to
@@ -229,8 +227,8 @@ final class PaneContainerView: NSView {
   ///
   /// Deliberately distinct from `lastPreviewLoads` (what was last DISPATCHED, keyed
   /// `(sourceBufnr, bodyVersion)`): the strategy gate has to know what the page
-  /// actually shows, because that is what a body-only swap mutates. Written ONLY by
-  /// `previewLoadSettled(win:succeeded:)`'s `.commit` case, and cleared by
+  /// actually shows, because that is what the in-place patch mutates. Written ONLY by
+  /// `previewLoadSettled(win:navigation:succeeded:)`'s `.commit` case, and cleared by
   /// `previewInPlaceUpdateFailed` (to force rule 3) and by the capture `.drop` branch
   /// (everything it touches is stale). A FAILED navigation deliberately leaves it
   /// alone — the web view is still displaying the previous document, so the previous
@@ -297,7 +295,7 @@ final class PaneContainerView: NSView {
   /// The curtain over each preview window's web view, shown in `Normal`'s background by
   /// `syncPreviewWebViews` until the page first finishes loading, and hidden from then on.
   var previewCurtains: [Int64: PreviewCurtainView] = [:]
-  /// Debounces the preview reload (a pushed body read across the bridge and swapped in,
+  /// Debounces the preview reload (a pushed body read across the bridge and patched in,
   /// or core's page loaded) to one trailing pass per ~30fps window rather than one per
   /// wake. There is no RPC: core renders on its own cadence and pushes the body. The
   /// per-window load gate (`lastPreviewLoads`, keyed by win → last-loaded

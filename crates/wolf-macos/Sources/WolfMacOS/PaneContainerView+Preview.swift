@@ -16,10 +16,14 @@ extension PaneContainerView {
   }
 
   /// Loads core's `html` into preview window `win`'s `web`, recording the load first so that
-  /// `admitPreviewNavigation` lets WebKit's navigation for it through, once.
-  func loadPreviewDocument(_ html: String, into web: WKWebView, win: Int64, baseURL: URL?) {
+  /// `admitPreviewNavigation` lets WebKit's navigation for it through, once, and returns the
+  /// navigation `loadHTMLString` started.
+  @discardableResult
+  func loadPreviewDocument(_ html: String, into web: WKWebView, win: Int64, baseURL: URL?)
+    -> WKNavigation?
+  {
     previewAppLoads[win, default: PreviewSeam.AppLoads()].issue(baseURL: baseURL)
-    web.loadHTMLString(html, baseURL: baseURL)
+    return web.loadHTMLString(html, baseURL: baseURL)
   }
 
   /// Whether a main-frame navigation of preview window `win` to `url` answers a load
@@ -227,7 +231,7 @@ extension PaneContainerView {
   /// `previews()` into a win → `PreviewLoad` map, then for each window whose bound
   /// source BUFFER changed or whose `bodyVersion` moved past `lastPreviewLoads`
   /// (via `winsNeedingReload`) and whose hosted web view still exists, reads the pushed
-  /// body (`preview_body`) and swaps it in, or loads core's page around it
+  /// body (`preview_body`) and patches it in, or loads core's page around it
   /// (`preview_page`). The per-window bufnr-or-version gate here is the redundant-reload
   /// guard; the coalescer bounds the rate.
   func reloadDirtyPreviews() {
@@ -283,9 +287,8 @@ extension PaneContainerView {
         body: body,
         currentLoad: load,
         liveDocument: previewLiveDocuments[win],
-        // A COUNT, not a set membership: two navigations can straddle one page load,
-        // and the superseded one's callback must not read as "nothing in flight".
-        loadInFlight: (previewLoadsInFlight[win] ?? 0) > 0,
+        // The latest navigation alone, since WebKit can send a superseded one no callback.
+        loadInFlight: previewNavigations[win] != nil,
         hasPendingFragment: pendingPreviewFragments[win] != nil)
       {
       case .inPlace(let body):
@@ -359,14 +362,12 @@ extension PaneContainerView {
       {
         pendingSavedScrolls[win] = scroll
       }
-      // One more navigation is outstanding; incremented, not set, since a reload can be issued
-      // while the previous one still navigates.
-      previewLoadsInFlight[win, default: 0] += 1
       pendingPreviewDocuments[win] = PreviewScrollSeam.LiveDocument(sourceBufnr: load.sourceBufnr)
       let htmlStart = FrameMetrics.begin()
       // Core's page carries the root style on its `<html>` tag, so the load never paints uncapped.
       let page = handle.preview_page(load.sourceBufnr, previewRootStyles[win] ?? "").toString()
-      loadPreviewDocument(page, into: web, win: win, baseURL: base)
+      // It supersedes any navigation still in flight, so only its own callback settles the window.
+      previewNavigations[win] = loadPreviewDocument(page, into: web, win: win, baseURL: base)
       FrameMetrics.end(.previewLoadHTML, htmlStart)
     }
   }
@@ -538,7 +539,7 @@ extension PaneContainerView {
     pendingPreviewFragments[win] = nil
     // Leftover in-place bookkeeping would pin a recreated window on the full path, judge it against
     // a document it never committed, or arm a reload for a window that no longer exists.
-    previewLoadsInFlight[win] = nil
+    previewNavigations[win] = nil
     previewAppLoads[win] = nil
     pendingPreviewDocuments[win] = nil
     previewLiveDocuments[win] = nil
@@ -722,15 +723,18 @@ extension PaneContainerView {
   /// cross-file fragment and a load already in flight) plus recovery after a failed
   /// in-place update — an ordinary keystroke never gets here. `pendingPreviewRestores`
   /// and `PreviewScrollSeam.restoreJS` therefore remain load-bearing for exactly those.
-  func previewDidFinishLoad(win: Int64) {
+  ///
+  /// `navigation` is the one that finished. A caller that has none, such as a test that marks
+  /// the page loaded, passes `nil`, which settles no navigation.
+  func previewDidFinishLoad(win: Int64, navigation: WKNavigation? = nil) {
     // FIRST — the branches below can return early, and the occlusion test depends
     // on this flag being set on every finished load.
     previewLoadedWins.insert(win)
     previewCurtains[win]?.isHidden = true
 
     // Also before the branches, for the same early-return reason: this navigation is over, and if
-    // it was the last outstanding one its document becomes live.
-    previewLoadSettled(win: win, succeeded: true)
+    // it was the window's latest its document becomes live.
+    previewLoadSettled(win: win, navigation: navigation, succeeded: true)
 
     // Also before the branches: a style changed while this load was in flight is not in its
     // `<html>` tag, and it must land before any restore measures the page.
@@ -779,11 +783,11 @@ extension PaneContainerView {
   }
 
   /// A preview web view's navigation FAILED (provisionally or after commit), called
-  /// from `PreviewNavigationDelegate`'s two `didFail…` callbacks. WebKit also reports
-  /// a SUPERSEDED load this way, so this is a routine path, not an exotic one.
+  /// from `PreviewNavigationDelegate`'s two `didFail…` callbacks, with the navigation that
+  /// failed. WebKit can also report a SUPERSEDED load this way, which settles nothing.
   ///
-  /// Mostly bookkeeping: without the decrement a failed load would leave the in-flight
-  /// count stuck non-zero, and `PreviewScrollSeam.updateStrategy` rule 2 would pin that
+  /// Mostly bookkeeping: without it a failed latest navigation would stay the window's
+  /// navigation in flight, and `PreviewScrollSeam.updateStrategy` rule 2 would pin that
   /// window on the full-load path forever — a SAFE degradation, but a silent one, and
   /// cheap to close. `previewLiveDocuments[win]` is deliberately left alone (the seam's
   /// `.discard`): a failed navigation never commits, so the web view is still showing
@@ -794,45 +798,43 @@ extension PaneContainerView {
   /// stale offset would otherwise survive until some later `.capture` overwrote it,
   /// and a `.keepPending` decision (an empty cache after a `.drop`) would leave it to
   /// be applied to an unrelated document. The clear is gated on `.discard` rather than
-  /// unconditional precisely because of the straddling case — while another navigation
+  /// unconditional precisely because of the straddling case — while a later navigation
   /// is still outstanding, THAT load's `didFinish` is still going to consume the
   /// restore, and dropping it here would make a superseded load's failure lose a good
   /// restore.
-  func previewDidFailLoad(win: Int64) {
-    if case .discard = previewLoadSettled(win: win, succeeded: false) {
+  func previewDidFailLoad(win: Int64, navigation: WKNavigation?) {
+    if case .discard = previewLoadSettled(win: win, navigation: navigation, succeeded: false) {
       pendingPreviewRestores[win] = nil
     }
   }
 
-  /// The shared terminal-callback bookkeeping for one preview navigation: decrement
-  /// this window's outstanding-navigation count, then apply
-  /// `PreviewScrollSeam.loadCommitOutcome`'s answer to the live and pending document
-  /// descriptors. A mechanical switch — the whole decision is in the pure seam,
+  /// The shared terminal-callback bookkeeping for one preview navigation: compare it with
+  /// the window's latest, `previewNavigations[win]`, which is no longer awaited when they are
+  /// one, then apply `PreviewScrollSeam.loadCommitOutcome`'s answer to the live and pending
+  /// document descriptors. A mechanical switch — the whole decision is in the pure seam,
   /// because this bookkeeping is compile + manual-smoke only, which is exactly where
   /// the straddling-load defect hid.
   ///
-  /// A callback arriving with NOTHING counted for that window belongs to a navigation
-  /// this view never issued, and it decides nothing: `decidePolicyFor` `.cancel`s
-  /// every clicked link and every navigation the container did not issue, and WebKit
-  /// reports at least some of those cancellations as a `didFailProvisionalNavigation`.
-  /// Without the guard such a callback would drive the count negative (wedging rule 2
-  /// permanently on) or, worse, present as a `.discard` and drop a scroll restore
-  /// belonging to a real, still-pending reload.
+  /// A callback arriving while the window awaits NO navigation belongs to one this view
+  /// never issued, or to one a later load superseded, and it decides nothing:
+  /// `decidePolicyFor` `.cancel`s every clicked link and every navigation the container did
+  /// not issue, and WebKit reports at least some of those cancellations as a
+  /// `didFailProvisionalNavigation`. Without the guard such a callback could present as a
+  /// `.discard` and drop a scroll restore belonging to a real reload.
   ///
   /// - Returns: the outcome, for callers that have their own work to gate on it.
   @discardableResult
-  private func previewLoadSettled(win: Int64, succeeded: Bool)
+  private func previewLoadSettled(win: Int64, navigation: WKNavigation?, succeeded: Bool)
     -> PreviewScrollSeam.LoadCommitOutcome
   {
-    let outstanding = previewLoadsInFlight[win] ?? 0
-    guard outstanding > 0 else { return .stillOutstanding }
-    let remaining = outstanding - 1
-    previewLoadsInFlight[win] = remaining > 0 ? remaining : nil
+    guard let latest = previewNavigations[win] else { return .stillOutstanding }
+    let superseded = latest !== navigation
+    if !superseded { previewNavigations[win] = nil }
     let outcome = PreviewScrollSeam.loadCommitOutcome(
-      remaining: remaining, pending: pendingPreviewDocuments[win], succeeded: succeeded)
+      superseded: superseded, pending: pendingPreviewDocuments[win], succeeded: succeeded)
     switch outcome {
     case .stillOutstanding:
-      // Another navigation is still on its way and this descriptor is ITS descriptor.
+      // The latest navigation is still on its way and this descriptor is ITS descriptor.
       // Touch nothing.
       break
     case .commit(let document):
@@ -869,8 +871,7 @@ extension PaneContainerView {
   /// world is the way to get one) therefore degrades to one full load per tick, with
   /// every guard still armed — one wasted async call per tick, and nothing else
   /// weakened. It recovers automatically the moment a load commits, which is why there
-  /// is no "stop trying" latch. (If the preview ever flickers again while the suite is
-  /// green, look here first: that content world lands exactly on this path.)
+  /// is no "stop trying" latch.
   private func previewInPlaceUpdateFailed(win: Int64) {
     previewLiveDocuments[win] = nil
     previewForcedReloads.insert(win)

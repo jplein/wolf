@@ -29,8 +29,9 @@ final class PreviewViewFixture {
   /// The source `init` previews when given none.
   nonisolated static let probeSource = "# Probe\n\nA short document to preview.\n"
 
-  /// How long `waitForPage()` waits for the page, and `evaluateInPage(_:)` for a script's
-  /// answer. Widen it, never tighten it, when a loaded host misses it.
+  /// How long `waitForPage()` waits for the page, `waitForBody(after:)` for a body, and
+  /// `evaluateInPage(_:)` for a script's answer. Widen it, never tighten it, when a loaded host
+  /// misses it.
   static let pageTimeout: TimeInterval = 30
 
   var container: PaneContainerView { base.container }
@@ -152,16 +153,57 @@ final class PreviewViewFixture {
     return loaded
   }
 
+  /// The load the container last gave the page: the source buffer and the body version.
+  var appliedLoad: PreviewSeam.PreviewLoad? { container.lastPreviewLoads[previewWin] }
+
+  /// The version of the body core holds for the preview, or 0 when core reports none.
+  var coreBodyVersion: UInt64 {
+    var version: UInt64 = 0
+    for preview in handle.previews() where preview.win() == previewWin {
+      version = preview.body_version()
+    }
+    return version
+  }
+
+  /// Runs render wakes until the container has given the page a body past `version`, and core
+  /// holds none later, and returns whether it did within `pageTimeout`; when it did not, it
+  /// fails the calling test with a `premise:` message. A script `evaluateInPage(_:)` runs next
+  /// runs after the update or the load that body started, since a web view runs its calls in
+  /// order.
+  @discardableResult
+  func waitForBody(
+    after version: UInt64, file: StaticString = #filePath, line: UInt = #line
+  ) -> Bool {
+    var applied: UInt64 = 0
+    var core: UInt64 = 0
+    let given = base.live.waitFor(timeout: Self.pageTimeout) {
+      container.onRenderWake()
+      applied = appliedLoad?.bodyVersion ?? 0
+      core = coreBodyVersion
+      return applied > version && applied == core
+    }
+    if !given {
+      XCTFail(
+        "premise: the page was never given a body past version \(version) that core still"
+          + " holds: the container last gave it version \(applied) and core holds \(core)."
+          + " The same two mean the edit never reached core's render, or Neovim never ran it",
+        file: file, line: line)
+    }
+    return given
+  }
+
   /// Runs `script` in the loaded page as the body of an async function, in
-  /// `PaneContainerView.previewWorld`, and returns the string it answers; `nil`, with the
-  /// calling test failed, when it throws, answers anything but a string, or does not settle
-  /// within `pageTimeout`. No render wake runs meanwhile, so no reload replaces the page.
-  func evaluateInPage(_ script: String, file: StaticString = #filePath, line: UInt = #line)
-    -> String?
-  {
+  /// `PaneContainerView.previewWorld`, with each of `arguments` bound to its key, and returns
+  /// the string it answers; `nil`, with the calling test failed, when it throws, answers
+  /// anything but a string, or does not settle within `pageTimeout`. No render wake runs
+  /// meanwhile, so no reload replaces the page.
+  func evaluateInPage(
+    _ script: String, arguments: [String: Any] = [:], file: StaticString = #filePath,
+    line: UInt = #line
+  ) -> String? {
     var answer: Result<Any, Error>?
     web.callAsyncJavaScript(
-      script, arguments: [:], in: nil, in: PaneContainerView.previewWorld
+      script, arguments: arguments, in: nil, in: PaneContainerView.previewWorld
     ) { answer = $0 }
     LiveCore.spin(timeout: Self.pageTimeout) { answer != nil }
     switch answer {

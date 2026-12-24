@@ -54,7 +54,7 @@ extension PaneContainerView {
     previewScrollStates.removeAll()
     previewSelections.removeAll()
     pendingPreviewRestores.removeAll()
-    previewLoadsInFlight.removeAll()
+    previewNavigations.removeAll()
     pendingPreviewDocuments.removeAll()
     previewLiveDocuments.removeAll()
     previewForcedReloads.removeAll()
