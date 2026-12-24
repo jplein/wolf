@@ -119,6 +119,7 @@ use crate::grid_canvas::GridCanvas;
 use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
 use crate::pane_drag::PaneDrag;
+use crate::preview_theme_label::PreviewThemeLabel;
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
@@ -139,6 +140,7 @@ mod preview;
 mod scrollbar_control;
 mod statusbar_font;
 mod terminal;
+mod theme_label;
 
 use cmdline::strip_height;
 use divider::{
@@ -302,6 +304,9 @@ struct PaneWidgets {
     /// The sample this pane's last draw painted, which [`PaneInner::queue_damaged`] compares
     /// with the wake's own; `None` before its first draw.
     painted: RefCell<Option<PaneSample>>,
+    /// The theme label this pane's last draw laid out on its strip, which a press on the strip
+    /// hits; `None` before its first draw and for a strip that names no theme.
+    theme_label: Cell<Option<PreviewThemeLabel>>,
     /// The session captured at a terminal PRESS, pinned with `drag_button` for the rest of
     /// the sequence, as `drag_grid` is for an editor pane.
     drag_terminal: Cell<Option<TerminalId>>,
@@ -347,6 +352,7 @@ impl PaneWidgets {
             canvas: RefCell::new(None),
             grid_canvas: RefCell::new(None),
             painted: RefCell::new(None),
+            theme_label: Cell::new(None),
             drag_terminal: Cell::new(None),
         }
     }

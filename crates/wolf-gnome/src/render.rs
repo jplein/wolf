@@ -561,3 +561,36 @@ pub(crate) fn draw_text_line(
     cr.move_to(x, y);
     pangocairo::functions::show_layout(cr, &layout);
 }
+
+/// One line of free text as [`draw_text_line`] lays it out, in device pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TextLineExtent {
+    /// The line's logical width.
+    pub(crate) width: f64,
+    /// How far the baseline lies below the layout's top.
+    pub(crate) baseline: f64,
+    /// How far the ink of an `x` in the line's font rises above the baseline.
+    pub(crate) x_height: f64,
+}
+
+/// Measures `text` in `font` on `cr` as [`draw_text_line`] lays it out, so that a caller can
+/// right-align a line or set it on another line's baseline.
+pub(crate) fn text_line_extent(
+    cr: &cairo::Context,
+    font: &pango::FontDescription,
+    text: &str,
+) -> TextLineExtent {
+    let layout = pangocairo::functions::create_layout(cr);
+    layout.set_font_description(Some(font));
+    layout.set_text(text);
+    let scale = f64::from(pango::SCALE);
+    let width = f64::from(layout.extents().1.width()) / scale;
+    let baseline = f64::from(layout.baseline()) / scale;
+    layout.set_text("x");
+    let x_height = f64::from(layout.baseline() - layout.extents().0.y()) / scale;
+    TextLineExtent {
+        width,
+        baseline,
+        x_height,
+    }
+}

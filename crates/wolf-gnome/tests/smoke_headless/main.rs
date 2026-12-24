@@ -207,6 +207,7 @@ mod preview_other_pane;
 mod preview_patch;
 mod preview_picker;
 mod preview_render;
+mod preview_theme_label;
 mod preview_trust;
 mod readbacks;
 mod readiness;
@@ -748,6 +749,9 @@ exit_bands! {
     /// The exit codes of `pane_drag::PDB_BODY`'s `wtype` holding Ctrl+Alt, below
     /// [`DD_EXITS`], since [`PDB_EXITS`] fills the codes up to [`SS_LATE_EXITS`].
     PDB_HOLD_EXITS = 69..=70;
+    /// The exit codes `preview_theme_label::TL_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
+    /// past `quit_app`'s 241 and 242, which end it.
+    TL_EXITS = 29..=30;
 }
 
 /// No two scenario exit bands share a code, so an exit code names one scenario's leg.

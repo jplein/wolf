@@ -21,6 +21,8 @@
 //! - [`mod@scrollbar`]: a pane's scrollbar from its window's rows, what a press on it and a thumb
 //!   drag ask for, and its fade.
 //! - [`mod@statusbar_layout`]: the per-pane statusbar's geometry, font size and colours.
+//! - [`mod@preview_theme_label`]: where a preview's theme label lies on its title strip, what the
+//!   file name keeps beside it, and what a press on the strip lands on.
 //! - [`mod@cmdline_ui`]: the command-line strip, the message toast and the completion popup.
 //! - [`mod@config_seam`]: the rules for consuming a [`wolf_core::WolfConfig`].
 //! - [`mod@init_lua`]: where the captive `runtime/nvim/init.lua` lives, as a function of values.
@@ -61,7 +63,7 @@
 //! - [`mod@preview_link`]: the toast and the scroll script of a link clicked inside the preview.
 //! - [`mod@preview_ui`]: the Markdown preview's guards, reloads and statusbar lines.
 //! - [`mod@preview_width`]: the root style that caps and centres a preview page's content and
-//!   carries `Normal`'s background.
+//!   carries the editor's cells and the page's colours.
 //! - [`mod@tabs_ui`]: the native tabs of one window, each with a captive Neovim of its own.
 //! - [`mod@session_ui`]: whether tabs attach to session servers, how a tab's core starts, what
 //!   a wake of an attached tab does, End Session's prompt and the session picker's rows.
@@ -180,6 +182,7 @@ pub mod persistence;
 pub mod picker;
 #[path = "preview/preview_link.rs"]
 pub mod preview_link;
+pub mod preview_theme_label;
 #[path = "preview/preview_ui.rs"]
 pub mod preview_ui;
 #[path = "preview/preview_width.rs"]

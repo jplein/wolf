@@ -51,6 +51,10 @@
 //! are the bar's ([`super::scrollbar_control`]). The bar's press is tried before a pane drag's,
 //! so a Ctrl+Alt press on the strip arms no drag, and every other wheel event shows the bars.
 //!
+//! A primary press on a preview's theme label or its chevron opens the pane's theme menu
+//! ([`super::theme_label`]), tried after the bar's press and before a pane drag's, so it arms no
+//! drag, with Ctrl+Alt held or not, and focuses no pane.
+//!
 //! While the picker or the empty state is up, the pointer picks the overlay child
 //! rather than a pane `DrawingArea`, so none of these controllers run — no
 //! `is_open()` guard is needed here (do not add one).
@@ -144,7 +148,8 @@ impl PaneInner {
     }
 
     /// The gesture's press at pane-local `(x, y)`: the scrollbar's on its strip
-    /// ([`Self::press_scrollbar`]), held back when it arms a pane drag
+    /// ([`Self::press_scrollbar`]), a preview's theme menu on its label
+    /// ([`Self::open_theme_menu`]), held back when it arms a pane drag
     /// ([`Self::hold_pane_press`]), else the pane's at once ([`Self::press_pane`]).
     pub(super) fn on_pane_press(
         self: &Rc<Self>,
@@ -158,6 +163,9 @@ impl PaneInner {
         let button = g.current_button();
         let state = g.current_event_state();
         if self.press_scrollbar(pane_id, button, (x, y)) {
+            return;
+        }
+        if self.open_theme_menu(pane_id, button, (x, y)) {
             return;
         }
         if self.hold_pane_press(pane_id, button, (x, y), state) {

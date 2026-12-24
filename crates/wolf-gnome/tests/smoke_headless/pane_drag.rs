@@ -41,7 +41,7 @@ use super::*;
 
 /// How far the first motion of every drag moves along x, in output pixels: well past GTK's
 /// default `gtk-dnd-drag-threshold` of 8 px, which the smokes' GTK settings leave in place.
-const DRAG_START_PX: f64 = 40.0;
+pub(crate) const DRAG_START_PX: f64 = 40.0;
 
 /// The `<linux/input-event-codes.h>` `BTN_RIGHT` code, in the pointer helper's grammar: the
 /// other button smoke A presses mid-drag.
@@ -111,7 +111,7 @@ const FILL_EXCESS_RANGE: (f64, f64) = (148.0, 165.0);
 /// format and the arguments. `pd_split` splits the launch pane and records L, under the
 /// pointer at `L_X`, as `g:pdl` and R as `g:pdr`, then parks both cursors on line 1, so that
 /// a pane shrunk by a move keeps its topline.
-const PD_HELPERS: &str = r#"
+pub(crate) const PD_HELPERS: &str = r#"
 # A move's rebuild, the grids' resize and Neovim's answer.
 MOVE_SETTLE=2.0
 
@@ -334,24 +334,24 @@ const PDB_CODES: &str = "53 G0 (the split or a probe click left the keys off Neo
 /// middle point is the half's centre. A pane's rectangle is its whole area, title strip
 /// included, which is what core's drop target is given.
 #[derive(Clone, Copy, Debug)]
-struct DragModel {
+pub(crate) struct DragModel {
     /// The pane area's left edge.
-    x0: f64,
+    pub(crate) x0: f64,
     /// The pane area's right edge.
     x1: f64,
     /// The pane area's top edge.
-    y0: f64,
+    pub(crate) y0: f64,
     /// The pane area's bottom edge.
     y1: f64,
     /// The halves' boundary.
-    mid_x: f64,
+    pub(crate) mid_x: f64,
     /// The per-pane title strip's height.
-    strip_h: f64,
+    pub(crate) strip_h: f64,
 }
 
 impl DragModel {
     /// The model at the launch size.
-    fn at_launch() -> Self {
+    pub(crate) fn at_launch() -> Self {
         let output_w = exact_f64(CAGE_OUTPUT_W_EXPECTED, "CAGE_OUTPUT_W_EXPECTED");
         let output_h = exact_f64(CAGE_OUTPUT_H_EXPECTED, "CAGE_OUTPUT_H_EXPECTED");
         let paned = drawer_paned_at(output_h);
@@ -378,12 +378,12 @@ impl DragModel {
     }
 
     /// A half's width.
-    fn half_w(&self) -> f64 {
+    pub(crate) fn half_w(&self) -> f64 {
         self.mid_x - self.x0
     }
 
     /// The pane area's height, each half's.
-    fn h(&self) -> f64 {
+    pub(crate) fn h(&self) -> f64 {
         self.y1 - self.y0
     }
 
@@ -429,7 +429,7 @@ impl DragModel {
     /// Asserts that each zone point lies in its edge's zone and nearer that edge than any
     /// other zone reaches, and that each middle point lies in no zone, by core's rule that a
     /// zone reaches `DROP_ZONE_SHARE` of the pane's width or height inwards.
-    fn assert_zones(&self, smoke: &str) {
+    pub(crate) fn assert_zones(&self, smoke: &str) {
         let model = *self;
         let share = wolf_core::DROP_ZONE_SHARE;
         let (across, down) = (self.half_w() * share, self.h() * share);
@@ -494,7 +494,7 @@ impl DragModel {
 
 /// The points [`PDA_BODY`] and [`PDB_BODY`] inject, in output pixels.
 #[derive(Clone, Copy, Debug)]
-struct Points {
+pub(crate) struct Points {
     /// L's centre column: its probe click, zone and middle points.
     l_x: i64,
     /// R's centre column: its probe click, strip press, zone and middle points.
@@ -517,7 +517,7 @@ struct Points {
 
 impl Points {
     /// The points of `model`.
-    fn of(model: &DragModel) -> Self {
+    pub(crate) fn of(model: &DragModel) -> Self {
         Self {
             l_x: pixel_target(model.l_x(), "L's centre column"),
             r_x: pixel_target(model.r_x(), "R's centre column"),
@@ -532,7 +532,7 @@ impl Points {
     }
 
     /// Sets the points the bodies read on `cmd`.
-    fn env<'c>(&self, cmd: &'c mut Command) -> &'c mut Command {
+    pub(crate) fn env<'c>(&self, cmd: &'c mut Command) -> &'c mut Command {
         cmd.env("L_X", self.l_x.to_string())
             .env("R_X", self.r_x.to_string())
             .env("R_START_X", self.r_start_x.to_string())
@@ -545,7 +545,7 @@ impl Points {
     }
 
     /// Asserts every point the bodies inject lies inside the output's `extents`.
-    fn assert_inside(&self, smoke: &str, extents: (i64, i64)) {
+    pub(crate) fn assert_inside(&self, smoke: &str, extents: (i64, i64)) {
         let probe_y = i64::from(PROBE_Y);
         for (label, point) in [
             ("L's probe click", (self.l_x, probe_y)),
@@ -573,7 +573,7 @@ impl Points {
 
 /// One `pd_layout` readback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Layout {
+pub(crate) struct Layout {
     /// `g:pdl`'s `(winwidth, winheight)`.
     l: (i64, i64),
     /// `g:pdr`'s `(winwidth, winheight)`.
@@ -602,7 +602,7 @@ impl Layout {
 
 /// Reads a `pd_layout` readback of seven integers plus `extra`, returning the extra ones
 /// after the [`Layout`]; `None` when the scenario never wrote it.
-fn read_layout(path: &Path, extra: usize, smoke: &str) -> Option<(Layout, Vec<i64>)> {
+pub(crate) fn read_layout(path: &Path, extra: usize, smoke: &str) -> Option<(Layout, Vec<i64>)> {
     if !path.exists() {
         return None;
     }
@@ -618,7 +618,13 @@ fn read_layout(path: &Path, extra: usize, smoke: &str) -> Option<(Layout, Vec<i6
 
 /// Unwraps a readback `leg` needs, ending the run on the scenario's exit `status` when it was
 /// never written. `codes` names the body's exit codes.
-fn require<T>(read: Option<T>, smoke: &str, status: ExitStatus, leg: &str, codes: &str) -> T {
+pub(crate) fn require<T>(
+    read: Option<T>,
+    smoke: &str,
+    status: ExitStatus,
+    leg: &str,
+    codes: &str,
+) -> T {
     read.unwrap_or_else(|| {
         panic!(
             "{smoke}: {leg}'s readback does not exist, and the scenario exited {status}. A \
@@ -631,7 +637,7 @@ fn require<T>(read: Option<T>, smoke: &str, status: ExitStatus, leg: &str, codes
 
 /// Asserts the premise each smoke rests on: `ids`, `[g:pdl, g:pdr]`, are two distinct
 /// windows, the only two, side by side at equal heights in `g0`.
-fn assert_side_by_side(smoke: &str, id: &str, g0: &Layout, ids: &[i64]) {
+pub(crate) fn assert_side_by_side(smoke: &str, id: &str, g0: &Layout, ids: &[i64]) {
     assert!(
         ids[0] != ids[1] && g0.windows == 2,
         "{smoke}: {id}: the probe clicks recorded L as window {} and R as {}, with {} windows; \

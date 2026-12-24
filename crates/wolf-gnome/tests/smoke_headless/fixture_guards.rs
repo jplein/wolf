@@ -40,6 +40,9 @@ use super::preview::{
     UNSAVED_COVER_FILE, UNSAVED_COVER_HEADING, UNSAVED_MARKER, UNSAVED_OCR_COVER,
     UNSAVED_OCR_MARKER, UNSAVED_READBACK_NAME,
 };
+use super::preview_theme_label::{
+    TL_FILE, TL_G0_NAME, TL_G1_NAME, TL_OCR_MANUSCRIPT, TL_OCR_TRADITIONAL,
+};
 use super::recovery::{
     RESTART_OCR_BANNER, RESTART_OCR_HEADING, RESTART_OCR_OVERLAY, RESTART_OCR_UNSAVED, STALL_FILE,
     STALL_OCR_ABSENT, STALL_OCR_PRESENT,
@@ -897,6 +900,16 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
         "HT_OCR_DIR",
         "tabs_join_the_header_bar_from_the_second_tab_under_cage",
     ),
+    (
+        TL_OCR_TRADITIONAL,
+        "TL_OCR_TRADITIONAL",
+        "preview_theme_label_chooses_a_theme_under_cage",
+    ),
+    (
+        TL_OCR_MANUSCRIPT,
+        "TL_OCR_MANUSCRIPT",
+        "preview_theme_label_chooses_a_theme_under_cage",
+    ),
 ];
 
 /// Turns `"owner" => [CONST, …]` groups into `(CONST, stringify!(CONST), "owner")` rows, so a
@@ -1076,6 +1089,12 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
     // cmdline of the empty-tab smoke's OCRed capture.
     "an_empty_tabs_view_takes_its_neovims_normal_background_under_cage" => [
         TB_READ_NAME,
+    ],
+    // The layout readbacks live under XDG_RUNTIME_DIR, but their paths are typed into the cmdline.
+    "preview_theme_label_chooses_a_theme_under_cage" => [
+        TL_FILE,
+        TL_G0_NAME,
+        TL_G1_NAME,
     ],
 };
 

@@ -351,7 +351,7 @@ fn patch_page_payload() {
     let page = preview_page(
         PreviewTheme::Traditional,
         &render_body(&case.start, &[]),
-        &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, None),
+        &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, "", None),
     );
     let end_body = render_body(&case.end, &[]);
     let script = wolf_gnome::pane_view::preview_patch_script(&end_body)

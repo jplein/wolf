@@ -1,5 +1,5 @@
 //! The inline style on a preview page's root element that caps and centres its content and
-//! carries the page's colours, and the script that sets it live. Core's
+//! carries the editor's cells and the page's colours, and the script that sets it live. Core's
 //! `wolf_core::markdown::preview_page` puts it on a full load's `<html>` tag.
 //!
 //! Its pure seams are `root_style`, `style_update` and `apply_root_style_js`.
@@ -42,10 +42,18 @@ use crate::editor_inset::ColumnCap;
 /// side paddings, centred by auto side margins. The content box then lands where the pane's
 /// capped grid rect does, give or take the floor the module doc describes.
 ///
-/// With `colours`, the page's colours as core resolves them, it ends with the custom properties
-/// [`preview_colour_properties`] writes for them; with none the page keeps its theme's.
+/// Then come `cells`, the editor's cells as the declarations
+/// [`editor_cell_properties`](wolf_core::markdown::editor_cell_properties) writes them for the
+/// page's theme, `""` for a theme that reads none. With `colours`, the page's colours as core
+/// resolves them, it ends with the custom properties [`preview_colour_properties`] writes for
+/// them; with none the page keeps its theme's.
 #[must_use]
-pub fn root_style(cap: ColumnCap, padding: f64, colours: Option<&PreviewColours>) -> String {
+pub fn root_style(
+    cap: ColumnCap,
+    padding: f64,
+    cells: &str,
+    colours: Option<&PreviewColours>,
+) -> String {
     let mut style = format!("box-sizing:border-box;padding:{padding}px");
     if let Some(max_cols) = cap.max_cols {
         if max_cols > 0 && cap.cell_w.is_finite() && cap.cell_w > 0.0 {
@@ -56,15 +64,17 @@ pub fn root_style(cap: ColumnCap, padding: f64, colours: Option<&PreviewColours>
         }
     }
     let colours = colours.map(preview_colour_properties).unwrap_or_default();
-    if !colours.is_empty() {
-        style.push(';');
-        style.push_str(&colours);
+    for declarations in [cells, colours.as_str()] {
+        if !declarations.is_empty() {
+            style.push(';');
+            style.push_str(declarations);
+        }
     }
     style
 }
 
 /// The script that brings a page whose root carries `applied` to `wanted`, or `None` when the
-/// two are equal, so a wake that moves neither the cap nor the page's colours sends nothing.
+/// two are equal, so a wake that moves nothing the style carries sends nothing.
 #[must_use]
 pub fn style_update(applied: &str, wanted: &str) -> Option<String> {
     (applied != wanted).then(|| apply_root_style_js(wanted))

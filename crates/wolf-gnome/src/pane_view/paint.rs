@@ -11,7 +11,8 @@ use std::sync::Arc;
 use adw::prelude::*;
 
 use wolf_core::{
-    CoreApi, CursorShape, GridFrame, HighlightTable, PaneStatus, Rgb, ScrollRows, TerminalFrame,
+    CoreApi, CursorShape, GridFrame, HighlightTable, PaneStatus, PreviewTheme, Rgb, ScrollRows,
+    TerminalFrame,
 };
 
 use crate::cursor;
@@ -21,13 +22,19 @@ use crate::frame_stats::Bucket;
 use crate::grid_canvas::GridCanvas;
 use crate::layout::PaneId;
 use crate::pane_damage;
-use crate::render::{draw_glyph, draw_text_line, set_source, FALLBACK_BG, FALLBACK_FG};
+use crate::preview_theme_label::PreviewThemeLabel;
+use crate::render::{
+    draw_glyph, draw_text_line, set_source, text_line_extent, FALLBACK_BG, FALLBACK_FG,
+};
 use crate::scrollbar::{self, ScrollbarGeometry};
 use crate::statusbar_layout::{self, StatusbarText};
 use crate::terminal::canvas::TerminalCanvas;
 use crate::CellMetrics;
 
 use super::PaneInner;
+
+/// The stroke width of a preview's theme chevron, in device pixels.
+const THEME_CHEVRON_LINE_WIDTH: f64 = 1.25;
 
 /// What one pane's draw reads, which a wake compares with the sample of the pane's last draw.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +47,9 @@ pub(super) struct PaneSample {
     active: bool,
     /// Whether the grid rectangle is uncapped.
     full_width: bool,
+    /// The theme a preview's strip names in its label; `None` for any other pane, and for a
+    /// preview with no theme yet.
+    theme: Option<PreviewTheme>,
     /// What paints below the strip.
     body: PaneBody,
 }
@@ -128,6 +138,11 @@ impl PaneInner {
             )
         };
         let active = self.active_pane() == Some(pane_id);
+        let theme = if is_preview {
+            self.published.borrow().pane(pane_id).and_then(|b| b.theme)
+        } else {
+            None
+        };
         // Read before the snapshot guard below, so the session's frame lock never nests in it.
         let terminal = session.and_then(|session| core.terminal_frame(session));
         let snap = core.read_snapshot();
@@ -188,6 +203,7 @@ impl PaneInner {
                 status,
                 active,
                 full_width,
+                theme,
                 body,
             },
             grid,
@@ -249,9 +265,10 @@ impl PaneInner {
     }
 
     /// Paints the whole of pane `pane_id` from [`Self::read_pane`]: the editor background across
-    /// the entire allocation, the statusbar strip's two lines of text, then its grid through its
-    /// [`GridCanvas`] plus the cursor iff this pane owns the cursor's grid. It records the sample
-    /// it paints for [`Self::queue_damaged`].
+    /// the entire allocation, the statusbar strip's two lines of text and a preview's theme
+    /// label, then its grid through its [`GridCanvas`] plus the cursor iff this pane owns the
+    /// cursor's grid. It records the sample it paints for [`Self::queue_damaged`], and the theme
+    /// label it lays out for a press on the strip to hit.
     ///
     /// The strip, the padding and the grid are all painted here rather than being
     /// separate widgets, and the background fill is why: the padding must be the
@@ -280,7 +297,8 @@ impl PaneInner {
     ///
     /// The strip's clip bounds a long path to its own pane, and draws no ellipsis:
     /// ellipsizing needs a second Pango layout builder in the widget layer, which is
-    /// exactly what `render.rs`'s one-glyph-path rule exists to prevent.
+    /// exactly what `render.rs`'s one-glyph-path rule exists to prevent. A preview's file name
+    /// is clipped in the same way where its theme label's layout ends it.
     pub(super) fn draw_pane(
         &self,
         cr: &cairo::Context,
@@ -310,6 +328,7 @@ impl PaneInner {
             status,
             active,
             full_width,
+            theme,
             body,
         } = &paint.sample;
         let (fg, bg) = (*fg, *bg);
@@ -326,9 +345,12 @@ impl PaneInner {
         // The whole strip. Recorded for a PREVIEW pane too, which
         // is why `count(draw.status) >= count(draw.grid)`.
         let status_start = frame_metrics::begin();
-        // `rect.x` and not a separate inset: the strip's text and the grid's text
-        // share ONE origin by construction (see `editor_inset`'s module docs).
-        self.draw_strip(cr, width, rect.x, status, text);
+        // `rect` and not a separate inset: the strip's text and the grid's text
+        // share ONE origin and span by construction (see `editor_inset`'s module docs).
+        let label = self.draw_strip(cr, width, rect, status, text, *theme);
+        if let Some(p) = self.panes.borrow().get(&pane_id) {
+            p.theme_label.set(label);
+        }
         frame_metrics::end(Bucket::DrawStatus, status_start);
 
         if let Some(frame) = paint.terminal.as_deref() {
@@ -418,42 +440,41 @@ impl PaneInner {
         cr.fill().expect("cairo strip copy fill failed");
         let rect = self.pane_grid_rect_for(width, height, self.pane_cap(sample.full_width));
         let text = statusbar_layout::statusbar_text(fg, bg, sample.active);
-        self.draw_strip(cr, width, rect.x, &sample.status, text);
+        self.draw_strip(cr, width, rect, &sample.status, text, sample.theme);
     }
 
     /// Draws a pane's statusbar strip, `width` wide along the top of `cr` and clipped to it:
-    /// `status`'s lines in `text`'s colours and weight, from `text_x`, the grid's text origin.
+    /// `status`'s lines in `text`'s colours and weight, from `rect.x`, the grid's text origin,
+    /// and for a preview's `theme` its label at the end of `rect`'s span
+    /// ([`draw_primary_line`]). Answers the label's layout, `None` with no `theme`.
     fn draw_strip(
         &self,
         cr: &cairo::Context,
         width: f64,
-        text_x: f64,
+        rect: GridRect,
         status: &PaneStatus,
         text: StatusbarText,
-    ) {
+        theme: Option<PreviewTheme>,
+    ) -> Option<PreviewThemeLabel> {
         cr.save().expect("cairo save failed before the statusbar");
         cr.rectangle(0.0, 0.0, width, self.statusbar.height);
         cr.clip();
-        let primary_font = if text.primary_bold {
-            &self.statusbar_primary_bold
-        } else {
-            &self.statusbar_primary
+        let line = PrimaryLine {
+            regular: &self.statusbar_primary,
+            bold: &self.statusbar_primary_bold,
+            top: self.statusbar.primary_line_top,
+            height: self.statusbar.primary_line_height,
+            font_size: self.metrics.size_px,
+            strip_height: self.statusbar.height,
         };
-        draw_text_line(
-            cr,
-            primary_font,
-            text_x,
-            self.statusbar.primary_line_top,
-            &status.filename,
-            text.primary,
-        );
+        let label = draw_primary_line(cr, &line, rect, &status.filename, text, theme);
         // An unnamed buffer has no path line at all, rather than a blank one that still
         // consumes its box.
         if !status.display_path.is_empty() {
             draw_text_line(
                 cr,
                 &self.statusbar_secondary,
-                text_x,
+                rect.x,
                 self.statusbar.secondary_line_top,
                 &status.display_path,
                 text.secondary,
@@ -461,7 +482,78 @@ impl PaneInner {
         }
         cr.restore()
             .expect("cairo restore failed after the statusbar");
+        label
     }
+}
+
+/// What a strip's primary line paints with: its fonts, its line box and the strip's height.
+struct PrimaryLine<'a> {
+    /// The primary font at regular weight: an inactive pane's file name's, and every label's.
+    regular: &'a pango::FontDescription,
+    /// The primary font at bold weight: the active pane's file name's.
+    bold: &'a pango::FontDescription,
+    /// The line box's top, from the strip's top.
+    top: f64,
+    /// The line box's height.
+    height: f64,
+    /// The primary font's size, which sizes a label's chevron.
+    font_size: f64,
+    /// The strip's height, which a file name's clip spans.
+    strip_height: f64,
+}
+
+/// Draws a strip's primary line on `line`: `filename` from `rect.x` in `text`'s primary colour
+/// and weight, and for a preview's `theme` its label and chevron at the end of `rect`'s span,
+/// where [`PreviewThemeLabel`] lays them out. Answers that layout, `None` with no `theme`.
+///
+/// The label is in the regular font, on the file name's baseline, in `text`'s secondary colour,
+/// and the file name is clipped to the width the layout leaves it. A strip too narrow for the
+/// label shows none, and its file name keeps the whole strip.
+fn draw_primary_line(
+    cr: &cairo::Context,
+    line: &PrimaryLine<'_>,
+    rect: GridRect,
+    filename: &str,
+    text: StatusbarText,
+    theme: Option<PreviewTheme>,
+) -> Option<PreviewThemeLabel> {
+    let name_font = if text.primary_bold {
+        line.bold
+    } else {
+        line.regular
+    };
+    let label = theme.map(|theme| {
+        let title = text_line_extent(cr, line.regular, theme.title());
+        let layout = PreviewThemeLabel::new(
+            rect.x,
+            rect.w,
+            line.top,
+            line.height,
+            title.width.ceil(),
+            line.font_size,
+        );
+        (theme, title, layout)
+    });
+    let shown = label.and_then(|(theme, title, layout)| {
+        let (at, chevron) = layout.label.zip(layout.chevron)?;
+        Some((theme, title, at, chevron, layout.name_width))
+    });
+    cr.save().expect("cairo save failed before the file name");
+    if let Some((.., name_width)) = shown {
+        cr.rectangle(0.0, 0.0, rect.x + name_width, line.strip_height);
+        cr.clip();
+    }
+    draw_text_line(cr, name_font, rect.x, line.top, filename, text.primary);
+    cr.restore()
+        .expect("cairo restore failed after the file name");
+    if let Some((theme, title, at, chevron, _)) = shown {
+        // The label's top, which sets its baseline on the file name's.
+        let top = line.top + text_line_extent(cr, name_font, filename).baseline - title.baseline;
+        draw_text_line(cr, line.regular, at.x, top, theme.title(), text.secondary);
+        let middle = top + title.baseline - title.x_height / 2.0;
+        draw_theme_chevron(cr, chevron, middle, text.secondary);
+    }
+    label.map(|(_, _, layout)| layout)
 }
 
 /// Draws the cursor `mark` over `frame`'s cells: the shape follows the mode's
@@ -507,4 +599,110 @@ fn fill_thumb(cr: &cairo::Context, thumb: GridRect, bg: Rgb, alpha: f64) {
     set_source(cr, scrollbar::scrollbar_thumb_color(bg, alpha));
     cr.rectangle(thumb.x, thumb.y, thumb.w, thumb.h);
     cr.fill().expect("cairo scrollbar thumb fill failed");
+}
+
+/// Strokes a preview's theme chevron in `fg`: a "v" drawn from code across `chevron`'s width,
+/// its arms ending a quarter of that width above `middle` and its point a quarter below.
+fn draw_theme_chevron(cr: &cairo::Context, chevron: GridRect, middle: f64, fg: Rgb) {
+    let quarter = chevron.w / 4.0;
+    set_source(cr, fg);
+    cr.set_line_width(THEME_CHEVRON_LINE_WIDTH);
+    cr.set_line_cap(cairo::LineCap::Round);
+    cr.set_line_join(cairo::LineJoin::Round);
+    cr.move_to(chevron.x, middle - quarter);
+    cr.line_to(chevron.x + chevron.w / 2.0, middle + quarter);
+    cr.line_to(chevron.x + chevron.w, middle - quarter);
+    cr.stroke().expect("cairo theme chevron stroke failed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::preview_theme_label::NAME_GAP;
+
+    /// The bytes of one `ARgb32` pixel, and the offset of its alpha, little-endian.
+    const BYTES_PER_PIXEL: usize = 4;
+    const ALPHA_BYTE: usize = 3;
+
+    /// TP1. A preview's file name too long for its strip stops [`NAME_GAP`] short of the theme
+    /// label's box, and the label inks that box: the file name gives way first, and the label
+    /// shows whole. Painted on a transparent image surface in the devShell's pinned
+    /// `DejaVu Sans Mono`, with no display, so a pixel holds ink where its alpha is not zero.
+    #[test]
+    fn a_long_file_name_gives_way_to_the_theme_label() {
+        let mut regular = pango::FontDescription::new();
+        regular.set_family("DejaVu Sans Mono");
+        regular.set_absolute_size(18.0 * f64::from(pango::SCALE));
+        let mut bold = regular.clone();
+        bold.set_weight(pango::Weight::Bold);
+        let line = PrimaryLine {
+            regular: &regular,
+            bold: &bold,
+            top: 3.0,
+            height: 23.0,
+            font_size: 18.0,
+            strip_height: 40.0,
+        };
+        let rect = GridRect {
+            x: 20.0,
+            y: 40.0,
+            w: 440.0,
+            h: 0.0,
+        };
+        let white = Rgb {
+            r: 255,
+            g: 255,
+            b: 255,
+        };
+        let text = statusbar_layout::statusbar_text(white, Rgb { r: 0, g: 0, b: 0 }, true);
+        let mut surface =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, 480, 40).expect("strip surface");
+        let filename = format!("Preview: {}", "M".repeat(80));
+        let layout = {
+            let cr = cairo::Context::new(&surface).expect("strip context");
+            let theme = Some(PreviewTheme::Traditional);
+            draw_primary_line(&cr, &line, rect, &filename, text, theme)
+        };
+        surface.flush();
+        let Some(label) = layout.and_then(|layout| layout.label) else {
+            panic!(
+                "premise: a span of {} px shows the label; it lays out {layout:?}",
+                rect.w
+            );
+        };
+
+        let stride = usize::try_from(surface.stride()).expect("a surface stride is non-negative");
+        let data = surface
+            .data()
+            .expect("the surface's pixels, with no context left");
+        let rows = (line.top as usize)..((line.top + line.height) as usize);
+        let inked = |columns: std::ops::Range<usize>| {
+            rows.clone().any(|y| {
+                columns
+                    .clone()
+                    .any(|x| data[y * stride + x * BYTES_PER_PIXEL + ALPHA_BYTE] != 0)
+            })
+        };
+        let gap_left = (label.x - NAME_GAP + 1.0).ceil() as usize;
+        let gap_right = (label.x - 1.0).floor() as usize;
+        assert!(
+            inked(gap_left.saturating_sub(4)..gap_left),
+            "premise: the file name {filename:?} must ink the columns just left of the gap \
+             before the label at x {}, so that the gap is its clip's and not a name that ended \
+             short",
+            label.x
+        );
+        assert!(
+            !inked(gap_left..gap_right),
+            "the file name must stop NAME_GAP short of the label at x {}: columns {gap_left} to \
+             {gap_right} hold ink, so the file name runs on into the label",
+            label.x
+        );
+        let label_columns = (label.x.ceil() as usize)..((label.x + label.w).floor() as usize);
+        assert!(
+            inked(label_columns.clone()),
+            "the label must ink its box, columns {label_columns:?}; it is blank"
+        );
+    }
 }

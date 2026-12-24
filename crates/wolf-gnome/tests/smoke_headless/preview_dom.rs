@@ -85,9 +85,9 @@ const FULL: PreviewColours = PreviewColours {
     dark: true,
 };
 
-/// The editor's cells DG3 appends to the root style: a font size and a cell height off
-/// Manuscript's defaults, so a page that ignores the root's cells shows the defaults' lines.
-const EDITOR_CELLS: &str = ";--wolf-editor-font-size:13px;--wolf-editor-cell-height:21px";
+/// The editor's cells DG3 gives the root style: a font size and a cell height off Manuscript's
+/// defaults, so a page that ignores the root's cells shows the defaults' lines.
+const EDITOR_CELLS: &str = "--wolf-editor-font-size:13px;--wolf-editor-cell-height:21px";
 
 /// An [`Rgb`] of three channels.
 const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
@@ -206,15 +206,15 @@ fn fixture_dir() -> PathBuf {
 /// writes no metrics panics.
 ///
 /// The page is the app's: `preview_page` in the fixture's theme around `render_body` of the
-/// whole fixture, the root style an uncapped pane gives with `colours` followed by `root_extra`
-/// (`""` for nothing), and the base URI of the fixture's own path, so the content security
+/// whole fixture, the root style an uncapped pane gives with `cells` (`""` for none) and
+/// `colours`, and the base URI of the fixture's own path, so the content security
 /// policy, the inlined faces and the stylesheet are those a preview of that theme loads. The
 /// cage's slot is taken here and freed on return, so a caller holds none between fixtures.
 fn fixture_failure(
     test: &str,
     fixture: &str,
     colours: Option<&PreviewColours>,
-    root_extra: &str,
+    cells: &str,
 ) -> Option<String> {
     let runtime_dir = require_smoke_env();
     let source_path = fixture_dir().join(format!("{fixture}.markdown"));
@@ -237,12 +237,8 @@ fn fixture_failure(
         .unwrap_or_else(|| panic!("{test}: {} is not UTF-8", source_path.display()));
     let base = base_uri_for(source_str)
         .unwrap_or_else(|| panic!("{test}: {source_str} gives no preview base URI"));
-    let root = root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, colours);
-    let page = preview_page(
-        parsed.theme(),
-        &render_body(parsed.source(), &[]),
-        &format!("{root}{root_extra}"),
-    );
+    let root = root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, cells, colours);
+    let page = preview_page(parsed.theme(), &render_body(parsed.source(), &[]), &root);
 
     let page_path = runtime_dir.join(DOM_PAGE_NAME);
     std::fs::write(&page_path, &page)

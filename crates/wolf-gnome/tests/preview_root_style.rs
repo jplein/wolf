@@ -1,7 +1,7 @@
 //! Tests for `wolf_gnome::preview_width`: the inline style on a preview page's root element
-//! that caps and centres its content and carries the page's colours, and the script that sets it
-//! live. Core composes the page that carries the style in its `<html>` tag, which wolf-core's
-//! `preview_page.rs` tests.
+//! that caps and centres its content and carries the editor's cells and the page's colours, and
+//! the script that sets it live. Core composes the page that carries the style in its `<html>`
+//! tag, which wolf-core's `preview_page.rs` tests.
 //!
 //! Pure: no display, no Neovim and no compositor. The content box is laid out from the style by
 //! [`content_box`], a model of CSS block layout for the root element of a `border-box` page in a
@@ -19,11 +19,12 @@
 //! | G13 | [`root_style_carries_the_preview_colours`] | colours |
 //! | G14 | [`root_style_without_colours_carries_no_colour_property`] | colours |
 //! | G15 | [`a_colorscheme_change_sends_the_new_style_once`] | update |
+//! | G16 | [`root_style_carries_the_editors_cells_before_the_colours`] | cells |
 
 use std::collections::HashMap;
 
-use wolf_core::markdown::preview_colour_properties;
-use wolf_core::{PreviewColours, Rgb};
+use wolf_core::markdown::{editor_cell_properties, preview_colour_properties};
+use wolf_core::{PreviewColours, PreviewTheme, Rgb};
 use wolf_gnome::editor_inset::{column_cap, grid_rect, GridRect, EDITOR_PADDING_PX, MAX_GRID_COLS};
 use wolf_gnome::preview_width::{apply_root_style_js, root_style, style_update};
 
@@ -188,7 +189,7 @@ fn capped_content_box_is_the_editors_capped_grid_rect() {
         ((WIDE_W - 2.0 * EDITOR_PADDING_PX - capped) / 2.0).fract() != 0.0,
         "premise: the wide pane's centring offset is fractional, so the floor is exercised"
     );
-    let style = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX, None);
+    let style = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX, "", None);
     for (name, pane_w) in [("a wide pane", WIDE_W), ("a narrow pane", NARROW_W)] {
         let css = content_box(&style, pane_w, STRIP_H, PANE_H - STRIP_H);
         let grid = grid_rect(
@@ -205,7 +206,7 @@ fn capped_content_box_is_the_editors_capped_grid_rect() {
 /// G2.
 #[test]
 fn full_width_style_pads_and_caps_nothing() {
-    let style = root_style(column_cap(true, CELL_W), EDITOR_PADDING_PX, None);
+    let style = root_style(column_cap(true, CELL_W), EDITOR_PADDING_PX, "", None);
     let decls = declarations(&style);
     assert!(
         !decls.contains_key("max-width") && !decls.contains_key("width"),
@@ -250,7 +251,7 @@ fn root_style_argument(js: &str) -> String {
 /// G12, the live script.
 #[test]
 fn apply_root_style_js_sets_the_roots_style_to_exactly_the_style() {
-    let real = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX, None);
+    let real = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX, "", None);
     for style in [real.as_str(), "a\"b\\c</script>\n"] {
         let js = apply_root_style_js(style);
         assert!(
@@ -277,7 +278,7 @@ fn root_style_carries_the_preview_colours() {
     );
     for full_width in [false, true] {
         let cap = column_cap(full_width, CELL_W);
-        let style = root_style(cap, EDITOR_PADDING_PX, Some(&COLOURS));
+        let style = root_style(cap, EDITOR_PADDING_PX, "", Some(&COLOURS));
         let tail = format!(";{properties}");
         assert!(
             style.ends_with(&tail),
@@ -288,7 +289,7 @@ fn root_style_carries_the_preview_colours() {
         let layout = declarations(&style[..style.len() - tail.len()]);
         assert_eq!(
             layout,
-            declarations(&root_style(cap, EDITOR_PADDING_PX, None)),
+            declarations(&root_style(cap, EDITOR_PADDING_PX, "", None)),
             "full width {full_width}: {style:?}: the colours must move no layout declaration, \
              or a colorscheme change shifts the page's content; left is the style's declarations \
              ahead of the colours, right the style without colours"
@@ -300,7 +301,7 @@ fn root_style_carries_the_preview_colours() {
 #[test]
 fn root_style_without_colours_carries_no_colour_property() {
     for full_width in [false, true] {
-        let style = root_style(column_cap(full_width, CELL_W), EDITOR_PADDING_PX, None);
+        let style = root_style(column_cap(full_width, CELL_W), EDITOR_PADDING_PX, "", None);
         assert!(
             !style.ends_with(';'),
             "full width {full_width}: with no colours {style:?} must end with no `;`, which \
@@ -327,8 +328,8 @@ fn a_colorscheme_change_sends_the_new_style_once() {
         background: rgb(0xf6, 0xf6, 0xf6),
         ..COLOURS
     };
-    let before = root_style(cap, EDITOR_PADDING_PX, Some(&COLOURS));
-    let after = root_style(cap, EDITOR_PADDING_PX, Some(&other));
+    let before = root_style(cap, EDITOR_PADDING_PX, "", Some(&COLOURS));
+    let after = root_style(cap, EDITOR_PADDING_PX, "", Some(&other));
     let script = style_update(&before, &after).unwrap_or_else(|| {
         panic!(
             "a change of the page's background from {before:?} to {after:?} must send the new \
@@ -349,4 +350,33 @@ fn a_colorscheme_change_sends_the_new_style_once() {
         style_update("", &after).is_some(),
         "a view that has been sent no style must be sent the first one"
     );
+}
+
+/// G16. The editor's cells come after the layout's declarations and before the colours, each
+/// run joined by `;`, for a capped and a full-width source, and no cells add nothing.
+#[test]
+fn root_style_carries_the_editors_cells_before_the_colours() {
+    let cells = editor_cell_properties(PreviewTheme::Manuscript, 18.5, 23.0);
+    let colours = preview_colour_properties(&COLOURS);
+    assert!(
+        !cells.is_empty() && !colours.is_empty(),
+        "premise: wolf-core writes some declarations for Manuscript's cells and for the colours"
+    );
+    for full_width in [false, true] {
+        let cap = column_cap(full_width, CELL_W);
+        let layout = root_style(cap, EDITOR_PADDING_PX, "", None);
+        assert_eq!(
+            root_style(cap, EDITOR_PADDING_PX, &cells, Some(&COLOURS)),
+            format!("{layout};{cells};{colours}"),
+            "full width {full_width}: the style must be the layout's declarations, then the \
+             editor's cells as wolf-core writes them, then the colours; left is what root_style \
+             wrote"
+        );
+        assert_eq!(
+            root_style(cap, EDITOR_PADDING_PX, "", Some(&COLOURS)),
+            format!("{layout};{colours}"),
+            "full width {full_width}: no cells must add no declaration; left is what root_style \
+             wrote"
+        );
+    }
 }

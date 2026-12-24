@@ -35,7 +35,7 @@ use gtk::{gio, glib};
 // with `adw::prelude::*` and makes every `WidgetExt` method ambiguous.
 use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
-use wolf_core::markdown::{preview_page, PreviewTheme};
+use wolf_core::markdown::{editor_cell_properties, preview_page, PreviewTheme};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
 use wolf_core::Rgb;
@@ -678,7 +678,7 @@ impl PaneInner {
 
     /// Frames pane `pane_id`'s web view to the whole pane below its statusbar strip, by
     /// margins on the overlay child, and sends its page the root style that caps the
-    /// content and carries the page's colours when that style changed.
+    /// content and carries the editor's cells and the page's colours when that style changed.
     ///
     /// The view spans the gutters and side margins so the page's scrollbar sits at the
     /// pane's edge and the margins scroll and click as the page. The cap is the page's,
@@ -692,6 +692,10 @@ impl PaneInner {
     /// background the grid fills with, `resolve(0)`'s, as its own: WebKitGTK paints that before
     /// the page first renders and wherever the page does not. Before Neovim reports them, the
     /// page keeps its theme's colours and the view WebKitGTK's background.
+    ///
+    /// The editor's cells are the font size and cell height the tab's grids paint with,
+    /// [`crate::CellMetrics::size_px`] and [`crate::CellMetrics::cell_h`], as
+    /// [`editor_cell_properties`] writes them for the pane's theme, the published layout's.
     pub(super) fn apply_preview_frame(&self, pane_id: PaneId) {
         let (normal, colours) = self.core.borrow().as_ref().map_or((None, None), |core| {
             let snapshot = core.read_snapshot();
@@ -700,6 +704,10 @@ impl PaneInner {
                 snapshot.preview_colours(),
             )
         });
+        let theme = self.published.borrow().pane(pane_id).and_then(|b| b.theme);
+        let cells = theme
+            .map(|theme| editor_cell_properties(theme, self.metrics.size_px, self.metrics.cell_h))
+            .unwrap_or_default();
         let panes = self.panes.borrow();
         let Some(p) = panes.get(&pane_id) else {
             return;
@@ -715,6 +723,7 @@ impl PaneInner {
         let style = preview_width::root_style(
             self.pane_cap(p.full_width.get()),
             EDITOR_PADDING_PX,
+            &cells,
             colours.as_ref(),
         );
         let Some(script) = preview_width::style_update(&p.root_style.borrow(), &style) else {
