@@ -50,6 +50,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - Each intent is stamped with the count of `wolf_windows` reports applied before it, and a pane closes on a later report that lacks its window ([why](../../../notes/wolf-core/pane-model.md#a-pane-closes-on-a-report-that-lacks-its-window)).
 - A focus request ends on Neovim's answer to its `FocusWin`, matched by the ticket `FocusLedger` issues ([why](../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
 - A restore advances through `RestorePhase`, every failure ending `Failed`, and placed files wait for its rebuild, never its reopened drawer ([why](../../../notes/wolf-core/pane-model.md#the-restores-phases)).
+- A pane that first previews takes the stored default theme through `PaneEffect::ReadDefaultTheme`, never a core's copy ([why](../../../notes/wolf-core/pane-model.md#reading-the-default-theme)).
 
 ## Launching Neovim
 
@@ -60,7 +61,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - What Wolf creates under `state_dir()` is private, but the user's `runtime_user/` and `parsers_user/` are never narrowed ([why](../../../notes/crates-wolf-core-src-decisions.md#private-state), [why](../../../notes/crates-wolf-core-src-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users)).
 - A project's swap directory is named by `swap_dir_name`, a toolchain-independent hash ([why](../../../notes/crates-wolf-core-src-decisions.md#naming-the-swap-directories)).
 - `wolf.sqlite` is reached only through `db.rs`'s `Table`, by [§1](../../../specs/application-state.md#1-storage), and a heal deletes only the file the failing connection opened ([why](../../../notes/wolf-core/layout-and-state.md#the-heal-guard)).
-- A core's `MruStore`, `RecentDirs` and `CommandMru` share one connection ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)). `RecentDirs` and `CommandMru` order by a `seq` stamped in one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#one-transaction-per-recency-record)).
+- A core's `MruStore`, `RecentDirs`, `CommandMru` and `PreviewThemeStore` share one connection ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)). `RecentDirs` and `CommandMru` order by a `seq` stamped in one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#one-transaction-per-recency-record)).
 - A front-end opens one `AppStateStore` per process. Each write is one immediate transaction and deletes no row it did not write ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)). Each core posts its own tab, which the store joins with the windows a front-end submits ([why](../../../notes/wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
 - `app_state::tab_rebuild_spec` renders the document `WolfCore::rebuild_layout` takes, so no front-end hand-rolls it, and a saved zoom is a depth-first pane index ([why](../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format), [why](../../../notes/wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
 

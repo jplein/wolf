@@ -30,7 +30,7 @@ A click the app itself makes through `evaluate_javascript` reports a gesture, so
 
 The handler is registered once, on the default `WebContext`, when the first preview view is made, and finds the requesting view's pane through a per-thread registry that `sync_preview_view` keeps. `load_preview_document`'s doc comment in [`src/pane_view/preview.rs`](../../crates/wolf-gnome/src/pane_view/preview.rs) carries the termination hazard `load_html`'s API documentation warns of, the method that measures it, and that method's reading, which is of an unsandboxed web process under a `file:` base.
 
-**A source switch needs a full load.** Every page shares the one head core builds, so nothing in a body swap tells one file from another. `preview_ui::document_update` forces the full load, keyed on the source bufnr; without it a linked file's body lands in a page whose base URI still names the previous file.
+**A source switch needs a full load.** Every page of a theme shares the one head core builds for it, so nothing in a body swap tells one file from another. `preview_ui::document_update` forces the full load, keyed on the source bufnr; without it a linked file's body lands in a page whose base URI still names the previous file.
 
 The same rule forces a full load whenever a cross-file fragment is waiting, and that coupling is the whole mechanism: `load-changed`/`Finished` fires for a real `load_html` and never for a body swap, so the scroll would otherwise have no edge to fire on. A successful repoint always writes the pending slot, to the clicked fragment or to nothing — writing only a fragment leaves a stale anchor for the next file to be scrolled to.
 

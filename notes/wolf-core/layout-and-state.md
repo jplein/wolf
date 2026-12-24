@@ -92,7 +92,7 @@ A preview's scroll is reported by its page, never read: a read of a web view is 
 
 ## One connection for the recency stores
 
-`WolfCore::start` opens `MruStore`, `RecentDirs` and `CommandMru` on one `db::Table` handle, so a core holds one connection to `wolf.sqlite`, not one per store. A heal through any of them reopens the connection for all of them, by [the heal guard](#the-heal-guard)'s rules. The cost is that their statements take turns on the handle's mutex, where separate `WAL` connections would let a read run beside a write; a statement touches a few rows, so a read waits about one record. Each store's `open` still opens a connection of its own, for a caller that needs one store alone.
+`WolfCore::start` opens `MruStore`, `RecentDirs`, `CommandMru` and `PreviewThemeStore` on one `db::Table` handle, so a core holds one connection to `wolf.sqlite`, not one per store. A heal through any of them reopens the connection for all of them, by [the heal guard](#the-heal-guard)'s rules. The cost is that their statements take turns on the handle's mutex, where separate `WAL` connections would let a read run beside a write; a statement touches a few rows, so a read waits about one record. Each store's `open` still opens a connection of its own, for a caller that needs one store alone.
 
 ## One transaction per recency record
 

@@ -179,6 +179,7 @@ One thing is deliberately not persisted on Linux: the window position, which Way
 | "Edit" (preview's inverse)                         | `feat/markdown-preview` (`8a72e50`)    | [x]   | [x]   |
 | "Preview in Another Pane" / "Edit in Another Pane" | —                                      | [x]   | [x]   |
 | Preview theme follows light/dark                   | `fix/dark-mode` (`3edf74e`, `66ce35e`) | [x]   | [x]   |
+| Per-pane preview themes, Preview Theme commands    | —                                      | [x]   | [x]   |
 | Typography tuning for the preview                  | `feat/typography` (`6838614`)          | [x]   | [x]   |
 | Syntax-highlighted code blocks                     | `feat/code-block-syntax-highlighting`  | [x]   | [x]   |
 | Preview of anonymous / unsaved buffers             | `feat/preview-anonymous-files`         | [x]   | [x]   |

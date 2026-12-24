@@ -62,7 +62,7 @@ Core renders a previewed source's body itself and publishes it in `Snapshot.prev
 
 A theme's head, which inlines up to about 2.2 MB of fonts, Traditional's, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load asks for `preview_page`, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
 
-A body's `version` rises with every publish, for any source, and a front-end keys its reload on `(source bufnr, version)`, never the tick: a colour change renders again at the same `changedtick`. The body also records the highlight cache's epoch, read just before its render, so an invalidation that lands while the render runs leaves the source due.
+A body's `version` rises with every publish, for any source, and a front-end keys its reload on `(source bufnr, version)` and its pane's theme, never the tick: a colour change renders again at the same `changedtick`. The body also records the highlight cache's epoch, read just before its render, so an invalidation that lands while the render runs leaves the source due.
 
 A render runs on core's runtime, its RPCs bounded by `tokio::time::timeout` at the RPC timeout and its pure part under `spawn_blocking`, and never through `block_on_rpc`. So a slow render never marks the tab not responding, and nothing on a front-end's thread waits for it. It reads Neovim outside the input pump, so a render can miss input still queued; that input moves the tick, which makes the source due again.
 

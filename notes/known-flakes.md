@@ -127,3 +127,10 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Rate, again: it failed once under a macOS run of the implementation gate's command in clamp-and-ghost task 1 on 2026-12-23, with `s2` in place of `s0` in its message, beside `file_search_rescan`'s flake. That task's change reaches neither the test nor the bundle's copy, and the gate's next run passed.
 - Rate, a third time: it failed once under a macOS run of the implementation gate's command in clamp-and-ghost task 5 on 2026-12-23, beside `file_search_rescan`'s flake, with the message the signature gives. That task's change reaches only the Markdown renderer, and the gate's next run passed.
 - Cause: unknown. `fingerprint` in `crates/wolf-core/src/bin/wolf/versions.rs` names the copy by a hash of each bundle entry's size, inode, mtime and ctime, so two copies mean the bundle's entries differed between the two servers' starts. A guess, not measured: something on the host changed a bundle file's ctime, such as an extended attribute macOS adds.
+
+## `terminal_colours`: `terminal_pane_paints_lighthouses_ansi_colours_under_cage`
+
+- Target: `cargo nextest run --locked --workspace` under the Linux gate, `wolf-gnome::smoke_headless`.
+- Signature: the scenario exits 22 after run 2's `wolf-ready`, and the cage log's last line is `wolf-gnome terminal-colours smoke: readback file …/wolf_gnome_tc_theme_light.txt never appeared (or stayed empty).`
+- Rate: it failed once, after 24.455 s, under the Linux implementation gate in preview-themes task 9 on 2026-12-24, a task whose change reaches the scenario only through the `preview_theme` table its startup connection to `wolf.sqlite` opens and the Preview Theme commands GNOME installs as actions. It then passed 10 of 10 runs alone, each in about 4.8 s, and the Linux gate's next run.
+- Cause: unknown. A guess, not measured: the rest of the suite, running beside it, delayed the light launch's readback past `wait_file`'s tries.

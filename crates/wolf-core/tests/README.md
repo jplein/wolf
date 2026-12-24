@@ -15,7 +15,7 @@ Each file's `//!` doc says what it covers.
 
 Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; a window's rows for its scrollbar, the scrolls a scrollbar asks for and the last screen every scroll stops at; commands, Ex interception, the layout intents and core's pane model; the name lists of the `init.lua` contract; and liveness, restart and saving.
 
-Further, they cover the captive runtime's behaviour, such as autoread, modelines, spell and the user's runtime and parsers; the file search, content search and terminal sessions; the state on disk, with the tabs and recent folders of another machine, its migration and several processes writing it, and each core's saved tab; the Markdown preview, its links and images; and opening files and the `wolf` command.
+Further, they cover the captive runtime's behaviour, such as autoread, modelines, spell and the user's runtime and parsers; the file search, content search and terminal sessions; the state on disk, with the tabs and recent folders of another machine, its migration and several processes writing it, and each core's saved tab; the Markdown preview, its links and images, its themes and the stored default; and opening files and the `wolf` command.
 
 They also cover the pure modules, the pane model's tree and rules, the redraw fold and config, headlessly; the shared harness's flush wait and [test-thread cap](../../wolf-test-support/README.md#test-threads); and the process's descriptors, threads and workers.
 

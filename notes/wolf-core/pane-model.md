@@ -52,6 +52,12 @@ Placed files wait while the saved tab waits to be rebuilt, since the rebuild rep
 
 A placed file while a restored zoom waits for Neovim also ends the restore. §5.2 decides whether to unzoom from the model's zoom, which is still none while the restored one waits.
 
+## Reading the default theme
+
+Every session server is a process of its own, so a default a core kept would miss a choice made in another tab. Core reads `wolf.sqlite` instead, whenever a sync finds a bound pane previewing with no theme yet. The model stays pure by asking for the read as `PaneEffect::ReadDefaultTheme`, whose answer goes back with a view read after it, and a sync that finds no such pane asks for nothing, so the steady state reads nothing.
+
+A theme kept by pane, not by source, survives a link, a source switch and a return to the source with no tracking of what the pane shows, and lets two panes show one source in two themes. A front-end loads a preview pane's page only once its binding carries a theme, so a page never loads in one theme to reload in another at once. Through a session client, the replica can show a window previewing before the `state` that themes its pane arrives. The server themes the pane in the sync that sees the preview, so the client waits only for that `state`.
+
 ## A restart starts the model over
 
 A Neovim restart resets the model to no pane, and the panes bound after it take fresh ids. A fresh Neovim numbers its windows and grids from the same start as the dead one, so a pane kept across the restart would bind to an unrelated window that reuses its handle. The terminal sessions outlive Neovim, so each one still running that a tree pane showed goes back into a new split, and the drawer reopens.
