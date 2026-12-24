@@ -29,7 +29,7 @@ Latin Modern Math is pulldown-latex's `font/latinmodern-math.woff2`, and the tex
 
 ## The text faces
 
-The person chose Adobe's Source superfamily for the text of Traditional and Modern, for legibility and so that body, headings and code share one design. Each face is its release's TrueType-flavoured variable WOFF2, vendored whole: Traditional's head carries about 1.67 MB of their base64, and Modern's, which sets no Source Serif 4, Source Sans 3 and Source Code Pro alone, about 0.63 MB. A head is loaded once per page, since typing swaps only the body ([The pushed body](wolf-core/preview.md#the-pushed-body)). Subsetting them is the person's call.
+The person chose Adobe's Source superfamily for the text of Traditional and Modern, for legibility and so that body, headings and code share one design. Each face is its release's TrueType-flavoured variable WOFF2, vendored whole: Traditional's head carries about 1.67 MB of their base64, and Modern's, which sets no Source Serif 4, carries about 0.63 MB of Source Sans 3's and Source Code Pro's. A head is loaded once per page, since typing swaps only the body ([The pushed body](wolf-core/preview.md#the-pushed-body)). Subsetting them is the person's call.
 
 | File                            | Release                                       | Archive and its sha256                                                                                                     | Path in the archive                                                  |
 | ------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
