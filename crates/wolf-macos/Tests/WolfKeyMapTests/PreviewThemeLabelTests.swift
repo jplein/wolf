@@ -126,6 +126,7 @@ final class PreviewThemeLabelTests: XCTestCase {
       ("a label width of 0", layout(spanWidth: wide, labelWidth: 0), wide),
       ("a font size of 0", layout(spanWidth: wide, fontSize: 0), nil),
       ("a NaN span width", layout(spanWidth: .nan), 0),
+      ("an infinite span width", layout(spanWidth: .infinity), 0),
     ]
     for c in cases {
       XCTAssertTrue(

@@ -76,7 +76,7 @@ Their images are `data:` URIs, since a view that belongs to no pane gets no imag
 - A doc or message gives a reading taken off a capture or a clock, such as a pixel count or a duration, as an order of magnitude or a bound, never exactly, and a reading of nothing as none. A figure derived from the constants is exact and says so ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#evidence)).
 - **Frozen evidence is asserted before the exit status.** A frozen file that tells one cause from another is read before `status.success()`, guarded on its existence.
 - Run 2 of a relaunch smoke reads what it restored live, from Neovim or the page ([why](../../../../notes/wolf-gnome/application-state.md#restoring-the-extras)).
-- **Exit codes carry meaning**: each cause has a code of its own. A scenario's band is declared in `main.rs`'s `exit_bands!` table, which `exit_bands_do_not_overlap` guards.
+- **Exit codes carry meaning**: each cause has a code of its own. A scenario's band is declared in `main.rs`'s `exit_bands!` table, which `exit_bands_do_not_overlap` guards. The table holds none of the codes scenarios share, the preambles' and `quit_app`'s (`QUIT_APP_TIMEOUT_EXIT` and `QUIT_APP_STATUS_EXIT` in `readiness.rs`), so a new band is checked against them by hand.
 - A smoke closes a tab by its close button or a middle-click only once the tab is unmodified, typing `:set nomodified` in it first.
 - A smoke clicks a pane before typing into it, and never moves to it with a focus chord.
 

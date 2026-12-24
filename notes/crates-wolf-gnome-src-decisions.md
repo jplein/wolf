@@ -14,6 +14,7 @@ Its parts hold the rest:
 - [Pane weights and dividers](wolf-gnome/pane-weights-and-dividers.md)
 - [The pane drag](wolf-gnome/the-pane-drag.md)
 - [The scrollbar](wolf-gnome/the-scrollbar.md)
+- [The preview theme label](wolf-gnome/the-preview-theme-label.md)
 - [The accelerator namespace](wolf-gnome/the-accelerator-namespace.md)
 - [Application state](wolf-gnome/application-state.md)
 - [Crash and stall recovery](wolf-gnome/crash-and-stall-recovery.md)
@@ -119,6 +120,10 @@ A press that arms a pane drag is held back until it moves past GTK's threshold o
 ## The scrollbar
 
 A pane's scrollbar is a control the pane's gesture tries before a pane drag's press, a press on its track follows GTK's `gtk-primary-button-warps-slider`, and its fade is GTK's overlay scrollbars', shown by the macOS bar's rule. [The scrollbar](wolf-gnome/the-scrollbar.md) gives the reasons, and what GTK's own range and indicators do that it does not.
+
+## The preview theme label
+
+A preview's theme label is painted into its title strip and hit as its last draw laid it out, tried after the scrollbar's press and before a pane drag's, and its menu is a `gtk::PopoverMenu` whose radio group is a stateful action. [The preview theme label](wolf-gnome/the-preview-theme-label.md) gives the reasons, among them why the menu hangs from the tab's container and why a choice refreshes the previews itself.
 
 ## The accelerator namespace
 

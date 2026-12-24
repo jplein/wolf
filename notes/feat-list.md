@@ -180,8 +180,8 @@ One thing is deliberately not persisted on Linux: the window position, which Way
 | "Preview in Another Pane" / "Edit in Another Pane" | —                                      | [x]   | [x]   |
 | Preview theme follows light/dark                   | `fix/dark-mode` (`3edf74e`, `66ce35e`) | [x]   | [x]   |
 | Per-pane preview themes, Preview Theme commands    | —                                      | [x]   | [x]   |
-| Theme picker on a preview's title strip            | —                                      | [x]   | [ ]   |
-| Manuscript on the editor's font size and cells     | —                                      | [x]   | [ ]   |
+| Theme picker on a preview's title strip            | —                                      | [x]   | [x]   |
+| Manuscript on the editor's font size and cells     | —                                      | [x]   | [x]   |
 | Typography tuning for the preview                  | `feat/typography` (`6838614`)          | [x]   | [x]   |
 | Syntax-highlighted code blocks                     | `feat/code-block-syntax-highlighting`  | [x]   | [x]   |
 | Preview of anonymous / unsaved buffers             | `feat/preview-anonymous-files`         | [x]   | [x]   |

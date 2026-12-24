@@ -1,6 +1,7 @@
 //! Tests for `wolf_gnome::preview_theme_label`: the theme label and its chevron at the right end
 //! of a preview strip's text span, the file name giving way to them first, and what a press on
-//! the strip lands on.
+//! the strip lands on. The cases share their ids and bounds with the Swift tests of
+//! `PreviewThemeLabel`.
 //!
 //! Pure: no display, no Neovim and no compositor. Every case lays a label 68 px wide in a 14 px
 //! font over a span from x 20, on a line from y 3 18 px tall. Each expected value comes from the
@@ -10,11 +11,11 @@
 //!
 //! | ID | Test |
 //! | --- | --- |
-//! | TL1 | [`the_label_ends_at_the_spans_right_edge_with_its_chevron_after_it`] |
-//! | TL2 | [`the_file_name_gives_way_first_at_several_widths`] |
-//! | TL3 | [`the_label_shows_whole_or_not_at_all`] |
-//! | TL4 | [`an_unusable_input_shows_no_label`] |
-//! | TL5 | [`a_press_lands_on_the_label_the_chevron_or_neither`] |
+//! | N1 | [`the_label_ends_at_the_spans_right_edge_with_its_chevron_after_it`] |
+//! | N2 | [`the_file_name_gives_way_first_at_several_widths`] |
+//! | N3 | [`the_label_shows_whole_or_not_at_all`] |
+//! | N4 | [`an_unusable_input_shows_no_label`] |
+//! | N5 | [`a_press_lands_on_the_label_the_chevron_or_neither`] |
 
 use wolf_gnome::preview_theme_label::{
     chevron_width, PreviewThemeLabel, ThemeLabelHit, CHEVRON_GAP, NAME_GAP,
@@ -45,7 +46,7 @@ fn layout(span_width: f64) -> PreviewThemeLabel {
     )
 }
 
-/// TL1. The chevron ends at the span's right edge, `chevron_width` wide, and the label ends
+/// N1. The chevron ends at the span's right edge, `chevron_width` wide, and the label ends
 /// `CHEVRON_GAP` before it at its text's width, both on the file name's line.
 #[test]
 fn the_label_ends_at_the_spans_right_edge_with_its_chevron_after_it() {
@@ -86,7 +87,7 @@ fn the_label_ends_at_the_spans_right_edge_with_its_chevron_after_it() {
     }
 }
 
-/// TL2. While the span holds the label, the file name takes what the label, the chevron and
+/// N2. While the span holds the label, the file name takes what the label, the chevron and
 /// `NAME_GAP` leave of it, down to nothing.
 #[test]
 fn the_file_name_gives_way_first_at_several_widths() {
@@ -107,7 +108,7 @@ fn the_file_name_gives_way_first_at_several_widths() {
     }
 }
 
-/// TL3. A span of exactly what the label needs shows it and leaves the file name nothing; half a
+/// N3. A span of exactly what the label needs shows it and leaves the file name nothing; half a
 /// pixel less shows neither the label nor the chevron, and the file name takes the whole span.
 #[test]
 fn the_label_shows_whole_or_not_at_all() {
@@ -137,7 +138,7 @@ fn the_label_shows_whole_or_not_at_all() {
     );
 }
 
-/// TL4. An input the label cannot be laid out from shows no label and no chevron, and a press
+/// N4. An input the label cannot be laid out from shows no label and no chevron, and a press
 /// where the wide layout's label is lands on the strip.
 #[test]
 fn an_unusable_input_shows_no_label() {
@@ -207,7 +208,7 @@ fn an_unusable_input_shows_no_label() {
     }
 }
 
-/// TL5. A press on the label or the gap after it is the label's, one on the chevron the
+/// N5. A press on the label or the gap after it is the label's, one on the chevron the
 /// chevron's, and one anywhere else, the line's bottom edge and the chevron's right edge
 /// included, the strip's.
 #[test]
