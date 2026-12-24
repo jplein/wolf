@@ -1,7 +1,12 @@
-//! Headless tests of the lock that keeps a probe from removing a socket still being bound, against
-//! `specs/sessions.md`, "The registry": a probe that finds a socket refusing a connect while its
-//! directory's lock is held removes nothing, and finds the socket live once it listens and the
-//! lock is released; and an `OpenListener` binds only once its state dir's lock is released.
+//! Headless tests of the lock that keeps a probe from removing a socket still being bound: a
+//! probe that finds a socket refusing a connect while its directory's lock is held removes
+//! nothing, and finds the socket live once it listens and the lock is released; and an
+//! `OpenListener` binds only once its state dir's lock is released.
+//!
+//! The lock's contract is the bind lock of
+//! `crates/wolf-core/src/session/README.md#the-server-process` and of
+//! `crates/wolf-core/src/socket.rs`'s module doc, which refines the stale-socket rule of
+//! `specs/sessions.md#the-registry`.
 //!
 //! Each case takes the lock itself, as a bind holds it from its probe until its socket listens:
 //! an exclusive `flock` on the socket's directory ([`lock_dir`]).

@@ -26,7 +26,8 @@ pub(crate) enum Probe {
     Live(UnixStream),
     /// A socket whose connect is refused under its directory's lock: stale, and removed.
     Stale,
-    /// Any other connect failure, or a file there that is not a socket. Nothing is removed.
+    /// Any other connect failure, a file there that is not a socket, or a failure to lock its
+    /// directory. Nothing is removed.
     Other(io::Error),
 }
 
