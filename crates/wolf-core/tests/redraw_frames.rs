@@ -22,8 +22,8 @@ use wolf_core::redraw::{
 };
 use wolf_core::session::wire;
 use wolf_core::{
-    GridFrame, InPlaceBodies, InPlaceFrame, InPlaceInfo, MarkdownCursor, PreviewBody, Rgb,
-    SearchMatches, SharedSnapshot, Snapshot, ThemeColors, ThemeGroup, WinBuffer,
+    GridFrame, InPlaceBodies, InPlaceFrame, InPlaceInfo, MarkdownCursor, PageLand, PreviewBody,
+    Rgb, SearchMatches, SharedSnapshot, Snapshot, ThemeColors, ThemeGroup, WinBuffer,
 };
 
 /// The outer grid's width, which [`SharedSnapshot::new`] creates grid 1 at.
@@ -641,6 +641,8 @@ fn a_frame() -> InPlaceFrame {
         body_version: 0,
         scroll: Default::default(),
         click: Default::default(),
+        whole: false,
+        land: PageLand::default(),
     }
 }
 

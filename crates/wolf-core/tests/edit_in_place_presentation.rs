@@ -3,8 +3,9 @@
 //! against a real, hermetic Neovim: the grid rows its range takes and none below, a wide
 //! character's run at its own column, the cursor only on its own window's grid, each run's
 //! colours and attributes those of its highlight, on every cell it covers, a row with no run only
-//! where Neovim put a marker, the cursor's row drawn wherever it stands, the rows where a slice
-//! Neovim moved landed, and the count of acts that tells the page to follow the cursor.
+//! where Neovim put a marker but for a window shown whole, the cursor's row drawn wherever it
+//! stands, the rows where a slice Neovim moved landed, and the count of acts that tells the page
+//! to follow the cursor.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its document into the cwd as [`DOC`], edits it in the first pane's
@@ -121,6 +122,7 @@
 //! | PR9 | [`a_slice_neovim_moves_presents_the_rows_where_it_landed`] |
 //! | PR10 | [`the_cursors_row_under_neovims_first_row_marker_is_presented_past_it`] |
 //! | PR11 | [`a_line_taller_than_the_window_presents_its_last_row`] |
+//! | PR12 | [`a_window_shown_whole_presents_its_marked_rows_as_the_grid_holds_them`] |
 
 mod common;
 
@@ -1395,5 +1397,50 @@ fn a_line_taller_than_the_window_presents_its_last_row() {
          draw line {last} as the grid holds it and present the cursor on it; left is line \
          {last}'s text, None for no run, and the cursor's row. The presentation is {p}"
     );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// PR12: a slice that starts inside a wrapped line, whose first row Neovim marks `<<<` (premise
+/// P3), then `/`, gives a frame that says the window is shown whole with the slice's `skipcol`
+/// kept, and its presentation holds every row of the grid as the grid holds it, row 0's `<<<`
+/// included, since no refit says where Neovim marks a row while a pattern is typed.
+#[test]
+fn a_window_shown_whole_presents_its_marked_rows_as_the_grid_holds_them() {
+    let _lock = hold_setting();
+    let (case, frame, rows, map) = start_wrap();
+    let inside = inside_anchor(&map, rows);
+    let (_, sliced, _) = slice_at(&case, &frame, inside);
+    assert!(
+        sliced.skipcol > 0,
+        "premise P3: a view anchored at row {inside}, inside a long line, skips that line's first \
+         columns; the frame is {sliced:?}"
+    );
+
+    feed(&case.core, "/");
+    let snap = frame_where(
+        &case,
+        "to say it is shown whole with a skipcol above 0 after /",
+        |f| f.whole && f.skipcol > 0,
+    );
+    let grid = grid_in(&snap, case.win);
+    let head = grid.row_text(0);
+    assert!(
+        head.starts_with("<<<"),
+        "premise P3: Neovim marks the first row of the window shown whole `<<<` while the view \
+         skips columns of its line; row 0 reads {head:?}"
+    );
+    let p = presentation(&snap, case.win, true);
+    let texts = line_texts(&p);
+    let wanted: Vec<Option<String>> = (0..rows)
+        .map(|k| Some(grid.row_text(k).trim_end().to_owned()))
+        .collect();
+    assert_eq!(
+        texts, wanted,
+        "the presentation of the window shown whole over a view that starts inside a wrapped line \
+         must hold every one of the grid's {rows} rows as the grid holds it, row 0's `<<<` \
+         included; left is its lines, None for no run, right the grid's rows. A None in line 0 \
+         is the marker row left out as for a pinned window"
+    );
+    feed(&case.core, "<Esc>");
     case.core.shutdown().expect("shutdown should be Ok");
 }

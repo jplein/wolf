@@ -29,7 +29,8 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 ///   whether it did.
 /// - `reapply(y)` applies the active range to a body a front-end swapped in.
 /// - `present(presentation, y)` makes a presentation's range active and draws its rows, for a
-///   presentation [`super::presentation::build`] answers, and runs its frame's scroll commands.
+///   presentation [`super::presentation::build`] answers, or draws the window whole over the
+///   viewport while its frame says so, and runs its frame's scroll commands.
 /// - `metrics()` answers the page's cell and the grid that fits the page.
 /// - `slot()` answers the slot's box in the document's coordinates.
 /// - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's
@@ -124,6 +125,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     rows: [],
     cursor: null,
     cursorKey: null,
+    place: '',
   });
   let drawn = undrawn();
   // The kept paint string, parsed; the body version the page shows; what the registry holds.
@@ -131,6 +133,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   let paints = null;
   let shown = null;
   let painted = { names: [], key: null };
+  // While the page draws the window whole: the scroll position before it first did, and the
+  // second slot it draws in. See specs/edit-in-place-page.md#page-rules
+  let whole = null;
 
   const restyle = (el, property, value) => {
     applied.styled.push({ el, style: el.getAttribute('style') });
@@ -342,15 +347,49 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       slot.appendChild(drawn.container);
     }
   };
+  const dropWhole = () => {
+    if (whole !== null && whole.slot !== null) {
+      whole.slot.remove();
+    }
+    whole = null;
+  };
   const dropRows = () => {
     if (drawn.container !== null) {
       drawn.container.remove();
     }
     drawn = undrawn();
     presented = null;
+    dropWhole();
+  };
+  // Places the second slot, fixed over the viewport, in the range's slot, so no node joins the
+  // body's children. See specs/edit-in-place-page.md#page-rules
+  const placeWhole = () => {
+    if (whole.slot === null || !whole.slot.isConnected) {
+      const slot = document.createElement('div');
+      slot.className = 'wolf-slot';
+      for (const [property, value] of [
+        ['position', 'fixed'],
+        ['top', '0'],
+        ['left', '0'],
+        ['width', '100%'],
+        ['height', '100%'],
+        ['margin', '0'],
+        ['padding', '0'],
+        ['border', '0'],
+        ['overflow', 'hidden'],
+        ['z-index', '2147483647'],
+      ]) {
+        slot.style.setProperty(property, value);
+      }
+      applied.slot.appendChild(slot);
+      whole.slot = slot;
+    }
+    if (drawn.container !== null && drawn.container.parentNode !== whole.slot) {
+      whole.slot.appendChild(drawn.container);
+    }
   };
   // Scrolls back to `y`, or with `row`, a row's offsets in the slot, to the least whole scroll
-  // that shows the slot, or that row when nothing shows the slot whole. See docBox for the offset.
+  // showing the slot, or the row alone when none does or `row.alone`. See docBox for the offset.
   const settle = (y, row) => {
     let target = y;
     if (row && applied.slot) {
@@ -360,9 +399,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       const hi = Math.floor(box.top);
       const rt = box.top + row.top;
       const rb = box.top + row.bottom;
-      if (y <= box.top && box.bottom <= y + height) {
+      if (!row.alone && y <= box.top && box.bottom <= y + height) {
         target = y;
-      } else if (lo <= hi) {
+      } else if (!row.alone && lo <= hi) {
         target = box.top < y ? hi : lo;
       } else if (!(y <= rt && rb <= y + height)) {
         target = rt < y ? Math.floor(rt) : Math.ceil(rb - height);
@@ -490,8 +529,8 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   };
   // Writes only what differs from the frame drawn before, so a row whose runs are unchanged
   // keeps its nodes. See specs/edit-in-place-page.md#the-rows
-  const draw = (p, cell) => {
-    if (!applied.slot) {
+  const draw = (p, cell, host) => {
+    if (!host) {
       return;
     }
     if (drawn.container === null) {
@@ -528,8 +567,23 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     }
     const container = drawn.container;
     drawn.cell = cell;
-    if (container.parentNode !== applied.slot) {
-      applied.slot.appendChild(container);
+    if (container.parentNode !== host) {
+      host.appendChild(container);
+    }
+    // The window shown whole draws its rows at the content column, in the viewport's coordinates.
+    let place = '';
+    if (host !== applied.slot) {
+      const box = docBox(document.body);
+      const s = getComputedStyle(document.body);
+      const left = box.left + parseFloat(s.paddingLeft) + parseFloat(s.borderLeftWidth);
+      const right = box.right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth);
+      place = [left - window.scrollX, right - left].join('|');
+    }
+    if (drawn.place !== place) {
+      const [left, width] = place.split('|');
+      put(container, 'left', place ? left + 'px' : '0');
+      put(container, 'width', place ? width + 'px' : '100%');
+      drawn.place = place;
     }
     const body = getComputedStyle(document.body);
     const colours = { text: body.color, background: body.backgroundColor };
@@ -770,12 +824,42 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       if (range !== null) {
         apply();
       }
+      if (whole !== null && applied.slot) {
+        placeWhole();
+      }
       repaint();
       settle(y, null);
     },
     present(p, at) {
       const y = Math.round(Number.isFinite(at) ? at : window.scrollY);
-      const cell = measure();
+      // A turn to or from the window shown whole takes the drawn cell: the probe joins the body.
+      const turning = p.frame.whole || whole !== null;
+      const cell = turning && drawn.cell !== null ? drawn.cell : measure();
+      const before = presented;
+      presented = p;
+      shown = p.frame.version;
+      if (p.frame.whole) {
+        // The range, its slot's height and every unit stay as they stand, so the turn lays out
+        // nothing of the document. See specs/edit-in-place-page.md#page-rules
+        if (range !== null && !(applied.slot && applied.slot.isConnected)) {
+          release();
+          apply();
+        }
+        if (whole === null) {
+          whole = { y, slot: null };
+        }
+        if (applied.slot) {
+          placeWhole();
+          draw(p, cell, whole.slot);
+        }
+        if (painted.key !== paintKey()) {
+          repaint();
+        }
+        settle(y, null);
+        return;
+      }
+      const turned = whole;
+      dropWhole();
       const { first, last } = p.frame;
       const height = p.frame.rows * cell.height;
       const same =
@@ -784,10 +868,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         range.last === last &&
         applied.slot !== null &&
         applied.slot.isConnected;
-      const acted = presented === null || presented.frame.act !== p.frame.act;
-      const before = presented;
-      presented = p;
-      shown = p.frame.version;
+      const acted = before === null || before.frame.act !== p.frame.act;
       if (same) {
         if (range.height !== height) {
           range.height = height;
@@ -801,7 +882,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
           dropRows();
         }
       }
-      draw(p, cell);
+      draw(p, cell, applied.slot);
       if (painted.key !== paintKey()) {
         repaint();
       }
@@ -817,7 +898,16 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       // line gives it the keyboard's rule. See specs/edit-in-place-page.md#page-rules
       const clickFell = before !== null && p.frame.click.seq < before.frame.click.seq;
       const clicked = before !== null && p.frame.click.seq > (clickFell ? 0 : before.frame.click.seq);
-      if (clicked && applied.slot) {
+      // A search line's landing goes back to where the page stood, or holds the cursor's row where
+      // the window shown whole drew it. See specs/edit-in-place-page.md#page-rules
+      const landFell = before !== null && p.frame.land.seq < before.frame.land.seq;
+      const landed = before !== null && p.frame.land.seq > (landFell ? 0 : before.frame.land.seq);
+      if (landed && p.frame.land.row === null) {
+        target = turned !== null ? turned.y : y;
+      } else if (landed && p.cursor && applied.slot) {
+        const rowTop = docBox(applied.slot).top + (p.frame.anchor + p.cursor.row) * cell.height;
+        target = clamp(Math.round(rowTop - p.frame.land.row * cell.height));
+      } else if (clicked && applied.slot) {
         target = clamp(Math.round(docBox(applied.slot).top - p.frame.click.top));
       }
       if (ran) {
@@ -837,12 +927,13 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         }
         target = clamp(Math.round(target + cells * cell.height));
       }
-      // Only a presentation that says the user acted follows the cursor, and not after an alignment.
-      const follows = acted && !aligned;
+      // Only a presentation that says the user acted, or lands, follows the cursor, a landing by
+      // its row alone, and none after an alignment.
+      const follows = (acted || landed) && !aligned;
       const row = p.cursor && follows
         ? (p.frame.anchor + p.cursor.row) * cell.height
         : null;
-      settle(target, row === null ? null : { top: row, bottom: row + cell.height });
+      settle(target, row === null ? null : { top: row, bottom: row + cell.height, alone: landed });
     },
     metrics() {
       const cell = measure();
@@ -883,7 +974,8 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       if (!standing || !drawn.rows[row]) {
         return null;
       }
-      const slot = applied.slot.getBoundingClientRect();
+      // The rows of the window shown whole stand at the content column, as the rows' container.
+      const slot = (whole !== null ? drawn.container : applied.slot).getBoundingClientRect();
       return {
         left: slot.left + col * drawn.cell.width,
         top: slot.top + (presented.frame.anchor + row) * drawn.cell.height,
@@ -893,7 +985,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     },
     view() {
       const standing = applied.slot !== null && applied.slot.isConnected && presented !== null;
-      if (!standing || drawn.cell === null) {
+      if (!standing || drawn.cell === null || whole !== null) {
         return null;
       }
       const h = drawn.cell.height;
@@ -938,7 +1030,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       });
     },
     hit(x, y) {
-      if (presented === null) {
+      if (presented === null || whole !== null) {
         return null;
       }
       const shownFrame = presented.frame;

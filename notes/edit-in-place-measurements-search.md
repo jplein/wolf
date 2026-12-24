@@ -275,6 +275,8 @@ nix develop --command tools/nvim-probe.sh --ui 40x6 --wolf --only '' --keys ":e 
 
 It printed `[2,0]`, `[2,1]`, `[3,0]` and `[3,0]`. `:set modified` leaves the tick, `:w` raises it by one with no change to the text, and `/beta<CR>` leaves it.
 
+## A search line shown whole
+
 ## The view during incremental search
 
 A three-row float showed lines 100 to 102 of a 2,000-line buffer, and the typed pattern matched only on line 900.

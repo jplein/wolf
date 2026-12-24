@@ -187,6 +187,7 @@ mod edit_in_place_menu;
 mod edit_in_place_page;
 mod edit_in_place_search;
 mod edit_in_place_view;
+mod edit_in_place_whole;
 mod editor;
 mod extras;
 mod file_open;

@@ -462,6 +462,11 @@ local page_scrolls = {}
 -- Each listed window's count of clicks on its page's rendered text, with the last one's top.
 -- See specs/edit-in-place.md#clicks
 local page_clicks = {}
+-- Each listed window's count of search lines shown whole that ended, with the last one's row.
+-- See specs/edit-in-place.md#a-search-command-line
+local page_lands = {}
+-- The search line whose window is shown whole until the first refit after the line ran, or nil.
+local whole_line = nil
 
 function _G.wolf_set_in_place(wins)
 	local set = {}
@@ -473,6 +478,10 @@ function _G.wolf_set_in_place(wins)
 			page_views[win] = nil
 			page_scrolls[win] = nil
 			page_clicks[win] = nil
+			page_lands[win] = nil
+			if whole_line ~= nil and whole_line.win == win then
+				whole_line = nil
+			end
 		end
 	end
 	-- Each write fires the OptionSet handler, which records a window own_scrolloff holds: so a
@@ -705,7 +714,7 @@ local function selecting(win)
 end
 
 -- What a refit reads of `win` beyond its marks and options: its grid's width and height first,
--- then its view, buffer, cursor and changedtick, and its selection's other end or 0.
+-- then its view, buffer, cursor, changedtick, selection's other end or 0, and whether it is whole.
 local function refit_state(win)
 	local buf = vim.api.nvim_win_get_buf(win)
 	local cursor = vim.api.nvim_win_get_cursor(win)
@@ -720,6 +729,7 @@ local function refit_state(win)
 		cursor[2],
 		vim.api.nvim_buf_get_changedtick(buf),
 		selecting(win) and vim.fn.line("v") or 0,
+		whole_line ~= nil and whole_line.win == win,
 	}
 end
 
@@ -799,10 +809,34 @@ local function rows_above(win, held, line)
 	return held.above
 end
 
+-- The row of `win`'s cursor in the window's view as it stands, 0 for its first.
+local function cursor_row(win)
+	return vim.api.nvim_win_call(win, function()
+		local view = vim.fn.winsaveview()
+		local line = vim.fn.line(".")
+		if line < view.topline then
+			return 0
+		end
+		local span = {
+			start_row = view.topline - 1,
+			start_vcol = view.skipcol,
+			end_row = line - 1,
+			end_vcol = vim.fn.virtcol(".", 1)[1],
+		}
+		return math.max(0, vim.api.nvim_win_text_height(win, span).all - 1)
+	end)
+end
+
 -- Pins a listed window's view to its active range and notifies core of the range, returning
 -- whether it notified. A window whose buffer took no table sends nothing.
 local function refit(win, can_act)
 	if refit_chan == nil or not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+		return false
+	end
+	-- A window shown whole sends the refit that opens its line and the first after the line ran.
+	-- See specs/edit-in-place.md#a-search-command-line
+	local whole = whole_line ~= nil and whole_line.win == win
+	if whole and whole_line.sent and not whole_line.closed then
 		return false
 	end
 	local buf = vim.api.nvim_win_get_buf(win)
@@ -818,6 +852,13 @@ local function refit(win, can_act)
 		refit_acts[win] = (refit_acts[win] or 0) + 1
 	end
 	refit_seen[win] = seen
+	if whole and whole_line.closed then
+		-- The row is read in Neovim's own view after the search, before the pin below.
+		local seq = (page_lands[win] or { seq = 0 }).seq + 1
+		local back = vim.deep_equal(cursor, whole_line.cursor)
+		page_lands[win] = { seq = seq, row = back and -1 or cursor_row(win) }
+		whole_line, whole = nil, false
+	end
 	local held = held_rows(win, range)
 	local rows = held.rows
 	local view = vim.api.nvim_win_call(win, function()
@@ -842,9 +883,13 @@ local function refit(win, can_act)
 	local limit = { start_row = view.topline - 1, start_vcol = view.skipcol, max_height = height }
 	local shown = vim.api.nvim_win_text_height(win, limit)
 	local cut = shown.all > height and shown.end_row >= view.topline
+	if whole then
+		rows, anchor, whole_line.sent = height, 0, true
+	end
 	refit_left[win] = refit_state(win)
 	local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
 	local click = page_clicks[win] or { seq = 0, top = 0 }
+	local land = page_lands[win] or { seq = 0, row = -1 }
 	vim.rpcnotify(
 		refit_chan,
 		"wolf_refit",
@@ -866,13 +911,16 @@ local function refit(win, can_act)
 		scroll.to,
 		click.seq,
 		click.top,
-		cut
+		cut,
+		whole,
+		land.seq,
+		land.row
 	)
 	return true
 end
 
--- Refits each of `wins`, then flushes: a notification sent with nothing to redraw, as from an
--- RPC call, is followed by no flush, and core publishes a frame only at one.
+-- Refits each of `wins`, then flushes, returning whether one notified: a notification sent with
+-- nothing to redraw, as from an RPC call, is followed by no flush, and core publishes at one.
 local function refit_and_flush(wins)
 	local notified = nil
 	for _, win in ipairs(wins) do
@@ -883,6 +931,7 @@ local function refit_and_flush(wins)
 	if notified ~= nil then
 		vim.api.nvim__redraw({ win = notified, valid = true, flush = true })
 	end
+	return notified ~= nil
 end
 
 -- Refits `win` for an autocommand, unless it stands as its last refit left it: that refit's own
@@ -897,6 +946,9 @@ end
 -- See specs/edit-in-place.md#the-slice
 function _G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)
 	if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+		return
+	end
+	if whole_line and whole_line.win == win then
 		return
 	end
 	local range = active_range(win, vim.api.nvim_win_get_buf(win))
@@ -968,10 +1020,10 @@ local function shows_page(win)
 	return in_place_wins[win] == true and unit_tables[vim.api.nvim_win_get_buf(win)] ~= nil
 end
 
--- The command line held from a window that shows its page, nil for none.
+-- The : line held from a window that shows its page, nil for none.
 -- See specs/edit-in-place.md#the-held-options
 local held_line = nil
-local HELD_TYPES = { ["/"] = true, ["?"] = true, [":"] = true }
+local HELD_TYPES = { [":"] = true }
 
 -- Sets global option `name` to `value` with no OptionSet, whose handler drops every held row.
 local function set_quietly(name, value)
@@ -984,8 +1036,8 @@ local function set_quietly(name, value)
 	vim.cmd.set({ args = { arg }, mods = { noautocmd = true } })
 end
 
--- Holds 'incsearch' and 'inccommand' off for a command line entered from a window that shows its
--- page, recording what the release gives back.
+-- Holds 'incsearch' and 'inccommand' off for a : line entered from a window that shows its page,
+-- recording what the release gives back.
 local function hold_line()
 	local kind = vim.v.event.cmdtype
 	local win = vim.api.nvim_get_current_win()
@@ -1016,6 +1068,40 @@ local function release_line()
 	local valid = vim.api.nvim_win_is_valid(held.win)
 	if valid and not vim.deep_equal(vim.api.nvim_win_get_cursor(held.win), held.cursor) then
 		vim.api.nvim_win_set_cursor(held.win, held.cursor)
+	end
+end
+
+-- Shows a window whole for a / or ? line entered from it while 'incsearch' is on, and refits it.
+-- See specs/edit-in-place.md#a-search-command-line
+local function open_whole()
+	local kind = vim.v.event.cmdtype
+	local win = vim.api.nvim_get_current_win()
+	if not ((kind == "/" or kind == "?") and vim.o.incsearch and shows_page(win)) then
+		return
+	end
+	-- A line that opens before the refit that ends an earlier one goes on with its state.
+	if whole_line ~= nil then
+		if whole_line.win == win and whole_line.closed then
+			whole_line.level, whole_line.closed = vim.v.event.cmdlevel, false
+		end
+		return
+	end
+	whole_line = {
+		win = win,
+		level = vim.v.event.cmdlevel,
+		cursor = vim.api.nvim_win_get_cursor(win),
+		closed = false,
+		sent = false,
+	}
+	if not refit_and_flush({ win }) then
+		whole_line = nil
+	end
+end
+
+-- Marks the line shown whole closed, at its own level, so the refit after its search ends it.
+local function close_whole()
+	if whole_line ~= nil and vim.v.event.cmdlevel == whole_line.level then
+		whole_line.closed = true
 	end
 end
 
@@ -3643,7 +3729,14 @@ function _G.wolf_setup_preview(chan)
 	vim.api.nvim_create_autocmd("ModeChanged", {
 		group = group,
 		callback = function()
-			refit_changed(vim.api.nvim_get_current_win(), true)
+			local win = vim.api.nvim_get_current_win()
+			-- Leaving a line shown whole runs before its search, with its cursor and view put back.
+			-- See specs/edit-in-place.md#a-search-command-line
+			local whole = whole_line ~= nil and whole_line.win == win
+			if whole and vim.v.event.old_mode:sub(1, 1) == "c" then
+				return
+			end
+			refit_changed(win, true)
 		end,
 	})
 	-- An edit moves the lines of every window on the buffer, the current one or not. One made
@@ -3684,11 +3777,34 @@ function _G.wolf_setup_preview(chan)
 			refit_and_flush(resized)
 		end,
 	})
+	-- The end of a line shown whole whose search moved no cursor, as after <Esc>.
+	vim.api.nvim_create_autocmd("SafeState", {
+		group = group,
+		callback = function()
+			if whole_line ~= nil and whole_line.closed then
+				local win = whole_line.win
+				refit_and_flush({ win })
+				whole_line = nil
+			end
+		end,
+	})
 	-- Follows every command that can change a buffer's matches, several of which fire no other.
 	vim.api.nvim_create_autocmd("SafeState", { group = group, callback = function() send_matches(chan) end })
-	-- See specs/edit-in-place.md#the-held-options
-	vim.api.nvim_create_autocmd("CmdlineEnter", { group = group, callback = function() hold_line() end })
-	vim.api.nvim_create_autocmd("CmdlineLeave", { group = group, callback = function() release_line() end })
+	-- See specs/edit-in-place.md#a-search-command-line
+	vim.api.nvim_create_autocmd("CmdlineEnter", {
+		group = group,
+		callback = function()
+			hold_line()
+			open_whole()
+		end,
+	})
+	vim.api.nvim_create_autocmd("CmdlineLeave", {
+		group = group,
+		callback = function()
+			release_line()
+			close_whole()
+		end,
+	})
 	-- An option such as 'wrap' or 'number' changes the rows a line takes with no edit.
 	vim.api.nvim_create_autocmd("OptionSet", {
 		group = group,

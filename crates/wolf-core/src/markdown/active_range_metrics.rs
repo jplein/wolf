@@ -426,18 +426,76 @@ const paintedReading = () => {
   }
   return sets;
 };
+const fixed = (slot) => getComputedStyle(slot).position === 'fixed';
+// The slots fixed over the viewport, the window shown whole's: the first one's viewport box, its
+// parent's class, a 5 by 5 grid of viewport points it holds, and its rows in the viewport.
+const wholeReading = () => {
+  const found = Array.from(document.querySelectorAll('.wolf-slot')).filter(fixed);
+  if (found.length === 0) {
+    return null;
+  }
+  const slot = found[0];
+  const root = document.documentElement;
+  const [width, height] = [root.clientWidth, root.clientHeight];
+  const points = [];
+  for (let i = 0; i < 5; i++) {
+    for (let j = 0; j < 5; j++) {
+      const hit = document.elementFromPoint(1 + ((width - 2) * i) / 4, 1 + ((height - 2) * j) / 4);
+      points.push(hit !== null && slot.contains(hit));
+    }
+  }
+  const r = slot.getBoundingClientRect();
+  return {
+    count: found.length,
+    rect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+    width,
+    height,
+    nested: slot.parentElement !== null && slot.parentElement.classList.contains('wolf-slot'),
+    points,
+    rows: Array.from(slot.querySelectorAll('.wolf-row'), (el) => {
+      const b = el.getBoundingClientRect();
+      const row = Number(el.getAttribute('data-row'));
+      return { row, top: b.top, left: b.left, text: el.textContent };
+    }).sort((a, b) => a.row - b.row),
+  };
+};
+// What a present step's records on the body touched: how many added or removed the body's own
+// children, and the units whose tags an attribute record or a child-list record names.
+const bodyReading = (records) => {
+  const key = keyOf();
+  const units = new Set();
+  let children = 0;
+  for (const record of records) {
+    const nodes = record.type === 'attributes'
+      ? [record.target]
+      : [...record.addedNodes, ...record.removedNodes];
+    if (record.type === 'childList' && record.target === document.body && nodes.length > 0) {
+      children += 1;
+    }
+    for (const node of nodes) {
+      const unit = tagUnit(node, key);
+      if (unit !== null) {
+        units.add(unit);
+      }
+    }
+  }
+  return { children, units: Array.from(units).sort() };
+};
 const read = (mutated, cells, unsettled, views) => {
   const body = document.body;
   const style = getComputedStyle(body);
   const outer = toDoc(body.getBoundingClientRect());
   const measured = probe();
   const face = unquote(measured.codeFace.family.split(',')[0]);
-  const slots = Array.from(document.querySelectorAll('.wolf-slot'), (slot) => ({
-    ...toDoc(slot.getBoundingClientRect()),
-    background: getComputedStyle(slot).backgroundColor,
-    empty: slot.childNodes.length === 0,
-    place: placeOf(slot),
-  }));
+  const slots = Array.from(document.querySelectorAll('.wolf-slot'))
+    .filter((slot) => !fixed(slot))
+    .map((slot) => ({
+      ...toDoc(slot.getBoundingClientRect()),
+      background: getComputedStyle(slot).backgroundColor,
+      empty: slot.childNodes.length === 0,
+      place: placeOf(slot),
+    }));
+  const whole = wholeReading();
   const markers = Array.from(body.querySelectorAll('li'), (li) => {
     const first = tags(li)[0];
     return {
@@ -488,6 +546,7 @@ const read = (mutated, cells, unsettled, views) => {
     unsettled,
     views,
     painted: paintedReading(),
+    whole,
   };
 };
 // The body is swapped in as each front-end swaps a pushed one, through the page logic.
@@ -640,6 +699,11 @@ for (const step of STEPS) {
       characterData: true,
     });
   }
+  const presenting = step.op === 'present' || step.op === 'swap-present';
+  const bodyObserver = presenting ? new MutationObserver(() => {}) : null;
+  if (bodyObserver) {
+    bodyObserver.observe(document.body, { subtree: true, childList: true, attributes: true });
+  }
   if (step.op === 'activate') {
     logic.activate(step.first, step.last, step.height);
   } else if (step.op === 'deactivate') {
@@ -714,11 +778,17 @@ for (const step of STEPS) {
   if (observer) {
     observer.disconnect();
   }
-  const presented = step.op === 'present' || step.op === 'swap-present';
-  const mutated = presented ? records.map(mutation) : [];
+  const body = bodyObserver ? bodyReading(bodyObserver.takeRecords()) : null;
+  if (bodyObserver) {
+    bodyObserver.disconnect();
+  }
+  const mutated = presenting ? records.map(mutation) : [];
   const reading = read(mutated, step.cells, unsettled, views);
   if (paintMutations !== null) {
     reading.paintMutations = paintMutations;
+  }
+  if (body !== null) {
+    reading.body = body;
   }
   if (hit !== null) {
     reading.hit = hit;
@@ -985,7 +1055,8 @@ impl Fixture {
     ///   while an `activate`, `present` or `swap-present` is in force;
     /// - `present <range> <rows> [anchor <a>] [lines <n>] [cursor <row> <col> <shape>
     ///   [<percent>]] [unfocused] [scrolled] [change <k>] [commands <seq> <cells> [<align>
-    ///   <to>]] [click <seq>] [version <v>] [<premise>]`, the options in that order, which
+    ///   <to>]] [click <seq>] [land <seq> [hold <row>]] [whole] [version <v>] [<premise>]`, the
+    ///   options in that order, which
     ///   presents the range as `activate` takes it, `<rows>` rows tall with `<a>` of them above
     ///   the window, drawing `<n>` lines of sample rows, with the cursor at that line and column,
     ///   of the shape `block`, `vertical` or `horizontal` and a bar `<percent>` of the cell, in a
@@ -993,10 +1064,11 @@ impl Fixture {
     ///   `unfocused`, answering a scroll with `scrolled`, with line `<k>` changed from the same
     ///   step without it, and with the frame's scroll counts `commands` gives, `<cells>` a signed
     ///   whole number and `<to>` `top`, `middle` or `bottom`, all `0` without it, with the frame's
-    ///   click count `<seq>`, whose `top` is the latest text hit's, `0` without it, for the body
-    ///   version `<v>`, `1` without it. Its frame's `act` is one more than the largest a step
-    ///   composed before it, or with `scrolled` or `click` the latest present step's, `0` when
-    ///   there is none;
+    ///   click count `<seq>`, whose `top` is the latest text hit's, `0` without it, with the
+    ///   frame's landing count `<seq>` and, with `hold`, the landing's row `<row>`, `0` and none
+    ///   without it, with `whole` a frame of the window shown whole, for the body version `<v>`,
+    ///   `1` without it. Its frame's `act` is one more than the largest a step composed before it,
+    ///   or with `scrolled`, `click` or `whole` the latest present step's, `0` when there is none;
     /// - `swap-present`, with `present`'s words, which swaps the pushed body into the page and
     ///   presents with the scroll position read before the swap;
     /// - `scroll top`, or `scroll <label>` to the top of the label's unit;
@@ -1051,7 +1123,8 @@ impl Fixture {
     /// No step, an unknown word, a label on no line or on several, a first label whose unit
     /// comes after the last's, a bad height, `resize` with no range in force, a present option
     /// out of order or out of range, a `row-` premise of a present step with no cursor, `moved`
-    /// without `click` or anywhere else, a `click` with no text hit before it, `hit cell` with no
+    /// without `click` or anywhere else, a `click` with no text hit before it, a `whole` step whose
+    /// range is not the range in force, `hit cell` with no
     /// present step in force, a hit needle that occurs other than once or maps to other than one
     /// page range, `every-kind`, `watch`, `footnotes` or `highlight` given twice, `watch` with no
     /// label or with an `@N` one, a bad count, a needle that occurs nowhere outside the block or
@@ -1205,8 +1278,14 @@ impl Fixture {
                 ("present" | "swap-present", [range, words @ ..]) => {
                     let swap = first == "swap-present";
                     let (from, to) = labels.range(range)?;
-                    in_force = Some((from, to));
                     let mut present = rows::parse_present(from, to, words, line)?;
+                    let shown_whole = present.presentation.frame.whole;
+                    if shown_whole && in_force != Some((from, to)) {
+                        return Err(format!(
+                            "`{line}` shows the window whole for a range not in force, {in_force:?}"
+                        ));
+                    }
+                    in_force = Some((from, to));
                     let clicked = present.presentation.frame.click.seq > 0;
                     if clicked && !text_hit {
                         return Err(format!(
@@ -1214,7 +1293,7 @@ impl Fixture {
                         ));
                     }
                     presented_anchor = Some(present.presentation.frame.anchor);
-                    let act = if present.scrolled || clicked {
+                    let act = if present.scrolled || clicked || shown_whole {
                         latest_act.unwrap_or(0)
                     } else {
                         largest_act + 1
@@ -1299,9 +1378,11 @@ impl Fixture {
     /// Each step's canonical text, in order: `activate F-L H[ premise]` for an `activate` or a
     /// `resize`, `F-L` the range's first and last line and `H` the height in Rust's `{}` form,
     /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ scrolled][ change
-    /// K][ commands SEQ CELLS[ ALIGN TO]][ click SEQ][ version V][ premise]` for a `present`,
-    /// every option written out but `commands` and `click`, each written only with a `SEQ` above
-    /// `0`, and `version`, written only when not `1`, the same after `swap-present` for one,
+    /// K][ commands SEQ CELLS[ ALIGN TO]][ click SEQ][ land SEQ[ hold ROW]][ whole][ version V][
+    /// premise]` for a `present`, every option written out but `commands` and `click`, each
+    /// written only with a `SEQ` above `0`, `land`, written only with a `SEQ` above `0` or a
+    /// `hold`, `whole`, written only when set, and `version`, written only when not `1`, the same
+    /// after `swap-present` for one,
     /// `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
     /// `fail-face`, `hit` with its words as given, or `deactivate`. The scenario's readings name
     /// their steps by these texts.
@@ -2029,6 +2110,46 @@ struct Reading {
     /// What a hit step asked `hit()` and what it answered; absent at any other step.
     #[serde(default)]
     hit: Option<HitReading>,
+    /// The slots fixed over the viewport, which the window shown whole draws in; `null` while none
+    /// stands.
+    #[serde(default)]
+    whole: Option<WholeReading>,
+    /// What a present step's records on the body touched; absent at any other step.
+    #[serde(default)]
+    body: Option<BodyReading>,
+}
+
+/// The slots fixed over the viewport: how many stand, and of the first its box in the viewport,
+/// whether its parent is a slot, which of a 5 by 5 grid of viewport points it holds, and its
+/// rows; with the viewport's width and height, as the root's client box reads.
+#[derive(Deserialize)]
+struct WholeReading {
+    count: usize,
+    rect: Rect,
+    width: f64,
+    height: f64,
+    nested: bool,
+    points: Vec<bool>,
+    rows: Vec<WholeRow>,
+}
+
+/// A row of the window shown whole: its `data-row`, its top and left in the viewport, and its
+/// text.
+#[derive(Deserialize)]
+struct WholeRow {
+    row: f64,
+    top: f64,
+    left: f64,
+    text: String,
+}
+
+/// What a present step's records on the body touched: how many added or removed the body's own
+/// children, and the units, `F-L`, whose tags an attribute record targets or a child-list record
+/// adds or removes.
+#[derive(Deserialize)]
+struct BodyReading {
+    children: u32,
+    units: Vec<String>,
 }
 
 /// What a hit step read: the point it asked about in the viewport, `null` when it found none, the
@@ -2278,6 +2399,20 @@ fn target(y: f64, top: f64, bottom: f64, height: f64, row: (f64, f64)) -> (f64, 
     (want, lo, hi)
 }
 
+/// The scroll position a landing's follow rule scrolls to from `y` for the cursor's row, from
+/// `row.0` to `row.1` below a slot's `top`, in a viewport `height` tall: `y` while the row is
+/// wholly in view, and otherwise the least whole scroll that shows it whole.
+fn alone(y: f64, top: f64, height: f64, row: (f64, f64)) -> f64 {
+    let (rt, rb) = (top + row.0, top + row.1);
+    if y <= rt && rb <= y + height {
+        y
+    } else if rt < y {
+        rt.floor()
+    } else {
+        (rb - height).ceil()
+    }
+}
+
 /// The slot's height a step leaves in force: CSS pixels, or a presentation's rows.
 #[derive(Clone, Copy)]
 enum Height {
@@ -2407,6 +2542,10 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     painting.judge(&mut judge, None, before, before, false);
     // The top the latest text hit answered, which a click's present step carries.
     let mut click_top: Option<f64> = None;
+    // While the window is shown whole: the range in force and the latest whole presentation.
+    let mut shown_whole: Option<((u32, u32), &Presentation)> = None;
+    // The scroll position before the window was first shown whole, forgotten as that state ends.
+    let mut turned_from: Option<f64> = None;
     let asked = fixture.asked_cells();
     for (index, ((op, step), asked)) in fixture
         .ops
@@ -2420,6 +2559,8 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         let reading = &step.reading;
         let left = in_force.map(|(first, last, _)| (first, last));
         let was_presented = presented;
+        let was_whole = shown_whole;
+        let turn = turn_of(op, was_presented, turned_from);
         let mut change = None;
         match op {
             Op::Activate {
@@ -2430,10 +2571,14 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             } => {
                 in_force = Some((*first, *last, Height::Px(*height)));
                 presented = None;
+                shown_whole = None;
+                turned_from = None;
             }
             Op::Deactivate => {
                 in_force = None;
                 presented = None;
+                shown_whole = None;
+                turned_from = None;
             }
             Op::Present {
                 swap,
@@ -2442,7 +2587,15 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 ..
             } => {
                 let frame = &presentation.frame;
-                in_force = Some((frame.first, frame.last, Height::Rows(frame.rows)));
+                if frame.whole {
+                    // The range and its slot's height stay as they stand under the window.
+                    shown_whole = Some(((frame.first, frame.last), presentation));
+                    turned_from = turned_from.or(Some(previous.scroll_y));
+                } else {
+                    in_force = Some((frame.first, frame.last, Height::Rows(frame.rows)));
+                    shown_whole = None;
+                    turned_from = None;
+                }
                 cut &= !*swap;
                 painting.shown = Some(frame.version);
                 if *swap {
@@ -2450,7 +2603,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 }
                 let held = holds(reading, (frame.first, frame.last));
                 presented = held.then_some(presentation);
-                change = changed.filter(|_| held);
+                change = changed.filter(|_| held && !frame.whole);
             }
             Op::Swap => {
                 cut = false;
@@ -2481,15 +2634,27 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             rows::check_grid_below(&mut judge, reading, slot.rect);
         }
         rows::check_cell(&mut judge, reading);
-        if let Some(presentation) = presented {
+        // The page answers no view and no point while the window is shown whole.
+        let answering = presented.filter(|_| shown_whole.is_none());
+        if let Some(presentation) = answering {
             rows::check_rows(&mut judge, reading, presentation, change);
         }
         rows::check_cells(&mut judge, reading, presented, asked);
+        check_whole(&mut judge, op, reading, previous, shown_whole);
+        if let Some((_, whole)) = shown_whole {
+            rows::check_whole_rows(&mut judge, reading, whole);
+        }
+        let landing = matches!(turn, Turn::Back(_) | Turn::Hold(_));
+        if let (true, Some((whole_range, _))) = (landing, was_whole) {
+            if range == Some(whole_range) {
+                check_body_untouched(&mut judge, reading, "the landing on the range shown whole");
+            }
+        }
         if let Op::View(premise) = op {
-            check_view(&mut judge, reading, presented, *premise, unslotted);
+            check_view(&mut judge, reading, answering, *premise, unslotted);
         }
         if let Op::Hit(hit) = op {
-            if let Some(top) = check_hit(&mut judge, hit, reading, presented) {
+            if let Some(top) = check_hit(&mut judge, hit, reading, answering) {
                 click_top = Some(top);
             }
         }
@@ -2510,11 +2675,187 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             previous,
             reading,
             tags_kept,
-            (was_presented, click_top),
+            (was_presented, click_top, turn),
         );
         previous = reading;
     }
     Ok(judge.found)
+}
+
+/// The turn a step makes to or from the window shown whole.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Turn {
+    /// The step neither draws the window whole nor lands.
+    Stay,
+    /// A present step of a frame that shows the window whole.
+    Whole,
+    /// A landing with no row: back to the scroll position before the window was first shown whole,
+    /// or holding the position when the window was not shown whole as the landing came.
+    Back(Option<f64>),
+    /// A landing that holds the cursor's row this many cells below the viewport's top.
+    Hold(u32),
+}
+
+/// The turn `op` makes: a present step of a whole frame draws the window whole, and one whose
+/// landing count rose over that of `before`, the presentation the page drew before, or fell below
+/// it to a count above `0`, as a restarted Neovim's, lands, without a row back to `turned_from`.
+fn turn_of(op: &Op, before: Option<&Presentation>, turned_from: Option<f64>) -> Turn {
+    let Op::Present { presentation, .. } = op else {
+        return Turn::Stay;
+    };
+    let frame = &presentation.frame;
+    if frame.whole {
+        return Turn::Whole;
+    }
+    let landed = before.is_some_and(|was| {
+        let (now, drawn) = (frame.land.seq, was.frame.land.seq);
+        now > drawn || (now < drawn && now > 0)
+    });
+    match (landed, frame.land.row) {
+        (false, _) => Turn::Stay,
+        (true, None) => Turn::Back(turned_from),
+        (true, Some(row)) => Turn::Hold(row),
+    }
+}
+
+/// `PageRules` for the window shown whole: while `shown_whole`, one slot fixed over the viewport
+/// stands inside the range's slot, its box the viewport's, holding every point of a 5 by 5 grid
+/// of the viewport, and none stands otherwise. A whole step keeps the previous reading's scroll
+/// position and, but for a `swap-present`, every tag's box, and its records on the body add or
+/// remove none of the body's children and touch no unit's tag.
+fn check_whole(
+    judge: &mut Judge,
+    op: &Op,
+    reading: &Reading,
+    previous: &Reading,
+    shown_whole: Option<((u32, u32), &Presentation)>,
+) {
+    let rule = Rule::PageRules;
+    if shown_whole.is_none() {
+        if let Some(whole) = &reading.whole {
+            judge.fail(
+                rule,
+                format!(
+                    "{} slot(s) fixed over the viewport read, wants none, as the window is not \
+                     shown whole",
+                    whole.count
+                ),
+            );
+        }
+        return;
+    }
+    match &reading.whole {
+        None => judge.fail(
+            rule,
+            "no slot fixed over the viewport reads, wants one while the window is shown whole"
+                .to_string(),
+        ),
+        Some(whole) => {
+            if whole.count != 1 {
+                judge.fail(
+                    rule,
+                    format!(
+                        "{} slots fixed over the viewport read, wants one",
+                        whole.count
+                    ),
+                );
+            }
+            if !whole.nested {
+                judge.fail(
+                    rule,
+                    "the fixed slot's parent is no slot, wants the range's slot".to_string(),
+                );
+            }
+            let r = whole.rect;
+            let viewport = eq(r.top, 0.0)
+                && eq(r.left, 0.0)
+                && eq(r.right, whole.width)
+                && eq(r.bottom, whole.height);
+            if !viewport {
+                judge.fail(
+                    rule,
+                    format!(
+                        "the fixed slot reads the viewport box {r:?}, wants the viewport's, {} by \
+                         {}",
+                        whole.width, whole.height
+                    ),
+                );
+            }
+            let held = whole.points.iter().filter(|&&held| held).count();
+            if held != 25 || whole.points.len() != 25 {
+                judge.fail(
+                    rule,
+                    format!(
+                        "{held} of {} viewport points lie in the fixed slot, wants every one of 25",
+                        whole.points.len()
+                    ),
+                );
+            }
+        }
+    }
+    let Op::Present {
+        swap, presentation, ..
+    } = op
+    else {
+        return;
+    };
+    if !presentation.frame.whole {
+        return;
+    }
+    if !eq(reading.scroll_y, previous.scroll_y) {
+        judge.fail(
+            rule,
+            format!(
+                "scrollY reads {} after the turn to the window shown whole, wants {}, as before it",
+                reading.scroll_y, previous.scroll_y
+            ),
+        );
+    }
+    if *swap {
+        return;
+    }
+    if !same_tags(previous, reading) {
+        judge.fail(
+            rule,
+            "the turn to the window shown whole changed the page's tags".to_string(),
+        );
+    } else {
+        for (tag, was) in reading.units.iter().zip(&previous.units) {
+            if !same_rect(tag.rect, was.rect) {
+                judge.fail(
+                    rule,
+                    format!(
+                        "{} reads the box {:?} under the window shown whole, wants its box \
+                         before, {:?}",
+                        tag.name(),
+                        tag.rect,
+                        was.rect
+                    ),
+                );
+            }
+        }
+    }
+    check_body_untouched(judge, reading, "the turn to the window shown whole");
+}
+
+/// `PageRules`: `what`, a present step, took no record on the body that adds or removes one of
+/// its children or touches a unit's tag.
+fn check_body_untouched(judge: &mut Judge, reading: &Reading, what: &str) {
+    match &reading.body {
+        None => judge.fail(
+            Rule::PageRules,
+            format!("{what} read no records on the body"),
+        ),
+        Some(body) if body.children > 0 || !body.units.is_empty() => judge.fail(
+            Rule::PageRules,
+            format!(
+                "{what} took {} record(s) on the body's children and touched the units {:?}, \
+                 wants none",
+                body.children, body.units
+            ),
+        ),
+        Some(_) => {}
+    }
 }
 
 /// What [`Rule::Painting`] judges a reading against: the latest paint step, the body version the
@@ -3573,9 +3914,12 @@ fn commanded(
 /// whose click count rose over that of `before`, the presentation the page drew before, or fell
 /// below it to a count above `0`, as a restarted Neovim's, first scrolls so the slot's top stands
 /// at `click_top`, the latest text hit's top, in the viewport.
+/// A landing `turn` instead first scrolls back to the position it carries, or holds with none, or
+/// scrolls the cursor's row to the row it holds below the viewport's top, clamped to the page.
 /// It then runs its frame's scroll commands against `before`, as [`commanded`] gives, and with a
 /// cursor then follows it only when it acted, its `act` differing from `before`'s or with none,
-/// and no alignment ran; otherwise it holds.
+/// or landed, and no alignment ran; otherwise it holds. A landing follows the cursor's row alone,
+/// as [`alone`] gives. A whole step's scroll and boxes are [`check_whole`]'s.
 fn check_page(
     judge: &mut Judge,
     op: &Op,
@@ -3583,7 +3927,7 @@ fn check_page(
     previous: &Reading,
     reading: &Reading,
     tags_kept: bool,
-    (before, click_top): (Option<&Presentation>, Option<f64>),
+    (before, click_top, turn): (Option<&Presentation>, Option<f64>, Turn),
 ) {
     let rule = Rule::PageRules;
     let s0 = previous.scroll_y;
@@ -3591,18 +3935,25 @@ fn check_page(
         [slot] => Some(slot.rect),
         _ => None,
     };
+    let base = reading.baseline;
+    // Math.round's half rounds up, where f64::round's rounds away from zero.
+    let round = |v: f64| (v + 0.5).floor();
+    let clamp = |v: f64| v.min(reading.scroll_max).max(0.0);
+    let landing = matches!(turn, Turn::Back(_) | Turn::Hold(_));
     let (from, aligned, acted) = match op {
         Op::Present { presentation, .. } => {
             let clicked = before.is_some_and(|was| {
                 let (now, drawn) = (presentation.frame.click.seq, was.frame.click.seq);
                 now > drawn || (now < drawn && now > 0)
             });
-            let start = match (clicked, slot, click_top) {
-                // Math.round's half rounds up, where f64::round's rounds away from zero.
-                (true, Some(rect), Some(top)) => ((rect.top - top) + 0.5)
-                    .floor()
-                    .min(reading.scroll_max)
-                    .max(0.0),
+            let anchor = f64::from(presentation.frame.anchor);
+            let start = match (turn, &presentation.cursor, slot, clicked, click_top) {
+                (Turn::Back(turned), ..) => turned.unwrap_or(s0),
+                (Turn::Hold(row), Some(cursor), Some(rect), ..) => {
+                    let top = rect.top + (anchor + cursor.row as f64) * base;
+                    clamp(round(top - f64::from(row) * base))
+                }
+                (_, _, Some(rect), true, Some(top)) => clamp(round(rect.top - top)),
                 _ => s0,
             };
             let (from, aligned) = commanded(presentation, before, start, slot, reading);
@@ -3613,6 +3964,8 @@ fn check_page(
     };
 
     let kept_above: Option<u32> = match op {
+        // `check_whole` judges a whole step's boxes and scroll.
+        _ if turn == Turn::Whole => None,
         Op::Activate { first, .. } => Some(left.map_or(*first, |(was, _)| was.min(*first))),
         Op::Present { presentation, .. } => {
             let first = presentation.frame.first;
@@ -3638,7 +3991,6 @@ fn check_page(
     }
 
     let height = reading.inner_height;
-    let base = reading.baseline;
     // The row a taller slot shows: the cursor's for a present step, the first for activate.
     let shown = match op {
         Op::Activate { premise, .. } => Some((*premise, (0.0, base))),
@@ -3657,6 +4009,7 @@ fn check_page(
     };
     let held = from.min(reading.scroll_max).max(0.0);
     let want = match (op, shown, slot) {
+        (Op::Present { .. }, _, _) if turn == Turn::Whole => None,
         (_, Some((premise, row)), Some(rect)) => {
             let (want, lo, hi) = target(from, rect.top, rect.bottom, height, row);
             if let Some(premise) = premise {
@@ -3677,12 +4030,14 @@ fn check_page(
             let still = matches!(
                 op,
                 Op::Present { presentation, .. }
-                    if presentation.cursor.is_none() || !acted || aligned
+                    if presentation.cursor.is_none() || !(acted || landing) || aligned
             );
             Some(if still {
                 held
+            } else if landing {
+                clamp(alone(from, rect.top, height, row))
             } else {
-                want.min(reading.scroll_max).max(0.0)
+                clamp(want)
             })
         }
         (Op::Present { .. }, _, None) => Some(held),
@@ -3695,8 +4050,13 @@ fn check_page(
             judge.fail(
                 rule,
                 format!(
-                    "scrollY reads {}, wants {want}, from {s0}, {from} after the scroll commands",
-                    reading.scroll_y
+                    "scrollY reads {}, wants {want}, from {s0}, {from} after the scroll commands{}",
+                    reading.scroll_y,
+                    match turn {
+                        Turn::Back(_) => " of the landing back",
+                        Turn::Hold(_) => " of the landing that holds the cursor's row",
+                        _ => "",
+                    }
                 ),
             );
         }

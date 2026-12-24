@@ -5,7 +5,7 @@
 //! Neither front-end reads a cell to build it: each passes the string `build` answers to the
 //! page unchanged.
 
-use crate::render::{CursorShape, Grid, PageClick, PageScroll, Rgb, Snapshot};
+use crate::render::{CursorShape, Grid, PageClick, PageLand, PageScroll, Rgb, Snapshot};
 
 /// The share of the cell a bar cursor takes, in percent, when its mode gives none: the default
 /// both front-ends' own cursors use.
@@ -25,7 +25,8 @@ pub struct Presentation {
     /// row has no runs while the frame's `skipcol` is above `0`, when Neovim draws `<<<` in its
     /// first [`MARKER_CELLS`] cells, unless the cursor is on it: it then has the runs from that
     /// column on. Its last row has none while rows of the range lie below the window and the
-    /// frame's `cut` is set, when Neovim ends it with `@@@`.
+    /// frame's `cut` is set, when Neovim ends it with `@@@`. A frame whose window is shown whole
+    /// has every row as the grid holds it.
     pub lines: Vec<Vec<Run>>,
     /// The cursor, while `Snapshot.cursor` is on the window's grid and on a row of `lines`.
     pub cursor: Option<PresentedCursor>,
@@ -55,6 +56,12 @@ pub struct PresentedFrame {
     /// The frame's [`InPlaceFrame::click`](crate::InPlaceFrame::click), whose retarget
     /// `present()` makes once.
     pub click: PageClick,
+    /// The frame's [`InPlaceFrame::whole`](crate::InPlaceFrame::whole), whether `present()`
+    /// draws the window whole.
+    pub whole: bool,
+    /// The frame's [`InPlaceFrame::land`](crate::InPlaceFrame::land), whose scroll `present()`
+    /// makes once.
+    pub land: PageLand,
 }
 
 /// Cells of one row that the page draws as one element, pinned to the column it starts at.
@@ -128,8 +135,9 @@ fn presentation(snapshot: &Snapshot, win: i64, focused: bool) -> Option<Presenta
     let below = usize::try_from(frame.rows.saturating_sub(frame.anchor)).unwrap_or(usize::MAX);
     let count = below.min(grid.rows);
     let on_grid = snapshot.cursor.grid == grid_id && snapshot.cursor.row < count;
-    let marked_above = frame.skipcol > 0;
-    let marked_below = frame.cut && count < below;
+    // No refit says where Neovim marks the rows of a window shown whole while a pattern is typed.
+    let marked_above = frame.skipcol > 0 && !frame.whole;
+    let marked_below = frame.cut && count < below && !frame.whole;
     let lines: Vec<Vec<Run>> = (0..count)
         .map(|row| {
             let cursor_row = on_grid && snapshot.cursor.row == row;
@@ -152,6 +160,8 @@ fn presentation(snapshot: &Snapshot, win: i64, focused: bool) -> Option<Presenta
             act: frame.act,
             scroll: frame.scroll,
             click: frame.click,
+            whole: frame.whole,
+            land: frame.land,
         },
         lines,
         cursor: on_grid.then(|| cursor(snapshot, grid)),

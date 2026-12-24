@@ -16,8 +16,8 @@ use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::markdown::projection::SourceRange;
 use crate::render::{
     Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, InPlaceFrame, MarkdownCursor,
-    ModeInfo, PageClick, PageScroll, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, RowAt,
-    SearchGroup, SearchMatches, TabFiles, ThemeColors, ThemeGroup, Viewport, WinBuffer,
+    ModeInfo, PageClick, PageLand, PageScroll, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb,
+    RowAt, SearchGroup, SearchMatches, TabFiles, ThemeColors, ThemeGroup, Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -118,9 +118,10 @@ const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 /// `wolf_set_in_place` last listed whose buffer took a unit table, after each change that can
 /// move the window's active range (`specs/edit-in-place.md#the-refit`). The
 /// payload is flat scalars, `[win, buf, tick, table_first, table_last, first_line, last_line,
-/// rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut]`, `seq` to
-/// `to` the window's [`PageScroll`] and `click` and `click_top` its [`PageClick`], which the fold
-/// keeps as the window's [`InPlaceFrame`](crate::render::InPlaceFrame).
+/// rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut, whole, land,
+/// land_row]`, `seq` to `to` the window's [`PageScroll`], `click` and `click_top` its
+/// [`PageClick`] and `land` and `land_row` its [`PageLand`], which the fold keeps as the window's
+/// [`InPlaceFrame`](crate::render::InPlaceFrame).
 const REFIT_EVENT: &str = "wolf_refit";
 
 /// Name of the out-of-band notification `init.lua` sends with the search matches of a buffer a
@@ -780,10 +781,11 @@ fn search_matches(args: &[Value]) -> Option<Event> {
     })
 }
 
-/// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle, `cells` no
-/// integer, `to` no string, `click_top` no number, `cut` no boolean or another argument no
-/// unsigned integer. Each line and count saturates at `u32::MAX`. `to` maps `"top"`, `"middle"`
-/// and `"bottom"`, and any other string to `None`.
+/// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle, `cells` or
+/// `land_row` no integer, `to` no string, `click_top` no number, `cut` or `whole` no boolean or
+/// another argument no unsigned integer. Each line and count saturates at `u32::MAX`. `to` maps
+/// `"top"`, `"middle"` and `"bottom"`, and any other string to `None`, and a `land_row` below `0`
+/// or above `u32::MAX` gives no row.
 fn refit(args: &[Value]) -> Option<Event> {
     let count = |at: usize| {
         args.get(at)
@@ -820,6 +822,11 @@ fn refit(args: &[Value]) -> Option<Event> {
             click: PageClick {
                 seq: args.get(16).and_then(Value::as_u64)?,
                 top: args.get(17).and_then(Value::as_f64)?,
+            },
+            whole: args.get(19).and_then(Value::as_bool)?,
+            land: PageLand {
+                seq: args.get(20).and_then(Value::as_u64)?,
+                row: u32::try_from(args.get(21).and_then(Value::as_i64)?).ok(),
             },
         },
     })

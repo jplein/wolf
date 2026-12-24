@@ -10,7 +10,7 @@
 //! none. They also cover the range of a selection in Visual, Visual Line, Visual Block and Select
 //! mode, its collapse in the snapshot that ends the mode, a second window's own range beside it,
 //! the slice of a selection taller than the window, an option set with no edit, the one refit a
-//! key sends, and a slice while a search command line is open.
+//! key sends, and a slice while a `:` command line is open.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its fixture into the cwd as [`DOC`], edits it in the first pane's window,
@@ -44,7 +44,8 @@
 //! it: row `k` of the window's grid holds buffer line `first_line + anchor + k`, for each row the
 //! range takes from the window's first. It holds only on a fixture no line of which wraps. It
 //! leaves out a frame of the buffer the window shows before the case's document, whose rows are
-//! not the fixture's.
+//! not the fixture's, and a frame whose window is shown whole, whose rows are the window's view
+//! as a search line draws it (specs/edit-in-place.md#a-search-command-line).
 //!
 //! ## Premises about the components
 //!
@@ -137,7 +138,7 @@
 //! | W30 | [`a_second_window_keeps_its_own_range_through_a_selection`] |
 //! | W31 | [`a_set_option_measures_the_range_again`] |
 //! | W32 | [`a_key_sends_one_refit`] |
-//! | W33 | [`a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back`] |
+//! | W33 | [`a_slice_while_a_colon_line_is_open_keeps_the_act_and_the_cursor_goes_back`] |
 //! | W34 | [`a_view_reaching_the_windows_unmarked_edge_rows_asks_no_slice`] |
 
 mod common;
@@ -600,7 +601,7 @@ fn row_misses(records: &[Record], win: i64, buf: i64, text: &str) -> Vec<String>
         let (Some(frame), Some(view)) = (record.frame(win), record.view(win)) else {
             continue;
         };
-        if frame.source_bufnr != buf {
+        if frame.source_bufnr != buf || frame.whole {
             continue;
         }
         let shown = frame.rows.saturating_sub(frame.anchor) as usize;
@@ -3193,17 +3194,18 @@ fn a_key_sends_one_refit() {
     case.core.shutdown().expect("shutdown should be Ok");
 }
 
-// --- W33: a slice while a search line is open ---------------------------------------------------
+// --- W33: a slice while a colon line is open ----------------------------------------------------
 
-/// The line of [`slice_doc`] that holds `code 100`, the only text W33's pattern matches.
+/// The line of [`slice_doc`] that holds `code 100`, whose row W33's view covers.
 const CODE_100_LINE: u32 = 103;
 
-/// W33: with the cursor on the code block's second line and `/code 100` typed, a view whose
-/// viewport covers that match's row gives a frame of the block whose anchor moved, with the act
-/// of the frame before the `/`; after `<Esc>` the cursor stands where the line opened. In process
-/// alone, as the module doc says.
+/// W33: with the cursor on the code block's second line and `:code 100` typed, a view whose
+/// viewport covers the row of the line holding `code 100` gives a frame of the block whose anchor
+/// moved, with the act of the frame before the `:`; after `<Esc>` the cursor stands where the
+/// line opened (specs/edit-in-place.md#the-held-options). In process alone, as the module doc
+/// says.
 #[test]
-fn a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back() {
+fn a_slice_while_a_colon_line_is_open_keeps_the_act_and_the_cursor_goes_back() {
     let _lock = hold_setting();
     let (case, _, rows) = start_slice(start_panes);
     let (core, waiter, win, buf, probe) = (
@@ -3220,8 +3222,8 @@ fn a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back() 
         opened,
         ["4", "1", "code 100"],
         "premise: 4G puts the cursor on the code block's second line, column 1, and line \
-         {CODE_100_LINE} holds the code 100 the search matches; left is line('.'), col('.') and \
-         that line"
+         {CODE_100_LINE} holds the code 100 the view covers; left is line('.'), col('.') and that \
+         line"
     );
     sync_settle(core, waiter, NEGATIVE_SETTLE);
     let before = frame_in(core, win)
@@ -3233,11 +3235,11 @@ fn a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back() 
          {before:?}"
     );
 
-    feed(core, "/code 100");
+    feed(core, ":code 100");
     poll_synced(
         core,
         waiter,
-        "premise: the command line to be open and read /code 100; the last observation is \
+        "premise: the command line to be open and read :code 100; the last observation is \
          whether it is open, its first character and its text",
         |c| {
             let snap = c.read_snapshot();
@@ -3247,7 +3249,7 @@ fn a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back() 
                 snap.cmdline.text(),
             )
         },
-        |(active, firstc, text)| *active && firstc == "/" && text == "code 100",
+        |(active, firstc, text)| *active && firstc == ":" && text == "code 100",
     );
     let row = f64::from(CODE_100_LINE - before.first_line);
     send_view(core, win, &before, row - 5.0, viewport(rows));
@@ -3261,8 +3263,8 @@ fn a_slice_while_a_search_line_is_open_keeps_the_act_and_the_cursor_goes_back() 
     assert_eq!(
         (spans(&sliced).0, sliced.act),
         (BLOCK, before.act),
-        "a view over range row {row} while /code 100 is open must give a frame of the code block \
-         with the act of the frame before the /, {}, since the slice's cursor move counts no \
+        "a view over range row {row} while :code 100 is open must give a frame of the code block \
+         with the act of the frame before the :, {}, since the slice's cursor move counts no \
          act; left is its table lines and act. The frame is {sliced:?}",
         before.act
     );

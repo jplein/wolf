@@ -7,7 +7,7 @@ use serde::Deserialize;
 use super::{eq, Judge, Premise, Reading, Rect, Rule, TOLERANCE_PX};
 use crate::markdown::active_range::OVERSCAN_ROWS;
 use crate::markdown::presentation::{Presentation, PresentedCursor, PresentedFrame, Run};
-use crate::render::{CursorShape, PageClick, PageScroll, RowAt};
+use crate::render::{CursorShape, PageClick, PageLand, PageScroll, RowAt};
 
 /// How far apart a run's x position or width, or any edge of the cursor's box, may read from the
 /// cell's multiple and still be equal: the cell's width and a bar's share of it are fractional,
@@ -15,7 +15,7 @@ use crate::render::{CursorShape, PageClick, PageScroll, RowAt};
 const RUN_TOLERANCE_PX: f64 = 0.1;
 
 /// A present step's options, in the order a step must give them.
-const OPTIONS: [&str; 9] = [
+const OPTIONS: [&str; 11] = [
     "anchor",
     "lines",
     "cursor",
@@ -24,6 +24,8 @@ const OPTIONS: [&str; 9] = [
     "change",
     "commands",
     "click",
+    "land",
+    "whole",
     "version",
 ];
 
@@ -53,8 +55,10 @@ pub(super) struct Present {
 
 /// Parses the words of a `present` or `swap-present` step after its range: `<rows> [anchor <a>]
 /// [lines <n>] [cursor <row> <col> <shape> [<percent>]] [unfocused] [scrolled] [change <k>]
-/// [commands <seq> <cells> [<align> <to>]] [click <seq>] [version <v>] [<premise>]`, the options in
-/// that order. `click` sets the frame's click count, whose `top` the scenario sets.
+/// [commands <seq> <cells> [<align> <to>]] [click <seq>] [land <seq> [hold <row>]] [whole] [version
+/// <v>] [<premise>]`, the options in that order. `click` sets the frame's click count, whose `top`
+/// the scenario sets, `land` its landing count and `hold` the landing's row, and `whole` says the
+/// window is shown whole.
 /// `line` is the step's whole text, which an error quotes.
 pub(super) fn parse_present(
     first: u32,
@@ -82,6 +86,8 @@ pub(super) fn parse_present(
     let mut change: Option<u32> = None;
     let mut scroll = PageScroll::default();
     let mut click = PageClick::default();
+    let mut land = PageLand::default();
+    let mut shown_whole = false;
     let mut version: u64 = 1;
     let mut premise: Option<Premise> = None;
     while let Some((&word, after)) = rest.split_first() {
@@ -138,6 +144,14 @@ pub(super) fn parse_present(
             "scrolled" => scrolled = true,
             "change" => change = Some(whole(&mut rest, word, line)?),
             "click" => click.seq = u64::from(whole(&mut rest, word, line)?),
+            "land" => {
+                land.seq = u64::from(whole(&mut rest, word, line)?);
+                if let Some((&"hold", after)) = rest.split_first() {
+                    rest = after;
+                    land.row = Some(whole(&mut rest, "hold", line)?);
+                }
+            }
+            "whole" => shown_whole = true,
             "version" => version = u64::from(whole(&mut rest, word, line)?),
             _ => scroll = commands(&mut rest, line)?,
         }
@@ -207,6 +221,8 @@ pub(super) fn parse_present(
                 act: 0,
                 scroll,
                 click,
+                whole: shown_whole,
+                land,
             },
             lines,
             cursor,
@@ -268,8 +284,8 @@ fn whole(rest: &mut &[&str], option: &str, line: &str) -> Result<u32, String> {
 }
 
 /// The canonical text of a present step's words after its range, as [`parse_present`] takes
-/// them, every option written out but `commands` and `click` with a `seq` of `0` and `version`
-/// `1`.
+/// them, every option written out but `commands` and `click` with a `seq` of `0`, `land` with a
+/// `seq` of `0` and no `hold`, `whole` while unset, and `version` `1`.
 pub(super) fn present_text(
     p: &Presentation,
     change: Option<usize>,
@@ -316,6 +332,16 @@ pub(super) fn present_text(
     }
     if p.frame.click.seq > 0 {
         text.push_str(&format!(" click {}", p.frame.click.seq));
+    }
+    let land = &p.frame.land;
+    if land.seq > 0 || land.row.is_some() {
+        text.push_str(&format!(" land {}", land.seq));
+    }
+    if let Some(row) = land.row {
+        text.push_str(&format!(" hold {row}"));
+    }
+    if p.frame.whole {
+        text.push_str(" whole");
     }
     if p.frame.version != 1 {
         text.push_str(&format!(" version {}", p.frame.version));
@@ -804,6 +830,60 @@ pub(super) fn check_rows(
                     "presenting the range again with line {k} changed mutated {:?}, wants only \
                      and at least once {want:?}",
                     reading.mutated
+                ),
+            );
+        }
+    }
+}
+
+/// `Rows` and `Cell` while the window is shown whole by `p`: the slot fixed over the viewport
+/// draws a row per line of `p`, line `k` `k` cells below the viewport's top at the content
+/// column's left edge, its text the line's runs' text, and each cell the reading asked of a drawn
+/// row answers the box `col` cells right of that edge and `row` cells below the viewport's top.
+pub(super) fn check_whole_rows(judge: &mut Judge, reading: &Reading, p: &Presentation) {
+    // `check_whole` fails a reading with no fixed slot.
+    let Some(whole) = &reading.whole else {
+        return;
+    };
+    let base = reading.baseline;
+    let left = reading.column.left + reading.origin.left;
+    if whole.rows.len() != p.lines.len() {
+        judge.fail(
+            Rule::Rows,
+            format!(
+                "{} row(s) read in the fixed slot, wants one per line of the presentation, {}",
+                whole.rows.len(),
+                p.lines.len()
+            ),
+        );
+    }
+    for (k, (row, runs)) in whole.rows.iter().zip(&p.lines).enumerate() {
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        let top = k as f64 * base;
+        if row.row != k as f64 || !near(row.top, top) || !near(row.left, left) || row.text != text {
+            judge.fail(
+                Rule::Rows,
+                format!(
+                    "the fixed slot's row #{k} reads data-row {} at ({}, {}) in the viewport with \
+                     the text {:?}, wants row {k} at ({left}, {top}) with {text:?}",
+                    row.row, row.left, row.top, row.text
+                ),
+            );
+        }
+    }
+    let width = reading.cell.map_or(reading.advance, |cell| cell.width);
+    for cell in reading.cells.iter().filter(|cell| cell.row < p.lines.len()) {
+        let want = (left + cell.col as f64 * width, cell.row as f64 * base);
+        let same = cell
+            .answer
+            .is_some_and(|b| near(b.left, want.0) && near(b.top, want.1));
+        if !same {
+            judge.fail(
+                Rule::Cell,
+                format!(
+                    "cell({}, {}) reads {:?} while the window is shown whole, wants the left and \
+                     top {want:?} in the viewport",
+                    cell.row, cell.col, cell.answer
                 ),
             );
         }

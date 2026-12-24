@@ -75,7 +75,9 @@ The grid is sized to the visible viewport only, resized through `nvim_ui_try_res
 
 A scrollbar is therefore a projection, not a control. Its position and range come from the `win_viewport` event (`topline`, `botline`, `curline`, `linecount` — 0-based buffer line indices, with `botline` one past the last visible line). Whether a front-end draws one at all is its own decision, per decision 2.
 
-An edit pane that edits in place is the exception while it shows its page ([Edit in place](pane-model.md#edit-in-place)): no scroll gesture over it reaches Neovim as a scroll, one over the page scrolls it, and Neovim's refit pins its window's view to the active range. For a range taller than the viewport the page tells core where it is scrolled, and core moves Neovim's view to the slice the viewport covers, the cursor with it inside the range ([The slice](edit-in-place.md#the-slice)). Its grid is then sized in the page's cells ([The pane's grid](edit-in-place.md#the-panes-grid)).
+An edit pane that edits in place is the exception while it shows its page ([Edit in place](pane-model.md#edit-in-place)): no scroll gesture over it reaches Neovim as a scroll, one over the page scrolls it, and Neovim's refit pins its window's view to the active range, but while a search line entered from it is open, when the page shows the window whole ([A search command line](edit-in-place.md#a-search-command-line)).
+
+For a range taller than the viewport the page tells core where it is scrolled, and core moves Neovim's view to the slice the viewport covers, the cursor with it inside the range ([The slice](edit-in-place.md#the-slice)). Its grid is then sized in the page's cells ([The pane's grid](edit-in-place.md#the-panes-grid)).
 
 ### 6. Syntax highlighting is whatever Neovim produces
 

@@ -12,7 +12,7 @@ The page of an edit pane that edits in place shows the active range, the units u
 - `deactivate()` releases the active range.
 - `swap(html)` replaces the body's children with those of `html` parsed as a document's body, in their order, and answers whether it did. Each front-end swaps a pushed body in through it.
 - `reapply(y)` applies the active range to the body as it stands and holds the scroll position `y`, or `window.scrollY` when `y` is no number. A front-end that swaps a pushed body into the page calls it, or `present()` when it presents a frame on that body, with the `window.scrollY` it read before the swap, in the same JavaScript task as the swap, so no frame shows the new body with nothing active. The position is read first because the body without its slot can leave the page too short for it, and the engine then clamps the scroll.
-- `present(presentation, y)` makes the range of a [presentation](#the-presentation) active behind a slot of its rows, as `activate` does, and draws the rows in the slot, as [The rows](#the-rows) says, in one JavaScript task. It also runs the scroll commands its frame counts, as [Page rules](#page-rules) says. Given the active range again, it changes only what differs. It holds `y` as `reapply` does, so a front-end that swaps a pushed body in before it presents passes the position it read before the swap.
+- `present(presentation, y)` makes the range of a [presentation](#the-presentation) active behind a slot of its rows, as `activate` does, and draws the rows in the slot, as [The rows](#the-rows) says, in one JavaScript task. It also runs the scroll commands its frame counts, as [Page rules](#page-rules) says. Given the active range again, it changes only what differs, and while its frame says the window is shown whole it draws the window whole instead. It holds `y` as `reapply` does, so a front-end that swaps a pushed body in before it presents passes the position it read before the swap.
 - `metrics()` answers [the cell](#the-cell) and the grid that fits the page.
 - `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
 - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's coordinates, as [The cell](#the-cell) says.
@@ -40,7 +40,7 @@ Releasing a range restores every node and style it changed, so after `deactivate
 
 While a range is active one slot stands in its place: a `div` of the class `wolf-slot`, before the first tag of the range's first unit, or inside the empty item when that unit is one. Its height is the caller's, or a presentation's `rows` times [the cell](#the-cell)'s height, and it has no margin above or below, so the blocks around it keep their own.
 
-A slot that `activate()` made stays empty. One that `present()` made holds the presentation's rows, which `reapply()` keeps in the slot it places, and `activate()`, `deactivate()` and a `present()` that places no slot drop. A presented slot is a whole number of baseline units tall, so every block below it stays on the [baseline grid](markdown-stylesheet.md#baseline-grid).
+A slot that `activate()` made stays empty. One that `present()` made holds the presentation's rows, which `reapply()` keeps in the slot it places, and `activate()`, `deactivate()` and a `present()` that places no slot drop. While the window is shown whole, a second slot stands inside it ([Page rules](#page-rules)). A presented slot is a whole number of baseline units tall, so every block below it stays on the [baseline grid](markdown-stylesheet.md#baseline-grid).
 
 Its left edge and width are the content column's, the body's content box, whatever containers hold the unit, through negative side margins. The raw source it holds starts at the source's first column, so the slot is never indented like the unit's siblings. The theme paints it in the body's background colour, so it shows the page's background inside any container.
 
@@ -52,11 +52,15 @@ Core's [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presen
 
   Its `click` is `{seq, top}`, the frame's count of [clicks](edit-in-place.md#clicks) on the page's rendered text and the top, in the viewport's coordinates, of the unit the last one landed on, as the page answered it.
 
+  Its `whole` is whether the window is shown whole for a [search command line](edit-in-place.md#a-search-command-line), and its `land` is `{seq, row}`, the frame's count of such lines that ended and the window row the cursor stood on after the last one ran, `null` when it stood where it stood as that line opened.
+
 - `lines`: row `k` of the window's grid for each `k` from `0` while `anchor + k` is below `rows` and the grid holds row `k`, so no row below the range. A row is a list of runs, each with `col`, the column it starts at, `cells`, the cells it covers, its `text`, its colours `fg`, `bg` and `sp`, and its `bold`, `italic`, `underline`, `undercurl` and `strikethrough`.
 
   A row has no runs only where Neovim put a marker ([measurement](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#the-marker-rows)): row `0` while the window's frame has a `skipcol` above `0`, since Neovim then draws `<<<` in its first three cells, and the last row while rows of the range lie below the window and the frame's `cut` is set, since Neovim then ends it with `@@@`.
 
   The cursor's row is always drawn. Neovim puts the cursor in a row it marks `<<<` only past those three cells, and that row then holds the runs from column `3`. It never puts the cursor in a row it ends with `@@@`, since it scrolls a cut line the cursor moves onto into view.
+
+  A frame whose window is shown whole has every row as the grid holds it, the rows Neovim marks and those below the buffer's last line included, since no refit reports where they lie while a pattern is typed.
 
 - `cursor`: while `Snapshot.cursor` is on the window's grid and on a row of `lines`, its `row` and `col`, its `shape`, `Block`, `Vertical` or `Horizontal`, the `percentage` of the cell a bar takes, the cell's `text`, `bold` and `italic`, and the `fill` and `glyph` colours a front-end's own cursor takes there; `null` otherwise.
 - `focused`, as the caller gives it.
@@ -87,9 +91,11 @@ A code face whose load failed has settled, and the cell is then that of the face
 
 `cell(row, col)` answers where the page draws the cell at row `row` and column `col` of the window's grid, as `{left, top, width, height}` in CSS pixels: one cell wide and tall, `col` cells right of the slot's left edge and `anchor + row` cells below its top, as [The rows](#the-rows) places a run. Its coordinates are the viewport's, so a cell scrolled out of the viewport answers a box outside it. It answers `null` when no slot stands or the page drew no row `row`, as for every row after `activate()` and for a row below the last of `lines`.
 
+While the window is shown whole, `cell()` answers the cell `col` cells right of the content column's left edge and `row` cells below the viewport's top.
+
 ### The view
 
-`view()` answers where the page is scrolled against the slot of the presentation it drew, and what it shows around the viewport, as one JSON string of `{frame: {version, first, last}, top, height, shows, grown}`. `frame` is that presentation's `version`, `first` and `last`; `top` is the scroll position less the slot's top, both in the document's coordinates, in cells of the page; and `height` is `window.innerHeight` in cells. It answers `null` while no slot that `present()` made stands.
+`view()` answers where the page is scrolled against the slot of the presentation it drew, and what it shows around the viewport, as one JSON string of `{frame: {version, first, last}, top, height, shows, grown}`. `frame` is that presentation's `version`, `first` and `last`; `top` is the scroll position less the slot's top, both in the document's coordinates, in cells of the page; and `height` is `window.innerHeight` in cells. It answers `null` while no slot that `present()` made stands, and while the window is shown whole.
 
 `shows` names what the page draws at each of `3n` heights, `n` the viewport's whole cells and at least 1: entry `i` at the height `scrollY + (i - n + 0.5)` cells in the document's coordinates, so the middle `n` are the viewport's rows. An entry is `null` above the document's top or at or below `document.documentElement.scrollHeight`. Otherwise it names, among the slot and the box of each unit outside the range that lays out one, the box whose top is least among those whose bottom lies below the height, which is the box holding the height when one does, or else the box whose top is greatest.
 
@@ -101,7 +107,7 @@ It names the range and not its anchor or `act`, so it answers the same string wh
 
 ### What is under a point
 
-`hit(x, y)` answers what the page draws at the point `x`, `y` in the viewport's coordinates, as one JSON string, or `null` when it has drawn no presentation since the last `activate()` or `deactivate()`. It first moves `x` into the content column, the body's content box, so a point beside the column is taken at the column's nearer edge ([measurement](../notes/edit-in-place-measurements.md#clicks)).
+`hit(x, y)` answers what the page draws at the point `x`, `y` in the viewport's coordinates, as one JSON string, or `null` when it has drawn no presentation since the last `activate()` or `deactivate()`, and while the window is shown whole. It first moves `x` into the content column, the body's content box, so a point beside the column is taken at the column's nearer edge ([measurement](../notes/edit-in-place-measurements.md#clicks)).
 
 A point in the slot answers `{frame, cell: {row, col}}`, the row and column of the window's grid whose box [`cell(row, col)`](#the-cell) answers holds it, `col` at most the last cell a run of the row covers when it has runs. A point in the slot on a row the page drew none for is on nothing, and answers `null`.
 
@@ -120,6 +126,18 @@ A slot that no whole scroll position shows whole, as one taller than the viewpor
 A presentation says the user acted when its frame's `act` differs from that of the presentation `present()` drew before, or when it drew none since the last `activate()` or `deactivate()`. One that answers a scroll, a click on rendered text, a body rendered again, a change of focus, a late highlight or an edit in another pane carries the `act` of the one before, so it scrolls nothing, as one with no cursor does.
 
 A presentation whose frame's `click.seq` is above that of the presentation `present()` drew before, or below it and above `0`, as a restarted Neovim's count is, follows a click on rendered text, and `present()` first scrolls so the slot's top stands at the click's `top` in the viewport: to `round(slotTop - top)`, with `slotTop` in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`. So the clicked unit's top edge stays under the pointer, where a retarget by keyboard holds the scroll position. The scroll commands and the cursor-follow rule apply from that position.
+
+A presentation whose frame says the window is shown whole ([A search command line](edit-in-place.md#a-search-command-line)) draws in a second slot, a `div.wolf-slot` fixed over the viewport and covering it, which stands inside the active range's slot, so no node joins the body's children.
+
+It draws every row the presentation holds, row `k` `k` cells below the viewport's top and each at the content column's left edge, and shows no rendered unit at any point of the viewport. The active range, its slot's height and every unit stay as they stand and the page scrolls nothing, so the rendered units keep their layout under the second slot and the turn lays out none of the document ([measurement](../notes/edit-in-place-measurements-search.md#a-search-line-shown-whole)).
+
+Before it first draws the window whole, the page records the scroll position. When no slot of the active range stands, as after a `swap()`, `present()` first applies the range as `reapply()` does, and with no slot even then it draws nothing. `reapply()` keeps the window shown whole, and `activate()`, `deactivate()` and a presentation whose frame does not say the window is shown whole end it, removing the second slot and forgetting the position.
+
+A presentation whose frame's `land.seq` is above that of the presentation `present()` drew before, or below it and above `0`, follows a search line's landing, and the page draws it as it draws any.
+
+With a `land.row` of `null` it scrolls back to the position the page recorded, exactly, or holds its position when the window was not shown whole as the landing came. With a row, it scrolls so the cursor's row stands `land.row` cells below the viewport's top: to `round(rowTop - row × cell)`, with `rowTop` the row's top in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`, unless the presentation has no cursor.
+
+The scroll commands apply from the landing's position, and the cursor-follow rule then for the cursor's row alone, as for a slot no whole position shows whole, whether or not the presentation says the user acted. A presentation drawn whole, or one that turns back from it, takes the cell `present()` last measured, since measuring adds a probe to the body's children.
 
 `present()` runs the scroll commands its frame counts ([The page commands](edit-in-place.md#the-page-commands)) before it follows the cursor. They run nothing when it drew no presentation since the last `activate()` or `deactivate()`, or when the frame's `seq` equals that presentation's. A frame whose `seq` is below it, as a restarted Neovim's counts are, runs them as if that presentation's counts were `0`.
 

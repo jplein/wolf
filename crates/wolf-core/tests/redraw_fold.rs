@@ -16,7 +16,7 @@ use wolf_core::redraw::{
     Effect, Event, Facet, FoldOutcome, NavStep, RedrawFold, WindowReport, WindowShows,
 };
 use wolf_core::render::{InPlaceFrame, InPlaceInfo, MarkdownCursor, PreviewInfo, WinBuffer};
-use wolf_core::{NavTarget, SharedSnapshot, TerminalId};
+use wolf_core::{NavTarget, PageLand, SharedSnapshot, TerminalId};
 
 /// The outer grid's width the fold's snapshot is created at.
 const COLS: usize = 80;
@@ -666,6 +666,8 @@ fn frame_of(bufnr: i64) -> InPlaceFrame {
         body_version: 0,
         scroll: Default::default(),
         click: Default::default(),
+        whole: false,
+        land: PageLand::default(),
     }
 }
 

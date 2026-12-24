@@ -716,6 +716,13 @@ pub struct InPlaceFrame {
     /// The window's count of clicks on its page's rendered text, which the page scrolls for once
     /// (`specs/edit-in-place.md#clicks`).
     pub click: PageClick,
+    /// Whether the window is shown whole, from the refit as a search command line entered from it
+    /// opens to the first refit after the line ran, so the page draws every row of its grid
+    /// (`specs/edit-in-place.md#a-search-command-line`).
+    pub whole: bool,
+    /// The window's count of search lines shown whole that ended, with where the last one
+    /// landed, which the page scrolls for once (`specs/edit-in-place.md#a-search-command-line`).
+    pub land: PageLand,
 }
 
 /// Where an alignment of the z family puts the cursor's row in the page's viewport.
@@ -756,6 +763,17 @@ pub struct PageClick {
     /// The top of the unit the last one landed on, in the viewport's CSS pixels, as the page
     /// answered it.
     pub top: f64,
+}
+
+/// A window's running count of search command lines shown whole that ended, which every refit
+/// reports, so the page scrolls once for each (`specs/edit-in-place.md#a-search-command-line`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageLand {
+    /// How many search lines shown whole in the window have ended.
+    pub seq: u64,
+    /// The window row the cursor stood on in Neovim's own view after the last one ran, `0` for
+    /// the first, or `None` when the cursor stood where it stood as that line opened.
+    pub row: Option<u32>,
 }
 
 /// The bodies core holds for one buffer an [`in_place`](Snapshot::in_place) window shows,
