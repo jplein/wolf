@@ -61,8 +61,6 @@ Modern and Manuscript are Traditional with differences, so every theme's CSS ope
 
 Modern's `p.wolf-precedes-p:not(.wolf-scene-end)` outranks the last-block rule, and may: a `wolf-precedes-p` paragraph always has a paragraph after it, so it is never last.
 
-The person pinned Traditional's page byte for byte, which `traditional_head_is_the_pinned_head` in `tests/preview_page.rs` checks, so `base.css`, `math.css`, `default.css`, the sidecars, the licence texts and `build_head`'s format keep every byte. Every byte of them ships in the head, comments included. That is why the name `default.css`'s opening comment gives Traditional is not its `PreviewTheme` variant's: an edit to the comment changes Traditional's page.
-
 A theme's head inlines only the faces of the families its sheet sets, which puts Traditional's at about 2.22 MB, Modern's at about 1.19 MB and Manuscript's at about 0.77 MB. Each is built on its first use and kept for the process.
 
 The person asked of Modern both that every paragraph be followed by one line of space and that scene breaks stay as Traditional has them. Both hold: a regular paragraph takes B below it, and a scene end keeps Traditional's zero bottom margin, since its breaks' blank line is its line of space. So in Modern a scene end reads as the end of any paragraph, and only a scene marker shows a break.
