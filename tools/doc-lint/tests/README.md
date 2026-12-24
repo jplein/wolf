@@ -9,7 +9,7 @@ bazel test //tools/doc-lint/...                        # macOS
 
 ## What the tests cover
 
-Each file's `//!` doc says what it covers. Together they run each language's fixtures against their sidecars through `lint_source`, `check_root` over a miniature repository, `strip_comments`, and `run()` under `--root`, `--files` and `same-code`, with its exit codes and output. They also check the word tables of `workflow-ref`, `code-count` and `history-word` entry by entry, and the public helpers `language_for`, `heading_slug` and `missing_coverage`.
+Each file's `//!` doc says what it covers. Together they run each language's fixtures against their sidecars through `lint_source`, `check_root` over a miniature repository, `strip_comments`, `sentence_units` and `lost_sentences` over trees written at run time, and `run()` under `--root`, `--files`, `same-code` and `lost-sentences`, with its exit codes and output. They also check the word tables of `workflow-ref`, `code-count` and `history-word` entry by entry, and the public helpers `language_for`, `heading_slug` and `missing_coverage`.
 
 ## Adding a test file
 

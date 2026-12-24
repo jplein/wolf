@@ -24,6 +24,12 @@ The probe holds its own copies of `ui_attach`'s options, `spawn`'s arguments and
 
 `cut` refuses a second block for an owner because `extract` prints the first, which a second cut would leave in force. `extract` prints nothing from a block with no closing line, so that its pipe into `git apply` never applies a truncated diff.
 
+Markdown takes pairs and moves rather than a diff because `proseWrap: never` keeps each paragraph on one line, which a diff prints whole twice for a one-word edit. Over the writer's edits of commit `2a67d8719ad105e6431f26fdaea8f1cd23dbca48`, whose `-U0` diff is 221,448 bytes, three moves carried the split notes in 605 bytes and `pairs` the rest in 144 pairs of 63,173 bytes, which `apply` turned into the commit's files byte for byte under bash 3.2 and BSD awk; the one retargeted link of a 420-byte line took a pair of 182 bytes.
+
+A pair's context is whole words, so that a pair reads as text, and grows only until its old text occurs once, which `apply` requires. Each line of a pair's text carries a `-` or a `+`, as a diff's does, so that a text holding `~~~` or three backticks never closes the block.
+
+The moves come first because a moved passage is often edited after it moves, and a pair written against the moved text needs it in place; `pairs` makes the owner's moves on a copy of the checkout before it compares. `apply` edits copies in a scratch directory and writes only once every move and pair has applied, so a refused block leaves the checkout as it was, and the script sets `LC_ALL=C`, so that each length and match counts bytes and both awks cut a text at the same place.
+
 ## The web-view probe
 
 One wrapper serves both platforms, so the command line, the step wrapping and the exit statuses have one copy, and each program only loads a page and runs the bodies it is given. The wrapper makes each step's JSON in the page, with `JSON.stringify`, so both engines print their own engine's text and no bridge converts a value: measured on both, `[1, null, 'a']` prints `[1,null,"a"]`, and `null` and `undefined` print `null`.
@@ -44,3 +50,5 @@ Measured with scratch programs that ran each script as the probe does, on macOS 
 - `window.scrollTo(0, 100)` in one call and `window.scrollY` in the next read `100` on both, so a scroll holds between steps.
 - On both, a thrown `Error('boom')` and a rejected `Error('nope')` fail with the messages `Error: boom` and `Error: nope`, a rejected `'plain'` with `plain`, and a `BigInt` answer with `TypeError: JSON.stringify cannot serialize BigInt.`: macOS's `WKJavaScriptExceptionMessage` and Linux's `GError` message.
 - A `requestAnimationFrame` raced against a 2 s timeout lost on macOS, in a window never shown, and won under `cage`.
+
+On macOS, `nix develop --command tools/webview-probe.sh --markdown README.md --js 'const a = performance.now(); let b = a; while (b === a) { b = performance.now(); } return [a, b]'` printed two whole numbers a millisecond apart, `[1096,1097]`, which differ from run to run.

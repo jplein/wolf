@@ -464,7 +464,7 @@ doc-lint runs standalone too: `doc-lint --files <files>` checks comments in the 
 
 ## The verification gate
 
-`./gates.sh`, at the repository root, is the definition of green on both platforms. It detects the host and runs every deterministic gate for it, but for a change of Markdown alone, as below; on Linux its last steps build [the Nix package](#the-nix-package) and run the packaged tests against it. Each platform's list, and why it runs in that order, is in [its notes](notes/gates.sh.md).
+`./gates.sh`, at the repository root, is the definition of green on both platforms. It detects the host and runs every deterministic gate for it, but for a change of Markdown or comments alone, as below; on Linux its last steps build [the Nix package](#the-nix-package) and run the packaged tests against it. Each platform's list, and why it runs in that order, is in [its notes](notes/gates.sh.md).
 
 ```sh
 ./gates.sh                          # inside the dev shell, or outside it with nix on PATH
@@ -473,7 +473,7 @@ nix develop --command ./gates.sh    # after a flake.nix edit
 
 Outside the dev shell it needs only `nix`, and enters the shell itself. Inside a direnv environment loaded before a `flake.nix` edit it runs with the stale tools, so after such an edit run it through `nix develop --command`. It takes no arguments, and runs every doc-lint rule; with `WOLF_GATES_DOCS_PENDING=1` in its environment, as regina's implementation gate sets it, the `doc-lint` step skips `doc-anchor` ([why](notes/gates.sh.md#doc-anchor)).
 
-With `WOLF_GATES_BASE` naming a commit, as regina's implementation gate sets it, a change of Markdown alone since that commit, tracked and untracked files alike, runs only the steps that read Markdown, and any other change every step ([which steps, and why](notes/gates.sh.md#markdown-only-changes)).
+With `WOLF_GATES_BASE` naming a commit, as regina's implementation gate sets it, a change of Markdown alone since that commit, tracked and untracked files alike, runs only the steps that read Markdown ([which steps, and why](notes/gates.sh.md#markdown-only-changes)), one whose source files differ from that commit's only in comments, every step but those that build, run, package or probe the code ([which](notes/gates.sh.md#comment-only-changes)), and any other change every step.
 
 The `local-hop` step runs `local_hop` optimized, on both platforms, and fails when the hop through a session server is over `HOP_LIMIT` in each of its `ATTEMPTS` runs ([why](notes/gates.sh.md#local-hop)).
 

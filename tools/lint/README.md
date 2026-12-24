@@ -2,7 +2,7 @@
 
 Lint and format targets for the macOS Bazel host, and the checks [`gates.sh`](../../gates.sh) runs on both platforms, the comment checks of [doc-lint](../doc-lint/README.md) among them. The rationale for the conventions below is in [the decisions of `tools/lint/`](../../notes/tools-lint-decisions.md).
 
-These targets need Bazel and Xcode, neither of which the Linux devShell has. Linux runs the same checks directly in [its verification gate](../../build.md#the-verification-gate). A check or test with no target runs as a step of `gates.sh` ([why](../../notes/tools-lint-decisions.md#checks-with-no-target)).
+These targets need Bazel and Xcode, neither of which the Linux devShell has. Linux runs the same checks directly in [its verification gate](../../build.md#the-verification-gate). A check or test with no target runs as a step of `gates.sh` ([why](../../notes/tools-lint-decisions.md#checks-with-no-target)), and `markdown_only.sh` and `comments_only.sh` decide which steps it skips for a change of Markdown or of comments alone ([which](../../notes/gates.sh.md#comment-only-changes)).
 
 ## Toolchains and binaries
 
@@ -33,6 +33,7 @@ A new `<name>_test.sh` is wired into both platforms as [the rule for lint script
 
 - A script that an `sh_test` runs without the client `PATH` runs under macOS `/bin/bash` 3.2 and BSD awk, which Bazel's test `PATH` gives.
 - A test that runs a tool from the client `PATH`, such as git, bash 4, prettier or the dev shell's `python3`, sets `env_inherit = ["PATH"]` and the `external` tag.
+- Bazel's test environment sets no `HOME`, so a script under `set -u` reads it only through an expansion that allows it unset, such as `${HOME:-}`, or after setting its own.
 - A target that runs `swift_format_check.sh` or `swift_format_fix.sh` lists `swift_format_lib.sh` in `data`, since each sources it from beside its own resolved path.
 - `//tools/lint:comments` lexes the `.rs` and `.swift` fixtures under `testdata/`, so a comment in one keeps to the comment limits; nothing compiles them.
 - No fixture is named `BUILD.bazel`, which would make it a package of `//...`; the `nvim_test_macro` fixtures hold a `BUILD.bazel.in`.

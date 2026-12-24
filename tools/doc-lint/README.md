@@ -11,13 +11,20 @@ doc-lint --files <path>...       # the rules not marked under --root, relative t
 doc-lint --root <dir> --files <path>...   # the same, relative to <dir>
 doc-lint strip <file>            # the file with every comment removed
 doc-lint same-code <old> <new>   # exit 0 when the two differ only in comments
+doc-lint lost-sentences <before> <after> [<path>...]   # what a change of Markdown lost or doubled
 ```
 
 `--skip-doc-anchor` drops that rule's findings and may be given once; an unknown or repeated flag is a usage error.
 
-Findings go to stdout as `path:line: [rule] message`, sorted by path and then line, and a clean run prints nothing there. Exit status 0 is clean, 1 is findings or, for `same-code`, a code difference, and 2 is a usage or I/O error. Paths are root-relative under `--root` alone and printed as given, less a leading `./`, under `--files`; a `--files` path with no language is skipped, and one that is not a regular file exits 2 before any file is linted.
+Findings go to stdout as `path:line: [rule] message`, sorted by path and then line, and a clean run prints nothing there. Exit status 0 is clean, 1 is findings or, for `same-code`, a code difference, or, for `lost-sentences`, a sentence lost or doubled, and 2 is a usage or I/O error. Paths are root-relative under `--root` alone and printed as given, less a leading `./`, under `--files`; a `--files` path with no language is skipped, and one that is not a regular file exits 2 before any file is linted.
 
 `strip` removes every comment, doc comments included, and keeps strings verbatim; outside strings it trims trailing whitespace and drops blank lines. `same-code` strips both files with the language of `<new>`'s name and prints the first differing stripped line.
+
+`lost-sentences` reads every `*.md` file under the trees `<before>` and `<after>`. For each file the two trees hold differently, or one alone, it prints `lost <path>: <sentence>` for each sentence the file held before that no file holds after, and `doubled <path> (<n> files): <sentence>` for one that more files hold after than before, then `<n> lost, <n> doubled`.
+
+A `<path>`, a file or a directory of either tree, limits the files listed but not those searched, and one naming no Markdown file of either is a usage error. [`tools/lost-sentences.sh`](../README.md#the-sentence-check) makes the trees from a commit and the checkout ([why](../../notes/tools-doc-lint-decisions.md#lost-sentences)).
+
+A sentence is a table row whole, or one of the sentences of another line outside fenced code, a table's rule row and the `Last verified at` line. A link or an image is written `[]`, its text and target dropped, a heading's or a list item's marker and every `**` are dropped, and each run of whitespace becomes one space. A sentence ends at `.`, `!` or `?` before a space and an ASCII capital, a backtick, `[`, `(` or `"`.
 
 ## Rules
 
