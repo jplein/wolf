@@ -207,6 +207,8 @@
 //!    top-level node that differs only in the line numbers of the markers it is or holds,
 //!    as every one below an added or removed line does, stays as well and takes the new
 //!    numbers. The measurements behind the patch are in `notes/preview-typing-path.md`.
+//!    GNOME's typing path patches by the same rule, renumbering the markers alike, in
+//!    `wolf_gnome::pane_view::preview_patch_script`, and follows no cursor.
 //!
 //!    That body-only update is sound because every page of a theme carries the one
 //!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the

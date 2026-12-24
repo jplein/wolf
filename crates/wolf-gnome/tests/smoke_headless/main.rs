@@ -22,9 +22,9 @@
 //! declared below, and each smoke's own doc states its evidence.
 //!
 //! Every `*_under_cage` test is a cage smoke: it launches the real binary under `cage`,
-//! and it runs in the standard suite. The `preview_dom` tests are the exception: under `cage`
-//! they launch this binary's `#[ignore]`d payload instead of the app. Every other test, that
-//! payload aside, is a compositor-free guard, which
+//! and it runs in the standard suite. The `preview_dom` and `preview_patch` tests are the
+//! exception: under `cage` they launch one of this binary's `#[ignore]`d payloads instead of the
+//! app. Every other test, those payloads aside, is a compositor-free guard, which
 //! mechanically enforces an invariant the cage smokes depend on but cannot check
 //! themselves: none calls `require_smoke_env`, takes a global cage slot or spawns a
 //! subprocess, so they still guard on a machine where the compositor is unavailable.
@@ -204,6 +204,7 @@ mod preview_link;
 mod preview_margins;
 mod preview_new_view;
 mod preview_other_pane;
+mod preview_patch;
 mod preview_picker;
 mod preview_render;
 mod preview_trust;

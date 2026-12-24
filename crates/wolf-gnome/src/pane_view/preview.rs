@@ -1,7 +1,7 @@
 //! A preview pane's web view: created on the pane's host when the pane becomes a preview and
 //! dropped when it stops, framed below the strip, and filled with the body core pushes.
 //!
-//! Its pure seams are `preview_swap_payload` and `preview_swap_script`.
+//! Its pure seams are `preview_swap_payload` and `preview_patch_script`.
 //!
 //! ## A press on the page
 //!
@@ -154,7 +154,7 @@ struct DueRender {
     /// The source file's absolute path, for [`link::base_uri_for`] and the pane's history. Empty
     /// for a nameless buffer, which is exactly the case that yields no base URI.
     source: PathBuf,
-    /// Whether this body may be swapped in place or must go through a full
+    /// Whether this body may be patched into the loaded page or must go through a full
     /// `load_html` ([`preview_ui::document_update`]).
     update: DocumentUpdate,
     /// Whether this load brings the view a document it did not hold ([`preview_ui::arrives`]),
@@ -427,7 +427,7 @@ impl PaneInner {
                         .retain(|(weak, _, _)| weak.upgrade().is_some_and(|v| v != view));
                 });
                 // These belong to the view: a fresh view has an empty document, so a stale `loaded` would
-                // body-swap into an empty page and a stale fragment or scroll apply to another page.
+                // patch an empty page and a stale fragment or scroll apply to another page.
                 p.loaded.set(None);
                 p.root_style.borrow_mut().clear();
                 *p.app_loads.borrow_mut() = AppLoads::default();
@@ -544,7 +544,7 @@ impl PaneInner {
     ///
     /// Connected to `load-changed` and reached on [`webkit6::LoadEvent::Finished`]
     /// alone. That edge is produced by a real `load_html` and NEVER by an in-place
-    /// body swap, which is why [`preview_ui::document_update`] forces a full load
+    /// patch, which is why [`preview_ui::document_update`] forces a full load
     /// whenever the fragment slot is occupied. A restored preview's first load is a
     /// full one, since nothing was loaded before it, and so is every arrival
     /// ([`preview_ui::arrives`]).
@@ -714,9 +714,9 @@ impl PaneInner {
     }
 
     /// Puts `body`, a body core pushed, on screen in pane `pane_id`'s web view: IN PLACE by
-    /// swapping it into the loaded page where `update` allows, and otherwise by a full
-    /// `load_html` of core's page around it ([`preview_page`]), which carries the pane's root
-    /// style in its `<html>` tag, so it never paints uncapped.
+    /// patching it into the loaded page with [`preview_patch_script`] where `update` allows, and
+    /// otherwise by a full `load_html` of core's page around it ([`preview_page`]), which carries
+    /// the pane's root style in its `<html>` tag, so it never paints uncapped.
     ///
     /// ## The scroll measurement — do NOT simplify this back to `load_html`
     ///
@@ -728,9 +728,9 @@ impl PaneInner {
     /// The symptom of "simplifying" this is the reader thrown back to the top of the
     /// document on every keystroke, which is exactly what a live preview is not.
     ///
-    /// ## The swap and the full load
+    /// ## The patch and the full load
     ///
-    /// Every page shares the one head core builds once, so a body swapped into a loaded
+    /// Every page shares the one head core builds once, so a body patched into a loaded
     /// page always lands under the head it was rendered for. The caller's
     /// [`preview_ui::document_update`] forces a full load for a first load, a source switch,
     /// which needs the new file's base URI, and a waiting cross-file fragment, which needs a
@@ -787,7 +787,7 @@ impl PaneInner {
     /// ## Neither path runs the document's script
     ///
     /// Page script is off in the view and refused by the document's policy
-    /// (`specs/preview-trust.md`), and a `<script>` adopted by the body swap would not run
+    /// (`specs/preview-trust.md`), and a `<script>` adopted by the patch would not run
     /// regardless, being flagged "already started" by `DOMParser`.
     fn load_preview_document(
         &self,
@@ -807,9 +807,8 @@ impl PaneInner {
         };
 
         if update == DocumentUpdate::InPlaceEligible {
-            match preview_swap_payload(body) {
-                Ok(literal) => {
-                    let script = preview_swap_script(&literal);
+            match preview_patch_script(body) {
+                Ok(script) => {
                     view.evaluate_javascript(
                         &script,
                         None,
@@ -846,7 +845,7 @@ impl PaneInner {
 }
 
 /// `body` as a JavaScript string literal whose VALUE is `body`'s JSON text, ready to
-/// embed in [`preview_swap_script`]'s `JSON.parse(…)`.
+/// embed in [`preview_patch_script`]'s `JSON.parse(…)`.
 ///
 /// **Encoded TWICE, and both halves are load-bearing.** The inner
 /// `serde_json::to_string` turns the html into a JSON text; the outer one turns that
@@ -877,25 +876,63 @@ fn preview_swap_payload(body: &str) -> Result<String, serde_json::Error> {
         .replace('\u{2029}', "\\u2029"))
 }
 
-/// The body-swap script, over an already-encoded `literal` carrying the new body's
-/// inner html (see [`preview_swap_payload`]).
+/// The script that patches `body`, a body core pushed, into a loaded preview page in place, its
+/// html encoded by [`preview_swap_payload`], whose failure is the `Err`.
 ///
-/// The children are moved into a `DocumentFragment` by a `while (doc.body.firstChild)`
-/// loop and committed with ONE `replaceChildren(frag)` — deliberately **not**
-/// `replaceChildren.apply(body, Array.from(...))`, which spreads every top-level node
-/// as an argument: a long README has thousands of them, and
-/// `Function.prototype.apply` can throw `RangeError` on exactly the documents where
-/// the swap matters most.
-fn preview_swap_script(literal: &str) -> String {
-    format!(
-        "(function () {{ \
-           var doc = new DOMParser().parseFromString(JSON.parse({literal}), \"text/html\"); \
-           if (!doc.body || !document.body) {{ return; }} \
-           var frag = document.createDocumentFragment(); \
-           while (doc.body.firstChild) {{ frag.appendChild(doc.body.firstChild); }} \
-           document.body.replaceChildren(frag); \
-         }})();"
-    )
+/// The runs of top-level nodes at each end of the live body that equal the parsed body's stay,
+/// the same nodes with their images and math, and only the nodes between them are removed and
+/// the parsed ones moved into their place. A node that differs from its parsed counterpart only
+/// in the numbers of the `.wolf-src` markers it is or holds, as one below an added or removed
+/// line can, takes the new numbers and stays, so a node it mutates is either equal to its
+/// partner or removed. The seam this rule is shared with is named in
+/// `crates/wolf-gnome/src/README.md#ports-of-wolfkeymap-seams`, and the measurements behind it
+/// are in `notes/preview-typing-path.md`.
+///
+/// It then scrolls back to the offset the page had before the patch, so an edit above the
+/// viewport leaves the offset where it is and moves the content below the edit by the height it
+/// adds. WebKitGTK's own scroll anchoring, which is on, would otherwise move the offset with the
+/// nodes the patch keeps.
+///
+/// The loops index the live `childNodes` and never call `Function.prototype.apply` or
+/// `Array.from`: a long README has thousands of top-level children, and `apply` with a very
+/// large argument list can throw `RangeError` on exactly the documents where the patch matters
+/// most.
+pub fn preview_patch_script(body: &str) -> Result<String, serde_json::Error> {
+    let literal = preview_swap_payload(body)?;
+    Ok(format!(
+        "(function () {{
+  var same = function (x, y) {{
+    if (x.isEqualNode(y)) {{ return true; }}
+    if (x.nodeType !== 1 || x.nodeName !== y.nodeName) {{ return false; }}
+    var xs = x.classList.contains('wolf-src') ? [x] : x.getElementsByClassName('wolf-src');
+    var ys = y.classList.contains('wolf-src') ? [y] : y.getElementsByClassName('wolf-src');
+    if (xs.length === 0 || xs.length !== ys.length) {{ return false; }}
+    for (var k = 0; k < xs.length; k++) {{
+      xs[k].setAttribute('id', ys[k].id);
+      xs[k].setAttribute('data-line', ys[k].getAttribute('data-line'));
+      xs[k].setAttribute('data-col', ys[k].getAttribute('data-col'));
+    }}
+    return x.isEqualNode(y);
+  }};
+  var doc = new DOMParser().parseFromString(JSON.parse({literal}), \"text/html\");
+  if (!doc.body || !document.body) {{ return; }}
+  var offset = window.scrollY;
+  var live = document.body;
+  var a = live.childNodes;
+  var b = doc.body.childNodes;
+  var n = a.length;
+  var m = b.length;
+  var i = 0;
+  var j = 0;
+  while (i < n && i < m && same(a[i], b[i])) {{ i++; }}
+  while (j < n - i && j < m - i && same(a[n - 1 - j], b[m - 1 - j])) {{ j++; }}
+  for (var k = n - i - j; k > 0; k--) {{ live.removeChild(a[i]); }}
+  var frag = document.createDocumentFragment();
+  for (k = m - i - j; k > 0; k--) {{ frag.appendChild(b[i]); }}
+  live.insertBefore(frag, a[i] || null);
+  window.scrollTo(0, offset);
+}})();"
+    ))
 }
 
 #[cfg(test)]
@@ -979,7 +1016,7 @@ mod tests {
     ///
     /// The inner `serde_json::to_string` turns the html into JSON TEXT; the outer one
     /// turns that text into a JS string literal, whose VALUE is therefore JSON text
-    /// rather than html — and [`preview_swap_script`]'s `JSON.parse` is what undoes
+    /// rather than html — and [`preview_patch_script`]'s `JSON.parse` is what undoes
     /// the inner encoding at the far end. `assert_ne!(once, body)` is the row that
     /// states that: with a single encoding the literal's value IS the html, `JSON.parse`
     /// is handed `<`, and every swap throws `SyntaxError: JSON Parse error:
@@ -1040,7 +1077,7 @@ mod tests {
             assert_ne!(
                 once, body,
                 "preview_swap_payload({body:?}) produced a literal whose VALUE is the body itself \
-                 — {desc}. That is the SINGLE-ENCODING defect: `preview_swap_script` hands this \
+                 — {desc}. That is the SINGLE-ENCODING defect: `preview_patch_script` hands this \
                  value to `JSON.parse`, which is then parsing html and throws `Unrecognized token \
                  '<'` on the very first swap, leaving the previous document on screen while the \
                  user types. The value must be the body's JSON TEXT, which the script's `JSON.parse` \
@@ -1051,7 +1088,7 @@ mod tests {
             let twice: String = serde_json::from_str(&once).unwrap_or_else(|e| {
                 panic!(
                     "the value of preview_swap_payload({body:?}) is {once:?}, which is not JSON text \
-                     ({e}) — {desc}. `preview_swap_script`'s `JSON.parse` performs exactly this \
+                     ({e}) — {desc}. `preview_patch_script`'s `JSON.parse` performs exactly this \
                      decode in the web view, so what fails here fails there."
                 )
             });
@@ -1067,31 +1104,29 @@ mod tests {
     /// The payload and the script are ONE mechanism: the script's `JSON.parse` is what
     /// undoes the payload's inner encoding.
     ///
-    /// Property: [`preview_swap_script`] embeds the literal verbatim, inside a
+    /// Property: [`preview_patch_script`] embeds the literal verbatim, inside a
     /// `JSON.parse(` call. Without this, deleting the `JSON.parse` from the script
     /// would leave [`preview_swap_payload_double_encodes_and_round_trips`] green while
     /// the web view was handed JSON text as if it were html — the two halves are only
     /// correct together, so the pairing is asserted rather than assumed.
     #[test]
-    fn preview_swap_script_parses_the_literal_it_is_given() {
+    fn preview_patch_script_parses_the_literal_it_is_given() {
         let body = "<p>she said \"go\"</p>";
         let payload = preview_swap_payload(body).expect("encoding a &str cannot fail");
-        let script = preview_swap_script(&payload);
+        let script = preview_patch_script(body).expect("encoding a &str cannot fail");
 
         assert!(
             script.contains(&format!("JSON.parse({payload})")),
-            "preview_swap_script did not embed the payload inside a `JSON.parse(...)` call. The \
+            "preview_patch_script did not embed the payload inside a `JSON.parse(...)` call. The \
              payload is DOUBLE encoded precisely because this parse undoes the inner half: without \
              it the DOMParser is handed JSON text — quotes, backslash escapes and all — and \
              renders the document's source instead of the document. Script was:\n{script}"
         );
         assert!(
-            script.contains("replaceChildren"),
-            "preview_swap_script no longer commits through `replaceChildren`. The body swap is what \
-             preserves the reader's scroll offset (measured: 2000 px preserved in 24 of 24 against \
-             0 in 24 of 24 for a full `load_html`), and this assertion is what keeps this test from \
-             passing against a script that merely parses the payload and drops it. Script \
-             was:\n{script}"
+            script.contains("insertBefore"),
+            "preview_patch_script no longer moves the parsed nodes into the page through \
+             `insertBefore`, and this assertion is what keeps this test from passing against a \
+             script that merely parses the payload and drops it. Script was:\n{script}"
         );
     }
 }
