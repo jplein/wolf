@@ -131,7 +131,7 @@ Modern's head inlines Source Sans 3 and Source Code Pro, and not Source Serif 4,
 
 ## Manuscript
 
-Manuscript sets every element in iA Writer Mono S, the editor's default face, at the editor's font size, so that its text falls on the editor's character grid, and B is the editor's cell height. Its head inlines the face's four static files, Regular, Italic, Bold and Bold Italic, as `data:font/woff2` URIs at weights 400 and 700, upright and italic, and no other text face. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces).
+Manuscript sets every element but MathML, which keeps the Latin Modern Math face every theme's head inlines, in iA Writer Mono S, the editor's default face, at the editor's font size, so that its text falls on the editor's character grid, and B is the editor's cell height. Its head inlines the face's four static files, Regular, Italic, Bold and Bold Italic, as `data:font/woff2` URIs at weights 400 and 700, upright and italic, and no other text face. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces).
 
 Core cannot measure the editor's cells, so Manuscript reads them from custom properties on the page's root element, as every theme reads the [colours](#colours). Each is a px length, and its default applies while the root carries none:
 
