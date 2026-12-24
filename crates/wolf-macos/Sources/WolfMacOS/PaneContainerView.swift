@@ -288,6 +288,15 @@ final class PaneContainerView: NSView {
   /// preview's occlusion test and statusbar span resolve the same capped-vs-full
   /// geometry as its page's root style.
   var previewFullWidthByGrid: [UInt64: Bool] = [:]
+  /// The display name of each preview pane's theme, keyed by the pane's bound GRID, rebuilt
+  /// every wake by `syncPreviewWebViews` from the published layout. Consulted by
+  /// `previewThemeLabel(grid:paneRect:)`, which `paintStatusbar` and a press on the strip read.
+  var previewThemeTitlesByGrid: [UInt64: String] = [:]
+  /// Shows a preview's theme menu with its top-left at a point in a view, through AppKit's menu
+  /// tracking. A test stands in for it: with no screen, `popUp` raises and ends the process.
+  var presentThemeMenu: (NSMenu, CGPoint, NSView) -> Void = { menu, point, view in
+    _ = menu.popUp(positioning: nil, at: point, in: view)
+  }
   /// The root style each preview window's page carries or has been sent
   /// (`PreviewWidthSeam.rootStyle`), set by `syncPreviewWebViews` when it changes. A full
   /// load writes it into the document's `<html>` tag, and `previewDidFinishLoad` sends it
@@ -640,9 +649,9 @@ final class PaneContainerView: NSView {
   var activeWin: Int64 { activePane.flatMap { panes[$0]?.win } ?? 0 }
 
   /// Re-measures against `newMetrics` (a per-window font-size change): swaps the
-  /// cell geometry, re-syncs every grid's cell size to the new metrics, and
-  /// repaints. The OS window frame is deliberately UNCHANGED — the grid reflows
-  /// its cols/rows to fit.
+  /// cell geometry, re-syncs every grid's cell size to the new metrics, sends each
+  /// preview's page the root style the new cells give, and repaints. The OS window
+  /// frame is deliberately UNCHANGED — the grid reflows its cols/rows to fit.
   func applyMetrics(_ newMetrics: CellMetrics) {
     metrics = newMetrics
     cmdlineView.applyMetrics(newMetrics)
@@ -652,6 +661,7 @@ final class PaneContainerView: NSView {
       view.applyMetrics(newMetrics)
     }
     syncGridSizes()
+    syncPreviewWebViews()  // a page's root style carries the cells, so it follows them at once
     refreshOverlays()
     needsDisplay = true
   }

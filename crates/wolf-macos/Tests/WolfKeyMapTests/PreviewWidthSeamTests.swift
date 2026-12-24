@@ -12,8 +12,9 @@ import XCTest
 /// the root element of a `border-box` page: a used width of the viewport's, capped by any
 /// `max-width`, centred by two `auto` side margins and then inset by the padding. Every expected
 /// rect is the editor's own, from `EditorInset` and `PaneGeometry`, so the tests hold the page's
-/// content on the grid rect an editor pane of that size paints. The same style carries the page's
-/// colours, which `styleUpdate` sends again when a colorscheme changes them.
+/// content on the grid rect an editor pane of that size paints. The same style carries the editor's
+/// cells for a theme that reads them and the page's colours, which `styleUpdate` sends again when
+/// a colorscheme changes them.
 final class PreviewWidthSeamTests: XCTestCase {
   /// The tolerance for comparing lengths, which the style carries as printed decimals.
   private let eps = 1e-6
@@ -37,6 +38,14 @@ final class PreviewWidthSeamTests: XCTestCase {
   private let colours =
     "--wolf-normal-fg:#e0e2ea;--wolf-normal-bg:#14161b;--wolf-link:#4a7001;"
     + "--wolf-link-decoration:none;--wolf-color-scheme:dark"
+  /// The names specs/markdown-stylesheet.md#manuscript gives the editor's font size and cell
+  /// height on the root, re-typed, and the prefix they share.
+  private let editorFontSizeProperty = "--wolf-editor-font-size"
+  private let editorCellHeightProperty = "--wolf-editor-cell-height"
+  private let editorPropertyPrefix = "--wolf-editor-"
+  /// The editor's cells as wolf-core's `editor_cell_properties` writes them for Manuscript,
+  /// re-typed, which the seam carries without reading them.
+  private let cells = "--wolf-editor-font-size:13px;--wolf-editor-cell-height:21px"
 
   // MARK: - Helpers
 
@@ -381,6 +390,52 @@ final class PreviewWidthSeamTests: XCTestCase {
     XCTAssertNotNil(
       PreviewWidthSeam.styleUpdate(applied: nil, wanted: after),
       "a view that has been sent no style must be sent the first one")
+  }
+
+  // MARK: - M15 and M16: the editor's cells
+
+  /// M15: the cells core writes for a theme that reads them, beside the page's colours.
+  func testRootStyleCarriesTheEditorsCells() {
+    let pane = Rect(x: 0, y: 0, w: 1200, h: 800)
+    let placement = PreviewWidthSeam.placement(
+      pane: pane, area: pane, statusbarHeight: strip, dividerBand: band)
+    let style = PreviewWidthSeam.rootStyle(
+      maxCols: maxCols, cellWidth: cellW, padding: padding, placement: placement,
+      colours: colours, cells: cells)
+    let decls = declarations(style)
+    XCTAssertEqual(
+      decls[editorFontSizeProperty], "13px",
+      "\(style.debugDescription) must declare \(editorFontSizeProperty) as the cells give it,"
+        + " 13px; nil means the cells never reached the root, and a Manuscript page keeps its"
+        + " default size")
+    XCTAssertEqual(
+      decls[editorCellHeightProperty], "21px",
+      "\(style.debugDescription) must declare \(editorCellHeightProperty) as the cells give it,"
+        + " 21px; nil means the cells never reached the root")
+    for colour in declarations(colours) {
+      XCTAssertEqual(
+        decls[colour.key], colour.value,
+        "\(style.debugDescription) must keep the page's colour \(colour.key) as \(colour.value)"
+          + " beside the cells; nil means the cells displaced the colours")
+    }
+  }
+
+  /// M16: no cells, as for a theme that reads none.
+  func testRootStyleWithoutCellsCarriesNoCellProperty() {
+    let pane = Rect(x: 0, y: 0, w: 1200, h: 800)
+    let placement = PreviewWidthSeam.placement(
+      pane: pane, area: pane, statusbarHeight: strip, dividerBand: band)
+    for pageColours in [colours, ""] {
+      let style = PreviewWidthSeam.rootStyle(
+        maxCols: maxCols, cellWidth: cellW, padding: padding, placement: placement,
+        colours: pageColours, cells: "")
+      let carried = declarations(style).keys.filter { $0.hasPrefix(editorPropertyPrefix) }
+      XCTAssertTrue(
+        carried.isEmpty,
+        "colours \(pageColours.debugDescription): with no cells \(style.debugDescription) must"
+          + " carry no \(editorPropertyPrefix) property, or a page in a theme that reads none"
+          + " holds the editor's cells on its root; it carries \(carried.sorted())")
+    }
   }
 
   // MARK: - M5: placement

@@ -691,6 +691,7 @@ void __swift_bridge__$WolfCoreHandle$pane_resize(void* self, void* path, uint32_
 void __swift_bridge__$WolfCoreHandle$pane_resize_drawer(void* self, double share);
 void __swift_bridge__$WolfCoreHandle$pane_focus(void* self, uint64_t pane);
 void __swift_bridge__$WolfCoreHandle$apply_preview_theme_command(void* self, uint8_t command_kind);
+void __swift_bridge__$WolfCoreHandle$pane_set_theme(void* self, uint64_t pane, void* theme);
 void __swift_bridge__$WolfCoreHandle$pane_set_area(void* self, uint16_t cols, uint16_t rows);
 void __swift_bridge__$WolfCoreHandle$pane_move(void* self, uint64_t pane, uint64_t target, uint8_t edge);
 bool __swift_bridge__$WolfCoreHandle$pane_may_drag(void* self, uint64_t pane);
@@ -1065,6 +1066,7 @@ uint16_t __swift_bridge__$wolf_ffi_min_pane_rows(void);
 uint32_t __swift_bridge__$wolf_ffi_marker_column_stride(void);
 void* __swift_bridge__$wolf_ffi_preview_scheme(void);
 void* __swift_bridge__$wolf_ffi_classify_preview_link(void* uri, void* source_path);
+void* __swift_bridge__$wolf_ffi_editor_cell_properties(void* theme, double font_size, double cell_height);
 void* __swift_bridge__$wolf_ffi_dom_measure_script(void);
 void* __swift_bridge__$wolf_ffi_dom_fixture_names(void);
 void* __swift_bridge__$wolf_ffi_dom_fixture(void* name);

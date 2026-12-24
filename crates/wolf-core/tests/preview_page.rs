@@ -18,12 +18,13 @@
 //! | H9 | [`each_theme_carries_its_own_sheet_and_faces`] |
 //! | H10 | [`a_theme_is_found_by_its_name_and_any_other_name_is_traditional`] |
 //! | H11 | [`each_theme_has_a_display_name_and_the_layout_lists_every_theme`] |
+//! | H12 | [`the_editor_cells_cross_to_manuscript_alone`] |
 
 use std::io::Write as _;
 
 use wolf_core::markdown::{
-    preview_colour_properties, preview_head, preview_page, render_body, render_html, theme_css,
-    PreviewTheme,
+    editor_cell_properties, preview_colour_properties, preview_head, preview_page, render_body,
+    render_html, theme_css, PreviewTheme,
 };
 use wolf_core::{PaneLayout, PreviewColours, Rgb};
 
@@ -478,4 +479,47 @@ fn each_theme_has_a_display_name_and_the_layout_lists_every_theme() {
         PreviewTheme::ALL,
         "PaneLayout::themes() must list every theme, Traditional first; left is what it lists"
     );
+}
+
+/// H12. The editor's font size and cell height cross to a Manuscript page's root as the
+/// properties specs/markdown-stylesheet.md#manuscript names, re-typed here, in px; a theme that
+/// reads neither, and a size that is not finite and positive, cross nothing, which leaves a page
+/// on its theme's defaults.
+#[test]
+fn the_editor_cells_cross_to_manuscript_alone() {
+    let whole = editor_cell_properties(PreviewTheme::Manuscript, 13.0, 21.0);
+    assert_eq!(
+        whole, "--wolf-editor-font-size:13px;--wolf-editor-cell-height:21px",
+        "Manuscript at 13 and 21 must declare the editor's font size and cell height, in that \
+         order, `name:value` joined by `;` with no trailing `;`; left is what \
+         editor_cell_properties wrote, and empty means Manuscript reads no cell"
+    );
+    let fractional = editor_cell_properties(PreviewTheme::Manuscript, 14.5, 25.2);
+    assert_eq!(
+        fractional, "--wolf-editor-font-size:14.5px;--wolf-editor-cell-height:25.2px",
+        "Manuscript at 14.5 and 25.2 must keep each size's fraction; left is what \
+         editor_cell_properties wrote"
+    );
+    for theme in [PreviewTheme::Traditional, PreviewTheme::Modern] {
+        assert_eq!(
+            editor_cell_properties(theme, 13.0, 21.0),
+            "",
+            "{theme:?} reads no cell, so it must be given none; left is what \
+             editor_cell_properties wrote for it"
+        );
+    }
+    for (font_size, cell_height) in [
+        (f64::NAN, 21.0),
+        (13.0, f64::INFINITY),
+        (0.0, 21.0),
+        (13.0, -1.0),
+    ] {
+        assert_eq!(
+            editor_cell_properties(PreviewTheme::Manuscript, font_size, cell_height),
+            "",
+            "Manuscript at font size {font_size} and cell height {cell_height}, one of them not \
+             finite and positive, must be given no cell; left is what editor_cell_properties \
+             wrote"
+        );
+    }
 }

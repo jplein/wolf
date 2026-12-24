@@ -264,8 +264,8 @@ extension PaneContainerView {
     hoverScrollbar(at: nil)
   }
 
-  /// A divider or the drawer's edge grabbed, a scrollbar pressed, a pane drag's press held back,
-  /// or else a press into the pane under it.
+  /// A divider or the drawer's edge grabbed, a scrollbar pressed, a preview's theme menu opened,
+  /// a pane drag's press held back, or else a press into the pane under it.
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
 
@@ -286,6 +286,8 @@ extension PaneContainerView {
     }
     // Before a pane drag's press, so a Command press on a scrollbar is the bar's.
     if pressScrollbar(at: point) { return }
+    // Before a pane drag's press too, so a press on a theme label never arms a drag.
+    if openThemeMenu(at: point) { return }
     if holdPanePress(event, at: point) { return }
     pressPane(event)
   }

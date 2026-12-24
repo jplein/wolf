@@ -192,6 +192,29 @@ final class PaneLayoutTests: XCTestCase {
       themes, [:], "columns of unequal length must decode to no theme; got \(themes)")
   }
 
+  // MARK: - S7: decoding the themes a preview pane may take
+
+  func testThemeChoicesDecodeInOrder() {
+    let choices = PublishedLayout.decodeThemeChoices(
+      names: ["traditional", "modern"], titles: ["Traditional", "Modern"])
+    XCTAssertEqual(
+      choices,
+      [
+        PreviewThemeChoice(name: "traditional", title: "Traditional"),
+        PreviewThemeChoice(name: "modern", title: "Modern"),
+      ],
+      "each theme must decode in core's order with its own name and display name; a name and"
+        + " title swapped, or the choices reordered, would offer a picker the wrong theme; got"
+        + " \(choices)")
+  }
+
+  func testUnequalThemeChoiceColumnsDecodeToNone() {
+    let choices = PublishedLayout.decodeThemeChoices(
+      names: ["traditional", "modern"], titles: ["Traditional"])
+    XCTAssertEqual(
+      choices, [], "columns of unequal length must decode to no theme choice; got \(choices)")
+  }
+
   // MARK: - S4: pane rects
 
   func testSplitThenPaneRectsSideBySide() {

@@ -155,6 +155,9 @@ public func wolf_ffi_preview_scheme() -> RustString {
 public func wolf_ffi_classify_preview_link<GenericIntoRustString: IntoRustString>(_ uri: GenericIntoRustString, _ source_path: GenericIntoRustString) -> FfiPreviewLink {
     FfiPreviewLink(ptr: __swift_bridge__$wolf_ffi_classify_preview_link({ let rustString = uri.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = source_path.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
+public func wolf_ffi_editor_cell_properties<GenericIntoRustString: IntoRustString>(_ theme: GenericIntoRustString, _ font_size: Double, _ cell_height: Double) -> RustString {
+    RustString(ptr: __swift_bridge__$wolf_ffi_editor_cell_properties({ let rustString = theme.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), font_size, cell_height))
+}
 public func wolf_ffi_dom_measure_script() -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_dom_measure_script())
 }
@@ -1390,6 +1393,10 @@ extension WolfCoreHandleRef {
 
     public func apply_preview_theme_command(_ command_kind: UInt8) {
         __swift_bridge__$WolfCoreHandle$apply_preview_theme_command(ptr, command_kind)
+    }
+
+    public func pane_set_theme<GenericIntoRustString: IntoRustString>(_ pane: UInt64, _ theme: GenericIntoRustString) {
+        __swift_bridge__$WolfCoreHandle$pane_set_theme(ptr, pane, { let rustString = theme.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
     }
 
     public func pane_set_area(_ cols: UInt16, _ rows: UInt16) {

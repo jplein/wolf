@@ -250,6 +250,20 @@ public enum RestorePhase: UInt8, BridgeDiscriminant {
   }
 }
 
+/// A theme a preview pane may take, as core's published layout lists it.
+public struct PreviewThemeChoice: Equatable {
+  /// Its name, which `PublishedLayout.paneThemes` holds and `pane_set_theme` takes.
+  public let name: String
+  /// Its display name, which a picker shows.
+  public let title: String
+
+  /// Creates a choice from its components.
+  public init(name: String, title: String) {
+    self.name = name
+    self.title = title
+  }
+}
+
 /// The pane layout core's pane model published, as the view reads it.
 public struct PublishedLayout: Equatable {
   /// `0` before anything is published, then one more per published change.
@@ -264,6 +278,8 @@ public struct PublishedLayout: Equatable {
   public let bindings: [PaneId: PaneBinding]
   /// Each bound pane's preview theme by name, for a pane that has previewed.
   public let paneThemes: [PaneId: String]
+  /// Every theme a preview pane may take, Traditional first.
+  public let themes: [PreviewThemeChoice]
   /// The pane keys go to.
   public let active: PaneId?
   /// The zoomed pane, shown alone over the pane area.
@@ -274,13 +290,13 @@ public struct PublishedLayout: Equatable {
   /// The layout before core publishes one: version `0` and no pane.
   public static let empty = PublishedLayout(
     version: 0, root: nil, drawer: nil, drawerShare: 0, bindings: [:], paneThemes: [:],
-    active: nil, zoomed: nil, restore: .none)
+    themes: [], active: nil, zoomed: nil, restore: .none)
 
   /// Creates a layout from its components.
   public init(
     version: UInt64, root: PaneLayout?, drawer: PaneId?, drawerShare: Double,
-    bindings: [PaneId: PaneBinding], paneThemes: [PaneId: String], active: PaneId?,
-    zoomed: PaneId?, restore: RestorePhase
+    bindings: [PaneId: PaneBinding], paneThemes: [PaneId: String], themes: [PreviewThemeChoice],
+    active: PaneId?, zoomed: PaneId?, restore: RestorePhase
   ) {
     self.version = version
     self.root = root
@@ -288,6 +304,7 @@ public struct PublishedLayout: Equatable {
     self.drawerShare = drawerShare
     self.bindings = bindings
     self.paneThemes = paneThemes
+    self.themes = themes
     self.active = active
     self.zoomed = zoomed
     self.restore = restore
@@ -308,6 +325,9 @@ public struct PublishedLayout: Equatable {
         grids: Array(layout.pane_grids()), terminals: Array(layout.pane_terminals())),
       paneThemes: PublishedLayout.decodeThemes(
         ids: Array(layout.pane_ids()), themes: layout.pane_themes().map { $0.as_str().toString() }),
+      themes: PublishedLayout.decodeThemeChoices(
+        names: layout.theme_names().map { $0.as_str().toString() },
+        titles: layout.theme_titles().map { $0.as_str().toString() }),
       active: id(layout.active()),
       zoomed: id(layout.zoomed()),
       restore: RestorePhase(ffi: layout.restore()))
@@ -325,6 +345,13 @@ public struct PublishedLayout: Equatable {
       out[ids[i]] = themes[i]
     }
     return out
+  }
+
+  /// Decodes the themes a pane may take from the layout's name and display-name columns, in
+  /// order. Columns of unequal length decode to none.
+  public static func decodeThemeChoices(names: [String], titles: [String]) -> [PreviewThemeChoice] {
+    guard names.count == titles.count else { return [] }
+    return zip(names, titles).map { PreviewThemeChoice(name: $0, title: $1) }
   }
 }
 

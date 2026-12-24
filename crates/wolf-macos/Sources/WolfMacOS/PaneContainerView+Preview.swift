@@ -1,6 +1,7 @@
 // PaneContainerView's Markdown previews: the hosted web views, their loads and link handling.
 
 import AppKit
+import CoreText
 import WebKit
 import WolfFFI
 import WolfKeyMap
@@ -98,7 +99,8 @@ extension PaneContainerView {
   /// whenever `body_version()` moves or its pane's theme changes (the live-on-change gate;
   /// core renders a keystroke burst on its own cadence). The pane's grid is
   /// recorded in `previewNamesByGrid` so `paintStatusbar` shows `Preview: <name>`
-  /// and `scrollbar(of:at:)` gives the pane no scrollbar. Web views for
+  /// and `scrollbar(of:at:)` gives the pane no scrollbar, and its theme's display name in
+  /// `previewThemeTitlesByGrid` for the strip's theme label. Web views for
   /// windows that are no longer previews (or closed) are removed.
   ///
   /// A preview whose pane zoom hides stays live: its web view is kept, or created,
@@ -114,7 +116,9 @@ extension PaneContainerView {
   /// `.preview` span and the draw loop's occlusion test read that same rect, which
   /// `web.frame` contains, so the style and those two must change together.
   ///
-  /// The same style carries the page's colours, `preview_colour_properties()`. The web view's
+  /// The same style carries the editor's cells for a theme that reads them, as
+  /// `wolf_ffi_editor_cell_properties` writes them from the pane's theme and the grid's
+  /// metrics, and the page's colours, `preview_colour_properties()`. The web view's
   /// `underPageBackgroundColor` takes `Normal`'s background, `default_bg()`, and the window's
   /// `PreviewCurtainView` covers the web view in it until the page first finishes loading.
   ///
@@ -129,19 +133,19 @@ extension PaneContainerView {
   /// `invalidateDamage()`, and do NOT convert the `removeAll`-then-rebuild pattern
   /// to an incremental update.
   ///
-  /// The guarantee covers the map and the webview set, NOT frame freshness. Repaints
-  /// that do not run through a wake — `setFrameSize` and `applyMetrics`, which both
-  /// set `needsDisplay = true` without calling this function — recompute the
-  /// statusbar span from LIVE geometry on every `draw(_:)` while `web.frame` and the
-  /// page's style still hold the previous ones. So the statusbar is never stale; only
-  /// the web view lags. `applyMetrics` is the sharper case: a font-size change moves
-  /// `cellWidth` (hence the style's `max-width`) and `statusbarHeight` (hence the
-  /// frame's top) immediately while the web view stays put. Both converge on the next
-  /// wake via `syncGridSizes` → `handle.resize`.
+  /// The guarantee covers the map and the webview set, NOT frame freshness. A repaint
+  /// that does not run through a wake — `setFrameSize`, which sets `needsDisplay = true`
+  /// without calling this function — recomputes the statusbar span from LIVE geometry on
+  /// every `draw(_:)` while `web.frame` and the page's style still hold the previous ones.
+  /// So the statusbar is never stale; only the web view lags, and it converges on the next
+  /// wake via `syncGridSizes` → `handle.resize`. `applyMetrics` calls this function, since a
+  /// font-size change moves `cellWidth` (hence the style's `max-width`), `statusbarHeight`
+  /// (hence the frame's top) and the editor's cells a Manuscript page sets its text on.
   func syncPreviewWebViews() {
     previewNamesByGrid.removeAll(keepingCapacity: true)
     previewDisplayPathsByGrid.removeAll(keepingCapacity: true)
     previewFullWidthByGrid.removeAll(keepingCapacity: true)
+    previewThemeTitlesByGrid.removeAll(keepingCapacity: true)
     var liveWins = Set<Int64>()
     var current: [Int64: PreviewSeam.PreviewLoad] = [:]
     var currentCursors: [Int64: PreviewScrollSeam.CursorPos] = [:]
@@ -161,6 +165,8 @@ extension PaneContainerView {
       previewDisplayPathsByGrid[grid] = preview.source_display_path().toString()
       let sourceFullWidth = preview.source_full_width()
       previewFullWidthByGrid[grid] = sourceFullWidth
+      let paneTheme = published.paneThemes[pane]
+      previewThemeTitlesByGrid[grid] = published.themes.first { $0.name == paneTheme }?.title
 
       // `PreviewLoad` keeps the cursor out, so a cursor-only change cannot arm the reload. Version 0
       // is no body yet, and a pane with no theme yet has no load either.
@@ -190,9 +196,12 @@ extension PaneContainerView {
         x: placement.frame.x, y: placement.frame.y, width: placement.frame.w,
         height: placement.frame.h)
       web.isHidden = false
+      let cells = wolf_ffi_editor_cell_properties(
+        paneTheme ?? "", Double(CTFontGetSize(metrics.font)), Double(metrics.cellHeight)
+      ).toString()
       let style = PreviewWidthSeam.rootStyle(
         maxCols: sourceFullWidth ? nil : Self.maxGridCols, cellWidth: Double(metrics.cellWidth),
-        padding: EditorInset.padding, placement: placement, colours: colours)
+        padding: EditorInset.padding, placement: placement, colours: colours, cells: cells)
       if let script = PreviewWidthSeam.styleUpdate(applied: previewRootStyles[win], wanted: style) {
         previewRootStyles[win] = style
         evaluatePreviewJS(script, in: web)

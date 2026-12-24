@@ -497,6 +497,18 @@ impl WolfCoreHandle {
         })
     }
 
+    /// Sets pane `pane`'s theme to the theme whose [`PreviewTheme::name`] is `theme`, and makes it
+    /// the default, through [`PaneOp::SetTheme`]. Nothing for a name no theme has, for a pane that
+    /// is not a preview, or once the core is shut down.
+    pub fn pane_set_theme(&self, pane: u64, theme: String) {
+        guarded(Some(self), (), || {
+            let named = PreviewTheme::ALL.into_iter().find(|t| t.name() == theme);
+            if let Some(theme) = named {
+                self.pane_op(PaneOp::SetTheme { pane, theme });
+            }
+        })
+    }
+
     /// Reports the pane area's size in cells, which a resize keeps the smallest pane in.
     pub fn pane_set_area(&self, cols: u16, rows: u16) {
         guarded(Some(self), (), || {

@@ -24,9 +24,11 @@ struct PanePaintKey: Equatable {
   /// Whether `draw` paints the grid: neither a terminal pane's nor one a loaded preview covers.
   let paintsGrid: Bool
   let fullWidth: Bool
-  /// The statusbar strip's preview name and path, its status lines, and whether it is active.
+  /// The statusbar strip's preview name, path and theme, its status lines, and whether it is
+  /// active.
   let previewName: String?
   let previewPath: String?
+  let previewTheme: String?
   let filename: String
   let path: String
   let active: Bool
@@ -132,6 +134,7 @@ extension PaneContainerView {
       rect: paneRect, grid: grid, cols: frame.cols(), rows: frame.rows(),
       paintsGrid: session == nil && !occluded, fullWidth: fullWidth(forGrid: grid),
       previewName: previewNamesByGrid[grid], previewPath: previewDisplayPathsByGrid[grid],
+      previewTheme: previewThemeTitlesByGrid[grid],
       filename: status.filename().toString(), path: status.display_path().toString(),
       active: id == activePane, scrollbar: scrollbar)
   }

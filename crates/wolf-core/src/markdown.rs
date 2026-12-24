@@ -443,7 +443,8 @@ pub enum PreviewTheme {
     /// paragraph.
     Modern,
     /// Every element in iA Writer Mono S at the editor's font size, on lines of the editor's cell
-    /// height, both read from custom properties on the page's root element.
+    /// height, both read from the custom properties [`editor_cell_properties`] writes and a
+    /// front-end puts on the page's root element.
     Manuscript,
 }
 
@@ -890,6 +891,27 @@ pub fn preview_colour_properties(colours: &PreviewColours) -> String {
         format!("--wolf-color-scheme:{scheme}"),
     ]
     .join(";")
+}
+
+/// The custom properties of a preview page's root style that carry the editor's cells to a page
+/// in `theme`, as `specs/markdown-stylesheet.md#manuscript` names them: `font_size` and
+/// `cell_height`, in px, as [`dom_metrics::EDITOR_FONT_SIZE`] and
+/// [`dom_metrics::EDITOR_CELL_HEIGHT`], joined by `;` with no trailing `;`. Empty for a theme
+/// that reads neither, and for a size that is not finite and positive, which leaves the page on
+/// its theme's defaults.
+#[must_use]
+pub fn editor_cell_properties(theme: PreviewTheme, font_size: f64, cell_height: f64) -> String {
+    let usable = |v: f64| v.is_finite() && v > 0.0;
+    let size = dom_metrics::EDITOR_FONT_SIZE;
+    let height = dom_metrics::EDITOR_CELL_HEIGHT;
+    match theme {
+        PreviewTheme::Manuscript if usable(font_size) && usable(cell_height) => {
+            format!("{size}:{font_size}px;{height}:{cell_height}px")
+        }
+        PreviewTheme::Traditional | PreviewTheme::Modern | PreviewTheme::Manuscript => {
+            String::new()
+        }
+    }
 }
 
 /// The invisible marker span for hard line `line` (1-based) and 0-based CHARACTER

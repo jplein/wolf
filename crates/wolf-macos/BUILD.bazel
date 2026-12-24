@@ -82,6 +82,7 @@ swift_library(
         "Sources/WolfKeyMap/PreviewLinkSeam.swift",
         "Sources/WolfKeyMap/PreviewScrollSeam.swift",
         "Sources/WolfKeyMap/PreviewSeam.swift",
+        "Sources/WolfKeyMap/PreviewThemeLabel.swift",
         "Sources/WolfKeyMap/PreviewWidthSeam.swift",
         "Sources/WolfKeyMap/RefusalSeam.swift",
         "Sources/WolfKeyMap/RemoteSeam.swift",

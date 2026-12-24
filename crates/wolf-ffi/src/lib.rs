@@ -430,6 +430,9 @@ mod ffi {
         // Sets the active pane's theme to Preview Theme command `command_kind`'s, and the default;
         // nothing for another command or a pane that is not a preview.
         fn apply_preview_theme_command(&self, command_kind: u8);
+        // Sets pane `pane`'s theme to the one `theme` names, a `theme_names` name, and the
+        // default; nothing for another name or a pane that is not a preview.
+        fn pane_set_theme(&self, pane: u64, theme: String);
         // The pane area's size in cells, which a resize keeps the smallest pane in.
         fn pane_set_area(&self, cols: u16, rows: u16);
         // Moves tree pane `pane` to edge `edge`, a `pane_edge` discriminant, of tree pane `target`;
@@ -1435,6 +1438,13 @@ mod ffi {
         // A free fn needing no live core: core's classification of a link clicked in a preview,
         // `uri` as the web view resolved it, `source_path` the file the pane previews.
         fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPreviewLink;
+        // A free fn needing no live core: the custom properties that carry the editor's cells to
+        // a preview page in theme `theme`, a `pane_themes` name, or "" for a theme that reads none.
+        fn wolf_ffi_editor_cell_properties(
+            theme: String,
+            font_size: f64,
+            cell_height: f64,
+        ) -> String;
         // A free fn needing no live core, which the app does not call: the script a stylesheet
         // test runs in a loaded preview page, `MEASURE_SCRIPT` of wolf-core's `dom_metrics`.
         fn wolf_ffi_dom_measure_script() -> String;
@@ -3630,6 +3640,20 @@ pub fn wolf_ffi_preview_scheme() -> String {
 pub fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPreviewLink {
     guarded(None, FfiPreviewLink::refused(), || {
         FfiPreviewLink::from_link(wolf_core::preview::link::classify(&uri, &source_path))
+    })
+}
+
+/// Returns the custom properties that carry the editor's cells, `font_size` and `cell_height` in
+/// points, to a preview page in the theme named `theme`, as
+/// [`wolf_core::markdown::editor_cell_properties`] writes them; a name no theme has reads as
+/// Traditional ([`wolf_core::PreviewTheme::from_name`]), which reads none.
+///
+/// A free FFI fn (no live core required).
+#[must_use]
+pub fn wolf_ffi_editor_cell_properties(theme: String, font_size: f64, cell_height: f64) -> String {
+    guarded(None, String::new(), || {
+        let theme = wolf_core::PreviewTheme::from_name(&theme);
+        wolf_core::markdown::editor_cell_properties(theme, font_size, cell_height)
     })
 }
 

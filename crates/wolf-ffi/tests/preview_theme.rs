@@ -1,8 +1,9 @@
 //! Real-nvim integration test for the bridge to each pane's preview theme
 //! (`specs/pane-model.md#preview-themes`): `FfiPaneLayout`'s `pane_themes`, `theme_names` and
-//! `theme_titles` columns, `apply_preview_theme_command`, and `preview_page`'s theme by name.
+//! `theme_titles` columns, `apply_preview_theme_command`, `pane_set_theme`, and `preview_page`'s
+//! theme by name; and `wolf_ffi_editor_cell_properties`, the editor's cells for a theme by name.
 //!
-//! Every case seeds the default in the binary's hermetic `wolf.sqlite` through
+//! Every case with a core seeds the default in the binary's hermetic `wolf.sqlite` through
 //! `wolf_core::PreviewThemeStore` and reads it back the same way, so each holds [`STORE_LOCK`].
 //! A pane's entry in `pane_themes` is read at its index in `pane_ids`, never by literal handle.
 //!
@@ -11,6 +12,8 @@
 //! | W1 | [`a_preview_panes_theme_crosses_in_the_layout_columns`] |
 //! | W2 | [`a_preview_theme_command_sets_the_active_preview_pane`] |
 //! | W3 | [`preview_page_takes_the_theme_by_name`] |
+//! | W4 | [`pane_set_theme_sets_the_pane_it_names`] |
+//! | W5 | [`the_editor_cells_cross_by_theme_name`] |
 
 mod common;
 
@@ -22,9 +25,9 @@ use common::{
     poll_until, send_ex_command, start_attached, wait_for_current_file, wait_for_previews,
     wait_for_pushed_body, POLL_INTERVAL,
 };
-use wolf_core::markdown::preview_head;
+use wolf_core::markdown::{editor_cell_properties, preview_head};
 use wolf_core::{PreviewTheme, PreviewThemeStore};
-use wolf_ffi::{wolf_ffi_command_kind, WolfCoreHandle};
+use wolf_ffi::{wolf_ffi_command_kind, wolf_ffi_editor_cell_properties, WolfCoreHandle};
 
 /// Serializes the cases, each of which writes the default to the binary's one `wolf.sqlite`.
 static STORE_LOCK: Mutex<()> = Mutex::new(());
@@ -70,6 +73,13 @@ fn active_theme(handle: &WolfCoreHandle) -> Option<(u64, String)> {
     let index = layout.pane_ids().iter().position(|&id| id == active)?;
     let themes = layout.pane_themes();
     Some((active, themes.get(index)?.clone()))
+}
+
+/// Pane `pane`'s `pane_themes` entry, `None` when the layout binds no such pane.
+fn theme_of(handle: &WolfCoreHandle, pane: u64) -> Option<String> {
+    let layout = handle.pane_layout();
+    let index = layout.pane_ids().iter().position(|&id| id == pane)?;
+    layout.pane_themes().get(index).cloned()
 }
 
 /// Polls, syncing the model, until the active pane's entry is `want`.
@@ -262,4 +272,93 @@ fn preview_page_takes_the_theme_by_name() {
 
     handle.shutdown();
     drop(tmp);
+}
+
+/// W4. `pane_set_theme` sets the pane it names, never the active one, and the default with it;
+/// a name no theme has changes nothing.
+#[test]
+fn pane_set_theme_sets_the_pane_it_names() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+    let _lock = lock_store();
+    seed_default(PreviewTheme::Traditional);
+    let (tmp, handle) = start_on_a_md();
+    send_ex_command(&handle, ":vsplit");
+    poll_until(
+        "premise: the :vsplit binds two panes",
+        || {
+            handle.sync_panes();
+            handle.pane_layout().pane_grids()
+        },
+        |grids| grids.len() == 2 && grids.iter().all(|&grid| grid != 0),
+    );
+
+    preview_a_md(&handle);
+    let (previewed, _) = poll_active_theme(
+        &handle,
+        "traditional",
+        "premise: the preview takes the stored default, Traditional",
+    );
+    let other = handle
+        .pane_layout()
+        .pane_ids()
+        .into_iter()
+        .find(|&id| id != previewed)
+        .expect("premise: the split binds a pane besides the preview");
+    handle.pane_focus(other);
+    poll_until(
+        &format!("premise: pane_focus({other}) makes the editor pane active"),
+        || {
+            handle.sync_panes();
+            handle.pane_layout().active()
+        },
+        |&active| active == other,
+    );
+
+    handle.pane_set_theme(previewed, "modern".to_owned());
+    let (entry, default) = (theme_of(&handle, previewed), theme_store().read_default());
+    assert_eq!(
+        (entry, default),
+        (Some("modern".to_owned()), PreviewTheme::Modern),
+        "pane_set_theme({previewed}, \"modern\"), with editor pane {other} active, must make \
+         preview pane {previewed}'s entry \"modern\" and the default Modern at once; left is \
+         that pane's entry and the stored default, and \"traditional\" there means the call set \
+         another pane or none"
+    );
+
+    handle.pane_set_theme(previewed, "gothic".to_owned());
+    settle(&handle);
+    let (entry, default) = (theme_of(&handle, previewed), theme_store().read_default());
+    assert_eq!(
+        (entry, default),
+        (Some("modern".to_owned()), PreviewTheme::Modern),
+        "pane_set_theme({previewed}, \"gothic\"), a name no theme has, must leave pane \
+         {previewed} in Modern and the default Modern; left is that pane's entry and the stored \
+         default"
+    );
+
+    handle.shutdown();
+    drop(tmp);
+}
+
+/// W5. The editor's cells cross by theme name as core writes them for the theme: only to a
+/// theme that reads them, and a name no theme has reads none.
+#[test]
+fn the_editor_cells_cross_by_theme_name() {
+    let crossed = wolf_ffi_editor_cell_properties("manuscript".to_owned(), 13.0, 21.0);
+    let core = editor_cell_properties(PreviewTheme::Manuscript, 13.0, 21.0);
+    assert!(
+        !crossed.is_empty() && crossed == core,
+        "\"manuscript\" at 13 and 21 must cross core's Manuscript cells, {core:?}; it crossed \
+         {crossed:?}, and empty means the name read as a theme that reads no cell"
+    );
+    for name in ["gothic", "traditional"] {
+        let crossed = wolf_ffi_editor_cell_properties(name.to_owned(), 13.0, 21.0);
+        assert_eq!(
+            crossed, "",
+            "{name:?}, a theme that reads no cell or a name no theme has, must cross no cell; \
+             left is what crossed"
+        );
+    }
 }

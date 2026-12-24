@@ -12,6 +12,8 @@ extension PaneContainerView {
   private static let scrollbarThumbAlpha: CGFloat = 0.45
   /// Repaint cadence while an `.overlay` scrollbar is fading (s).
   private static let scrollbarOverlayFadeTick: TimeInterval = 1.0 / 30.0
+  /// The stroke width of a preview's theme chevron (pt).
+  private static let themeChevronLineWidth: CGFloat = 1.25
 
   // MARK: - Painting
 
@@ -164,7 +166,8 @@ extension PaneContainerView {
   }
 
   /// Paints the per-pane statusbar strip: the background, the pane's base filename
-  /// (primary line), and its display path (secondary line).
+  /// (primary line), its display path (secondary line) and, on a preview, its theme label
+  /// at the primary line's right end, where `previewThemeLabel(grid:paneRect:)` places it.
   ///
   /// The fill and the text take `fg` and `bg`, the editor defaults (`Normal`) that
   /// `draw` reads once per draw: the same value the grid and the padding
@@ -239,11 +242,17 @@ extension PaneContainerView {
       ? .boldSystemFont(ofSize: CGFloat(statusbarPrimaryFontSize))
       : .systemFont(ofSize: CGFloat(statusbarPrimaryFontSize))
 
+    // A preview's theme label takes the line's right end, and the file name what it leaves.
+    let theme = previewThemeLabel(grid: grid, paneRect: paneRect)
     let primaryRect = CGRect(
       x: textLeft, y: strip.minY + CGFloat(layout.primaryLineTop),
-      width: textWidth, height: CGFloat(layout.primaryLineHeight))
+      width: theme.map { CGFloat($0.layout.nameWidth) } ?? textWidth,
+      height: CGFloat(layout.primaryLineHeight))
     drawStatusbarText(
       filename, in: primaryRect, font: primaryFont, color: nsColor(packed: text.primary))
+    if let theme {
+      paintThemeLabel(theme.title, theme.layout, color: nsColor(packed: text.secondary), ctx: ctx)
+    }
 
     if !displayPath.isEmpty {
       let secondaryRect = CGRect(
@@ -255,6 +264,35 @@ extension PaneContainerView {
         color: nsColor(packed: text.secondary))
     }
 
+    ctx.restoreGState()
+  }
+
+  /// Paints a preview's theme label `title` where `label` places it, in the strip's font at the
+  /// file name's size and in `color`, and the chevron after it, a "v" stroked from code across
+  /// the chevron's box, centred on the label's x-height.
+  private func paintThemeLabel(
+    _ title: String, _ label: PreviewThemeLabel, color: NSColor, ctx: CGContext
+  ) {
+    guard let box = label.label, let chevron = label.chevron else { return }
+    let font = themeLabelFont
+    drawStatusbarText(
+      title, in: CGRect(x: box.x, y: box.y, width: box.w, height: box.h), font: font,
+      color: color)
+    // The view is flipped: the x-height's middle is half of it above the baseline.
+    let middle =
+      CGFloat(box.y) + NSLayoutManager().defaultBaselineOffset(for: font)
+      - font.xHeight / 2
+    let left = CGFloat(chevron.x)
+    let width = CGFloat(chevron.w)
+    ctx.saveGState()
+    ctx.setStrokeColor(color.cgColor)
+    ctx.setLineWidth(Self.themeChevronLineWidth)
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
+    ctx.move(to: CGPoint(x: left, y: middle - width / 4))
+    ctx.addLine(to: CGPoint(x: left + width / 2, y: middle + width / 4))
+    ctx.addLine(to: CGPoint(x: left + width, y: middle - width / 4))
+    ctx.strokePath()
     ctx.restoreGState()
   }
 

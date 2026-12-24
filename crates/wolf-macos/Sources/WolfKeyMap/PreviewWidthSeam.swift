@@ -1,11 +1,12 @@
 // Pure placement of a preview's web view in its pane, and the root style that caps its page and
-// carries its colours.
+// carries the editor's cells and the page's colours.
 
 import Foundation
 
 /// Where a Markdown preview's web view sits in its pane, and the inline style on the page's
-/// root element `<html>` that caps and centres the content inside it and carries the page's
-/// colours as custom properties, which the page's theme reads before its own palette's.
+/// root element `<html>` that caps and centres the content inside it and carries the editor's
+/// cells and the page's colours as custom properties, which the page's theme reads before its
+/// own defaults and palette.
 ///
 /// The web view spans its pane below the statusbar strip, so the page's scrollbar sits at the
 /// pane's edge and the margins scroll as the page. The column cap is the page's: a `max-width`
@@ -56,11 +57,13 @@ public enum PreviewWidthSeam {
   /// `PaneGeometry` caps, it adds a `max-width` of the capped columns plus the side padding,
   /// centred by auto side margins; `nil` is a full-width source.
   ///
-  /// It ends with `colours`, the page's colours as the declarations core's
-  /// `preview_colour_properties` writes them; with `""`, before Neovim reports them, the page
-  /// keeps its theme's.
+  /// Then come `cells`, the editor's cells as the declarations core's `editor_cell_properties`
+  /// writes them for the page's theme, `""` for a theme that reads none. It ends with `colours`,
+  /// the page's colours as the declarations core's `preview_colour_properties` writes them; with
+  /// `""`, before Neovim reports them, the page keeps its theme's.
   public static func rootStyle(
-    maxCols: Int?, cellWidth: Double, padding: Double, placement: Placement, colours: String
+    maxCols: Int?, cellWidth: Double, padding: Double, placement: Placement, colours: String,
+    cells: String = ""
   ) -> String {
     let side = max(0, padding - placement.sideInset)
     let bottom = max(0, padding - placement.bottomInset)
@@ -76,6 +79,9 @@ public enum PreviewWidthSeam {
       declarations.append("margin-left:auto")
       declarations.append("margin-right:auto")
     }
+    if !cells.isEmpty {
+      declarations.append(cells)
+    }
     if !colours.isEmpty {
       declarations.append(colours)
     }
@@ -83,8 +89,8 @@ public enum PreviewWidthSeam {
   }
 
   /// The script that brings a page whose root carries `applied`, `nil` when none has been sent,
-  /// to `wanted`, or `nil` when the two are equal, so a wake that moves neither the cap nor the
-  /// page's colours sends nothing.
+  /// to `wanted`, or `nil` when the two are equal, so a wake that moves nothing the style
+  /// carries sends nothing.
   public static func styleUpdate(applied: String?, wanted: String) -> String? {
     applied == wanted ? nil : applyRootStyleJS(wanted)
   }
