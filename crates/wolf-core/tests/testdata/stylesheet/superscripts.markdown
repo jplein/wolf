@@ -25,7 +25,7 @@ delta holds two references[^1] on one line[^2].
 
 | golf[^1] | hotel |
 | -------- | ----- |
-| india[^2] | juliett |
+| india[^2] | juliett H<sub>2</sub>O |
 
 kilo follows a table.
 

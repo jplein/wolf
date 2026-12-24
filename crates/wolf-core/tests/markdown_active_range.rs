@@ -1,6 +1,7 @@
 //! Tests of `wolf_core::markdown::active_range_metrics`: the active-range fixtures under
 //! `testdata/active-range/` parse into steps, `check` refuses readings of a scenario other than
-//! the fixture's, and it fails a watched word the page took out of the body.
+//! the fixture's, and it fails a watched word the page took out of the body, a footnote label off
+//! its place in its note, and a reading short of the labels its fixture counts.
 //!
 //! Pure: no Neovim and no web view. What a real page does under `ACTIVE_RANGE_SCRIPT` is the
 //! front-ends' tests', which run these fixtures' scenarios and judge the readings with `check`
@@ -20,6 +21,9 @@
 //! | AR5 | [`a_paint_step_parses_only_with_needles_that_occur_and_count_their_units`] |
 //! | AR6 | [`check_judges_the_painted_ranges_against_the_string`] |
 //! | AR7 | [`the_page_logics_swap_parses_once_into_one_fragment`] |
+//! | AR8 | [`a_shown_label_keeps_its_place_in_its_note`] |
+//! | AR9 | [`a_reading_short_of_the_fixtures_labels_breaks_its_premise`] |
+//! | AR10 | [`the_footnotes_word_takes_one_count_once`] |
 
 use std::path::{Path, PathBuf};
 
@@ -483,4 +487,264 @@ fn the_page_logics_swap_parses_once_into_one_fragment() {
         "swap(html) must not pass the children as arguments, which a long body can make throw \
          RangeError; it holds {spread:?}:\n{method}"
     );
+}
+
+/// A fixture of a note of two paragraphs, a note that opens with a list and a note that holds no
+/// block, cited from the paragraph above them, which counts their labels and whose steps hide the
+/// first note's label, activate its later paragraph, activate the paragraph above the notes and
+/// release the range.
+const NOTES: &str = "\
+Alpha cites a note,[^1] a list[^2] and nothing.[^3]
+
+[^1]: Bravo opens the note.
+
+    Charlie closes it.
+
+[^2]: - Echo is the item
+
+[^3]:
+
+<!-- expect
+footnotes 3
+activate Bravo 48
+activate Charlie 48
+activate Alpha 72
+deactivate
+-->
+";
+
+/// A footnote definition's label as the scenario reads it: the unit of its definition's first tag
+/// or `None`, whether it shows, its box, and the box its place is read against, each `[top,
+/// bottom, left, right]` in the document or `None`.
+type LabelRead<'a> = (Option<&'a str>, bool, Option<[f64; 4]>, Option<[f64; 4]>);
+
+/// [`EMPTY_READING`] holding each of `labels` as a footnote definition's label.
+fn reading_labelled(labels: &[LabelRead]) -> String {
+    let rect = |r: Option<[f64; 4]>| {
+        r.map_or(Value::Null, |[top, bottom, left, right]| {
+            serde_json::json!({ "top": top, "bottom": bottom, "left": left, "right": right })
+        })
+    };
+    let labels: Vec<Value> = labels
+        .iter()
+        .map(|&(first, shown, label, against)| {
+            serde_json::json!({
+                "first": first, "shown": shown, "rect": rect(label), "against": rect(against)
+            })
+        })
+        .collect();
+    EMPTY_READING.replacen(
+        r#""labels":[]"#,
+        &format!(r#""labels":{}"#, Value::Array(labels)),
+        1,
+    )
+}
+
+/// The scenario's readings of `fixture`: `before` before the first step and each of `steps` at
+/// its step.
+fn readings_of(fixture: &Fixture, before: &str, steps: &[String]) -> String {
+    let steps: Vec<String> = fixture
+        .steps()
+        .iter()
+        .zip(steps)
+        .map(|(step, reading)| {
+            format!(
+                r#"{{"step":{},"reading":{reading}}}"#,
+                Value::String(step.clone())
+            )
+        })
+        .collect();
+    format!(r#"{{"before":{before},"steps":[{}]}}"#, steps.join(","))
+}
+
+/// AR8: while a footnote definition's label shows, at every step but `deactivate`, it keeps the
+/// place it had before the first step against its definition's first tag, or its definition, so a
+/// label that moved down the page with its note passes, and one that leaves its paragraph's first
+/// line, its line above a list or its empty note fails naming it, while after `deactivate` its box
+/// alone is judged.
+#[test]
+fn a_shown_label_keeps_its_place_in_its_note() {
+    let fixture = Fixture::parse(NOTES)
+        .unwrap_or_else(|e| panic!("premise: the notes fixture must parse: {e}"));
+    let (bravo_unit, echo_unit) = (unit_holding(NOTES, 3), unit_holding(NOTES, 7));
+    let (bravo, echo) = (Some(bravo_unit.as_str()), Some(echo_unit.as_str()));
+    // The first label floats beside its paragraph's first line, the second stands on a line of
+    // its own above its item, and the third alone in its empty note.
+    let floated = |top: f64| Some([top, top + 24.0, 20.0, 26.5]);
+    let alone = |top: f64| Some([top + 1.0, top + 17.5, 20.0, 26.5]);
+    let paragraph = |top: f64| Some([top, top + 24.0, 20.0, 740.0]);
+    let item = |top: f64| Some([top + 24.0, top + 42.0, 52.0, 220.0]);
+    let note = |top: f64| Some([top, top + 24.0, 20.0, 740.0]);
+    let kept = |down: f64| {
+        vec![
+            (bravo, true, floated(48.0 + down), paragraph(48.0 + down)),
+            (echo, true, alone(120.0 + down), item(120.0 + down)),
+            (None, true, alone(192.0 + down), note(192.0 + down)),
+        ]
+    };
+    // A slot of two lines in place of the first paragraph, or of three in place of the paragraph
+    // above the notes, moves every note below it down a line.
+    let in_place = vec![
+        vec![(bravo, false, None, None), kept(24.0)[1], kept(24.0)[2]],
+        kept(0.0),
+        kept(24.0),
+        kept(0.0),
+    ];
+    for (case, step, labels, flagged) in [
+        (
+            "every label in its place, moved down with its note under a slot above it",
+            None,
+            vec![],
+            vec![],
+        ),
+        (
+            "the first note's label on a line of its own above its paragraph while its later \
+             paragraph is active",
+            Some(1),
+            vec![
+                (bravo, true, alone(48.0), paragraph(72.0)),
+                kept(24.0)[1],
+                kept(24.0)[2],
+            ],
+            vec![(1, 0)],
+        ),
+        (
+            "the second note's label floated beside its item while the first note's later \
+             paragraph is active",
+            Some(1),
+            vec![
+                kept(0.0)[0],
+                (echo, true, floated(120.0), item(96.0)),
+                kept(-24.0)[2],
+            ],
+            vec![(1, 1)],
+        ),
+        (
+            "the second note's label left where it stood as its note moved down under a slot \
+             above it",
+            Some(2),
+            vec![
+                kept(24.0)[0],
+                (echo, true, alone(120.0), item(144.0)),
+                kept(24.0)[2],
+            ],
+            vec![(2, 1)],
+        ),
+        (
+            "the empty note's label left where it stood as its note moved down under a slot \
+             above it",
+            Some(2),
+            vec![
+                kept(24.0)[0],
+                kept(24.0)[1],
+                (None, true, alone(192.0), note(216.0)),
+            ],
+            vec![(2, 2)],
+        ),
+        (
+            "the first note's label on a line of its own after deactivate, judged by its box alone",
+            Some(3),
+            vec![
+                (bravo, true, alone(48.0), paragraph(72.0)),
+                kept(24.0)[1],
+                kept(24.0)[2],
+            ],
+            vec![],
+        ),
+    ] {
+        let mut at = in_place.clone();
+        if let Some(step) = step {
+            at[step] = labels;
+        }
+        let steps: Vec<String> = at
+            .iter()
+            .map(|labels| reading_labelled(labels.as_slice()))
+            .collect();
+        let readings = readings_of(&fixture, &reading_labelled(&kept(0.0)), &steps);
+        let violations = check(&fixture, &readings)
+            .unwrap_or_else(|e| panic!("{case}: check must judge the readings, but said: {e}"));
+        let named: Vec<(usize, usize)> = violations
+            .iter()
+            .filter(|v| v.rule == Rule::HiddenUnits && v.detail.contains("out of its place"))
+            .filter_map(|v| {
+                let index = v
+                    .detail
+                    .strip_prefix("footnote label #")?
+                    .split(',')
+                    .next()?;
+                Some((v.step?, index.parse().ok()?))
+            })
+            .collect();
+        assert_eq!(
+            named, flagged,
+            "{case}: the (step, label) pairs the out-of-place violations name, left, must be those \
+             the case moved off their place, right, among the violations {violations:?}. One \
+             missing on the left passes a label off its place; one extra fails a label that kept it"
+        );
+    }
+}
+
+/// AR9: a fixture's `footnotes` count has `check` judge, before any step, that the reading holds
+/// that many footnote labels, each shown, so a scenario that read none, one too many or a hidden
+/// one fails as a premise rather than passing every step.
+#[test]
+fn a_reading_short_of_the_fixtures_labels_breaks_its_premise() {
+    let fixture = Fixture::parse(NOTES)
+        .unwrap_or_else(|e| panic!("premise: the notes fixture must parse: {e}"));
+    let shown: LabelRead = (
+        None,
+        true,
+        Some([48.0, 72.0, 20.0, 26.5]),
+        Some([48.0, 72.0, 20.0, 740.0]),
+    );
+    let hidden: LabelRead = (None, false, None, None);
+    for (case, labels, flagged) in [
+        ("the three labels, each shown", vec![shown; 3], false),
+        ("no label", vec![], true),
+        ("one label too many", vec![shown; 4], true),
+        (
+            "the three labels, one hidden",
+            vec![shown, hidden, shown],
+            true,
+        ),
+    ] {
+        let reading = reading_labelled(&labels);
+        let steps = vec![reading.clone(); fixture.steps().len()];
+        let violations = check(&fixture, &readings_of(&fixture, &reading, &steps))
+            .unwrap_or_else(|e| panic!("{case}: check must judge the readings, but said: {e}"));
+        let found = violations.iter().any(|v| {
+            v.rule == Rule::Premise && v.step.is_none() && v.detail.contains("footnote label(s)")
+        });
+        assert_eq!(
+            found, flagged,
+            "{case}: whether a premise violation, left, names the reading's footnote labels \
+             against the fixture's `footnotes 3`, among the violations {violations:?}"
+        );
+    }
+}
+
+/// AR10: `footnotes` takes one count above 0 and stands once in an expectation block, so a
+/// fixture cannot declare a page of no footnote label, or declare its labels twice.
+#[test]
+fn the_footnotes_word_takes_one_count_once() {
+    for (case, block, refused) in [
+        ("a count of 2", "footnotes 2", false),
+        ("a count of 0", "footnotes 0", true),
+        ("given twice", "footnotes 1\nfootnotes 1", true),
+    ] {
+        let text = format!("Alpha.\n\n<!-- expect\n{block}\nactivate Alpha 24\n-->\n");
+        match (Fixture::parse(&text), refused) {
+            (Ok(_), false) => {}
+            (Ok(fixture), true) => panic!(
+                "`footnotes` with {case} parsed, into {:?}, so a fixture could count its page's \
+                 labels as none, or twice",
+                fixture.steps()
+            ),
+            (Err(e), false) => panic!("`footnotes` with {case} must parse, but parse said: {e}"),
+            (Err(e), true) => assert!(
+                e.contains("footnotes"),
+                "`footnotes` with {case} must fail naming the word; parse said: {e}"
+            ),
+        }
+    }
 }

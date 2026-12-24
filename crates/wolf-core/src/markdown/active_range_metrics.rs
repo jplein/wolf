@@ -50,6 +50,9 @@ const EVERY_KIND: &str = "every-kind";
 /// The expectation-block word that names the words whose display the steps judge.
 const WATCH: &str = "watch";
 
+/// The expectation-block word that counts the footnote definitions' labels the page holds.
+const FOOTNOTES: &str = "footnotes";
+
 /// The expectation-block word that renders the pushed body's code blocks highlighted.
 const HIGHLIGHT: &str = "highlight";
 
@@ -459,6 +462,7 @@ const read = (mutated, cells, unsettled, views) => {
       first: first ? first.unit : null,
       shown,
       rect: shown ? toDoc(label.getBoundingClientRect()) : null,
+      against: first ? first.rect : toDoc(label.parentNode.getBoundingClientRect()),
     };
   });
   return {
@@ -962,6 +966,8 @@ pub struct Fixture {
     every_kind: bool,
     /// Each word `watch` names, with its line's unit as its first and last line.
     watched: Vec<(String, (u32, u32))>,
+    /// The count `footnotes` gives.
+    footnotes: Option<usize>,
     /// The body the scenario swaps in, rendered with the code blocks `highlight` asks for.
     pushed: String,
     ops: Vec<Op>,
@@ -981,6 +987,8 @@ impl Fixture {
     ///   every step as before the first, and that the page shows wherever they stand while the
     ///   unit of the label's line shares no line with the range in force, and nowhere while it
     ///   does;
+    /// - `footnotes <n>`, at most once, `<n>` a whole number above 0, the footnote definitions'
+    ///   labels the page holds, each of which shows before the first step;
     /// - `highlight`, at most once, which renders every code block of the pushed body, and of the
     ///   projection paint steps map against, highlighted: each maximal run of non-space bytes of
     ///   each line a span of one colour;
@@ -1062,11 +1070,10 @@ impl Fixture {
     /// out of order or out of range, a `row-` premise of a present step with no cursor, `moved`
     /// without `click` or anywhere else, a `click` with no text hit before it, `hit cell` with no
     /// present step in force, a hit needle that occurs other than once or maps to other than one
-    /// page range,
-    /// `every-kind`, `watch` or `highlight` given twice, `watch` with no label or with an `@N`
-    /// one, a needle that occurs nowhere outside the block or whose expected texts do not number
-    /// the page ranges each of its occurrences maps to, a bad escape, a second block or an
-    /// unclosed one is an error naming it.
+    /// page range, `every-kind`, `watch`, `footnotes` or `highlight` given twice, `watch` with no
+    /// label or with an `@N` one, a bad count, a needle that occurs nowhere outside the block or
+    /// whose expected texts do not number the page ranges each of its occurrences maps to, a bad
+    /// escape, a second block or an unclosed one is an error naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
         let mut outside: Vec<(u32, &str)> = Vec::new();
         let mut block: Vec<&str> = Vec::new();
@@ -1134,6 +1141,7 @@ impl Fixture {
             source: text.to_string(),
             every_kind: false,
             watched: Vec::new(),
+            footnotes: None,
             pushed: rendered.body.clone(),
             ops: Vec::new(),
             steps: Vec::new(),
@@ -1174,6 +1182,18 @@ impl Fixture {
                             .watched
                             .push((label.to_string(), labels.unit(label)?));
                     }
+                    continue;
+                }
+                (FOOTNOTES, [count]) => {
+                    if fixture.footnotes.is_some() {
+                        return Err(format!("`{FOOTNOTES}` given twice"));
+                    }
+                    let Some(count) = count.parse().ok().filter(|&n: &usize| n > 0) else {
+                        return Err(format!(
+                            "the count of `{line}` is not a whole number above 0"
+                        ));
+                    };
+                    fixture.footnotes = Some(count);
                     continue;
                 }
                 ("activate", [range, height, premise @ ..]) if premise.len() <= 1 => {
@@ -1364,7 +1384,10 @@ impl Fixture {
     ///
     /// The script reads tags as the page logic does, by the key the body's first node declares.
     /// Each reading counts, for each label `watch` names, its matches as a maximal run of ASCII
-    /// letters and digits in the body's text outside the slot, and those a box shows.
+    /// letters and digits in the body's text outside the slot, and those a box shows. It lists
+    /// each footnote definition's label with the unit of the definition's first tag, whether the
+    /// label shows, its box while it does, and the box its place is read against: that tag's, or
+    /// the definition's while it holds no tag.
     pub fn scenario_script(&self) -> String {
         let asked = self.asked_cells();
         let steps: Vec<Value> = self
@@ -1907,8 +1930,8 @@ fn step_text(op: &Op) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rule {
     /// § Hidden units: the active units' nodes lay out no box, every other unit stays as it was,
-    /// a list item's bullet and a footnote definition's label go with their first unit, and
-    /// releasing restores every box.
+    /// a list item's bullet and a footnote definition's label go with their first unit, a shown
+    /// label keeps its place in its note, and releasing restores every box.
     HiddenUnits,
     /// § The slot: one slot of the caller's height, or a presentation's rows, while a range the
     /// page holds is in force, across the content column, in the body's colour, whose box
@@ -1935,7 +1958,7 @@ pub enum Rule {
     /// § What is under a point: what `hit()` answers at a cell of the slot, on a word, a link, in
     /// a margin, between blocks, below the document and at a footnote definition's label.
     Hit,
-    /// A fixture's premise: the page sets up the case a step or `every-kind` declares.
+    /// A fixture's premise: the page sets up the case a step or an expectation word declares.
     Premise,
 }
 
@@ -2237,7 +2260,8 @@ struct Marker {
 }
 
 /// A footnote definition's label: the unit `F-L` of the first tag in its definition, whether it
-/// shows, and its box while it does.
+/// shows, its box while it does, and the box its place is read against, that tag's while it is
+/// displayed or the definition's while it holds no tag.
 #[derive(Deserialize)]
 struct Label {
     #[serde(deserialize_with = "Option::deserialize")]
@@ -2245,6 +2269,24 @@ struct Label {
     shown: bool,
     #[serde(deserialize_with = "Option::deserialize")]
     rect: Option<Rect>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    against: Option<Rect>,
+}
+
+impl Label {
+    /// The label's place: its box against the top left corner of the box it is read against, or
+    /// `None` while either box is.
+    fn place(&self) -> Option<Rect> {
+        let (Some(label), Some(against)) = (self.rect, self.against) else {
+            return None;
+        };
+        Some(Rect {
+            top: label.top - against.top,
+            bottom: label.bottom - against.top,
+            left: label.left - against.left,
+            right: label.right - against.left,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -2431,6 +2473,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         check_every_kind(&mut judge, fixture);
     }
     check_watched_premise(&mut judge, fixture);
+    check_footnotes_premise(&mut judge, fixture);
     rows::check_cell(&mut judge, before);
     rows::check_cells(&mut judge, before, None, &asked_cells(None));
 
@@ -2803,10 +2846,11 @@ fn check_tags_match(judge: &mut Judge, reading: &Reading) -> bool {
     false
 }
 
-/// `HiddenUnits`, H2 to H4: each active tag is not displayed and every other is as before the
-/// first step, each list item shows its bullet and each footnote definition its label unless its
-/// first unit is active, and after `deactivate` every tag and label has its box from before the
-/// first step.
+/// `HiddenUnits` on readings whose tags H1 matched: each active tag is not displayed and every
+/// other is as before the first step, each list item shows its bullet and each footnote
+/// definition its label unless its first unit is active, a shown label keeps the place it had
+/// before the first step, and after `deactivate` every tag and label has its box from before the
+/// first step, which alone judges a label's place there.
 fn check_hidden(
     judge: &mut Judge,
     reading: &Reading,
@@ -2864,6 +2908,16 @@ fn check_hidden(
             );
             judge.fail(rule, detail);
         }
+        let place = label.place();
+        let moved = place.is_none() || !same_rect(place, was.place());
+        if label.shown && !deactivated && moved {
+            let detail = format!(
+                "footnote label #{index}, first unit {:?}, stands out of its place: its box reads \
+                 {:?} against {:?}, wants its place before the first step, {:?} against {:?}",
+                label.first, label.rect, label.against, was.rect, was.against
+            );
+            judge.fail(rule, detail);
+        }
         if deactivated && !same_rect(label.rect, was.rect) {
             let detail = format!(
                 "footnote label #{index} reads the box {:?} after deactivate, wants its box before \
@@ -2890,6 +2944,26 @@ fn check_watched_premise(judge: &mut Judge, fixture: &Fixture) {
             None => format!("the reading before the first step holds no watched word `{label}`"),
         };
         judge.fail(Rule::Premise, detail);
+    }
+}
+
+/// `Premise`: before the first step, the page holds as many footnote definitions' labels as the
+/// fixture's `footnotes` counts, each shown.
+fn check_footnotes_premise(judge: &mut Judge, fixture: &Fixture) {
+    let Some(count) = fixture.footnotes else {
+        return;
+    };
+    let labels = &judge.before.labels;
+    let read = labels.len();
+    let shown = labels.iter().filter(|label| label.shown).count();
+    if read != count || shown != count {
+        judge.fail(
+            Rule::Premise,
+            format!(
+                "the reading before the first step holds {read} footnote label(s), {shown} of them \
+                 shown, wants {count}, each shown"
+            ),
+        );
     }
 }
 
