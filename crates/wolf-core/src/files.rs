@@ -44,10 +44,15 @@
 //! forwards the survivors to [`SearchRegistry::notify_fs_changed`], so a change
 //! made outside Neovim reaches the sessions with no nvim event at all.
 //!
-//! The same thread polls, every [`REPO_STATE_POLL`], the repository-state files
-//! each watched session's git listing recorded ([`FileSearchState::repo_stamps`]),
-//! and forwards a changed one as a forced event. A checkout, a `git add` or an
-//! exclude edit changes only files under `.git/`, whose events the watcher drops.
+//! Under `WOLF_FS_WATCH_FED=1` the thread makes no `notify` watcher: a watch goes
+//! live at once, and its only events are those [`SearchRegistry::feed`] hands it,
+//! so a test drives the watcher's rules without waiting on a backend's delivery.
+//!
+//! The registry's own `wolf-repo-poll` thread polls, every [`REPO_STATE_POLL`],
+//! the repository-state files each watched session's git listing recorded
+//! ([`FileSearchState::repo_stamps`]), and forwards a changed one as a forced
+//! event. A checkout, a `git add` or an exclude edit changes only files under
+//! `.git/`, whose events the watcher drops.
 //!
 //! A watched session's first listing passes a [`WatchGate`] first, which holds it until the
 //! watch on its root is live, for at most the registry's wait ([`FS_WATCH_WAIT_DEFAULT`]). A
@@ -169,8 +174,9 @@ pub(crate) fn fs_watch_from_env() -> bool {
 /// since a git listing has no budget; a cancel ends it.
 const RESCAN_COMPLETE_POLL: Duration = Duration::from_millis(25);
 
-/// How often the `wolf-fs-watch` thread stamps the repository-state files of the watched
-/// sessions' git listings ([`FileSearchState::repo_stamps`]), while it watches any root.
+/// How often the `wolf-repo-poll` thread stamps the repository-state files of the watched
+/// sessions' git listings ([`FileSearchState::repo_stamps`]), while a live session has `watch`
+/// set.
 const REPO_STATE_POLL: Duration = Duration::from_millis(500);
 
 /// How long after a reconcile pass made a watch live an overflow the watcher's callback gets is
@@ -1152,6 +1158,9 @@ pub struct SearchRegistry {
     pending: Mutex<Pending>,
     /// The watcher thread's inbox; `None` when the thread could not be spawned.
     watch_tx: Option<Sender<WatchMsg>>,
+    /// Wakes the `wolf-repo-poll` thread when a watched session registers, and ends it by
+    /// disconnecting when the registry drops; `None` when the thread could not be spawned.
+    poll_tx: Option<Sender<()>>,
     /// How long a watched session's first listing waits for the watch on its root.
     watch_wait: Duration,
 }
@@ -1162,17 +1171,25 @@ impl SearchRegistry {
     /// falls back to [`RESCAN_DEBOUNCE_DEFAULT`] — the `> 0` guard mirrors
     /// [`SearchBounds::from_env`]).
     ///
-    /// Also spawns the `wolf-fs-watch` thread, which watches the root of every
-    /// live session registered with `watch` set (`WOLF_FS_WATCH`, read per
-    /// search) and exits when the registry drops. The thread holds only a
-    /// `Weak`, so it never keeps the registry alive. If it cannot be spawned,
-    /// one warning is logged and the nvim `wolf_fs_changed` triggers remain the
-    /// only source of rescans.
+    /// Also spawns two threads, which hold only a `Weak`, so neither keeps the
+    /// registry alive, and which exit when the registry drops:
+    ///
+    /// - `wolf-fs-watch`, which watches the root of every live session registered
+    ///   with `watch` set (`WOLF_FS_WATCH`, read per search). If it cannot be
+    ///   spawned, one warning is logged and the nvim `wolf_fs_changed` triggers
+    ///   remain the only source of rescans.
+    /// - `wolf-repo-poll`, which polls the watched sessions' repository-state files
+    ///   ([`repo_poll_thread`]). If it cannot be spawned, one warning is logged, and
+    ///   a `git add` or a checkout waits for an nvim trigger.
     ///
     /// A watched session's first listing waits for the watch on its root for
-    /// [`FS_WATCH_WAIT_DEFAULT`], or `WOLF_FS_WATCH_WAIT_MS`. The thread waits
+    /// [`FS_WATCH_WAIT_DEFAULT`], or `WOLF_FS_WATCH_WAIT_MS`. The watcher thread waits
     /// `WOLF_FS_WATCH_DELAY_MS` before each new watch, none when it is unset: a
     /// test holds a watch back with it, to change the tree after a listing starts.
+    /// `WOLF_FS_WATCH_FED` trimmed equal to `1` makes it a fed watcher, which makes no
+    /// `notify` watcher and takes only the events [`Self::feed`] hands it: a test
+    /// drives the watcher's rules with it where a backend's delivery is not
+    /// deterministic, as FSEvents' is not.
     pub(crate) fn new(handle: tokio::runtime::Handle) -> Arc<Self> {
         let debounce = std::env::var("WOLF_RESCAN_DEBOUNCE_MS")
             .ok()
@@ -1182,19 +1199,36 @@ impl SearchRegistry {
             .unwrap_or(RESCAN_DEBOUNCE_DEFAULT);
         let watch_wait = millis_from_env("WOLF_FS_WATCH_WAIT_MS").unwrap_or(FS_WATCH_WAIT_DEFAULT);
         let delay = millis_from_env("WOLF_FS_WATCH_DELAY_MS").unwrap_or(Duration::ZERO);
+        let fed = matches!(std::env::var("WOLF_FS_WATCH_FED"), Ok(v) if v.trim() == "1");
         Arc::new_cyclic(|registry| {
             let (tx, rx) = mpsc::channel();
             let thread_registry = registry.clone();
             let callback_tx = tx.clone();
             let spawned = std::thread::Builder::new()
                 .name("wolf-fs-watch".into())
-                .spawn(move || watch_thread(thread_registry, rx, callback_tx, delay));
+                .spawn(move || watch_thread(thread_registry, rx, callback_tx, delay, fed));
             let watch_tx = match spawned {
                 Ok(_) => Some(tx),
                 Err(err) => {
                     tracing::warn!(
                         %err,
                         "fs watcher thread failed to spawn; external changes wait for an nvim trigger"
+                    );
+                    None
+                }
+            };
+            let (poll_tx, poll_rx) = mpsc::channel();
+            let poll_registry = registry.clone();
+            let spawned = std::thread::Builder::new()
+                .name("wolf-repo-poll".into())
+                .spawn(move || repo_poll_thread(poll_registry, poll_rx));
+            let poll_tx = match spawned {
+                Ok(_) => Some(poll_tx),
+                Err(err) => {
+                    tracing::warn!(
+                        %err,
+                        "repository-state poll thread failed to spawn; a `git add` or checkout \
+                         waits for an nvim trigger"
                     );
                     None
                 }
@@ -1206,6 +1240,7 @@ impl SearchRegistry {
                 sessions: Mutex::new(Vec::new()),
                 pending: Mutex::new(Pending::default()),
                 watch_tx,
+                poll_tx,
                 watch_wait,
             }
         })
@@ -1218,13 +1253,16 @@ impl SearchRegistry {
     /// entries — each holding a strong `Arc` to its search state — unboundedly.
     ///
     /// After the lock drops it asks the watcher thread to reconcile its watched
-    /// roots with the live entries; the watch itself happens on that thread.
+    /// roots with the live entries; the watch itself happens on that thread. A
+    /// session with `watch` set also wakes the `wolf-repo-poll` thread, which blocks
+    /// while no such session lives.
     ///
     /// Returns the gate the session's first listing passes ([`spawn_traversal`]): closed
     /// for the registry's wait when the session is watched and the watcher thread runs,
     /// which opens it, and open otherwise.
     pub(crate) fn register(&self, mut entry: SessionEntry) -> Arc<WatchGate> {
-        let gate = if entry.watch && self.watch_tx.is_some() {
+        let watch = entry.watch;
+        let gate = if watch && self.watch_tx.is_some() {
             Arc::new(WatchGate::closed(self.watch_wait))
         } else {
             Arc::new(WatchGate::unwatched())
@@ -1236,6 +1274,9 @@ impl SearchRegistry {
             sessions.push(Arc::new(entry));
         }
         self.send_watch(WatchMsg::Reconcile);
+        if let Some(tx) = self.poll_tx.as_ref().filter(|_| watch) {
+            let _ = tx.send(());
+        }
         gate
     }
 
@@ -1370,6 +1411,14 @@ impl SearchRegistry {
         stamps
     }
 
+    /// Whether a live session has `watch` set, under a brief lock.
+    fn watches_any(&self) -> bool {
+        self.sessions
+            .lock()
+            .iter()
+            .any(|entry| entry.watch && !entry.cancel.load(Ordering::SeqCst))
+    }
+
     /// Each live session with `watch` set, under a brief lock.
     fn watched_sessions(&self) -> Vec<Arc<SessionEntry>> {
         self.sessions
@@ -1387,11 +1436,18 @@ impl SearchRegistry {
             let _ = tx.send(msg);
         }
     }
+
+    /// Hands `event` to the watcher thread as its backend's own, for a fed watcher
+    /// (`WOLF_FS_WATCH_FED`); [`Watching::on_fed`] judges it.
+    pub(crate) fn feed(&self, event: notify::Event) {
+        self.send_watch(WatchMsg::Fed(event, Instant::now()));
+    }
 }
 
 impl Drop for SearchRegistry {
     /// Stops the watcher thread. Its channel never disconnects on its own,
-    /// because the thread keeps a sender for the watcher's callback.
+    /// because the thread keeps a sender for the watcher's callback. Dropping
+    /// `poll_tx` disconnects the `wolf-repo-poll` thread's channel, which ends it.
     fn drop(&mut self) {
         self.send_watch(WatchMsg::Shutdown);
     }
@@ -1623,6 +1679,9 @@ enum WatchMsg {
     /// One event from the `notify` watcher, passed on untouched by its callback with the instant
     /// the callback got it.
     Event(notify::Result<notify::Event>, Instant),
+    /// One event handed in by [`SearchRegistry::feed`], with the instant it was fed, which
+    /// [`Watching::on_fed`] takes as the backend's own.
+    Fed(notify::Event, Instant),
     /// The registry dropped: exit.
     Shutdown,
 }
@@ -1635,40 +1694,107 @@ enum WatchMsg {
 ///
 /// The thread exits on [`WatchMsg::Shutdown`] or once `registry` no longer
 /// upgrades, and upgrades it only for the brief registry calls, never across a
-/// `watch`.
+/// `watch`. With `fed` set it makes no `notify` watcher ([`Watching::reconcile`]).
 fn watch_thread(
     registry: Weak<SearchRegistry>,
     rx: Receiver<WatchMsg>,
     callback_tx: Sender<WatchMsg>,
     delay: Duration,
+    fed: bool,
 ) {
-    let mut watching = Watching::new(callback_tx, delay);
-    loop {
-        let msg = if watching.filters.is_empty() {
-            match rx.recv() {
-                Ok(msg) => Some(msg),
-                Err(_) => break,
-            }
-        } else {
-            match rx.recv_timeout(REPO_STATE_POLL) {
-                Ok(msg) => Some(msg),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
+    let mut watching = Watching::new(callback_tx, delay, fed);
+    while let Ok(msg) = rx.recv() {
+        let live = match msg {
+            WatchMsg::Shutdown => false,
+            WatchMsg::Reconcile => watching.reconcile(&registry),
+            WatchMsg::Event(res, at) => watching.on_event(&registry, res, at),
+            WatchMsg::Fed(event, at) => watching.on_fed(&registry, event, at),
         };
-        let mut live = match msg {
-            Some(WatchMsg::Shutdown) => false,
-            Some(WatchMsg::Reconcile) => watching.reconcile(&registry),
-            Some(WatchMsg::Event(res, at)) => watching.on_event(&registry, res, at),
-            None => true,
-        };
-        if live && !watching.filters.is_empty() && watching.last_poll.elapsed() >= REPO_STATE_POLL {
-            watching.last_poll = Instant::now();
-            live = watching.poll_repo_state(&registry);
-        }
         if !live {
             break;
         }
+    }
+}
+
+/// The body of the `wolf-repo-poll` thread, which runs [`RepoPoll::poll_repo_state`] once every
+/// [`REPO_STATE_POLL`] while a live session has `watch` set, and blocks on `rx` while none does
+/// until [`SearchRegistry::register`] wakes it.
+///
+/// It makes no watcher call, so nothing the `wolf-fs-watch` thread waits on delays a re-list past
+/// the poll's period: notify's watch, unwatch or drop, which on macOS start or stop an FSEvents
+/// stream, or a burst of events. It exits once `rx` disconnects, when the registry drops, or once
+/// `registry` no longer upgrades, and upgrades it only for the brief registry calls.
+fn repo_poll_thread(registry: Weak<SearchRegistry>, rx: Receiver<()>) {
+    let mut poll = RepoPoll::new();
+    // Blocks before its first upgrade, which fails until `Arc::new_cyclic` has made the registry.
+    let mut watched = false;
+    loop {
+        let woken = if watched {
+            match rx.recv_timeout(REPO_STATE_POLL) {
+                Ok(()) | Err(RecvTimeoutError::Timeout) => true,
+                Err(RecvTimeoutError::Disconnected) => false,
+            }
+        } else {
+            rx.recv().is_ok()
+        };
+        if !woken {
+            return;
+        }
+        let Some(live) = registry.upgrade() else {
+            return;
+        };
+        watched = live.watches_any();
+        drop(live);
+        if watched && poll.last_poll.elapsed() >= REPO_STATE_POLL {
+            poll.last_poll = Instant::now();
+            if !poll.poll_repo_state(&registry) {
+                return;
+            }
+        }
+    }
+}
+
+/// What the `wolf-repo-poll` thread owns. Only that thread touches it, so none of it is locked.
+struct RepoPoll {
+    /// Each repository-state path last forwarded by [`RepoPoll::poll_repo_state`], with the
+    /// stamp it was forwarded for, so one change is forwarded once.
+    forwarded: HashMap<PathBuf, Option<FileStamp>>,
+    /// When the repository-state files were last polled.
+    last_poll: Instant,
+}
+
+impl RepoPoll {
+    fn new() -> Self {
+        Self {
+            forwarded: HashMap::new(),
+            last_poll: Instant::now(),
+        }
+    }
+
+    /// Stamps each repository-state file the watched sessions' git listings recorded
+    /// ([`SearchRegistry::repo_stamps`]) and forwards, as `force`, each whose stamp differs from
+    /// the recorded one, once per new stamp. Returns `false` once the registry is gone.
+    ///
+    /// The watcher drops every event under `.git/`, and a `.gitignore` above a session's root
+    /// lies outside its watch, so a checkout, a `git add` or an exclude edit reaches the sessions
+    /// only through this poll.
+    fn poll_repo_state(&mut self, registry: &Weak<SearchRegistry>) -> bool {
+        let Some(live) = registry.upgrade() else {
+            return false;
+        };
+        let recorded = live.repo_stamps();
+        drop(live);
+        let mut changes: Vec<(PathBuf, bool)> = Vec::new();
+        for (path, stamp) in &recorded {
+            let now = FileStamp::of(path);
+            if now != *stamp && self.forwarded.get(path) != Some(&now) {
+                self.forwarded.insert(path.clone(), now);
+                changes.push((path.clone(), true));
+            }
+        }
+        self.forwarded
+            .retain(|path, _| recorded.iter().any(|(p, _)| p == path));
+        forward(registry, changes)
     }
 }
 
@@ -1693,11 +1819,9 @@ fn forward(registry: &Weak<SearchRegistry>, changes: Vec<(PathBuf, bool)>) -> bo
 struct Watching {
     /// The sender the watcher's callback clones, created lazily with the watcher.
     callback_tx: Sender<WatchMsg>,
-    /// Each repository-state path last forwarded by [`Watching::poll_repo_state`], with the
-    /// stamp it was forwarded for, so one change is forwarded once.
-    forwarded: HashMap<PathBuf, Option<FileStamp>>,
-    /// When the repository-state files were last polled.
-    last_poll: Instant,
+    /// Set for a fed watcher (`WOLF_FS_WATCH_FED`), which makes no backend watcher and takes
+    /// only [`WatchMsg::Fed`] events.
+    fed: bool,
     /// The backend watcher, created on the first root to watch.
     watcher: Option<RecommendedWatcher>,
     /// Set when the watcher could not be created; nothing is watched again.
@@ -1742,11 +1866,10 @@ fn own_overflow(at: Instant, ended: Instant) -> bool {
 }
 
 impl Watching {
-    fn new(callback_tx: Sender<WatchMsg>, delay: Duration) -> Self {
+    fn new(callback_tx: Sender<WatchMsg>, delay: Duration, fed: bool) -> Self {
         Self {
             callback_tx,
-            forwarded: HashMap::new(),
-            last_poll: Instant::now(),
+            fed,
             watcher: None,
             disabled: false,
             watched: HashSet::new(),
@@ -1800,6 +1923,9 @@ impl Watching {
     /// listing's start and the watch would otherwise be lost. A pass that made a watch live is
     /// kept in [`Watching::fresh`], so that the queue overflow its own add may cause is told
     /// from another ([`Watching::on_overflow`]).
+    ///
+    /// A fed watcher ([`Watching::fed`]) makes no `notify` watcher and no `notify` call: a watch
+    /// goes live at once, after the same delay, and a stale root is only forgotten.
     fn reconcile(&mut self, registry: &Weak<SearchRegistry>) -> bool {
         let Some(live) = registry.upgrade() else {
             return false;
@@ -1833,9 +1959,13 @@ impl Watching {
             let mut newly_failed = false;
             for root in fresh {
                 std::thread::sleep(self.delay);
-                let result = match self.watcher() {
-                    Some(watcher) => watcher.watch(&root, RecursiveMode::Recursive),
-                    None => break,
+                let result = if self.fed {
+                    Ok(())
+                } else {
+                    match self.watcher() {
+                        Some(watcher) => watcher.watch(&root, RecursiveMode::Recursive),
+                        None => break,
+                    }
                 };
                 match result {
                     Ok(()) => {
@@ -1921,6 +2051,30 @@ impl Watching {
         forward(registry, changes)
     }
 
+    /// Judges one event fed at `at` ([`SearchRegistry::feed`]) as [`Watching::on_event`] judges
+    /// a delivered one, when one of its paths lies under a root in [`Watching::watched`] or when
+    /// it names no path while a root is watched, and drops it otherwise, as a backend delivers
+    /// nothing from outside its watches. Returns `false` once the registry is gone.
+    fn on_fed(
+        &mut self,
+        registry: &Weak<SearchRegistry>,
+        event: notify::Event,
+        at: Instant,
+    ) -> bool {
+        let watched = if event.paths.is_empty() {
+            !self.watched.is_empty()
+        } else {
+            event
+                .paths
+                .iter()
+                .any(|path| self.watched.iter().any(|root| path.starts_with(root)))
+        };
+        if !watched {
+            return true;
+        }
+        self.on_event(registry, Ok(event), at)
+    }
+
     /// Handles an event that asks for a rescan, which the callback got at `at`. Returns `false`
     /// once the registry is gone.
     ///
@@ -2001,32 +2155,6 @@ impl Watching {
             }
         }
         admitted.then_some((path, force))
-    }
-
-    /// Stamps each repository-state file the watched sessions' git listings recorded
-    /// ([`SearchRegistry::repo_stamps`]) and forwards, as `force`, each whose stamp differs from
-    /// the recorded one, once per new stamp. Returns `false` once the registry is gone.
-    ///
-    /// The watcher drops every event under `.git/`, and a `.gitignore` above a session's root
-    /// lies outside its watch, so a checkout, a `git add` or an exclude edit reaches the sessions
-    /// only through this poll.
-    fn poll_repo_state(&mut self, registry: &Weak<SearchRegistry>) -> bool {
-        let Some(live) = registry.upgrade() else {
-            return false;
-        };
-        let recorded = live.repo_stamps();
-        drop(live);
-        let mut changes: Vec<(PathBuf, bool)> = Vec::new();
-        for (path, stamp) in &recorded {
-            let now = FileStamp::of(path);
-            if now != *stamp && self.forwarded.get(path) != Some(&now) {
-                self.forwarded.insert(path.clone(), now);
-                changes.push((path.clone(), true));
-            }
-        }
-        self.forwarded
-            .retain(|path, _| recorded.iter().any(|(p, _)| p == path));
-        forward(registry, changes)
     }
 }
 

@@ -34,9 +34,10 @@
 //!   a warm-up core has been started, driven the same way and shut down, and once the counts have
 //!   stayed still for [`QUIET`].
 //! - Some threads end only after `WolfCore::shutdown` returns, and nothing joins them:
-//!   `wolf-fs-watch` and `notify`'s backend thread, which end on the file-search registry's drop;
-//!   each session's writer, which ends when the session drops its sender; and `rg`'s stderr
-//!   drain, which ends at EOF. So the final reading polls for up to [`SETTLE_TIMEOUT`].
+//!   `wolf-fs-watch`, `wolf-repo-poll` and `notify`'s backend thread, which end on the
+//!   file-search registry's drop; each session's writer, which ends when the session drops its
+//!   sender; and `rg`'s stderr drain, which ends at EOF. So the final reading polls for up to
+//!   [`SETTLE_TIMEOUT`].
 //! - The tokio runtime joins its workers and blocking-pool threads when it is dropped at the end
 //!   of `shutdown`. This rests on tokio's source, and the threads check measures it.
 //! - The check is at most the baseline, never equal to it: a thread present at the baseline may

@@ -63,8 +63,8 @@
 //! `WOLF_STATE_DIR` is always pointed at the probe's temp directory; `WOLF_NVIM_BIN` and
 //! `WOLF_TEST_INIT_LUA` are found as `local_hop`'s are and made absolute; and the server runs
 //! without `WOLF_FS_WATCH`, `WOLF_FS_WATCH_WAIT_MS`, `WOLF_FS_WATCH_DELAY_MS`,
-//! `WOLF_SEARCH_FLUSH_MS` and `WOLF_RESCAN_DEBOUNCE_MS`, so it watches with the defaults. `git`
-//! runs with the developer's configuration shut out.
+//! `WOLF_FS_WATCH_FED`, `WOLF_SEARCH_FLUSH_MS` and `WOLF_RESCAN_DEBOUNCE_MS`, so it watches with
+//! the defaults. `git` runs with the developer's configuration shut out.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::HashSet;
@@ -788,6 +788,7 @@ impl Server {
             .env_remove("WOLF_FS_WATCH")
             .env_remove("WOLF_FS_WATCH_WAIT_MS")
             .env_remove("WOLF_FS_WATCH_DELAY_MS")
+            .env_remove("WOLF_FS_WATCH_FED")
             .env_remove("WOLF_SEARCH_FLUSH_MS")
             .env_remove("WOLF_RESCAN_DEBOUNCE_MS")
             .stdin(Stdio::piped())

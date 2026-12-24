@@ -21,13 +21,21 @@
 //! watcher would surface the same change and a deleted trigger would fail no
 //! test. Cases (a) to (f) cover the watcher: they touch the tree only through
 //! `std::fs`, with no Ex command and no `set_ui_focus`, so nothing but the
-//! watcher can surface the change.
+//! watcher can surface the change. On Linux the real inotify watcher delivers
+//! each change.
+//!
+//! On macOS, where no case's pass may depend on FSEvents delivering an event,
+//! each case's core runs with `WOLF_FS_WATCH_FED=1`, whose watcher makes no
+//! FSEvents stream, and the case hands it, through [`surface`], the events
+//! notify's FSEvents backend gives for its change.
 //!
 //! `WOLF_FS_WATCH` is process-global and read once per search, on the calling
 //! thread of `start_file_search`. Every case therefore starts its session
 //! through [`start_search`], which sets or clears the variable under
 //! [`WATCH_ENV_LOCK`]; a direct `start_file_search` could read a transient `0`
-//! a parallel case set.
+//! a parallel case set. `WOLF_FS_WATCH_FED` is read when a core starts, and on
+//! macOS [`start_core_in`] sets it once for the binary, under
+//! [`WATCH_ENV_LOCK`], since every case wants it.
 
 mod common;
 
@@ -35,24 +43,24 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
 
+use notify::event::{CreateKind, DataChange, ModifyKind, RemoveKind, RenameMode};
+use notify::EventKind;
 use wolf_core::files::FileSearchState;
 use wolf_core::{FileEntry, FileSearch, InputEvent, WakeFn, WolfCore};
 
 /// Upper bound for the MRU and settling polls, [`wait_for_mru_contains`] and [`wait_until`].
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Upper bound for a rescan an nvim trigger drives to land: covers the registry
-/// debounce (default 200 ms via `WOLF_RESCAN_DEBOUNCE_MS`) plus a full re-walk of
-/// a tiny temp tree plus nvim's autocmd -> notify latency.
+/// Upper bound for a rescan to land: covers the registry debounce (default 200 ms
+/// via `WOLF_RESCAN_DEBOUNCE_MS`) plus a full re-walk of a tiny temp tree plus
+/// nvim's autocmd -> notify latency, or the watcher's delivery of the change.
 const RESCAN_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Upper bound for a rescan the filesystem watcher triggers to land. FSEvents can hold a
-/// watcher's events for many seconds and deliver them out of order, as `notes/known-flakes.md`
-/// records, so it is wider than [`RESCAN_TIMEOUT`], which bounds a rescan an nvim trigger drives.
-const WATCHER_TIMEOUT: Duration = Duration::from_secs(60);
+/// The name notify's FSEvents backend gives the thread that runs each of its streams.
+const FSEVENTS_THREAD: &str = "notify-rs fsevents loop";
 
 /// How long to block on a wake before re-checking the predicate (so we make
 /// progress even if a wake is missed/coalesced).
@@ -72,8 +80,8 @@ const DEBOUNCE_SETTLE: Duration = Duration::from_millis(1500);
 const CHURN_ROUNDS: usize = 60;
 
 /// Serializes the `{set or clear WOLF_FS_WATCH; start_file_search; clear}`
-/// critical section in [`start_search`]. Mirrors `file_search_bounds.rs`'s
-/// `BOUNDS_ENV_LOCK`.
+/// critical section in [`start_search`], and [`start_core_in`]'s one setting of
+/// `WOLF_FS_WATCH_FED`. Mirrors `file_search_bounds.rs`'s `BOUNDS_ENV_LOCK`.
 static WATCH_ENV_LOCK: Mutex<()> = Mutex::new(());
 
 // --- Helpers ---------------------------------------------------------------
@@ -121,20 +129,23 @@ fn seed_primed_tree(cwd: &Path) {
 }
 
 /// Proves the watcher is live before a negative assertion relies on its
-/// silence: writes `sentinel.md` with `std::fs`, polls until a watcher-driven
-/// rescan lists it, then [`settle`]s. Without this, a watcher that never
-/// started would pass (c) and (d) vacuously.
+/// silence: writes `sentinel.md` with `std::fs`, [`surface`]s its events, polls
+/// until a watcher-driven rescan lists it, then [`settle`]s. Without this, a
+/// watcher that never started would pass (c) and (d) vacuously, and so would a
+/// fed watcher on macOS with no watch over the root, which drops the case's
+/// events.
 fn prove_watcher_live(
+    core: &WolfCore,
     cwd: &Path,
     search: &FileSearch,
     wakes: &common::FlushWaiter,
-    control: &mut common::WatchControl,
 ) {
-    write_file(&cwd.join("sentinel.md"), "s");
-    poll_watcher_until(
+    let sentinel = cwd.join("sentinel.md");
+    write_file(&sentinel, "s");
+    surface(core, written(&sentinel));
+    poll_search_until(
         search,
         wakes,
-        control,
         "sentinel.md to appear through the watcher (is the watch live?)",
         |view| view.entries.iter().any(|e| e.display == "sentinel.md"),
     );
@@ -149,9 +160,11 @@ fn prove_watcher_live(
 /// becomes listable. The watcher drops that edit by a rule other than the ones
 /// (c) and (d) test (the `.git` component), and a rescan that does run, for
 /// any reason, lists `primed.md` and bumps `version`.
-fn prime(cwd: &Path, search: &FileSearch) -> u64 {
+fn prime(core: &WolfCore, cwd: &Path, search: &FileSearch) -> u64 {
     let before = search.read().version;
-    fs::write(cwd.join(".git/info/exclude"), "").expect("failed to empty .git/info/exclude");
+    let exclude = cwd.join(".git/info/exclude");
+    fs::write(&exclude, "").expect("failed to empty .git/info/exclude");
+    surface(core, modified(&exclude));
     settle();
     let view = search.read();
     assert_eq!(
@@ -203,7 +216,17 @@ fn append_to(path: &Path, contents: &str) {
 /// initial attach/flush, and returns the core plus the retained `FlushWaiter`
 /// (every test here drives Ex commands, so the waiter is always needed).
 /// Mirrors `file_search.rs::start_core_in_with_waiter`.
+///
+/// On macOS it first sets `WOLF_FS_WATCH_FED=1`, once for the binary, so that
+/// every core's watcher takes only the events [`surface`] hands it.
 fn start_core_in(cwd: &Path) -> (WolfCore, common::FlushWaiter) {
+    static FED: Once = Once::new();
+    if cfg!(target_os = "macos") {
+        FED.call_once(|| {
+            let _env = lock_env();
+            std::env::set_var("WOLF_FS_WATCH_FED", "1");
+        });
+    }
     let (wake, waiter) = common::wake_channel();
     let core = WolfCore::start(
         common::config_in(
@@ -238,48 +261,21 @@ fn wait_for_search_complete(search: &FileSearch, wakes: &common::FlushWaiter) ->
 /// waking on `wakes`, then returns a snapshot of the entries. Panics after
 /// [`RESCAN_TIMEOUT`] with `desc` and the entries seen last.
 ///
-/// For a change only an nvim trigger surfaces, with the watcher off. A wait on
-/// the watcher uses [`poll_watcher_until`].
+/// For a change an nvim trigger surfaces, with the watcher off, and for one
+/// the watcher surfaces, through inotify on Linux and the fed events of
+/// [`surface`] on macOS.
 fn poll_search_until(
     search: &FileSearch,
     wakes: &common::FlushWaiter,
     desc: &str,
-    pred: impl FnMut(&FileSearchState) -> bool,
-) -> Vec<FileEntry> {
-    poll_rescan(search, wakes, RESCAN_TIMEOUT, desc, pred)
-        .unwrap_or_else(|timeout| panic!("{timeout}"))
-}
-
-/// Polls as [`poll_search_until`] does, for a change only the filesystem watcher surfaces, for
-/// up to [`WATCHER_TIMEOUT`]. It writes `control`'s file as it starts, and its timeout panic
-/// appends the control's [`verdict`](common::WatchControl::verdict).
-fn poll_watcher_until(
-    search: &FileSearch,
-    wakes: &common::FlushWaiter,
-    control: &mut common::WatchControl,
-    desc: &str,
-    pred: impl FnMut(&FileSearchState) -> bool,
-) -> Vec<FileEntry> {
-    control.write();
-    poll_rescan(search, wakes, WATCHER_TIMEOUT, desc, pred)
-        .unwrap_or_else(|timeout| panic!("{timeout}; {}", control.verdict()))
-}
-
-/// The loop of [`poll_search_until`] and [`poll_watcher_until`]: the entries
-/// once `pred` accepts the state, or the timeout message after `bound`.
-fn poll_rescan(
-    search: &FileSearch,
-    wakes: &common::FlushWaiter,
-    bound: Duration,
-    desc: &str,
     mut pred: impl FnMut(&FileSearchState) -> bool,
-) -> Result<Vec<FileEntry>, String> {
-    let deadline = Instant::now() + bound;
+) -> Vec<FileEntry> {
+    let deadline = Instant::now() + RESCAN_TIMEOUT;
     loop {
         {
             let view = search.read();
             if pred(&view) {
-                return Ok(view.entries.to_vec());
+                return view.entries.to_vec();
             }
         }
         if Instant::now() >= deadline {
@@ -289,12 +285,81 @@ fn poll_rescan(
                 .iter()
                 .map(|e| e.display.clone())
                 .collect();
-            return Err(format!(
-                "timed out after {bound:?} waiting for: {desc}; entries={names:?}"
-            ));
+            panic!("timed out after {RESCAN_TIMEOUT:?} waiting for: {desc}; entries={names:?}");
         }
         let _ = wakes.wait_for_wake(POLL_INTERVAL);
     }
+}
+
+/// Hands `events`, the ones notify's FSEvents backend gives for the change a
+/// watcher case just made, to `core`'s fed watcher, in order, on macOS. On
+/// Linux it drops them, since the real inotify watcher delivers the change.
+///
+/// On macOS it first asserts that no [`FSEVENTS_THREAD`] runs in the process:
+/// such a thread is a real FSEvents stream, whose own deliveries would race the
+/// fed events and make the case's pass rest on FSEvents again.
+fn surface(core: &WolfCore, events: Vec<notify::Event>) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let streams = common::thread_names()
+        .iter()
+        .filter(|name| *name == FSEVENTS_THREAD)
+        .count();
+    assert_eq!(
+        streams, 0,
+        "a fed watcher makes no FSEvents stream, yet {streams} `{FSEVENTS_THREAD}` threads run \
+         in the process; each is a real stream whose deliveries race the fed events, so the \
+         case's pass could rest on FSEvents"
+    );
+    for event in events {
+        core.feed_fs_event(event);
+    }
+}
+
+/// One event of `kind` naming `path`, as notify builds it.
+fn event_of(kind: EventKind, path: &Path) -> notify::Event {
+    notify::Event::new(kind).add_path(path.to_path_buf())
+}
+
+/// The events of a file a case creates with contents: a create, then a data change.
+fn written(path: &Path) -> Vec<notify::Event> {
+    vec![
+        event_of(EventKind::Create(CreateKind::File), path),
+        event_of(
+            EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+            path,
+        ),
+    ]
+}
+
+/// The event of a rewrite of, or an append to, an existing file.
+fn modified(path: &Path) -> Vec<notify::Event> {
+    vec![event_of(
+        EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+        path,
+    )]
+}
+
+/// The event of a removed file.
+fn removed(path: &Path) -> Vec<notify::Event> {
+    vec![event_of(EventKind::Remove(RemoveKind::File), path)]
+}
+
+/// The events of a rename: one unpaired name change for each side.
+fn renamed(from: &Path, to: &Path) -> Vec<notify::Event> {
+    let kind = EventKind::Modify(ModifyKind::Name(RenameMode::Any));
+    vec![event_of(kind, from), event_of(kind, to)]
+}
+
+/// The event of a created directory.
+fn dir_made(path: &Path) -> Vec<notify::Event> {
+    vec![event_of(EventKind::Create(CreateKind::Folder), path)]
+}
+
+/// The event of a removed directory.
+fn dir_removed(path: &Path) -> Vec<notify::Event> {
+    vec![event_of(EventKind::Remove(RemoveKind::Folder), path)]
 }
 
 /// Polls `core.mru_recent()` until it contains `path`, or panics after
@@ -860,7 +925,6 @@ fn external_create_appears() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
-    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     assert!(
         displays(&baseline).contains("existing.md") && !displays(&baseline).contains("fresh.md"),
@@ -870,12 +934,13 @@ fn external_create_appears() {
     settle();
     let v0 = search.read().version;
 
-    write_file(&cwd.join("fresh.md"), "f");
+    let fresh = cwd.join("fresh.md");
+    write_file(&fresh, "f");
+    surface(&core, written(&fresh));
 
-    let entries = poll_watcher_until(
+    let entries = poll_search_until(
         &search,
         &wakes,
-        &mut control,
         "fresh.md to appear after an external create (a timeout means no watch is live \
          on the root, or its create event never reached the registry)",
         |view| view.entries.iter().any(|e| e.display == "fresh.md"),
@@ -924,7 +989,6 @@ fn external_delete_disappears() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
-    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     assert!(
         displays(&baseline).contains("doomed.md"),
@@ -933,12 +997,13 @@ fn external_delete_disappears() {
     );
     settle();
 
-    fs::remove_file(cwd.join("doomed.md")).expect("failed to remove doomed.md");
+    let doomed = cwd.join("doomed.md");
+    fs::remove_file(&doomed).expect("failed to remove doomed.md");
+    surface(&core, removed(&doomed));
 
-    let entries = poll_watcher_until(
+    let entries = poll_search_until(
         &search,
         &wakes,
-        &mut control,
         "doomed.md to disappear after an external delete (a timeout means no watch is \
          live, or the remove was not forwarded as force)",
         |view| !view.entries.iter().any(|e| e.display == "doomed.md"),
@@ -978,7 +1043,6 @@ fn ignored_churn_leaves_version_unchanged() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
-    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     let listed = displays(&baseline);
     assert!(
@@ -991,24 +1055,42 @@ fn ignored_churn_leaves_version_unchanged() {
          primed.md listed means it does not, and priming cannot work; got {listed:?}"
     );
     settle();
-    prove_watcher_live(&cwd, &search, &wakes, &mut control);
-    let v0 = prime(&cwd, &search);
+    prove_watcher_live(&core, &cwd, &search, &wakes);
+    let v0 = prime(&core, &cwd, &search);
 
     let build = cwd.join("build");
     let sub = build.join("sub");
+    let log = cwd.join("x.log");
+    let mut events = Vec::new();
     fs::create_dir(&sub).expect("failed to create build/sub");
+    events.extend(dir_made(&sub));
     for i in 0..CHURN_ROUNDS {
         let obj = build.join(format!("churn{i}.o"));
         fs::write(&obj, "a").expect("failed to create a churn object");
+        events.extend(written(&obj));
         append_to(&obj, "b");
-        fs::write(sub.join(format!("deep{i}.o")), "d").expect("failed to write build/sub");
+        events.extend(modified(&obj));
+        let deep = sub.join(format!("deep{i}.o"));
+        fs::write(&deep, "d").expect("failed to write build/sub");
+        events.extend(written(&deep));
         if i > 0 {
-            fs::remove_file(build.join(format!("churn{}.o", i - 1)))
-                .expect("failed to remove a churn object");
+            let prev = build.join(format!("churn{}.o", i - 1));
+            fs::remove_file(&prev).expect("failed to remove a churn object");
+            events.extend(removed(&prev));
         }
-        append_to(&cwd.join("x.log"), "line\n");
+        append_to(&log, "line\n");
+        events.extend(if i == 0 {
+            written(&log)
+        } else {
+            modified(&log)
+        });
     }
     fs::remove_dir_all(&sub).expect("failed to remove build/sub");
+    for i in 0..CHURN_ROUNDS {
+        events.extend(removed(&sub.join(format!("deep{i}.o"))));
+    }
+    events.extend(dir_removed(&sub));
+    surface(&core, events);
     std::thread::sleep(DEBOUNCE_SETTLE);
 
     let view = search.read();
@@ -1047,7 +1129,6 @@ fn external_modify_of_listed_file_leaves_version_unchanged() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
-    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     let listed = displays(&baseline);
     assert!(
@@ -1055,12 +1136,14 @@ fn external_modify_of_listed_file_leaves_version_unchanged() {
         "sanity: keep.md listed and primed.md hidden by `.git/info/exclude`; got {listed:?}"
     );
     settle();
-    prove_watcher_live(&cwd, &search, &wakes, &mut control);
-    let v0 = prime(&cwd, &search);
+    prove_watcher_live(&core, &cwd, &search, &wakes);
+    let v0 = prime(&core, &cwd, &search);
 
     let keep = cwd.join("keep.md");
     fs::write(&keep, "changed").expect("failed to rewrite keep.md");
+    surface(&core, modified(&keep));
     append_to(&keep, "more\n");
+    surface(&core, modified(&keep));
     std::thread::sleep(DEBOUNCE_SETTLE);
 
     let view = search.read();
@@ -1096,7 +1179,6 @@ fn gitignore_edit_refilters_listing() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
-    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     let listed = displays(&baseline);
     assert!(
@@ -1106,12 +1188,13 @@ fn gitignore_edit_refilters_listing() {
     );
     settle();
 
-    append_to(&cwd.join(".gitignore"), "hide.md\n");
+    let gitignore = cwd.join(".gitignore");
+    append_to(&gitignore, "hide.md\n");
+    surface(&core, modified(&gitignore));
 
-    let entries = poll_watcher_until(
+    let entries = poll_search_until(
         &search,
         &wakes,
-        &mut control,
         "hide.md to disappear after `.gitignore` gained a rule for it (a timeout means the \
          `.gitignore` edit was not forwarded as force)",
         |view| !view.entries.iter().any(|e| e.display == "hide.md"),
@@ -1146,7 +1229,6 @@ fn rename_into_ignored_dir_disappears() {
     let (core, _waiter) = start_core_in(&cwd);
     let (wake, wakes) = common::wake_channel();
     let search = start_search(&core, wake, true);
-    let mut control = common::WatchControl::start();
     let baseline = wait_for_search_complete(&search, &wakes);
     let listed = displays(&baseline);
     assert!(
@@ -1155,13 +1237,13 @@ fn rename_into_ignored_dir_disappears() {
     );
     settle();
 
-    fs::rename(cwd.join("moved.md"), cwd.join("build/moved.md"))
-        .expect("failed to rename moved.md into build/");
+    let (from, to) = (cwd.join("moved.md"), cwd.join("build/moved.md"));
+    fs::rename(&from, &to).expect("failed to rename moved.md into build/");
+    surface(&core, renamed(&from, &to));
 
-    let entries = poll_watcher_until(
+    let entries = poll_search_until(
         &search,
         &wakes,
-        &mut control,
         "moved.md to disappear after a rename into the ignored build/ (a timeout means the \
          rename was not forwarded as force)",
         |view| {

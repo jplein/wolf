@@ -9,7 +9,7 @@
 //! resolves, because these test bodies handle no skip.
 //!
 //! The helpers defined below are wolf-core's own: [`poll_until`] and [`poll_layout`],
-//! [`WatchControl`], [`short_tempdir`], the temp
+//! [`short_tempdir`], the temp
 //! `.md` files, the `start_core_with_*` starters and their `start_served_*` twins,
 //! [`open_conflicted_note`], the input
 //! constructors, [`ex_command`], [`insert_text`], [`self_sigkill`], [`probe_values`] and
@@ -111,94 +111,6 @@ pub fn poll_layout<C: CoreApi + ?Sized>(
         },
         |layout| done(layout),
     )
-}
-
-/// The file a [`WatchControl`] writes in its own temp directory.
-const CONTROL_FILE: &str = "control.md";
-
-/// A control watch for a case that waits on the filesystem watcher: notify's recommended watcher
-/// on a fresh temp directory, started beside the session's watch so that the two are of an age.
-/// The case's poll writes the control file with the case's change and, on a timeout, appends the
-/// control's [`verdict`](Self::verdict) to its panic.
-///
-/// On macOS, FSEvents can drop the events of a watch that predates a churn of the volume while a
-/// watch started after the churn gets its own, as `notes/known-flakes.md` records, so a control
-/// started only once a poll has timed out cannot speak for the session's watch.
-pub struct WatchControl {
-    /// The control directory, removed on drop.
-    _dir: tempfile::TempDir,
-    /// The canonical path of the control directory.
-    root: PathBuf,
-    /// The control's watcher, or why it could not start.
-    watcher: Result<notify::RecommendedWatcher, String>,
-    /// The events the watcher sends.
-    events: Receiver<notify::Result<notify::Event>>,
-    /// When [`write`](Self::write) wrote the control file.
-    written: Option<Instant>,
-}
-
-impl WatchControl {
-    /// Starts the control watch on a fresh, canonical temp directory. A watch that cannot start
-    /// is kept as its error, which [`verdict`](Self::verdict) reports.
-    pub fn start() -> Self {
-        use notify::Watcher as _;
-
-        let dir = tempfile::tempdir().expect("failed to create the control watch's temp dir");
-        let root =
-            std::fs::canonicalize(dir.path()).expect("failed to canonicalize the control dir");
-        let (tx, events) = std::sync::mpsc::channel::<notify::Result<notify::Event>>();
-        let watcher = notify::recommended_watcher(tx)
-            .and_then(|mut watcher| {
-                watcher.watch(&root, notify::RecursiveMode::NonRecursive)?;
-                Ok(watcher)
-            })
-            .map_err(|err| err.to_string());
-        Self {
-            _dir: dir,
-            root,
-            watcher,
-            events,
-            written: None,
-        }
-    }
-
-    /// Writes the control file. A watcher poll calls it as it starts, right after the case's
-    /// change.
-    pub fn write(&mut self) {
-        let path = self.root.join(CONTROL_FILE);
-        self.written = Some(Instant::now());
-        std::fs::write(&path, "c").expect("failed to write the control file");
-    }
-
-    /// What the control saw since [`write`](Self::write), for a watcher poll's timeout panic. Its
-    /// file's event says the backend delivers to a watch as old as the session's, so wolf lost
-    /// the change; no event names a stall of FSEvents, or of inotify on Linux, outside wolf.
-    pub fn verdict(&self) -> String {
-        let backend = if cfg!(target_os = "macos") {
-            "FSEvents"
-        } else {
-            "inotify"
-        };
-        if let Err(err) = &self.watcher {
-            return format!("the control watch could not start: {err}");
-        }
-        let waited = self.written.map(|t| t.elapsed()).unwrap_or_default();
-        let seen = self.events.try_iter().any(|res| {
-            res.is_ok_and(|event| event.paths.iter().any(|p| p.ends_with(CONTROL_FILE)))
-        });
-        if seen {
-            format!(
-                "a control watch started beside the session's saw its file's event within \
-                 {waited:?}, so {backend} delivers to a watch that old: wolf lost the change"
-            )
-        } else {
-            format!(
-                "a control watch started beside the session's saw no event for its file within \
-                 {waited:?} either, so this is an {backend} stall outside wolf; see \
-                 notes/known-flakes.md"
-            )
-        }
-    }
 }
 
 /// Neovim's `BASENAMELEN` (`NAME_MAX - 5`): the byte length a `//`-style swap name is

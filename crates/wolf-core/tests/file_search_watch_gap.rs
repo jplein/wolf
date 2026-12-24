@@ -7,7 +7,9 @@
 //! macOS, for a git listing, whose gap waits for the next event that lists the session again
 //! (WG2 on Linux). An unwatched listing never waits for a watch (WG4). On Linux, the inotify
 //! queue overflow that a new watch's own add causes re-lists no session that watch's catch-up
-//! stands for, and re-lists every other session, whose watch shares the queue (WG6).
+//! stands for, and re-lists every other session, whose watch shares the queue (WG6). A git
+//! listing whose root's watch is held back still lists again when the repository's state
+//! changes, while that watch is held (WG7).
 //!
 //! Each case but WG6 holds its root's watch back with `WOLF_FS_WATCH_DELAY_MS` and sets how long
 //! a listing waits for it with `WOLF_FS_WATCH_WAIT_MS`; WG6 holds nothing back and sets no
@@ -26,7 +28,8 @@
 //!   once the watch is live. WG2 on Linux measures it: were it false, WG2 would find a `rescanning
 //!   file search` with `catch_up=false` that listed `gap.md`.
 //! - P2: creating an untracked file changes none of the repository-state files a git listing
-//!   stamps. WG2 on Linux measures it the same way. No `git` runs in a root once its core starts.
+//!   stamps. WG2 on Linux measures it the same way. No `git` runs in WG2's root once its core
+//!   starts.
 //! - P3: a global `tracing` subscriber receives the `wolf_core::files` events of every thread,
 //!   the blocking pool's and an in-process session server's included. No manifest sets a static
 //!   `max_level`.
@@ -52,6 +55,8 @@
 //! | WG4 | [`an_unwatched_listing_does_not_wait`] |
 //! | WG5 | [`a_truncated_walks_catch_up_lists_nothing`] |
 //! | WG6 | `a_new_watchs_own_overflow_relists_only_other_sessions`, Linux only |
+//! | WG7 | [`a_git_add_relists_while_the_watch_is_held_back`] |
+//! | WG7s | [`a_git_add_relists_while_the_watch_is_held_back_through_server`] |
 
 mod common;
 
@@ -63,7 +68,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use common::{start_core_at, start_served_at, FlushWaiter, WatchControl, POLL_INTERVAL};
+use common::{start_core_at, start_served_at, FlushWaiter, POLL_INTERVAL};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
@@ -72,6 +77,10 @@ use wolf_core::{CoreApi, FileSearch, WakeFn};
 /// How long WG1, WG2 and WG5 hold their root's watch back: well past the listing of a tiny tree,
 /// so the case can change the tree after the listing is complete and before the watch is live.
 const GAP_DELAY: Duration = Duration::from_secs(5);
+
+/// How long WG7 holds its root's watch back: past [`LISTING_TIMEOUT`] and [`EVENT_BOUND`]
+/// together, so its watch is still held back when its re-list must have landed.
+const HELD_DELAY: Duration = Duration::from_secs(60);
 
 /// How long WG3 holds its root's watch back, which its listing waits out.
 const WAIT_DELAY: Duration = Duration::from_secs(1);
@@ -87,12 +96,8 @@ const EVENT_BOUND: Duration = Duration::from_secs(30);
 /// How long a search of a tiny tree gets to reach `complete` when nothing holds it.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How long WG2 waits for a change only the watcher surfaces, as `file_search_rescan.rs`'s
-/// `WATCHER_TIMEOUT` does.
-const WATCHER_TIMEOUT: Duration = Duration::from_secs(60);
-
 /// How long a case waits before a negative assertion: past the rescan debounce, a walk of a tiny
-/// tree and at least two of the watcher thread's `REPO_STATE_POLL`s
+/// tree and at least two of the repository-state poll's `REPO_STATE_POLL`s
 /// (`crates/wolf-core/src/files.rs`), so a re-list they start has begun by then.
 const SETTLE: Duration = Duration::from_millis(1500);
 
@@ -577,7 +582,6 @@ fn git_gap_caught_up(search: &FileSearch, root: &Path) {
 /// WG2 off macOS: the catch-up of a git listing is skipped, `gap.md` stays unlisted, and the next
 /// event lists it with the file that event names.
 fn git_gap_left_to_the_next_event(search: &FileSearch, root: &Path) {
-    let mut control = WatchControl::start();
     wait_for_event(
         root,
         "catch-up skipped",
@@ -600,16 +604,15 @@ fn git_gap_left_to_the_next_event(search: &FileSearch, root: &Path) {
     );
 
     write_text(&root.join("next.md"), "n\n");
-    control.write();
     poll_listed(
         search,
         root,
         &["gap.md", "next.md"],
-        WATCHER_TIMEOUT,
+        EVENT_BOUND,
         "a file created under the live watch did not re-list the session, which would list the \
          gap's file with it",
     )
-    .unwrap_or_else(|timeout| panic!("{timeout}; {}", control.verdict()));
+    .unwrap_or_else(|timeout| panic!("{timeout}"));
 }
 
 #[test]
@@ -942,4 +945,76 @@ fn a_new_watchs_own_overflow_relists_only_other_sessions() {
 
     drop(search_a);
     finish(core, search_b);
+}
+
+// --- WG7 -------------------------------------------------------------------------------------
+
+/// WG7's body: a git root whose watch is held back past the case's end, and a `git add` of an
+/// ignored file once the first listing is complete. Only the repository-state poll can surface
+/// it, as the change lies under `.git/` and the watch is not live, so the re-list shows that the
+/// poll does not wait for the watcher thread's watch step.
+fn held_watch_case<C: CoreApi>(start: fn(PathBuf) -> (C, FlushWaiter)) {
+    record_events();
+    let (_dir, root) = canonical_tempdir();
+    git_in(&root, &["init", "-q", "-b", "main"]);
+    write_text(&root.join(".gitignore"), "*.log\n");
+    write_text(&root.join("keep.md"), "k\n");
+    write_text(&root.join("tracked.log"), "t\n");
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["add", "-f", "tracked.log"]);
+    git_in(&root, &["commit", "-q", "-m", "fixture"]);
+    write_text(&root.join("new.log"), "n\n");
+
+    let env = EnvScope::watch(HELD_DELAY, Duration::ZERO);
+    let (core, _waiter) = start(root.clone());
+    let search = core.start_file_search(no_wake());
+    wait_complete(
+        &search,
+        &root,
+        LISTING_TIMEOUT,
+        "a listing that waits for no watch did not finish a tiny repository",
+    );
+    drop(env);
+
+    let first = displays(&search);
+    assert!(
+        first.contains("tracked.log") && first.contains("keep.md") && !first.contains("new.log"),
+        "premise: the first listing is a git listing, which lists the tracked tracked.log that a \
+         walk drops as ignored, and holds keep.md and not the untracked, ignored new.log; got \
+         {first:?}"
+    );
+
+    git_in(&root, &["add", "-f", "new.log"]);
+    poll_listed(
+        &search,
+        &root,
+        &["new.log"],
+        EVENT_BOUND,
+        "no re-list came after `git add -f new.log` while the watcher thread was held in its \
+         watch step, so the repository-state poll waits on that thread",
+    )
+    .unwrap_or_else(|timeout| panic!("{timeout}"));
+
+    let live = count(&root, "fs watch live", None);
+    let forced = count(&root, "rescanning file search", Some(("catch_up", false)));
+    assert!(
+        live == 0 && forced >= 1,
+        "new.log is listed, so this checks it came from a forced re-list while the watch was \
+         still held: got {live} `fs watch live` (above 0 means HELD_DELAY ran out, and the case \
+         proves nothing) and {forced} `rescanning file search` with catch_up=false (0 means \
+         something other than a forced re-list listed it). The root's events, in order:\n{}",
+        log_of(&root)
+    );
+
+    finish(core, search);
+}
+
+#[test]
+fn a_git_add_relists_while_the_watch_is_held_back() {
+    held_watch_case(start_core_at);
+}
+
+#[test]
+fn a_git_add_relists_while_the_watch_is_held_back_through_server() {
+    held_watch_case(start_served_at);
 }

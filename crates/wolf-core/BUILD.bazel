@@ -177,11 +177,8 @@ wolf_nvim_test(name = "file_search")
 
 wolf_nvim_test(
     name = "file_search_rescan",
-    # A watcher case that fails waits out `WATCHER_TIMEOUT`.
+    # Medium: its watcher cases settle for seconds around each change.
     size = "medium",
-    # FSEvents holds or drops the watcher's events while other processes churn the volume.
-    # See notes/known-flakes.md#file_search_rescan-the-watcher-cases
-    flaky = True,
 )
 
 wolf_nvim_test(

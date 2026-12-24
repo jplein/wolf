@@ -527,8 +527,8 @@ impl WolfCore {
         let (mru, recent_dirs, command_mru, preview_theme) = open_stores();
         let recency = RecencyWriter::spawn(runtime.handle(), mru.clone(), recent_dirs.clone());
 
-        // Routed `wolf_fs_changed` by the redraw handler; owns the `wolf-fs-watch` thread. Built on
-        // this runtime's handle so rescan walks share the traversal's blocking pool.
+        // Routed `wolf_fs_changed` by the redraw handler; owns `wolf-fs-watch` and `wolf-repo-poll`.
+        // Built on this runtime's handle so rescan walks share the traversal's blocking pool.
         let search_registry = files::SearchRegistry::new(runtime.handle().clone());
 
         // Built before the handler, which pushes the editor's colours and the drawer's terminal in.
@@ -1685,6 +1685,16 @@ impl WolfCore {
             self.runtime.handle(),
             wake,
         )
+    }
+
+    /// Hands `event` to the file-search registry's watcher as its backend's own: when it names a
+    /// path under a watched root, it is judged and forwarded as a delivered event is.
+    ///
+    /// It is for the tests alone, and a front-end never calls it. Under `WOLF_FS_WATCH_FED=1`,
+    /// read when the core starts, it is the watcher's only source, which the macOS tests use
+    /// because FSEvents' delivery is not deterministic.
+    pub fn feed_fs_event(&self, event: notify::Event) {
+        self.search_registry.feed(event);
     }
 
     /// Starts a streaming, ripgrep-backed CONTENT search under the current search
