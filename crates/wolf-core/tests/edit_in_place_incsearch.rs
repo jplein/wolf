@@ -53,13 +53,13 @@
 //!   `getmatches()` while its line is open unless something added one. `nix develop --command
 //!   tools/nvim-probe.sh --ui 40x8 --wolf --only '' --ex 'edit doc.md' --ex 'call setline(1, ["#
 //!   Search", "", "alpha one"])' --eval 'getmatches()'` printed `[]`.
-//! - P8: Neovim drops the keys typed after a `<C-c>` closes a `/` line, those of a later
+//! - P8: Neovim drops the keys typed after a `<C-c>` closes a `/` or `?` line, those of a later
 //!   `nvim_input` too, until a request such as an `nvim_eval` reaches it, so IS6 makes one through
-//!   `list_buffers` before it reads `'incsearch'`. `nix develop --command tools/nvim-probe.sh --ex
+//!   `list_buffers` before it reads the options. `nix develop --command tools/nvim-probe.sh --ex
 //!   'call setline(1, ["alpha", "beta"])' --keys '/alp<C-c>' --keys ':let g:a = 1<CR>' --eval
 //!   'len(getbufinfo({"buflisted": 1}))' --keys ':let g:b = 1<CR>' --eval '[get(g:, "a", 0),
-//!   get(g:, "b", 0)]'` printed `1` and `[0,1]`, and with `/alp<Esc>` for `/alp<C-c>` it printed
-//!   `1` and `[1,1]`.
+//!   get(g:, "b", 0)]'` printed `1` and `[0,1]`, and so it did with `?alp<C-c>` for `/alp<C-c>`;
+//!   with `/alp<Esc>` or `?alp<Esc>` for it, it printed `1` and `[1,1]`.
 //! - P9: `/alp<CR>` typed twice from line 6 lands on line 7, column 1, both times, and leaves what
 //!   the matches are found from as the first left it, so IS5's second search is followed by no
 //!   send. `nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --ex "$doc" --ex
@@ -67,6 +67,14 @@
 //!   &ignorecase, &smartcase, b:changedtick]' --ex 'call cursor(6, 1)' --keys '/alp<CR>' --eval
 //!   '[line("."), col("."), getreg("/"), v:hlsearch, &ignorecase, &smartcase, b:changedtick]'`
 //!   printed `[7,1,"alp",1,0,0,4]` twice.
+//! - P10: once `CmdlineLeave` has run and before the line runs, Neovim gives `'inccommand'` back
+//!   as it stood before `CmdlineEnter`, and leaves `'incsearch'` as the autocommands set it, so
+//!   the readings of IS6 and IS7 after a close show the user's `'inccommand'` whatever `init.lua`
+//!   gives back. `nix develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --ex 'call
+//!   setline(1, ["alpha", "beta"])' --ex 'let g:seen = []' --ex 'autocmd CmdlineEnter * noautocmd
+//!   set inccommand= noincsearch' --ex 'autocmd CmdlineLeave * call add(g:seen, v:event.cmdtype ..
+//!   &inccommand)' --keys '?alp<CR>' --keys ':let g:read = [&incsearch, &inccommand]<CR>' --eval
+//!   '[g:read, g:seen]'` printed `[[0,"nosplit"],["?",":"]]`.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -387,9 +395,10 @@ fn incsearch<C: CoreApi>(case: &Case<C>) -> String {
         .expect("probe_values returns one value per expression")
 }
 
-/// IS6: `'incsearch'` reads off during a `/` line from the page and on after its `<CR>`, `<Esc>`
-/// or `<C-c>`; a `:set noincsearch` typed from the page stands through a line; a nested `<C-r>=`
-/// line leaves it off; and a `/` line from a plain pane on the same core reads it on.
+/// IS6: `'incsearch'` and `'inccommand'` read off during a `/` or `?` line from the page and as
+/// the user's values after its `<CR>`, `<Esc>` or `<C-c>` (premises P1 and P10); a
+/// `:set noincsearch` typed from the page stands through a line; a nested `<C-r>=` line leaves
+/// `'incsearch'` off; and a `/` line from a plain pane on the same core reads it on.
 #[test]
 fn incsearch_is_held_off_only_while_a_line_from_the_page_is_open() {
     let _lock = hold_setting();
@@ -401,26 +410,34 @@ fn incsearch_is_held_off_only_while_a_line_from_the_page_is_open() {
     open_framed(core, waiter, win);
     watch_lines(&case);
 
-    for (close, name) in [
-        (key(Key::Enter), "<CR>"),
-        (key(Key::Esc), "<Esc>"),
-        (ctrl(Key::Char('c')), "<C-c>"),
-    ] {
-        ex_command(core, "call cursor(1, 1)");
-        forget_line(&case);
-        feed(core, "/alp");
-        let during = line_read(&case, "/alp").incsearch;
-        core.send_input(close);
-        // Neovim drops keys typed after a <C-c> until a request reaches it (P8), and a query takes
-        // its turn after the key, so the probe's keys run.
-        let _ = core.list_buffers();
-        let after = incsearch(&case);
-        assert_eq!(
-            (during.as_str(), after.as_str()),
-            ("0", "1"),
-            "'incsearch' must read off while /alp is typed from the page and on again once {name} \
-             closes the line; left is it at the last change and after {name}"
-        );
+    for line in ["/alp", "?alp"] {
+        for (close, name) in [
+            (key(Key::Enter), "<CR>"),
+            (key(Key::Esc), "<Esc>"),
+            (ctrl(Key::Char('c')), "<C-c>"),
+        ] {
+            ex_command(core, "call cursor(6, 1)");
+            forget_line(&case);
+            feed(core, line);
+            let during = line_read(&case, line);
+            core.send_input(close);
+            // Neovim drops keys typed after a <C-c> until a request reaches it (P8), and a query
+            // takes its turn after the key, so the probe's keys run.
+            let _ = core.list_buffers();
+            let mut read = vec![during.incsearch, during.inccommand];
+            read.extend(probe_values(
+                core,
+                &["&incsearch", "&inccommand"],
+                &case.cwd.join("options.txt"),
+            ));
+            assert_eq!(
+                read,
+                ["0", "", "1", "nosplit"],
+                "'incsearch' and 'inccommand' must read off while {line} is typed from line 6 of \
+                 the page and as the user's values once {name} closes the line (premise P1); left \
+                 is each at the last change, then each after {name}"
+            );
+        }
     }
 
     ex_command(core, "set noincsearch");
