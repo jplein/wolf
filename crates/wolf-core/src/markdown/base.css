@@ -35,6 +35,8 @@ body.wolf-markdown {
   line-height: 24px;
   word-wrap: break-word;
   text-wrap: pretty;
+  /* As the grid panes: smoothing thickens light text on a dark background. */
+  -webkit-font-smoothing: antialiased;
 }
 
 /* The first real block, skipping leading anchors; its own rule because the `:not()` is Selectors 4.

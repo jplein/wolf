@@ -3480,9 +3480,9 @@ fn manuscript_indents_by_a_named_whole_number_of_cells() {
     );
 }
 
-/// The body is set in Source Serif 4 over a serif fallback and wraps with `text-wrap: pretty`,
-/// headings in Source Sans 3 at weight 600, and code in Source Code Pro ahead of a monospace
-/// stack, as specs/markdown-stylesheet.md#faces says.
+/// The body is set in Source Serif 4 over a serif fallback, wraps with `text-wrap: pretty` and
+/// turns font smoothing off, headings are in Source Sans 3 at weight 600, and code in Source Code
+/// Pro ahead of a monospace stack, as specs/markdown-stylesheet.md#faces says.
 #[test]
 fn body_headings_and_code_are_set_in_the_source_families() {
     let css = rendered_stylesheet();
@@ -3504,6 +3504,13 @@ fn body_headings_and_code_are_set_in_the_source_families() {
         body.get("text-wrap").map(String::as_str),
         Some("pretty"),
         "`body.wolf-markdown` must declare `text-wrap: pretty`; its declarations are {body:?}"
+    );
+    assert_eq!(
+        body.get("-webkit-font-smoothing").map(String::as_str),
+        Some("antialiased"),
+        "`body.wolf-markdown` must declare `-webkit-font-smoothing: antialiased`, or WebKit on \
+         macOS thickens the preview's text past the grid panes' weight; its declarations are \
+         {body:?}"
     );
 
     for &(heading, _, _) in HEADING_SCALE {
