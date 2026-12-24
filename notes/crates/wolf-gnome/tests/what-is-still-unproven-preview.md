@@ -26,7 +26,7 @@ Last verified at commit `18aeac9940654a279985621d05dd73a77452768e`.
 
   That a glyph is drawn from it is inferred from the font stack, which the bundled families win over system fonts by spec, and not measured: OCR reads no font, and a host-fallback comparison is host-dependent, since WebKit's sandbox does not bind the devShell's `FONTCONFIG_FILE`. For Latin Modern Math alone it is measured: deleting its rule from the `CSSOM` moved a `Latin Modern Math` span 598.58 → 662.20 px.
 
-- **A table cell's superscript.** No DOM test judges whether a superscript's or a subscript's box in a table cell stays inside its line ([Superscript leading](../../../../specs/markdown-stylesheet.md#superscript-leading)). `MEASURE_SCRIPT` in [`dom_metrics.rs`](../../../../crates/wolf-core/src/markdown/dom_metrics.rs) gives each script to its nearest block, and a `th` or `td` is a block it never walks. The grid is still guarded by `check_borders`'s `BorderCompensation` height for a table, `2 * BASELINE_PX` a row and one pixel more.
+- **A table cell's subscript.** `check` in [`dom_metrics.rs`](../../../../crates/wolf-core/src/markdown/dom_metrics.rs) judges a subscript in a table cell against its cell's line as it judges a superscript there ([Superscript leading](../../../../specs/markdown-stylesheet.md#superscript-leading)), but no stylesheet fixture holds one, so neither engine's DOM test lays one out.
 
 - **A footnote definition in a quote or a list item.** No stylesheet fixture holds one, so that its label floats beside its first paragraph there, as it did in a `WKWebView` render of `> [^1]: …` and `- [^2]: …`, whose notes each read one line tall, is a reading no test repeats, and WebKitGTK was not probed.
 
