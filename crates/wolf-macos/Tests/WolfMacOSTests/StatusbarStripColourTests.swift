@@ -257,10 +257,9 @@ final class StatusbarStripColourTests: XCTestCase {
   /// With Lighthouse active, a preview's strip is `Normal`'s background while its web view
   /// occludes its grid, so the grid's frame is never read, in dark and in light.
   ///
-  /// `previewDidFinishLoad(win:navigation:)`, given no navigation, stands in for WebKit's
-  /// `didFinish`, which never comes where the gate runs (see `PreviewViewFixture`), and marks the
-  /// preview loaded, so `PaneOcclusion` skips its grid. The grid block sampled is the source
-  /// pane's, in the other half.
+  /// `previewDidFinishLoad(win:navigation:)`, given no navigation, marks the preview loaded
+  /// without waiting for WebKit's `didFinish`, so `PaneOcclusion` skips its grid. The grid block
+  /// sampled is the source pane's, in the other half.
   func testAnOccludedPreviewStripMatchesLighthousesNormalInDarkAndLight() throws {
     guard let lighthouse = try stageLighthouse() else { return }
     guard let fixture = PreviewViewFixture(initLua: lighthouse.initLua) else { return }
