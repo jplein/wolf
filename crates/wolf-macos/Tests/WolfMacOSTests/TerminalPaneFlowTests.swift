@@ -27,16 +27,18 @@ final class TerminalPaneFlowTests: XCTestCase {
     let session = handle.open_terminal(editorWin, splitVertical, "exec /bin/sh")
     XCTAssertNotEqual(session, 0, "open_terminal must start a session in a split")
     guard session != 0 else { return }
+    var terminalWin: Int64 = 0
     let opened = fixture.wake {
-      container.paneCount == 2 && fixture.view(showing: session) != nil
-        && container.activeTerminal == session
+      terminalWin = fixture.window(showing: session)
+      return container.paneCount == 2 && fixture.view(showing: session) != nil
+        && container.activeTerminal == session && terminalWin != 0
     }
     XCTAssertTrue(
       opened,
-      "the split must become a second, focused pane showing the session: \(container.paneCount)"
-        + " pane(s), active terminal \(String(describing: container.activeTerminal))")
+      "the split must become a second, focused pane showing the session in a window core"
+        + " reports: \(container.paneCount) pane(s), active terminal"
+        + " \(String(describing: container.activeTerminal)), window \(terminalWin)")
     guard opened else { return }
-    let terminalWin = fixture.window(showing: session)
 
     fixture.terminalChord("h", to: session)
     let left = fixture.wake {

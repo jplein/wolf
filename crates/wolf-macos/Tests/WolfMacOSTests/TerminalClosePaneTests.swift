@@ -27,8 +27,9 @@ final class TerminalClosePaneTests: XCTestCase {
     fixture.handle.windows().map { $0.win() }
   }
 
-  /// Opens the drawer and waits until its session `s` shows in the strip and the container's
-  /// active pane is the drawer; the session, or 0 with the test failed.
+  /// Opens the drawer and waits until its session `s` shows in the strip, the container's
+  /// active pane is the drawer and core reports the drawer's window; the session, or 0 with the
+  /// test failed.
   private func openDrawer(_ fixture: TerminalViewFixture) -> UInt64 {
     let handle = fixture.handle
     let container = fixture.container
@@ -38,13 +39,15 @@ final class TerminalClosePaneTests: XCTestCase {
       session = Array(handle.live_terminals()).first ?? 0
       guard session != 0, let view = fixture.view(showing: session) else { return false }
       return fixture.isInDrawerStrip(view) && container.activeTerminal == session
+        && fixture.window(showing: session) != 0
     }
     XCTAssertTrue(
       opened,
-      "premise: toggle_terminal() must show the drawer's session in the strip, focused: live"
-        + " \(Array(handle.live_terminals())), terminal views"
+      "premise: toggle_terminal() must show the drawer's session in the strip, focused, in a"
+        + " window core reports: live \(Array(handle.live_terminals())), terminal views"
         + " \(fixture.terminalViews.map { ($0.session, $0.frame) }), active terminal"
-        + " \(String(describing: container.activeTerminal))")
+        + " \(String(describing: container.activeTerminal)), window"
+        + " \(fixture.window(showing: session))")
     return opened ? session : 0
   }
 

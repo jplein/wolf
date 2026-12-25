@@ -22,7 +22,7 @@ final class TerminalPickerFlowTests: XCTestCase {
   private let home = FileManager.default.homeDirectoryForCurrentUser.path
 
   /// Opens the drawer and waits until a session other than `except` shows in its strip as the
-  /// active pane; the session, or 0 with the test failed.
+  /// active pane and core reports the drawer's window; the session, or 0 with the test failed.
   private func openDrawer(_ fixture: TerminalViewFixture, except: Set<UInt64> = []) -> UInt64 {
     let handle = fixture.handle
     let container = fixture.container
@@ -32,13 +32,15 @@ final class TerminalPickerFlowTests: XCTestCase {
       session = Array(handle.live_terminals()).first { !except.contains($0) } ?? 0
       guard session != 0, let view = fixture.view(showing: session) else { return false }
       return fixture.isInDrawerStrip(view) && container.activeTerminal == session
+        && fixture.window(showing: session) != 0
     }
     XCTAssertTrue(
       opened,
-      "premise: toggle_terminal() must show a new session in the drawer strip, focused: live"
-        + " \(Array(handle.live_terminals())), terminal views"
+      "premise: toggle_terminal() must show a new session in the drawer strip, focused, in a"
+        + " window core reports: live \(Array(handle.live_terminals())), terminal views"
         + " \(fixture.terminalViews.map { ($0.session, $0.frame) }), active terminal"
-        + " \(String(describing: container.activeTerminal))")
+        + " \(String(describing: container.activeTerminal)), window"
+        + " \(fixture.window(showing: session))")
     return opened ? session : 0
   }
 

@@ -92,7 +92,11 @@ final class TerminalViewFixture {
     view.frame.minY >= container.bounds.height / 2
   }
 
-  /// The window whose buffer is `session`'s placeholder, or 0.
+  /// The window of `handle.windows()` whose buffer is `session`'s placeholder, or 0.
+  ///
+  /// `handle.windows()` names a window once a redraw reports it, which can come after the
+  /// `wolf_windows` report that shows the session in a pane, so a test that keeps the window
+  /// waits until this is non-zero.
   func window(showing session: UInt64) -> Int64 {
     handle.windows().map { $0.win() }.first { handle.win_buffer($0).terminal() == session } ?? 0
   }
