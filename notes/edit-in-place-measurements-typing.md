@@ -261,7 +261,7 @@ The orchestrator found three causes of the freeze, each read in the page. The pa
    With it deleted, the last-block edge rule, whose selector has `:has(~ *:not(.wolf-src))`, and `math.css`'s rules with `:has(>` cost nothing that could be measured. The class `wolf-beside-p` replaced the rule ([Selector cost](../specs/markdown-stylesheet.md#selector-cost)).
 
 2. **A block that gets shorter lays out every block below it.** A slot that lost a row, a unit that was hidden and a unit that was left each cost a layout of every paragraph below them, and a block that got taller cost 2 ms. `text-wrap: pretty` on the body makes a paragraph's layout about six times dearer: a layout of the whole body took 389 ms with it and 61 ms with `text-wrap: wrap`.
-3. **The page logic does work in proportion to the document at each call.** `measure()` adds a probe node to the body and removes it at each `present()`, and `view()`, `apply()`, `hit()` and `paint()` each walk every node of the body.
+3. **The page logic does work in proportion to the document at each call.** `measure()` adds a probe node to the body and removes it at each `present()` but a turn to or from the window shown whole once a cell is drawn, which takes the drawn cell, and `view()`, `apply()`, `hit()` and `paint()` each walk every node of the body.
 
 ### What changed the second cause
 
