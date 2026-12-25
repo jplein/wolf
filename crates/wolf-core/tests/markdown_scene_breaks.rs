@@ -21,7 +21,14 @@
 //! | S10 | [`html_blocks_with_more_than_comments_are_blocks`] |
 //! | S11 | [`a_scene_end_before_a_marker_closes_its_gap`] |
 
-use wolf_core::render_body;
+use wolf_core::markdown::parts::without_parts;
+use wolf_core::markdown::BlockHighlight;
+
+/// [`wolf_core::render_body`] with the parts taken out: no test here is of the parts, which
+/// `markdown_parts.rs` covers.
+fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
+    without_parts(&wolf_core::render_body(source, code_highlights))
+}
 
 /// The class a scene marker opens with.
 const MARKER: &str = "wolf-scene-marker";

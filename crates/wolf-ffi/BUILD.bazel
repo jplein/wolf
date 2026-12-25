@@ -40,9 +40,11 @@ _WOLF_FFI_DEPS = [
     "@crates//:tracing",
 ]
 
-# wolf-core's stylesheet and active-range fixtures, which lib.rs compiles in for the macOS tests.
+# wolf-core's stylesheet, active-range and parts fixtures, which lib.rs compiles in for the macOS
+# tests.
 _WOLF_FFI_COMPILE_DATA = [
     "//crates/wolf-core:active_range_fixtures",
+    "//crates/wolf-core:part_fixtures",
     "//crates/wolf-core:stylesheet_fixtures",
 ]
 
@@ -266,8 +268,14 @@ rust_test(
     name = "dom_metrics_bridge",
     srcs = ["tests/dom_metrics_bridge.rs"],
     crate_root = "tests/dom_metrics_bridge.rs",
-    data = ["//crates/wolf-core:stylesheet_fixtures"],
+    data = [
+        "//crates/wolf-core:active_range_fixtures",
+        "//crates/wolf-core:part_fixtures",
+        "//crates/wolf-core:stylesheet_fixtures",
+    ],
     env = {
+        "WOLF_TEST_ACTIVE_RANGE_FIXTURES": "$(rootpaths //crates/wolf-core:active_range_fixtures)",
+        "WOLF_TEST_PART_FIXTURES": "$(rootpaths //crates/wolf-core:part_fixtures)",
         "WOLF_TEST_STYLESHEET_FIXTURES": "$(rootpaths //crates/wolf-core:stylesheet_fixtures)",
     },
     size = "small",

@@ -22,9 +22,10 @@ use serde::Deserialize;
 /// [`check`].
 ///
 /// It walks the body's blocks in pre-order, ignoring the `.wolf-src` position markers and each
-/// footnote definition's label, and descending into block quotes, lists, list items and footnote
-/// definitions. It reports each block's border box, margins, paddings, indent, alignment,
-/// leading, face, first code element and line boxes, and the box of each superscript and
+/// footnote definition's label, reading each part among the body's children as the blocks it
+/// holds (specs/markdown-stylesheet.md#parts), and descending into block quotes, lists, list items
+/// and footnote definitions. It reports each block's border box, margins, paddings, indent,
+/// alignment, leading, face, first code element and line boxes, and the box of each superscript and
 /// subscript whose nearest block it is, or for a table one of its cells, with whether it is a
 /// footnote reference, whether a point at the centre of a link in one hits that link, or `null`
 /// for none in the viewport, and the cell's tag, first word, border-box top, top border, top
@@ -142,9 +143,23 @@ const note = (el) => {
   return { ...box(glyphs), space };
 };
 const CONTAINERS = 'blockquote, ul, ol, li, div.footnote-definition';
+const opening = document.body.firstChild;
+const key = opening && opening.nodeType === Node.ELEMENT_NODE
+  ? opening.getAttribute('data-wolf-key')
+  : null;
+// A part among the body's children is read as the blocks it holds, which are the page's.
+// See specs/markdown-stylesheet.md#tests
+const isPart = (el) =>
+  el.parentNode === document.body &&
+  el.localName === 'wolf-part' &&
+  el.getAttribute('data-wolf-part') === key;
 const blocks = [];
 const walk = (parentElement, parent) => {
   for (const el of parentElement.children) {
+    if (isPart(el)) {
+      walk(el, parent);
+      continue;
+    }
     // A floated label computes as a block, and is read as its definition's note.
     if (!isBlock(el) || el.matches(LABEL)) {
       continue;
@@ -592,8 +607,8 @@ pub enum CheckError {
     /// The metrics are not [`MEASURE_SCRIPT`]'s JSON.
     Metrics(serde_json::Error),
     /// The page's top-level blocks are not the ones the fixture declares, so the page is not the
-    /// fixture's, as with an empty body, an extra wrapper or a missing block, which may break no
-    /// rule.
+    /// fixture's, as with an empty body, a wrapper that is no part or a missing block, which may
+    /// break no rule.
     Blocks {
         /// The tags the fixture's `blocks` line declares, in order.
         declared: Vec<String>,

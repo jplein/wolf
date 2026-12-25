@@ -49,11 +49,30 @@
 
 use std::collections::{HashMap, HashSet};
 
+use wolf_core::markdown::parts::without_parts;
 use wolf_core::markdown::unit_key;
 use wolf_core::{
-    code_blocks, render_html, render_html_with_highlights, theme_css, BlockHighlight,
-    HighlightSpan, HighlightStyle, PreviewTheme,
+    code_blocks, theme_css, BlockHighlight, HighlightSpan, HighlightStyle, PreviewTheme,
 };
+
+/// [`wolf_core::render_html`] with the parts taken out: no test here is of the parts, which
+/// `markdown_parts.rs` covers.
+fn render_html(source: &str, theme: PreviewTheme) -> String {
+    without_parts(&wolf_core::render_html(source, theme))
+}
+
+/// [`wolf_core::render_html_with_highlights`] with the parts taken out, as [`render_html`].
+fn render_html_with_highlights(
+    source: &str,
+    theme: PreviewTheme,
+    code_highlights: &[Option<BlockHighlight>],
+) -> String {
+    without_parts(&wolf_core::render_html_with_highlights(
+        source,
+        theme,
+        code_highlights,
+    ))
+}
 
 /// The per-line/per-100-column marker id substring for hard line `line` (1-based)
 /// and 0-based character column `col`, in the `id="wl-{L}-{C}"` anchor scheme.
@@ -744,10 +763,13 @@ const HEADING_MARGINS: &[(&str, i32, i32)] = &[
 const GRID_SELECTORS: &[&str] = &[
     "body.wolf-markdown",
     "body.wolf-markdown > *:not(.wolf-src):not(*:not(.wolf-src) ~ *)",
+    "body.wolf-markdown > wolf-part.wolf-first-part > *:not(.wolf-src):not(*:not(.wolf-src) ~ *)",
     "body.wolf-markdown > *:last-child",
+    "body.wolf-markdown > wolf-part.wolf-last-part > *:last-child",
     // The general last-block rule: trivially on-grid, but listed so its deletion fails loudly and
     // its anchor-skipping spelling is not "simplified" back to `:last-child`.
     "body.wolf-markdown > *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))",
+    "body.wolf-markdown > wolf-part.wolf-last-part > *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))",
     "p",
     // The paragraph rule's zero: trivially on-grid, but listed so its deletion fails loudly.
     "p.wolf-precedes-p",
@@ -1866,6 +1888,22 @@ fn every_vertical_dimension_is_on_the_baseline_grid() {
         "{} vertical dimension(s) are off the {BASELINE}px baseline grid:\n  - {}",
         violations.len(),
         violations.join("\n  - ")
+    );
+}
+
+/// R1. A part's rule declares `display: block` and nothing more, so a part lays out as nothing
+/// and contains and stacks nothing (specs/markdown-stylesheet.md#parts).
+#[test]
+fn the_part_rule_declares_display_alone() {
+    let css = rendered_stylesheet();
+    let decls = rule_decls(&css, "body.wolf-markdown wolf-part");
+    let wanted = HashMap::from([("display".to_string(), "block".to_string())]);
+    assert_eq!(
+        decls, wanted,
+        "the declarations base.css gives `body.wolf-markdown wolf-part`, left, must be \
+         `display: block` alone, right. None means the rule is gone or its selector changed; \
+         another value or another property gives a part a box of its own, a containing block or \
+         a stacking context"
     );
 }
 

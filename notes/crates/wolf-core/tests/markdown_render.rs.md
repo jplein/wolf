@@ -16,7 +16,7 @@ A naive `body.wolf-markdown > *:first-child { margin-top: 0 }` matches that span
 
 `base.css` spells the opening-block rule `body.wolf-markdown > *:not(.wolf-src):not(*:not(.wolf-src) ~ *)`: not an anchor, and no non-anchor sibling precedes it. That skips a leading anchor run of any length. `flush_before(usize::MAX)` emits trailing anchors after the last block, so a naive `:last-child` matches an anchor too. Each margin is a whole number of baselines, so the grid sweep cannot see either failure.
 
-These tests pin the outcome by parsing the emitted body into its child list and resolving the cascade against it. They are agnostic about how the outcome is achieved: any selector shape that skips the anchors passes, and so would a renderer that stopped emitting a leading anchor.
+These tests pin the outcome by parsing the emitted body, with its [parts](../../../../specs/markdown-stylesheet.md#parts) taken out, into its child list and resolving the cascade against it, so they judge each rule's form for a block among the body's children; the DOM tests judge the parts' forms in a laid-out page. They are agnostic about how the outcome is achieved: any selector shape that skips the anchors passes, and so would a renderer that stopped emitting a leading anchor.
 
 ## Inline column anchors
 

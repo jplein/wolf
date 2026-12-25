@@ -1489,6 +1489,12 @@ mod ffi {
         // A free fn needing no live core, which the app does not call: a line per violation of
         // fixture `fixture` that `check` finds in `readings`, or one saying why it judged nothing.
         fn wolf_ffi_active_range_check(fixture: String, readings: String) -> Vec<String>;
+        // A free fn needing no live core, which the app does not call: the script of wolf-core's
+        // parts check `check`, `tree`, `layout` or `cost`, or "" for another name.
+        fn wolf_ffi_parts_script(check: String) -> String;
+        // A free fn needing no live core, which the app does not call: no line when wolf-core's
+        // parts check `check` passes `reading`, else the line it fails it with.
+        fn wolf_ffi_parts_check(check: String, reading: String) -> Vec<String>;
         // A free fn needing no live core, which the app does not call: the page core composes for
         // Markdown `source` under `root_style`, which tools/webview-probe.sh loads on macOS.
         fn wolf_ffi_markdown_page(source: String, root_style: String) -> String;
@@ -4017,6 +4023,153 @@ fn active_range_fixture(name: &str) -> Option<&'static str> {
         .iter()
         .find(|&&(fixture, _)| fixture == name)
         .map(|&(_, text)| text)
+}
+
+/// The parts fixtures of wolf-core's `tests/testdata/parts/`, each by its file stem, which the
+/// tree check of [`wolf_ffi_parts_script`] reads with the stylesheet and active-range fixtures.
+const PART_FIXTURES: [(&str, &str); 17] = [
+    (
+        "b-left-open-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/b-left-open-inline.markdown"),
+    ),
+    (
+        "br-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/br-inline.markdown"),
+    ),
+    (
+        "comment-only",
+        include_str!("../../wolf-core/tests/testdata/parts/comment-only.markdown"),
+    ),
+    (
+        "details-over-blocks",
+        include_str!("../../wolf-core/tests/testdata/parts/details-over-blocks.markdown"),
+    ),
+    (
+        "div-end-alone",
+        include_str!("../../wolf-core/tests/testdata/parts/div-end-alone.markdown"),
+    ),
+    (
+        "div-in-one-block",
+        include_str!("../../wolf-core/tests/testdata/parts/div-in-one-block.markdown"),
+    ),
+    (
+        "div-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/div-inline.markdown"),
+    ),
+    (
+        "div-left-open",
+        include_str!("../../wolf-core/tests/testdata/parts/div-left-open.markdown"),
+    ),
+    (
+        "div-left-open-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/div-left-open-inline.markdown"),
+    ),
+    (
+        "no-raw-markup",
+        include_str!("../../wolf-core/tests/testdata/parts/no-raw-markup.markdown"),
+    ),
+    (
+        "part-end-tag",
+        include_str!("../../wolf-core/tests/testdata/parts/part-end-tag.markdown"),
+    ),
+    (
+        "part-start-tag",
+        include_str!("../../wolf-core/tests/testdata/parts/part-start-tag.markdown"),
+    ),
+    (
+        "span-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/span-inline.markdown"),
+    ),
+    (
+        "span-left-open",
+        include_str!("../../wolf-core/tests/testdata/parts/span-left-open.markdown"),
+    ),
+    (
+        "style-left-open",
+        include_str!("../../wolf-core/tests/testdata/parts/style-left-open.markdown"),
+    ),
+    (
+        "sup-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/sup-inline.markdown"),
+    ),
+    (
+        "table-cell-left-open",
+        include_str!("../../wolf-core/tests/testdata/parts/table-cell-left-open.markdown"),
+    ),
+];
+
+/// What [`wolf_ffi_parts_check`] answers when the check panics: a line, so that a panic never
+/// reads as the empty answer that passes.
+const PARTS_CHECK_PANICKED: &str = "the parts check panicked, so it judged nothing";
+
+/// Every fixture the tree check reads, as `dir/stem` beside its text, sorted by that name: the
+/// stylesheet, active-range and parts fixtures of wolf-core's `tests/testdata/`.
+fn tree_sources() -> Vec<(String, &'static str)> {
+    let mut sources: Vec<(String, &'static str)> = [
+        ("stylesheet", &DOM_FIXTURES[..]),
+        ("active-range", &ACTIVE_RANGE_FIXTURES[..]),
+        ("parts", &PART_FIXTURES[..]),
+    ]
+    .into_iter()
+    .flat_map(|(dir, fixtures)| {
+        fixtures
+            .iter()
+            .map(move |&(stem, text)| (format!("{dir}/{stem}"), text))
+    })
+    .collect();
+    sources.sort();
+    sources
+}
+
+/// Returns the script of the parts check `check` of
+/// [`wolf_core::markdown::part_metrics`], which a stylesheet test runs in a loaded preview page
+/// as the body of an async function: [`wolf_core::markdown::part_metrics::tree_script`] over
+/// every fixture [`tree_sources`] gives for `tree`, and
+/// [`wolf_core::markdown::part_metrics::layout_script`] or
+/// [`wolf_core::markdown::part_metrics::cost_script`] for `layout` or `cost`. It returns the
+/// empty string for another name.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_parts_script(check: String) -> String {
+    guarded(None, String::new(), || {
+        use wolf_core::markdown::part_metrics;
+        match check.as_str() {
+            "tree" => {
+                let sources = tree_sources();
+                let named: Vec<(&str, &str)> = sources
+                    .iter()
+                    .map(|(name, text)| (name.as_str(), *text))
+                    .collect();
+                part_metrics::tree_script(&named)
+            }
+            "layout" => part_metrics::layout_script(),
+            "cost" => part_metrics::cost_script(),
+            _ => String::new(),
+        }
+    })
+}
+
+/// Judges `reading`, the JSON that the script of [`wolf_ffi_parts_script`] for `check` returned
+/// in a loaded preview page, through that check of [`wolf_core::markdown::part_metrics`]: no line
+/// when it passes the reading, the one line it fails it with when it does not, and a line for a
+/// name that is no check's, so only the empty answer is a pass.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests call; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_parts_check(check: String, reading: String) -> Vec<String> {
+    guarded(None, vec![PARTS_CHECK_PANICKED.to_owned()], || {
+        use wolf_core::markdown::part_metrics;
+        let judged = match check.as_str() {
+            "tree" => part_metrics::tree_check(&reading),
+            "layout" => part_metrics::layout_check(&reading),
+            "cost" => part_metrics::cost_check(&reading),
+            _ => Err(format!("no parts check is named {check:?}")),
+        };
+        judged.err().into_iter().collect()
+    })
 }
 
 /// Returns the page core composes for the Markdown `source` under the root style `root_style`:

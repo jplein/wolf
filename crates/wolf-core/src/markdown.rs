@@ -286,9 +286,26 @@
 //!   the markup the page shows and a code block's text before it is hidden in markup;
 //! - an adapter after it that adds, drops or rewrites text, or writes text in raw HTML, records
 //!   that text in the projection too;
-//! - core's own spans, the marker, unit and key spans, hold no text;
+//! - core's own spans, the marker, unit and key spans, and the parts' tags hold no text;
 //! - the page logic leaves out of a unit's rendered text exactly what core does not record: text
 //!   under `math` or the slot, and the line ends between a table's rows.
+//!
+//! ## Parts
+//!
+//! Every top-level block of a body stands in a part, with the markers flushed before it, as
+//! `specs/markdown-stylesheet.md#parts` specifies, so that a block that changes lays out its own
+//! part and not every block below it. What a later change must keep:
+//!
+//! - [`parts::cuts`] ends a part only where it reads nothing of the document's raw markup open,
+//!   and the last part takes its end tag only then, so that no part's end tag closes an element
+//!   a document left open and no part starts inside one.
+//! - [`parts::PartWriter`] runs after [`UnitBounds`] and before [`MarkerInjector`], so that the
+//!   markers the injector flushes at a block's `Start` stand in the block's part; the adapters
+//!   after it pass the parts' tags through.
+//! - The renderer classes the first and the last part that holds an element, which the edge
+//!   rules select, so that they reach the first and the last block past a part of comments
+//!   alone, and no rule of `base.css` finds a part by its place among the body's children
+//!   (specs/markdown-stylesheet.md#selector-cost).
 
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
@@ -311,6 +328,8 @@ pub mod active_range_metrics;
 pub mod dom_metrics;
 pub mod hit;
 pub mod long_document;
+pub mod part_metrics;
+pub mod parts;
 pub mod presentation;
 pub mod projection;
 pub mod slice;
@@ -1002,25 +1021,29 @@ pub fn render_html_with_highlights(
 /// Passing `&[]` makes every block plain.
 ///
 /// The render pipeline is `offset_iter → HeadingIdAssigner → MathRenderer → Projector →
-/// CodeHighlighter → UnitBounds → MarkerInjector → ParagraphClasser → UnitAttributes →
-/// FootnoteWriter → html::push_html`:
+/// CodeHighlighter → UnitBounds → PartWriter → MarkerInjector → ParagraphClasser →
+/// UnitAttributes → FootnoteWriter → html::push_html`:
 /// `CodeHighlighter` runs BEFORE `MarkerInjector` so the injector still sees the
 /// real block-level `Start(CodeBlock)` (its flush trigger). The highlighter passes
 /// `Start`/`End` through untouched and swaps only interior `Text` for an
 /// `Event::InlineHtml` of the highlighted markup, so the `<pre><code
 /// class="language-xxx">` wrapper is unaffected and no marker ever lands inside
 /// `<pre>`. `UnitBounds` adds the unit spans and comments before the injector, whose markers
-/// would otherwise read as a run's inline content. `ParagraphClasser`, `UnitAttributes` and
-/// `FootnoteWriter` come last because they turn block `Start`s into raw HTML, and
-/// `MarkerInjector` must still see each `Start` to flush and defer markers at it. `Projector`
-/// records the projection after `MathRenderer`, so it sees math as the markup the page shows,
-/// and before `CodeHighlighter`, which would hide a block's text in markup.
+/// would otherwise read as a run's inline content. [`parts::PartWriter`] writes the parts' tags
+/// after `UnitBounds`, whose leaf walk would read them as a run, and before `MarkerInjector`, so
+/// the markers it flushes at a block's `Start` follow the tag of the block's part.
+/// `ParagraphClasser`, `UnitAttributes` and `FootnoteWriter` come last because they turn block
+/// `Start`s into raw HTML, and `MarkerInjector` must still see each `Start` to flush and defer
+/// markers at it. `Projector` records the projection after `MathRenderer`, so it sees math as
+/// the markup the page shows, and before `CodeHighlighter`, which would hide a block's text in
+/// markup.
 ///
 /// A caller renders text whose final newline ends its last line, as [`unit_table`] counts
 /// lines, so that the tags name the lines of the buffer the text holds.
 ///
 /// The body opens with a `.wolf-src` span that declares [`unit_key`], which every unit tag in
-/// it carries (specs/markdown-stylesheet.md#the-key).
+/// it carries (specs/markdown-stylesheet.md#the-key), and everything after it stands in the
+/// body's parts ([`parts`]).
 #[must_use]
 pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
     render_body_with_projection(source, code_highlights).body
@@ -1064,7 +1087,10 @@ pub fn render_body_with_projection(
     let with_code = CodeHighlighter::new(projected, code_highlights);
     // Before MarkerInjector, whose markers would otherwise read as a run's inline content.
     let bounded = UnitBounds::new(with_code, &walk);
-    let injector = MarkerInjector::new(bounded, markers, source);
+    let cuts = parts::cuts(source, options, &walk);
+    // Before MarkerInjector, which flushes a block's markers at its `Start`, after the part's tag.
+    let parted = parts::PartWriter::new(bounded, &cuts);
+    let injector = MarkerInjector::new(parted, markers, source);
     let (neighbours, notes) = paragraph_neighbours(source, options);
     // After MarkerInjector, which flushes and defers markers at the real `Start(Paragraph)`.
     let classed = ParagraphClasser::new(injector, neighbours, walk.names(LeafKind::Paragraph));
@@ -1074,6 +1100,7 @@ pub fn render_body_with_projection(
 
     let mut body = key_span();
     html::push_html(&mut body, noted);
+    body.push_str(cuts.closing());
     RenderedBody {
         body,
         units: walk.units,
@@ -2913,6 +2940,25 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    /// [`super::render_html`] with the parts taken out, as every test here reads a page: none is
+    /// of the parts, which `tests/markdown_parts.rs` covers.
+    fn render_html(source: &str, theme: PreviewTheme) -> String {
+        parts::without_parts(&super::render_html(source, theme))
+    }
+
+    /// [`super::render_html_with_highlights`] with the parts taken out, as [`render_html`].
+    fn render_html_with_highlights(
+        source: &str,
+        theme: PreviewTheme,
+        code_highlights: &[Option<BlockHighlight>],
+    ) -> String {
+        parts::without_parts(&super::render_html_with_highlights(
+            source,
+            theme,
+            code_highlights,
+        ))
+    }
 
     /// `desired_markers` emits one column-zero marker per hard line, in ascending
     /// byte order, for a simple three-line source.

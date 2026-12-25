@@ -15,10 +15,17 @@
 //! | H6 | [`the_colour_properties_carry_each_colour_by_name`] |
 //! | H7 | [`the_link_decoration_and_the_scheme_follow_the_colours`] |
 
+use wolf_core::markdown::parts::without_parts;
 use wolf_core::markdown::{
-    preview_colour_properties, preview_head, preview_page, render_body, PreviewTheme,
+    preview_colour_properties, preview_head, preview_page, BlockHighlight, PreviewTheme,
 };
 use wolf_core::{PreviewColours, Rgb};
+
+/// [`wolf_core::markdown::render_body`] with the parts taken out: no test here is of the parts,
+/// which `markdown_parts.rs` covers.
+fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
+    without_parts(&wolf_core::markdown::render_body(source, code_highlights))
+}
 
 /// The tag a page's body opens with.
 const BODY_TAG: &str = "<body class=\"wolf-markdown\">";

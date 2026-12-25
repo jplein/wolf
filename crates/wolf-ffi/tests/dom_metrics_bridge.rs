@@ -4,10 +4,14 @@
 //! `wolf_ffi_dom_check` answers a line per violation `check` finds, and a line for whatever
 //! leaves it judging nothing, so only the empty answer passes. `wolf_ffi_swap_script` crosses
 //! wolf-core's swap check's `script`, and `wolf_ffi_swap_check` answers no line where its `check`
+//! passes a reading and the line it fails one with. `wolf_ffi_parts_script` crosses each of
+//! wolf-core's parts checks' scripts, the tree check's over every stylesheet, active-range and
+//! parts fixture of its directories, and `wolf_ffi_parts_check` answers no line where that check
 //! passes a reading and the line it fails one with.
 //!
 //! Each case compares the bridge's answer with core's own for the same input, so it checks the
-//! crossing and not the rules, which wolf-core's `markdown_dom_metrics.rs` covers.
+//! crossing and not the rules, which wolf-core's `markdown_dom_metrics.rs`,
+//! `markdown_swap_metrics.rs` and `markdown_part_metrics.rs` cover.
 //!
 //! Needs no Neovim.
 
@@ -15,27 +19,41 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
-use wolf_core::markdown::swap_metrics;
+use wolf_core::markdown::{part_metrics, swap_metrics};
 use wolf_ffi::{
     wolf_ffi_dom_check, wolf_ffi_dom_fixture, wolf_ffi_dom_fixture_names,
-    wolf_ffi_dom_measure_script, wolf_ffi_swap_check, wolf_ffi_swap_script,
+    wolf_ffi_dom_measure_script, wolf_ffi_parts_check, wolf_ffi_parts_script, wolf_ffi_swap_check,
+    wolf_ffi_swap_script,
 };
 
 /// The variable Bazel names wolf-core's stylesheet fixtures' runfiles in, separated by spaces.
 const FIXTURES_ENV: &str = "WOLF_TEST_STYLESHEET_FIXTURES";
 
-/// Every `.markdown` fixture of wolf-core's `tests/testdata/stylesheet/` as (file stem, text),
-/// sorted by stem: under Bazel the runfiles [`FIXTURES_ENV`] lists, relative to the test's
-/// working directory, else the directory beside `CARGO_MANIFEST_DIR`. Panics as a premise when
-/// it finds none, so that no test over them passes on an empty read.
+/// The variable Bazel names wolf-core's active-range fixtures' runfiles in, separated by spaces.
+const ACTIVE_RANGE_FIXTURES_ENV: &str = "WOLF_TEST_ACTIVE_RANGE_FIXTURES";
+
+/// The variable Bazel names wolf-core's parts fixtures' runfiles in, separated by spaces.
+const PART_FIXTURES_ENV: &str = "WOLF_TEST_PART_FIXTURES";
+
+/// Every `.markdown` fixture of wolf-core's `tests/testdata/stylesheet/`, as [`fixtures_of`]
+/// reads it.
 fn fixtures() -> Vec<(String, String)> {
-    let paths: Vec<PathBuf> = match std::env::var(FIXTURES_ENV) {
+    fixtures_of("stylesheet", FIXTURES_ENV)
+}
+
+/// Every `.markdown` fixture of wolf-core's `tests/testdata/<dir>/` as (file stem, text), sorted
+/// by stem: under Bazel the runfiles `env` lists, relative to the test's working directory, else
+/// the directory beside `CARGO_MANIFEST_DIR`. Panics as a premise when it finds none, so that no
+/// test over them passes on an empty read.
+fn fixtures_of(dir: &str, env: &str) -> Vec<(String, String)> {
+    let paths: Vec<PathBuf> = match std::env::var(env) {
         Ok(listed) if !listed.trim().is_empty() => {
             listed.split_whitespace().map(PathBuf::from).collect()
         }
         _ => {
             let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../wolf-core/tests/testdata/stylesheet");
+                .join("../wolf-core/tests/testdata")
+                .join(dir);
             std::fs::read_dir(&dir)
                 .unwrap_or_else(|e| panic!("premise: failed to list {}: {e}", dir.display()))
                 .map(|entry| {
@@ -65,9 +83,8 @@ fn fixtures() -> Vec<(String, String)> {
     found.sort();
     assert!(
         !found.is_empty(),
-        "premise: no `.markdown` fixture was read, from {FIXTURES_ENV} under Bazel or from \
-         wolf-core's testdata/stylesheet/ under Cargo, so every test over the fixtures would pass \
-         on none"
+        "premise: no `.markdown` fixture was read, from {env} under Bazel or from wolf-core's \
+         testdata/{dir}/ under Cargo, so every test over the fixtures would pass on none"
     );
     found
 }
@@ -290,5 +307,119 @@ fn the_swap_check_crosses_as_cores() {
         "wolf_ffi_swap_check({failing}) must answer exactly core's one failing line, left the \
          bridge's lines, right core's. No line is a failure crossed as a pass; another line is \
          another reading judged"
+    );
+}
+
+/// B3. The parts scripts cross as core's: the tree check's over every fixture of wolf-core's
+/// stylesheet, active-range and parts directories, each named `<dir>/<stem>` and sorted by that
+/// name, the layout and cost checks' as core writes them, and another name as nothing.
+#[test]
+fn the_parts_scripts_cross_as_cores() {
+    let mut named: Vec<(String, String)> = [
+        ("stylesheet", FIXTURES_ENV),
+        ("active-range", ACTIVE_RANGE_FIXTURES_ENV),
+        ("parts", PART_FIXTURES_ENV),
+    ]
+    .into_iter()
+    .flat_map(|(dir, env)| {
+        fixtures_of(dir, env)
+            .into_iter()
+            .map(move |(stem, text)| (format!("{dir}/{stem}"), text))
+    })
+    .collect();
+    named.sort();
+    let sources: Vec<(&str, &str)> = named
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect();
+    for (check, core) in [
+        ("tree", part_metrics::tree_script(&sources)),
+        ("layout", part_metrics::layout_script()),
+        ("cost", part_metrics::cost_script()),
+    ] {
+        let script = wolf_ffi_parts_script(check.to_owned());
+        assert!(
+            script == core,
+            "wolf_ffi_parts_script({check:?}) must answer core's script: it answers {} byte(s) \
+             against core's {}. Empty is the call's neutral value; for the tree check another \
+             length is another set of fixtures, or another order, than the {} files of the three \
+             directories",
+            script.len(),
+            core.len(),
+            sources.len()
+        );
+    }
+    let other = wolf_ffi_parts_script("other".to_owned());
+    assert!(
+        other.is_empty(),
+        "wolf_ffi_parts_script(\"other\") must answer the empty string, which no check is: it \
+         answers {} byte(s), starting {:?}",
+        other.len(),
+        other.chars().take(40).collect::<String>()
+    );
+}
+
+/// B4. Each parts check answers no line for a reading core's check passes, and exactly the line
+/// core fails a reading with for one it fails, and a name that is no check's answers one line.
+#[test]
+fn the_parts_checks_cross_as_cores() {
+    let page = r#"{"height":100.0,"boxes":[[0.0,24.0,0.0,688.0],[24.0,24.0,0.0,688.0]]}"#;
+    let taller = r#"{"height":124.0,"boxes":[[0.0,24.0,0.0,688.0],[24.0,24.0,0.0,688.0]]}"#;
+    let layout =
+        |with_none: &str| format!(r#"{{"parts":3,"withParts":{page},"withNone":{with_none}}}"#);
+    let costs = |shrink: f64| {
+        format!(
+            r#"{{"holder":"wolf-part","whole":300.0,"shrink":{shrink:?},"hide":0.1,"replace":0.1}}"#
+        )
+    };
+    type Check = fn(&str) -> Result<String, String>;
+    let cases: [(&str, Check, String, String); 3] = [
+        (
+            "tree",
+            part_metrics::tree_check,
+            r#"[{"name":"a","equal":true,"children":2,"nested":0}]"#.to_owned(),
+            r#"[{"name":"a","equal":false,"children":2,"nested":0}]"#.to_owned(),
+        ),
+        (
+            "layout",
+            part_metrics::layout_check,
+            layout(page),
+            layout(taller),
+        ),
+        ("cost", part_metrics::cost_check, costs(0.1), costs(270.0)),
+    ];
+    for (check, core, passing, failing) in cases {
+        let judged = core(&passing);
+        assert!(
+            judged.is_ok(),
+            "premise: core's {check} check must pass {passing}, so the bridge's answer can be \
+             compared with no line: core answered {judged:?}"
+        );
+        let lines = wolf_ffi_parts_check(check.to_owned(), passing.clone());
+        assert!(
+            lines.is_empty(),
+            "wolf_ffi_parts_check({check:?}, {passing}) must answer no line, as core's check \
+             passes it: it answers {lines:?}. A line that reads as core's pass is the passing \
+             line crossed as a failure"
+        );
+        let line = match core(&failing) {
+            Err(line) => line,
+            Ok(line) => panic!("premise: core's {check} check must fail {failing}: {line:?}"),
+        };
+        let lines = wolf_ffi_parts_check(check.to_owned(), failing.clone());
+        assert_eq!(
+            lines,
+            vec![line],
+            "wolf_ffi_parts_check({check:?}, {failing}) must answer exactly core's one failing \
+             line, left the bridge's lines, right core's. No line is a failure crossed as a pass; \
+             another line is another check judging the reading"
+        );
+    }
+    let lines = wolf_ffi_parts_check("other".to_owned(), String::new());
+    assert!(
+        lines.len() == 1 && !lines[0].is_empty(),
+        "wolf_ffi_parts_check(\"other\", \"\") must answer exactly one non-empty line, since no \
+         check is named so: it answers {} line(s), {lines:?}. No line reads as a pass",
+        lines.len()
     );
 }

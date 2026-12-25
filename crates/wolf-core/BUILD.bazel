@@ -515,6 +515,33 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+# The parts fixtures, which wolf-ffi also compiles in for the macOS parts tests.
+filegroup(
+    name = "part_fixtures",
+    srcs = glob(["tests/testdata/parts/*.markdown"]),
+    visibility = ["//crates/wolf-ffi:__pkg__"],
+)
+
+rust_test(
+    name = "markdown_parts",
+    srcs = ["tests/markdown_parts.rs"],
+    crate_root = "tests/markdown_parts.rs",
+    data = [":part_fixtures"],
+    env = {"WOLF_TEST_PART_FIXTURES": "$(rootpaths :part_fixtures)"},
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_part_metrics",
+    srcs = ["tests/markdown_part_metrics.rs"],
+    crate_root = "tests/markdown_part_metrics.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
 # The active-range fixtures, which wolf-ffi also compiles in for the macOS active-range tests.
 filegroup(
     name = "active_range_fixtures",

@@ -8,7 +8,11 @@
 //! loads every fixture of the directory with no colour on the root, and DG1 and DG2 load the
 //! colours fixture under given root colours. DG3 runs wolf-core's swap check there instead, which
 //! times the page logic's `swap()` of two bodies and judges the ratio of their times
-//! (specs/markdown-stylesheet.md#selector-cost).
+//! (specs/markdown-stylesheet.md#selector-cost). DG4 to DG6 run wolf-core's parts checks
+//! (specs/markdown-stylesheet.md#parts) on the same page: DG4 parses the body of every fixture of
+//! wolf-core's stylesheet, active-range and parts directories with its parts and with none, DG5
+//! lays out the long document with its parts and with none, and DG6 times changes near its top
+//! against a layout of the whole body.
 //!
 //! No app runs. Each fixture runs this binary again inside a cage of its own, on the `#[ignore]`d
 //! payload [`measure_page_payload`], which builds the view, loads the fixture's page as
@@ -30,7 +34,7 @@ use webkit6::prelude::WebViewExt;
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
-use wolf_core::markdown::swap_metrics;
+use wolf_core::markdown::{part_metrics, swap_metrics};
 use wolf_core::markdown::{preview_page, render_body, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
 use wolf_core::{PreviewColours, Rgb};
@@ -438,4 +442,91 @@ fn a_swap_costs_in_proportion_to_its_body_under_cage() {
     if let Err(line) = judged {
         panic!("{TEST}: WebKitGTK's swaps break the swap check: {line}");
     }
+}
+
+/// Runs `script`, one of wolf-core's parts checks' scripts, on the `paragraphs.markdown` page in
+/// a cage of its own, writes the line `check` judges the reading with to stderr as
+/// `{test} readings: {line}`, and panics with it when `check` fails the reading.
+fn assert_parts_check(test: &str, script: &str, check: fn(&str) -> Result<String, String>) {
+    let source_path = fixture_dir().join("paragraphs.markdown");
+    let (_, page, base) = fixture_page(test, &source_path, ColumnCap::uncapped(1.0), None);
+    let reading = cage_reading(test, "paragraphs.markdown", &page, &base, script);
+    let judged = check(&reading);
+    let line = judged.as_ref().unwrap_or_else(|line| line);
+    writeln!(std::io::stderr(), "{test} readings: {line}")
+        .unwrap_or_else(|e| panic!("{test}: failed to write the readings to stderr: {e}"));
+    if let Err(line) = judged {
+        panic!(
+            "{test}: WebKitGTK's page breaks the parts' rules, \
+             specs/markdown-stylesheet.md#parts: {line}"
+        );
+    }
+}
+
+/// DG4. The body of every fixture of wolf-core's stylesheet, active-range and parts directories,
+/// parsed in WebKitGTK with each part replaced by its children, is the tree of the same body with
+/// no part, and its parts stand among the body's children alone.
+#[test]
+fn a_bodys_parts_nest_its_markup_as_none_do_under_cage() {
+    const TEST: &str = "a_bodys_parts_nest_its_markup_as_none_do_under_cage";
+    let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wolf-core/tests/testdata");
+    let mut named: Vec<(String, String)> = Vec::new();
+    for dir in ["stylesheet", "active-range", "parts"] {
+        let path = testdata.join(dir);
+        let before = named.len();
+        for entry in std::fs::read_dir(&path)
+            .unwrap_or_else(|e| panic!("{TEST}: failed to list {}: {e}", path.display()))
+        {
+            let file = entry
+                .unwrap_or_else(|e| panic!("{TEST}: failed to read {}: {e}", path.display()))
+                .path();
+            if file.extension().is_none_or(|ext| ext != "markdown") {
+                continue;
+            }
+            let stem = file
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_else(|| panic!("{TEST}: {} has no UTF-8 stem", file.display()));
+            let text = std::fs::read_to_string(&file)
+                .unwrap_or_else(|e| panic!("{TEST}: failed to read {}: {e}", file.display()));
+            named.push((format!("{dir}/{stem}"), text));
+        }
+        assert!(
+            named.len() > before,
+            "{TEST}: premise: {} holds no `.markdown` fixture, so the tree check would judge \
+             none of its markup",
+            path.display()
+        );
+    }
+    named.sort();
+    let sources: Vec<(&str, &str)> = named
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect();
+    assert_parts_check(
+        TEST,
+        &part_metrics::tree_script(&sources),
+        part_metrics::tree_check,
+    );
+}
+
+/// DG5. The long document's page in WebKitGTK is as tall with its parts as with each part
+/// replaced by its children, and every element that carries a `data-wolf-unit` keeps its box.
+#[test]
+fn the_long_document_lays_out_with_parts_as_with_none_under_cage() {
+    const TEST: &str = "the_long_document_lays_out_with_parts_as_with_none_under_cage";
+    assert_parts_check(
+        TEST,
+        &part_metrics::layout_script(),
+        part_metrics::layout_check,
+    );
+}
+
+/// DG6. In WebKitGTK a spacer near the long document's top that loses a row, a paragraph there
+/// hidden, and the body's child that holds it replaced by a parse of itself each cost at most
+/// `FRACTION` of a layout of the whole body.
+#[test]
+fn a_change_near_the_top_costs_a_fraction_of_a_layout_under_cage() {
+    const TEST: &str = "a_change_near_the_top_costs_a_fraction_of_a_layout_under_cage";
+    assert_parts_check(TEST, &part_metrics::cost_script(), part_metrics::cost_check);
 }

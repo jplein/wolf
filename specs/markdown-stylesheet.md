@@ -1,6 +1,8 @@
 # Markdown preview stylesheet
 
-This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code and of superscripts, where a footnote's label stands, the first- and last-block edge rules, and what a rule may cost a [swap](#selector-cost). It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) of a page.
+This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code and of superscripts, where a footnote's label stands, the first- and last-block edge rules, and what a rule may cost a [swap](#selector-cost).
+
+It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) and the [parts](#parts) of a page.
 
 The page logic of an edit pane that edits in place, core's `ACTIVE_RANGE_SCRIPT`, which shows the active range as raw source and paints ranges of the source on the rendered text, is specified in [Edit-in-place page](edit-in-place-page.md).
 
@@ -40,7 +42,9 @@ Every heading has one line of space above it and one below it. Its 24px top marg
 
 Two regular paragraphs in a row, siblings with no other block between them, follow each other with no space between them: the first has no bottom margin, so the second sits at the body's 24px line height, on the grid. The second also has a first-line indent of 1.5em, unless the first ends a scene. A regular paragraph is any paragraph but a scene marker, and [Scene breaks](#scene-breaks) defines both. Siblings are the blocks of one parent, so the rule holds inside block quotes and list items too.
 
-Two things between blocks are not blocks, here or in [Scene breaks](#scene-breaks): the marks Wolf adds, its position markers, its [unit tags](#unit-tags) and the span that declares [their key](#the-key), and an HTML block that holds nothing but HTML comments and whitespace, such as `<!-- a note -->` on a line of its own. So the blocks either side of such a comment are classed as if it were not there. An HTML block with anything else in it, such as a tag after the comment, is a block, and a comment inside a paragraph is raw HTML in it, which makes it a regular paragraph.
+Two things between blocks are not blocks, here or in [Scene breaks](#scene-breaks): the marks Wolf adds, its position markers, its [unit tags](#unit-tags), the span that declares [their key](#the-key) and the tags of its [parts](#parts), and an HTML block that holds nothing but HTML comments and whitespace, such as `<!-- a note -->` on a line of its own. So the blocks either side of such a comment are classed as if it were not there, and the top-level blocks are siblings whichever parts hold them.
+
+An HTML block with anything else in it, such as a tag after the comment, is a block, and a comment inside a paragraph is raw HTML in it, which makes it a regular paragraph.
 
 Every other paragraph has no indent: the first in the document, the first after a heading, a list, a quote, a code block or a rule, a scene marker, and the paragraph after one. Each keeps the space above it, but a scene marker after a scene end, which has only the scene end's blank line above it, as [Scene breaks](#scene-breaks) says.
 
@@ -156,12 +160,16 @@ The first block needs margin-top 0 and the last margin-bottom 0, because the bod
 
 The displacement is positional only: no stylesheet sets a background on `html`, so the body's background paints the whole canvas. Which way it resolves is engine-dependent, because it turns on whether the anonymous box is self-collapsing, a function of its inherited 24px strut, and both outcomes defeat the flush-to-edge body.
 
-24 is on the grid, so neither the sweep nor the grid rule's position comparisons in the [DOM tests](#tests) can see this; the edge tests of `markdown_render.rs` can, and so can the DOM tests' edge rule and the grid rule's heading margins, which want 0 above an opening heading. The bare `:first-child` and `:last-child` forms are inert, because marker anchors are flushed before the first block's opening tag and, for a source ending in a newline, after the last block's closing tag by `flush_before(usize::MAX)`. So the rules skip the anchors:
+24 is on the grid, so neither the sweep nor the grid rule's position comparisons in the [DOM tests](#tests) can see this; the edge tests of `markdown_render.rs` can, on a body with its parts taken out, and so can the DOM tests' edge rule and the grid rule's heading margins, which want 0 above an opening heading.
 
-- First: `> *:not(.wolf-src):not(*:not(.wolf-src) ~ *)`, an element that is not an anchor and has no non-anchor sibling before it.
-- Last: `> *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))`, an element that is not an anchor and has no non-anchor sibling after it.
+Each rule reaches its block through its [part](#parts), by the class `wolf-first-part` or `wolf-last-part` the renderer writes on it, never by the part's place among the body's children ([Selector cost](#selector-cost)). The bare `:first-child` and `:last-child` forms are inert in a part, because marker anchors are flushed before the first block's opening tag and, for a source ending in a newline, after the last block's closing tag by `flush_before(usize::MAX)`, inside the last part. So the rules skip the anchors:
 
-The naive `> *:last-child` also ships, ahead of the general rule, as a partial fallback that is cheap, Selectors 3, and right for a source that does not end in a newline. The general rule covers every case; neither is worth removing. Why each lives in its own rule, why the run is unbounded, and why mid-block anchors cannot match are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-edge-selectors).
+- First: `> wolf-part.wolf-first-part > *:not(.wolf-src):not(*:not(.wolf-src) ~ *)`, an element of the part classed `wolf-first-part` that is not an anchor and has no non-anchor sibling before it.
+- Last: `> wolf-part.wolf-last-part > *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))`, an element of the part classed `wolf-last-part` that is not an anchor and has no non-anchor sibling after it.
+
+The naive `> wolf-part.wolf-last-part > *:last-child` also ships, ahead of the general rule, as a partial fallback that is cheap, Selectors 3, and right for a source that does not end in a newline. The general rule covers every case; neither is worth removing.
+
+Each rule's selector list also holds its form with the part's step left out, such as `> *:not(.wolf-src):not(*:not(.wolf-src) ~ *)`, which reaches a block that stands among the body's children, as the blocks after a document's own end tag of a part do ([Parts](#parts)). Why each lives in its own rule, why the run is unbounded, and why mid-block anchors cannot match are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-edge-selectors).
 
 ## Unit tags
 
@@ -171,11 +179,11 @@ A leaf with an element of its own carries `data-wolf-unit="F-L K"` on that eleme
 
 A list item's own text in a tight list has no element, so two marker spans, children of the item, bound it: `<span class="wolf-src" data-wolf-unit="F-L K"></span>` before its first node and `<span class="wolf-src" data-wolf-unit-end="F-L K"></span>` after its last. The nodes between them, a task list's checkbox included, are the text's rendered form, and the item's nested lists and other blocks lie outside them. The start span carries the attribute an element carries, so `[data-wolf-unit="F-L K"]` selects every element and start span of a unit.
 
-A raw-markup block holds markup Wolf does not write, so two comments bound it at its own level, `<!--wolf-unit F-L K-->` before its first line and `<!--/wolf-unit F-L K-->` after its last, which a script finds among the body's comment nodes. The one unit of a source with no leaf has the same two comments, together at the start of the body, after the key's span. Markup that leaves an element open, or closes one it did not open, moves the comments with it, so only balanced markup keeps its nodes between them.
+A raw-markup block holds markup Wolf does not write, so two comments bound it at its own level, `<!--wolf-unit F-L K-->` before its first line and `<!--/wolf-unit F-L K-->` after its last, which a script finds among the body's comment nodes. The one unit of a source with no leaf has the same two comments, together at the start of the body's first part, which follows the key's span. Markup that leaves an element open, or closes one it did not open, moves the comments with it, so only balanced markup keeps its nodes between them.
 
 A unit span carries the class `wolf-src`, so the marker rule makes it a zero-size inline box, and the [edge rules](#edge-rules) and `MEASURE_SCRIPT` pass over it as they pass over a position marker. It has no `id`, `data-line` or `data-col`, so no lookup of a `wl-` marker returns it. It sits only in an item's inline content, never between two blocks.
 
-The tags move nothing. No unit is wrapped in an element, an attribute or a comment lays out no box, and no selector of `base.css` stops matching an element for them, so every block of a page is laid out where it is without them. The [DOM tests](#tests), whose pages carry the tags, check the stylesheet's rules on both front-ends.
+The tags move nothing. No unit is wrapped in an element, an attribute or a comment lays out no box, and no selector of `base.css` stops matching an element for them, so every block of a page is laid out where it is without them. What wraps a block is its [part](#parts). The [DOM tests](#tests), whose pages carry the tags, check the stylesheet's rules on both front-ends.
 
 ### The key
 
@@ -186,6 +194,32 @@ A front-end swaps a body into a page through the page logic's `swap()`, which ke
 A node is a tag only when it carries the key the body's first node declares: an element whose `data-wolf-unit` or `data-wolf-unit-end` reads `F-L K`, or a comment that reads `wolf-unit F-L K` or `/wolf-unit F-L K`. The page logic, and every other script that reads a tag, takes no other node for one, and tells a start span from an element by the element's name, never its class, which a heading's own attributes can set.
 
 No markup a document carries can therefore be a tag, though a raw-markup block or inline HTML may write a `data-wolf-unit`, a `.wolf-src` span or a unit comment of its own: core passes such markup to the page unchanged, and the page lays it out as it lays out the rest of the document's markup.
+
+## Parts
+
+Every top-level block of a page stands in a part, a `wolf-part` element the renderer writes around it, so that a block that gets shorter, is hidden or is replaced lays out its own part and not every block below it ([why](../notes/crates-wolf-core-src-markdown-decisions-parts.md#a-part-for-each-block)). A part holds everything core writes for its block: the position markers flushed before it, its unit tags, the two comments of a raw-markup block and the block's own nodes. The markers after the last block stand in the last part, and the [key](#the-key)'s span stands before the first.
+
+Where the document's markup lets it ([A document's own markup](#a-documents-own-markup)), a part starts at each top-level block that starts a [unit](#unit-tags), so a block with no leaf of its own, such as an empty quote, stands in the part of the unit that holds its lines. A part's start tag carries the page's key, `<wolf-part data-wolf-part="K">`.
+
+The renderer adds the class `wolf-first-part` to the first part that holds an element and `wolf-last-part` to the last such part, which the [edge rules](#edge-rules) select, and when no part holds one, to the first part and the last. A part holds an element unless each block in it is a raw-markup block whose markup holds no start tag, such as one of comments alone, so the edge rules reach the first and the last block past a part of such blocks ([why](../notes/crates-wolf-core-src-markdown-decisions-parts.md#the-edge-rules-classes)).
+
+A script takes for a part only a `wolf-part` element that is a child of the body and carries the key the body's first node declares, as it takes a tag ([The key](#the-key)). A document can write the element or its classes, and its own element then takes the declarations of the part's rule and nothing else.
+
+A part lays out as nothing: `base.css` gives it `display: block` and nothing more, so it has no margin, border or padding of its own, and the margins of its blocks collapse through it as they would with no part. Nothing of its rule makes it the containing block of a fixed-position descendant or a stacking context, so a slot that stands in a part covers the viewport from inside it ([measurement](../notes/crates-wolf-core-src-markdown-decisions-parts.md#what-a-part-may-declare)).
+
+### A document's own markup
+
+For every document, the tree the engine builds from the body, with each part replaced by its children, equals node for node the tree it builds from the same body with no part. So a part never ends where the document's markup has an element open that the part's end tag would close, and never starts where the parser would rebuild a formatting element around it. Core reads the markup of raw-markup blocks and inline HTML, and ends a part only where it proves none of it open ([why](../notes/crates-wolf-core-src-markdown-decisions-parts.md#core-proves-what-it-cuts)).
+
+These keep a part for each block: a document with no raw markup, a block of nothing but comments, an element with no end tag such as `<br>` or `<img>`, and an element opened and closed inside one leaf or one raw-markup block, such as `<sup>1</sup>`, `<span class="x">…</span>` or a `<div align="center">…</div>` in one block. The blocks from a raw-markup block that opens an element to the raw-markup block that closes it stand in one part, and a part for each block resumes after it, as after a `<details>` opened in one block and closed in a later one.
+
+From markup core cannot prove closed to the end of the body, the blocks stand in one part, and the body ends with that part open, as it does when an element stays open to the end. Being wrong in that direction costs time only, and being wrong in the other changes what a document looks like.
+
+That markup is an end tag that names no element the document's markup holds open, such as a lone `</div>`, or one that names an element holding another still open, unless all it holds open are elements whose end tag the parser implies there, such as a `p` in a `div`, an `li` in a list or a `td` in a table. It is also an element the markup opens inside one the render writes, such as a paragraph, a list item, a quote or a table cell, and leaves open when the render closes that one, such as an inline `<b>` or `<div>` a paragraph never closes.
+
+And it is a tag, comment or declaration left unterminated, an `iframe`, `noembed`, `noframes`, `style`, `textarea`, `title` or `xmp` element whose end tag does not follow in the same markup, and any tag of a `body`, `form`, `frame`, `frameset`, `head`, `html`, `math`, `noscript`, `optgroup`, `option`, `plaintext`, `script`, `select`, `svg` or `template` element, or of the part's own `wolf-part`.
+
+Should a special element core takes for closed stay open in the parser, the parts after it nest inside that element, and the rule above holds there too. A document's own end tag of a part closes the part it stands in early, and the blocks after it then stand among the body's children, where the [edge rules](#edge-rules)' forms for such a block reach them.
 
 ## Colours
 
@@ -218,13 +252,15 @@ Each front-end puts the properties, as `preview_colour_properties` in [`markdown
 
 No rule of an embedded sheet makes adding a node among the body's children cost time in proportion to their count, so that a [`swap()`](edit-in-place-page.md#active-range) of a body costs time in proportion to its size. Which rule does so is measured, never read from its selector, so the swap check of [Tests](#tests) measures the sheets together.
 
-A rule that fails it keys on a class the renderer writes instead, as a footnote's [label](#footnote-labels) does, and what a selector that finds the label's paragraph costs a swap is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions-superscripts.md#footnote-labels).
+A rule that fails it keys on a class the renderer writes instead, as a footnote's [label](#footnote-labels) does, and as the [edge rules](#edge-rules) reach the parts of the first and the last block. What a selector that finds the label's paragraph costs a swap is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions-superscripts.md#footnote-labels), and what one that finds the first part by its place costs a change to a part is in [the parts' decisions](../notes/crates-wolf-core-src-markdown-decisions-parts.md#the-edge-rules-classes).
 
 ## Tests
 
-The stylesheet's tests are the DOM tests and the swap check.
+The stylesheet's tests are the DOM tests, the swap check and the parts' checks.
 
-`MEASURE_SCRIPT` in [`dom_metrics.rs`](../crates/wolf-core/src/markdown/dom_metrics.rs) reads a loaded preview page's laid-out blocks, their computed styles, its faces and its elements' colours, and `check` there judges that reading against this spec's rules for a fixture of `crates/wolf-core/tests/testdata/stylesheet/`, each violation naming its section here. Each fixture declares the top-level blocks its page renders, and `check` judges no page whose blocks differ, so an empty body or an extra wrapper fails though it may break no rule.
+`MEASURE_SCRIPT` in [`dom_metrics.rs`](../crates/wolf-core/src/markdown/dom_metrics.rs) reads a loaded preview page's laid-out blocks, their computed styles, its faces and its elements' colours, and `check` there judges that reading against this spec's rules for a fixture of `crates/wolf-core/tests/testdata/stylesheet/`, each violation naming its section here.
+
+`MEASURE_SCRIPT` reads each [part](#parts) among the body's children as the blocks it holds. Each fixture declares the top-level blocks its page renders, and `check` judges no page whose blocks differ, so an empty body, or a wrapper that is no part, fails though it may break no rule.
 
 Each front-end runs every fixture in its own preview web view: wolf-gnome's [`preview_dom.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_dom.rs) in WebKitGTK, and wolf-macos's [`PreviewStylesheetDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift) in the app's `WKWebView`, reaching `check` through wolf-ffi. The macOS tests also run the colours fixture with no colour on the root in both the light and the dark colour scheme, so `check` judges both of the theme's palettes. `markdown_render.rs` checks the declared values.
 
@@ -237,6 +273,10 @@ Each front-end runs every fixture in its own preview web view: wolf-gnome's [`pr
 `MEASURE_SCRIPT` descends into each footnote definition, and reads its label as its text's box, with the advance of a space in the face of the definition's first paragraph. `footnotes.markdown` holds a note of one line, a note that wraps, a note of two paragraphs and the note after it, notes that open with a list, a quote, a code block, a heading, a rule, a table and raw HTML, a note with no block, one whose label is long enough to put a marker before its paragraph, a note in a block quote and one in a list item, and a note that ends the page.
 
 The swap check's `script`, in [`swap_metrics.rs`](../crates/wolf-core/src/markdown/swap_metrics.rs), swaps into a loaded preview page a body of `PARAGRAPHS` paragraphs and then one of four times as many, each over itself, and times each body's least of `RUNS` swaps. `check` there fails the reading when the larger body's time passes `RATIO_BOUND` times the smaller's: a cost in proportion to a body's children puts that ratio near four, and one in proportion to their square near sixteen. wolf-gnome's `preview_dom.rs` and wolf-macos's `PreviewStylesheetDomTests.swift` run it in their web views.
+
+The parts' checks, in [`part_metrics.rs`](../crates/wolf-core/src/markdown/part_metrics.rs), run in the same web views. Its `tree_script` parses the body of each fixture under `crates/wolf-core/tests/testdata/`, in `stylesheet/`, `active-range/` and `parts/`, with its parts and with none, as `swap()` parses a body, and `tree_check` fails a source whose tree with each part replaced by its children is not its tree with no part, or that holds no part among its body's children or one below them.
+
+Its `layout_script` swaps in the long document's body, and `layout_check` fails a page whose height or the box of an element that carries a `data-wolf-unit` differs, to `TOLERANCE_PX`, with each part replaced by its children. Its `cost_script` times on that body a spacer near the top that loses a row's height, a paragraph near the top hidden, and that paragraph's part replaced by a parse of its own HTML, and `cost_check` fails a reading in which one costs more than `FRACTION` of a layout of the whole body, as the spacer and the hidden paragraph do on a body with no part.
 
 The [active range](edit-in-place-page.md#active-range)'s tests run its page logic in the same web views. For a fixture of `crates/wolf-core/tests/testdata/active-range/`, `scenario_script` in [`active_range_metrics.rs`](../crates/wolf-core/src/markdown/active_range_metrics.rs) composes one script that installs `ACTIVE_RANGE_SCRIPT`, runs the fixture's steps and reads the page after each, and `check` there judges the readings against the rules of [Edit-in-place page](edit-in-place-page.md), each violation naming its section.
 

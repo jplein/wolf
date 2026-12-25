@@ -24,7 +24,9 @@ import XCTest
 /// coloured element.
 ///
 /// D11 runs wolf-core's swap check in the page instead, which times the page logic's `swap()` of
-/// two bodies, and asserts that `wolf_ffi_swap_check` answers no line for what it read.
+/// two bodies, and asserts that `wolf_ffi_swap_check` answers no line for what it read. D12 to D14
+/// run wolf-core's parts checks there (specs/markdown-stylesheet.md#parts), each the script
+/// `wolf_ffi_parts_script` gives, and assert that `wolf_ffi_parts_check` answers no line.
 ///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
@@ -34,6 +36,9 @@ import XCTest
 /// | D9 | `testALinkWithoutAColourIsUnderlined` | `colours` |
 /// | D10 | `testThePageKeepsTheDarkPaletteWithoutNeovimsColours` | `colours` |
 /// | D11 | `testASwapCostsInProportionToItsBody` | `paragraphs` |
+/// | D12 | `testABodysPartsNestItsMarkupAsNoneDo` | `paragraphs` |
+/// | D13 | `testTheLongDocumentLaysOutWithPartsAsWithNone` | `paragraphs` |
+/// | D14 | `testAChangeNearTheTopCostsAFractionOfALayout` | `paragraphs` |
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
@@ -189,7 +194,52 @@ final class PreviewStylesheetDomTests: XCTestCase {
         + lines.joined(separator: "\n"))
   }
 
+  /// D12. The body of every stylesheet, active-range and parts fixture, parsed in WebKit with each
+  /// part replaced by its children, is the tree of the same body with no part, and its parts
+  /// stand among the body's children alone.
+  func testABodysPartsNestItsMarkupAsNoneDo() {
+    assertPartsCheck("tree")
+  }
+
+  /// D13. The long document's page is as tall with its parts as with each part replaced by its
+  /// children, and every element that carries a `data-wolf-unit` keeps its box.
+  func testTheLongDocumentLaysOutWithPartsAsWithNone() {
+    assertPartsCheck("layout")
+  }
+
+  /// D14. A spacer near the long document's top that loses a row, a paragraph there hidden, and
+  /// the body's child that holds it replaced by a parse of itself each cost at most `FRACTION` of
+  /// a layout of the whole body.
+  func testAChangeNearTheTopCostsAFractionOfALayout() {
+    assertPartsCheck("cost")
+  }
+
   // MARK: - Helpers
+
+  /// Runs the script of wolf-core's parts check `name` on the `paragraphs` fixture's loaded page,
+  /// prints its reading, and asserts that `wolf_ffi_parts_check` answers no line for it.
+  private func assertPartsCheck(
+    _ name: String, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let script = wolf_ffi_parts_script(name).toString()
+    guard !script.isEmpty else {
+      XCTFail(
+        "premise: wolf_ffi_parts_script(\"\(name)\") answered nothing, so no parts check is"
+          + " named so", file: file, line: line)
+      return
+    }
+    guard let fixture = loadedFixture("paragraphs", file: file, line: line) else { return }
+    defer { fixture.shutdown() }
+    guard let reading = fixture.evaluateInPage(script, file: file, line: line) else { return }
+    let lines = wolf_ffi_parts_check(name, reading).map { $0.as_str().toString() }
+    print("PreviewStylesheetDomTests parts \(name) readings: \(reading.prefix(2000))")
+    XCTAssertTrue(
+      lines.isEmpty,
+      "WebKit's page breaks the parts' \(name) check, specs/markdown-stylesheet.md#parts. Each"
+        + " line names a source whose tree differs, a box or a height that moved, or a cost past"
+        + " its fraction, or why the check judged nothing:\n" + lines.joined(separator: "\n"),
+      file: file, line: line)
+  }
 
   /// The script every test measures its page with: wolf-core's `ACTIVE_RANGE_SCRIPT`, which
   /// installs the active range's page logic and activates nothing, then `MEASURE_SCRIPT`.

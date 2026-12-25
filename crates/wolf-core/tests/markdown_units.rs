@@ -48,7 +48,14 @@ use std::ops::Range;
 use std::panic::catch_unwind;
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use wolf_core::markdown::{markdown_options, render_body, unit_key, unit_table};
+use wolf_core::markdown::parts::without_parts;
+use wolf_core::markdown::{markdown_options, unit_key, unit_table, BlockHighlight};
+
+/// [`wolf_core::markdown::render_body`] with the parts taken out: no test here is of the parts,
+/// which `markdown_parts.rs` covers.
+fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
+    without_parts(&wolf_core::markdown::render_body(source, code_highlights))
+}
 
 /// `source`'s unit table as `(first_line, last_line)` pairs.
 fn units(source: &str) -> Vec<(u32, u32)> {

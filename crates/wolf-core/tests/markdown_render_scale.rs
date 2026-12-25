@@ -24,11 +24,28 @@
 use std::io::Write as _;
 use std::time::{Duration, Instant};
 
+use wolf_core::markdown::parts::without_parts;
 use wolf_core::markdown::unit_key;
-use wolf_core::{
-    render_html, render_html_with_highlights, BlockHighlight, HighlightSpan, HighlightStyle,
-    PreviewTheme,
-};
+use wolf_core::{BlockHighlight, HighlightSpan, HighlightStyle, PreviewTheme};
+
+/// [`wolf_core::render_html`] with the parts taken out: no test here is of the parts, which
+/// `markdown_parts.rs` covers.
+fn render_html(source: &str, theme: PreviewTheme) -> String {
+    without_parts(&wolf_core::render_html(source, theme))
+}
+
+/// [`wolf_core::render_html_with_highlights`] with the parts taken out, as [`render_html`].
+fn render_html_with_highlights(
+    source: &str,
+    theme: PreviewTheme,
+    code_highlights: &[Option<BlockHighlight>],
+) -> String {
+    without_parts(&wolf_core::render_html_with_highlights(
+        source,
+        theme,
+        code_highlights,
+    ))
+}
 
 /// The per-stride marker column, re-declared as a literal so that a change of the source's
 /// stride fails these tests rather than moving their expectations with it.

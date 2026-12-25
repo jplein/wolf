@@ -37,20 +37,33 @@ body.wolf-markdown {
   text-wrap: pretty;
 }
 
+/* A part lays out as nothing: its rule sets `display` alone, so it contains and stacks nothing.
+ * See specs/markdown-stylesheet.md#parts */
+body.wolf-markdown wolf-part {
+  display: block;
+}
+
 /* The first real block, skipping leading anchors; its own rule because the `:not()` is Selectors 4.
  * See specs/markdown-stylesheet.md#edge-rules */
+body.wolf-markdown
+  > wolf-part.wolf-first-part
+  > *:not(.wolf-src):not(*:not(.wolf-src) ~ *),
 body.wolf-markdown > *:not(.wolf-src):not(*:not(.wolf-src) ~ *) {
   margin-top: 0;
 }
 
 /* Partial fallback, right only when the source ends without a newline; the rule below is general.
  * See specs/markdown-stylesheet.md#edge-rules */
+body.wolf-markdown > wolf-part.wolf-last-part > *:last-child,
 body.wolf-markdown > *:last-child {
   margin-bottom: 0;
 }
 
 /* Kept in its OWN rule: an engine without :has() must drop only this rule, not
  * invalidate the whole selector list above. */
+body.wolf-markdown
+  > wolf-part.wolf-last-part
+  > *:not(.wolf-src):not(:has(~ *:not(.wolf-src))),
 body.wolf-markdown > *:not(.wolf-src):not(:has(~ *:not(.wolf-src))) {
   margin-bottom: 0;
 }

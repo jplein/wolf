@@ -13,7 +13,14 @@
 //! | FN3 | [`footnotes_render_as_pulldown_cmark_writes_them`] |
 
 use pulldown_cmark::Parser;
-use wolf_core::markdown::{markdown_options, render_body};
+use wolf_core::markdown::parts::without_parts;
+use wolf_core::markdown::{markdown_options, BlockHighlight};
+
+/// [`wolf_core::markdown::render_body`] with the parts taken out: no test here is of the parts,
+/// which `markdown_parts.rs` covers.
+fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
+    without_parts(&wolf_core::markdown::render_body(source, code_highlights))
+}
 
 /// The class the renderer opens a floating label with.
 const BESIDE: &str = "wolf-beside-p";
