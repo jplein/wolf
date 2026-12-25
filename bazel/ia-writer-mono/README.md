@@ -17,7 +17,9 @@ The four static faces and the family's `LICENSE.md` sit under an inner `fonts/` 
 
 **Every copy of this asset moves with the pin.** `flake.nix`'s `iaWriterMono` derivation fetches the same URL at the same sha256, so the family resolves in the Linux devShell's repo-controlled fontconfig, and `crates/wolf-core/src/licenses/ia-writer-mono-LICENSE.txt` is the same archive's `LICENSE.md` committed verbatim and compiled into the binary.
 
-`crates/wolf-core/src/markdown/assets/ia-writer-mono-s-*.woff2` are the archive's `iA Writer Mono/Webfonts/` files, which the Manuscript preview theme inlines from their `.woff2.b64` sidecars ([their source](../../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces)). [`crates/wolf-gnome/tests/vendored_pins.rs`](../../crates/wolf-gnome/tests/vendored_pins.rs) fails under `cargo test` on Linux when the commit or sha256 differs between this pin and `flake.nix`; nothing checks the committed licence copy or the webfonts against the archive.
+`crates/wolf-core/src/markdown/assets/ia-writer-mono-s-*.woff2` are the archive's `iA Writer Mono/Webfonts/` files, which the Manuscript preview theme inlines from their `.woff2.b64` sidecars ([their source](../../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces)). `ia_writer_mono_tree_test` fails when one differs byte for byte from its file in the archive, which the overlay's `webfonts` filegroup stages for the test.
+
+[`crates/wolf-gnome/tests/vendored_pins.rs`](../../crates/wolf-gnome/tests/vendored_pins.rs) fails under `cargo test` on Linux when the commit or sha256 differs between this pin and `flake.nix`. Nothing checks the committed licence copy against the archive.
 
 1. Pick the new commit SHA and update `_COMMIT` in `extensions.bzl`. The archive root name (`iA-Fonts-<commit>`) auto-follows.
 2. Recompute the checksum: `curl -L https://github.com/iaolo/iA-Fonts/archive/<commit>.tar.gz -o f.tgz && shasum -a 256 f.tgz`. Update `_SHA256`.
@@ -26,4 +28,4 @@ The four static faces and the family's `LICENSE.md` sit under an inner `fonts/` 
 5. Compare the new archive's `iA Writer Mono/LICENSE.md` against `crates/wolf-core/src/licenses/ia-writer-mono-LICENSE.txt` and replace it if the text moved; that committed copy is what the shipped binary and every rendered preview document carry.
 6. Copy the new archive's `iA Writer Mono/Webfonts/iAWriterMonoS-{Regular,Italic,Bold,BoldItalic}.woff2` over `crates/wolf-core/src/markdown/assets/ia-writer-mono-s-{regular,italic,bold,bold-italic}.woff2`, regenerate each sidecar as [the sidecar decision](../../crates/wolf-core/src/markdown/README.md#decisions) says, and update the archive and its sha256 in the decisions' [text faces](../../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces) table.
 7. Regenerate the lockfile (a plain build does this with `--lockfile_mode=update`) and commit `MODULE.bazel.lock`.
-8. Re-run `bazel test //bazel/ia-writer-mono:ia_writer_mono_tree_test`.
+8. Re-run `bazel test //bazel/ia-writer-mono:ia_writer_mono_tree_test`, which also compares step 6's webfonts with the new archive's.

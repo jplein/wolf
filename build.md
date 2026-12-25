@@ -338,6 +338,15 @@ The C headers a `-sys` crate binds come from the dev shell: `pkg-config --variab
 
 On macOS the Rust toolchain `MODULE.bazel` pins also compiles a scratch file outside the checkout, as [Compiling a scratch Rust probe](notes/build-recipes.md#compiling-a-scratch-rust-probe) shows.
 
+## Reading a vendored archive
+
+On macOS, an `http_archive` repository that a `bazel/` extension declares, such as `@ia_writer_mono`, is read as a crate is, by the name `use_repo` gives it in `MODULE.bazel`. Its directory under `external/` is `+<extension>+<name>`, where `<extension>` is the extension `use_extension` loads, as in `+ia_writer_mono+ia_writer_mono` and `+rg+rg_macos_arm64`:
+
+```sh
+nix develop --command bazel fetch --lockfile_mode=error --repo=@ia_writer_mono
+nix develop --command sh -c 'ls "$(bazel info --lockfile_mode=error output_base)/external/+ia_writer_mono+ia_writer_mono"'
+```
+
 ## Running the tests
 
 This section is the macOS Bazel path. On Linux the whole suite is `cargo test`, or as the gate runs it `cargo nextest run` and `cargo test --doc`, under [Building and testing](#building-and-testing) above. On either platform `./gates.sh` runs the suite together with every other gate; see [The verification gate](#the-verification-gate).
