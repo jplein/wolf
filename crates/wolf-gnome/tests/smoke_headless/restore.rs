@@ -406,8 +406,9 @@ const TABS_RUN1_SWAPS_NAME: &str = "wolf_gnome_tabs_run1_swaps.txt";
 /// Live pids rather than files on disk keep a stale swap from answering for a tab.
 ///
 /// Before run 1's quit, `held_swaps` writes `$TABS_RUN1_SWAPS`, every swap file each of its
-/// Neovims holds open, which assertion 1's failure message quotes: it tells a tab whose Neovim
-/// loaded the wrong file from a save that named the wrong one.
+/// Neovims holds open, which assertion 1 quotes when the tab count, a tab's file name or its
+/// root is wrong: it tells a tab whose Neovim loaded the wrong file from a save that named the
+/// wrong one.
 ///
 /// ## Exit codes
 ///
@@ -2084,9 +2085,10 @@ fn single_pane_file_survives_relaunch_under_cage() {
 ///
 /// Shared by the three-tab smoke's two frozen-file assertions because the SHAPE they
 /// demand is identical; `diagnosis` is what keeps their two reds apart, since the
-/// same wrong count means a different thing at each stage. Each caller passes what a
-/// wrong shape means at its stage, so a failure names the defect that produces it
-/// rather than restating the shape.
+/// same wrong count or file means a different thing at each stage. Each caller passes
+/// what a wrong shape means at its stage, and the messages on the tab count, on a tab's
+/// file name and on a tab with no single named pane quote it, so a failure names the
+/// defect that produces it rather than restating the shape.
 fn assert_frozen_tabs(smoke: &str, stage: &str, state_dir: &Path, diagnosis: &str) {
     let file = state_dir.join(STATE_DB_NAME);
     let saved = frozen_window_state(state_dir, smoke, stage);
@@ -2158,7 +2160,7 @@ fn assert_frozen_tabs(smoke: &str, stage: &str, state_dir: &Path, diagnosis: &st
                      landed. An EMPTY path means the pane was resolved from a window that is in \
                      neither `Snapshot::previews` nor `Snapshot::win_buffers` and mapped to `\"\"` \
                      instead of refusing — the silent-loss shape core's `captured_tab` exists to \
-                     make unreachable. File: {}",
+                     make unreachable. {diagnosis} File: {}",
                     file.display()
                 );
             }
@@ -2168,7 +2170,7 @@ fn assert_frozen_tabs(smoke: &str, stage: &str, state_dir: &Path, diagnosis: &st
                  window and carries its directory and its sidebar preference, so every count \
                  above is satisfied — and the tab still comes back EMPTY, because its files ride \
                  only inside its root. A LAYOUT here would instead mean the scenario somehow \
-                 split a pane. File: {}",
+                 split a pane. {diagnosis} File: {}",
                 tab.content.root,
                 file.display()
             ),
@@ -2311,8 +2313,8 @@ fn three_tabs_survive_a_relaunch_under_cage() {
                  `window::window_entry` named `tabs.selected()` alone instead of every entry, \
                  since that is the tab the user was on at the quit. Before the quit, run 1's \
                  Neovims held these swap files, one `<pid> <swap file>` per line: {held:?}. Each \
-                 fixture's swap held by a Neovim of its own means the save named a wrong file; \
-                 any other list means a tab's Neovim had not loaded its own fixture by the quit."
+                 fixture's swap held by a Neovim of its own puts the fault in the save; any other \
+                 list means a tab's Neovim had not loaded its own fixture by the quit."
             ),
         );
     }
@@ -2393,10 +2395,10 @@ fn three_tabs_survive_a_relaunch_under_cage() {
         "run 2",
         &run2_state_dir,
         "Assertion 2 above already proved all three tabs were RESTORED, each into a Neovim of its \
-         own, so a tab missing here was lost between the restore and the quit — by the very act \
-         of running. Tabs 1 and 2 are never selected in run 2, so their panes can only come from \
-         a gather that reads every tab's own Neovim, or from their seeds; `root: None` on them, \
-         with tab 0 intact, is a gather that reads the selected tab alone and no seed.",
+         own, so whatever is wrong here went wrong between the restore and the quit — by the \
+         very act of running. Tabs 1 and 2 are never selected in run 2, so their panes can only \
+         come from a gather that reads every tab's own Neovim, or from their seeds; `root: None` \
+         on them, with tab 0 intact, is a gather that reads the selected tab alone and no seed.",
     );
 }
 
